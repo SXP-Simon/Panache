@@ -1,4 +1,5 @@
 //! Evidence-backed, individually retrievable guidance from ordinary homework deliveries.
+pub(crate) mod application;
 mod fulltext;
 mod opportunity;
 #[cfg(test)]
@@ -33,6 +34,7 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
             ON experience_cases(rule_id,draft,revision,reviews) WHERE role='source';
         CREATE INDEX IF NOT EXISTS experience_cases_by_rule ON experience_cases(rule_id,seq);
     ")?;
+    application::initialize(db)?;
     fulltext::initialize(db)
 }
 

@@ -450,6 +450,10 @@ pub struct Export {
     /// Up to 512 KiB before base64 encoding. Larger files stay available at the returned server path.
     #[serde(default)]
     pub include_file: bool,
+    /// Optional host report: list only active homework experience IDs whose advice you actually used
+    /// in this delivered revision (at most 16). Search results alone do not count.
+    /// Omit if not reporting, or pass [] to report that none were used. Do not search just to fill this field.
+    pub applied_experience_ids: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Deserialize, JsonSchema, PartialEq, serde::Serialize)]

@@ -879,7 +879,8 @@ impl Panache {
             let mut different = Vec::new();
             let params = controls::parameters(&draft, 1, &draft.controls)?;
             let zero_text_ink = params.ink_opacity == 0 || params.fill[3] == 0;
-            let storage::PublishedExport {id: export_id, path, pages, file} = state.storage.export(&state.drafts,draft.id,draft.revision,format, |writer| engine.export(
+            let storage::PublishedExport {id: export_id, path, pages, file, application} = state.storage.export(
+                &state.drafts, draft.id, draft.revision, format, input.applied_experience_ids.as_deref(), |writer| engine.export(
                 writer, &draft, sections, (format, active_finish), cancel,
                 |pages, section, page, image| {
                     match reviewed_pages.get(&(section, page)) {
@@ -966,6 +967,9 @@ impl Panache {
             });
             if matches!(format, Format::Zip) && let Some(finish @ engine::export_blur::Finish::Gradient(_)) = finish {
                 finish.write_metadata(&mut metadata);
+            }
+            if let Some(application) = application {
+                metadata["experience_application"] = serde_json::to_value(application)?;
             }
             let mut result = reply(message, metadata);
             if input.include_file {
