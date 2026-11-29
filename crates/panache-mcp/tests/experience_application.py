@@ -10,10 +10,10 @@ import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 from experience_visibility import delivered, result
-from zipfile import ZipFile
-from mcp_client import clone_home, isolated_session, open_db
+from mcp_client import isolated_session, open_db
 
 UNKNOWN = "00000000-0000-4000-8000-000000000000"
 
@@ -67,37 +67,48 @@ async def audit(client, rule_id, **cursor):
     return await result(client, "read_homework_experience", rule_id=rule_id, **cursor)
 
 
-async def verify_legacy_migration(binary, previous, home):
-    home.mkdir()
-    async with isolated_session(previous, home) as (client, _):
-        active, _, _, _ = await seed(client)
-        draft = await result(client, "save_section", markdown="迁移前创建的稿件。")
-        key = {"draft_id": draft["draft_id"], "revision": draft["revision"]}
-        empty = await result(client, "export_handwriting", **key, applied_experience_ids=[])
-        first = await result(client, "export_handwriting", **key,
-                             applied_experience_ids=[active, active, UNKNOWN])
-        latest = await result(client, "export_handwriting", **key, applied_experience_ids=[active])
-        assert "applications" not in await audit(client, active)
-    for _ in range(2):
-        async with isolated_session(binary, home) as (client, _):
-            apps = (await audit(client, active))["applications"]
-            assert apps["reported_exports"] == 2
-            assert [r["export_id"] for r in apps["items"]] == [latest["export_id"], first["export_id"]]
-            assert report_rows(home) == {
-                empty["export_id"]: (*key.values(), 1, [], 0),
-                first["export_id"]: (*key.values(), 1, [active], 2),
-                latest["export_id"]: (*key.values(), 1, [active], 0),
-            }
-    return len(report_rows(home))
-
-
-async def run(binary, root, baseline=None, previous=None):
+async def run(binary, root, baseline=None):
     home = root / "main"
     home.mkdir()
+    if baseline is not None:
+        # Open the same populated directory first with main, then with the candidate.
+        async with isolated_session(baseline, home) as (client, _):
+            ids = await seed(client)
+            baseline_rule = await audit(client, ids[0])
+            baseline_draft = await result(
+                client, "save_section", markdown="十二颗种子平均分四组。12 / 4 = 3。",
+                style={"homework": True, "seed": 141},
+            )
+            key = {"draft_id": baseline_draft["draft_id"], "revision": baseline_draft["revision"]}
+            receipt = await result(client, "export_handwriting", **key)
+            baseline_pdf = Path(receipt["path"]).read_bytes()
+            assert "experience_application" not in receipt and "applications" not in baseline_rule
+            response = await client.call_tool(
+                "export_handwriting", {**key, "applied_experience_ids": [ids[0]]},
+            )
+            assert response.isError
+        with open_db(home) as db:
+            assert not db.execute(
+                "SELECT name FROM sqlite_master WHERE name IN "
+                "('experience_application_reports', 'experience_applications')"
+            ).fetchall()
+
     async with isolated_session(binary, home) as (client, _):
-        active, retired, pending, rejected = await seed(client)
-        draft = await result(client, "save_section", markdown="十二颗种子平均分四组。12 / 4 = 3。",
-                             style={"homework": True, "seed": 141})
+        active, retired, pending, rejected = ids if baseline is not None else await seed(client)
+        if baseline is not None:
+            upgraded_rule = await audit(client, active)
+            assert upgraded_rule.pop("applications") == {
+                "basis": "host_report", "reported_exports": 0, "items": [], "next_after": None,
+            }
+            assert upgraded_rule == baseline_rule and not report_rows(home)
+            with open_db(home) as db:
+                assert db.execute(
+                    "SELECT draft,revision,published FROM export_files WHERE id=?", (receipt["export_id"],)
+                ).fetchone() == (key["draft_id"], key["revision"], 1)
+            draft = baseline_draft
+        else:
+            draft = await result(client, "save_section", markdown="十二颗种子平均分四组。12 / 4 = 3。",
+                                 style={"homework": True, "seed": 141})
         key = {"draft_id": draft["draft_id"], "revision": draft["revision"]}
         old = await result(client, "export_handwriting", **key)
         assert "experience_application" not in old and not report_rows(home)
@@ -115,6 +126,8 @@ async def run(binary, root, baseline=None, previous=None):
             assert not bad["experience_application"]["recorded"]
             assert bad["experience_application"]["ignored_count"] == len(args)
         pdf = Path(old["path"]).read_bytes()
+        if baseline is not None:
+            assert pdf == baseline_pdf
         assert all(Path(r["path"]).read_bytes() == pdf for r in (empty, filtered, bad))
         wrong = await client.call_tool("export_handwriting", {**key, "revision": 999,
                                                                "applied_experience_ids": [active]})
@@ -186,26 +199,16 @@ async def run(binary, root, baseline=None, previous=None):
         await result(client, "retire_homework_experience", rule_id=active, reason="历史声明仍可查。")
         assert (await audit(client, active))["applications"]["reported_exports"] == 24
         assert (await result(client, "search_homework_experience", tags=["homework"]))["rules"] == []
-    if baseline is not None:
-        legacy = clone_home(home, "baseline")
-        async with isolated_session(baseline, legacy) as (client, _):
-            old = await result(client, "export_handwriting", **key)
-            assert Path(old["path"]).read_bytes() == pdf and "experience_application" not in old
-            response = await client.call_tool("export_handwriting", {**key, "applied_experience_ids": [active]})
-            assert response.isError
-    migrated = 0 if previous is None else await verify_legacy_migration(binary, previous, root / "previous")
     print(json.dumps({"confirmed_reports": len(rows), "paged_adoptions": 23, "after_new_export": 24,
-                      "migrated_reports": migrated, "pdf_sha256": hashlib.sha256(pdf).hexdigest(),
+                      "pdf_sha256": hashlib.sha256(pdf).hexdigest(),
                       "png_sha256": hashlib.sha256(pages(zipped["path"])[0]).hexdigest(),
-                      "legacy_comparison": baseline is not None}))
+                      "upgraded_from_main": baseline is not None}))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    parser.add_argument("--baseline", type=Path)
-    parser.add_argument("--previous", type=Path, help="Previous draft build with JSON report storage")
+    parser.add_argument("--baseline", type=Path, help="Main build used to create a populated pre-feature database")
     args = parser.parse_args()
     with TemporaryDirectory() as tmp:
-        asyncio.run(run(args.binary.resolve(), Path(tmp), args.baseline and args.baseline.resolve(),
-                        args.previous and args.previous.resolve()))
+        asyncio.run(run(args.binary.resolve(), Path(tmp), args.baseline and args.baseline.resolve()))

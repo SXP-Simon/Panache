@@ -29,16 +29,6 @@ pub(super) fn initialize(db: &Transaction<'_>) -> Result<()> {
         CREATE INDEX IF NOT EXISTS experience_applications_by_rule
             ON experience_applications(rule_id,seq,export_id);",
     )?;
-    // Preserve reports made by earlier builds of this draft, including explicit empty reports.
-    if db.column_exists(None, c"experience_application_reports", c"rule_ids")? {
-        db.execute_batch(
-            "INSERT INTO experience_applications(export_id,rule_id)
-             SELECT DISTINCT r.export_id, j.value
-             FROM experience_application_reports r, json_each(r.rule_ids) j
-             ORDER BY r.rowid, j.key;
-             ALTER TABLE experience_application_reports DROP COLUMN rule_ids;",
-        )?;
-    }
     Ok(())
 }
 
