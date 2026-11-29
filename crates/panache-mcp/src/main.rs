@@ -42,6 +42,7 @@ struct State {
     drafts: Drafts,
     preserve_reviews: bool,
     rsi_enabled: bool,
+    tools: ToolRouter<Panache>,
     engine: Mutex<Engine>,
     paper_focus: paper::focus::Cache,
     fonts: Vec<String>,
@@ -286,9 +287,9 @@ const RSI_DISABLED: &str =
     "实验 RSI 未启用；如确实需要，请在启动 Panache MCP 时设置 PANACHE_MCP_RSI=1。";
 
 impl Panache {
-    fn visible_tools(&self) -> ToolRouter<Self> {
+    fn visible_tools(rsi_enabled: bool) -> ToolRouter<Self> {
         let mut router = Self::tool_router();
-        if !self.0.rsi_enabled {
+        if !rsi_enabled {
             for name in RSI_TOOLS {
                 router.remove_route(name);
             }
@@ -318,7 +319,7 @@ impl Panache {
     }
 }
 
-#[tool_handler(router = self.visible_tools())]
+#[tool_handler(router = self.0.tools)]
 impl ServerHandler for Panache {
     async fn call_tool(
         &self,
@@ -334,7 +335,8 @@ impl ServerHandler for Panache {
         {
             return Ok(CallToolResult::error(vec![ContentBlock::text(RSI_DISABLED)]).into());
         }
-        self.visible_tools()
+        self.0
+            .tools
             .call(ToolCallContext::new(self, request, context))
             .await
     }
@@ -1030,11 +1032,13 @@ async fn main() -> Result<()> {
         Some(value) if value == "1" => true,
         _ => anyhow::bail!("PANACHE_MCP_PRESERVE_REVIEWS must be 0 or 1"),
     };
+    let rsi_enabled = env::var_os("PANACHE_MCP_RSI")
+        .as_deref()
+        .is_some_and(|value| value == "1");
     let state = State {
         preserve_reviews,
-        rsi_enabled: env::var_os("PANACHE_MCP_RSI")
-            .as_deref()
-            .is_some_and(|value| value == "1"),
+        rsi_enabled,
+        tools: Panache::visible_tools(rsi_enabled),
         storage: storage::Storage::open(&home, &drafts)?,
         drafts,
         local_fonts: LocalFonts::new(engine.names.clone(), Limits::default().max_file_bytes)
