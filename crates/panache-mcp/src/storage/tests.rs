@@ -225,3 +225,61 @@ fn failed_application_write_leaves_no_deliverable_or_report() -> Result<()> {
     assert_eq!(counts(&db)?, (1, 1));
     Ok(())
 }
+
+#[test]
+fn failed_second_application_rolls_back_first_and_report() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    fs::create_dir(dir.path().join("exports"))?;
+    let drafts = Drafts::open(dir.path())?;
+    let store = Storage::open(dir.path(), &drafts)?;
+    let db = drafts.connect()?;
+    let first = uuid::Uuid::new_v4().to_string();
+    let second = uuid::Uuid::new_v4().to_string();
+    for id in [&first, &second] {
+        db.execute(
+            "INSERT INTO experience_rules(id,signature,scope,action,reason,status)
+             VALUES(?1,?1,'scope','action','reason','active')",
+            [id],
+        )?;
+    }
+    db.execute_batch(
+        "CREATE TRIGGER deny_second_application BEFORE INSERT ON experience_applications
+         WHEN EXISTS(SELECT 1 FROM experience_applications)
+         BEGIN SELECT RAISE(ABORT, 'test second application write failure'); END;",
+    )?;
+    let publish = || {
+        store.export(
+            &drafts,
+            "draft",
+            1,
+            Format::Pdf,
+            Some(&[first.clone(), second.clone()]),
+            |w| {
+                w.write_all(b"rendered")?;
+                Ok(1)
+            },
+        )
+    };
+    assert!(publish().err().unwrap().to_string().contains("test second"));
+    assert_eq!(fs::read_dir(&store.exports)?.count(), 0);
+    let counts = || {
+        db.query_row(
+            "SELECT (SELECT count(*) FROM export_files),
+                    (SELECT count(*) FROM experience_application_reports),
+                    (SELECT count(*) FROM experience_applications)",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, u32>(0)?,
+                    row.get::<_, u32>(1)?,
+                    row.get::<_, u32>(2)?,
+                ))
+            },
+        )
+    };
+    assert_eq!(counts()?, (0, 0, 0));
+    db.execute_batch("DROP TRIGGER deny_second_application;")?;
+    assert_eq!(fs::read(publish()?.path)?, b"rendered");
+    assert_eq!(counts()?, (1, 1, 2));
+    Ok(())
+}

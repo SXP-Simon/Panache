@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
-pub(crate) fn initialize(db: &Connection) -> Result<()> {
+pub(crate) fn initialize(db: &rusqlite::Transaction<'_>) -> Result<()> {
     db.execute_batch("
         CREATE TABLE IF NOT EXISTS experience_rules (
             id TEXT PRIMARY KEY, signature TEXT NOT NULL UNIQUE, scope TEXT NOT NULL,
@@ -92,6 +92,9 @@ pub struct Read {
     /// Exclusive evidence sequence cursor from a previous read.
     #[serde(default)]
     after: u64,
+    /// Exclusive host-reported application cursor from applications.next_after. Pages only
+    /// applications, newest first; counts are declarations, not evidence or search ranking.
+    applications_after: Option<u64>,
 }
 
 #[derive(Copy, Clone, Deserialize, JsonSchema)]
@@ -476,6 +479,11 @@ impl Drafts {
             Value::Null
         };
         rule["cases"] = json!(cases);
+        rule["applications"] = serde_json::to_value(application::read(
+            &tx,
+            &input.rule_id,
+            input.applications_after,
+        )?)?;
         Ok(rule)
     }
 }
