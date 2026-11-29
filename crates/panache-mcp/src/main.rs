@@ -2,6 +2,7 @@ mod controls;
 mod delivery;
 mod drafts;
 mod engine;
+mod experience;
 mod inputs;
 mod markdown;
 mod paper;
@@ -9,6 +10,7 @@ mod placement;
 mod preview;
 mod replace_text;
 mod review;
+mod rsi;
 mod save;
 mod storage;
 mod tuning;
@@ -23,8 +25,8 @@ use handwriting_core::{
 use inputs::*;
 use rmcp::{
     RoleServer, ServerHandler, ServiceExt,
-    handler::server::wrapper::Parameters,
-    model::{CallToolResult, ContentBlock},
+    handler::server::{router::tool::ToolRouter, tool::ToolCallContext, wrapper::Parameters},
+    model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock},
     service::RequestContext,
     tool, tool_handler, tool_router,
 };
@@ -39,6 +41,8 @@ use tokio::sync::Semaphore;
 struct State {
     drafts: Drafts,
     preserve_reviews: bool,
+    rsi_enabled: bool,
+    tools: ToolRouter<Panache>,
     engine: Mutex<Engine>,
     paper_focus: paper::focus::Cache,
     fonts: Vec<String>,
@@ -241,11 +245,11 @@ impl Panache {
             .await,
         )
     }
-    async fn render(
+    async fn render<T: Send + 'static>(
         &self,
         ctx: RequestContext<RoleServer>,
-        work: impl FnOnce(&State, &mut Engine, &Cancellation) -> Result<CallToolResult> + Send + 'static,
-    ) -> Result<CallToolResult> {
+        work: impl FnOnce(&State, &mut Engine, &Cancellation) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
         let permit = tokio::select! {
             slot=self.0.render_slot.clone().acquire_owned()=>slot?,
             _=ctx.ct.cancelled()=>anyhow::bail!("Cancelled"),
@@ -270,8 +274,73 @@ impl Panache {
     }
 }
 
-#[tool_handler]
+const RSI_TOOLS: [&str; 6] = [
+    "start_rsi_task",
+    "read_rsi_task",
+    "advance_rsi_task",
+    "read_rsi_policy",
+    "publish_rsi_policy",
+    "validate_rsi_policy",
+];
+const RSI_ARGUMENTS: [&str; 2] = ["rsi_decision_id", "rsi_task_id"];
+const RSI_DISABLED: &str =
+    "实验 RSI 未启用；如确实需要，请在启动 Panache MCP 时设置 PANACHE_MCP_RSI=1。";
+
+impl Panache {
+    fn visible_tools(rsi_enabled: bool) -> ToolRouter<Self> {
+        let mut router = Self::tool_router();
+        if !rsi_enabled {
+            for name in RSI_TOOLS {
+                router.remove_route(name);
+            }
+            for route in router.map.values_mut() {
+                let Some(properties) = route
+                    .attr
+                    .input_schema
+                    .get("properties")
+                    .and_then(serde_json::Value::as_object)
+                else {
+                    continue;
+                };
+                if RSI_ARGUMENTS
+                    .iter()
+                    .any(|name| properties.contains_key(*name))
+                    && let Some(properties) = Arc::make_mut(&mut route.attr.input_schema)
+                        .get_mut("properties")
+                        .and_then(serde_json::Value::as_object_mut)
+                {
+                    for name in RSI_ARGUMENTS {
+                        properties.remove(name);
+                    }
+                }
+            }
+        }
+        router
+    }
+}
+
+#[tool_handler(router = self.0.tools)]
 impl ServerHandler for Panache {
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, rmcp::ErrorData> {
+        if !self.0.rsi_enabled
+            && (RSI_TOOLS.contains(&request.name.as_ref())
+                || request
+                    .arguments
+                    .as_ref()
+                    .is_some_and(|args| RSI_ARGUMENTS.iter().any(|name| args.contains_key(*name))))
+        {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(RSI_DISABLED)]).into());
+        }
+        self.0
+            .tools
+            .call(ToolCallContext::new(self, request, context))
+            .await
+    }
+
     fn get_info(&self) -> rmcp::model::ServerConfig {
         use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
         let instructions = concat!(
@@ -279,10 +348,12 @@ impl ServerHandler for Panache {
             "For an undecided layout show one page with view=image. Invite a concrete change such as larger writing or lighter ink. After feedback show the revised page and export the version the user chose. ",
             "If a required area of a photo is outside the frame, or blur, occlusion or perspective prevents locating it, identify that area before drafting. ",
             "Ask for a photo clearly showing it or permission to fill only visible areas; wait before saving or trial placement. If partial work was requested, proceed there. ",
+            "For ordinary homework, search_homework_experience with query copied from the user's homework description (in its original language) before choosing how to render or check it. Use active rules only over their stated scope. If correcting an existing homework draft, inspect the reported location at its current revision before editing. Recheck that location in the revised output. When export returns experience_reflection, decide whether the evidence supports zero, one or several separately testable lessons. ",
+            "When a published homework export offers experience_validation and its matched_tags concern the work you just checked, call its read_candidate tool to check scope. If work you already observed directly tests the rule, call validate_homework_experience with the offered delivery and review references, kind, passed and a concrete observation. This check is optional for delivery and separate from deciding whether to record a new lesson. Skip unrelated or inconclusive cases and deliver the published file. Never apply a candidate to this assignment or change, re-review, or re-export the draft for validation. \x20",
             "For a school assignment, even text alone, set style.homework=true on creation; omit font unless the user specifies one. For further variation (字稍微草一点), inspect describe_controls(group=variation). For requested crossed-out mistakes (涂改痕迹), inspect group=strike. ",
             "English letters and digits follow the main font by default. Leave Latin controls unset unless the user requests a different look for them or dislikes how they appear. For a font comparison, show the labeled images from list_fonts(sample=...) on the actual draft paper and mixed text. A paper_path must be readable on the server computer. For a chat photo, use client transfer or run Panache on the computer with the photo. Ask for the missing file only if needed. ",
             "For print-and-report, export once and report review.unreviewed_pages. Look up existing receipts with read_section(view=review); full-page preview_handwriting(view=review) files a check. Last-page lookups use current pagination and cannot confirm the historical last page. Follow photo_appearance.preview_arguments for a native detail crop. ",
-            "For a new labeled flowchart, use the native [flowchart] example in save_section.markdown so its lettering follows the selected font. For diagrams or icons on a paper photo, inspect diagram_perspective_check in the page review at the final position. Compare both horizontal edges and both side directions, near/far widths and nearby writing against the actual paper. Projection already covers the complete drawing. If it matches, retain it. If only this drawing differs and four actual reference corners can be located, apply target_quad with whole_drawing=true and verify the labels and arrows together. For uploaded sheets, follow paper_focus_check on import and preview. Compare nearby printed edges with added strokes in the sharper, transition and softer areas at native size before export. If a mismatch is visible, adjust only the affected writing or diagram, then recheck the transition and the sharper area. At native size compare local_paper_ink_check for the first written row with nearby photographed marks. If the top looks too dark, taper local opacity into the body and recheck. Use opacity_ramp within a tall drawing that crosses the transition. For a plain PNG export leave blur unset. For a lightly softened PNG with no direction specified, start with uniform export_blur_px=0.6. For a photographed worksheet PNG, after local edits check whether review supplies png_finish_comparison. If it does, compare its clear and gradient native crops at both locations before choosing. Keep the clear finish when both fit or delicate writing fades. When focus should vary across the photograph, use export_blur_gradient instead. Position its two anchors from the request or inspected photo. Preview the same revision at both ends and in between with view=image and region, then export ZIP using the same finish. If images cannot reach the model, use the reported measurements and ask the user to inspect the page before judging its appearance. ",
+            "For a new labeled flowchart, use the native [flowchart] example in save_section.markdown so its lettering follows the selected font. For diagrams or icons on a paper photo, inspect diagram_perspective_check in the page review at the final position. Compare both horizontal edges and both side directions, near/far widths and nearby writing against the actual paper. Projection already covers the complete drawing. If it matches, retain it. If only this drawing differs and four actual reference corners can be located, apply target_quad with whole_drawing=true and verify the labels and arrows together. For uploaded sheets, follow paper_focus_check on import and preview. Compare nearby printed edges with added strokes in the sharper, transition and softer areas at native size before export. If a mismatch is visible, adjust only the affected writing or diagram, then recheck the transition and the sharper area. At native size compare local_paper_ink_check for the first written row with nearby photographed marks. If the top looks too dark, taper local opacity into the body and recheck. Use opacity_ramp within a tall drawing that crosses the transition. For a plain PNG export leave blur unset. For a lightly softened PNG with no direction specified, start with uniform export_blur_px=0.6. For a photographed worksheet PNG, after local edits check whether review supplies png_finish_comparison. If it does, compare its clear and gradient native crops at both locations before choosing. Keep the clear finish when both fit or delicate writing fades. Only when the requested PNG finish should soften paper and ink together across the photograph, use export_blur_gradient instead. Position its two anchors from the request or inspected photo. Preview the same revision at both ends and in between with view=image and region, then export ZIP using the same finish. If images cannot reach the model, use the reported measurements and ask the user to inspect the page before judging its appearance. ",
             "Forms, unruled paper and artwork are supported. Follow specified or delegated placement, matching field orientation and preserving printed labels. ",
             "If the intended writing area is ambiguous, ask which field to fill or leave clear. ",
             "Photo coordinates use native output pixels; local dx/dy use paper-space pixels. ",
@@ -292,6 +363,11 @@ impl ServerHandler for Panache {
         let mode = if self.0.preserve_reviews {
             "This connection preserves stored reviews. Use view=image to inspect and export_handwriting to print. "
         } else {
+            "When correcting ordinary homework, obtain the original revision's full-page review (preview_handwriting view=review) before editing; keep its review_id and any relevant region so you can inspect the same place afterward. "
+        };
+        let rsi = if self.0.rsi_enabled {
+            " For a requested iterative policy experiment, use start_rsi_task after creating the initial draft. The host model chooses and explains each bounded action using the pinned policy and actual preview evidence."
+        } else {
             ""
         };
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
@@ -299,12 +375,138 @@ impl ServerHandler for Panache {
                 "panache-mcp",
                 handwriting_core::app_version(),
             ))
-            .with_instructions(format!("{mode}{draft_intent}{instructions}"))
+            .with_instructions(format!("{mode}{draft_intent}{instructions}{rsi}"))
     }
 }
 
 #[tool_router]
 impl Panache {
+    #[tool(
+        annotations(open_world_hint = false),
+        description = "Start a bounded handwriting experiment at a saved revision. The host supplies the decision provider and interprets the pinned policy. Use only when iterative experimentation is requested."
+    )]
+    async fn start_rsi_task(&self, Parameters(input): Parameters<rsi::Start>) -> CallToolResult {
+        self.storage_task(move |_, drafts| drafts.start_rsi(input))
+            .await
+    }
+
+    #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Resume a task with its pinned policy, candidate revisions, preview receipts, decisions and selected revision."
+    )]
+    async fn read_rsi_task(&self, Parameters(input): Parameters<rsi::TaskQuery>) -> CallToolResult {
+        self.storage_task(move |_, drafts| drafts.read_rsi(input))
+            .await
+    }
+
+    #[tool(
+        annotations(open_world_hint = false),
+        description = "Record one host decision at expected_step. For request_evidence, call preview_handwriting with rsi_task_id. For revise, pass the returned decision_id to the chosen edit tool as rsi_decision_id. Select a reviewed candidate for export or stop with remaining uncertainty."
+    )]
+    async fn advance_rsi_task(
+        &self,
+        Parameters(input): Parameters<rsi::Advance>,
+    ) -> CallToolResult {
+        self.storage_task(move |_, drafts| drafts.advance_rsi(input))
+            .await
+    }
+
+    #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "List policy versions or read one immutable rule set with its source tasks and validation reports. Set include_evidence_guide=true for versioned acceptance checks and existing tool arguments."
+    )]
+    async fn read_rsi_policy(
+        &self,
+        Parameters(input): Parameters<rsi::PolicyQuery>,
+    ) -> CallToolResult {
+        self.storage_task(move |_, drafts| drafts.read_rsi_policy(input))
+            .await
+    }
+
+    #[tool(
+        annotations(open_world_hint = false),
+        description = "Publish a new immutable policy from completed source tasks. Specify how to execute edits, review evidence, select candidates and choose experiments."
+    )]
+    async fn publish_rsi_policy(
+        &self,
+        Parameters(input): Parameters<rsi::Publish>,
+    ) -> CallToolResult {
+        self.storage_task(move |_, drafts| drafts.publish_rsi_policy(input))
+            .await
+    }
+
+    #[tool(
+        annotations(open_world_hint = false),
+        description = "Attach a host evaluation referencing closed tasks that tested this policy on separate drafts."
+    )]
+    async fn validate_rsi_policy(
+        &self,
+        Parameters(input): Parameters<rsi::Validate>,
+    ) -> CallToolResult {
+        self.storage_task(move |_, drafts| drafts.validate_rsi_policy(input))
+            .await
+    }
+
+    #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Find active, independently validated homework rules. Pass query with the actual wording of the current assignment, especially Chinese, for BM25 over conditions, actions and reasons. Optional tags narrow the match. Tags alone preserve topic search. Use [] or an unmatched query to discover vocabulary from active rules. Check the scope and refresh search just before applying a rule."
+    )]
+    async fn search_homework_experience(
+        &self,
+        Parameters(input): Parameters<experience::Search>,
+    ) -> CallToolResult {
+        self.storage_task(move |_, drafts| drafts.search_experience(input))
+            .await
+    }
+
+    #[tool(
+        annotations(open_world_hint = false),
+        description = "Record zero or more individually actionable lessons after ordinary homework delivery. Cite the published export and native full-page review IDs, including a delivered-revision review for each rule. New rules enter pending validation."
+    )]
+    async fn record_homework_experience(
+        &self,
+        Parameters(input): Parameters<experience::Record>,
+    ) -> CallToolResult {
+        self.storage_task(move |_, drafts| drafts.record_experience(input))
+            .await
+    }
+
+    #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Audit one known rule by ID, including pending, rejected or retired status, original evidence and independent validations. Use search_homework_experience for current task instructions."
+    )]
+    async fn read_homework_experience(
+        &self,
+        Parameters(input): Parameters<experience::Read>,
+    ) -> CallToolResult {
+        self.storage_task(move |_, drafts| drafts.read_experience(input))
+            .await
+    }
+
+    #[tool(
+        annotations(open_world_hint = false),
+        description = "Record a host-observed positive benefit or boundary/no-harm check on an independently delivered draft with native review evidence. Both roles must pass on distinct drafts. A failed check permanently rejects the rule."
+    )]
+    async fn validate_homework_experience(
+        &self,
+        Parameters(input): Parameters<experience::Validate>,
+    ) -> CallToolResult {
+        self.storage_task(move |_, drafts| drafts.validate_experience(input))
+            .await
+    }
+
+    #[tool(
+        annotations(open_world_hint = false),
+        description = "Permanently withdraw one rule by ID with a reason. Ordinary search stops returning the rule immediately."
+    )]
+    async fn retire_homework_experience(
+        &self,
+        Parameters(input): Parameters<experience::Retire>,
+    ) -> CallToolResult {
+        self.storage_task(move |_, drafts| drafts.retire_experience(input))
+            .await
+    }
+
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
         description = "List groups with {}. Pass group for fields, units, ranges and choices; add draft_id for effective values (optional revision). Use layout for text spacing and geometry, paper_guides for stationery lines, variation for loose writing, strike for occasional crossed-out mistakes and typography for Latin font, scale and digits."
@@ -549,14 +751,14 @@ impl Panache {
 
     #[tool(
         annotations(open_world_hint = false),
-        description = "Use view=image to see the page without filing a check. A full-page view=review without compare_revision renders and records a check. To look up an existing check without rendering use read_section(view=review, section, page). view=review returns paper, finished appearance, overlay and full-page evidence. For a diagram on photographed paper, open diagram_perspective_check in review to compare the current four corners with the local paper axes. Its layout_arguments identify the whole drawing. For photo ink, inspect local_paper_ink_check beside nearby paper marks and paper_focus_check for edge changes. In image view set export_blur_px for uniform softness or export_blur_gradient for two full-page focus anchors. Use the same finish for ZIP. Add region for a 1:1 crop. Open the supplied crop arguments at native size before adjusting softness. With compare_revision and no region it reads stored data, review IDs, intervening edits and limitations. Add before_review_id to pin the earlier stored check for that draft, revision, section and page. With region it rerenders labeled crops in the current environment using native image coordinates and measures visible changes. The crops do not contain archived pixels. Add compare_revision for paired before/after and previous_region for the old location of moved content. Use a separate region to inspect protected content. view=layout returns glyph IDs and base boxes [x,y,width,height], paginated by offset/limit. Use region to select current glyph centers. drawings_only selects native diagrams and whole raster drawings. illustrations_only selects raster units including independently editable details. Edit its Markdown to change a label. Projected layouts include base photo_quad (TL,TR,BR,BL) and photo_baseline. view=paper returns the saved background."
+        description = "Use view=image to see the page without filing a check. A full-page view=review without compare_revision renders and records a check. To look up an existing check without rendering use read_section(view=review, section, page). view=review returns paper, finished appearance, overlay and full-page evidence. For a diagram on photographed paper, open diagram_perspective_check in review to compare the current four corners with the local paper axes. Its layout_arguments identify the whole drawing. To adjust only new ink on a photo, use full-page view=review; if photo_ink_adjustment is returned, pass its describe_arguments unchanged to describe_controls (group=ink), compare native crops, and preserve the print. Only when the requested PNG finish can soften both paper and ink, set export_blur_px for uniform softness or export_blur_gradient for two full-page focus anchors in image view. Use the same finish for ZIP. Add region for a 1:1 crop. Open the supplied crop arguments at native size before adjusting softness. With compare_revision and no region it reads stored data, review IDs, intervening edits and limitations. Add before_review_id to pin the earlier stored check for that draft, revision, section and page. With region it rerenders labeled crops in the current environment using native image coordinates and measures visible changes. The crops do not contain archived pixels. Add compare_revision for paired before/after and previous_region for the old location of moved content. Use a separate region to inspect protected content. view=layout returns glyph IDs and base boxes [x,y,width,height], paginated by offset/limit. Use region to select current glyph centers. drawings_only selects native diagrams and whole raster drawings. illustrations_only selects raster units including independently editable details. Edit its Markdown to change a label. Projected layouts include base photo_quad (TL,TR,BR,BL) and photo_baseline. view=paper returns the saved background."
     )]
     async fn preview_handwriting(
         &self,
         Parameters(input): Parameters<Preview>,
         ctx: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        tool_result(preview::run(self, input, ctx).await)
+        tool_result(self.rsi_preview(input, ctx).await)
     }
 
     #[tool(
@@ -663,23 +865,47 @@ impl Panache {
             let reviewed_pages = draft.reviewed_pages()?;
             let mut unreviewed = Vec::new();
             let mut visibility_flags = 0;
+            let reflect = draft.style.homework && !state.preserve_reviews;
+            let mut evidence = Vec::new();
+            let topics = if reflect {
+                sections.iter().map(|section| {
+                    (section.number, save::experience_topics(&draft.style, draft.paper.as_ref(), &section.text, ""))
+                }).collect::<std::collections::BTreeMap<_,_>>()
+            } else {
+                Default::default()
+            };
+            let mut validation_pages = Vec::new();
             let mut matching = 0;
             let mut different = Vec::new();
             let params = controls::parameters(&draft, 1, &draft.controls)?;
             let zero_text_ink = params.ink_opacity == 0 || params.fill[3] == 0;
-            let (path, pages, file) = state.storage.export(&state.drafts,draft.id,draft.revision,format, |writer| engine.export(
+            let storage::PublishedExport {id: export_id, path, pages, file} = state.storage.export(&state.drafts,draft.id,draft.revision,format, |writer| engine.export(
                 writer, &draft, sections, (format, active_finish), cancel,
                 |pages, section, page, image| {
                     match reviewed_pages.get(&(section, page)) {
                         Some(record) => {
                             visibility_flags += usize::from(record.visibility_flag);
-                            if matches!(format, Format::Zip)
-                                && let Some(saved) = &record.pixel_sha256
-                            {
-                                if review::pixel_sha256(image) == *saved {
-                                    matching += 1;
-                                } else {
-                                    different.push(json!({"section":section,"page":page}));
+                            if reflect && record.pixel_sha256.is_some() && evidence.len() < 8 {
+                                evidence.push(json!({"section":section,"page":page,
+                                    "earlier_reference":record.earlier_reference,
+                                    "reference":{"revision":draft.revision,"review_id":record.review_id}}));
+                            }
+                            let zip = matches!(format, Format::Zip);
+                            let validation_topics = topics.get(&section)
+                                .filter(|tags| tags.len() > 1 && validation_pages.len() < 8 && active_finish.is_none());
+                            if (zip || validation_topics.is_some()) && let Some(saved) = &record.pixel_sha256 {
+                                let exact = review::pixel_sha256(image) == *saved;
+                                if zip {
+                                    if exact {
+                                        matching += 1;
+                                    } else {
+                                        different.push(json!({"section":section,"page":page}));
+                                    }
+                                }
+                                if exact && let Some(tags) = validation_topics {
+                                    validation_pages.push(json!({"section":section,"page":page,"tags":tags,
+                                        "reference":{"revision":draft.revision,"review_id":record.review_id},
+                                        "earlier_reference":record.earlier_reference,"pixel_sha256":saved}));
                                 }
                             }
                         }
@@ -736,7 +962,7 @@ impl Panache {
             }
             let message = format!("已导出 **{pages} 页**（版本 {}）。该版已有 {reviewed}/{pages} 页复盘证据。{warning}{remaining}{pixel_warning}\n\n运行 Panache 的电脑上的文件：`{}`", draft.revision, path.display());
             let mut metadata = json!({
-                "draft_id": input.draft_id, "revision": draft.revision, "path": path, "pages": pages, "review": review,
+                "draft_id": input.draft_id, "revision": draft.revision, "export_id": export_id, "path": path, "pages": pages, "review": review,
             });
             if matches!(format, Format::Zip) && let Some(finish @ engine::export_blur::Finish::Gradient(_)) = finish {
                 finish.write_metadata(&mut metadata);
@@ -744,6 +970,16 @@ impl Panache {
             let mut result = reply(message, metadata);
             if input.include_file {
                 delivery::include_file(&mut result, file, &path, format);
+            }
+            if reflect {
+                delivery::append_experience_reflection(&mut result, draft.id, draft.revision, &export_id, &evidence, reviewed);
+            }
+            if warning.is_empty() && !validation_pages.is_empty() {
+                match state.drafts.validation_opportunity(draft.id, draft.revision, &export_id, &validation_pages) {
+                    Ok(Some(offer)) => delivery::append_experience_validation(&mut result, offer),
+                    Ok(None) => {}
+                    Err(error) => eprintln!("Could not find homework validation opportunity: {error}"),
+                }
             }
             Ok(result)
         }).await;
@@ -796,8 +1032,13 @@ async fn main() -> Result<()> {
         Some(value) if value == "1" => true,
         _ => anyhow::bail!("PANACHE_MCP_PRESERVE_REVIEWS must be 0 or 1"),
     };
+    let rsi_enabled = env::var_os("PANACHE_MCP_RSI")
+        .as_deref()
+        .is_some_and(|value| value == "1");
     let state = State {
         preserve_reviews,
+        rsi_enabled,
+        tools: Panache::visible_tools(rsi_enabled),
         storage: storage::Storage::open(&home, &drafts)?,
         drafts,
         local_fonts: LocalFonts::new(engine.names.clone(), Limits::default().max_file_bytes)
