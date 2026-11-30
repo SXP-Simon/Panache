@@ -6,6 +6,7 @@
 
 import argparse
 import asyncio
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -16,7 +17,7 @@ async def result(client, tool, **arguments):
     return (await call(client, tool, **arguments)).structuredContent
 
 
-async def delivered(client, title, markdown, before=None):
+async def reviewed_export(client, title, markdown, before=None):
     saved = await result(
         client,
         "save_section",
@@ -44,8 +45,14 @@ async def delivered(client, title, markdown, before=None):
     page = await result(
         client, "preview_handwriting", **draft, section=1, page=1, view="review"
     )
-    export = await result(client, "export_handwriting", **draft, format="pdf")
+    response = await call(client, "export_handwriting", **draft, format="pdf")
     review = {"revision": draft["revision"], "review_id": page["review_id"]}
+    return response, draft, review, earlier
+
+
+async def delivered(client, title, markdown, before=None):
+    response, draft, review, earlier = await reviewed_export(client, title, markdown, before)
+    export = response.structuredContent
     assert export["experience_reflection"]["page_reviews"] == [
         {"section": 1, "page": 1, "reference": review, "earlier_reference": earlier}
     ]
@@ -61,14 +68,24 @@ async def exercise(binary, home):
         isolated_session(binary, home) as (author, _),
         isolated_session(binary, home) as (reader, _),
     ):
-        source, offer, _ = await delivered(
+        response, draft, review, earlier = await reviewed_export(
             author,
             "Three equal groups",
             "Three equal groups share 12 seeds. 12 / 3 = 4 seeds per group.",
         )
-        assert offer is None
-        witness = source["reviews"]
-        form = {k: source[k] for k in ("draft_id", "revision", "export_id")}
+        # A text-first host must be able to cite this first-pass review from the export alone.
+        texts = [b.text for b in response.content if b.type == "text"]
+        assert not any("read_candidate" in text for text in texts)
+        reflection, = (text for text in texts if "record_homework_experience" in text)
+        receipt = json.loads(reflection.splitlines()[-1])
+        assert draft["revision"] == 1 and earlier is None
+        assert receipt["draft_id"] == draft["draft_id"] and receipt["revision"] == draft["revision"]
+        assert receipt["page_reviews"] == [
+            {"section": 1, "page": 1, "reference": review}
+        ]
+        form = {k: receipt[k] for k in ("draft_id", "revision", "export_id")}
+        witness = [page["reference"] for page in receipt["page_reviews"]]
+        source = {**form, "reviews": witness}
         tags = ["formula", "homework"]
         action = "Read back the divisor and unit from the final calculation."
         source_rule = {

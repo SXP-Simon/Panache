@@ -1,7 +1,7 @@
 use crate::inputs::Format;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rmcp::model::{CallToolResult, ContentBlock, ResourceContents};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     fs::File,
     io::{self, Read, Seek},
@@ -10,6 +10,7 @@ use std::{
 
 // Applied to the file before base64 expands it by about a third.
 const MAX_FILE_BYTES: u64 = 512 * 1024;
+const MAX_TEXT_RECEIPT_PAGES: usize = 4;
 
 fn file_bytes(mut file: File) -> io::Result<Option<Vec<u8>>> {
     if file.metadata()?.len() > MAX_FILE_BYTES {
@@ -54,12 +55,33 @@ pub(super) fn include_file(result: &mut CallToolResult, file: File, path: &Path,
     }
 }
 
+fn compact_text_evidence(evidence: &[Value]) -> Vec<Value> {
+    [true, false]
+        .into_iter()
+        .flat_map(|compared| {
+            evidence
+                .iter()
+                .filter(move |page| page["earlier_reference"].is_object() == compared)
+        })
+        .take(MAX_TEXT_RECEIPT_PAGES)
+        .map(|page| {
+            let mut entry = json!({
+                "section": page["section"], "page": page["page"], "reference": page["reference"]
+            });
+            if page["earlier_reference"].is_object() {
+                entry["earlier_reference"] = page["earlier_reference"].clone();
+            }
+            entry
+        })
+        .collect()
+}
+
 pub(super) fn append_experience_reflection(
     reply: &mut CallToolResult,
     draft: &str,
     revision: u32,
     export_id: &str,
-    evidence: &[serde_json::Value],
+    evidence: &[Value],
     reviewed: usize,
 ) {
     let compared = evidence
@@ -86,11 +108,19 @@ pub(super) fn append_experience_reflection(
         result["tool"] = json!("record_homework_experience");
         result["delivery"] = json!({"draft_id":draft,"revision":revision,"export_id":export_id});
     }
-    let message = if compared {
-        format!(
-            "{guidance}\n{}",
-            json!({"draft_id":draft,"revision":revision,"export_id":export_id,"page_reviews":evidence})
-        )
+    let message = if !evidence.is_empty() {
+        let pages = compact_text_evidence(evidence);
+        let omitted = evidence.len() - pages.len();
+        let mut receipt = json!({"draft_id":draft,"revision":revision,"export_id":export_id,"page_reviews":pages});
+        if omitted > 0 {
+            receipt["omitted_page_reviews"] = json!(omitted);
+        }
+        let cue = if compared {
+            ""
+        } else {
+            "\n仅在确有可复用做法时使用下列回执，常规一次通过可直接忽略："
+        };
+        format!("{guidance}{cue}\n{receipt}")
     } else {
         guidance
     };
@@ -109,12 +139,63 @@ pub(super) fn append_experience_validation(reply: &mut CallToolResult, offer: se
 mod tests {
     use super::*;
 
+    fn reflection_text(reply: &CallToolResult) -> &str {
+        match reply.content.last().unwrap() {
+            ContentBlock::Text(block) => &block.text,
+            _ => panic!("expected a text reflection"),
+        }
+    }
+
+    #[test]
+    fn reviewed_export_without_comparison_marks_text_receipt_optional() {
+        for revision in [1, 3] {
+            let mut reply = crate::reply("exported".into(), json!({}));
+            let reference = json!({"revision":revision,"review_id":"verified"});
+            let evidence =
+                [json!({"section":1,"page":2,"reference":reference,"earlier_reference":null})];
+            append_experience_reflection(&mut reply, "doc", revision, "published", &evidence, 1);
+            let (guidance, receipt) = reflection_text(&reply).rsplit_once('\n').unwrap();
+            assert!(guidance.lines().last().unwrap().contains("可直接忽略"));
+            assert_eq!(
+                serde_json::from_str::<Value>(receipt).unwrap(),
+                json!({"draft_id":"doc","revision":revision,"export_id":"published",
+                    "page_reviews":[{"section":1,"page":2,"reference":reference}]})
+            );
+        }
+    }
+
+    #[test]
+    fn text_receipt_prioritizes_compared_pages_without_truncating_structured_evidence() {
+        let mut reply = crate::reply("exported".into(), json!({}));
+        let evidence: Vec<_> = (1..=6)
+            .map(|page| json!({"section":1,"page":page,
+                "reference":{"revision":2,"review_id":format!("new-{page}")},
+                "earlier_reference":(page >= 5).then(|| json!({"revision":1,"review_id":format!("old-{page}")}))}))
+            .collect();
+        append_experience_reflection(&mut reply, "doc", 2, "published", &evidence, 6);
+        let (guidance, receipt) = reflection_text(&reply).rsplit_once('\n').unwrap();
+        let reflection = &reply.structured_content.as_ref().unwrap()["experience_reflection"];
+        assert_eq!(guidance, reflection["guidance"].as_str().unwrap());
+        assert_eq!(reflection["page_reviews"], json!(evidence));
+        let receipt: Value = serde_json::from_str(receipt).unwrap();
+        assert_eq!(receipt["omitted_page_reviews"], 2);
+        assert_eq!(
+            receipt["page_reviews"],
+            json!([
+                evidence[4], evidence[5],
+                {"section":1,"page":1,"reference":evidence[0]["reference"]},
+                {"section":1,"page":2,"reference":evidence[1]["reference"]}
+            ])
+        );
+    }
+
     #[test]
     fn reflection_offers_evidence_for_distinct_rules_and_allows_zero() {
         let mut reply = crate::reply("exported".into(), json!({}));
         append_experience_reflection(&mut reply, "doc", 1, "published", &[], 0);
         let none = &reply.structured_content.as_ref().unwrap()["experience_reflection"];
         assert!(none.get("tool").is_none());
+        assert_eq!(reflection_text(&reply), none["guidance"].as_str().unwrap());
         let samples =
             [json!({"section":1,"page":2,"reference":{"revision":3,"review_id":"verified"}})];
         append_experience_reflection(&mut reply, "doc", 3, "published", &samples, 1);
