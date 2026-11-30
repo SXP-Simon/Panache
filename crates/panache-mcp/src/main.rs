@@ -392,7 +392,7 @@ impl Panache {
 
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
-        description = "Resume a task with its pinned policy, candidate revisions, preview receipts, decisions and selected revision."
+        description = "Resume a task with its pinned policy, candidate revisions, preview receipts, decisions and selected revision. When the task has a selection, pass its export_arguments to export_handwriting."
     )]
     async fn read_rsi_task(&self, Parameters(input): Parameters<rsi::TaskQuery>) -> CallToolResult {
         self.storage_task(move |_, drafts| drafts.read_rsi(input))
@@ -401,7 +401,7 @@ impl Panache {
 
     #[tool(
         annotations(open_world_hint = false),
-        description = "Record one host decision at expected_step. For request_evidence, call preview_handwriting with rsi_task_id. For revise, pass the returned decision_id to the chosen edit tool as rsi_decision_id. Select a reviewed candidate for export or stop with remaining uncertainty."
+        description = "Record one host decision at expected_step. For request_evidence, call preview_handwriting with rsi_task_id. For revise, pass the returned decision_id to the chosen edit tool as rsi_decision_id. For select, pass the resulting export_arguments to export_handwriting to bind delivery to the selected revision. Stop with any remaining uncertainty."
     )]
     async fn advance_rsi_task(
         &self,
@@ -860,7 +860,11 @@ impl Panache {
             let finish = engine::export_blur::finish(input.export_blur_px, input.export_blur_gradient)?;
             let active_finish = finish.filter(|f| f.active());
             ensure!(matches!(format, Format::Zip) || active_finish.is_none(), "Nonzero PNG blur requires format=zip. For PDF, omit the blur settings or use zero strength.");
-            let draft = state.drafts.snapshot(&input.draft_id, input.revision)?;
+            let revision = match input.rsi_task_id.as_deref() {
+                Some(task_id) => Some(state.drafts.rsi_export_revision(task_id, &input.draft_id, input.revision)?),
+                None => input.revision,
+            };
+            let draft = state.drafts.snapshot(&input.draft_id, revision)?;
             let sections = state.drafts.sections(&input.draft_id, draft.revision, None)?;
             let reviewed_pages = draft.reviewed_pages()?;
             let mut unreviewed = Vec::new();
@@ -971,6 +975,12 @@ impl Panache {
             if let Some(application) = application {
                 metadata["experience_application"] = serde_json::to_value(application)?;
             }
+            let message = if let Some(task_id) = input.rsi_task_id {
+                metadata["rsi_task_id"] = json!(task_id);
+                format!("{message}\n\nRSI 任务 `{task_id}` 已按选定版本 {} 导出。", draft.revision)
+            } else {
+                message
+            };
             let mut result = reply(message, metadata);
             if input.include_file {
                 delivery::include_file(&mut result, file, &path, format);
