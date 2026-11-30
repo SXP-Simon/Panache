@@ -1,6 +1,6 @@
-use crate::{Panache, Paper, Save, State, Style, markdown, paper, reply};
+use crate::{Panache, Paper, Save, State, Style, experience::topic, markdown, paper, reply};
 use anyhow::{Result, ensure};
-use handwriting_core::Limits;
+use handwriting_core::{Limits, text::Node};
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
 
@@ -149,19 +149,33 @@ fn prepare_and_save(state: &State, input: &Save, mut style: Option<Style>) -> Re
     Ok(saved)
 }
 
+// A bare year/month is parsed as a fraction; don't use that node as evidence of math.
+fn calendar_month(numerator: &[Node], denominator: &[Node]) -> bool {
+    fn digits(nodes: &[Node]) -> Option<u32> {
+        nodes.iter().try_fold(0, |number, node| match node {
+            Node::Char(c) => Some(number * 10 + c.to_digit(10)?),
+            _ => None,
+        })
+    }
+    numerator.len() == 4
+        && (1..=2).contains(&denominator.len())
+        && digits(numerator).is_some_and(|year| (1900..=2100).contains(&year))
+        && digits(denominator).is_some_and(|month| (1..=12).contains(&month))
+}
+
 fn formula_needs_preview(markdown: &str, prepared: &str) -> bool {
     markdown.match_indices('$').take(2).count() == 2
         || [r"\frac", r"\dfrac", r"\tfrac", r"\sqrt", r"\(", r"\["]
             .iter()
             .any(|marker| markdown.contains(marker))
         || (prepared.contains('/') || prepared.contains('√'))
-            && handwriting_core::text::parse(prepared).iter().any(|node| {
-                matches!(
-                    node,
-                    handwriting_core::text::Node::Fraction(..)
-                        | handwriting_core::text::Node::Radical(..)
-                )
-            })
+            && handwriting_core::text::parse(prepared)
+                .iter()
+                .any(|node| match node {
+                    Node::Fraction(n, d) => !calendar_month(n, d),
+                    Node::Radical(..) => true,
+                    _ => false,
+                })
 }
 
 /// Compact hints from the actual paper and prepared section. The host adds task intent.
@@ -184,36 +198,34 @@ pub(super) fn experience_topics(
     prepared: &str,
     markdown: &str,
 ) -> Vec<&'static str> {
-    let mut tags = vec!["homework"];
+    let mut tags = vec![topic::HOMEWORK];
     if let Some(paper) = paper {
-        tags.push("imported-paper");
+        tags.push(topic::IMPORTED_PAPER);
         if paper.photo_size.is_some() {
-            tags.push("photographed-paper");
+            tags.push(topic::PHOTOGRAPHED_PAPER);
         }
     }
     if matches!(style.paper, Paper::Ruled) || paper.is_some_and(|p| p.ruled) {
-        tags.push("ruled-paper");
+        tags.push(topic::RULED_PAPER);
     }
     if matches!(style.paper, Paper::Grid) {
-        tags.push("grid-paper");
+        tags.push(topic::GRID_PAPER);
     }
     if prepared.contains('⟦') {
-        tags.push("table");
+        tags.push(topic::TABLE);
     }
     if prepared.contains("\\begin{circuitikz}[flowchart]") {
-        tags.push("flowchart");
+        tags.push(topic::FLOWCHART);
     }
     if prepared.contains("](data:image/") {
-        tags.push("illustration");
+        tags.push(topic::ILLUSTRATION);
     }
     if prepared.contains('=')
         || prepared.contains(")/(")
-        || markdown.contains("$$")
         || prepared.contains(r"\frac{")
-        || markdown.contains(r"\frac{")
-        || (markdown.contains(r"\(") && markdown.contains(r"\)"))
+        || formula_needs_preview(markdown, prepared)
     {
-        tags.push("formula");
+        tags.push(topic::FORMULA);
     }
     tags
 }
@@ -263,6 +275,56 @@ mod tests {
         assert!(formula_needs_preview("18/6", "18/6"));
         assert!(!formula_needs_preview("输入 / 输出", "输入 / 输出"));
         assert!(!formula_needs_preview("目录", "目录"));
+    }
+
+    #[test]
+    fn formula_topics_cover_markdown_and_prepared_notation_but_not_plain_slashes() {
+        let style = Style::default();
+        for (markdown, prepared) in [
+            ("$x^2$", "x²"),
+            (r"\sqrt{12}", "√12"),
+            (r"\dfrac{3}{4}", "¾"),
+            (r"\tfrac{1}{2}", "½"),
+            ("", "18/6"),
+            ("", "√12"),
+            ("", r"\frac{1}{2}"),
+        ] {
+            assert!(
+                experience_topics(&style, None, prepared, markdown).contains(&"formula"),
+                "{markdown:?} / {prepared:?}"
+            );
+        }
+        assert_eq!(
+            experience_topics(&style, None, "输入 / 输出", "输入 / 输出"),
+            ["homework"]
+        );
+    }
+
+    #[test]
+    fn calendar_slashes_do_not_prompt_formula_review_or_hide_real_math() {
+        let style = Style::default();
+        for (markdown, prepared, expected) in [
+            ("日期：2026/11/30", "日期：2026/11/30", false),
+            ("2026/11 作业", "2026/11 作业", false),
+            ("2026/01", "2026/01", false),
+            ("2026/13", "2026/13", true),
+            ("18/6", "18/6", true),
+            ("2026/11 作业：3/4", "2026/11 作业：3/4", true),
+            ("$x^2$", "x²", true),
+            (r"\sqrt{12}", "√12", true),
+            (r"\dfrac{3}{4}", "¾", true),
+        ] {
+            assert_eq!(
+                formula_needs_preview(markdown, prepared),
+                expected,
+                "{markdown}"
+            );
+            assert_eq!(
+                experience_topics(&style, None, prepared, markdown).contains(&topic::FORMULA),
+                expected,
+                "{markdown}"
+            );
+        }
     }
 
     #[test]

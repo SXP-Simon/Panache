@@ -180,7 +180,7 @@ async def exercise(binary, home):
         boundary, offer, _ = await delivered(
             author,
             "Equivalent notation",
-            "Six plants for three trays. 6 / 3 = 2 plants per tray.",
+            "Three trays each have $x^2$ plants. What is the average per tray?",
         )
         assert offer["read_candidate"]["arguments"]["rule_id"] == rule_id
         assert offer["validation"]["possible_kinds"] == ["boundary"]
