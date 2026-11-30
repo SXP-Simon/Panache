@@ -129,8 +129,17 @@ pub(super) fn append_experience_reflection(
 }
 
 pub(super) fn append_experience_validation(reply: &mut CallToolResult, offer: serde_json::Value) {
+    let scope_hint = if offer
+        .get("extra_tags")
+        .and_then(|tags| tags.as_array())
+        .is_some_and(|tags| !tags.is_empty())
+    {
+        "请先核对候选的细分标签（extra_tags）；与本次作业无关就跳过。"
+    } else {
+        ""
+    };
     reply.content.push(ContentBlock::text(format!(
-        "文件已生成，可按原样交付。若这就是本次已经核对的主题，请用 read_candidate 看候选的适用条件，有直接证据再提交验证。这一步和本次是否总结新经验是两回事，可以跳过。\n{offer}"
+        "文件已生成，可按原样交付。若这就是本次已经核对的主题，请用 read_candidate 看候选的适用条件，有直接证据再提交验证。这一步和本次是否总结新经验是两回事，可以跳过。{scope_hint}\n{offer}"
     )));
     reply.structured_content.as_mut().unwrap()["experience_validation"] = offer;
 }
@@ -187,6 +196,29 @@ mod tests {
                 {"section":1,"page":2,"reference":evidence[1]["reference"]}
             ])
         );
+    }
+
+    #[test]
+    fn validation_text_flags_narrower_scope_only_when_present() {
+        for (offer, has_hint) in [
+            (json!({"matched_tags":["formula"]}), false),
+            (
+                json!({"matched_tags":["formula"],"extra_tags":["matrix"]}),
+                true,
+            ),
+        ] {
+            let mut reply = crate::reply("exported".into(), json!({}));
+            append_experience_validation(&mut reply, offer.clone());
+            let ContentBlock::Text(block) = &reply.content[1] else {
+                panic!("expected a text validation offer");
+            };
+            let (prompt, payload) = block.text.split_once('\n').unwrap();
+            assert_eq!(prompt.contains("extra_tags"), has_hint);
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(payload).unwrap(),
+                offer
+            );
+        }
     }
 
     #[test]

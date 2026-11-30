@@ -346,6 +346,25 @@ fn instruction_identity_preserves_case_and_internal_whitespace() -> Result<()> {
 }
 
 #[test]
+fn recording_reports_only_normalized_extra_tags_on_the_rules_that_have_them() -> Result<()> {
+    let (_home, db) = fixture()?;
+    let source = draft(&db, "source", "source")?;
+    let mut request = record(&source, " Formula ");
+    let canonical = db.record_experience(args(request.clone()))?;
+    assert!(canonical.get("canonical_topics").is_none());
+    assert!(canonical["rules"][0].get("extra_tags").is_none());
+
+    let mut narrower = request["rules"][0].clone();
+    narrower["tags"] = json!([" Formula ", " Matrix ", "matrix"]);
+    request["rules"].as_array_mut().unwrap().push(narrower);
+    let mixed = db.record_experience(args(request))?;
+    assert_eq!(mixed["canonical_topics"], json!(topic::CANONICAL));
+    assert!(mixed["rules"][0].get("extra_tags").is_none());
+    assert_eq!(mixed["rules"][1]["extra_tags"], json!(["matrix"]));
+    Ok(())
+}
+
+#[test]
 fn validation_matches_structural_topics_and_prefers_rules_without_extra_tags() -> Result<()> {
     let (_home, db) = fixture()?;
     let source = draft(&db, "source", "source")?;
@@ -376,19 +395,17 @@ fn validation_matches_structural_topics_and_prefers_rules_without_extra_tags() -
     }
     assert!(offer()?.is_none());
 
-    let fraction = add(&["homework", "formula", "fraction"])?;
+    let matrix = add(&["homework", "formula", "matrix"])?;
     let candidate = offer()?.unwrap();
-    assert_eq!(
-        candidate["read_candidate"]["arguments"]["rule_id"],
-        fraction
-    );
+    assert_eq!(candidate["read_candidate"]["arguments"]["rule_id"], matrix);
     assert_eq!(candidate["matched_tags"], json!(["formula", "homework"]));
+    assert_eq!(candidate["extra_tags"], json!(["matrix"]));
 
     let exact = add(&["homework", "formula"])?;
-    assert_eq!(
-        offer()?.unwrap()["read_candidate"]["arguments"]["rule_id"],
-        exact
-    );
+    let candidate = offer()?.unwrap();
+    assert_eq!(candidate["read_candidate"]["arguments"]["rule_id"], exact);
+    assert_eq!(candidate["matched_tags"], json!(["formula", "homework"]));
+    assert!(candidate.get("extra_tags").is_none());
     Ok(())
 }
 
