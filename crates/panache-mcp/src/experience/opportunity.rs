@@ -1,4 +1,4 @@
-use super::{Drafts, Result, Value, json, json_column};
+use super::{Drafts, Result, Value, json, json_column, topic};
 use rusqlite::OptionalExtension;
 
 impl Drafts {
@@ -22,22 +22,31 @@ impl Drafts {
                     ) AS changed
                 FROM json_each(:pages)
             ),
+            canonical(tag) AS (SELECT value FROM json_each(:topics)),
+            pending AS (
+                SELECT r.id,
+                    count(c.tag) FILTER (WHERE c.tag<>:homework) AS canonical_specificity,
+                    count(*) FILTER (WHERE c.tag IS NULL) AS extra_tags,
+                    json_group_array(c.tag ORDER BY c.tag) FILTER (WHERE c.tag IS NOT NULL) AS matched_tags
+                FROM experience_rules r JOIN experience_tags t ON t.rule_id=r.id
+                LEFT JOIN canonical c ON c.tag=t.tag
+                WHERE r.status='pending' GROUP BY r.id
+            ),
             eligible AS (
-                SELECT r.id, p.data,
+                SELECT r.*, p.data,
                     NOT EXISTS (SELECT 1 FROM experience_cases
                         WHERE rule_id=r.id AND role='positive' AND passed=1) AS needs_positive,
                     NOT EXISTS (SELECT 1 FROM experience_cases
                         WHERE rule_id=r.id AND role='boundary' AND passed=1) AS needs_boundary,
-                    p.changed,
-                    (SELECT count(*) FROM experience_tags WHERE rule_id=r.id AND tag<>'homework') AS specificity
-                FROM pages p JOIN experience_rules r ON r.status='pending'
-                WHERE EXISTS (
+                    p.changed
+                FROM pages p CROSS JOIN pending r
+                WHERE r.canonical_specificity>0 AND EXISTS (
                     SELECT 1 FROM export_files WHERE id=:export AND published=1
                     AND draft=:draft AND revision=:revision
                 )
                 AND NOT EXISTS (
-                    SELECT 1 FROM experience_tags t WHERE t.rule_id=r.id
-                    AND t.tag NOT IN (SELECT value FROM json_each(p.data,'$.tags'))
+                    SELECT 1 FROM json_each(r.matched_tags)
+                    WHERE value NOT IN (SELECT value FROM json_each(p.data,'$.tags'))
                 )
                 AND NOT EXISTS (
                     SELECT 1 FROM experience_cases c WHERE c.rule_id=r.id AND (
@@ -49,16 +58,16 @@ impl Drafts {
                     )
                 )
             )
-            SELECT id, data, needs_positive AND changed, needs_boundary,
-                (SELECT json_group_array(tag) FROM experience_tags WHERE rule_id=eligible.id)
+            SELECT id, data, needs_positive AND changed, needs_boundary, matched_tags
             FROM eligible
-            WHERE specificity>0 AND (needs_boundary OR (needs_positive AND changed))
-            ORDER BY (needs_positive + needs_boundary), (needs_positive AND changed) DESC,
-                specificity DESC, id, json_extract(data,'$.section'), json_extract(data,'$.page')
+            WHERE needs_boundary OR (needs_positive AND changed)
+            ORDER BY (needs_positive + needs_boundary), extra_tags ASC, (needs_positive AND changed) DESC,
+                canonical_specificity DESC, id, json_extract(data,'$.section'), json_extract(data,'$.page')
             LIMIT 1";
         let pages = serde_json::to_string(pages)?;
         let selected = db.query_row(query, rusqlite::named_params! {
             ":draft": draft_id, ":revision": revision, ":export": export_id, ":pages": pages,
+            ":topics": serde_json::to_string(topic::CANONICAL)?, ":homework": topic::HOMEWORK,
         }, |row| {
             Ok((
                 row.get::<_, String>(0)?,

@@ -346,6 +346,53 @@ fn instruction_identity_preserves_case_and_internal_whitespace() -> Result<()> {
 }
 
 #[test]
+fn validation_matches_structural_topics_and_prefers_rules_without_extra_tags() -> Result<()> {
+    let (_home, db) = fixture()?;
+    let source = draft(&db, "source", "source")?;
+    let page = draft(&db, "independent formula", "formula-page")?;
+    let add = |tags: &[&str]| -> Result<Value> {
+        let mut req = record(&source, tags[0]);
+        req["rules"][0]["tags"] = json!(tags);
+        Ok(db.record_experience(args(req))?["rules"][0]["rule_id"].clone())
+    };
+    let offer = || {
+        db.validation_opportunity(
+            page["draft_id"].as_str().unwrap(),
+            1,
+            page["export_id"].as_str().unwrap(),
+            &[json!({"section":1,"page":1,"reference":page["reviews"][0],
+                "pixel_sha256":"formula-page","tags":["homework","formula"]})],
+        )
+    };
+
+    for tags in [
+        &["homework", "table", "alignment"][..],
+        &["homework", "formula", "photographed-paper"],
+        &["homework"],
+        &["homework", "misc"],
+        &["misc"],
+    ] {
+        add(tags)?;
+    }
+    assert!(offer()?.is_none());
+
+    let fraction = add(&["homework", "formula", "fraction"])?;
+    let candidate = offer()?.unwrap();
+    assert_eq!(
+        candidate["read_candidate"]["arguments"]["rule_id"],
+        fraction
+    );
+    assert_eq!(candidate["matched_tags"], json!(["formula", "homework"]));
+
+    let exact = add(&["homework", "formula"])?;
+    assert_eq!(
+        offer()?.unwrap()["read_candidate"]["arguments"]["rule_id"],
+        exact
+    );
+    Ok(())
+}
+
+#[test]
 fn offers_one_pending_rule_for_a_published_independent_review() -> Result<()> {
     let (_home, db) = fixture()?;
     let source = draft(&db, "source", "source")?;

@@ -14,6 +14,29 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
+pub(crate) mod topic {
+    pub const HOMEWORK: &str = "homework";
+    pub const IMPORTED_PAPER: &str = "imported-paper";
+    pub const PHOTOGRAPHED_PAPER: &str = "photographed-paper";
+    pub const RULED_PAPER: &str = "ruled-paper";
+    pub const GRID_PAPER: &str = "grid-paper";
+    pub const TABLE: &str = "table";
+    pub const FLOWCHART: &str = "flowchart";
+    pub const ILLUSTRATION: &str = "illustration";
+    pub const FORMULA: &str = "formula";
+    pub const CANONICAL: &[&str] = &[
+        HOMEWORK,
+        IMPORTED_PAPER,
+        PHOTOGRAPHED_PAPER,
+        RULED_PAPER,
+        GRID_PAPER,
+        TABLE,
+        FLOWCHART,
+        ILLUSTRATION,
+        FORMULA,
+    ];
+}
+
 pub(crate) fn initialize(db: &rusqlite::Transaction<'_>) -> Result<()> {
     db.execute_batch("
         CREATE TABLE IF NOT EXISTS experience_rules (

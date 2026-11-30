@@ -1,4 +1,4 @@
-use crate::{Panache, Paper, Save, State, Style, markdown, paper, reply};
+use crate::{Panache, Paper, Save, State, Style, experience::topic, markdown, paper, reply};
 use anyhow::{Result, ensure};
 use handwriting_core::Limits;
 use rmcp::model::CallToolResult;
@@ -184,36 +184,34 @@ pub(super) fn experience_topics(
     prepared: &str,
     markdown: &str,
 ) -> Vec<&'static str> {
-    let mut tags = vec!["homework"];
+    let mut tags = vec![topic::HOMEWORK];
     if let Some(paper) = paper {
-        tags.push("imported-paper");
+        tags.push(topic::IMPORTED_PAPER);
         if paper.photo_size.is_some() {
-            tags.push("photographed-paper");
+            tags.push(topic::PHOTOGRAPHED_PAPER);
         }
     }
     if matches!(style.paper, Paper::Ruled) || paper.is_some_and(|p| p.ruled) {
-        tags.push("ruled-paper");
+        tags.push(topic::RULED_PAPER);
     }
     if matches!(style.paper, Paper::Grid) {
-        tags.push("grid-paper");
+        tags.push(topic::GRID_PAPER);
     }
     if prepared.contains('⟦') {
-        tags.push("table");
+        tags.push(topic::TABLE);
     }
     if prepared.contains("\\begin{circuitikz}[flowchart]") {
-        tags.push("flowchart");
+        tags.push(topic::FLOWCHART);
     }
     if prepared.contains("](data:image/") {
-        tags.push("illustration");
+        tags.push(topic::ILLUSTRATION);
     }
     if prepared.contains('=')
         || prepared.contains(")/(")
-        || markdown.contains("$$")
         || prepared.contains(r"\frac{")
-        || markdown.contains(r"\frac{")
-        || (markdown.contains(r"\(") && markdown.contains(r"\)"))
+        || formula_needs_preview(markdown, prepared)
     {
-        tags.push("formula");
+        tags.push(topic::FORMULA);
     }
     tags
 }
@@ -263,6 +261,29 @@ mod tests {
         assert!(formula_needs_preview("18/6", "18/6"));
         assert!(!formula_needs_preview("输入 / 输出", "输入 / 输出"));
         assert!(!formula_needs_preview("目录", "目录"));
+    }
+
+    #[test]
+    fn formula_topics_cover_markdown_and_prepared_notation_but_not_plain_slashes() {
+        let style = Style::default();
+        for (markdown, prepared) in [
+            ("$x^2$", "x²"),
+            (r"\sqrt{12}", "√12"),
+            (r"\dfrac{3}{4}", "¾"),
+            (r"\tfrac{1}{2}", "½"),
+            ("", "18/6"),
+            ("", "√12"),
+            ("", r"\frac{1}{2}"),
+        ] {
+            assert!(
+                experience_topics(&style, None, prepared, markdown).contains(&"formula"),
+                "{markdown:?} / {prepared:?}"
+            );
+        }
+        assert_eq!(
+            experience_topics(&style, None, "输入 / 输出", "输入 / 输出"),
+            ["homework"]
+        );
     }
 
     #[test]

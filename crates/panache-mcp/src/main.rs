@@ -872,9 +872,7 @@ impl Panache {
             let reflect = draft.style.homework && !state.preserve_reviews;
             let mut evidence = Vec::new();
             let topics = if reflect {
-                sections.iter().map(|section| {
-                    (section.number, save::experience_topics(&draft.style, draft.paper.as_ref(), &section.text, ""))
-                }).collect::<std::collections::BTreeMap<_,_>>()
+                draft.experience_topics(&sections)?
             } else {
                 Default::default()
             };

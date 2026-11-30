@@ -85,6 +85,29 @@ pub struct Snapshot<'a> {
 }
 
 impl Snapshot<'_> {
+    pub fn experience_topics(
+        &self,
+        sections: &[Section],
+    ) -> Result<std::collections::BTreeMap<u32, Vec<&'static str>>> {
+        let db = self.drafts.connect()?;
+        let mut source =
+            db.prepare("SELECT source FROM sections WHERE draft=? AND number=? AND revision=?")?;
+        sections
+            .iter()
+            .map(|s| {
+                let tags = source.query_row(params![self.id, s.number, s.version], |r| {
+                    Ok(crate::save::experience_topics(
+                        &self.style,
+                        self.paper.as_ref(),
+                        &s.text,
+                        r.get_ref(0)?.as_str()?,
+                    ))
+                })?;
+                Ok((s.number, tags))
+            })
+            .collect()
+    }
+
     pub fn font_name(&self) -> &str {
         self.controls
             .get("font")
