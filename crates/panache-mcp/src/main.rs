@@ -647,14 +647,14 @@ impl Panache {
     }
 
     #[tool(
-        description = "Create a draft from text or a problem supplied in chat. To show its first page, save first, then preview. Saves Markdown without rendering. For schoolwork with or without a photo, set style.homework=true. For a local text change try replace_section_text first to check saved placements. For new flowcharts use \\begin{circuitikz}[flowchart] with node[rectangle], node[diamond] or node[circle] and \\draw[->] connections. The labels and outlines use the manuscript pen. Keep the diagram at natural scale. On a photo inspect diagram_perspective_check: compare its whole frame and labels with the local paper plane, both across and down the sheet, as well as their pen weight. On creation, optionally import a local stationery image with paper_path. Append or revise a section with expected_revision. Each section starts a new page. Keep the returned draft_id and revision. Returns detected paper.alignment."
+        description = "Create a draft from text or a problem supplied in chat. To show its first page, save first, then preview. Saves Markdown without rendering. For schoolwork with or without a photo, set style.homework=true. Use replace_section_text for a local change in a wholly plain section. For a section with formulas, code or other markup, read the exact source before updating. For new flowcharts use \\begin{circuitikz}[flowchart] with node[rectangle], node[diamond] or node[circle] and \\draw[->] connections. The labels and outlines use the manuscript pen. Keep the diagram at natural scale. On a photo inspect diagram_perspective_check: compare its whole frame and labels with the local paper plane, both across and down the sheet, as well as their pen weight. On creation, optionally import a local stationery image with paper_path. Append or revise a section with expected_revision. Each section starts a new page. Keep the returned draft_id and revision. Returns detected paper.alignment."
     )]
     async fn save_section(&self, Parameters(input): Parameters<Save>) -> CallToolResult {
         tool_result(save::run(self, input).await)
     }
 
     #[tool(
-        description = "Replace one whole line in an existing section at its current revision without resending Markdown or inline images. The entire section must consist of blank-line-separated blocks: single lines of letters (including Han characters), digits and interior ASCII spaces, or validated standalone embedded images. Try this first even when formatting is uncertain. On refusal follow the returned recovery instructions."
+        description = "Replace one whole line in an existing section at its current revision without resending Markdown or inline images. The entire section must consist of blank-line-separated blocks: single lines of letters (including Han characters), digits and interior ASCII spaces, or validated standalone embedded images. Skip this shortcut for sections containing formulas, code, headings or other formatting. On refusal follow the recovery instructions. Retry only when the result requests retry_plain=true."
     )]
     async fn replace_section_text(
         &self,

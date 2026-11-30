@@ -5,6 +5,7 @@ use rmcp::model::CallToolResult;
 
 const RETRY_PLAIN: &str = "Nothing was saved. Retry replace_section_text with the same arguments plus retry_plain=true. The server will check the complete stored section and keep inline images verbatim.";
 const KEEP_SOURCE: &str = "Nothing was saved. Leave the draft intact if the requested change or preservation of the remaining content cannot be verified.";
+const READ_SOURCE: &str = "Nothing was saved. Read the complete section with read_section(view=source) at this revision. Use save_section with the same expected_revision only if you can preserve the remaining source and its intended layout.";
 
 pub(super) async fn run(server: &Panache, input: ReplaceText) -> Result<CallToolResult> {
     ensure!(input.old_text != input.new_text, "Replacement is unchanged");
@@ -17,8 +18,8 @@ pub(super) async fn run(server: &Panache, input: ReplaceText) -> Result<CallTool
     let saved = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let (source, prepared) = state.drafts.plain_replacement_source(&input)?;
-        validate_operand(&input.old_text, input.retry_plain)?;
-        validate_operand(&input.new_text, input.retry_plain)?;
+        let old_needs_retry = validate_operand(&input.old_text)?;
+        let new_needs_retry = validate_operand(&input.new_text)?;
         let limits = Limits::default();
         ensure!(
             source.chars().count() <= limits.max_text_chars
@@ -26,19 +27,23 @@ pub(super) async fn run(server: &Panache, input: ReplaceText) -> Result<CallTool
             "Section too long"
         );
         let new_source = replace_standalone_line(&source, &input.old_text, &input.new_text)?;
-        let raw_images = simple_document(&source, input.retry_plain)?;
+        let document = simple_document(&source)?;
         ensure!(
             new_source.chars().count() <= limits.max_text_chars,
             "Section too long"
         );
         let expected = replace_standalone_line(&prepared, &input.old_text, &input.new_text)
             .context("Cannot prove the same line in the prepared document")?;
+        ensure!(
+            input.retry_plain || !(old_needs_retry || new_needs_retry || document.has_punctuation),
+            "Ordinary punctuation or a long replacement line requires opt-in. {RETRY_PLAIN}"
+        );
         let updated = markdown::prepare(&state.worker, &new_source)?;
         handwriting_core::validate_document(&updated, &limits)?;
         ensure!(
             updated == expected
-                && raw_images == images(text::parse(&prepared))
-                && raw_images == images(text::parse(&updated)),
+                && document.images == images(text::parse(&prepared))
+                && document.images == images(text::parse(&updated)),
             "Cannot prove only the requested plain line changed. {KEEP_SOURCE}"
         );
         let update = Save {
@@ -76,17 +81,13 @@ fn plain_line(line: &str, with_punctuation: bool) -> bool {
         })
 }
 
-fn validate_operand(line: &str, retry: bool) -> Result<()> {
+fn validate_operand(line: &str) -> Result<bool> {
     let length = line.chars().count();
     ensure!(
         plain_line(line, true) && length <= Limits::default().max_text_chars,
         "Use a single plain-text paragraph. {KEEP_SOURCE}"
     );
-    ensure!(
-        retry || (length <= 160 && plain_line(line, false)),
-        "{RETRY_PLAIN}"
-    );
-    Ok(())
+    Ok(length > 160 || !plain_line(line, false))
 }
 
 fn replace_standalone_line(document: &str, old: &str, new: &str) -> Result<String> {
@@ -120,10 +121,15 @@ fn images(nodes: Vec<text::Node>) -> Vec<(String, String)> {
         .collect()
 }
 
-// This opt-in operation accepts only an intentionally small source grammar;
-// it is not an alternate parser for arbitrary Markdown.
-fn simple_document(source: &str, retry: bool) -> Result<Vec<(String, String)>> {
-    let mut result = Vec::new();
+#[derive(Default)]
+struct PlainDocument {
+    images: Vec<(String, String)>,
+    has_punctuation: bool,
+}
+
+// Classify the complete section before offering a retry for otherwise supported text.
+fn simple_document(source: &str) -> Result<PlainDocument> {
+    let mut document = PlainDocument::default();
     let mut previous = false;
     for line in source.split('\n') {
         if line.is_empty() {
@@ -132,36 +138,33 @@ fn simple_document(source: &str, retry: bool) -> Result<Vec<(String, String)>> {
         }
         ensure!(
             !previous,
-            "Only standalone one-line paragraphs are supported. {KEEP_SOURCE}"
+            "Only standalone one-line paragraphs are supported. {READ_SOURCE}"
         );
         previous = true;
         if plain_line(line, true) {
-            ensure!(
-                retry || plain_line(line, false),
-                "Unsupported markup in plain text. {RETRY_PLAIN}"
-            );
+            document.has_punctuation |= !plain_line(line, false);
             continue;
         }
         ensure!(
             line.starts_with("!["),
-            "Unsupported markup near the replacement. {KEEP_SOURCE}"
+            "Unsupported markup in this section. {READ_SOURCE}"
         );
         let mut nodes = text::parse(line).into_iter();
         let Some(text::Node::Image { alt, data }) = nodes.next() else {
-            anyhow::bail!("Only single-line embedded images are supported");
+            anyhow::bail!("Only single-line embedded images are supported. {READ_SOURCE}");
         };
         ensure!(
             nodes.next().is_none(),
-            "Only single-line embedded images are supported"
+            "Only single-line embedded images are supported. {READ_SOURCE}"
         );
         ensure!(
             line == format!("![{alt}]({data})")
                 && handwriting_core::review_text(line) == format!("![{alt}](attachment)"),
-            "Only validated inline image data is supported"
+            "Only validated inline image data is supported. {READ_SOURCE}"
         );
-        result.push((alt, data));
+        document.images.push((alt, data));
     }
-    Ok(result)
+    Ok(document)
 }
 
 #[cfg(test)]
@@ -186,16 +189,14 @@ mod tests {
 
     #[test]
     fn only_standalone_prose_and_real_inline_data() {
-        assert!(
-            simple_document("Alpha\n\n![图](data:image/png;base64,AAAA)\n\nBeta", false).is_ok()
-        );
+        assert!(simple_document("Alpha\n\n![图](data:image/png;base64,AAAA)\n\nBeta").is_ok());
         for unsupported in [
             "Alpha\nBeta",
             "Alpha\n\n```\nBeta\n```",
             "Alpha\n\n![p](local.png)",
             "https://example.test\n\nBeta",
         ] {
-            assert!(simple_document(unsupported, true).is_err(), "{unsupported}");
+            assert!(simple_document(unsupported).is_err(), "{unsupported}");
         }
     }
 }

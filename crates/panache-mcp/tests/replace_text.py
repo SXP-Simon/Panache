@@ -97,7 +97,7 @@ async def regression(binary, fonts, worker):
                                     "expected_revision": 1, "old_text": "WORD", "new_text": "OTHER"}, "ambiguous")
 
             for markdown, expected_error in [
-                ("踏青真好。\n\n春天", "Unsupported markup"),
+                ("踏青真好。\n\n春天", "retry_plain=true"),
                 ("春天\n\n初春天气", "ambiguous"),
             ]:
                 draft = (await call("save_section", markdown=markdown)).structuredContent
@@ -110,8 +110,7 @@ async def regression(binary, fonts, worker):
             draft = (await call("save_section", markdown=punctuated)).structuredContent
             target = {"draft_id": draft["draft_id"], "section": 1}
             edit = {**target, "expected_revision": 1, "old_text": "Sample 715", "new_text": "Sample 716"}
-            guidance = await reject_unchanged(edit, "Unsupported markup")
-            assert "retry_plain=true" in guidance
+            await reject_unchanged(edit, "retry_plain=true")
             await call("replace_section_text", **edit, retry_plain=True)
             saved = (await call("read_section", **target, revision=2, view="source", limit=4000)).structuredContent
             assert saved["markdown"] == punctuated.replace("Sample 715", "Sample 716")
@@ -137,6 +136,14 @@ async def regression(binary, fonts, worker):
             unsupported = (await call("save_section", markdown="# Notes\n\nSample 715")).structuredContent
             await reject_unchanged(edit | {"draft_id": unsupported["draft_id"], "retry_plain": True},
                                    "Unsupported markup")
+            mixed = (await call("save_section", markdown="Lab notes.\n\nSample 715\n\n$18/6$\n\n" + r"`\frac{9}{4}`")).structuredContent
+            for replacement in ("Sample 716", "Sample 716."):
+                warning = await reject_unchanged(
+                    edit | {"draft_id": mixed["draft_id"], "new_text": replacement},
+                    "Unsupported markup",
+                )
+                assert "read_section(view=source)" in warning and "save_section" in warning
+                assert "retry_plain=true" not in warning
             print("Verified exact edits and image preservation, punctuation and long-line retries, "
                   "and unchanged drafts after protected, ambiguous, unsupported and stale requests.")
 
