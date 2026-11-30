@@ -58,6 +58,7 @@ fn task_links_edits_and_evidence_to_the_exact_revision_and_survives_restart() ->
     let id = create(&d)?;
     let other = create(&d)?;
     let t = start(&d, &id, "pilot-v1")?;
+    assert!(d.rsi_export_revision(&t, &id, None).is_err());
     let first = receipt(&d, &id, 1)?;
     let alien = receipt(&d, &other, 1)?;
     assert!(decide(&d, &t, 0, 1, "revise", &[&alien]).is_err());
@@ -92,6 +93,14 @@ fn task_links_edits_and_evidence_to_the_exact_revision_and_survives_restart() ->
     assert_eq!(selected["candidate_revisions"], json!([1, 2]));
     assert_eq!(selected["decisions"][0]["result_revision"], 2);
     assert_eq!(selected["selected_revision"], 1);
+    assert_eq!(
+        selected["export_arguments"],
+        json!({"draft_id":id,"rsi_task_id":t,"revision":1})
+    );
+    assert_eq!(d.rsi_export_revision(&t, &id, None)?, 1);
+    assert_eq!(d.rsi_export_revision(&t, &id, Some(1))?, 1);
+    assert!(d.rsi_export_revision(&t, &id, Some(2)).is_err());
+    assert!(d.rsi_export_revision(&t, &other, None).is_err());
     assert!(decide(&d, &t, 3, 2, "select", &[&second]).is_err());
     Ok(())
 }
