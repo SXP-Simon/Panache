@@ -14,6 +14,23 @@ pub(crate) struct Report {
     ignored_count: usize,
 }
 
+impl Report {
+    pub(crate) fn receipt_text(&self) -> String {
+        if !self.recorded {
+            return format!("作业经验采用声明未入档，忽略 {} 项。", self.ignored_count);
+        }
+        if self.applied_experience_ids.is_empty() {
+            return "已记录宿主声明本次未采用作业经验。".into();
+        }
+        format!(
+            "已记录宿主声明采用的 {} 条作业经验，忽略 {} 项。经验 ID {}。",
+            self.applied_experience_ids.len(),
+            self.ignored_count,
+            self.applied_experience_ids.join(", ")
+        )
+    }
+}
+
 pub(super) fn initialize(db: &Transaction<'_>) -> Result<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS experience_application_reports(

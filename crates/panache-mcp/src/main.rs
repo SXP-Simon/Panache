@@ -977,7 +977,7 @@ impl Panache {
                     evidence
                 } else { comparison };
             }
-            let message = format!("已导出 **{pages} 页**（版本 {}）。该版已有 {reviewed}/{pages} 页复盘证据。{warning}{remaining}{pixel_warning}\n\n运行 Panache 的电脑上的文件：`{}`", draft.revision, path.display());
+            let mut message = format!("已导出 **{pages} 页**（版本 {}）。该版已有 {reviewed}/{pages} 页复盘证据。{warning}{remaining}{pixel_warning}\n\n运行 Panache 的电脑上的文件：`{}`", draft.revision, path.display());
             let mut metadata = json!({
                 "draft_id": input.draft_id, "revision": draft.revision, "export_id": export_id, "path": path, "pages": pages, "review": review,
             });
@@ -985,6 +985,8 @@ impl Panache {
                 finish.write_metadata(&mut metadata);
             }
             if let Some(application) = application {
+                message.push_str("\n\n");
+                message.push_str(&application.receipt_text());
                 metadata["experience_application"] = serde_json::to_value(application)?;
             }
             let mut result = reply(message, metadata);

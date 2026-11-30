@@ -110,11 +110,21 @@ async def run(binary, root, baseline=None):
             draft = await result(client, "save_section", markdown="十二颗种子平均分四组。12 / 4 = 3。",
                                  style={"homework": True, "seed": 141})
         key = {"draft_id": draft["draft_id"], "revision": draft["revision"]}
-        old = await result(client, "export_handwriting", **key)
+        async def export(**args):
+            response = await client.call_tool("export_handwriting", {**key, **args})
+            assert not response.isError, response.content
+            return response.structuredContent, response.content[0].text
+
+        old, default_text = await export()
         assert "experience_application" not in old and not report_rows(home)
-        empty = await result(client, "export_handwriting", **key, applied_experience_ids=[])
-        filtered = await result(client, "export_handwriting", **key,
-                                applied_experience_ids=[active, active, retired, pending, rejected, UNKNOWN])
+        assert "作业经验采用声明" not in default_text and "已记录宿主声明" not in default_text
+        empty, empty_text = await export(applied_experience_ids=[])
+        assert "已记录宿主声明本次未采用作业经验" in empty_text
+        filtered, filtered_text = await export(
+            applied_experience_ids=[active, active, retired, pending, rejected, UNKNOWN],
+        )
+        assert "1 条作业经验，忽略 5 项" in filtered_text and filtered_text.count(active) == 1
+        assert not any(rule in filtered_text for rule in (retired, pending, rejected, UNKNOWN))
         assert empty["experience_application"] == {
             "basis": "host_report", "recorded": True, "applied_experience_ids": [], "ignored_count": 0,
         }
@@ -122,7 +132,8 @@ async def run(binary, root, baseline=None):
             "basis": "host_report", "recorded": True, "applied_experience_ids": [active], "ignored_count": 5,
         }
         for args in ([retired, pending, rejected, UNKNOWN], [active] * 17):
-            bad = await result(client, "export_handwriting", **key, applied_experience_ids=args)
+            bad, bad_text = await export(applied_experience_ids=args)
+            assert f"作业经验采用声明未入档，忽略 {len(args)} 项" in bad_text
             assert not bad["experience_application"]["recorded"]
             assert bad["experience_application"]["ignored_count"] == len(args)
         pdf = Path(old["path"]).read_bytes()
