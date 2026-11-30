@@ -246,7 +246,7 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 
 普通作业导出后，`experience_reflection` 附上 `export_id` 和最多八个已检查页面的引用。如果同一页在之前的版本也有原生检查单，`earlier_reference` 会指向最近的已检查旧版。更多页面可通过 `read_section(view="review")` 查回。
 
-需要记录经验是否真的用在交付版时，可以在 `export_handwriting` 传可选的 `applied_experience_ids`（最多 16 个）。只填宿主已经按适用条件采用的经验，搜到但没用过的不填，也不必为这个字段额外检索。省略表示「未报告」；传 `[]` 表示「明确没用」。发布成功后，`experience_application` 回执说明实际保存的 ID（`basis="host_report"`）和忽略的项数。重复、未生效、已撤回或未知的 ID 不保存；全部无效或超出上限时不写采用记录，仍正常导出。记录按 `export_id` 关联到确切稿件和版本；它不改成稿、经验状态或检索排序，也不能证明经验带来了收益。
+需要记录经验是否真的用在交付版时，可以在 `export_handwriting` 传可选的 `applied_experience_ids`（最多 16 个）。只填宿主已经按适用条件采用的经验，搜到但没用过的不填，也不必为这个字段额外检索。省略表示「未报告」；传 `[]` 表示「明确没用」。发布成功后，`experience_application` 回执说明实际保存的 ID（`basis="host_report"`）和忽略的项数。 文本回执同步给出已记录的 ID 和忽略项数，也显示明确未采用或声明未入档的情况。重复、未生效、已撤回或未知的 ID 不保存；全部无效或超出上限时不写采用记录，仍正常导出。记录按 `export_id` 关联到确切稿件和版本；它不改成稿、经验状态或检索排序，也不能证明经验带来了收益。
 
 已知经验 ID 时，`read_homework_experience` 的 `applications` 返回 `basis="host_report"`、声明采用这条经验的已发布导出数 `reported_exports`，以及最近最多 20 次的 `items`（`export_id`、`draft_id`、`revision` 和分页用的 `seq`）。同一导出重复填同一 ID 只计一次；同一版本的两次导出分别计数。把这一页的 `applications.next_after` 传给 `applications_after` 可看更早的交付，原有 `after` 仍只翻验证记录 `cases`。退役不会擦掉历史声明；零条声明不等于从来没用。只有按 ID 审计时能看到这项统计，不进入检索结果或排序。
 
