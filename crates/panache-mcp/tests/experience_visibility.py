@@ -81,7 +81,7 @@ async def exercise(binary, home):
         assert draft["revision"] == 1 and earlier is None
         assert receipt["draft_id"] == draft["draft_id"] and receipt["revision"] == draft["revision"]
         assert receipt["page_reviews"] == [
-            {"section": 1, "page": 1, "reference": review, "earlier_reference": None}
+            {"section": 1, "page": 1, "reference": review}
         ]
         form = {k: receipt[k] for k in ("draft_id", "revision", "export_id")}
         witness = [page["reference"] for page in receipt["page_reviews"]]
