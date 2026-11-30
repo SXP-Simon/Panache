@@ -86,7 +86,7 @@ pub(super) fn append_experience_reflection(
         result["tool"] = json!("record_homework_experience");
         result["delivery"] = json!({"draft_id":draft,"revision":revision,"export_id":export_id});
     }
-    let message = if compared {
+    let message = if !evidence.is_empty() {
         format!(
             "{guidance}\n{}",
             json!({"draft_id":draft,"revision":revision,"export_id":export_id,"page_reviews":evidence})
@@ -109,12 +109,35 @@ pub(super) fn append_experience_validation(reply: &mut CallToolResult, offer: se
 mod tests {
     use super::*;
 
+    fn reflection_text(reply: &CallToolResult) -> &str {
+        match reply.content.last().unwrap() {
+            ContentBlock::Text(block) => &block.text,
+            _ => panic!("expected a text reflection"),
+        }
+    }
+
+    #[test]
+    fn reviewed_export_without_comparison_includes_text_receipt() {
+        for revision in [1, 3] {
+            let mut reply = crate::reply("exported".into(), json!({}));
+            let evidence = [json!({"section":1,"page":2,
+                "reference":{"revision":revision,"review_id":"verified"}})];
+            append_experience_reflection(&mut reply, "doc", revision, "published", &evidence, 1);
+            let (_, receipt) = reflection_text(&reply).rsplit_once('\n').unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(receipt).unwrap(),
+                json!({"draft_id":"doc","revision":revision,"export_id":"published","page_reviews":evidence})
+            );
+        }
+    }
+
     #[test]
     fn reflection_offers_evidence_for_distinct_rules_and_allows_zero() {
         let mut reply = crate::reply("exported".into(), json!({}));
         append_experience_reflection(&mut reply, "doc", 1, "published", &[], 0);
         let none = &reply.structured_content.as_ref().unwrap()["experience_reflection"];
         assert!(none.get("tool").is_none());
+        assert_eq!(reflection_text(&reply), none["guidance"].as_str().unwrap());
         let samples =
             [json!({"section":1,"page":2,"reference":{"revision":3,"review_id":"verified"}})];
         append_experience_reflection(&mut reply, "doc", 3, "published", &samples, 1);
