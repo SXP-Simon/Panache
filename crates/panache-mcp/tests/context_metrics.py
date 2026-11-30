@@ -38,6 +38,21 @@ async def run(command):
             tools = await c.list_tools()
             names = {t.name for t in tools.tools}
             metrics = {"tools": len(names), "tools_list_bytes": size(tools)}
+            font_tool = next((tool for tool in tools.tools if tool.name == "list_fonts"), None)
+            if font_tool and "include_sample_guidance" in font_tool.inputSchema["properties"]:
+                query = {"query": "李国夫", "source": "bundled", "limit": 1}
+                default = await call(c, "list_fonts", **query)
+                compact = await call(c, "list_fonts", **query, include_sample_guidance=False)
+                assert default.structuredContent["entries"]
+                assert {
+                    key: value for key, value in default.structuredContent.items() if key != "sample_guidance"
+                } == compact.structuredContent
+                metrics["known_font_lookup_text_bytes"] = {
+                    name: sum(len(block.text.encode("utf-8")) for block in result.content if block.type == "text")
+                    for name, result in (("default", default), ("compact", compact))
+                }
+                metrics["known_font_lookup_result_bytes"] = {"default": size(default), "compact": size(compact)}
+                assert metrics["known_font_lookup_text_bytes"]["compact"] < metrics["known_font_lookup_text_bytes"]["default"]
             paper = Path(__file__).resolve().parent / "fixtures" / "ruled.png"
             data = base64.b64encode(paper.read_bytes()).decode()
             md = "排版试稿\n![纸张](data:image/png;base64," + data + ")\n复查结尾。"
