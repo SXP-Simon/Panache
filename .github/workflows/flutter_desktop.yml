@@ -51,7 +51,7 @@ jobs:
         with:
           python-version: "3.12"
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev poppler-utils
       - if: runner.os == 'macOS'
         run: flutter build macos --debug
         working-directory: app
@@ -67,6 +67,10 @@ jobs:
             binary=$(find target/desktop-package -type f -name panache-mcp -print -quit)
             python crates/panache-mcp/tests/smoke.py "$binary"
             python crates/panache-mcp/tests/context_metrics.py "$binary"
+            if [[ "$RUNNER_OS" == Linux ]]; then
+              python crates/panache-mcp/tests/export_file.py "$binary" app/web/prepare-text-worker.js \
+                --out "$RUNNER_TEMP/panache-export-regression"
+            fi
           fi
       - name: Flutter 检查
         working-directory: app

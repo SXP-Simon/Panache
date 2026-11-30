@@ -32,7 +32,7 @@ def tables(home):
     with closing(sqlite3.connect((home / "drafts.sqlite3").as_uri() + "?mode=ro", uri=True)) as db:
         names = db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
         return {
-            name: db.execute(f'SELECT * FROM "{name}" ORDER BY rowid').fetchall()
+            name: sorted(db.execute(f'SELECT * FROM "{name}"').fetchall(), key=repr)
             for (name,) in names
         }
 
