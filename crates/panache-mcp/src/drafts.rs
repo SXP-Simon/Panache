@@ -671,8 +671,16 @@ impl Drafts {
     }
 
     pub fn snapshot<'a>(&'a self, id: &'a str, requested: Option<u32>) -> Result<Snapshot<'a>> {
-        let (latest, style, layout): (u32, String, Option<String>) = self
-            .connect()?
+        self.snapshot_in(&self.connect()?, id, requested)
+    }
+
+    pub(crate) fn snapshot_in<'a>(
+        &'a self,
+        db: &Connection,
+        id: &'a str,
+        requested: Option<u32>,
+    ) -> Result<Snapshot<'a>> {
+        let (latest, style, layout): (u32, String, Option<String>) = db
             .query_row("SELECT d.revision,d.style,p.layout FROM drafts d LEFT JOIN papers p ON p.draft=d.id WHERE d.id=?1", [id], |r| {
                 Ok((r.get(0)?, r.get(1)?,r.get(2)?))
             })
@@ -683,8 +691,7 @@ impl Drafts {
             (1..=latest).contains(&revision),
             "Unknown revision (latest: {latest})"
         );
-        let settings: Option<(u32, u32, String)> = self
-            .connect()?
+        let settings: Option<(u32, u32, String)> = db
             .query_row(
                 "SELECT s.revision,COALESCE(c.layout_revision,s.revision),s.controls
              FROM settings s LEFT JOIN camera_revisions c USING(draft,revision)
@@ -697,7 +704,7 @@ impl Drafts {
             Some((r, layout, s)) => (r, layout, serde_json::from_str(&s)?),
             None => (0, 0, crate::controls::Changes::new()),
         };
-        let updated_layout: Option<String> = self.connect()?.query_row(
+        let updated_layout: Option<String> = db.query_row(
             "SELECT layout FROM paper_layouts WHERE draft=? AND revision<=? ORDER BY revision DESC LIMIT 1",
             params![id,revision], |r| r.get(0)).optional()?;
         Ok(Snapshot {

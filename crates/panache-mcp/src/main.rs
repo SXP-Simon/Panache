@@ -437,7 +437,7 @@ impl Panache {
 
     #[tool(
         annotations(open_world_hint = false),
-        description = "Record a host conclusion and server-observed metrics for closed tasks on distinct held-out drafts. Optionally compare to the parent policy on shared drafts."
+        description = "Record a host conclusion and observed metrics for closed tasks on distinct held-out cases. Compare to the parent using isolated drafts with identical starting content, style, and paper."
     )]
     async fn validate_rsi_policy(
         &self,

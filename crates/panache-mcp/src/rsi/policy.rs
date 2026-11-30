@@ -60,9 +60,9 @@ pub enum EvidenceGuide {
 #[serde(deny_unknown_fields)]
 pub struct Validate {
     pub policy_id: String,
-    /// Completed tasks using this version on distinct drafts separate from its source tasks.
+    /// Completed tasks using this version on distinct held-out cases.
     pub task_ids: Vec<String>,
-    /// Optional completed tasks on parent_policy_id over held-out drafts for paired A/B comparison.
+    /// Optional completed parent-policy tasks. Use separate drafts with identical starting cases for paired A/B.
     #[serde(default)]
     pub baseline_task_ids: Vec<String>,
     /// Host-reported outcome including failures, metrics and limitations.
@@ -102,8 +102,10 @@ fn held_out_tasks(
     ids: &[String],
     policy_id: &str,
     source_drafts: &HashSet<String>,
+    source_cases: &HashSet<String>,
 ) -> Result<BTreeMap<String, Task>> {
     let mut tasks = BTreeMap::new();
+    let mut drafts = HashSet::new();
     for id in ids {
         let t = task(db, id)?;
         ensure!(
@@ -113,12 +115,17 @@ fn held_out_tasks(
             "Validation requires closed tasks citing evidence on policy {policy_id}"
         );
         ensure!(
-            !source_drafts.contains(&t.draft_id),
-            "Validation requires distinct evaluation drafts separate from policy source drafts"
+            !source_drafts.contains(&t.draft_id) && !source_cases.contains(&t.case_fingerprint),
+            "Validation cases must be separate from policy source drafts and their starting cases"
         );
+        let case_key = if t.case_fingerprint.is_empty() {
+            &t.draft_id
+        } else {
+            &t.case_fingerprint
+        };
         ensure!(
-            tasks.insert(t.draft_id.clone(), t).is_none(),
-            "Validation tasks must use distinct evaluation drafts"
+            drafts.insert(t.draft_id.clone()) && tasks.insert(case_key.clone(), t).is_none(),
+            "Validation tasks must use distinct evaluation cases"
         );
     }
     Ok(tasks)
@@ -206,19 +213,30 @@ impl Drafts {
             let mut stmt = db.prepare(
                 "SELECT p.id,json_extract(p.document,'$.parent_policy_id'),
                     (SELECT count(*) FROM rsi_validations WHERE policy=p.id),
-                    (SELECT json_extract(report,'$.observed') FROM rsi_validations
-                     WHERE policy=p.id ORDER BY rowid DESC LIMIT 1)
-                 FROM rsi_policies p ORDER BY p.rowid DESC LIMIT 50",
+                    json_extract(v.report,'$.observed.tasks'),json_extract(v.report,'$.observed.delivered'),
+                    json_extract(v.report,'$.observed.pixel_matched_deliveries'),json_extract(v.report,'$.observed.mean_steps'),
+                    json_type(v.report,'$.paired_comparison') IS 'object'
+                 FROM rsi_policies p LEFT JOIN rsi_validations v ON v.rowid=(
+                    SELECT rowid FROM rsi_validations WHERE policy=p.id ORDER BY rowid DESC LIMIT 1
+                 ) ORDER BY p.rowid DESC LIMIT 50",
             )?;
             let mut rows = stmt.query([])?;
             let mut ids = Vec::new();
             let mut summaries = Vec::new();
             while let Some(row) = rows.next()? {
                 let id: String = row.get(0)?;
-                let latest: Option<String> = row.get(3)?;
-                summaries.push(json!({"policy_id":id, "parent_policy_id":row.get::<_, Option<String>>(1)?,
+                let latest = if let Some(tasks) = row.get::<_, Option<i64>>(3)? {
+                    json!({"tasks":tasks, "delivered":row.get::<_, i64>(4)?,
+                        "pixel_matched_deliveries":row.get::<_, i64>(5)?, "mean_steps":row.get::<_, f64>(6)?,
+                        "has_paired_comparison":row.get::<_, bool>(7)?})
+                } else {
+                    Value::Null
+                };
+                summaries.push(
+                    json!({"policy_id":id, "parent_policy_id":row.get::<_, Option<String>>(1)?,
                     "validation_count":row.get::<_, i64>(2)?,
-                    "latest_observed":latest.as_deref().map(serde_json::from_str::<Value>).transpose()?}));
+                    "latest_summary":latest}),
+                );
                 ids.push(id);
             }
             return Ok(
@@ -317,36 +335,58 @@ impl Drafts {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut version = load(&tx, &input.policy_id)?;
         let parent_policy_id = version.parent_policy_id.clone();
-        // Keep development drafts out of subsequent generations' validation sets as well.
+        // Keep development drafts and copies of their starting cases out of both arms.
         let mut source_drafts = HashSet::new();
+        let mut source_cases = HashSet::new();
         loop {
             for id in version.source_task_ids {
-                source_drafts.insert(task(&tx, &id)?.draft_id);
+                let t = task(&tx, &id)?;
+                source_drafts.insert(t.draft_id);
+                if !t.case_fingerprint.is_empty() {
+                    source_cases.insert(t.case_fingerprint);
+                }
             }
             let Some(parent) = version.parent_policy_id else {
                 break;
             };
             version = load(&tx, &parent)?;
         }
-        let tasks = held_out_tasks(&tx, &input.task_ids, &input.policy_id, &source_drafts)?;
+        let tasks = held_out_tasks(
+            &tx,
+            &input.task_ids,
+            &input.policy_id,
+            &source_drafts,
+            &source_cases,
+        )?;
         let mut report = json!({"origin":"host_report","task_ids":input.task_ids,"conclusion":input.conclusion,
             "observed":summarize_tasks(&tx, tasks.values())?});
         if !input.baseline_task_ids.is_empty() {
             let parent = parent_policy_id.context("Paired validation requires a parent policy")?;
             distinct(&input.baseline_task_ids, 16)?;
-            let baseline = held_out_tasks(&tx, &input.baseline_task_ids, &parent, &source_drafts)?;
+            let baseline = held_out_tasks(
+                &tx,
+                &input.baseline_task_ids,
+                &parent,
+                &source_drafts,
+                &source_cases,
+            )?;
             let pairs: Vec<_> = tasks
                 .iter()
-                .filter_map(|(draft, candidate)| baseline.get(draft).map(|base| (base, candidate)))
+                .filter_map(|(case, candidate)| baseline.get(case).map(|base| (base, candidate)))
                 .collect();
             ensure!(
                 !pairs.is_empty(),
-                "Baseline and candidate tasks must share at least one held-out draft for paired comparison"
+                "Baseline and candidate tasks must share at least one held-out case for paired comparison"
             );
+            let isolated = pairs
+                .iter()
+                .filter(|(base, cand)| base.draft_id != cand.draft_id)
+                .count();
             let base = summarize_tasks(&tx, pairs.iter().map(|&(base, _)| base))?;
             let cand = summarize_tasks(&tx, pairs.iter().map(|&(_, cand)| cand))?;
             report["paired_comparison"] = json!({"origin":"server_ledger","parent_policy_id":parent,
-            "baseline_task_ids":input.baseline_task_ids,"paired_draft_count":pairs.len(),
+            "baseline_task_ids":input.baseline_task_ids,"pairing_key":"case_fingerprint","paired_case_count":pairs.len(),
+            "isolated_draft_pairs":isolated,"shared_draft_pairs":pairs.len()-isolated,
             "baseline":base,"candidate":cand,"delta":{
                 "selected":cand.selected-base.selected, "delivered":cand.delivered-base.delivered,
                 "pixel_matched_deliveries":cand.pixel_matched_deliveries-base.pixel_matched_deliveries,
