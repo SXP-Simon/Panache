@@ -4,7 +4,7 @@ mod cleanup;
 mod tests;
 pub use cleanup::{ApplyCleanup, CleanupScope};
 
-use crate::{Format, drafts::Drafts};
+use crate::{Format, drafts::Drafts, experience::application};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, params};
 use schemars::JsonSchema;
@@ -25,6 +25,7 @@ pub(crate) struct PublishedExport {
     pub path: PathBuf,
     pub pages: usize,
     pub file: File,
+    pub application: Option<application::Report>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -207,6 +208,7 @@ impl Storage {
         draft: &str,
         revision: u32,
         format: Format,
+        applied_experience_ids: Option<&[String]>,
         render: F,
     ) -> Result<PublishedExport>
     where
@@ -217,7 +219,7 @@ impl Storage {
             self.allowance()? > 0,
             "Storage limit: no capacity for a new export; inspect storage_usage and plan_cleanup"
         );
-        let db = drafts.connect()?;
+        let mut db = drafts.connect()?;
         let id = Uuid::new_v4().to_string();
         let extension = match format {
             Format::Pdf => "pdf",
@@ -244,19 +246,30 @@ impl Storage {
             };
             let pages = render(&mut output)?;
             output.flush()?;
-            let file = temp.persist_noclobber(&path)?;
-            db.execute("UPDATE export_files SET published=1 WHERE id=?", [&id])?;
-            Ok((pages, file))
+            let (file, application) = if let Some(ids) = applied_experience_ids {
+                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let report = application::record(&tx, &id, ids)?;
+                let file = temp.persist_noclobber(&path)?;
+                tx.execute("UPDATE export_files SET published=1 WHERE id=?", [&id])?;
+                tx.commit()?;
+                (file, Some(report))
+            } else {
+                let file = temp.persist_noclobber(&path)?;
+                db.execute("UPDATE export_files SET published=1 WHERE id=?", [&id])?;
+                (file, None)
+            };
+            Ok((pages, file, application))
         };
         let result = publish();
         if result.is_err() && metadata(&path)?.is_none() {
             db.execute("DELETE FROM export_files WHERE id=? AND published=0", [&id])?;
         }
-        result.map(|(pages, file)| PublishedExport {
+        result.map(|(pages, file, application)| PublishedExport {
             id,
             path,
             pages,
             file,
+            application,
         })
     }
 

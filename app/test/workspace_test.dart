@@ -27,7 +27,8 @@ class MemoryStorage implements WorkspaceStorage {
 }
 
 class ControlledApi extends HandwritingApi {
-  ControlledApi() : super('http://example.invalid');
+  ControlledApi({this.fineEdit = false}) : super('http://example.invalid');
+  final bool fineEdit;
   final submission = Completer<String>();
   Map<String, String>? submittedFields;
   final rendered = Completer<List<Uint8List>>();
@@ -36,8 +37,12 @@ class ControlledApi extends HandwritingApi {
   @override
   bool get supportsCancel => true;
   @override
-  Future<dynamic> getJson(String path) async =>
-      path == '/api/fonts_info' ? ['test.ttf'] : {'version': 'test'};
+  Future<dynamic> getJson(String path) async => path == '/api/fonts_info'
+      ? ['test.ttf']
+      : {
+          'version': 'test',
+          'capabilities': {'fine_edit': fineEdit},
+        };
   @override
   Future<String> submit(
     Map<String, String> fields,
@@ -243,28 +248,24 @@ void main() {
       'fineEdits': {
         'key': key,
         'glyphs': [
-          {
-            'id': 1,
-            'dx': 4,
-            'dy': 0,
-            'scale': 100,
-            'angle': 0,
-            'opacity': 100,
-          },
+          {'id': 1, 'dx': 4, 'dy': 0, 'scale': 100, 'angle': 0, 'opacity': 100},
         ],
       },
     });
-    final api = ControlledApi()..supportsFineEdit = true;
+    final api = ControlledApi(fineEdit: true);
     final w = Workspace(api: api, storage: storage);
     addTearDown(w.dispose);
     await w.initialize();
 
     final preview = w.generate();
+    expect(api.submittedFields?['fine_edit'], 'true');
     expect(jsonDecode(api.submittedFields!['fine_edits']!), {
       'key': key,
       'glyphs': [],
     });
     api.submission.complete('preview-task');
+    await api.previewRequested.future;
+    api.rendered.complete([]);
     expect(await preview, isTrue);
   });
 

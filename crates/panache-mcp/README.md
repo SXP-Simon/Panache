@@ -246,6 +246,10 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 
 普通作业导出后，`experience_reflection` 附上 `export_id` 和最多八个已检查页面的引用。如果同一页在之前的版本也有原生检查单，`earlier_reference` 会指向最近的已检查旧版。更多页面可通过 `read_section(view="review")` 查回。
 
+需要记录经验是否真的用在交付版时，可以在 `export_handwriting` 传可选的 `applied_experience_ids`（最多 16 个）。只填宿主已经按适用条件采用的经验，搜到但没用过的不填，也不必为这个字段额外检索。省略表示「未报告」；传 `[]` 表示「明确没用」。发布成功后，`experience_application` 回执说明实际保存的 ID（`basis="host_report"`）和忽略的项数。重复、未生效、已撤回或未知的 ID 不保存；全部无效或超出上限时不写采用记录，仍正常导出。记录按 `export_id` 关联到确切稿件和版本；它不改成稿、经验状态或检索排序，也不能证明经验带来了收益。
+
+已知经验 ID 时，`read_homework_experience` 的 `applications` 返回 `basis="host_report"`、声明采用这条经验的已发布导出数 `reported_exports`，以及最近最多 20 次的 `items`（`export_id`、`draft_id`、`revision` 和分页用的 `seq`）。同一导出重复填同一 ID 只计一次；同一版本的两次导出分别计数。把这一页的 `applications.next_after` 传给 `applications_after` 可看更早的交付，原有 `after` 仍只翻验证记录 `cases`。退役不会擦掉历史声明；零条声明不等于从来没用。只有按 ID 审计时能看到这项统计，不进入检索结果或排序。
+
 - **一条经验写一个可单独验证的动作。** 宿主填写适用标签 `tags`、具体条件 `scope`、动作 `action`、结合页面观察写出的理由 `reason`、该条自己的检查单 `reviews`。同一道题若有两个独立问题，可拆成两条，分别验证、检索和退役。拆分粒度由宿主判断。每次调用可传 0–16 条。同标签、条件和动作的重复提案复用原 ID。
 - **有修前、修后检查单时，在最终答复前提交复盘决定。** 调用 `record_homework_experience`，逐条引用本次导出和交付版检查单，可附同稿旧版。只有本题的数值或笔误可传 `rules=[]`。干净完成的作业也可以直接交付。工具返回每条的 ID 和状态；宿主可以向用户简述刚记录的做法及其待验证状态。
 - **下次用新作业的原话或主题直接搜条目。** 持有 ID 时可用 `read_homework_experience` 审计来源及逐次验证。不同会话共享同一个 Panache 数据目录时可见同一经验库。
