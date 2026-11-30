@@ -507,6 +507,7 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
                 )
             ).structuredContent
             doc = saved["draft_id"]
+            assert "formula_review" not in saved
             first = await call(client, "preview_handwriting", draft_id=doc)
             original = png(first)
             assert (
@@ -533,6 +534,10 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
                 markdown=homework,
             )
             assert change.structuredContent["section"] == 2
+            assert change.structuredContent["formula_review"]["arguments"] == {
+                "draft_id": doc, "revision": 2, "section": 2, "view": "image", "export_blur_px": 0,
+            }
+            assert "分子、分数线、分母" in change.content[0].text
             again = await call(client, "preview_handwriting", draft_id=doc)
             assert again.structuredContent["cached"] and png(again) == original
             later = await call(
