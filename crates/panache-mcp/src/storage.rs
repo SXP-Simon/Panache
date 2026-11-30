@@ -28,6 +28,11 @@ pub(crate) struct PublishedExport {
     pub application: Option<application::Report>,
 }
 
+pub(crate) struct RsiDelivery<'a> {
+    pub task_id: &'a str,
+    pub pixel_matched: bool,
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Usage {
@@ -126,7 +131,7 @@ fn identity(path: &Path) -> Result<String> {
 }
 
 impl Storage {
-    pub fn open(home: &Path, db: &Drafts) -> Result<Self> {
+    pub fn open(home: &Path) -> Result<Self> {
         let home = home.canonicalize()?;
         let exports = home.join("exports");
         let store = Self {
@@ -141,13 +146,6 @@ impl Storage {
         };
         store.check_directory()?;
         store.lock_file()?;
-        db.connect()?.execute_batch(
-            "CREATE TABLE IF NOT EXISTS export_files(
-            id TEXT PRIMARY KEY, draft TEXT NOT NULL, revision INTEGER NOT NULL,
-            format TEXT NOT NULL, temp_name TEXT NOT NULL, identity TEXT NOT NULL,
-            published INTEGER NOT NULL DEFAULT 0);
-            CREATE INDEX IF NOT EXISTS exports_by_draft ON export_files(draft,id);",
-        )?;
         Ok(store)
     }
 
@@ -202,7 +200,7 @@ impl Storage {
         Ok(guard)
     }
 
-    pub fn export<F>(
+    pub fn export<'a, F>(
         &self,
         drafts: &Drafts,
         draft: &str,
@@ -212,7 +210,7 @@ impl Storage {
         render: F,
     ) -> Result<PublishedExport>
     where
-        F: FnOnce(&mut BudgetWriter<'_>) -> Result<usize>,
+        F: FnOnce(&mut BudgetWriter<'_>) -> Result<(usize, Option<RsiDelivery<'a>>)>,
     {
         let _guard = self.write_lock()?;
         ensure!(
@@ -234,8 +232,9 @@ impl Storage {
             .file_name()
             .and_then(|v| v.to_str())
             .context("Invalid staging name")?;
+        let staged_identity = identity(temp.path())?;
         db.execute("INSERT INTO export_files(id,draft,revision,format,temp_name,identity) VALUES(?,?,?,?,?,?)",
-            params![id,draft,revision,extension,name,identity(temp.path())?])?;
+            params![id,draft,revision,extension,name,staged_identity])?;
         let path = self.exports.join(format!("panache-{id}.{extension}"));
         let publish = || -> Result<_> {
             let mut output = BudgetWriter {
@@ -244,20 +243,27 @@ impl Storage {
                 reserve: self.policy.min_free_bytes,
                 volume: &self.home,
             };
-            let pages = render(&mut output)?;
+            let (pages, delivery) = render(&mut output)?;
             output.flush()?;
-            let (file, application) = if let Some(ids) = applied_experience_ids {
-                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-                let report = application::record(&tx, &id, ids)?;
-                let file = temp.persist_noclobber(&path)?;
-                tx.execute("UPDATE export_files SET published=1 WHERE id=?", [&id])?;
-                tx.commit()?;
-                (file, Some(report))
-            } else {
-                let file = temp.persist_noclobber(&path)?;
-                db.execute("UPDATE export_files SET published=1 WHERE id=?", [&id])?;
-                (file, None)
-            };
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let application = applied_experience_ids
+                .map(|ids| application::record(&tx, &id, ids))
+                .transpose()?;
+            if let Some(delivery) = delivery {
+                tx.execute(
+                    "INSERT INTO rsi_exports(task_id,export_id,revision,format,pixel_matched) VALUES(?,?,?,?,?)",
+                    params![delivery.task_id, id, revision, extension, delivery.pixel_matched],
+                )?;
+            }
+            tx.execute("UPDATE export_files SET published=1 WHERE id=?", [&id])?;
+            let file = temp.persist_noclobber(&path)?;
+            if let Err(error) = tx.commit() {
+                if identity(&path).is_ok_and(|current| current == staged_identity) {
+                    drop(file);
+                    fs::remove_file(&path)?;
+                }
+                return Err(error.into());
+            }
             Ok((pages, file, application))
         };
         let result = publish();

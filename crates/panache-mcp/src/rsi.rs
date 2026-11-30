@@ -4,13 +4,14 @@ pub use policy::{PolicyQuery, Publish, Validate};
 #[cfg(test)]
 mod tests;
 
-use crate::drafts::Drafts;
+use crate::drafts::{Drafts, Snapshot};
 use anyhow::{Context, Result, ensure};
 use policy::Rules;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use uuid::Uuid;
 
@@ -24,6 +25,11 @@ pub fn initialize(db: &Connection) -> Result<()> {
         );
         CREATE TABLE IF NOT EXISTS rsi_validations (
             policy TEXT NOT NULL, report TEXT NOT NULL, UNIQUE(policy,report)
+        );
+        CREATE INDEX IF NOT EXISTS rsi_validations_by_policy ON rsi_validations(policy);
+        CREATE TABLE IF NOT EXISTS rsi_exports (
+            task_id TEXT NOT NULL, export_id TEXT NOT NULL, revision INTEGER NOT NULL,
+            format TEXT NOT NULL, pixel_matched INTEGER NOT NULL, PRIMARY KEY(task_id, export_id)
         );
         CREATE TABLE IF NOT EXISTS rsi_previews (
             id TEXT PRIMARY KEY, task TEXT NOT NULL, revision INTEGER NOT NULL, receipt TEXT NOT NULL
@@ -92,6 +98,8 @@ pub struct Advance {
 pub(super) struct Task {
     task_id: String,
     draft_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub case_fingerprint: String,
     objective: String,
     decision_provider: String,
     policy_id: String,
@@ -156,16 +164,44 @@ fn update(db: &Connection, t: &Task) -> Result<()> {
     Ok(())
 }
 
+fn case_fingerprint(db: &Connection, draft: &Snapshot<'_>) -> Result<String> {
+    let mut settings = json!({"style":draft.style, "controls":draft.controls, "paper":draft.paper});
+    if let Some(style) = settings["style"].as_object_mut() {
+        style.remove("seed");
+    }
+    if let Some(controls) = settings["controls"].as_object_mut() {
+        controls.remove("seed");
+    }
+    settings.sort_all_objects();
+    let mut stmt = db.prepare(
+        "SELECT number,source FROM sections JOIN (
+            SELECT number,max(revision) AS revision FROM sections
+            WHERE draft=?1 AND revision<=?2 GROUP BY number
+         ) USING(number,revision) WHERE draft=?1 ORDER BY number",
+    )?;
+    let sections = stmt
+        .query_map(params![draft.id, draft.revision], |r| {
+            Ok((r.get::<_, u32>(0)?, r.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut hash = Sha256::new();
+    serde_json::to_writer(&mut hash, &(settings, sections))?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
 impl Drafts {
     pub fn start_rsi(&self, input: Start) -> Result<Value> {
         bounded(&input.objective, "objective", 4000)?;
         bounded(&input.decision_provider, "decision_provider", 160)?;
-        self.snapshot(&input.draft_id, Some(input.revision))?;
-        let db = self.connect()?;
-        let rules = policy::load(&db, &input.policy_id)?.rules;
+        let mut db = self.connect()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let draft = self.snapshot_in(&tx, &input.draft_id, Some(input.revision))?;
+        let fingerprint = case_fingerprint(&tx, &draft)?;
+        let rules = policy::load(&tx, &input.policy_id)?.rules;
         let state = Task {
             task_id: Uuid::new_v4().to_string(),
             draft_id: input.draft_id,
+            case_fingerprint: fingerprint,
             start_revision: input.revision,
             candidate_revisions: vec![input.revision],
             objective: input.objective,
@@ -177,10 +213,11 @@ impl Drafts {
             decisions: Vec::new(),
             status: "active".into(),
         };
-        db.execute(
+        tx.execute(
             "INSERT INTO rsi_tasks(id,state) VALUES(?,?)",
             params![state.task_id, serde_json::to_string(&state)?],
         )?;
+        tx.commit()?;
         Ok(serde_json::to_value(state)?)
     }
 
@@ -191,10 +228,23 @@ impl Drafts {
         let mut stmt =
             tx.prepare("SELECT receipt FROM rsi_previews WHERE task=? ORDER BY rowid")?;
         let receipts = stmt
-            .query_map([input.task_id], |r| r.get::<_, String>(0))?
+            .query_map([&input.task_id], |r| r.get::<_, String>(0))?
             .map(|r| Ok(serde_json::from_str::<Value>(&r?)?))
             .collect::<Result<Vec<_>>>()?;
         data["preview_evidence"] = json!(receipts);
+        let mut stmt = tx.prepare(
+            "SELECT r.export_id,r.revision,r.format,r.pixel_matched FROM rsi_exports r
+             JOIN export_files e ON e.id=r.export_id WHERE r.task_id=? AND e.published=1 ORDER BY r.rowid",
+        )?;
+        let deliveries = stmt
+            .query_map([&input.task_id], |r| {
+                Ok(
+                    json!({"export_id":r.get::<_, String>(0)?, "revision":r.get::<_, u32>(1)?,
+                "format":r.get::<_, String>(2)?, "pixel_matched":r.get::<_, bool>(3)?}),
+                )
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        data["deliveries"] = json!(deliveries);
         Ok(data)
     }
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Style, storage::Storage};
+use crate::Style;
 use serde::de::DeserializeOwned;
 use tempfile::TempDir;
 
@@ -7,7 +7,6 @@ fn fixture() -> Result<(TempDir, Drafts)> {
     let home = tempfile::tempdir()?;
     std::fs::create_dir(home.path().join("exports"))?;
     let drafts = Drafts::open(home.path())?;
-    Storage::open(home.path(), &drafts)?;
     Ok((home, drafts))
 }
 

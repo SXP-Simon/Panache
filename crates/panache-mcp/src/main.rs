@@ -392,7 +392,7 @@ impl Panache {
 
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
-        description = "Resume a task with its pinned policy, candidate revisions, preview receipts, decisions and selected revision. When the task has a selection, pass its export_arguments to export_handwriting."
+        description = "Resume a task with its pinned policy, candidate revisions, preview receipts, decisions, selected revision and published deliveries. When the task has a selection, pass its export_arguments to export_handwriting."
     )]
     async fn read_rsi_task(&self, Parameters(input): Parameters<rsi::TaskQuery>) -> CallToolResult {
         self.storage_task(move |_, drafts| drafts.read_rsi(input))
@@ -413,7 +413,7 @@ impl Panache {
 
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
-        description = "List policy versions or read one immutable rule set with its source tasks and validation reports. Set include_evidence_guide=true for versioned acceptance checks and existing tool arguments."
+        description = "List policy versions with validation counts and latest observed outcomes, or read one immutable rule set with its source tasks and validation reports. Set include_evidence_guide=true for versioned acceptance checks and existing tool arguments."
     )]
     async fn read_rsi_policy(
         &self,
@@ -437,7 +437,7 @@ impl Panache {
 
     #[tool(
         annotations(open_world_hint = false),
-        description = "Attach a host evaluation referencing closed tasks that tested this policy on separate drafts."
+        description = "Record a host conclusion and observed metrics for closed tasks on distinct held-out cases. Compare to the parent using isolated drafts with identical starting content, style, and paper."
     )]
     async fn validate_rsi_policy(
         &self,
@@ -884,10 +884,8 @@ impl Panache {
             let zero_text_ink = params.ink_opacity == 0 || params.fill[3] == 0;
             let pdf_adds_paper = matches!(format, Format::Pdf) && params.transparent_background;
             let pdf_may_drop_alpha = matches!(format, Format::Pdf) && draft.paper.is_some();
-            let storage::PublishedExport {id: export_id, path, pages, file, application} = state.storage.export(
-                &state.drafts, draft.id, draft.revision, format, input.applied_experience_ids.as_deref(), |writer| engine.export(
-                writer, &draft, sections, (format, active_finish), cancel,
-                |pages, section, page, image| {
+            let render = |writer: &mut storage::BudgetWriter<'_>| {
+                let pages = engine.export(writer, &draft, sections, (format, active_finish), cancel, |pages, section, page, image| {
                     match reviewed_pages.get(&(section, page)) {
                         Some(record) => {
                             visibility_flags += usize::from(record.visibility_flag);
@@ -920,8 +918,17 @@ impl Panache {
                             .with_message(format!("{pages} pages rendered"));
                         let _ = tokio::runtime::Handle::current().block_on(peer.notify_progress(update));
                     }
-                },
-            ))?;
+                })?;
+                let delivery = input.rsi_task_id.as_deref().map(|task_id| storage::RsiDelivery {
+                    task_id,
+                    pixel_matched: unreviewed.is_empty() && different.is_empty() && !pdf_adds_paper
+                        && pdf_pages_with_alpha.is_empty() && matching == pages && pages > 0,
+                });
+                Ok((pages, delivery))
+            };
+            let storage::PublishedExport {id: export_id, path, pages, file, application} = state.storage.export(
+                &state.drafts, draft.id, draft.revision, format, input.applied_experience_ids.as_deref(), render,
+            )?;
             let reviewed = pages - unreviewed.len();
             let warning = if zero_text_ink || visibility_flags > 0 {
                 "墨迹可见性需要复查。"
@@ -1069,7 +1076,7 @@ async fn main() -> Result<()> {
         preserve_reviews,
         rsi_enabled,
         tools: Panache::visible_tools(rsi_enabled),
-        storage: storage::Storage::open(&home, &drafts)?,
+        storage: storage::Storage::open(&home)?,
         drafts,
         local_fonts: LocalFonts::new(engine.names.clone(), Limits::default().max_file_bytes)
             .with_bundled_dir(font_dir),
