@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 
 #[derive(Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -59,8 +60,11 @@ pub enum EvidenceGuide {
 #[serde(deny_unknown_fields)]
 pub struct Validate {
     pub policy_id: String,
-    /// Completed tasks using this version on drafts distinct from its source tasks.
+    /// Completed tasks using this version on distinct drafts separate from its source tasks.
     pub task_ids: Vec<String>,
+    /// Optional completed tasks on parent_policy_id over held-out drafts for paired A/B comparison.
+    #[serde(default)]
+    pub baseline_task_ids: Vec<String>,
     /// Host-reported outcome including failures, metrics and limitations.
     pub conclusion: String,
 }
@@ -93,6 +97,96 @@ pub(super) fn load(db: &Connection, id: &str) -> Result<Policy> {
     Ok(serde_json::from_str(&s)?)
 }
 
+fn held_out_tasks(
+    db: &Connection,
+    ids: &[String],
+    policy_id: &str,
+    source_drafts: &HashSet<String>,
+) -> Result<BTreeMap<String, Task>> {
+    let mut tasks = BTreeMap::new();
+    for id in ids {
+        let t = task(db, id)?;
+        ensure!(
+            t.status != "active"
+                && t.policy_id == policy_id
+                && t.decisions.iter().any(|d| !d.input.review_ids.is_empty()),
+            "Validation requires closed tasks citing evidence on policy {policy_id}"
+        );
+        ensure!(
+            !source_drafts.contains(&t.draft_id),
+            "Validation requires distinct evaluation drafts separate from policy source drafts"
+        );
+        ensure!(
+            tasks.insert(t.draft_id.clone(), t).is_none(),
+            "Validation tasks must use distinct evaluation drafts"
+        );
+    }
+    Ok(tasks)
+}
+
+#[derive(Default, Serialize)]
+struct Observed {
+    origin: &'static str,
+    tasks: usize,
+    distinct_drafts: usize,
+    selected: i64,
+    stopped: i64,
+    delivered: i64,
+    pixel_matched_deliveries: i64,
+    non_monotonic_selections: i64,
+    total_steps: usize,
+    mean_steps: f64,
+    edit_steps: usize,
+    evidence_requests: usize,
+    total_previews: i64,
+}
+
+fn hundredths(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
+}
+
+fn summarize_tasks<'a>(db: &Connection, tasks: impl Iterator<Item = &'a Task>) -> Result<Observed> {
+    let mut result = Observed {
+        origin: "server_ledger",
+        ..Default::default()
+    };
+    let mut drafts = HashSet::new();
+    let mut stmt = db.prepare(
+        "SELECT count(*)>0,coalesce(max(r.pixel_matched=1),0),
+             (SELECT count(*) FROM rsi_previews WHERE task=?1)
+         FROM rsi_exports r JOIN export_files e ON e.id=r.export_id
+         WHERE r.task_id=?1 AND e.published=1",
+    )?;
+    for t in tasks {
+        result.tasks += 1;
+        drafts.insert(&t.draft_id);
+        result.selected += i64::from(t.status == "selected");
+        result.stopped += i64::from(t.status == "stopped");
+        result.non_monotonic_selections += i64::from(
+            t.selected_revision
+                .is_some_and(|sel| t.candidate_revisions.iter().copied().max() > Some(sel)),
+        );
+        result.total_steps += t.step;
+        for decision in &t.decisions {
+            match decision.input.action {
+                Action::Revise => result.edit_steps += 1,
+                Action::RequestEvidence => result.evidence_requests += 1,
+                _ => {}
+            }
+        }
+        let (delivered, matched, previews): (i64, i64, i64) =
+            stmt.query_row([&t.task_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        result.delivered += delivered;
+        result.pixel_matched_deliveries += matched;
+        result.total_previews += previews;
+    }
+    result.distinct_drafts = drafts.len();
+    if result.tasks > 0 {
+        result.mean_steps = hundredths(result.total_steps as f64 / result.tasks as f64);
+    }
+    Ok(result)
+}
+
 impl Drafts {
     pub fn read_rsi_policy(&self, input: PolicyQuery) -> Result<Value> {
         let mut result = self.policy_and_reports(input.policy_id)?;
@@ -109,12 +203,27 @@ impl Drafts {
     fn policy_and_reports(&self, policy_id: Option<String>) -> Result<Value> {
         let db = self.connect()?;
         let Some(id) = policy_id else {
-            let mut stmt =
-                db.prepare("SELECT id FROM rsi_policies ORDER BY rowid DESC LIMIT 50")?;
-            let ids = stmt
-                .query_map([], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            return Ok(json!({"recent_policy_ids":ids,"seed_policy_id":"pilot-v1"}));
+            let mut stmt = db.prepare(
+                "SELECT p.id,json_extract(p.document,'$.parent_policy_id'),
+                    (SELECT count(*) FROM rsi_validations WHERE policy=p.id),
+                    (SELECT json_extract(report,'$.observed') FROM rsi_validations
+                     WHERE policy=p.id ORDER BY rowid DESC LIMIT 1)
+                 FROM rsi_policies p ORDER BY p.rowid DESC LIMIT 50",
+            )?;
+            let mut rows = stmt.query([])?;
+            let mut ids = Vec::new();
+            let mut summaries = Vec::new();
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                let latest: Option<String> = row.get(3)?;
+                summaries.push(json!({"policy_id":id, "parent_policy_id":row.get::<_, Option<String>>(1)?,
+                    "validation_count":row.get::<_, i64>(2)?,
+                    "latest_observed":latest.as_deref().map(serde_json::from_str::<Value>).transpose()?}));
+                ids.push(id);
+            }
+            return Ok(
+                json!({"recent_policy_ids":ids,"seed_policy_id":"pilot-v1","policy_summaries":summaries}),
+            );
         };
         let mut result = serde_json::to_value(load(&db, &id)?)?;
         let mut stmt = db.prepare(
@@ -204,35 +313,52 @@ impl Drafts {
             "Cite at least one validation task"
         );
         bounded(&input.conclusion, "conclusion", 3000)?;
-        let db = self.connect()?;
-        let mut version = load(&db, &input.policy_id)?;
+        let mut db = self.connect()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut version = load(&tx, &input.policy_id)?;
+        let parent_policy_id = version.parent_policy_id.clone();
         // Keep development drafts out of subsequent generations' validation sets as well.
         let mut source_drafts = HashSet::new();
         loop {
             for id in version.source_task_ids {
-                source_drafts.insert(task(&db, &id)?.draft_id);
+                source_drafts.insert(task(&tx, &id)?.draft_id);
             }
             let Some(parent) = version.parent_policy_id else {
                 break;
             };
-            version = load(&db, &parent)?;
+            version = load(&tx, &parent)?;
         }
-        for id in &input.task_ids {
-            let t = task(&db, id)?;
+        let tasks = held_out_tasks(&tx, &input.task_ids, &input.policy_id, &source_drafts)?;
+        let mut report = json!({"origin":"host_report","task_ids":input.task_ids,"conclusion":input.conclusion,
+            "observed":summarize_tasks(&tx, tasks.values())?});
+        if !input.baseline_task_ids.is_empty() {
+            let parent = parent_policy_id.context("Paired validation requires a parent policy")?;
+            distinct(&input.baseline_task_ids, 16)?;
+            let baseline = held_out_tasks(&tx, &input.baseline_task_ids, &parent, &source_drafts)?;
+            let pairs: Vec<_> = tasks
+                .iter()
+                .filter_map(|(draft, candidate)| baseline.get(draft).map(|base| (base, candidate)))
+                .collect();
             ensure!(
-                t.status != "active"
-                    && t.policy_id == input.policy_id
-                    && !source_drafts.contains(&t.draft_id)
-                    && t.decisions.iter().any(|d| !d.input.review_ids.is_empty()),
-                "Validation requires closed tasks with evidence on this version, using distinct evaluation drafts"
+                !pairs.is_empty(),
+                "Baseline and candidate tasks must share at least one held-out draft for paired comparison"
             );
+            let base = summarize_tasks(&tx, pairs.iter().map(|&(base, _)| base))?;
+            let cand = summarize_tasks(&tx, pairs.iter().map(|&(_, cand)| cand))?;
+            report["paired_comparison"] = json!({"origin":"server_ledger","parent_policy_id":parent,
+            "baseline_task_ids":input.baseline_task_ids,"paired_draft_count":pairs.len(),
+            "baseline":base,"candidate":cand,"delta":{
+                "selected":cand.selected-base.selected, "delivered":cand.delivered-base.delivered,
+                "pixel_matched_deliveries":cand.pixel_matched_deliveries-base.pixel_matched_deliveries,
+                "mean_steps":hundredths(cand.mean_steps-base.mean_steps),
+                "non_monotonic_selections":cand.non_monotonic_selections-base.non_monotonic_selections
+            }});
         }
-        let report =
-            json!({"origin":"host_report","task_ids":input.task_ids,"conclusion":input.conclusion});
-        db.execute(
+        tx.execute(
             "INSERT OR IGNORE INTO rsi_validations(policy,report) VALUES(?,?)",
             params![input.policy_id, report.to_string()],
         )?;
+        tx.commit()?;
         Ok(report)
     }
 }

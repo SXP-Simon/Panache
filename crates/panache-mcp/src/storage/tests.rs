@@ -9,7 +9,7 @@ fn interrupted_writer() -> Result<()> {
     };
     let home = PathBuf::from(home);
     let drafts = Drafts::open(&home)?;
-    let store = Storage::open(&home, &drafts)?;
+    let store = Storage::open(&home)?;
     store.export(&drafts, "draft", 1, Format::Zip, None, |writer| {
         writer.write_all(b"unfinished")?;
         writer.flush()?;
@@ -23,7 +23,7 @@ fn plan_reclaims_only_selected_abandoned_writes() -> Result<()> {
     let dir = tempfile::tempdir()?;
     fs::create_dir(dir.path().join("exports"))?;
     let drafts = Drafts::open(dir.path())?;
-    let store = Storage::open(dir.path(), &drafts)?;
+    let store = Storage::open(dir.path())?;
     let db = drafts.connect()?;
     db.execute("INSERT INTO drafts VALUES('draft','test','{}',1,0,1)", [])?;
     let historical = drafts.snapshot("draft", Some(1))?;
@@ -46,7 +46,7 @@ fn plan_reclaims_only_selected_abandoned_writes() -> Result<()> {
     fs::write(&old, b"legacy")?;
     let delivered = store.export(&drafts, "draft", 1, Format::Pdf, None, |writer| {
         writer.write_all(b"delivered")?;
-        Ok(1)
+        Ok((1, None))
     })?;
     let published: (String, u32, String, bool) = db.query_row(
         "SELECT draft,revision,format,published FROM export_files WHERE id=?",
@@ -115,7 +115,7 @@ fn plan_reclaims_only_selected_abandoned_writes() -> Result<()> {
     crash()?;
     let next = plan()?;
     let (id, _) = eligible(&next);
-    let reopened = Storage::open(dir.path(), &drafts)?;
+    let reopened = Storage::open(dir.path())?;
     assert!(
         reopened
             .apply_cleanup(
@@ -158,12 +158,12 @@ fn budgets_block_heavy_writes_without_publishing_partial_outputs() -> Result<()>
     let dir = tempfile::tempdir()?;
     fs::create_dir(dir.path().join("exports"))?;
     let drafts = Drafts::open(dir.path())?;
-    let mut store = Storage::open(dir.path(), &drafts)?;
+    let mut store = Storage::open(dir.path())?;
     store.policy.min_free_bytes = Some(u64::MAX);
     assert!(store.import(1).is_err());
     let result = store.export(&drafts, "draft", 1, Format::Zip, Some(&[]), |w| {
         w.write_all(&[0; 17])?;
-        Ok(1)
+        Ok((1, None))
     });
     assert!(result.is_err());
     assert_eq!(fs::read_dir(&store.exports)?.count(), 0);
@@ -175,7 +175,7 @@ fn budgets_block_heavy_writes_without_publishing_partial_outputs() -> Result<()>
         w.seek(SeekFrom::Start(100))?;
         w.write_all(&[0; 100])?;
         w.write_all(&vec![0; 300_000])?;
-        Ok(1)
+        Ok((1, None))
     });
     assert!(result.is_err());
     assert_eq!(fs::read_dir(&store.exports)?.count(), 0);
@@ -195,7 +195,7 @@ fn failed_application_write_leaves_no_deliverable_or_report() -> Result<()> {
     let dir = tempfile::tempdir()?;
     fs::create_dir(dir.path().join("exports"))?;
     let drafts = Drafts::open(dir.path())?;
-    let store = Storage::open(dir.path(), &drafts)?;
+    let store = Storage::open(dir.path())?;
     let db = drafts.connect()?;
     db.execute_batch(
         "CREATE TRIGGER deny_application BEFORE INSERT ON experience_application_reports
@@ -203,7 +203,7 @@ fn failed_application_write_leaves_no_deliverable_or_report() -> Result<()> {
     )?;
     let denied = store.export(&drafts, "draft", 1, Format::Pdf, Some(&[]), |w| {
         w.write_all(b"rendered")?;
-        Ok(1)
+        Ok((1, None))
     });
     assert!(denied.is_err());
     assert_eq!(fs::read_dir(&store.exports)?.count(), 0);
@@ -219,7 +219,7 @@ fn failed_application_write_leaves_no_deliverable_or_report() -> Result<()> {
     db.execute_batch("DROP TRIGGER deny_application;")?;
     let published = store.export(&drafts, "draft", 1, Format::Pdf, Some(&[]), |w| {
         w.write_all(b"rendered")?;
-        Ok(1)
+        Ok((1, None))
     })?;
     assert_eq!(fs::read(published.path)?, b"rendered");
     assert_eq!(counts(&db)?, (1, 1));
@@ -231,7 +231,7 @@ fn failed_second_application_rolls_back_first_and_report() -> Result<()> {
     let dir = tempfile::tempdir()?;
     fs::create_dir(dir.path().join("exports"))?;
     let drafts = Drafts::open(dir.path())?;
-    let store = Storage::open(dir.path(), &drafts)?;
+    let store = Storage::open(dir.path())?;
     let db = drafts.connect()?;
     let first = uuid::Uuid::new_v4().to_string();
     let second = uuid::Uuid::new_v4().to_string();
@@ -256,7 +256,7 @@ fn failed_second_application_rolls_back_first_and_report() -> Result<()> {
             Some(&[first.clone(), second.clone()]),
             |w| {
                 w.write_all(b"rendered")?;
-                Ok(1)
+                Ok((1, None))
             },
         )
     };

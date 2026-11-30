@@ -25,6 +25,11 @@ pub fn initialize(db: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS rsi_validations (
             policy TEXT NOT NULL, report TEXT NOT NULL, UNIQUE(policy,report)
         );
+        CREATE INDEX IF NOT EXISTS rsi_validations_by_policy ON rsi_validations(policy);
+        CREATE TABLE IF NOT EXISTS rsi_exports (
+            task_id TEXT NOT NULL, export_id TEXT NOT NULL, revision INTEGER NOT NULL,
+            format TEXT NOT NULL, pixel_matched INTEGER NOT NULL, PRIMARY KEY(task_id, export_id)
+        );
         CREATE TABLE IF NOT EXISTS rsi_previews (
             id TEXT PRIMARY KEY, task TEXT NOT NULL, revision INTEGER NOT NULL, receipt TEXT NOT NULL
         );
@@ -191,10 +196,23 @@ impl Drafts {
         let mut stmt =
             tx.prepare("SELECT receipt FROM rsi_previews WHERE task=? ORDER BY rowid")?;
         let receipts = stmt
-            .query_map([input.task_id], |r| r.get::<_, String>(0))?
+            .query_map([&input.task_id], |r| r.get::<_, String>(0))?
             .map(|r| Ok(serde_json::from_str::<Value>(&r?)?))
             .collect::<Result<Vec<_>>>()?;
         data["preview_evidence"] = json!(receipts);
+        let mut stmt = tx.prepare(
+            "SELECT r.export_id,r.revision,r.format,r.pixel_matched FROM rsi_exports r
+             JOIN export_files e ON e.id=r.export_id WHERE r.task_id=? AND e.published=1 ORDER BY r.rowid",
+        )?;
+        let deliveries = stmt
+            .query_map([&input.task_id], |r| {
+                Ok(
+                    json!({"export_id":r.get::<_, String>(0)?, "revision":r.get::<_, u32>(1)?,
+                "format":r.get::<_, String>(2)?, "pixel_matched":r.get::<_, bool>(3)?}),
+                )
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        data["deliveries"] = json!(deliveries);
         Ok(data)
     }
 

@@ -1,5 +1,16 @@
 use super::*;
-use crate::{Save, Style};
+use crate::{
+    Format, Save, Style,
+    storage::{RsiDelivery, Storage},
+};
+
+fn delivery_fixture() -> Result<(tempfile::TempDir, Drafts, Storage)> {
+    let home = tempfile::tempdir()?;
+    std::fs::create_dir(home.path().join("exports"))?;
+    let drafts = Drafts::open(home.path())?;
+    let store = Storage::open(home.path())?;
+    Ok((home, drafts, store))
+}
 
 fn save(drafts: &Drafts, args: Value) -> Result<Value> {
     let input: Save = serde_json::from_value(args)?;
@@ -145,6 +156,14 @@ fn policies_pin_rules_bound_work_and_validate_on_separate_drafts() -> Result<()>
     let reused = start(&d, &source, "example-v2")?;
     decide(&d, &reused, 0, 1, "stop", &[&reference])?;
     assert!(validate(json!([reused])).is_err());
+    let repeat = start(&d, &evaluation, "example-v2")?;
+    decide(&d, &repeat, 0, 1, "stop", &[&review])?;
+    assert!(
+        validate(json!([t, repeat]))
+            .unwrap_err()
+            .to_string()
+            .contains("distinct evaluation drafts")
+    );
     validate(json!([t]))?;
     let report = d.read_rsi_policy(PolicyQuery {
         policy_id: Some("example-v2".into()),
@@ -155,6 +174,212 @@ fn policies_pin_rules_bound_work_and_validate_on_separate_drafts() -> Result<()>
     assert_eq!(
         d.read_rsi(TaskQuery { task_id: train })?["rules"],
         seed["rules"]
+    );
+    Ok(())
+}
+
+fn close_task(d: &Drafts, draft: &str, policy: &str, action: &str) -> Result<String> {
+    let t = start(d, draft, policy)?;
+    decide(d, &t, 0, 1, action, &[&receipt(d, draft, 1)?])?;
+    Ok(t)
+}
+
+fn select_earlier(d: &Drafts, draft: &str) -> Result<String> {
+    let t = start(d, draft, "pilot-v1")?;
+    let first = receipt(d, draft, 1)?;
+    let plan = decide(d, &t, 0, 1, "revise", &[&first])?;
+    save(
+        d,
+        json!({"draft_id":draft,"expected_revision":1,"markdown":"Different.",
+        "rsi_decision_id":plan["decisions"][0]["decision_id"]}),
+    )?;
+    decide(d, &t, 1, 2, "request_evidence", &[&receipt(d, draft, 2)?])?;
+    decide(d, &t, 2, 1, "select", &[&first])?;
+    Ok(t)
+}
+
+#[test]
+fn validation_counts_steps_previews_and_published_deliveries_per_task() -> Result<()> {
+    let (_home, d, store) = delivery_fixture()?;
+    let first = create(&d)?;
+    let early = select_earlier(&d, &first)?;
+    let other = create(&d)?;
+    let selected = close_task(&d, &other, "pilot-v1", "select")?;
+    let stopped = close_task(&d, &create(&d)?, "pilot-v1", "stop")?;
+    let publish = |draft: &str, task_id: &str, pixel_matched| {
+        store.export(&d, draft, 1, Format::Pdf, None, |_| {
+            Ok((
+                1,
+                Some(RsiDelivery {
+                    task_id,
+                    pixel_matched,
+                }),
+            ))
+        })
+    };
+    publish(&first, &early, false)?;
+    publish(&first, &early, true)?;
+    let unpublished = publish(&other, &selected, true)?;
+    let db = d.connect()?;
+    db.execute(
+        "UPDATE export_files SET published=0 WHERE id=?",
+        [unpublished.id],
+    )?;
+    assert_eq!(
+        d.read_rsi(TaskQuery {
+            task_id: selected.clone()
+        })?["deliveries"],
+        json!([])
+    );
+    for (id, task) in [("p1", &early), ("p2", &early), ("p3", &stopped)] {
+        db.execute(
+            "INSERT INTO rsi_previews(id,task,revision,receipt) VALUES(?,?,1,'{}')",
+            params![id, task],
+        )?;
+    }
+    let report = d.validate_rsi_policy(serde_json::from_value(json!({
+        "policy_id":"pilot-v1","task_ids":[early,stopped,selected],"conclusion":"Host assessment."
+    }))?)?;
+    assert_eq!(report["origin"], "host_report");
+    assert!(report.get("paired_comparison").is_none());
+    assert_eq!(
+        report["observed"],
+        json!({
+            "origin":"server_ledger","tasks":3,"distinct_drafts":3,"selected":2,"stopped":1,
+            "delivered":1,"pixel_matched_deliveries":1,"non_monotonic_selections":1,
+            "total_steps":5,"mean_steps":1.67,"edit_steps":1,"evidence_requests":1,"total_previews":3
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn failed_publication_leaves_no_file_delivery_or_application() -> Result<()> {
+    let (home, d, store) = delivery_fixture()?;
+    let draft = create(&d)?;
+    let selected = close_task(&d, &draft, "pilot-v1", "select")?;
+    let db = d.connect()?;
+    db.execute_batch(
+        "CREATE TRIGGER deny_publication BEFORE UPDATE OF published ON export_files
+        BEGIN SELECT RAISE(ABORT, 'test publication failure'); END;",
+    )?;
+    let failed = store.export(&d, &draft, 1, Format::Pdf, Some(&[]), |_| {
+        Ok((
+            1,
+            Some(RsiDelivery {
+                task_id: &selected,
+                pixel_matched: true,
+            }),
+        ))
+    });
+    assert!(
+        failed
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("test publication failure")
+    );
+    let counts: (i64, i64, i64) = db.query_row(
+        "SELECT (SELECT count(*) FROM rsi_exports), (SELECT count(*) FROM export_files),
+         (SELECT count(*) FROM experience_application_reports)",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    assert_eq!(counts, (0, 0, 0));
+    assert_eq!(std::fs::read_dir(home.path().join("exports"))?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn paired_validation_compares_only_shared_held_out_drafts_on_the_parent() -> Result<()> {
+    let (_home, d, store) = delivery_fixture()?;
+    let source = close_task(&d, &create(&d)?, "pilot-v1", "select")?;
+    let read = |args| d.read_rsi_policy(serde_json::from_value(args)?);
+    let mut rules = read(json!({"policy_id":"pilot-v1"}))?["rules"].clone();
+    rules["max_steps"] = json!(7);
+    d.publish_rsi_policy(serde_json::from_value(
+        json!({"policy_id":"next","parent_policy_id":"pilot-v1",
+        "source_task_ids":[source],"rules":rules}),
+    )?)?;
+    let shared = create(&d)?;
+    let base = select_earlier(&d, &shared)?;
+    store.export(&d, &shared, 1, Format::Pdf, None, |_| {
+        Ok((
+            1,
+            Some(RsiDelivery {
+                task_id: &base,
+                pixel_matched: true,
+            }),
+        ))
+    })?;
+    let candidate = close_task(&d, &shared, "next", "stop")?;
+    let extra_base = close_task(&d, &create(&d)?, "pilot-v1", "stop")?;
+    let extra = close_task(&d, &create(&d)?, "next", "select")?;
+    let validate = |baseline| {
+        d.validate_rsi_policy(serde_json::from_value(json!({
+        "policy_id":"next","task_ids":[extra,candidate],"baseline_task_ids":baseline,"conclusion":"Observations."
+    }))?)
+    };
+    let duplicate = close_task(&d, &shared, "pilot-v1", "stop")?;
+    let active = start(&d, &shared, "pilot-v1")?;
+    let no_evidence = start(&d, &shared, "pilot-v1")?;
+    decide(&d, &no_evidence, 0, 1, "stop", &[])?;
+    for (ids, expected) in [
+        (json!([candidate]), "policy pilot-v1"),
+        (json!([source]), "source drafts"),
+        (json!([base, duplicate]), "distinct evaluation drafts"),
+        (json!([extra_base]), "share at least one held-out draft"),
+        (json!([active]), "closed tasks"),
+        (json!([no_evidence]), "citing evidence"),
+    ] {
+        assert!(validate(ids).unwrap_err().to_string().contains(expected));
+    }
+    let root_comparison = d.validate_rsi_policy(serde_json::from_value(json!({
+        "policy_id":"pilot-v1","task_ids":[base],"baseline_task_ids":[candidate],"conclusion":"Compare."
+    }))?);
+    assert!(
+        root_comparison
+            .unwrap_err()
+            .to_string()
+            .contains("requires a parent")
+    );
+    // Persisted pre-ledger validations still count but have no observed metrics.
+    d.connect()?.execute(
+        "INSERT INTO rsi_validations(policy,report) VALUES('next',?)",
+        [
+            json!({"origin":"host_report","task_ids":[candidate],"conclusion":"Legacy."})
+                .to_string(),
+        ],
+    )?;
+    let list = read(json!({}))?;
+    assert_eq!(
+        list["policy_summaries"][0],
+        json!({"policy_id":"next","parent_policy_id":"pilot-v1",
+        "validation_count":1,"latest_observed":null})
+    );
+    let ids = json!([extra_base, base]);
+    let report = validate(ids.clone())?;
+    let comparison = &report["paired_comparison"];
+    assert_eq!(comparison["origin"], "server_ledger");
+    assert_eq!(comparison["parent_policy_id"], "pilot-v1");
+    assert_eq!(comparison["baseline_task_ids"], ids);
+    assert_eq!(comparison["paired_draft_count"], 1);
+    assert_eq!(report["observed"]["tasks"], 2);
+    assert_eq!(comparison["baseline"]["tasks"], 1);
+    assert_eq!(comparison["candidate"]["tasks"], 1);
+    assert_eq!(
+        comparison["delta"],
+        json!({"selected":-1,"delivered":-1,"pixel_matched_deliveries":-1,
+        "mean_steps":-2.0,"non_monotonic_selections":-1})
+    );
+    let list = read(json!({}))?;
+    assert_eq!(list["recent_policy_ids"], json!(["next", "pilot-v1"]));
+    assert_eq!(
+        list["policy_summaries"],
+        json!([
+            {"policy_id":"next","parent_policy_id":"pilot-v1","validation_count":2,"latest_observed":report["observed"]},
+            {"policy_id":"pilot-v1","parent_policy_id":null,"validation_count":0,"latest_observed":null}
+        ])
     );
     Ok(())
 }

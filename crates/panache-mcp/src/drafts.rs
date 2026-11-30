@@ -352,6 +352,12 @@ impl Drafts {
             CREATE TABLE IF NOT EXISTS papers (
                 draft TEXT PRIMARY KEY REFERENCES drafts(id), layout TEXT NOT NULL, image BLOB NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS export_files(
+                id TEXT PRIMARY KEY, draft TEXT NOT NULL, revision INTEGER NOT NULL,
+                format TEXT NOT NULL, temp_name TEXT NOT NULL, identity TEXT NOT NULL,
+                published INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS exports_by_draft ON export_files(draft,id);
         ",
         )?;
         crate::experience::initialize(&tx)?;
