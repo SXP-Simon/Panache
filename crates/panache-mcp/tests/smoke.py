@@ -252,7 +252,7 @@ async def placement_pixels(client):
     assert "局部墨迹" in exported.content[0].text
 
 
-async def check_zip_review_pixels(params, root, latin):
+async def check_export_review_pixels(params, root, latin):
     # Only replace a test-owned named font. The revision and its receipt stay unchanged.
     fonts = root / "zip-fonts"
     fonts.mkdir()
@@ -266,17 +266,40 @@ async def check_zip_review_pixels(params, root, latin):
         draft = (await call(client, "save_section", markdown="Hello 123", style={"font": font.name})).structuredContent
         key = {"draft_id": draft["draft_id"], "revision": 1}
         await call(client, "preview_handwriting", **key, view="review")
-        matched = (await call(client, "export_handwriting", **key, format="zip")).structuredContent
-        assert matched["review"]["zip_pixels"]["pages_matching_latest_review"] == 1
+        for fmt in ("pdf", "zip"):
+            matched = (await call(client, "export_handwriting", **key, format=fmt)).structuredContent
+            assert matched["review"][f"{fmt}_pixels"]["pages_matching_latest_review"] == 1
         shutil.copyfile(latin / "IndieFlower-Regular.ttf", font)
-        changed = await call(client, "export_handwriting", **key, format="zip")
-        review = changed.structuredContent["review"]
-        assert review["pages_with_evidence"] == 1 and not review["unreviewed_pages"]
-        assert review["zip_pixels"] == {
-            "pages_matching_latest_review": 0, "different_pages": [{"section": 1, "page": 1}],
-            "reviewed_pages_without_digest": 0,
+        for fmt in ("pdf", "zip"):
+            changed = await call(client, "export_handwriting", **key, format=fmt)
+            review = changed.structuredContent["review"]
+            assert review["pages_with_evidence"] == 1 and not review["unreviewed_pages"]
+            assert review[f"{fmt}_pixels"] == {
+                "pages_matching_latest_review": 0, "different_pages": [{"section": 1, "page": 1}],
+                "reviewed_pages_without_digest": 0,
+            }
+            assert "不一致" in changed.content[0].text
+
+        draft = (await call(client, "tune_handwriting", draft_id=key["draft_id"], expected_revision=1,
+                            changes={"transparent_background": True})).structuredContent
+        key["revision"] = draft["revision"]
+        await call(client, "preview_handwriting", **key, view="review")
+        pdf = await call(client, "export_handwriting", **key, format="pdf")
+        assert pdf.structuredContent["review"]["pdf_pixels"] == {
+            "status": "not_compared_transparent_preview", "reviewed_pages_not_compared": 1,
         }
-        assert "不一致" in changed.content[0].text
+        assert "透明预览" in pdf.content[0].text
+
+        imported = root / "translucent-paper.png"
+        Image.new("RGBA", (400, 420), (250, 246, 238, 100)).save(imported)
+        draft = (await call(client, "save_section", markdown="Hello 123", paper_path=str(imported),
+                            style={"font": font.name, "seed": 71})).structuredContent
+        key = {"draft_id": draft["draft_id"], "revision": draft["revision"]}
+        await call(client, "preview_handwriting", **key, view="review")
+        pdf = await call(client, "export_handwriting", **key, format="pdf")
+        evidence = pdf.structuredContent["review"]["pdf_pixels"]
+        assert evidence["not_compared_translucent_pages"] == [{"section": 1, "page": 1}]
+        assert evidence["pages_matching_latest_review"] == 0 and not evidence["different_pages"]
 
 
 async def check_rsi_preview(client, draft_id):
@@ -332,7 +355,7 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
             cwd=temp,
             env={**os.environ, "PANACHE_MCP_HOME": temp, "PANACHE_USER_FONT_DIR": str(personal), "PANACHE_MCP_RSI": "1" if rsi_enabled else "0", "PATH": ""},
         )
-        await check_zip_review_pixels(params, Path(temp), latin)
+        await check_export_review_pixels(params, Path(temp), latin)
         async with stdio_client(params) as streams, ClientSession(*streams) as client:
             info = await client.initialize()
             assert info.serverInfo.name == "panache-mcp"
@@ -921,9 +944,11 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
             if rsi_enabled:
                 assert (await call(client, "read_rsi_task", task_id=task["task_id"])).structuredContent["preview_evidence"] == []
             assert png(await call(client, "preview_handwriting", **key, **remaining[0], view="image")) == original
-            # PDF keeps the historical count but never claims ZIP/preview pixel equality.
+            # Both formats keep the same historical coverage counters.
             pdf_review = (await call(client, "export_handwriting", **key)).structuredContent["review"]
-            assert pdf_review == {k: v for k, v in archive["review"].items() if k != "zip_pixels"}
+            assert {k: v for k, v in pdf_review.items() if k != "pdf_pixels"} == {
+                k: v for k, v in archive["review"].items() if k != "zip_pixels"
+            }
             assert (await call(client, "read_section", **key, **remaining[0], view="review")).structuredContent["review_id"] is None
         limited = params.model_copy(update={"env": {**params.env, "PANACHE_MCP_MAX_HOME_BYTES": "1"}})
         async with stdio_client(limited) as streams, ClientSession(*streams) as client:

@@ -846,7 +846,7 @@ impl Panache {
     }
 
     #[tool(
-        description = "Export a revision in section order as PDF (default, includes paper) or ZIP of PNGs. Return the path, page count and review.unreviewed_pages for print-and-report. To look up a listed page use read_section(view=review); only a requested new check needs preview_handwriting(view=review) at the exported revision. ZIP supports uniform export_blur_px or directional export_blur_gradient as shown in preview_handwriting. For transparent PNGs set transparent_background=true in the ink group before exporting ZIP. For clients that can receive embedded files, request include_file. An embedded resource URI is not a user-visible download URL. The returned path is local to the computer running Panache. With only this path, tell the user in their language: 'On the computer running Panache, open this file: <path>'. Put the path in inline code, never in a download link. If the chat host confirms a visible attachment, point to that attachment instead; if its receipt gives a download URL, include that exact URL in the final reply."
+        description = "Export a revision in section order as PDF (default, includes paper) or ZIP of PNGs. For print-and-report, return the path, page count, review.unreviewed_pages and any pixel mismatch or comparison limitation in the receipt. To look up a listed page use read_section(view=review); only a requested new check needs preview_handwriting(view=review) at the exported revision. ZIP supports uniform export_blur_px or directional export_blur_gradient as shown in preview_handwriting. For transparent PNGs set transparent_background=true in the ink group before exporting ZIP. For clients that can receive embedded files, request include_file. An embedded resource URI is not a user-visible download URL. The returned path is local to the computer running Panache. With only this path, tell the user in their language: 'On the computer running Panache, open this file: <path>'. Put the path in inline code, never in a download link. If the chat host confirms a visible attachment, point to that attachment instead; if its receipt gives a download URL, include that exact URL in the final reply."
     )]
     async fn export_handwriting(
         &self,
@@ -877,8 +877,11 @@ impl Panache {
             let mut validation_pages = Vec::new();
             let mut matching = 0;
             let mut different = Vec::new();
+            let mut pdf_pages_with_alpha = Vec::new();
             let params = controls::parameters(&draft, 1, &draft.controls)?;
             let zero_text_ink = params.ink_opacity == 0 || params.fill[3] == 0;
+            let pdf_adds_paper = matches!(format, Format::Pdf) && params.transparent_background;
+            let pdf_may_drop_alpha = matches!(format, Format::Pdf) && draft.paper.is_some();
             let storage::PublishedExport {id: export_id, path, pages, file, application} = state.storage.export(
                 &state.drafts, draft.id, draft.revision, format, input.applied_experience_ids.as_deref(), |writer| engine.export(
                 writer, &draft, sections, (format, active_finish), cancel,
@@ -891,22 +894,20 @@ impl Panache {
                                     "earlier_reference":record.earlier_reference,
                                     "reference":{"revision":draft.revision,"review_id":record.review_id}}));
                             }
-                            let zip = matches!(format, Format::Zip);
-                            let validation_topics = topics.get(&section)
-                                .filter(|tags| tags.len() > 1 && validation_pages.len() < 8 && active_finish.is_none());
-                            if (zip || validation_topics.is_some()) && let Some(saved) = &record.pixel_sha256 {
-                                let exact = review::pixel_sha256(image) == *saved;
-                                if zip {
-                                    if exact {
-                                        matching += 1;
-                                    } else {
-                                        different.push(json!({"section":section,"page":page}));
+                            if !pdf_adds_paper && let Some(saved) = &record.pixel_sha256 {
+                                if pdf_may_drop_alpha && image.pixels().any(|pixel| pixel[3] != 255) {
+                                    pdf_pages_with_alpha.push(json!({"section":section,"page":page}));
+                                } else if review::pixel_sha256(image) == *saved {
+                                    matching += 1;
+                                    if let Some(tags) = topics.get(&section)
+                                        .filter(|tags| tags.len() > 1 && validation_pages.len() < 8 && active_finish.is_none())
+                                    {
+                                        validation_pages.push(json!({"section":section,"page":page,"tags":tags,
+                                            "reference":{"revision":draft.revision,"review_id":record.review_id},
+                                            "earlier_reference":record.earlier_reference,"pixel_sha256":saved}));
                                     }
-                                }
-                                if exact && let Some(tags) = validation_topics {
-                                    validation_pages.push(json!({"section":section,"page":page,"tags":tags,
-                                        "reference":{"revision":draft.revision,"review_id":record.review_id},
-                                        "earlier_reference":record.earlier_reference,"pixel_sha256":saved}));
+                                } else {
+                                    different.push(json!({"section":section,"page":page}));
                                 }
                             }
                         }
@@ -940,21 +941,36 @@ impl Panache {
                 "unreviewed_pages": unreviewed,
             });
             let mut pixel_warning = String::new();
-            if matches!(format, Format::Zip) {
-                let without_digest = reviewed - matching - different.len();
+            if pdf_adds_paper && reviewed > 0 {
+                review["pdf_pixels"] = json!({
+                    "status":"not_compared_transparent_preview",
+                    "reviewed_pages_not_compared":reviewed,
+                });
+                pixel_warning.push_str(" PDF 含底纸。已有检查单来自透明预览，本次未比对像素。");
+            } else {
+                let without_digest = reviewed - matching - different.len() - pdf_pages_with_alpha.len();
                 if !different.is_empty() {
-                    let stage = if active_finish.is_some() { "柔化前" } else { "ZIP 中" };
+                    let stage = match format {
+                        Format::Pdf => "PDF 中",
+                        Format::Zip if active_finish.is_some() => "柔化前",
+                        Format::Zip => "ZIP 中",
+                    };
                     pixel_warning = format!(" {stage}这些页的像素与该版最近一次整页检查单不一致：{}。", serde_json::to_string(&different)?);
                 }
                 if without_digest > 0 {
                     pixel_warning.push_str(&format!(" {without_digest} 页的检查单没有像素摘要，无法比对。"));
                 }
-                let comparison = json!({
+                let mut comparison = json!({
                     "pages_matching_latest_review": matching,
                     "different_pages": different,
                     "reviewed_pages_without_digest": without_digest,
                 });
-                review["zip_pixels"] = if let Some(finish) = active_finish {
+                if !pdf_pages_with_alpha.is_empty() {
+                    pixel_warning.push_str(&format!(" PDF 不保留透明底纸的透明度，未比对这些页：{}。", serde_json::to_string(&pdf_pages_with_alpha)?));
+                    comparison["not_compared_translucent_pages"] = json!(pdf_pages_with_alpha);
+                }
+                let field = if matches!(format, Format::Pdf) { "pdf_pixels" } else { "zip_pixels" };
+                review[field] = if let Some(finish) = active_finish {
                     let mut evidence = json!({"status":"not_compared_after_export_blur","before_blur":comparison});
                     finish.write_metadata(&mut evidence);
                     pixel_warning.push_str(" 此次导出的 PNG 已按所选参数柔化。检查单的像素摘要对应柔化前的页面。");
