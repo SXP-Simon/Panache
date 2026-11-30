@@ -138,7 +138,30 @@ fn prepare_and_save(state: &State, input: &Save, mut style: Option<Style>) -> Re
     if let Some(search) = search {
         saved["experience_search"] = search;
     }
+    if formula_needs_preview(&input.markdown, &prepared) {
+        saved["formula_review"] = json!({
+            "tool":"preview_handwriting",
+            "arguments":{"draft_id":saved["draft_id"], "revision":saved["revision"],
+                "section":saved["section"], "view":"image", "export_blur_px":0},
+            "guidance":"若本次修改涉及公式或需照抄的命令，交付前按实际页码和 region 查看候选版原尺寸裁图。先读出分子、分数线、分母及符号，再对照题意。另核对必须原样保留的命令及相邻内容。有错先修订，再看同处。"
+        });
+    }
     Ok(saved)
+}
+
+fn formula_needs_preview(markdown: &str, prepared: &str) -> bool {
+    markdown.match_indices('$').take(2).count() == 2
+        || [r"\frac", r"\dfrac", r"\tfrac", r"\sqrt", r"\(", r"\["]
+            .iter()
+            .any(|marker| markdown.contains(marker))
+        || (prepared.contains('/') || prepared.contains('√'))
+            && handwriting_core::text::parse(prepared).iter().any(|node| {
+                matches!(
+                    node,
+                    handwriting_core::text::Node::Fraction(..)
+                        | handwriting_core::text::Node::Radical(..)
+                )
+            })
 }
 
 /// Compact hints from the actual paper and prepared section. The host adds task intent.
@@ -218,6 +241,13 @@ fn saved_reply(mut saved: Value) -> CallToolResult {
             search["arguments"]
         ));
     }
+    if let Some(check) = saved.get("formula_review") {
+        message.push_str(&format!(
+            "\n{} preview_handwriting {}",
+            check["guidance"].as_str().unwrap(),
+            check["arguments"]
+        ));
+    }
     reply(message, saved)
 }
 
@@ -225,6 +255,15 @@ fn saved_reply(mut saved: Value) -> CallToolResult {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn formula_preview_is_scoped_to_math_and_literal_commands() {
+        assert!(formula_needs_preview(r"`\frac{9}{4}`", r"\frac{9}{4}"));
+        assert!(formula_needs_preview("$x^2$", "x²"));
+        assert!(formula_needs_preview("18/6", "18/6"));
+        assert!(!formula_needs_preview("输入 / 输出", "输入 / 输出"));
+        assert!(!formula_needs_preview("目录", "目录"));
+    }
 
     #[test]
     fn ordinary_homework_suggests_task_tags_and_legacy_styles_keep_their_reply() -> Result<()> {
