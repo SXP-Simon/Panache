@@ -437,6 +437,9 @@ pub struct Preview {
 #[serde(deny_unknown_fields)]
 pub struct Export {
     pub draft_id: String,
+    /// For an RSI delivery, use the task ID from export_arguments. The task must have a selection.
+    /// Omit revision to use that selection automatically. A supplied revision must match it.
+    pub rsi_task_id: Option<String>,
     pub revision: Option<u32>,
     /// PDF includes the paper. ZIP contains page PNGs and respects the transparent_background ink control.
     pub format: Option<Format>,

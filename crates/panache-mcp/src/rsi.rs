@@ -104,6 +104,18 @@ pub(super) struct Task {
     decisions: Vec<Decision>,
 }
 
+impl Task {
+    fn receipt(&self) -> Result<Value> {
+        let mut data = serde_json::to_value(self)?;
+        if let Some(revision) = self.selected_revision {
+            data["export_arguments"] = json!({
+                "rsi_task_id": self.task_id, "draft_id": self.draft_id, "revision": revision,
+            });
+        }
+        Ok(data)
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Decision {
     decision_id: String,
@@ -175,7 +187,7 @@ impl Drafts {
     pub fn read_rsi(&self, input: TaskQuery) -> Result<Value> {
         let mut db = self.connect()?;
         let tx = db.transaction()?;
-        let mut data = serde_json::to_value(task(&tx, &input.task_id)?)?;
+        let mut data = task(&tx, &input.task_id)?.receipt()?;
         let mut stmt =
             tx.prepare("SELECT receipt FROM rsi_previews WHERE task=? ORDER BY rowid")?;
         let receipts = stmt
@@ -271,7 +283,28 @@ impl Drafts {
         });
         update(&tx, &t)?;
         tx.commit()?;
-        Ok(serde_json::to_value(t)?)
+        t.receipt()
+    }
+
+    pub fn rsi_export_revision(
+        &self,
+        task_id: &str,
+        draft_id: &str,
+        revision: Option<u32>,
+    ) -> Result<u32> {
+        let t = task(&self.connect()?, task_id)?;
+        ensure!(
+            t.draft_id == draft_id,
+            "RSI task belongs to a different draft"
+        );
+        let selected = t
+            .selected_revision
+            .context("RSI task has no selected revision")?;
+        ensure!(
+            revision.is_none_or(|revision| revision == selected),
+            "RSI task selected revision {selected}. Use its export_arguments or omit revision."
+        );
+        Ok(selected)
     }
 }
 
