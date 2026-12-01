@@ -39,7 +39,7 @@ mod glyph;
 mod homework;
 mod illustration;
 mod ink;
-pub(crate) use ink::coverage::sample_coverage;
+pub(crate) use ink::coverage::{clipped_rows, sample_coverage};
 mod line;
 mod paragraph;
 mod units;
@@ -69,7 +69,8 @@ struct Pages<'a, F>
 where
     F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>,
 {
-    background: RgbaImage,
+    // Transparent pages can start with a zeroed canvas of the same size.
+    background: Option<RgbaImage>,
     canvas: RgbaImage,
     ink_layer: Option<RgbaImage>,
     mask: GrayImage,
@@ -114,8 +115,9 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
         )
     }
 
-    fn emit_page(&mut self, force: bool) -> Result<()> {
-        if (!self.dirty && !force) || self.stopped {
+    fn emit_page(&mut self, end_of_document: bool) -> Result<()> {
+        let empty_document = end_of_document && self.count == 0;
+        if (!self.dirty && !empty_document) || self.stopped {
             return Ok(());
         }
         self.cancel.check()?;
@@ -123,7 +125,8 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
             return Err(Error::new("page_limit", "页数超出限制"));
         }
         self.flush_ink()?;
-        let canvas = std::mem::replace(&mut self.canvas, self.background.clone());
+        let canvas = std::mem::take(&mut self.canvas);
+        let (width, height) = canvas.dimensions();
         let alpha = if self.p.fine_edit {
             self.tile_area = 0;
             Some(PageInk::Fine(std::mem::take(&mut self.tiles)))
@@ -136,8 +139,15 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
         };
         (self.emit)(self.count, canvas, alpha)?;
         self.count += 1;
-        self.stopped = self.count >= self.stop_after
+        self.stopped = end_of_document
+            || self.count >= self.stop_after
             || (self.p.preview && !self.p.full_preview && !self.p.pdf_save);
+        if !self.stopped {
+            self.canvas = self
+                .background
+                .clone()
+                .unwrap_or_else(|| RgbaImage::new(width, height));
+        }
         self.x = self.p.left_margin;
         self.y = self.p.top_margin + self.p.line_spacing;
         self.previous_bottom = self.p.top_margin;
@@ -245,9 +255,9 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
         self.dirty = true;
         Ok(())
     }
-    fn flush(&mut self, force: bool) -> Result<()> {
+    fn flush(&mut self, end_of_document: bool) -> Result<()> {
         self.finish_line()?;
-        self.emit_page(force)
+        self.emit_page(end_of_document)
     }
     fn newline(&mut self) -> Result<()> {
         if self.line.is_empty() {
@@ -453,9 +463,13 @@ fn render_planes(
     let fine_layout = fine_edit::LayoutVersion::for_document(&r.text, &r.params);
     glyphs.use_legacy_masks(fine_layout.legacy_mask());
     let mut pages = Pages {
-        canvas: background.clone(),
+        canvas: if transparent {
+            std::mem::take(&mut background)
+        } else {
+            background.clone()
+        },
         ink_layer: (p.ink_layers && !p.fine_edit).then(|| RgbaImage::new(w, h)),
-        background,
+        background: (!transparent).then_some(background),
         mask: if p.fine_edit {
             GrayImage::new(0, 0)
         } else {
@@ -652,7 +666,7 @@ fn render_planes(
         }
     }
     if !pages.stopped {
-        pages.flush(pages.count == 0)?;
+        pages.flush(true)?;
     }
     Ok(pages.count)
 }
@@ -734,7 +748,7 @@ mod ruled_tests {
             let cancel = Cancellation::default();
             let bg = blank_paper(180, 193, &p);
             let mut pages = Pages {
-                background: bg.clone(),
+                background: Some(bg.clone()),
                 canvas: bg,
                 ink_layer: None,
                 mask: GrayImage::new(180, 193),

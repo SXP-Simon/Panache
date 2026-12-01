@@ -174,17 +174,30 @@ fn capture_one(
         perturb(&mut raw, &mut rendered, p, &mut rng, cancel)?;
     }
     let raw = ink_effects::coverage(&rendered);
+    if raw.is_empty() {
+        return Ok(None);
+    }
     let (mut left, mut top, mut right, mut bottom) = (raw.width(), raw.height(), 0, 0);
-    for (x, y, _) in raw.enumerate_pixels().filter(|(_, _, v)| v[0] != 0) {
-        (left, top, right, bottom) = (left.min(x), top.min(y), right.max(x + 1), bottom.max(y + 1));
+    for (y, row) in raw.as_raw().chunks_exact(raw.width() as usize).enumerate() {
+        if let Some(first) = row.iter().position(|&sample| sample != 0) {
+            left = left.min(first as u32);
+            right = right.max(row.iter().rposition(|&sample| sample != 0).unwrap() as u32 + 1);
+            top = top.min(y as u32);
+            bottom = y as u32 + 1;
+        }
     }
     if right == 0 {
         return Ok(None);
     }
     let pad = fine_edit::PAD;
-    let crop = image::imageops::crop_imm(&raw, left, top, right - left, bottom - top).to_image();
-    let mut mask = GrayImage::new(crop.width() + pad * 2, crop.height() + pad * 2);
-    ink::paste_mask(&mut mask, &crop, pad as i32, pad as i32);
+    let mut mask = GrayImage::new(right - left + pad * 2, bottom - top + pad * 2);
+    let stride = mask.width() as usize;
+    for (y, row) in (top..bottom).zip(mask.as_mut().chunks_exact_mut(stride).skip(pad as usize)) {
+        let start = y as usize * raw.width() as usize + left as usize;
+        let width = (right - left) as usize;
+        row[pad as usize..pad as usize + width]
+            .copy_from_slice(&raw.as_raw()[start..start + width]);
+    }
     Ok(Some(fine_edit::Tile {
         is_grid_table: unit.is_grid_table,
         is_text: unit.is_text,

@@ -1,5 +1,5 @@
 //! Carry font rasterizer coverage with each independently perturbed four-connected stroke.
-use super::coverage::{blend_coverage, sample_coverage};
+use super::coverage::{blend_coverage, sample_padded};
 use super::normal;
 use crate::{Cancellation, Parameters, Result};
 use image::{GrayImage, Pixel, Rgba, RgbaImage};
@@ -15,6 +15,15 @@ struct Bounds {
 }
 
 impl Bounds {
+    fn full(mask: &GrayImage) -> Self {
+        Self {
+            left: 0,
+            right: mask.width() - 1,
+            top: 0,
+            bottom: mask.height() - 1,
+        }
+    }
+
     fn at(x: u32, y: u32) -> Self {
         Self {
             left: x,
@@ -64,12 +73,11 @@ impl Owners {
 // neighboring strokes keep separate transforms even when their antialiasing touches.
 fn stroke_owners(
     mask: &GrayImage,
-    top: u32,
-    bottom: u32,
+    band: Bounds,
     cancel: &Cancellation,
 ) -> Result<(Owners, Vec<Stroke>)> {
-    let width = mask.width() as usize;
-    let height = (bottom - top) as usize;
+    let width = (band.right - band.left + 1) as usize;
+    let height = (band.bottom - band.top + 1) as usize;
     let stride = width + 2;
     let mut cells = vec![0; stride * (height + 2)];
     for (y, row) in cells
@@ -79,7 +87,7 @@ fn stroke_owners(
         .enumerate()
     {
         cancel.check()?;
-        let offset = (top as usize + y) * width;
+        let offset = (band.top as usize + y) * mask.width() as usize + band.left as usize;
         for (dst, &src) in row[1..width + 1]
             .iter_mut()
             .zip(&mask.as_raw()[offset..offset + width])
@@ -194,7 +202,7 @@ impl Motion {
 
 fn paint_stroke(
     canvas: &mut RgbaImage,
-    stamp: &GrayImage,
+    stamp: &GrayImage, // one transparent pixel of padding on every side
     origin: (u32, u32),
     pivot: (f64, f64),
     motion: Motion,
@@ -209,8 +217,8 @@ fn paint_stroke(
     let mut min_y = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;
     let mut max_y = f64::NEG_INFINITY;
-    for x in [-1., f64::from(stamp.width())] {
-        for y in [-1., f64::from(stamp.height())] {
+    for x in [-1., f64::from(stamp.width() - 2)] {
+        for y in [-1., f64::from(stamp.height() - 2)] {
             let xx = (x - cx) * cos + (y - cy) * sin + tx;
             let yy = (y - cy) * cos - (x - cx) * sin + ty;
             min_x = min_x.min(xx);
@@ -235,7 +243,7 @@ fn paint_stroke(
         let mut sx = rx * cos - ry * sin + cx;
         let mut sy = rx * sin + ry * cos + cy;
         for pixel in row.chunks_exact_mut(4) {
-            let coverage = sample_coverage(stamp, sx, sy);
+            let coverage = sample_padded(stamp, sx, sy);
             if coverage != 0 {
                 blend_coverage(Rgba::from_slice_mut(pixel), motion.fill, coverage);
             }
@@ -249,13 +257,12 @@ fn paint_stroke(
 fn paint_band(
     mask: &mut GrayImage,
     canvas: &mut RgbaImage,
-    top: u32,
-    bottom: u32,
+    band: Bounds,
     p: &Parameters,
     rng: &mut ChaCha8Rng,
     cancel: &Cancellation,
 ) -> Result<()> {
-    let (owners, strokes) = stroke_owners(mask, top, bottom, cancel)?;
+    let (owners, strokes) = stroke_owners(mask, band, cancel)?;
     if p.perturb_x_sigma == 0. && p.perturb_y_sigma == 0. && p.perturb_theta_sigma == 0. {
         let colors: Vec<_> = strokes
             .iter()
@@ -264,10 +271,9 @@ fn paint_band(
         return paint_in_place(
             mask,
             canvas,
-            top,
-            bottom,
+            band,
             |x, y| {
-                let owner = owners.row(y - top)[x as usize];
+                let owner = owners.row(y - band.top)[(x - band.left) as usize];
                 if owner < FIRST_STROKE {
                     Rgba(p.fill)
                 } else {
@@ -284,13 +290,18 @@ fn paint_band(
         let id = FIRST_STROKE + index as u32;
         let stamp_width = (b.right - b.left + 1) as usize;
         let stamp_height = (b.bottom - b.top + 1) as usize;
-        scratch.resize(stamp_width * stamp_height, 0);
-        for (y, dst) in (b.top..=b.bottom).zip(scratch.chunks_exact_mut(stamp_width)) {
+        let stride = stamp_width + 2;
+        scratch.resize(stride * (stamp_height + 2), 0);
+        scratch[..stride].fill(0);
+        scratch[(stamp_height + 1) * stride..].fill(0);
+        for (y, dst) in (b.top..=b.bottom).zip(scratch.chunks_exact_mut(stride).skip(1)) {
             cancel.check()?;
-            let offset = (top + y) as usize * width + b.left as usize;
+            let offset = (band.top + y) as usize * width + (band.left + b.left) as usize;
             let row = &mut mask.as_mut()[offset..offset + stamp_width];
             let labels = &owners.row(y)[b.left as usize..=b.right as usize];
-            for ((sample, &owner), coverage) in dst.iter_mut().zip(labels).zip(row) {
+            dst[0] = 0;
+            dst[stride - 1] = 0;
+            for ((sample, &owner), coverage) in dst[1..stride - 1].iter_mut().zip(labels).zip(row) {
                 *sample = if owner == id {
                     std::mem::take(coverage)
                 } else {
@@ -298,12 +309,15 @@ fn paint_band(
                 };
             }
         }
-        let stamp = GrayImage::from_raw(stamp_width as u32, stamp_height as u32, scratch).unwrap();
+        let stamp = GrayImage::from_raw(stride as u32, stamp_height as u32 + 2, scratch).unwrap();
         paint_stroke(
             canvas,
             &stamp,
-            (b.left, top + b.top),
-            (stroke.center.0, stroke.center.1 + f64::from(top)),
+            (band.left + b.left, band.top + b.top),
+            (
+                stroke.center.0 + f64::from(band.left),
+                stroke.center.1 + f64::from(band.top),
+            ),
             Motion::sample(p, rng),
             cancel,
         )?;
@@ -311,29 +325,24 @@ fn paint_band(
     }
     // Entirely faint marks have no historical perturbation draw. Preserve them in place
     // without advancing the shared page RNG or leaving them in the next page's mask.
-    paint_in_place(mask, canvas, top, bottom, |_, _| Rgba(p.fill), cancel)
+    paint_in_place(mask, canvas, band, |_, _| Rgba(p.fill), cancel)
 }
 
 fn paint_in_place(
     mask: &mut GrayImage,
     canvas: &mut RgbaImage,
-    top: u32,
-    bottom: u32,
+    band: Bounds,
     fill: impl Fn(u32, u32) -> Rgba<u8>,
     cancel: &Cancellation,
 ) -> Result<()> {
     let width = mask.width() as usize;
-    for y in top..bottom {
+    for y in band.top..=band.bottom {
         cancel.check()?;
         let offset = y as usize * width;
-        let row = &mut mask.as_mut()[offset..offset + width];
-        for (x, sample) in row.iter_mut().enumerate() {
+        let row = &mut mask.as_mut()[offset + band.left as usize..=offset + band.right as usize];
+        for (x, sample) in (band.left..=band.right).zip(row) {
             if *sample != 0 {
-                blend_coverage(
-                    &mut canvas[(x as u32, y)],
-                    fill(x as u32, y),
-                    std::mem::take(sample),
-                );
+                blend_coverage(&mut canvas[(x, y)], fill(x, y), std::mem::take(sample));
             }
         }
     }
@@ -347,31 +356,41 @@ pub(in crate::render) fn perturb(
     rng: &mut ChaCha8Rng,
     cancel: &Cancellation,
 ) -> Result<()> {
+    if mask.is_empty() {
+        return Ok(());
+    }
     if p.perturb_x_sigma == 0.
         && p.perturb_y_sigma == 0.
         && p.perturb_theta_sigma == 0.
         && p.ink_depth_sigma == 0.
     {
-        return paint_in_place(mask, canvas, 0, mask.height(), |_, _| Rgba(p.fill), cancel);
+        return paint_in_place(
+            mask,
+            canvas,
+            Bounds::full(mask),
+            |_, _| Rgba(p.fill),
+            cancel,
+        );
     }
     // Empty rows separate independent ink. Allocate labels only for the currently
     // occupied band, and release them before continuing to the next lines of text.
-    let mut top = 0;
+    let mut band = None;
     for y in 0..mask.height() {
         cancel.check()?;
         let row_start = y as usize * mask.width() as usize;
-        if mask.as_raw()[row_start..row_start + mask.width() as usize]
-            .iter()
-            .all(|&v| v == 0)
-        {
-            if top < y {
-                paint_band(mask, canvas, top, y, p, rng, cancel)?;
-            }
-            top = y + 1;
+        let row = &mask.as_raw()[row_start..row_start + mask.width() as usize];
+        if let Some(left) = row.iter().position(|&v| v != 0) {
+            let right = row.iter().rposition(|&v| v != 0).unwrap();
+            let bounds = band.get_or_insert(Bounds::at(left as u32, y));
+            bounds.left = bounds.left.min(left as u32);
+            bounds.right = bounds.right.max(right as u32);
+            bounds.bottom = y;
+        } else if let Some(bounds) = band.take() {
+            paint_band(mask, canvas, bounds, p, rng, cancel)?;
         }
     }
-    if top < mask.height() {
-        paint_band(mask, canvas, top, mask.height(), p, rng, cancel)?;
+    if let Some(bounds) = band {
+        paint_band(mask, canvas, bounds, p, rng, cancel)?;
     }
     Ok(())
 }
@@ -427,7 +446,8 @@ mod tests {
             ],
         )
         .unwrap();
-        let (owners, strokes) = stroke_owners(&mask, 0, 3, &Cancellation::default()).unwrap();
+        let (owners, strokes) =
+            stroke_owners(&mask, Bounds::full(&mask), &Cancellation::default()).unwrap();
         assert_eq!(strokes.len(), 3);
         assert_eq!(owners.row(1)[2], FIRST_STROKE);
         assert_eq!(owners.row(1)[3], FIRST_STROKE);
@@ -472,7 +492,9 @@ mod tests {
 
     #[test]
     fn rotated_stroke_samples_subpixel_coverage_once_per_destination() {
-        let stamp = GrayImage::from_raw(3, 1, vec![64, 240, 128]).unwrap();
+        let stamp =
+            GrayImage::from_raw(5, 3, vec![0, 0, 0, 0, 0, 0, 64, 240, 128, 0, 0, 0, 0, 0, 0])
+                .unwrap();
         let mut canvas = RgbaImage::new(8, 8);
         let motion = Motion {
             dx: 0.5,

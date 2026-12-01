@@ -1,5 +1,28 @@
 use image::{GrayImage, Rgba};
 
+/// Contiguous source rows and their destination coordinates after clipping to the page.
+pub(crate) fn clipped_rows(
+    mask: &GrayImage,
+    (width, height): (u32, u32),
+    x: i32,
+    y: i32,
+) -> impl Iterator<Item = (usize, usize, &[u8])> {
+    let dx = (x.max(0) as u32).min(width);
+    let dy = (y.max(0) as u32).min(height);
+    let sx = x.min(0).unsigned_abs().min(mask.width());
+    let sy = y.min(0).unsigned_abs().min(mask.height());
+    let count = (width - dx).min(mask.width() - sx) as usize;
+    let rows = (height - dy).min(mask.height() - sy);
+    (0..rows).map(move |row| {
+        let start = (sy + row) as usize * mask.width() as usize + sx as usize;
+        (
+            dx as usize,
+            (dy + row) as usize,
+            &mask.as_raw()[start..start + count],
+        )
+    })
+}
+
 /// Bilinear coverage at pixel-center coordinates. Samples outside the mask are transparent.
 #[inline]
 pub(crate) fn sample_coverage(mask: &GrayImage, x: f64, y: f64) -> u8 {
@@ -32,6 +55,36 @@ pub(crate) fn sample_coverage(mask: &GrayImage, x: f64, y: f64) -> u8 {
                 tap(ix + 1, iy + 1),
             ]
         };
+    interpolate(taps, fx, fy)
+}
+
+/// The stamp has a one-pixel zero border, so all four taps can be read together.
+/// Coordinates still refer to the unpadded stroke.
+#[inline]
+pub(super) fn sample_padded(stamp: &GrayImage, x: f64, y: f64) -> u8 {
+    // Truncation is floor for positive coordinates. In the interval (-1, 0)
+    // the left/top tap is the padding itself. More negative indices clip out.
+    let px = (x as i32).saturating_add(i32::from(x >= 0.)) as u32;
+    let py = (y as i32).saturating_add(i32::from(y >= 0.)) as u32;
+    if px >= stamp.width() - 1 || py >= stamp.height() - 1 {
+        return 0;
+    }
+    let stride = stamp.width() as usize;
+    let start = py as usize * stride + px as usize;
+    let samples = &stamp.as_raw()[start..start + stride + 2];
+    let taps = [samples[0], samples[1], samples[stride], samples[stride + 1]];
+    interpolate(
+        taps,
+        x - f64::from(px as i32 - 1),
+        y - f64::from(py as i32 - 1),
+    )
+}
+
+#[inline]
+fn interpolate(taps: [u8; 4], fx: f64, fy: f64) -> u8 {
+    if taps == [0; 4] {
+        return 0;
+    }
     let [a, b, c, d] = taps.map(f64::from);
     let top = a * (1. - fx) + b * fx;
     let bottom = c * (1. - fx) + d * fx;
@@ -49,6 +102,22 @@ pub(super) fn blend_coverage(pixel: &mut Rgba<u8>, mut fill: Rgba<u8>, coverage:
 mod tests {
     use super::*;
     use image::Luma;
+
+    #[test]
+    fn padded_stroke_sampling_matches_the_unpadded_kernel() {
+        for (w, h) in [(1, 1), (1, 9), (7, 1), (13, 11)] {
+            let mask =
+                GrayImage::from_fn(w, h, |x, y| Luma([((173 * x + 119 * y + 33) % 256) as u8]));
+            let mut stamp = GrayImage::new(w + 2, h + 2);
+            image::imageops::replace(&mut stamp, &mask, 1, 1);
+            for y in -16..=(h as i32 + 1) * 8 {
+                for x in -16..=(w as i32 + 1) * 8 {
+                    let (x, y) = (f64::from(x) / 8., f64::from(y) / 8.);
+                    assert_eq!(sample_padded(&stamp, x, y), sample_coverage(&mask, x, y));
+                }
+            }
+        }
+    }
 
     #[test]
     fn interpolation_uses_transparent_neighbors_at_all_four_edges() {

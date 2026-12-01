@@ -3,10 +3,11 @@ use image::{GrayImage, Luma, Rgba, RgbaImage};
 use crate::{Cancellation, Parameters, Result};
 
 pub fn coverage(ink: &RgbaImage) -> GrayImage {
-    GrayImage::from_fn(ink.width(), ink.height(), |x, y| {
-        let pixel = ink[(x, y)];
-        Luma([((u16::from(255 - pixel[0]) * u16::from(pixel[3]) + 127) / 255) as u8])
-    })
+    let samples = ink
+        .pixels()
+        .map(|pixel| ((u16::from(255 - pixel[0]) * u16::from(pixel[3]) + 127) / 255) as u8)
+        .collect();
+    GrayImage::from_raw(ink.width(), ink.height(), samples).unwrap()
 }
 
 pub fn transparent_mask(alpha: &GrayImage) -> RgbaImage {

@@ -1,7 +1,7 @@
 //! 2026-11-18：按排版单元保存墨迹及页面坐标，供客户端实时编辑和导出。
 use crate::{Cancellation, Error, LayoutStyle, Parameters, Result, export, ink_effects};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use image::{GrayImage, Rgba, RgbaImage};
+use image::{GrayImage, Pixel, Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -411,20 +411,17 @@ pub(crate) fn paint(
     let scale = edit.map_or(1., |v| f64::from(v.scale) / 100.);
     let angle = edit.map_or(0., |v| f64::from(v.angle) * std::f64::consts::PI / 180.);
     let (sin, cos) = angle.sin_cos();
-    let cx = f64::from(tile.x + edit.map_or(0, |v| v.dx)) + w / 2.;
-    let cy = f64::from(tile.y + edit.map_or(0, |v| v.dy)) + h / 2.;
+    let x = tile.x + edit.map_or(0, |v| v.dx);
+    let y = tile.y + edit.map_or(0, |v| v.dy);
+    let cx = f64::from(x) + w / 2.;
+    let cy = f64::from(y) + h / 2.;
     let rx = scale * (cos.abs() * w + sin.abs() * h) / 2.;
     let ry = scale * (sin.abs() * w + cos.abs() * h) / 2.;
     let projected = edit
         .and_then(|v| v.warp)
         .and_then(|warp| projected_geometry(warp, w, h, scale, cos, sin));
-    let aligned = projected.is_none() && scale == 1. && angle == 0.;
     // A bilinear filter reaches half a pixel beyond each unfiltered edge.
-    let extra = if aligned {
-        0.
-    } else {
-        scale * (sin.abs() + cos.abs()) / 2.
-    };
+    let extra = scale * (sin.abs() + cos.abs()) / 2.;
     let [left, top, right, bottom] = match (edit.and_then(|e| e.warp), projected) {
         (Some(warp), Some((bounds, _))) => {
             projected_geometry(warp, w + 1., h + 1., scale, cos, sin)
@@ -451,6 +448,23 @@ pub(crate) fn paint(
             }
         }
     }
+    if projected.is_none() && scale == 1. && angle == 0. {
+        let width = paper.width() as usize;
+        for (dx, dy, row) in crate::render::clipped_rows(&mask, paper.dimensions(), x, y) {
+            cancel.check()?;
+            let start = (dy * width + dx) * 4;
+            let pixels = &mut paper.as_mut()[start..start + row.len() * 4];
+            for (&alpha, pixel) in row.iter().zip(pixels.chunks_exact_mut(4)) {
+                if alpha != 0 {
+                    ink_effects::blend_ink(
+                        Rgba::from_slice_mut(pixel),
+                        Rgba([color[0], color[1], color[2], alpha]),
+                    );
+                }
+            }
+        }
+        return Ok(());
+    }
     for y in ((cy + top).floor().max(0.) as u32)
         ..((cy + bottom).ceil().max(0.) as u32).min(paper.height())
     {
@@ -472,11 +486,7 @@ pub(crate) fn paint(
             if !(sx > -0.5 && sy > -0.5 && sx < w + 0.5 && sy < h + 0.5) {
                 continue;
             }
-            let alpha = if aligned {
-                mask[(sx as u32, sy as u32)][0]
-            } else {
-                crate::render::sample_coverage(&mask, sx - 0.5, sy - 0.5)
-            };
+            let alpha = crate::render::sample_coverage(&mask, sx - 0.5, sy - 0.5);
             if alpha != 0 {
                 ink_effects::blend_ink(
                     &mut paper[(x, y)],
