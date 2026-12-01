@@ -329,7 +329,22 @@
   "guidePreviewOptionsTitle": "即时预览和全部页面",
   "guidePreviewOptionsHint": "开启「即时预览」，修改文字或排版参数后会自动更新预览。关闭后，可点「生成预览」手动更新。\n\n开启「预览全部页面」，就能用箭头翻看整份稿件。长稿可关闭此选项来更快地预览第一页。PDF 和 ZIP 仍可导出全部页面。",
   "guideMathTitle": "渲染公式和电路",
-  "guideMathHint": "粘贴 $x^2+1$ 这样的公式，点「生成预览」。支持常见分数、根式和上下标。常见 CircuiTikZ 电路可粘贴完整环境直接预览。",
+  "guideMathHint": "粘贴 $x^2+1$ 这样的公式，点「生成预览」。支持常见分数、根式和上下标。常见 CircuiTikZ 电路可粘贴完整环境直接预览。10 套理工科 TeX 扩展包默认启用，也支持自定义宏、带标注的箭头和手写边框。",
+  "guideTexPackagesTitle": "TeX 公式可自行扩展",
+  "guideTexPackagesCount": "已启用 {count} 套",
+  "@guideTexPackagesCount": {
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "guideTexPackagesHint": "10 套理工科扩展包开箱即用。你可以自己添加宏、带标注的箭头和手写边框，也可以复制完整提示词，请任意 AI 生成可直接导入的 JSON 扩展包，无需阅读项目源码。",
+  "guideTexPackagesOpen": "打开扩展包",
+  "guideTexPackagesPlayground": "去演练场试写",
+  "guideTexPackagesAiGuide": "使用与 AI 指南",
+  "homeTexPackagesBanner": "已启用 {count} 套 TeX 扩展包 · 支持自定义与 AI 编写",
+  "@homeTexPackagesBanner": {
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "homeTexPackagesManage": "管理扩展包",
+  "homeTexPackagesAiGuide": "AI 扩展指南",
   "guideTableTitle": "渲染 Markdown 表格",
   "guideTableHint": "粘贴表格，打开「编辑工具 → 整理文本」，选择表格格式并应用，再点「生成预览」。",
   "guideImageTitle": "在正文里插图",

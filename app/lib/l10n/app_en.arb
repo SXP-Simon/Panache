@@ -304,7 +304,22 @@
   "guidePreviewOptionsTitle": "Live preview and all-page preview",
   "guidePreviewOptionsHint": "Turn on Live preview to refresh the preview after changing text or layout settings. When it is off, select Generate preview to refresh manually.\n\nTurn on Preview all pages to flip through the entire draft with the page arrows. For a long draft, turn it off to preview the first page faster. PDF and ZIP can still export every page.",
   "guideMathTitle": "Formulas and circuits",
-  "guideMathHint": "Paste a formula such as $x^2+1$ and select Generate preview. Common fractions, roots and scripts are supported. Paste a complete CircuiTikZ environment to draw a supported circuit.",
+  "guideMathHint": "Paste a formula such as $x^2+1$ and select Generate preview. Common fractions, roots and scripts are supported. Paste a complete CircuiTikZ environment to draw a supported circuit. The 10 built-in STEM TeX packages are enabled by default. You can add custom macros, annotated arrows and handwritten boxes.",
+  "guideTexPackagesTitle": "Extensible TeX Packages",
+  "guideTexPackagesCount": "{count} active",
+  "@guideTexPackagesCount": {
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "guideTexPackagesHint": "Start with 10 built-in STEM packages. Add your own macros, annotated arrows and handwritten boxes, or copy the prompt and ask any AI to create a JSON package you can import. No codebase access is needed.",
+  "guideTexPackagesOpen": "Open Packages",
+  "guideTexPackagesPlayground": "Try Playground",
+  "guideTexPackagesAiGuide": "Guide & AI Prompt",
+  "homeTexPackagesBanner": "{count} TeX packages active · Custom & AI-extensible",
+  "@homeTexPackagesBanner": {
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "homeTexPackagesManage": "Packages",
+  "homeTexPackagesAiGuide": "AI Guide",
   "guideTableTitle": "Markdown tables",
   "guideTableHint": "Paste a Markdown table. Under Editing tools → Prepare text, choose a table format and apply it, then generate a preview.",
   "guideImageTitle": "Illustrations",

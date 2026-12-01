@@ -131,6 +131,7 @@ class _PlaygroundTabState extends State<PlaygroundTab> {
                     ],
                   ),
                   TextField(
+                    key: const ValueKey('tex-playground-input'),
                     controller: widget.controller,
                     minLines: 2,
                     maxLines: 4,

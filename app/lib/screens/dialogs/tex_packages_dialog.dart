@@ -14,29 +14,45 @@ import 'tex_packages/starter_templates.dart';
 Future<void> showTexPackagesDialog(
   BuildContext context, {
   required Workspace workspace,
+  int initialTabIndex = 0,
   Future<String?> Function()? onPickJsonFile,
   Future<void> Function(String filename, String content)? onSaveJsonFile,
   ValueChanged<String>? onInsertText,
 }) => showDialog<void>(
   context: context,
-  builder: (_) =>
-      _Manager(workspace, onPickJsonFile, onSaveJsonFile, onInsertText),
+  builder: (_) => _TexPackagesDialog(
+    workspace,
+    onPickJsonFile,
+    onSaveJsonFile,
+    onInsertText,
+    initialTabIndex: initialTabIndex,
+  ),
 );
 
-class _Manager extends StatefulWidget {
-  const _Manager(this.workspace, this.pick, this.save, this.insert);
+class _TexPackagesDialog extends StatefulWidget {
+  const _TexPackagesDialog(
+    this.workspace,
+    this.pick,
+    this.save,
+    this.insert, {
+    this.initialTabIndex = 0,
+  });
+  final int initialTabIndex;
   final Workspace workspace;
   final Future<String?> Function()? pick;
   final Future<void> Function(String, String)? save;
   final ValueChanged<String>? insert;
   @override
-  State<_Manager> createState() => _ManagerState();
+  State<_TexPackagesDialog> createState() => _ManagerState();
 }
 
-class _ManagerState extends State<_Manager>
+class _ManagerState extends State<_TexPackagesDialog>
     with SingleTickerProviderStateMixin {
-  late final tabs = TabController(length: 3, vsync: this)
-    ..addListener(tabChanged);
+  late final tabs = TabController(
+    length: 3,
+    vsync: this,
+    initialIndex: widget.initialTabIndex.clamp(0, 2),
+  )..addListener(tabChanged);
   final input = TextEditingController(text: playgroundExample);
   TexPackage? seed, draft, trial;
   String? editedId;
