@@ -1,0 +1,401 @@
+@TestOn('vm')
+library;
+
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_math_fork/flutter_math.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:handwriting_app/l10n/app_localizations.dart';
+import 'package:handwriting_app/screens/dialogs/tex_packages_dialog.dart';
+import 'package:handwriting_app/screens/dialogs/text_tools_dialogs.dart';
+import 'package:handwriting_app/services/workspace.dart';
+import 'package:handwriting_app/tex_packages/tex_package.dart';
+import 'package:handwriting_app/utils/latex.dart';
+import 'package:handwriting_app/theme/handwriting_theme.dart';
+
+import 'workspace_test.dart' show ControlledApi, MemoryStorage;
+
+const imported = TexPackage(
+  id: 'custom.lab',
+  name: 'Lab notes',
+  macros: [TexMacroRule(command: 'lab', args: 1, template: 'L_{#1}')],
+  examples: [TexPackageExample(input: r'\lab{x}')],
+);
+
+Future<void> host(
+  WidgetTester t,
+  void Function(BuildContext) open, {
+  Size size = const Size(1200, 800),
+  ThemeMode? themeMode,
+}) async {
+  t.view.devicePixelRatio = 1;
+  t.view.physicalSize = size;
+  addTearDown(t.view.resetPhysicalSize);
+  addTearDown(t.view.resetDevicePixelRatio);
+  await t.pumpWidget(
+    MaterialApp(
+      theme: handwritingTheme(
+        size.width == 360 ? Brightness.dark : Brightness.light,
+      ),
+      darkTheme: handwritingTheme(Brightness.dark),
+      themeMode: themeMode,
+      locale: const Locale('en'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: Builder(
+          builder: (c) =>
+              TextButton(onPressed: () => open(c), child: const Text('Open')),
+        ),
+      ),
+    ),
+  );
+  await t.tap(find.text('Open'));
+  await t.pumpAndSettle();
+}
+
+Finder field(String label) => find.byWidgetPredicate(
+  (w) => w is TextField && w.decoration?.labelText == label,
+);
+Future<void> reveal(WidgetTester t, Finder f) async {
+  if (f.evaluate().isEmpty) {
+    final list = find
+        .descendant(
+          of: find.byType(ListView).first,
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await t.scrollUntilVisible(f, 500, scrollable: list, maxScrolls: 120);
+  }
+  await t.ensureVisible(f.first);
+  await t.pumpAndSettle();
+}
+
+Future<void> press(WidgetTester t, String text) async {
+  final f = find.text(text);
+  await reveal(t, f);
+  await t.tap(f.first);
+  await t.pumpAndSettle();
+}
+
+void main() {
+  late Workspace w;
+  setUp(() => w = Workspace(storage: MemoryStorage(), api: ControlledApi()));
+  tearDown(() => w.dispose());
+
+  testWidgets('switch, copy, edit and enable a built-in macro package', (
+    t,
+  ) async {
+    await host(t, (c) => showTexPackagesDialog(c, workspace: w));
+    await t.tap(find.byType(Switch).first);
+    await t.pumpAndSettle();
+    expect(w.enabledTexPackageIds, isEmpty);
+    await t.enterText(
+      field('Search names, IDs, descriptions or commands'),
+      'probability',
+    );
+    await t.pumpAndSettle();
+    await press(t, 'Create a copy');
+    await t.enterText(field('Name').first, 'Course statistics');
+    final template = field('Expansion template').first;
+    await reveal(t, template);
+    await t.enterText(template, 'Z(#1)');
+    await press(t, 'Save and enable');
+    expect(find.text('Library').hitTestable(), findsOneWidget);
+    expect(w.activeTexPackages.single.name, 'Course statistics');
+    expect(convertLatex(r'\expect{x}', packages: w.activeTexPackages), 'Z(x)');
+    await reveal(t, find.text('Course statistics'));
+  });
+
+  testWidgets(
+    'form and JSON share a draft, block errors and save a drawing template',
+    (t) async {
+      await host(t, (c) => showTexPackagesDialog(c, workspace: w));
+      await press(t, 'New package');
+      await press(t, 'JSON source');
+      final jsonField = field('JSON source');
+      await t.enterText(jsonField, '{');
+      await press(t, 'Visual form');
+      expect(jsonField, findsOneWidget);
+      final bad = imported.toJson()..['id'] = 'BAD ID';
+      (bad['macros'] as List).first['template'] = '';
+      await t.enterText(jsonField, jsonEncode(bad));
+      await press(t, 'Visual form');
+      final error = find.textContaining(
+        'A macro requires an expansion template',
+      );
+      await reveal(t, error);
+      expect(
+        t.widget<Text>(error).data,
+        contains('Invalid package identifier'),
+      );
+      expect(
+        t
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Save and enable'),
+            )
+            .onPressed,
+        isNull,
+      );
+      final list = find
+          .descendant(
+            of: find.byType(ListView).first,
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      t.state<ScrollableState>(list).position.jumpTo(0);
+      await t.pumpAndSettle();
+      await press(t, 'Reaction arrows');
+      await press(t, 'Test draft');
+      expect(
+        find.byWidgetPredicate(
+          (v) => v is SelectableText && (v.data ?? '').contains('⟦ arrow:'),
+        ),
+        findsOneWidget,
+      );
+      expect(w.enabledTexPackageIds, isNot(contains('custom.reaction')));
+      await press(t, 'Editor');
+      await press(t, 'Save and enable');
+      expect(w.enabledTexPackageIds, contains('custom.reaction'));
+    },
+  );
+
+  testWidgets(
+    'file and pasted JSON imports, diagnostics and custom-only export',
+    (t) async {
+      String? filename, content;
+      await host(
+        t,
+        (c) => showTexPackagesDialog(
+          c,
+          workspace: w,
+          onPickJsonFile: () async => imported.toPrettyJson(),
+          onSaveJsonFile: (n, s) async {
+            filename = n;
+            content = s;
+          },
+        ),
+      );
+      await press(t, 'Import JSON file');
+      expect(w.enabledTexPackageIds, contains(imported.id));
+      for (final source in [
+        '{',
+        imported.copyWith(id: 'custom.paste').toPrettyJson(),
+      ]) {
+        await press(t, 'Import pasted JSON');
+        await t.enterText(field('JSON source'), source);
+        await t.tap(find.widgetWithText(FilledButton, 'Import pasted JSON'));
+        await t.pumpAndSettle();
+        if (source == '{') {
+          expect(
+            find.textContaining('Invalid TeX package JSON'),
+            findsOneWidget,
+          );
+        }
+      }
+      expect(w.enabledTexPackageIds, contains('custom.paste'));
+      await press(t, 'Export custom packages');
+      expect(filename, 'custom.panache-tex.json');
+      expect((jsonDecode(content!)['packages'] as List).map((p) => p['id']), [
+        imported.id,
+        'custom.paste',
+      ]);
+    },
+  );
+
+  for (final width in [360.0, 1200.0, 1280.0]) {
+    testWidgets('live previews and insertion at width $width', (t) async {
+      String? inserted;
+      w.saveCustomTexPackage(imported, enabled: true);
+      await host(
+        t,
+        (c) => showTexPackagesDialog(
+          c,
+          workspace: w,
+          onInsertText: (s) => inserted = s,
+        ),
+        size: Size(width, width == 360 ? 720 : 800),
+      );
+      await press(t, 'Editor');
+      await press(t, 'Playground');
+      const snippet = r'$\lab{x}$ and $\ce{A <=>[H2O][OH-] B}$';
+      await t.enterText(field('LaTeX / Markdown snippet'), snippet);
+      await t.pumpAndSettle();
+      expect(find.byType(Math), findsNWidgets(2));
+      expect(
+        find.byWidgetPredicate(
+          (v) =>
+              v is SelectableText &&
+              (v.data ?? '').contains('⟦ arrow: <=> ; above=H₂O ; below=OH⁻ ⟧'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.widgetWithText(Chip, r'\lab'), findsOneWidget);
+      await press(t, 'Insert into editor');
+      expect(inserted, snippet);
+      expect(t.takeException(), isNull);
+    });
+  }
+
+  testWidgets('English dark theme renders all tabs at mobile width', (t) async {
+    await host(
+      t,
+      (c) => showTexPackagesDialog(c, workspace: w),
+      size: const Size(360, 720),
+      themeMode: ThemeMode.dark,
+    );
+    expect(
+      Theme.of(t.element(find.text('Library'))).brightness,
+      Brightness.dark,
+    );
+    expect(
+      find.text(
+        'Manage formula commands, write packages and compare formula previews with handwriting output.',
+      ),
+      findsOneWidget,
+    );
+    expect(t.takeException(), isNull);
+    await press(t, 'Editor');
+    expect(find.text('Visual form'), findsOneWidget);
+    expect(find.text('Save and enable'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await press(t, 'Playground');
+    expect(field('LaTeX / Markdown snippet'), findsOneWidget);
+    expect(find.text('Formula preview'), findsOneWidget);
+    expect(find.text('Handwriting engine output'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('library reports conflicts between imported enabled packages', (
+    t,
+  ) async {
+    final first = imported.copyWith(
+      id: 'custom.first',
+      name: 'First package',
+      macros: const [
+        TexMacroRule(command: r'\foo', args: 1, template: 'A(#1)'),
+      ],
+    );
+    final second = imported.copyWith(
+      id: 'custom.second',
+      name: 'Second package',
+      macros: const [
+        TexMacroRule(command: r'\foo', args: 1, template: 'B(#1)'),
+      ],
+    );
+    expect(
+      w.importTexPackagesJson(first.toPrettyJson()).imported,
+      hasLength(1),
+    );
+    expect(
+      w.importTexPackagesJson(second.toPrettyJson()).imported,
+      hasLength(1),
+    );
+    expect(
+      w.enabledTexPackageIds,
+      containsAll(['custom.first', 'custom.second']),
+    );
+    await host(t, (c) => showTexPackagesDialog(c, workspace: w));
+    final banner = find.textContaining(
+      'A later package overrides this command',
+    );
+    expect(banner, findsOneWidget);
+    final text = t.widget<Text>(banner).data!;
+    expect(text, contains('custom.first'));
+    expect(text, contains('custom.second'));
+    expect(text, contains(r'\foo'));
+  });
+
+  testWidgets('deleting a custom package requires confirmation', (t) async {
+    w.saveCustomTexPackage(imported, enabled: true);
+    await host(t, (c) => showTexPackagesDialog(c, workspace: w));
+    final card = find.byKey(const ValueKey('custom.lab'));
+    await reveal(t, card);
+    final delete = find.descendant(of: card, matching: find.text('Delete'));
+    await reveal(t, delete);
+    await t.tap(delete);
+    await t.pumpAndSettle();
+    expect(find.text('Delete package Lab notes?'), findsOneWidget);
+    await t.tap(find.text('Cancel').last);
+    await t.pumpAndSettle();
+    expect(w.allTexPackages.map((p) => p.id), contains(imported.id));
+    await t.tap(delete);
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await t.pumpAndSettle();
+    expect(w.allTexPackages.map((p) => p.id), isNot(contains(imported.id)));
+    expect(find.byKey(const ValueKey('custom.lab')), findsNothing);
+  });
+
+  testWidgets(
+    'restore defaults clears custom packages and restores selection',
+    (t) async {
+      final defaults = Set<String>.of(w.enabledTexPackageIds);
+      w.saveCustomTexPackage(imported, enabled: true);
+      w.setTexPackageEnabled('panache.mhchem-arrows', false);
+      await host(t, (c) => showTexPackagesDialog(c, workspace: w));
+      await press(t, 'Restore defaults');
+      expect(
+        find.text(
+          'Delete all custom packages and restore the default selection?',
+        ),
+        findsOneWidget,
+      );
+      await t.tap(find.widgetWithText(FilledButton, 'Restore defaults'));
+      await t.pumpAndSettle();
+      expect(w.allTexPackages.where((p) => !p.builtIn), isEmpty);
+      expect(w.enabledTexPackageIds, defaults);
+      expect(w.enabledTexPackageIds, contains('panache.mhchem-arrows'));
+    },
+  );
+
+  testWidgets('editing a custom package ID and template updates playground', (
+    t,
+  ) async {
+    w.saveCustomTexPackage(imported, enabled: true);
+    await host(t, (c) => showTexPackagesDialog(c, workspace: w));
+    final card = find.byKey(const ValueKey('custom.lab'));
+    await reveal(t, card);
+    final edit = find.descendant(of: card, matching: find.text('Edit'));
+    await reveal(t, edit);
+    await t.tap(edit);
+    await t.pumpAndSettle();
+    await t.enterText(field('Package ID'), 'custom.updated');
+    final template = field('Expansion template').first;
+    await reveal(t, template);
+    await t.enterText(template, 'Z(#1)');
+    await press(t, 'Save and enable');
+    expect(w.allTexPackages.map((p) => p.id), isNot(contains('custom.lab')));
+    expect(w.enabledTexPackageIds, contains('custom.updated'));
+    expect(convertLatex(r'\lab{x}', packages: w.activeTexPackages), 'Z(x)');
+    await press(t, 'Playground');
+    await t.enterText(field('LaTeX / Markdown snippet'), r'\lab{x}');
+    await t.pumpAndSettle();
+    expect(
+      find.byWidgetPredicate((v) => v is SelectableText && v.data == 'Z(x)'),
+      findsOneWidget,
+    );
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('prepare dialog refreshes enabled packages after management', (
+    t,
+  ) async {
+    await host(
+      t,
+      (c) => showPrepareTextDialog(
+        c,
+        initialMode: 'latex',
+        activePackages: w.activeTexPackages,
+        onManagePackages: () async => [imported],
+      ),
+    );
+    expect(
+      find.widgetWithText(Chip, w.activeTexPackages.first.name),
+      findsOneWidget,
+    );
+    await press(t, 'Manage TeX packages');
+    expect(find.widgetWithText(Chip, imported.name), findsOneWidget);
+  });
+}

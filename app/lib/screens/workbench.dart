@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
@@ -20,6 +21,7 @@ import 'dialogs/paper_area_dialog.dart';
 import '../utils/image_data.dart';
 import '../utils/image_markers.dart';
 import 'dialogs/text_tools_dialogs.dart';
+import 'dialogs/tex_packages_dialog.dart';
 import 'dialogs/text_preview_dialog.dart';
 import '../models/upload.dart';
 import '../services/illustration_import.dart';
@@ -688,6 +690,13 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
           description: l.prepareTextHelp,
         ),
         EditorAction(
+          l.texPackages,
+          Icons.extension_outlined,
+          locked ? null : texPackagesDialog,
+          identifier: 'tex-packages',
+          description: l.texPackagesHelp,
+        ),
+        EditorAction(
           l.letter,
           Icons.mail_outline,
           locked ? null : letterDialog,
@@ -919,11 +928,34 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     if (mounted && base != null) await action(() => w.setBase(base));
   }
 
+  Future<void> texPackagesDialog() async {
+    if (locked) return;
+    await showTexPackagesDialog(
+      context,
+      workspace: w,
+      onPickJsonFile: () async {
+        final file = await pick(['json']);
+        return file == null ? null : utf8.decode(file.bytes);
+      },
+      onSaveJsonFile: (filename, content) => saveBytes(
+        utf8.encode(content),
+        'json',
+        name: filename.substring(0, filename.length - '.json'.length),
+      ),
+      onInsertText: insert,
+    );
+  }
+
   Future<void> prepareTextDialog() async {
     if (locked) return;
     final mode = await showPrepareTextDialog(
       context,
       initialMode: preparation.tableMode,
+      activePackages: w.activeTexPackages,
+      onManagePackages: () async {
+        await texPackagesDialog();
+        return w.activeTexPackages;
+      },
     );
     if (!mounted || mode == null || locked) return;
     await preparation.run(mode, english: english, packages: w.activeTexPackages);
