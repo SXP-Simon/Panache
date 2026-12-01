@@ -153,22 +153,26 @@ impl Adjustments {
 }
 
 // Crop extents set the pivot and gradient domain; keep them when reopening saved edits.
-// Fine4 switched small glyphs to coverage masks; Fine5 hand-draws Ω and μ.
+// Fine4 introduced coverage masks; Fine5 drew all Ω/μ. Fine6 selects Greek forms per primary font.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
     Fine3,
     Fine4,
     Fine5,
+    Fine6,
 }
 
 impl LayoutVersion {
+    pub(crate) const CURRENT: Self = Self::Fine6;
+
     fn prefix(self) -> &'static [u8] {
         match self {
             Self::Fine2 => b"panache-fine-2\0",
             Self::Fine3 => b"panache-fine-3\0",
             Self::Fine4 => b"panache-fine-4\0",
             Self::Fine5 => b"panache-fine-5\0",
+            Self::Fine6 => b"panache-fine-6\0",
         }
     }
 
@@ -176,21 +180,17 @@ impl LayoutVersion {
         if p.fine_edit
             && let Some(edits) = &p.fine_edits
         {
-            for version in [Self::Fine4, Self::Fine3, Self::Fine2] {
+            for version in [Self::Fine5, Self::Fine4, Self::Fine3, Self::Fine2] {
                 if edits.key == layout_key(text, p, version.prefix()) {
                     return version;
                 }
             }
         }
-        Self::Fine5
+        Self::CURRENT
     }
 
     pub(crate) fn legacy_mask(self) -> bool {
         self < Self::Fine4
-    }
-
-    pub(crate) fn hand_drawn_greek(self) -> bool {
-        self >= Self::Fine5
     }
 }
 
@@ -259,7 +259,7 @@ mod layout_version_tests {
         params.fine_edits.as_mut().unwrap().key = fine4.clone();
         let saved = LayoutVersion::for_document(text, &params);
         assert!(saved == LayoutVersion::Fine4);
-        assert!(!saved.legacy_mask() && !saved.hand_drawn_greek());
+        assert!(!saved.legacy_mask());
         assert_eq!(
             draft_keys(text, &params),
             (
@@ -267,7 +267,7 @@ mod layout_version_tests {
                 Some(layout_key(text, &params, LayoutVersion::Fine3.prefix()))
             )
         );
-        assert!(LayoutVersion::for_document("新内容", &params).hand_drawn_greek());
+        assert!(LayoutVersion::for_document("新内容", &params) == LayoutVersion::Fine6);
     }
 }
 

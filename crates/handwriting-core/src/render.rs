@@ -463,8 +463,7 @@ fn render_planes(
     let mut composer = composition::UnitComposer::new(p, &r.text, source.as_deref(), (w, h));
     let mut glyphs = Glyphs::with_parameters(&r.fonts, p)?;
     let fine_layout = fine_edit::LayoutVersion::for_document(&r.text, &r.params);
-    glyphs.use_legacy_masks(fine_layout.legacy_mask());
-    glyphs.use_hand_drawn_greek(fine_layout.hand_drawn_greek());
+    glyphs.set_layout_version(fine_layout);
     let mut pages = Pages {
         canvas: if transparent {
             std::mem::take(&mut background)
@@ -763,7 +762,7 @@ mod ruled_tests {
                 x: 10.,
                 y: 10. + spacing,
                 previous_bottom: 10.,
-                fine_layout: fine_edit::LayoutVersion::Fine5,
+                fine_layout: fine_edit::LayoutVersion::CURRENT,
                 table_edge: Vec::new(),
                 written_lines: 0,
                 line: vec![],
