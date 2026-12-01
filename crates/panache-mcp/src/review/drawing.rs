@@ -1,5 +1,6 @@
 use super::{Bounds, PageSample, photo_point};
 use crate::drafts::Snapshot;
+use handwriting_core::photo::PaperProjection;
 use serde_json::{Value, json};
 
 type Quad = [[f32; 2]; 4];
@@ -85,7 +86,7 @@ pub(super) fn add_check(
         let reference = paper.projection.as_ref().map(|_| drawing.reference(draft));
         let preview = json!({"draft_id":draft.id,"revision":draft.revision,"section":section,"page":page,
             "view":"review","region":region});
-        items.push(json!({"id":drawing.id,"kind":drawing.kind,"current_photo_quad":drawing.photo_corners,
+        let mut item = json!({"id":drawing.id,"kind":drawing.kind,"current_photo_quad":drawing.photo_corners,
             "paper_aligned_photo_quad":reference,
             "axis_difference_deg_top_bottom_left_right":reference.map(|r|edge_differences(drawing.photo_corners,r)),
             "bottom_to_top_width_ratio":bottom_to_top_width_ratio(drawing.photo_corners),
@@ -95,7 +96,20 @@ pub(super) fn add_check(
             "native_image_arguments":{"draft_id":draft.id,"revision":draft.revision,"section":section,"page":page,
                 "view":"image","region":region,"export_blur_px":0},
             "layout_arguments":{"draft_id":draft.id,"revision":draft.revision,"section":section,"page":page,
-                "view":"layout","drawings_only":true,"offset":drawing.layout_offset,"limit":1}}));
+                "view":"layout","drawings_only":true,"offset":drawing.layout_offset,"limit":1}});
+        if let Some(PaperProjection::Rulings {
+            first, step, rows, ..
+        }) = &paper.projection
+        {
+            // Use the edited corners in paper space. Photo-pixel heights change with perspective.
+            let [tl, tr, br, bl] = drawing.paper_corners.map(|p| (p[1] - first) / step);
+            item["ruling_positions"] = json!({
+                "corners_tl_tr_br_bl":[tl,tr,br,bl],
+                "height_in_rows_left_right":[bl-tl,br-tr],
+                "calibrated_row_range":[0,rows.len()-1],
+            });
+        }
+        items.push(item);
     }
     if items.is_empty() {
         return;
@@ -106,6 +120,7 @@ pub(super) fn add_check(
     metadata["diagram_perspective_check"] = json!({
         "alignment":paper.summary()["alignment"],"items":items,"visible_drawings_in_crop":total,
         "guidance":hint,
+        "ruling_units":"有逐行标定时，ruling_positions 用格数表示图框四角的位置，0 是第一条参考线。需要整格留位时，在原图核对预留的上、下边界和相邻正文。左右两侧分别跨多少格可辅助判断斜放或挤占邻格。图框含留白，标定范围外为外推值。",
         "interpretation":"四角按左上、右上、右下、左下排列。参考框为以当前大小和位置沿纸面两轴放置后经现有模型投影的框。零角差只说明图框跟随模型；要在原纸上核对模型及图内线条、节点和标签。底边/顶边宽度比反映上下宽窄。rotated 只校准了整体旋转。拆分细节的偏移表示与按外框共同变换的预期位置之差；有意单独移字时可能合理。保留有意的斜线和已协调的图形。参考轴不足时报告不确定。",
         "placement":"图文都偏时，先核对纸面标定，再决定是否用 paper_guides。仅此图不符且能在原纸上定位四角时，使用同版 layout_arguments 找整图 ID，再用 adjust_glyphs(whole_drawing=true, target_quad=实测四角) 同步框线、箭头和标签。只移位置用 whole_drawing=true 与 place_center。对比修前、修后裁区，核对相邻正文；移动后在新位置重查。超过八个图时可用 drawings_only 分页检查。"
     });

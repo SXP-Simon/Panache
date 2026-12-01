@@ -3,6 +3,7 @@ mod drawing;
 pub(crate) use drawing::Drawing;
 pub mod local;
 mod paper_ink;
+mod ruled_rows;
 pub(crate) use consistency::{Bounds, TextSample};
 
 use crate::{controls, drafts::Snapshot, reply};
@@ -177,25 +178,40 @@ fn composite_on_paper(
 }
 
 // Used by read-only image previews as well. All measurements use the visible output on the saved paper.
-pub fn local_ink_preview(
+pub fn photo_checks_preview(
     draft: &Snapshot<'_>,
     section: u32,
     page: usize,
     png: &str,
     sample: &PageSample,
+    include_local_ink: bool,
     cancel: &Cancellation,
-) -> Result<Option<serde_json::Value>> {
-    if draft.paper.is_none() {
-        return Ok(None);
-    }
+) -> Result<serde_json::Map<String, Value>> {
+    let mut data = serde_json::Map::new();
+    let Some(layout) = &draft.paper else {
+        return Ok(data);
+    };
     let params = controls::parameters(draft, section, &draft.controls)?;
     let mut finished = decode_page(png)?;
     let paper = reference_paper(draft, finished.dimensions(), &params)?;
     if params.transparent_background {
         composite_on_paper(&mut finished, &paper, cancel)?;
     }
-    Ok(paper_ink::measure(sample, &paper, &finished, None, cancel)?
-        .map(|e| paper_ink::report(&e, draft.id, draft.revision, section, page)))
+    if include_local_ink
+        && let Some(e) = paper_ink::measure(sample, &paper, &finished, None, cancel)?
+    {
+        data.insert(
+            "local_paper_ink_check".into(),
+            paper_ink::report(&e, draft.id, draft.revision, section, page),
+        );
+    }
+    if layout.ruled {
+        let evidence = ruled_rows::measure(layout, sample, &paper, &finished, cancel)?;
+        let mut rows = ruled_rows::report(&evidence, draft.id, draft.revision, section, page);
+        rows["rows"] = evidence["rows"].clone();
+        data.insert("ruled_row_check".into(), rows);
+    }
+    Ok(data)
 }
 
 // Paper measurements identify places worth inspecting, not a defect in the new ink.
@@ -257,7 +273,7 @@ impl PendingPage {
             tx,
             (&self.draft_id, self.revision),
             (self.section, self.page),
-            "paper-review/4",
+            "paper-review/5",
             &self.pixel_digest,
             &self.content_digest,
             &self.evidence,
@@ -439,6 +455,9 @@ pub fn page(
     if let Some(value) = &local_ink {
         evidence["local_paper_ink"] = value.clone();
     }
+    if let Some(layout) = draft.paper.as_ref().filter(|p| p.ruled) {
+        evidence["ruled_rows"] = ruled_rows::measure(layout, sample, &paper, &finished, cancel)?;
+    }
     let next = if peak == 0 {
         "If this page should contain text, check ink opacity/color, local edits and off-page placement. Review the new revision."
     } else if outside > 0 || draft.paper.as_ref().is_some_and(|p| !p.ruled) {
@@ -459,6 +478,10 @@ pub fn page(
         metadata["photo_size"] = json!([w, h]);
         metadata["thumbnail_size"] = json!([result.width(), result.height()]);
         metadata["next_step"] = json!(next);
+        if let Some(rows) = evidence.get("ruled_rows") {
+            metadata["ruled_row_check"] =
+                ruled_rows::report(rows, draft.id, draft.revision, section, page);
+        }
         if let Some(region) = table_crop {
             metadata["table_clearance_check"] = json!({"region":region,
                 "inspect":"The bottom of a table may touch the following text. Read the last row and the text in the attached native crop. Adjust spacing only if their strokes interfere."});

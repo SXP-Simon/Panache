@@ -48,7 +48,7 @@ impl Bounds {
         })
     }
 
-    fn union(self, b: Self) -> Self {
+    pub(super) fn union(self, b: Self) -> Self {
         Self {
             left: self.left.min(b.left),
             top: self.top.min(b.top),
@@ -103,6 +103,7 @@ impl Bounds {
 pub(crate) struct TextSample {
     pub bounds: Bounds,
     pub baseline: f32,
+    pub source_baseline: i32,
     // Ratio of the two projected tile edge lengths normalized to the original tile aspect.
     pub stretch: f32,
     // Edited vertical centerline length in paper space, relative to the original tile height.
@@ -509,6 +510,7 @@ mod tests {
             text: vec![TextSample {
                 bounds: bounds(15., 15., 20., 20.),
                 baseline: 22.,
+                source_baseline: 22,
                 stretch: 1.,
                 paper_vertical_scale: 1.,
             }],
@@ -547,6 +549,7 @@ mod tests {
             text: vec![TextSample {
                 bounds: bounds(1100., 0., 1150., 40.),
                 baseline: 40.,
+                source_baseline: 40,
                 stretch: 1.,
                 paper_vertical_scale: 1.,
             }],
@@ -582,6 +585,7 @@ mod tests {
                     TextSample {
                         bounds: bounds(x, baseline - 16. * paper_vertical_scale, x + 14., baseline),
                         baseline,
+                        source_baseline: baseline as i32,
                         stretch,
                         paper_vertical_scale,
                     }
@@ -616,6 +620,7 @@ mod tests {
                     TextSample {
                         bounds: bounds(l, y - 15., l + 10., y),
                         baseline: y,
+                        source_baseline: y as i32,
                         stretch,
                         paper_vertical_scale: 1.,
                     }

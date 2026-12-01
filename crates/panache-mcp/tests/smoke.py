@@ -28,6 +28,7 @@ import photo_ink_finish
 import paper_ink_check
 import font_samples
 import review_comparison
+import ruled_row_alignment
 from mcp_client import call
 
 from mcp import ClientSession, StdioServerParameters
@@ -513,6 +514,7 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
             await paper_focus.verify(client, Path(temp))
             await photo_ink_finish.verify(client, Path(temp))
             await paper_ink_check.verify(client, Path(temp))
+            await ruled_row_alignment.verify(client, Path(temp))
             comparison_key, reviewed_id, user_quote = await review_comparison.exercise(client, Path(temp), call)
             # Keep the traditional eight verse lines for a single folio.
             poem = POEM.replace("，", "，\n")

@@ -354,6 +354,7 @@ impl ServerHandler for Panache {
             "Standard TeX needs no package selection. For unfamiliar disciplinary notation, use list_tex_packages by topic or command before saving. New drafts enable default built-ins; [] disables extensions. Only query configured custom packages when the user asks to use them. Keep literal commands in Markdown backticks. Existing drafts keep their saved definitions. ",
             "English letters and digits follow the main font by default. Leave Latin controls unset unless the user requests a different look for them or dislikes how they appear. For a font comparison, show the labeled images from list_fonts(sample=...) on the actual draft paper and mixed text. A paper_path must be readable on the server computer. For a chat photo, use client transfer or run Panache on the computer with the photo. Ask for the missing file only if needed. ",
             "For print-and-report, export once and report review.unreviewed_pages. Look up existing receipts with read_section(view=review); full-page preview_handwriting(view=review) files a check. Last-page lookups use current pagination and cannot confirm the historical last page. Follow photo_appearance.preview_arguments for a native detail crop. ",
+            "For handwriting on photographed ruled paper, check the final revision page by page. Use ruled_row_check when available and compare the finished page and native crops with the original rulings. Trace each prose row between its two rules, check the first ink against that row's left endpoint and intended indent, and compare letter height relative to the local row gap above and below a drawing. For a whole-cell diagram reservation, check both edges against its reserved rows. If placement drifts, measure the actual endpoints across the writing area for paper_guides, reflow and recheck affected pages. ",
             "For a new labeled flowchart, use the native [flowchart] example in save_section.markdown so its lettering follows the selected font. For diagrams or icons on a paper photo, inspect diagram_perspective_check in the page review at the final position. Compare both horizontal edges and both side directions, near/far widths and nearby writing against the actual paper. Projection already covers the complete drawing. If it matches, retain it. If only this drawing differs and four actual reference corners can be located, apply target_quad with whole_drawing=true and verify the labels and arrows together. For uploaded sheets, follow paper_focus_check on import and preview. Compare nearby printed edges with added strokes in the sharper, transition and softer areas at native size before export. If a mismatch is visible, adjust only the affected writing or diagram, then recheck the transition and the sharper area. At native size compare local_paper_ink_check for the first written row with nearby photographed marks. If the top looks too dark, taper local opacity into the body and recheck. Use opacity_ramp within a tall drawing that crosses the transition. For a plain PNG export leave blur unset. For a lightly softened PNG with no direction specified, start with uniform export_blur_px=0.6. For a photographed worksheet PNG, after local edits check whether review supplies png_finish_comparison. If it does, compare its clear and gradient native crops at both locations before choosing. Keep the clear finish when both fit or delicate writing fades. Only when the requested PNG finish should soften paper and ink together across the photograph, use export_blur_gradient instead. Position its two anchors from the request or inspected photo. Preview the same revision at both ends and in between with view=image and region, then export ZIP using the same finish. If images cannot reach the model, use the reported measurements and ask the user to inspect the page before judging its appearance. ",
             "Forms, unruled paper and artwork are supported. Follow specified or delegated placement, matching field orientation and preserving printed labels. ",
             "If the intended writing area is ambiguous, ask which field to fill or leave clear. ",
@@ -510,7 +511,7 @@ impl Panache {
 
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
-        description = "List groups with {}. Pass group for fields, units, ranges and choices; add draft_id for effective values (optional revision). Use layout for text spacing and geometry, paper_guides for stationery lines, variation for loose writing, strike for occasional crossed-out mistakes and typography for Latin font, scale and digits."
+        description = "List groups with {}. Pass group for fields, units, ranges and choices; add draft_id for effective values (optional revision). Use layout for text spacing and geometry, tune_handwriting.paper_guides for measured stationery lines, variation for loose writing, strike for occasional crossed-out mistakes and typography for Latin font, scale and digits."
     )]
     fn describe_controls(&self, Parameters(input): Parameters<Describe>) -> CallToolResult {
         tool_result((|| {
@@ -568,7 +569,7 @@ impl Panache {
     }
 
     #[tool(
-        description = "Revise a draft's controls, font_path or paper_guides. If the user wants earlier hand-placed text kept in place, pass preserve_local_adjustments=true on this call. Ink-only changes keep placement. Map the writing area onto the first/last writable baselines even on artwork or unruled paper. After a font, size or guide change, inspect the new layout. Use view=image to inspect without filing a check."
+        description = "Revise a draft's controls, font_path or paper_guides. If the user wants earlier hand-placed text kept in place, pass preserve_local_adjustments=true on this call. Ink-only changes keep placement. Map the writing area onto the first/last writable baselines even on artwork or unruled paper. After a font, size or guide change, inspect the new layout and ruled_row_check on lined paper. Use view=image to inspect without filing a check."
     )]
     async fn tune_handwriting(&self, Parameters(input): Parameters<Tune>) -> CallToolResult {
         let state = self.0.clone();
@@ -777,7 +778,7 @@ impl Panache {
 
     #[tool(
         annotations(open_world_hint = false),
-        description = "Use view=image to see the page without filing a check. A full-page view=review without compare_revision renders and records a check. To look up an existing check without rendering use read_section(view=review, section, page). view=review returns paper, finished appearance, overlay and full-page evidence. For a diagram on photographed paper, open diagram_perspective_check in review to compare the current four corners with the local paper axes. Its layout_arguments identify the whole drawing. To adjust only new ink on a photo, use full-page view=review; if photo_ink_adjustment is returned, pass its describe_arguments unchanged to describe_controls (group=ink), compare native crops, and preserve the print. Only when the requested PNG finish can soften both paper and ink, set export_blur_px for uniform softness or export_blur_gradient for two full-page focus anchors in image view. Use the same finish for ZIP. Add region for a 1:1 crop. Open the supplied crop arguments at native size before adjusting softness. With compare_revision and no region it reads stored data, review IDs, intervening edits and limitations. Add before_review_id to pin the earlier stored check for that draft, revision, section and page. With region it rerenders labeled crops in the current environment using native image coordinates and measures visible changes. The crops do not contain archived pixels. Add compare_revision for paired before/after and previous_region for the old location of moved content. Use a separate region to inspect protected content. view=layout returns glyph IDs and base boxes [x,y,width,height], paginated by offset/limit. Use region to select current glyph centers. drawings_only selects native diagrams and whole raster drawings. illustrations_only selects raster units including independently editable details. Edit its Markdown to change a label. Projected layouts include base photo_quad (TL,TR,BR,BL) and photo_baseline. view=paper returns the saved background."
+        description = "Use view=image to see the page without filing a check. On imported ruled paper its ruled_row_check compares visible ink with the photographed lines. A full-page view=review without compare_revision renders and records a check. To look up an existing check without rendering use read_section(view=review, section, page). view=review returns paper, finished appearance, overlay and full-page evidence. For a diagram on photographed paper, open diagram_perspective_check in review to compare the current four corners with the local paper axes. Its layout_arguments identify the whole drawing. To adjust only new ink on a photo, use full-page view=review; if photo_ink_adjustment is returned, pass its describe_arguments unchanged to describe_controls (group=ink), compare native crops, and preserve the print. Only when the requested PNG finish can soften both paper and ink, set export_blur_px for uniform softness or export_blur_gradient for two full-page focus anchors in image view. Use the same finish for ZIP. Add region for a 1:1 crop. Open the supplied crop arguments at native size before adjusting softness. With compare_revision and no region it reads stored data, review IDs, intervening edits and limitations. Add before_review_id to pin the earlier stored check for that draft, revision, section and page. With region it rerenders labeled crops in the current environment using native image coordinates and measures visible changes. The crops do not contain archived pixels. Add compare_revision for paired before/after and previous_region for the old location of moved content. Use a separate region to inspect protected content. view=layout returns glyph IDs and base boxes [x,y,width,height], paginated by offset/limit. Use region to select current glyph centers. drawings_only selects native diagrams and whole raster drawings. illustrations_only selects raster units including independently editable details. Edit its Markdown to change a label. Projected layouts include base photo_quad (TL,TR,BR,BL) and photo_baseline. view=paper returns the saved background."
     )]
     async fn preview_handwriting(
         &self,
@@ -895,6 +896,7 @@ impl Panache {
             let reviewed_pages = draft.reviewed_pages()?;
             let mut unreviewed = Vec::new();
             let mut visibility_flags = 0;
+            let mut ruled_flags = Vec::new();
             let reflect = draft.style.homework && !state.preserve_reviews;
             let mut evidence = Vec::new();
             let topics = if reflect {
@@ -915,6 +917,10 @@ impl Panache {
                     match reviewed_pages.get(&(section, page)) {
                         Some(record) => {
                             visibility_flags += usize::from(record.visibility_flag);
+                            if record.flagged_ruled_cells > 0 {
+                                ruled_flags.push(json!({"section":section,"page":page,"review_id":record.review_id,
+                                    "flagged_cells":record.flagged_ruled_cells}));
+                            }
                             if reflect && record.pixel_sha256.is_some() && evidence.len() < 8 {
                                 evidence.push(json!({"section":section,"page":page,
                                     "earlier_reference":record.earlier_reference,
@@ -1013,6 +1019,10 @@ impl Panache {
                 } else { comparison };
             }
             let mut message = format!("已导出 **{pages} 页**（版本 {}）。该版已有 {reviewed}/{pages} 页复盘证据。{warning}{remaining}{pixel_warning}\n\n运行 Panache 的电脑上的文件：`{}`", draft.revision, path.display());
+            if !ruled_flags.is_empty() {
+                message.push_str(&format!("\n本版有 {} 页的检查单提示墨迹紧邻或跨过横线，或多行文字落入同一格。按 review_id 查看具体位置并核对原图。", ruled_flags.len()));
+                review["pages_with_ruled_row_flags"] = json!(ruled_flags);
+            }
             let mut metadata = json!({
                 "draft_id": input.draft_id, "revision": draft.revision, "export_id": export_id, "path": path, "pages": pages, "review": review,
             });

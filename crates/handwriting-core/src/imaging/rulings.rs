@@ -353,6 +353,7 @@ pub(super) fn flatten(
         .map(|i| Ruling {
             edges: [left_edges[i] as f32 / ratio, right_edges[i] as f32 / ratio],
             heights: std::array::from_fn(|j| grid.tracks[j][i] / ratio),
+            curve: Vec::new(),
         })
         .collect();
     left_edges.sort_unstable();
