@@ -406,7 +406,7 @@ pub(crate) fn paint(
     let thickness =
         (base_thickness + edit.map_or(0., |v| f64::from(v.thickness) / 10.)).clamp(-2., 2.);
     let softness = (base_softness + edit.map_or(0., |v| f64::from(v.softness) / 10.)).clamp(0., 2.);
-    let mask = ink_effects::shape(tile.mask, thickness, softness, cancel)?;
+    let mut mask = ink_effects::shape(tile.mask, thickness, softness, cancel)?;
     let (w, h) = (f64::from(mask.width()), f64::from(mask.height()));
     let scale = edit.map_or(1., |v| f64::from(v.scale) / 100.);
     let angle = edit.map_or(0., |v| f64::from(v.angle) * std::f64::consts::PI / 180.);
@@ -418,19 +418,39 @@ pub(crate) fn paint(
     let projected = edit
         .and_then(|v| v.warp)
         .and_then(|warp| projected_geometry(warp, w, h, scale, cos, sin));
-    let [left, top, right, bottom] = projected.map_or([-rx, -ry, rx, ry], |p| p.0);
+    let aligned = projected.is_none() && scale == 1. && angle == 0.;
+    // A bilinear filter reaches half a pixel beyond each unfiltered edge.
+    let extra = if aligned {
+        0.
+    } else {
+        scale * (sin.abs() + cos.abs()) / 2.
+    };
+    let [left, top, right, bottom] = match (edit.and_then(|e| e.warp), projected) {
+        (Some(warp), Some((bounds, _))) => {
+            projected_geometry(warp, w + 1., h + 1., scale, cos, sin)
+                .map_or(bounds, |(padded, _)| padded)
+        }
+        _ => [-rx - extra, -ry - extra, rx + extra, ry + extra],
+    };
     let color = edit
         .and_then(|v| v.color)
         .unwrap_or([base_fill[0], base_fill[1], base_fill[2]]);
     let opacity = u32::from(edit.map_or(100, |v| v.opacity));
-    let row_opacity = edit.and_then(|e| e.opacity_ramp).map(|ramp| {
-        (0..mask.height())
-            .map(|y| {
-                let position = (f64::from(y) + 0.5) * 100. / h;
+    let base_alpha = u32::from(base_opacity) * u32::from(base_fill[3]);
+    let ramp = edit.and_then(|edit| edit.opacity_ramp);
+    if base_alpha != 25_500 || opacity != 100 || ramp.is_some() {
+        for (y, row) in mask.rows_mut().enumerate() {
+            cancel.check()?;
+            let local = ramp.map_or(opacity, |ramp| {
+                let position = (y as f64 + 0.5) * 100. / h;
                 (f64::from(opacity) * ramp.multiplier(position)).round() as u32
-            })
-            .collect::<Vec<_>>()
-    });
+            });
+            for sample in row {
+                let alpha = (u32::from(sample[0]) * base_alpha + 12_750) / 25_500;
+                sample[0] = ((alpha * local + 50) / 100) as u8;
+            }
+        }
+    }
     for y in ((cy + top).floor().max(0.) as u32)
         ..((cy + bottom).ceil().max(0.) as u32).min(paper.height())
     {
@@ -446,38 +466,99 @@ pub(crate) fn paint(
             } else {
                 (dx, dy)
             };
-            let sx = ((dx * cos + dy * sin) / scale + w / 2. + 1e-9).floor();
-            let sy = ((-dx * sin + dy * cos) / scale + h / 2. + 1e-9).floor();
-            if !(sx >= 0. && sy >= 0. && sx < w && sy < h) {
+            // The mask stores samples at pixel centers. Projected corners describe pixel edges.
+            let sx = (dx * cos + dy * sin) / scale + w / 2.;
+            let sy = (-dx * sin + dy * cos) / scale + h / 2.;
+            if !(sx > -0.5 && sy > -0.5 && sx < w + 0.5 && sy < h + 0.5) {
                 continue;
             }
-            let alpha = (u32::from(mask[(sx as u32, sy as u32)][0])
-                * u32::from(base_opacity)
-                * u32::from(base_fill[3])
-                + 12_750)
-                / 25_500;
-            let local = row_opacity
-                .as_ref()
-                .map_or(opacity, |rows| rows[sy as usize]);
-            let alpha = (alpha * local + 50) / 100;
-            let pixel = &mut paper[(x, y)];
-            if pixel[3] < 255 {
-                use image::Pixel;
-                pixel.blend(&Rgba([color[0], color[1], color[2], alpha as u8]));
-                continue;
-            }
-            for (ch, value) in pixel.0[..3].iter_mut().zip(color) {
-                *ch =
-                    ((u32::from(*ch) * (255 - alpha) + u32::from(value) * alpha + 127) / 255) as u8;
+            let alpha = if aligned {
+                mask[(sx as u32, sy as u32)][0]
+            } else {
+                crate::render::sample_coverage(&mask, sx - 0.5, sy - 0.5)
+            };
+            if alpha != 0 {
+                blend_ink(&mut paper[(x, y)], color, u32::from(alpha));
             }
         }
     }
     Ok(())
 }
 
+// Straight RGBA source-over, rounded once per channel. A faint edge on transparent
+// paper retains its pen color, including across successive overlapping tiles.
+fn blend_ink(pixel: &mut Rgba<u8>, color: [u8; 3], alpha: u32) {
+    let dest = u32::from(pixel[3]) * (255 - alpha);
+    let source = alpha * 255;
+    let total = source + dest;
+    for (ch, value) in pixel.0[..3].iter_mut().zip(color) {
+        *ch = ((u32::from(*ch) * dest + u32::from(value) * source + total / 2) / total) as u8;
+    }
+    pixel[3] = ((total + 127) / 255) as u8;
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Adjustment, Adjustments};
+
+    #[test]
+    fn fine_paint_samples_pixel_centers_and_zero_edges_in_tinted_ramp_space() {
+        use super::*;
+        let tile = || Tile {
+            id: 1,
+            x: 4,
+            y: 4,
+            baseline: 6,
+            is_grid_table: false,
+            is_text: true,
+            is_native_diagram: false,
+            illustration: None,
+            source: None,
+            mask: GrayImage::from_raw(2, 2, vec![255, 127, 10, 200]).unwrap(),
+        };
+        let mut paper = RgbaImage::new(10, 10);
+        let mut p = Parameters {
+            ink_thickness: 0.,
+            ink_softness: 0.,
+            ink_opacity: 100,
+            fill: [41, 106, 201, 255],
+            ..Parameters::default()
+        };
+        paint(&mut paper, tile(), &p, None, &Cancellation::default()).unwrap();
+        for (x, y, alpha) in [(4, 4, 255), (5, 4, 127), (4, 5, 10), (5, 5, 200)] {
+            assert_eq!(paper[(x, y)].0, [41, 106, 201, alpha]);
+        }
+        p.ink_opacity = 80;
+        p.fill[3] = 200;
+        let edit = Adjustment {
+            id: 1,
+            dx: 0,
+            dy: 0,
+            scale: 100,
+            angle: 0,
+            opacity: 80,
+            opacity_ramp: Some(OpacityRamp([[0, 0], [100, 100]])),
+            thickness: 0,
+            softness: 0,
+            color: None,
+            warp: Some([1., 0., 0.5, 0., 1., 0., 0., 0.]),
+        };
+        let mut paper = RgbaImage::new(10, 10);
+        paint(
+            &mut paper,
+            tile(),
+            &p,
+            Some(&edit),
+            &Cancellation::default(),
+        )
+        .unwrap();
+        for (y, row) in [(4, [16, 24, 8]), (5, [2, 40, 38])] {
+            for (i, alpha) in row.into_iter().enumerate() {
+                assert_eq!(paper[(4 + i as u32, y)].0, [41, 106, 201, alpha]);
+            }
+            assert_eq!(paper[(7, y)].0, [0; 4]);
+        }
+    }
 
     #[test]
     fn parses_perspective_edits_for_ten_thousand_glyphs() {
