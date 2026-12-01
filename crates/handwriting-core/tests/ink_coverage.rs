@@ -52,7 +52,13 @@ fn transparent_page_preserves_font_coverage_through_each_render_path() {
                     ..Parameters::default()
                 },
             };
+            let mut reference = None;
             let pages = render(&request, &Cancellation::default(), |_, page| {
+                assert!(
+                    page.pixels()
+                        .filter(|p| p[3] != 0)
+                        .all(|p| p.0[..3] == [33, 66, 99])
+                );
                 let alpha =
                     GrayImage::from_fn(page.width(), page.height(), |x, y| Luma([page[(x, y)][3]]));
                 let actual = crop_ink(&alpha);
@@ -62,10 +68,27 @@ fn transparent_page_preserves_font_coverage_through_each_render_path() {
                     actual == expected,
                     "font coverage changed: layered={ink_layers}, fine={fine_edit}, alpha={opacity}"
                 );
+                reference = Some(page);
                 Ok(())
             })
             .unwrap();
             assert_eq!(pages, 1);
+            let mut white_paper = request;
+            white_paper.params.transparent_background = false;
+            let transparent = reference.unwrap();
+            render(&white_paper, &Cancellation::default(), |_, paper| {
+                for (actual, ink) in paper.pixels().zip(transparent.pixels()) {
+                    let alpha = u32::from(ink[3]);
+                    for (channel, pen) in actual.0[..3].iter().zip([33u32, 66, 99]) {
+                        assert_eq!(
+                            u32::from(*channel),
+                            (255 * (255 - alpha) + pen * alpha + 127) / 255
+                        );
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
         }
     }
 }

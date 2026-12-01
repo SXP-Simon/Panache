@@ -1,4 +1,4 @@
-use image::{GrayImage, Pixel, Rgba};
+use image::{GrayImage, Rgba};
 
 /// Bilinear coverage at pixel-center coordinates. Samples outside the mask are transparent.
 #[inline]
@@ -38,22 +38,11 @@ pub(crate) fn sample_coverage(mask: &GrayImage, x: f64, y: f64) -> u8 {
     (top * (1. - fy) + bottom * fy + 0.5) as u8
 }
 
-/// Apply both the pen opacity and mask coverage once. Report whether the pen left ink.
+/// Apply the pen opacity and mask coverage once.
 #[inline]
-pub(super) fn blend_coverage(pixel: &mut Rgba<u8>, mut fill: Rgba<u8>, coverage: u8) -> bool {
-    if coverage == 0 {
-        return false;
-    }
+pub(super) fn blend_coverage(pixel: &mut Rgba<u8>, mut fill: Rgba<u8>, coverage: u8) {
     fill[3] = ((u16::from(fill[3]) * u16::from(coverage) + 127) / 255) as u8;
-    if fill[3] == 0 {
-        return false;
-    }
-    if pixel[3] == 0 {
-        *pixel = fill;
-    } else {
-        pixel.blend(&fill);
-    }
-    true
+    crate::ink_effects::blend_ink(pixel, fill);
 }
 
 #[cfg(test)]

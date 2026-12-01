@@ -478,23 +478,14 @@ pub(crate) fn paint(
                 crate::render::sample_coverage(&mask, sx - 0.5, sy - 0.5)
             };
             if alpha != 0 {
-                blend_ink(&mut paper[(x, y)], color, u32::from(alpha));
+                ink_effects::blend_ink(
+                    &mut paper[(x, y)],
+                    Rgba([color[0], color[1], color[2], alpha]),
+                );
             }
         }
     }
     Ok(())
-}
-
-// Straight RGBA source-over, rounded once per channel. A faint edge on transparent
-// paper retains its pen color, including across successive overlapping tiles.
-fn blend_ink(pixel: &mut Rgba<u8>, color: [u8; 3], alpha: u32) {
-    let dest = u32::from(pixel[3]) * (255 - alpha);
-    let source = alpha * 255;
-    let total = source + dest;
-    for (ch, value) in pixel.0[..3].iter_mut().zip(color) {
-        *ch = ((u32::from(*ch) * dest + u32::from(value) * source + total / 2) / total) as u8;
-    }
-    pixel[3] = ((total + 127) / 255) as u8;
 }
 
 #[cfg(test)]
