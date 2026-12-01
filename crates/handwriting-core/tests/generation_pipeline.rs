@@ -129,6 +129,7 @@ fn guided_homework_keeps_visible_strokes_inside_the_measured_rows() {
                 photo::Ruling {
                     edges: [52. - r * 4., 260. + r * 5.],
                     heights: cols.map(|x| 62. + 25. * r + 1.3 * r * r - 0.04 * x),
+                    curve: Vec::new(),
                 }
             })
             .collect(),

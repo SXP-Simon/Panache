@@ -4,35 +4,44 @@ use anyhow::Result;
 use handwriting_core::Cancellation;
 use image::RgbaImage;
 
-struct Guide {
-    // Sampling paper space also handles a rotated page and piecewise curved rulings.
-    points: [[f32; 2]; 17],
+struct Guide<'a> {
+    layout: &'a PaperLayout,
+    paper_y: f32,
+    center: [f32; 2],
+    photo_width: f32,
+    paper_width: f32,
 }
 
-impl Guide {
-    fn new(layout: &PaperLayout, row: i32) -> Self {
+impl<'a> Guide<'a> {
+    fn new(layout: &'a PaperLayout, row: i32) -> Self {
         let left = layout.left as f32;
-        let width = (layout.width - layout.right) as f32 - left;
-        let y = layout.top as f32 + (row as f32 + 1.) * layout.line_spacing;
+        let paper_width = (layout.width - layout.right) as f32 - left;
+        let paper_y = layout.top as f32 + (row as f32 + 1.) * layout.line_spacing;
+        let project = |x| {
+            layout
+                .projection
+                .as_ref()
+                .map_or([x, paper_y], |p| p.photo_point(x, paper_y))
+        };
         Self {
-            points: std::array::from_fn(|i| {
-                let x = left + width * i as f32 / 16.;
-                layout
-                    .projection
-                    .as_ref()
-                    .map_or([x, y], |p| p.photo_point(x, y))
-            }),
+            layout,
+            paper_y,
+            center: project(left + paper_width / 2.),
+            photo_width: project(left + paper_width)[0] - project(left)[0],
+            paper_width,
         }
     }
 
     fn y(&self, x: f32) -> f32 {
-        let i = self
-            .points
-            .partition_point(|p| p[0] < x)
-            .saturating_sub(1)
-            .min(15);
-        let ([ax, ay], [bx, by]) = (self.points[i], self.points[i + 1]);
-        ay + (by - ay) * ((x - ax) / (bx - ax))
+        // At a fixed paper y, photo x is affine for both rotation and ruled projections.
+        // Evaluate the same curve as the renderer, including off-grid measurements.
+        self.layout.projection.as_ref().map_or(self.paper_y, |p| {
+            let fraction = 0.5 + (x - self.center[0]) / self.photo_width;
+            p.photo_point(
+                self.layout.left as f32 + fraction * self.paper_width,
+                self.paper_y,
+            )[1]
+        })
     }
 }
 
@@ -102,7 +111,7 @@ pub(super) fn median_guide_offset(
     let mut offsets = Vec::new();
     for row in rows {
         let guide = Guide::new(layout, row);
-        let [x, y] = guide.points[8];
+        let [x, y] = guide.center;
         let spacing = Guide::new(layout, row.saturating_add(1)).y(x) - y;
         if !(5. ..=1024.).contains(&spacing) || !(0. ..paper.width() as f32).contains(&x) {
             continue;
@@ -146,7 +155,7 @@ impl Track {
     ) -> Result<Option<Self>> {
         let guide = Guide::new(layout, row);
         let neighbor = Guide::new(layout, row.saturating_add(1));
-        let [cx, cy] = guide.points[8];
+        let [cx, cy] = guide.center;
         let width = paper.width() as i32;
         let mid = cx.round() as i32;
         if !(0..width).contains(&mid) {
@@ -190,7 +199,7 @@ impl Track {
                 x += direction * stride;
             }
         }
-        let guide_width = guide.points[16][0] - guide.points[0][0];
+        let guide_width = guide.photo_width;
         if bands.len() < 5 || ((bands.len() * stride as usize) as f32) < guide_width * 0.40 {
             return Ok(None);
         }
@@ -217,5 +226,24 @@ impl Track {
             prev.top + t * (next.top - prev.top),
             prev.bottom + t * (next.bottom - prev.bottom),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Guide as PaperGuide;
+
+    #[test]
+    fn tracker_uses_the_measured_bend_between_sampling_columns() {
+        let guides = [100, 160].map(|y| PaperGuide {
+            row: u16::from(y != 100),
+            left: [0, y],
+            right: [400, y],
+            via: vec![[155, y], [163, y + 20], [170, y]],
+        });
+        let layout = PaperLayout::from_guides(401, 240, &guides).unwrap();
+        let guide = Guide::new(&layout, 0);
+        assert!((guide.y(163.) - 120.).abs() < 1e-4);
     }
 }

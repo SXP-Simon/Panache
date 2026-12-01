@@ -23,6 +23,9 @@ pub enum PaperProjection {
 pub struct Ruling {
     pub edges: [f32; 2],
     pub heights: [f32; 9],
+    /// Exact photo-space vertices when manual guides bend between sampled columns.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub curve: Vec<[f32; 2]>,
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -30,6 +33,15 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 }
 
 fn height(row: &Ruling, cols: &[f32; 9], x: f32) -> f32 {
+    if row.curve.len() >= 2 {
+        let i = row
+            .curve
+            .partition_point(|p| p[0] < x)
+            .saturating_sub(1)
+            .min(row.curve.len() - 2);
+        let ([ax, ay], [bx, by]) = (row.curve[i], row.curve[i + 1]);
+        return lerp(ay, by, (x - ax) / (bx - ax));
+    }
     let i = cols
         .partition_point(|v| *v < x)
         .saturating_sub(1)
@@ -405,10 +417,12 @@ mod tests {
             rows: vec![
                 Ruling {
                     edges: [20., 44.],
+                    curve: Vec::new(),
                     heights: columns.map(|x| 24. - x / 8.),
                 },
                 Ruling {
                     edges: [8., 56.],
+                    curve: Vec::new(),
                     heights: columns.map(|x| 48. - x / 8.),
                 },
             ],

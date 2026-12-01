@@ -124,7 +124,7 @@ pub struct Guide {
     pub left: [u32; 2],
     /// Right end [x,y] of the same ruling or field. On a printed line use its center, leaving ink clearance to the layout.
     pub right: [u32; 2],
-    /// Optional interior [x,y] measurements for a curved ruling, ordered left to right. Use up to seven points across the visible line; the projection samples the profile at nine evenly spaced photo columns.
+    /// Optional interior [x,y] measurements for a curved ruling, ordered left to right. The projection follows straight segments through these points (up to seven per guide).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = 7))]
     pub via: Vec<[u32; 2]>,

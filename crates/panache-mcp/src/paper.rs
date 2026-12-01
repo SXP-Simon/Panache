@@ -42,6 +42,30 @@ impl Guide {
         let [bx, by] = self.via.get(i).copied().unwrap_or(self.right);
         ay as f32 + (by as f32 - ay as f32) * (x - ax as f32) / (bx - ax) as f32
     }
+
+    fn ruling(&self, next: &Guide, t: f32, columns: &[f32; 9]) -> handwriting_core::photo::Ruling {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        let height = |x| mix(self.height_at(x), next.height_at(x));
+        // Between measured rows the slope may change at a vertex of either guide.
+        let curve = if self.via.is_empty() && next.via.is_empty() {
+            Vec::new()
+        } else {
+            let mut xs: Vec<_> = self.points().chain(next.points()).map(|p| p[0]).collect();
+            xs.sort_unstable();
+            xs.dedup();
+            xs.into_iter()
+                .map(|x| [x as f32, height(x as f32)])
+                .collect()
+        };
+        handwriting_core::photo::Ruling {
+            edges: [
+                mix(self.left[0] as f32, next.left[0] as f32),
+                mix(self.right[0] as f32, next.right[0] as f32),
+            ],
+            heights: columns.map(height),
+            curve,
+        }
+    }
 }
 
 impl PaperLayout {
@@ -108,20 +132,10 @@ impl PaperLayout {
                 let t = f32::from(idx - a.row) / f32::from(b.row - a.row);
                 // Equal distances on a plane divide a receding pair of edges projectively.
                 let t = t * wa / ((1. - t) * wb + t * wa);
-                let point = |u: f32, v: f32| u + (v - u) * t;
-                rows.push(handwriting_core::photo::Ruling {
-                    edges: [
-                        point(a.left[0] as f32, b.left[0] as f32),
-                        point(a.right[0] as f32, b.right[0] as f32),
-                    ],
-                    heights: columns.map(|x| point(a.height_at(x), b.height_at(x))),
-                });
+                rows.push(a.ruling(b, t, &columns));
             }
         }
-        rows.push(handwriting_core::photo::Ruling {
-            edges: [last.left[0] as f32, last.right[0] as f32],
-            heights: columns.map(|x| last.height_at(x)),
-        });
+        rows.push(last.ruling(last, 0., &columns));
         Ok(Self {
             width,
             height,
@@ -301,6 +315,50 @@ mod guide_tests {
             serde_json::from_value(json!({"row":0,"left":[10,50],"right":[390,60]})).unwrap();
         assert!(legacy.via.is_empty());
         assert_eq!(legacy.height_at(200.), 55.);
+    }
+
+    #[test]
+    fn off_grid_vertices_survive_storage_row_interpolation_and_rasterization() {
+        let guides = [
+            guide(0, 100, vec![[150, 100], [175, 120], [200, 100]]),
+            guide(2, 160, vec![[205, 160], [232, 180], [245, 160]]),
+        ];
+        let layout = PaperLayout::from_guides(401, 240, &guides).unwrap();
+        let stored = serde_json::to_value(&layout).unwrap();
+        let replay: PaperLayout = serde_json::from_value(stored.clone()).unwrap();
+        let projection = replay.projection.unwrap();
+        let mut ink = image::RgbaImage::new(401, 240);
+        let mark = image::Rgba([20, 30, 40, 255]);
+        let points = [
+            (175, 100, 120),
+            (175, 130, 140),
+            (232, 130, 140),
+            (232, 160, 180),
+        ];
+        for (x, paper_y, photo_y) in points {
+            let paper = [x as f32, paper_y as f32];
+            let photo = [x as f32, photo_y as f32];
+            assert_eq!(projection.photo_point(paper[0], paper[1]), photo);
+            assert_eq!(projection.paper_point(photo), paper);
+            ink[(x, paper_y)] = mark;
+        }
+        let background = image::RgbaImage::new(401, 240);
+        let rendered = projection
+            .composite(&background, &ink, &Default::default())
+            .unwrap();
+        for (x, _, photo_y) in points {
+            assert_eq!(rendered[(x, photo_y)], mark);
+        }
+        // A previously stored nine-column layout still replays its sampled profile.
+        let mut old = stored;
+        for row in old["projection"]["Rulings"]["rows"].as_array_mut().unwrap() {
+            row.as_object_mut().unwrap().remove("curve");
+        }
+        let old: PaperLayout = serde_json::from_value(old).unwrap();
+        assert_eq!(
+            old.projection.unwrap().photo_point(175., 100.),
+            [175., 100.]
+        );
     }
 
     #[test]
