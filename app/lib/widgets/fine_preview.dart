@@ -616,6 +616,7 @@ class _FinePreviewState extends State<FinePreview> {
         if (fit <= 0 || !fit.isFinite) return const SizedBox.shrink();
         _updateViewport(bounds.biggest, fit);
         _scheduleDefaultZoom();
+        final visible = _visible;
         final surface = SizedBox.fromSize(
           size: _size * fit,
           child: PreviewImageActions(
@@ -636,7 +637,7 @@ class _FinePreviewState extends State<FinePreview> {
                   raster,
                   frame,
                   widget.look,
-                  _visible,
+                  visible,
                   draft: _draft.isNotEmpty || _awaitingPixels,
                   corners: widget.editing ? _corners : null,
                   handleScale: _zoom.value.getMaxScaleOnAxis(),
@@ -646,7 +647,7 @@ class _FinePreviewState extends State<FinePreview> {
                           for (final glyph in model.glyphs.where(
                             (glyph) => _selection.selected.contains(glyph.id),
                           ))
-                            FinePose(glyph, _visible[glyph.id]).bounds,
+                            FinePose(glyph, visible[glyph.id]).bounds,
                         }
                       : {},
                   box: _gesture?.box,

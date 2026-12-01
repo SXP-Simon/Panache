@@ -107,6 +107,117 @@ int _sample(Uint8List mask, int width, int height, double x, double y) {
   return (top * (1 - fy) + bottom * fy).round();
 }
 
+ui.Rect _roundOut(ui.Rect rect) => ui.Rect.fromLTRB(
+  rect.left.floorToDouble(),
+  rect.top.floorToDouble(),
+  rect.right.ceilToDouble(),
+  rect.bottom.ceilToDouble(),
+);
+
+// Tight patches inside a bounded grid keep distant ink independent. Dense
+// selections share a picture per occupied cell (at most 16 x 16 per page).
+class _FinePatchGrid {
+  _FinePatchGrid(ui.Rect page, ui.Rect clip)
+    : visible = _roundOut(clip.intersect(page)).intersect(page),
+      cellSize = math.max(
+        (page.longestSide / 16).ceil(),
+        math.min(256, (page.longestSide / 2).ceil()),
+      );
+
+  final ui.Rect visible;
+  final int cellSize;
+  final patches = <(int, int), _FinePatch>{};
+
+  Iterable<(int, int)> cells(ui.Rect rect) sync* {
+    final area = rect.intersect(visible);
+    if (area.isEmpty) return;
+    final right = (area.right / cellSize).ceil();
+    final bottom = (area.bottom / cellSize).ceil();
+    for (var y = area.top ~/ cellSize; y < bottom; y++) {
+      for (var x = area.left ~/ cellSize; x < right; x++) {
+        yield (x, y);
+      }
+    }
+  }
+
+  void mark(ui.Rect bounds) {
+    // The extra paper pixel covers filtered screen pixels just outside the ink.
+    final dirty = _roundOut(bounds).inflate(1).intersect(visible);
+    for (final cell in cells(dirty)) {
+      final (x, y) = cell;
+      final tile = ui.Rect.fromLTWH(
+        (x * cellSize).toDouble(),
+        (y * cellSize).toDouble(),
+        cellSize.toDouble(),
+        cellSize.toDouble(),
+      );
+      final part = dirty.intersect(tile);
+      final patch = patches[cell];
+      if (patch == null) {
+        patches[cell] = _FinePatch(part);
+      } else {
+        patch.bounds = patch.bounds.expandToInclude(part);
+      }
+    }
+  }
+
+  Iterable<_FinePatch> plan() {
+    if (patches.length < 2) return patches.values;
+    var union = patches.values.first.bounds;
+    var area = 0.0;
+    for (final patch in patches.values) {
+      union = union.expandToInclude(patch.bounds);
+      area += patch.bounds.width * patch.bounds.height;
+    }
+    // CanvasKit reads back every picture separately. For compact edits a
+    // single readback is cheaper, with at most 25% extra paper pixels.
+    if (union.width * union.height <= area * 1.25 &&
+        union.longestSide <= 4096) {
+      return [_FinePatch(union)];
+    }
+    return patches.values;
+  }
+
+  Iterable<_FinePatch> candidates(ui.Rect bounds) sync* {
+    for (final cell in cells(bounds.inflate(1))) {
+      final patch = patches[cell];
+      if (patch != null) yield patch;
+    }
+  }
+}
+
+class _FinePatch {
+  _FinePatch(this.bounds);
+
+  ui.Rect bounds;
+  late final ui.Rect samples;
+  late final ui.PictureRecorder recorder;
+  late final ui.Canvas canvas;
+
+  void begin(ui.Image paper, ui.Rect page) {
+    // Each patch has its own extra source texel across cell and viewport seams.
+    samples = bounds.inflate(1).intersect(page);
+    recorder = ui.PictureRecorder();
+    canvas = ui.Canvas(recorder)
+      ..translate(-samples.left, -samples.top)
+      ..drawImage(paper, ui.Offset.zero, ui.Paint());
+  }
+
+  void draw(ui.Canvas target, ui.Paint display) {
+    final picture = recorder.endRecording();
+    final image = picture.toImageSync(
+      samples.width.toInt(),
+      samples.height.toInt(),
+    );
+    picture.dispose();
+    target.save();
+    target.clipRect(bounds, doAntiAlias: false);
+    target.drawImage(image, samples.topLeft, display);
+    target.restore();
+    image.dispose();
+  }
+}
+
 /// The atlas is decoded once while moving glyphs. Clipboard and exports use
 /// identical integer compositing in page pixels, independent of device zoom.
 class FineRaster {
@@ -256,7 +367,7 @@ class FineRaster {
       paper.width.toDouble(),
       paper.height.toDouble(),
     );
-    ui.Rect? dirty;
+    final grid = _FinePatchGrid(pageBounds, canvas.getLocalClipBounds());
     for (final glyph in page.glyphs) {
       final edit = edits[glyph.id];
       if (committed != null &&
@@ -264,109 +375,109 @@ class FineRaster {
           committed.edits[glyph.id] == edit) {
         continue;
       }
-      var rect = FinePose(glyph, edit).paintBounds;
+      grid.mark(FinePose(glyph, edit).paintBounds);
       if (committed != null) {
-        rect = rect.expandToInclude(
-          FinePose(glyph, committed.edits[glyph.id]).paintBounds,
-        );
+        grid.mark(FinePose(glyph, committed.edits[glyph.id]).paintBounds);
       }
-      rect = rect.intersect(pageBounds);
-      if (!rect.isEmpty) dirty = dirty?.expandToInclude(rect) ?? rect;
     }
+    final patches = grid.plan();
     final background = committed?.image ?? paper;
-    if (dirty == null) {
+    if (patches.isEmpty) {
       canvas.drawImage(background, ui.Offset.zero, display);
       return;
     }
-    // Rasterize at paper resolution before zooming. One pixel covers the display
-    // filter's footprint and another supplies its samples at the patch boundary.
-    final patch = ui.Rect.fromLTRB(
-      dirty.left.floorToDouble(),
-      dirty.top.floorToDouble(),
-      dirty.right.ceilToDouble(),
-      dirty.bottom.ceilToDouble(),
-    ).inflate(1).intersect(pageBounds);
-    final samples = patch.inflate(1).intersect(pageBounds);
-    final recorder = ui.PictureRecorder();
-    final local = ui.Canvas(recorder)..translate(-samples.left, -samples.top);
-    _paintPaper(local, edits, look, samples);
-    final picture = recorder.endRecording();
-    final image = picture.toImageSync(
-      samples.width.toInt(),
-      samples.height.toInt(),
-    );
-    picture.dispose();
     canvas.save();
-    canvas.clipRect(patch, clipOp: ui.ClipOp.difference, doAntiAlias: false);
+    for (final patch in patches) {
+      canvas.clipRect(
+        patch.bounds,
+        clipOp: ui.ClipOp.difference,
+        doAntiAlias: false,
+      );
+      patch.begin(paper, pageBounds);
+    }
     canvas.drawImage(background, ui.Offset.zero, display);
     canvas.restore();
-    canvas.save();
-    canvas.clipRect(patch, doAntiAlias: false);
-    canvas.drawImage(image, samples.topLeft, display);
-    canvas.restore();
-    image.dispose();
+
+    final atlas = _displayAtlas;
+    if (atlas != null) {
+      final brush = ui.Paint()..filterQuality = ui.FilterQuality.low;
+      final paintLook = _look ?? look;
+      // Visit glyphs once in stacking order, including unchanged ink that
+      // overlaps an erased source, a destination or its bilinear sample border.
+      for (final glyph in page.glyphs) {
+        final edit = edits[glyph.id];
+        final pose = FinePose(glyph, edit);
+        final candidates = patches.length == 1
+            ? patches
+            : grid.candidates(pose.paintBounds);
+        for (final patch in candidates) {
+          if (patch.samples.overlaps(pose.paintBounds)) {
+            _paintGlyph(
+              patch.canvas,
+              atlas,
+              brush,
+              glyph,
+              pose,
+              edit,
+              paintLook,
+            );
+          }
+        }
+      }
+    }
+    for (final patch in patches) {
+      patch.draw(canvas, display);
+    }
   }
 
-  void _paintPaper(
+  void _paintGlyph(
     ui.Canvas canvas,
-    Map<int, FineAdjustment> edits,
-    InkLook look,
-    ui.Rect samples,
+    ui.Image atlas,
+    ui.Paint brush,
+    FineGlyph glyph,
+    FinePose pose,
+    FineAdjustment? edit,
+    InkLook paintLook,
   ) {
-    canvas.drawImage(paper, ui.Offset.zero, ui.Paint());
-    final atlas = _displayAtlas;
-    if (atlas == null) return;
-    final brush = ui.Paint()..filterQuality = ui.FilterQuality.low;
-    final paintLook = _look ?? look;
+    final color = ui.Color(edit?.color ?? fineInkLook(glyph, paintLook).color)
+        .withValues(alpha: 1);
+    brush.colorFilter = ui.ColorFilter.mode(color, ui.BlendMode.srcIn);
+    final w = glyph.width.toDouble(), h = glyph.height.toDouble();
     canvas.save();
-    canvas.clipRect(
-      ui.Rect.fromLTWH(0, 0, paper.width.toDouble(), paper.height.toDouble()),
-    );
-    for (final glyph in page.glyphs) {
-      final edit = edits[glyph.id];
-      final pose = FinePose(glyph, edit);
-      if (!samples.overlaps(pose.paintBounds)) continue;
-      final color = ui.Color(edit?.color ?? fineInkLook(glyph, paintLook).color)
-          .withValues(alpha: 1);
-      brush.colorFilter = ui.ColorFilter.mode(color, ui.BlendMode.srcIn);
-      final w = glyph.width.toDouble(), h = glyph.height.toDouble();
-      canvas.save();
-      canvas.clipRect(pose.paintBounds, doAntiAlias: false);
-      canvas.translate(pose.origin.dx, pose.origin.dy);
-      if (pose.projection case final m?) {
-        canvas.transform(
-          Float64List.fromList([
-            m[0],
-            m[3],
-            0,
-            m[6],
-            m[1],
-            m[4],
-            0,
-            m[7],
-            0,
-            0,
-            1,
-            0,
-            m[2],
-            m[5],
-            0,
-            m[8],
-          ]),
-        );
-      }
-      canvas.rotate(pose.angle);
-      canvas.scale(pose.scale);
-      final slot = _slots[glyph.id]!;
-      final dest = ui.Rect.fromLTWH(-w / 2, -h / 2, w, h);
-      canvas.drawImageRect(
-        atlas,
-        ui.Rect.fromLTWH(slot.x.toDouble(), slot.y.toDouble(), w, h).inflate(1),
-        dest.inflate(1),
-        brush,
+    canvas.clipRect(pose.paintBounds, doAntiAlias: false);
+    canvas.translate(pose.origin.dx, pose.origin.dy);
+    if (pose.projection case final m?) {
+      canvas.transform(
+        Float64List.fromList([
+          m[0],
+          m[3],
+          0,
+          m[6],
+          m[1],
+          m[4],
+          0,
+          m[7],
+          0,
+          0,
+          1,
+          0,
+          m[2],
+          m[5],
+          0,
+          m[8],
+        ]),
       );
-      canvas.restore();
     }
+    canvas.rotate(pose.angle);
+    canvas.scale(pose.scale);
+    final slot = _slots[glyph.id]!;
+    final dest = ui.Rect.fromLTWH(-w / 2, -h / 2, w, h);
+    canvas.drawImageRect(
+      atlas,
+      ui.Rect.fromLTWH(slot.x.toDouble(), slot.y.toDouble(), w, h).inflate(1),
+      dest.inflate(1),
+      brush,
+    );
     canvas.restore();
   }
 
