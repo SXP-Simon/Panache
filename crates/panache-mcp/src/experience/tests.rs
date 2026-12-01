@@ -1,5 +1,6 @@
 use super::*;
 use crate::Style;
+use crate::drafts::NewDraft;
 use serde::de::DeserializeOwned;
 use tempfile::TempDir;
 
@@ -16,7 +17,7 @@ fn args<T: DeserializeOwned>(data: Value) -> T {
 
 fn draft(db: &Drafts, text: &str, pixels: &str) -> Result<Value> {
     let save = args(json!({"markdown":text}));
-    let result = db.save(&save, text, Some(&Style::default()), None, None)?;
+    let result = db.save(&save, text, Some(NewDraft::style_only(&Style::default())))?;
     let id = result["draft_id"].as_str().unwrap();
     make_case(db, id, 1, pixels)
 }
@@ -218,7 +219,7 @@ fn source_evidence_and_export_must_match_and_a_bad_batch_rolls_back() -> Result<
     let early = draft(&db, "unfinished", "early")?;
     let id = early["draft_id"].as_str().unwrap();
     let save = args(json!({"draft_id":id,"section":1,"expected_revision":1,"markdown":"repaired"}));
-    db.save(&save, "repaired", None, None, None)?;
+    db.save(&save, "repaired", None)?;
     let final_case = make_case(&db, id, 2, "final")?;
     let mut req = record(&final_case, "table");
     req["rules"][0]["reviews"]
@@ -417,7 +418,7 @@ fn offers_one_pending_rule_for_a_published_independent_review() -> Result<()> {
     let draft_id = revision_one["draft_id"].as_str().unwrap();
     let save =
         args(json!({"draft_id":draft_id,"section":1,"expected_revision":1,"markdown":"fixed"}));
-    db.save(&save, "fixed", None, None, None)?;
+    db.save(&save, "fixed", None)?;
     let fixed = make_case(&db, draft_id, 2, "after")?;
     let clean = draft(&db, "independent clean layout", "clean")?;
     let id = db.record_experience(args(record(&source, "formula")))?["rules"][0]["rule_id"].clone();

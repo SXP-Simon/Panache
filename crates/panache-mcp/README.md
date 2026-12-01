@@ -46,6 +46,25 @@ cargo build --locked --release -p panache-mcp
 
 开发构建从仓库读取字体和生成的 `app/web/prepare-text-worker.js`。移动可执行文件时，可将 `font_assets/` 和 `prepare-text-worker.js` 放在程序旁，或用 `PANACHE_FONT_DIR`、`PANACHE_MARKDOWN_WORKER` 指定位置。字体保留各自的[许可记录](../../assets/licenses/FONT-LICENSES.md)。
 
+### TeX 扩展包
+
+新稿省略 `tex_packages` 时会启用与工作台同源的默认内置包。可以直接写 `$\ce{2H2 + O2 ->[\Delta] 2H2O}$`，生成带条件的反应箭头。用 Markdown 反引号包住命令即可按字面打印。`tex_packages: []` 关闭扩展，普通公式仍可使用。
+
+如需自定义包，在 MCP 客户端的 `panache.env` 中设置 `PANACHE_MCP_TEX_PACKAGE_FILE`，值为运行 MCP 的电脑上的 JSON 文件绝对路径。支持[扩展包指南](../../docs/tex-packages.md)中的单包、包数组和 `{ "packages": [...] }`。只有请求查看或选用自定义包时才读取这个文件。MCP 与工作台各自配置扩展包，MCP 工具可按稿件选择包。
+
+调用 `list_tex_packages` 查内置 ID 和默认状态。用户要使用自己配置的包时，传 `include_custom: true`；可再传 `query: "sigarrow"` 按命令筛选。回执只返回 ID 和内置包默认状态。比如选用[控制理论示例包](../../examples/tex-packages/control-theory.panache-tex.json)时，先让本地配置指向该文件，再用以下参数建稿。
+
+```json
+{
+  "markdown": "$U(s) \\sigarrow{G(s)} Y(s)$",
+  "tex_packages": ["panache.mhchem-arrows", {"custom": "community.control-theory"}]
+}
+```
+
+显式列表就是完整选择，按列表顺序加载。两个包定义同一命令时，后面的规则生效，保存回执会提示冲突。未知 ID、重复 ID、无效包或规则循环会在保存前报错。文件最多 256 KiB，包目录和每份稿件的选择各最多 32 个包、512 条规则，随稿保存的定义最多 512 KiB。
+
+包列表只能在建稿时指定。服务把所选定义保存到稿件中，之后的整节保存与局部替换沿用当时的定义。`save_section` 回执和 `read_section(view="summary")` 返回 `tex_package_ids`，按加载顺序排列。预览和导出读取指定版本已经整理好的文本。升级前的稿件继续使用空选择，修改或删除自定义包文件只影响之后新建的稿件。想使用另一套定义时，可读取原文创建新稿。
+
 ## 写稿、预览和复查
 
 只有一句「帮我做一份手写作业」时，先贴要写的内容。想打印，就用普通纸样做 PDF；想填在老师发的练习纸上，就用那张纸的照片；想把字放进海报，就用透明字迹，解开 ZIP 后取出 PNG。已经说清「用这段话做打印版」就可以直接开始。
@@ -280,6 +299,12 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 
 ```sh
 uv run --script crates/panache-mcp/tests/smoke.py target/release/panache-mcp --out output/pdf
+```
+
+TeX 扩展包回归需要 Poppler 的 `pdfimages`。脚本通过 stdio 验证包选择、续写与重连，并对照预览、PDF 和 ZIP 页面像素。可另传 `--baseline` 和 `--baseline-worker` 指定升级前的可执行文件和 Worker，验证旧稿。
+
+```sh
+uv run --script crates/panache-mcp/tests/tex_packages.py target/release/panache-mcp --out output/tex
 ```
 
 用独立的 stdio 会话验证经验候选的交付回执、跨会话检索和撤下。先用 `python3 scripts/build-text-worker.py` 构建 Markdown worker，再运行：

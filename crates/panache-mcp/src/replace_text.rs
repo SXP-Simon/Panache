@@ -38,7 +38,8 @@ pub(super) async fn run(server: &Panache, input: ReplaceText) -> Result<CallTool
             input.retry_plain || !(old_needs_retry || new_needs_retry || document.has_punctuation),
             "Ordinary punctuation or a long replacement line requires opt-in. {RETRY_PLAIN}"
         );
-        let updated = markdown::prepare(&state.worker, &new_source)?;
+        let packages = state.drafts.tex_packages(&input.draft_id)?;
+        let updated = markdown::prepare(&state.worker, &new_source, &packages)?;
         handwriting_core::validate_document(&updated, &limits)?;
         ensure!(
             updated == expected
@@ -57,6 +58,7 @@ pub(super) async fn run(server: &Panache, input: ReplaceText) -> Result<CallTool
             section: Some(input.section),
             title: None,
             style: None,
+            tex_packages: None,
         };
         state.drafts.save_plain_replacement(&update, &updated)
     })

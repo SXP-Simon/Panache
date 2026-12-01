@@ -351,6 +351,7 @@ impl ServerHandler for Panache {
             "For ordinary homework, search_homework_experience with query copied from the user's homework description (in its original language) before choosing how to render or check it. Use active rules only over their stated scope. If correcting an existing homework draft, inspect the reported location at its current revision before editing. Recheck that location in the revised output. When export returns experience_reflection, decide whether the evidence supports zero, one or several separately testable lessons. ",
             "When a published homework export offers experience_validation and its matched_tags concern the work you just checked, call its read_candidate tool to check scope. If work you already observed directly tests the rule, call validate_homework_experience with the offered delivery and review references, kind, passed and a concrete observation. This check is optional for delivery and separate from deciding whether to record a new lesson. Skip unrelated or inconclusive cases and deliver the published file. Never apply a candidate to this assignment or change, re-review, or re-export the draft for validation. \x20",
             "For a school assignment, even text alone, set style.homework=true on creation; omit font unless the user specifies one. For further variation (字稍微草一点), inspect describe_controls(group=variation). For requested crossed-out mistakes (涂改痕迹), inspect group=strike. ",
+            "New drafts use default built-in TeX packages. For a user-selected package set, use list_tex_packages and save_section.tex_packages at creation; [] disables extensions. Existing drafts keep their saved definitions. Keep literal commands in Markdown backticks. ",
             "English letters and digits follow the main font by default. Leave Latin controls unset unless the user requests a different look for them or dislikes how they appear. For a font comparison, show the labeled images from list_fonts(sample=...) on the actual draft paper and mixed text. A paper_path must be readable on the server computer. For a chat photo, use client transfer or run Panache on the computer with the photo. Ask for the missing file only if needed. ",
             "For print-and-report, export once and report review.unreviewed_pages. Look up existing receipts with read_section(view=review); full-page preview_handwriting(view=review) files a check. Last-page lookups use current pagination and cannot confirm the historical last page. Follow photo_appearance.preview_arguments for a native detail crop. ",
             "For a new labeled flowchart, use the native [flowchart] example in save_section.markdown so its lettering follows the selected font. For diagrams or icons on a paper photo, inspect diagram_perspective_check in the page review at the final position. Compare both horizontal edges and both side directions, near/far widths and nearby writing against the actual paper. Projection already covers the complete drawing. If it matches, retain it. If only this drawing differs and four actual reference corners can be located, apply target_quad with whole_drawing=true and verify the labels and arrows together. For uploaded sheets, follow paper_focus_check on import and preview. Compare nearby printed edges with added strokes in the sharper, transition and softer areas at native size before export. If a mismatch is visible, adjust only the affected writing or diagram, then recheck the transition and the sharper area. At native size compare local_paper_ink_check for the first written row with nearby photographed marks. If the top looks too dark, taper local opacity into the body and recheck. Use opacity_ramp within a tall drawing that crosses the transition. For a plain PNG export leave blur unset. For a lightly softened PNG with no direction specified, start with uniform export_blur_px=0.6. For a photographed worksheet PNG, after local edits check whether review supplies png_finish_comparison. If it does, compare its clear and gradient native crops at both locations before choosing. Keep the clear finish when both fit or delicate writing fades. Only when the requested PNG finish should soften paper and ink together across the photograph, use export_blur_gradient instead. Position its two anchors from the request or inspected photo. Preview the same revision at both ends and in between with view=image and region, then export ZIP using the same finish. If images cannot reach the model, use the reported measurements and ask the user to inspect the page before judging its appearance. ",
@@ -654,6 +655,28 @@ impl Panache {
     }
 
     #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Find TeX package IDs for save_section at draft creation. Optionally filter by an exact command (e.g. cearrow) or part of an ID. Returns only IDs and built-in default flags. Use include_custom=true for the user's configured PANACHE_MCP_TEX_PACKAGE_FILE when they want a custom package. No desktop settings are read."
+    )]
+    async fn list_tex_packages(
+        &self,
+        Parameters(input): Parameters<markdown::ListTexPackages>,
+    ) -> CallToolResult {
+        let result = async {
+            let state = self.0.clone();
+            let permit = state.prepare_slot.clone().acquire_owned().await?;
+            let catalog = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                markdown::list_packages(&state.worker, &input)
+            })
+            .await??;
+            Ok(reply(catalog.to_string(), catalog))
+        }
+        .await;
+        tool_result(result)
+    }
+
+    #[tool(
         description = "Replace one whole line in an existing section at its current revision without resending Markdown or inline images. The entire section must consist of blank-line-separated blocks: single lines of letters (including Han characters), digits and interior ASCII spaces, or validated standalone embedded images. Skip this shortcut for sections containing formulas, code, headings or other formatting. On refusal follow the recovery instructions. Retry only when the result requests retry_plain=true."
     )]
     async fn replace_section_text(
@@ -691,7 +714,7 @@ impl Panache {
 
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
-        description = "Read saved checks without filing one: view=review with review_id (检查单号), or section and page at a revision (default: current). For a check before added text, pass its literal before_text and section; page=\"last\" repaginates the old revision with the current environment. It cannot confirm the original last page. On a miss use IDs in other_recorded_reviews to read known checks. Cite review_id and receipt_summary or report no_recorded_review. Stored measurements and feedback belong to that version. Use view=trajectory for edits and evidence across versions; filter section and feedback_origin=user_quote for events[].details.text. Text views: excerpt (default, omits image data), summary, source (exact Markdown). When paging through one source revision, pass the revision returned by the first source page on every subsequent page together with its next_offset."
+        description = "Read saved checks without filing one: view=review with review_id (检查单号), or section and page at a revision (default: current). For a check before added text, pass its literal before_text and section; page=\"last\" repaginates the old revision with the current environment. It cannot confirm the original last page. On a miss use IDs in other_recorded_reviews to read known checks. Cite review_id and receipt_summary or report no_recorded_review. Stored measurements and feedback belong to that version. Use view=trajectory for edits and evidence across versions; filter section and feedback_origin=user_quote for events[].details.text. Text views: excerpt (default, omits image data), summary (includes saved TeX package IDs), source (exact Markdown). When paging through one source revision, pass the revision returned by the first source page on every subsequent page together with its next_offset."
     )]
     async fn read_section(
         &self,
@@ -734,6 +757,9 @@ impl Panache {
                 result["paper"] = layout.summary();
             }
             if input.view == Some(ReadView::Summary) {
+                result["tex_package_ids"] = json!(markdown::package_ids(
+                    &self.0.drafts.tex_packages(draft.id)?
+                ));
                 return Ok(reply(result.to_string(), result));
             }
             let message = format!(
