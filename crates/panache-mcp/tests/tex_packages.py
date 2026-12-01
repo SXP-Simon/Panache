@@ -156,11 +156,23 @@ async def verify(args, root):
         listing = await call(client, "list_tex_packages")
         builtin_ids = [item["id"] for item in listing.structuredContent["builtins"] if item["default_enabled"]]
         assert len(builtin_ids) == 10 and listing.structuredContent["custom_ids"] == []
-        assert len(listing.content[0].text.encode()) < 800
+        assert len(listing.content[0].text.encode()) < 1600
+        assert all(item["summary"] and "example" not in item for item in listing.structuredContent["builtins"])
         filtered = await call(client, "list_tex_packages", query="cearrow")
-        assert filtered.structuredContent["builtins"] == [{"id": BUILTIN, "default_enabled": True}]
+        chemistry, = filtered.structuredContent["builtins"]
+        assert chemistry["id"] == BUILTIN and chemistry["default_enabled"]
+        assert chemistry["command"] == r"\cearrow" and chemistry["example"] == r"\cearrow{->}{T}{p}"
+        ce, = (await call(client, "list_tex_packages", query="ce")).structuredContent["builtins"]
+        assert ce["id"] == BUILTIN and ce["command"] == r"\ce"
+        laplace, = (await call(client, "list_tex_packages", query="Laplace transform")).structuredContent["builtins"]
+        assert laplace["id"] == "panache.ee-signals" and laplace["example"] == r"f(t) \lpair F(s)"
+        probability, = (await call(client, "list_tex_packages", query="概率 期望")).structuredContent["builtins"]
+        assert probability["id"] == "panache.probability"
+        assert "Standard TeX" in (await call(client, "list_tex_packages", query="frac")).structuredContent["note"]
         custom_list = await call(client, "list_tex_packages", query=SIGNAL.split("{")[0], include_custom=True)
-        assert custom_list.structuredContent == {"builtins": [], "custom_ids": [CUSTOM, "community.override"]}
+        assert custom_list.structuredContent["builtins"] == []
+        assert custom_list.structuredContent["custom_ids"] == [CUSTOM, "community.override"]
+        assert all(item["syntax"] == r"\sigarrow{arg1}" for item in custom_list.structuredContent["custom_commands"])
         reports["discovery"] = {
             "tool_count": len(tools),
             "instructions_bytes": len(info.instructions.encode()),

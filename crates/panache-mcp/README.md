@@ -52,7 +52,7 @@ cargo build --locked --release -p panache-mcp
 
 如需自定义包，在 MCP 客户端的 `panache.env` 中设置 `PANACHE_MCP_TEX_PACKAGE_FILE`，值为运行 MCP 的电脑上的 JSON 文件绝对路径。支持[扩展包指南](../../docs/tex-packages.md)中的单包、包数组和 `{ "packages": [...] }`。只有请求查看或选用自定义包时才读取这个文件。MCP 与工作台各自配置扩展包，MCP 工具可按稿件选择包。
 
-调用 `list_tex_packages` 查内置 ID 和默认状态。用户要使用自己配置的包时，传 `include_custom: true`；可再传 `query: "sigarrow"` 按命令筛选。回执只返回 ID 和内置包默认状态。比如选用[控制理论示例包](../../examples/tex-packages/control-theory.panache-tex.json)时，先让本地配置指向该文件，再用以下参数建稿。
+普通分数等标准 TeX 可直接写。需要陌生的学科记号时，调用 `list_tex_packages` 查看内置包的用途和默认状态。可用 `query` 按主题、ID 或命令查一条写法示例，例如 `"变换对"` 或 `"Laplace transform"`；多个词需同时命中，命令精确命中时只返回该命令。默认已启用的内置包可直接使用。只有用户要使用自己配置的包时才传 `include_custom: true`。再传 `query: "sigarrow"` 可查到它的命令拼写和参数格式。没查到需要的命令时，确认用户想采用什么写法。比如选用[控制理论示例包](../../examples/tex-packages/control-theory.panache-tex.json)时，先让本地配置指向该文件，再用以下参数建稿。
 
 ```json
 {

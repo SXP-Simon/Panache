@@ -85,6 +85,196 @@ List<TexPackageDiagnostic> _validateSelection(List<TexPackage> selected) {
   return diagnostics;
 }
 
+typedef _CommandHelp = ({String command, String syntax, String example});
+
+_CommandHelp _commandHelp(
+  String command,
+  int args,
+  String? optional,
+  String example,
+) {
+  final syntax = StringBuffer(command);
+  for (var i = 1; i <= args; i++) {
+    syntax.write(i == 1 && optional != null ? '[arg$i]' : '{arg$i}');
+  }
+  return (command: command, syntax: syntax.toString(), example: example);
+}
+
+_CommandHelp? _findCommand(TexPackage package, String query) {
+  final command = texCommand(query);
+  if (command.toLowerCase() == r'\ce' &&
+      package.capabilities.contains('mhchem-reaction-arrows')) {
+    return _commandHelp(
+      r'\ce',
+      1,
+      null,
+      package.examples.firstOrNull?.input ?? '',
+    );
+  }
+  final rules = [
+    for (final m in package.macros)
+      (m.command, m.args, m.optionalArgDefault, m.example),
+    for (final d in package.drawings)
+      (d.command, d.args, d.optionalArgDefault, d.example),
+  ];
+  final rule =
+      rules.where((r) => r.$1 == command).firstOrNull ??
+      rules
+          .where((r) => r.$1.toLowerCase() == command.toLowerCase())
+          .firstOrNull;
+  return rule == null ? null : _commandHelp(rule.$1, rule.$2, rule.$3, rule.$4);
+}
+
+// Search-only synonyms for MCP discovery; package definitions and draft snapshots stay unchanged.
+const _builtinKeywords = <String, List<String>>{
+  'panache.mhchem-arrows': [
+    'chemistry',
+    'chemical equation',
+    'catalyst',
+    '化学方程式',
+    '催化剂',
+  ],
+  'panache.boxed': ['final answer', 'annotation', '答案'],
+  'panache.probability': [
+    'expectation',
+    'variance',
+    'covariance',
+    'distribution',
+    '方差',
+    '分布',
+  ],
+  'panache.linear-algebra': ['matrix', 'inner product', '矩阵'],
+  'panache.calculus-physics': [
+    'derivative',
+    'gradient',
+    'divergence',
+    'curl',
+    'nabla',
+    '导数',
+    '梯度',
+    '散度',
+    '旋度',
+  ],
+  'panache.logic-sets': ['set theory', 'cardinality', 'proof', '证明'],
+  'panache.siunitx-extra': [
+    'units',
+    'uncertainty',
+    'scientific notation',
+    '单位',
+    '误差',
+  ],
+  'panache.thermochem': [
+    'enthalpy',
+    'gibbs',
+    'equilibrium constant',
+    'electrochemistry',
+    '焓',
+    '吉布斯',
+    '平衡常数',
+    '电化学',
+  ],
+  'panache.ee-signals': [
+    'circuit',
+    'laplace',
+    'fourier',
+    'z-transform',
+    'transform pair arrow',
+    'phasor',
+    '拉普拉斯',
+    '傅里叶',
+    'z 变换',
+  ],
+  'panache.quantum-dirac': [
+    'dirac',
+    'bra-ket',
+    'spin',
+    'qubit',
+    'quantum gate',
+    '狄拉克',
+    '自旋',
+    '量子门',
+  ],
+};
+
+Map<String, Object?> _listPackages(
+  String query,
+  Iterable<TexPackage> builtIns,
+  Iterable<TexPackage> custom,
+) {
+  final terms = query
+      .toLowerCase()
+      .split(RegExp(r'\s+'))
+      .where((term) => term.isNotEmpty)
+      .toList();
+  bool matchesTopic(TexPackage p) {
+    final fields = [
+      p.id,
+      p.name,
+      p.description,
+      ...p.tags,
+      if (p.builtIn) ...?_builtinKeywords[p.id],
+    ].map((field) => field.toLowerCase()).toList();
+    return terms.every((term) => fields.any((field) => field.contains(term)));
+  }
+
+  // An exact command hit is more specific than topic fragments such as "ce" in "Processing".
+  final commandQuery = terms.length == 1 ? query : null;
+  final builtInHelp = {
+    for (final p in builtIns)
+      if (commandQuery != null) p.id: _findCommand(p, commandQuery),
+  };
+  final customHelp = {
+    for (final p in custom)
+      if (commandQuery != null) p.id: _findCommand(p, commandQuery),
+  };
+  final commandOnly = [
+    ...builtInHelp.values,
+    ...customHelp.values,
+  ].any((help) => help != null);
+  bool include(TexPackage p, _CommandHelp? help) =>
+      help != null || (!commandOnly && matchesTopic(p));
+
+  final builtinRows = <Map<String, Object?>>[];
+  for (final package in builtIns) {
+    final help = builtInHelp[package.id];
+    if (!include(package, help)) continue;
+    final example = help == null
+        ? package.examples.firstOrNull?.input
+        : (help.example.isNotEmpty ? help.example : help.syntax);
+    builtinRows.add({
+      'id': package.id,
+      'default_enabled': package.defaultEnabled,
+      'summary': package.description,
+      if (query.isNotEmpty && example != null) 'example': example,
+      if (help != null) 'command': help.command,
+    });
+  }
+  final customIds = <String>[];
+  final customCommands = <Map<String, String>>[];
+  for (final package in custom) {
+    final help = customHelp[package.id];
+    if (!include(package, help)) continue;
+    customIds.add(package.id);
+    // Show syntax from validated arity. Author-supplied examples and templates stay in the file.
+    if (help != null) {
+      customCommands.add({
+        'package_id': package.id,
+        'command': help.command,
+        'syntax': help.syntax,
+      });
+    }
+  }
+  return {
+    'builtins': builtinRows,
+    'custom_ids': customIds,
+    if (customCommands.isNotEmpty) 'custom_commands': customCommands,
+    if (query.isNotEmpty && builtinRows.isEmpty && customIds.isEmpty)
+      'note':
+          'No package matches. Standard TeX needs no package; '
+          'otherwise try one topic word or a command name.',
+  };
+}
+
 Map<String, Object?> handleMcpTex(
   Map<String, dynamic> request,
   String source,
@@ -103,20 +293,12 @@ Map<String, Object?> handleMcpTex(
     final builtIns = {for (final p in builtInTexPackages()) p.id: p};
     final custom = _customPackages(request['catalog'] as String?, builtIns);
     if (action == 'list') {
-      final query = (request['query'] as String).toLowerCase();
-      final command = texCommand(query);
-      bool matches(TexPackage p) =>
-          p.id.contains(query) ||
-          p.macros.any((m) => m.command.toLowerCase() == command) ||
-          p.drawings.any((d) => d.command.toLowerCase() == command);
       return {
-        'catalog': {
-          'builtins': [
-            for (final p in builtIns.values.where(matches))
-              {'id': p.id, 'default_enabled': p.defaultEnabled},
-          ],
-          'custom_ids': [for (final p in custom.values.where(matches)) p.id],
-        },
+        'catalog': _listPackages(
+          request['query'] as String,
+          builtIns.values,
+          custom.values,
+        ),
       };
     }
     if (action != 'prepare') {
