@@ -187,18 +187,20 @@ class _NumericSliderState extends State<NumericSlider> {
               ),
             ],
           ),
-          // Keep the SDK's always-mounted value-indicator portal in the same
-          // semantics subtree as its slider when the settings pane is hidden.
-          if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows)
-            Overlay.wrap(
-              alwaysSizeToContent: true,
-              clipBehavior: Clip.none,
-              child: slider,
-            )
-          else
-            slider,
+          settingsSliderOverlay(slider),
         ],
       ),
     );
   }
 }
+
+// Keep the SDK's value-indicator portal in the slider's semantics subtree
+// when the settings pane is hidden on Windows.
+Widget settingsSliderOverlay(Widget slider) =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.windows
+    ? Overlay.wrap(
+        alwaysSizeToContent: true,
+        clipBehavior: Clip.none,
+        child: slider,
+      )
+    : slider;

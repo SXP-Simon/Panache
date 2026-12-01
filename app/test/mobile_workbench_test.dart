@@ -482,6 +482,98 @@ void main() {
     expect(keyed('text-editor'), findsOneWidget);
   });
 
+  for (final narrow in [false, true]) {
+    testWidgets(
+      'dragging spacing samples page two and settles the last value (narrow=$narrow)',
+      (tester) async {
+        final w = await openWorkbench(
+          tester,
+          size: Size(narrow ? 390 : 1440, 900),
+        );
+        final api = w.api as MobileTestApi;
+        api.supportsPreviewPage = true;
+        api.terminal.complete({'task_status': 'completed'});
+        w.text = List.filled(30, '这是一段跨页排版的正文。').join();
+        w.settings.fullPreview = true;
+        final original = (await api.preview('fixture')).single;
+        w.pages = [original, original, original];
+        w.page = 1;
+        w.generation.previewRevision = w.editRevision;
+        w.emit();
+        Finder keyed(String key) => find.byKey(ValueKey(key));
+        if (narrow) {
+          await tester.tap(keyed('open-preview'));
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(keyed('live-preview'));
+        await tester.pump();
+        expect(
+          tester.widget<FilterChip>(keyed('live-preview')).selected,
+          isTrue,
+        );
+        await tester.tap(
+          keyed(narrow ? 'open-paper' : 'workspace-tool-layout'),
+        );
+        await tester.pumpAndSettle();
+        final slider = keyed('word_spacing-slider');
+        await tester.scrollUntilVisible(
+          slider,
+          180,
+          scrollable: find
+              .descendant(
+                of: find.byType(WorkbenchSettings),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tester.ensureVisible(slider);
+        await tester.pumpAndSettle();
+
+        if (narrow) expect(keyed('compact-layout-preview'), findsOneWidget);
+        final initialSpacing = w.settings.values['word_spacing'];
+        final drag = await tester.startGesture(tester.getCenter(slider));
+        await drag.moveBy(const Offset(25, 0));
+        await tester.pump();
+        expect(w.settings.values['word_spacing'], isNot(initialSpacing));
+        await tester.pump(const Duration(milliseconds: 110));
+        await tester.pump();
+        expect(api.submissions.single['preview_page'], '2');
+        expect(w.pages, hasLength(3));
+        expect(w.pages.first, same(original));
+        expect(w.pages[1], isNot(same(original)));
+        expect(w.previewStale, isTrue);
+        final lastSample = w.pages[1];
+        api.previewGate = Completer<void>();
+        await drag.moveBy(const Offset(12, 0));
+        await tester.pump(const Duration(milliseconds: 110));
+        await tester.pump();
+        expect(api.submissions, hasLength(2));
+        expect(
+          api.submissions.last['word_spacing'],
+          isNot(api.submissions.first['word_spacing']),
+        );
+        await drag.moveBy(const Offset(-8, 0));
+        await tester.pump();
+        await drag.up();
+        await tester.pump();
+        expect(api.submissions, hasLength(2));
+        expect(w.pages[1], same(lastSample));
+        api.previewGate!.complete();
+        await tester.pumpAndSettle();
+        expect(api.submissions, hasLength(3));
+        expect(api.submissions.last.containsKey('preview_page'), isFalse);
+        expect(api.submissions.last['full_preview'], 'true');
+        expect(
+          api.submissions.last['word_spacing'],
+          w.settings.values['word_spacing'],
+        );
+        // The fake settled document shrank to a single page.
+        expect(w.page, 0);
+        expect(w.previewStale, isFalse);
+      },
+    );
+  }
+
   testWidgets('leaving the workbench pauses a pending full live preview', (
     tester,
   ) async {

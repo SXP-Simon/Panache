@@ -44,6 +44,8 @@ class WorkbenchSettings extends StatelessWidget {
     required this.settingsRevision,
     required this.locked,
     required this.onEdited,
+    this.onLayoutDrag,
+    this.layoutPreview,
     required this.onSelectFont,
     required this.onColorSelected,
     required this.onUploadFont,
@@ -81,12 +83,13 @@ class WorkbenchSettings extends StatelessWidget {
       onUploadBackground,
       onDetectBackground,
       onRemoveBackground;
+  final ValueChanged<bool>? onLayoutDrag;
   final ValueChanged<String?> onSelectFont;
   final ValueChanged<Color> onColorSelected;
   final VoidCallback? onAdjustBackground, onBrowseLocalFonts;
   final SettingsSection? activeSection;
   final ValueChanged<SettingsSection>? onSectionChanged;
-  final Widget? inkControls;
+  final Widget? inkControls, layoutPreview;
   final bool supportsPngBlur;
 
   @override
@@ -133,7 +136,19 @@ class WorkbenchSettings extends StatelessWidget {
                 },
               ),
             ),
+          if (layoutPreview case final preview?)
+            Flexible(
+              child: SizedBox(
+                key: const ValueKey('compact-layout-preview'),
+                height: 144,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Center(child: preview),
+                ),
+              ),
+            ),
           Expanded(
+            flex: layoutPreview == null ? 1 : 3,
             child: ListView(
               key: PageStorageKey(activeSection),
               children: [
@@ -151,7 +166,7 @@ class WorkbenchSettings extends StatelessWidget {
                     onBrowseLocalFonts: onBrowseLocalFonts,
                   ),
                   layoutPresetSettings(context, l, fields),
-                  spacingSettings(l, fields),
+                  spacingSettings(l, fields, onLayoutDrag),
                 ],
                 if (show(SettingsSection.paper))
                   ...paperSettings(
