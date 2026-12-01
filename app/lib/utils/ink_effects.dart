@@ -1,7 +1,7 @@
-import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'paper_exif.dart';
+import 'rgba_png.dart';
 
 import 'package:flutter/foundation.dart';
 
@@ -116,51 +116,60 @@ Future<ui.Image> shapeInk(InkMask source, InkLook look) async {
     thickness: look.thickness,
     softness: look.softness,
   ));
-  final result = Completer<ui.Image>();
-  ui.decodeImageFromPixels(
-    bytes,
-    source.width,
-    source.height,
-    ui.PixelFormat.rgba8888,
-    result.complete,
-  );
-  return result.future;
+  return decodeRgbaPixels(bytes, source.width, source.height);
+}
+
+typedef _CompositeJob = ({
+  Uint8List paper,
+  int width,
+  InkMask ink,
+  InkLook look,
+});
+
+Uint8List _compositeInk(_CompositeJob job) {
+  final pixels = job.paper;
+  final look = job.look;
+  final mask = shapeInkAlpha(job.ink, look.thickness, look.softness);
+  final strength = look.opacity * (look.color >> 24 & 255);
+  final red = look.color >> 16 & 255,
+      green = look.color >> 8 & 255,
+      blue = look.color & 255;
+  final height = pixels.length ~/ (job.width * 4);
+  for (var y = 0; y < height && y < job.ink.height; y++) {
+    for (var x = 0; x < job.width && x < job.ink.width; x++) {
+      final alpha = (mask[y * job.ink.width + x] * strength + 12750) ~/ 25500;
+      if (alpha == 0) continue;
+      final i = (y * job.width + x) * 4;
+      final dest = pixels[i + 3] * (255 - alpha);
+      final source = alpha * 255;
+      final total = source + dest;
+      int blend(int under, int over) =>
+          (under * dest + over * source + total ~/ 2) ~/ total;
+      pixels[i] = blend(pixels[i], red);
+      pixels[i + 1] = blend(pixels[i + 1], green);
+      pixels[i + 2] = blend(pixels[i + 2], blue);
+      pixels[i + 3] = (total + 127) ~/ 255;
+    }
+  }
+  return pixels;
 }
 
 Future<Uint8List> compositeInkPage(InkPage page, InkLook look) async {
   final paper = await decodeInkImage(page.paper);
   try {
-    final ink = await shapeInk(await decodeInkMask(page.ink!), look);
-    try {
-      final recorder = ui.PictureRecorder();
-      final canvas = ui.Canvas(recorder);
-      canvas.drawImage(paper, ui.Offset.zero, ui.Paint());
-      canvas.drawImage(
-        ink,
-        ui.Offset.zero,
-        ui.Paint()
-          ..colorFilter = ui.ColorFilter.mode(
-            composeInkColor(look),
-            ui.BlendMode.srcIn,
-          ),
-      );
-      final picture = recorder.endRecording();
-      try {
-        final rendered = await picture.toImage(paper.width, paper.height);
-        try {
-          final png = (await rendered.toByteData(
-            format: ui.ImageByteFormat.png,
-          ))!;
-          return withPaperExif(Uint8List.sublistView(png), page.cameraExif);
-        } finally {
-          rendered.dispose();
-        }
-      } finally {
-        picture.dispose();
-      }
-    } finally {
-      ink.dispose();
-    }
+    final data = (await paper.toByteData(
+      format: ui.ImageByteFormat.rawStraightRgba,
+    ))!;
+    final pixels = await compute(_compositeInk, (
+      paper: Uint8List.sublistView(data),
+      width: paper.width,
+      ink: await decodeInkMask(page.ink!),
+      look: look,
+    ));
+    return withPaperExif(
+      await encodePagePng(pixels, paper.width, paper.height),
+      page.cameraExif,
+    );
   } finally {
     paper.dispose();
   }

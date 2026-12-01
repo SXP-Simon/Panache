@@ -1,12 +1,9 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show compute;
-import 'package:image/image.dart' as img;
-
 import 'paper_exif.dart';
+import 'rgba_png.dart';
 
 import '../models/fine_edit.dart';
 import '../models/fine_transform.dart';
@@ -78,18 +75,6 @@ class FinePose {
   }
 }
 
-Future<ui.Image> _image(Uint8List bytes, int width, int height) {
-  final result = Completer<ui.Image>();
-  ui.decodeImageFromPixels(
-    bytes,
-    width,
-    height,
-    ui.PixelFormat.rgba8888,
-    result.complete,
-  );
-  return result.future;
-}
-
 typedef _Shape = ({
   double thickness,
   double softness,
@@ -113,19 +98,6 @@ int _sample(Uint8List mask, int width, int height, double x, double y) {
   final bottom = tap(ix, iy + 1) * (1 - fx) + tap(ix + 1, iy + 1) * fx;
   return (top * (1 - fy) + bottom * fy).round();
 }
-
-Uint8List _encodeStraightPng(
-  ({Uint8List pixels, int width, int height}) page,
-) => img.encodePng(
-  img.Image.fromBytes(
-    width: page.width,
-    height: page.height,
-    bytes: page.pixels.buffer,
-    bytesOffset: page.pixels.offsetInBytes,
-    numChannels: 4,
-  ),
-  level: 1,
-);
 
 /// The atlas is decoded once while moving glyphs. Clipboard and exports use
 /// identical integer compositing in page pixels, independent of device zoom.
@@ -237,7 +209,7 @@ class FineRaster {
       }
     }
     if (!changed) return;
-    final atlas = await _image(
+    final atlas = await decodeRgbaPixels(
       _displayPixels,
       _displayWidth,
       _displayPixels.length ~/ (_displayWidth * 4),
@@ -383,28 +355,12 @@ class FineRaster {
         pixels[i + c] = (pixels[i + c] * alpha + 127) ~/ 255;
       }
     }
-    return _image(pixels, paper.width, paper.height);
+    return decodeRgbaPixels(pixels, paper.width, paper.height);
   }
 
   Future<Uint8List> png(Map<int, FineAdjustment> edits, InkLook look) async {
     final pixels = await _compose(edits, look);
-    for (var i = 3; i < pixels.length; i += 4) {
-      if (pixels[i] < 255) {
-        // Keep straight RGB even for near-transparent color that a display image cannot encode.
-        return compute(_encodeStraightPng, (
-          pixels: pixels,
-          width: paper.width,
-          height: paper.height,
-        ));
-      }
-    }
-    final image = await _image(pixels, paper.width, paper.height);
-    try {
-      return (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer
-          .asUint8List();
-    } finally {
-      image.dispose();
-    }
+    return encodePagePng(pixels, paper.width, paper.height);
   }
 
   void dispose() {

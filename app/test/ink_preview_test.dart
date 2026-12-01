@@ -4,9 +4,11 @@ import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:handwriting_app/l10n/app_localizations.dart';
 import 'package:handwriting_app/models/ink_page.dart';
-import 'package:handwriting_app/utils/ink_effects.dart' show decodeInkImage;
+import 'package:handwriting_app/utils/ink_effects.dart'
+    show compositeInkPage, decodeInkImage;
 import 'package:handwriting_app/widgets/workbench_preview.dart';
 
 Future<Uint8List> png(void Function(Canvas) draw) async {
@@ -24,6 +26,27 @@ Future<Uint8List> png(void Function(Canvas) draw) async {
 }
 
 void main() {
+  test('ordinary transparent copies preserve tint at each coverage', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final mask = img.Image(width: 256, height: 1, numChannels: 4);
+    for (var x = 0; x < mask.width; x++) {
+      mask.setPixelRgba(x, 0, 0, 0, 0, x);
+    }
+    final paper = img.Image(width: mask.width, height: 1, numChannels: 4);
+    final bytes = await compositeInkPage(
+      InkPage(img.encodePng(paper), img.encodePng(mask)),
+      (opacity: 83, thickness: 0.0, softness: 0.0, color: 0xc5296ac9),
+    );
+    final copied = img.decodePng(bytes)!;
+    for (var x = 0; x < mask.width; x++) {
+      final alpha = (x * 83 * 197 + 12750) ~/ 25500;
+      expect(
+        copied.getPixel(x, 0).toList(),
+        alpha == 0 ? [0, 0, 0, 0] : [41, 106, 201, alpha],
+      );
+    }
+  });
+
   testWidgets('press-and-drag reshapes and recolors only the ink image', (
     tester,
   ) async {

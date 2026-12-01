@@ -68,7 +68,7 @@ void main() {
         : false,
   );
   test(
-    'Rust exports the exact pixels from the Flutter fine-edit compositor',
+    'Rust exports the exact pixels from ordinary and fine-edit Flutter copies',
     () async {
       TestWidgetsFlutterBinding.ensureInitialized();
       HttpOverrides.global = null;
@@ -91,6 +91,25 @@ void main() {
         'ink_thickness': '0.3',
         'ink_softness': '0.8',
       });
+      w.settings
+        ..transparentBackground = true
+        ..fill = '(41, 106, 201, 197)';
+      expect(await w.generate(), isTrue, reason: w.error);
+      expect(w.inkPages.single!.fine, isNull);
+      final ordinary = img.decodePng(await w.currentPreviewImage())!;
+      expect(ordinary.getPixel(0, 0).a, 0);
+      expect(ordinary.any((pixel) => pixel.a > 0 && pixel.a < 128), isTrue);
+      expect(await w.generate(preview: false), isTrue, reason: w.error);
+      final ordinaryZip = ZipDecoder().decodeBytes(w.exportBytes!);
+      final ordinaryPng = img.decodePng(
+        ordinaryZip.findFile('0.png')!.content,
+      )!;
+      expect(
+        ordinary.getBytes(order: img.ChannelOrder.rgba),
+        orderedEquals(ordinaryPng.getBytes(order: img.ChannelOrder.rgba)),
+      );
+
+      w.settings.transparentBackground = false;
       expect(await w.enterFineEdit(), isTrue, reason: w.error);
       final page = w.inkPages.single!;
       final model = page.fine!;
