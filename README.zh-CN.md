@@ -42,7 +42,7 @@ Windows、macOS 和 Linux 桌面版随附本地 MCP 服务。在 **应用设置 
 
 | 流程图线条近景 | RC 电路接线近景 |
 | --- | --- |
-| [![流程图线条近景](assets/examples/process-states-detail-31f9bf0ddada.webp)](assets/examples/process-states-detail-31f9bf0ddada.webp) | [![RC 电路接线近景](assets/examples/rc-ladder-09c7d9dac754.webp)](assets/examples/rc-ladder-09c7d9dac754.webp) |
+| [![流程图线条近景](assets/examples/process-states-detail-66221f736d96.webp)](assets/examples/process-states-detail-66221f736d96.webp) | [![RC 电路接线近景](assets/examples/rc-ladder-e6d4e4ec1974.webp)](assets/examples/rc-ladder-e6d4e4ec1974.webp) |
 
 [《钱塘湖春行》](assets/examples/spring-at-qiantang-lake-6806782d66f9.webp)
 

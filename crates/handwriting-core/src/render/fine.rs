@@ -32,10 +32,11 @@ pub(super) fn capture(
     origin: (i32, i32),
     baseline: i32,
     p: &Parameters,
+    legacy_mask: bool,
     cancel: &Cancellation,
 ) -> Result<Vec<fine_edit::Tile>> {
     let Some(parts) = unit.fine_parts else {
-        return Ok(capture_one(unit, origin, baseline, p, cancel)?
+        return Ok(capture_one(unit, origin, baseline, p, legacy_mask, cancel)?
             .into_iter()
             .collect());
     };
@@ -52,15 +53,7 @@ pub(super) fn capture(
             let (w, h) = glyph.mask.dimensions();
             let w = (u64::from(w) * u64::from(width) / u64::from(old_width)).max(1) as u32;
             let h = (u64::from(h) * u64::from(height) / u64::from(old_height)).max(1) as u32;
-            let mut mask = GrayImage::new(w, h);
-            for (old_x, old_y, pixel) in glyph.mask.enumerate_pixels() {
-                let at = (
-                    old_x * w / glyph.mask.width(),
-                    old_y * h / glyph.mask.height(),
-                );
-                mask[at][0] = mask[at][0].max(pixel[0]);
-            }
-            glyph.mask = mask;
+            glyph.resize_mask(w, h, legacy_mask);
         }
         let child = LineUnit {
             glyph,
@@ -74,6 +67,7 @@ pub(super) fn capture(
             (origin.0 + x as i32, origin.1 + y as i32),
             baseline,
             p,
+            legacy_mask,
             cancel,
         )? {
             tiles.push(tile);
@@ -118,6 +112,7 @@ fn capture_one(
     origin: (i32, i32),
     baseline: i32,
     p: &Parameters,
+    legacy_mask: bool,
     cancel: &Cancellation,
 ) -> Result<Option<fine_edit::Tile>> {
     if !unit.glyph.ink {
@@ -147,12 +142,18 @@ fn capture_one(
             ink_depth_sigma: p.ink_depth_sigma,
             ..Parameters::default()
         };
-        ink::paint_math_unit(
+        let paint = if legacy_mask {
+            ink::legacy_paint_math_unit
+        } else {
+            ink::paint_math_unit
+        };
+        paint(
             &mut rendered,
             &raw,
             ink::RigidPlacement {
                 origin: (radius as i32, radius as i32),
                 align_to_rulings: unit.align_to_rulings,
+                protect_lines: unit.is_native_diagram,
                 table_edge: &mut [],
             },
             &tile_params,
@@ -165,20 +166,38 @@ fn capture_one(
             ink::paste_mask(&mut padded, &raw, radius as i32, radius as i32);
             raw = padded;
         }
-        ink::perturb(&mut raw, &mut rendered, p, &mut rng, cancel)?;
+        let perturb = if legacy_mask {
+            ink::legacy_perturb
+        } else {
+            ink::perturb
+        };
+        perturb(&mut raw, &mut rendered, p, &mut rng, cancel)?;
     }
     let raw = ink_effects::coverage(&rendered);
+    if raw.is_empty() {
+        return Ok(None);
+    }
     let (mut left, mut top, mut right, mut bottom) = (raw.width(), raw.height(), 0, 0);
-    for (x, y, _) in raw.enumerate_pixels().filter(|(_, _, v)| v[0] != 0) {
-        (left, top, right, bottom) = (left.min(x), top.min(y), right.max(x + 1), bottom.max(y + 1));
+    for (y, row) in raw.as_raw().chunks_exact(raw.width() as usize).enumerate() {
+        if let Some(first) = row.iter().position(|&sample| sample != 0) {
+            left = left.min(first as u32);
+            right = right.max(row.iter().rposition(|&sample| sample != 0).unwrap() as u32 + 1);
+            top = top.min(y as u32);
+            bottom = y as u32 + 1;
+        }
     }
     if right == 0 {
         return Ok(None);
     }
     let pad = fine_edit::PAD;
-    let crop = image::imageops::crop_imm(&raw, left, top, right - left, bottom - top).to_image();
-    let mut mask = GrayImage::new(crop.width() + pad * 2, crop.height() + pad * 2);
-    ink::paste_mask(&mut mask, &crop, pad as i32, pad as i32);
+    let mut mask = GrayImage::new(right - left + pad * 2, bottom - top + pad * 2);
+    let stride = mask.width() as usize;
+    for (y, row) in (top..bottom).zip(mask.as_mut().chunks_exact_mut(stride).skip(pad as usize)) {
+        let start = y as usize * raw.width() as usize + left as usize;
+        let width = (right - left) as usize;
+        row[pad as usize..pad as usize + width]
+            .copy_from_slice(&raw.as_raw()[start..start + width]);
+    }
     Ok(Some(fine_edit::Tile {
         is_grid_table: unit.is_grid_table,
         is_text: unit.is_text,

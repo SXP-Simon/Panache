@@ -188,7 +188,7 @@ fn distribution_table_has_two_dimensional_handwritten_ink_and_continuous_rules()
                         "outer vertical grid rule"
                     );
                 }
-                let fit = g.clone().fit(120., 100.);
+                let fit = g.clone().fit(120., 100., false);
                 assert!(fit.mask.width() <= 120 && fit.mask.height() <= 100);
                 assert!(fit.ink);
             }
@@ -373,7 +373,7 @@ fn matrix_delimiters_are_continuous_equal_weight_and_do_not_add_a_grid() {
                 .sequence(&text::parse("⟦ cases: (1)/(2)  x≥0 ; -x²  x<0 ⟧"), size)
                 .unwrap();
             assert!(cases.ink);
-            let fitted = cases.fit(100., 90.);
+            let fitted = cases.fit(100., 90., false);
             assert!(fitted.mask.width() <= 100 && fitted.mask.height() <= 90);
         }
     }

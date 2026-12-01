@@ -15,6 +15,7 @@ pub(super) struct MathPen {
     pub(super) root: super::radical::RootShape,
     pub naturalness: f32,
     pub seed: u64,
+    pub(super) legacy_mask: bool,
 }
 
 impl MathPen {
@@ -27,10 +28,13 @@ impl MathPen {
         };
         let width = (source.width() as f32 * size / 96.).round().max(3.) as u32;
         let height = (source.height() as f32 * size / 96.).round().max(3.) as u32;
-        let mut mask =
-            image::imageops::resize(source, width, height, image::imageops::FilterType::Triangle);
-        // 2026-10-24：缩小字体原笔画时保留墨迹，不能把草写尖角平均成断续小点。
-        if size < 96. {
+        let mut mask = if size < 96. && !self.legacy_mask {
+            super::stroke::resize_coverage(source, width, height)
+        } else {
+            image::imageops::resize(source, width, height, image::imageops::FilterType::Triangle)
+        };
+        // Recreate the original chevron width and tile bounds in saved layouts.
+        if size < 96. && self.legacy_mask {
             for (x, y, p) in source.enumerate_pixels() {
                 let xx = x * width / source.width();
                 let yy = y * height / source.height();
@@ -231,7 +235,7 @@ impl MathPen {
                     .collect()
             })
             .collect();
-        let high = Glyphs::compose(advance * scale as f32, vec![], dense)?;
+        let high = Glyphs::compose_paths(advance * scale as f32, vec![], dense, self.legacy_mask)?;
         let left = (high.left as f32 / scale as f32).floor() as i32;
         let top = (high.top as f32 / scale as f32).floor() as i32;
         let right = (high.right() as f32 / scale as f32).ceil() as i32;

@@ -65,7 +65,7 @@ impl<'a> UnitComposer<'a> {
         {
             let wrong = glyphs.glyph(c, size)?;
             return Ok(PreparedGlyph {
-                glyph: cross_out(wrong, glyph, p, self.page_size, rng)?,
+                glyph: cross_out(wrong, glyph, p, self.page_size, rng, glyphs.legacy_mask())?,
                 compound: true,
                 fine_parts: None,
             });
@@ -101,6 +101,7 @@ fn cross_out(
     p: &Parameters,
     (w, h): (u32, u32),
     rng: &mut ChaCha8Rng,
+    legacy: bool,
 ) -> Result<Glyph> {
     let length = (p.font_size * 2f32.sqrt() + normal(rng, p.strikethrough_length_sigma))
         .clamp(0., (w as f32 + h as f32).min(16384.));
@@ -121,9 +122,10 @@ fn cross_out(
         .max(wrong.right() as f32)
         .max(stroke_right as f32)
         .round() as i32;
-    Glyphs::compose(
+    Glyphs::compose_paths(
         correct.advance + shift as f32,
         vec![(wrong, 0, 0), (correct, shift, 0)],
         vec![(path, width)],
+        legacy,
     )
 }

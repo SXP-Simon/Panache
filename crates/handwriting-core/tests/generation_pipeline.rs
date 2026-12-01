@@ -443,7 +443,7 @@ fn fine_edit_moves_one_homework_character_and_exports_the_same_pages() {
             scale: 115,
             angle: 12,
             opacity: 83,
-            opacity_ramp: None,
+            opacity_ramp: Some(fine_edit::OpacityRamp([[15, 30], [75, 90]])),
             color: Some([167, 12, 36]),
             thickness: 7,
             warp: Some([1., 0., 0., 0., 1., 0., 0.004, 0.]),
@@ -646,4 +646,65 @@ fn photo_camera_tags_and_manual_fallback_survive_page_exports() {
         |_| Ok(()),
     )
     .unwrap();
+}
+
+#[test]
+fn table_clearance_keeps_its_pagination_at_every_pen_opacity() {
+    let mut req = request("⟦ X | 0  1 ; ── ; P | ⅓  ⅔ ⟧\n草草草草草");
+    req.params.height = Some(160);
+    req.params.seed = 0;
+    req.params.perturb_x_sigma = 1.5;
+    req.params.perturb_y_sigma = 18.;
+    req.params.perturb_theta_sigma = 0.35;
+    for opacity in [255, 8, 0] {
+        req.params.fill[3] = opacity;
+        let count = render::count_pages(&req, &Cancellation::default()).unwrap();
+        assert_eq!(count, 2, "pen opacity {opacity}");
+    }
+}
+
+#[test]
+fn saved_keys_reopen_their_original_tile_coordinates() {
+    use fine_edit::Adjustments;
+    use sha2::{Digest, Sha256};
+    let mut req = request("京A。\n⟦ X | 0  1 ; ── ; P | ⅓  ⅔ ⟧\n草e");
+    req.params.fine_edit = true;
+    req.params.height = Some(340);
+    req.params.seed = 2;
+    req.params.perturb_x_sigma = 1.5;
+    req.params.perturb_y_sigma = 6.;
+    req.params.perturb_theta_sigma = 0.25;
+    for version in ["panache-fine-2", "panache-fine-3"] {
+        let mut hash = Sha256::new();
+        hash.update(version.as_bytes());
+        hash.update([0]);
+        hash.update(req.text.as_bytes());
+        hash.update([0; 3]);
+        let key = format!("{:x}", hash.finalize());
+        req.params.fine_edits = Some(Adjustments {
+            key: key.clone(),
+            glyphs: vec![],
+        });
+        let (actual_key, items) =
+            fine_edit::inspect_page(&req, 1, &Cancellation::default()).unwrap();
+        assert_eq!(actual_key, key);
+        let geometry: Vec<_> = items
+            .into_iter()
+            .map(|g| (g.id, g.bounds, g.baseline))
+            .collect();
+        // Golden paper coordinates from 56239e8, before mask coverage changed the crop.
+        // The tilted table pushes the next line down only under fine-3.
+        let dy = if version == "panache-fine-3" { 17 } else { 0 };
+        assert_eq!(
+            geometry,
+            [
+                (0, [10, 21, 26, 37], 46),
+                (1, [31, 29, 24, 25], 46),
+                (2, [52, 42, 15, 15], 46),
+                (4, [-2, 53, 107, 118], 100),
+                (6, [6, 150 + dy, 31, 29], 173 + dy),
+                (7, [30, 161 + dy, 22, 20], 173 + dy),
+            ]
+        );
+    }
 }

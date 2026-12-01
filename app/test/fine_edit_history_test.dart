@@ -12,6 +12,7 @@ FineAdjustment moved(int id, int dx) => (
   color: null,
   thickness: 0,
   softness: 0,
+  opacityRamp: null,
   warp: null,
 );
 

@@ -1,7 +1,7 @@
 //! 2026-11-18：按排版单元保存墨迹及页面坐标，供客户端实时编辑和导出。
 use crate::{Cancellation, Error, LayoutStyle, Parameters, Result, export, ink_effects};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use image::{GrayImage, Rgba, RgbaImage};
+use image::{GrayImage, Pixel, Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -152,21 +152,53 @@ impl Adjustments {
     }
 }
 
-// 旧偏移和当时的分页绑定；继续编辑同一稿时也不能换到新坐标系。
-pub(crate) fn uses_legacy_layout(text: &str, p: &Parameters) -> bool {
-    p.fine_edit
-        && p.fine_edits
-            .as_ref()
-            .is_some_and(|edits| edits.key == layout_key(text, p, b"panache-fine-2\0"))
+// Crop extents set the pivot and gradient domain; keep them when reopening saved edits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LayoutVersion {
+    Fine2,
+    Fine3,
+    Coverage,
+}
+
+impl LayoutVersion {
+    fn prefix(self) -> &'static [u8] {
+        match self {
+            Self::Fine2 => b"panache-fine-2\0",
+            Self::Fine3 => b"panache-fine-3\0",
+            Self::Coverage => b"panache-fine-4\0",
+        }
+    }
+
+    pub(crate) fn for_document(text: &str, p: &Parameters) -> Self {
+        if p.fine_edit
+            && let Some(edits) = &p.fine_edits
+        {
+            for version in [Self::Fine3, Self::Fine2] {
+                if edits.key == layout_key(text, p, version.prefix()) {
+                    return version;
+                }
+            }
+        }
+        Self::Coverage
+    }
+
+    pub(crate) fn legacy_mask(self) -> bool {
+        self != Self::Coverage
+    }
 }
 
 pub(crate) fn document_key(text: &str, p: &Parameters) -> String {
-    let version: &[u8] = if uses_legacy_layout(text, p) {
-        b"panache-fine-2\0"
-    } else {
-        b"panache-fine-3\0"
-    };
-    layout_key(text, p, version)
+    layout_key(text, p, LayoutVersion::for_document(text, p).prefix())
+}
+
+/// Older clients replay the common adjustment fields against their own tile bounds.
+pub(crate) fn draft_keys(text: &str, p: &Parameters) -> (String, Option<String>) {
+    let version = LayoutVersion::for_document(text, p);
+    (
+        layout_key(text, p, version.prefix()),
+        (version == LayoutVersion::Coverage)
+            .then(|| layout_key(text, p, LayoutVersion::Fine3.prefix())),
+    )
 }
 
 fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
@@ -194,16 +226,27 @@ mod layout_version_tests {
         };
         let current = document_key(text, &params);
         let legacy = layout_key(text, &params, b"panache-fine-2\0");
+        let fine3 = layout_key(text, &params, LayoutVersion::Fine3.prefix());
+        assert_eq!(
+            draft_keys(text, &params),
+            (current.clone(), Some(fine3.clone()))
+        );
+        params.fine_edits = Some(Adjustments {
+            key: fine3.clone(),
+            glyphs: vec![],
+        });
+        assert_eq!(draft_keys(text, &params), (fine3, None));
         assert_ne!(current, legacy);
         params.fine_edits = Some(Adjustments {
             key: legacy.clone(),
             glyphs: vec![],
         });
-        assert!(uses_legacy_layout(text, &params));
+        assert!(LayoutVersion::for_document(text, &params) == LayoutVersion::Fine2);
         assert_eq!(document_key(text, &params), legacy);
-        assert!(!uses_legacy_layout("新内容", &params));
+        assert_eq!(draft_keys(text, &params), (legacy, None));
+        assert!(!LayoutVersion::for_document("新内容", &params).legacy_mask());
         params.fine_edits.as_mut().unwrap().key = current.clone();
-        assert!(!uses_legacy_layout(text, &params));
+        assert!(!LayoutVersion::for_document(text, &params).legacy_mask());
         assert_eq!(document_key(text, &params), current);
     }
 }
@@ -228,6 +271,8 @@ pub(crate) const PAGE_TILE_BUDGET: usize = 32_000_000;
 #[derive(Debug, Serialize)]
 pub struct EncodedFinePage {
     pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rollback_key: Option<String>,
     pub atlas: String,
     // 2026-11-18：每项为编号、纸面坐标、蒙版大小、图集坐标、基线。
     pub glyphs: Vec<[i32; 8]>,
@@ -236,7 +281,11 @@ pub struct EncodedFinePage {
     pub illustrations: std::collections::BTreeMap<u32, Vec<u32>>,
 }
 
-pub(crate) fn encode(key: &str, tiles: &[Tile], cancel: &Cancellation) -> Result<EncodedFinePage> {
+pub(crate) fn encode(
+    keys: &(String, Option<String>),
+    tiles: &[Tile],
+    cancel: &Cancellation,
+) -> Result<EncodedFinePage> {
     let area: usize = tiles.iter().map(|t| t.mask.len()).sum();
     let width = (area.isqrt() as u32).max(tiles.iter().map(|t| t.mask.width()).max().unwrap_or(1));
     let (mut x, mut y, mut row) = (0, 0, 0);
@@ -277,7 +326,8 @@ pub(crate) fn encode(key: &str, tiles: &[Tile], cancel: &Cancellation) -> Result
     }
     Ok(EncodedFinePage {
         illustrations,
-        key: key.to_owned(),
+        key: keys.0.clone(),
+        rollback_key: keys.1.clone(),
         atlas: STANDARD.encode(export::png(&atlas)?),
         glyphs,
         source_ranges: tiles.iter().map(|tile| tile.source).collect(),
@@ -384,31 +434,65 @@ pub(crate) fn paint(
     let thickness =
         (base_thickness + edit.map_or(0., |v| f64::from(v.thickness) / 10.)).clamp(-2., 2.);
     let softness = (base_softness + edit.map_or(0., |v| f64::from(v.softness) / 10.)).clamp(0., 2.);
-    let mask = ink_effects::shape(tile.mask, thickness, softness, cancel)?;
+    let mut mask = ink_effects::shape(tile.mask, thickness, softness, cancel)?;
     let (w, h) = (f64::from(mask.width()), f64::from(mask.height()));
     let scale = edit.map_or(1., |v| f64::from(v.scale) / 100.);
     let angle = edit.map_or(0., |v| f64::from(v.angle) * std::f64::consts::PI / 180.);
     let (sin, cos) = angle.sin_cos();
-    let cx = f64::from(tile.x + edit.map_or(0, |v| v.dx)) + w / 2.;
-    let cy = f64::from(tile.y + edit.map_or(0, |v| v.dy)) + h / 2.;
+    let x = tile.x + edit.map_or(0, |v| v.dx);
+    let y = tile.y + edit.map_or(0, |v| v.dy);
+    let cx = f64::from(x) + w / 2.;
+    let cy = f64::from(y) + h / 2.;
     let rx = scale * (cos.abs() * w + sin.abs() * h) / 2.;
     let ry = scale * (sin.abs() * w + cos.abs() * h) / 2.;
     let projected = edit
         .and_then(|v| v.warp)
         .and_then(|warp| projected_geometry(warp, w, h, scale, cos, sin));
-    let [left, top, right, bottom] = projected.map_or([-rx, -ry, rx, ry], |p| p.0);
+    // A bilinear filter reaches half a pixel beyond each unfiltered edge.
+    let extra = scale * (sin.abs() + cos.abs()) / 2.;
+    let [left, top, right, bottom] = match (edit.and_then(|e| e.warp), projected) {
+        (Some(warp), Some((bounds, _))) => {
+            projected_geometry(warp, w + 1., h + 1., scale, cos, sin)
+                .map_or(bounds, |(padded, _)| padded)
+        }
+        _ => [-rx - extra, -ry - extra, rx + extra, ry + extra],
+    };
     let color = edit
         .and_then(|v| v.color)
         .unwrap_or([base_fill[0], base_fill[1], base_fill[2]]);
     let opacity = u32::from(edit.map_or(100, |v| v.opacity));
-    let row_opacity = edit.and_then(|e| e.opacity_ramp).map(|ramp| {
-        (0..mask.height())
-            .map(|y| {
-                let position = (f64::from(y) + 0.5) * 100. / h;
+    let base_alpha = u32::from(base_opacity) * u32::from(base_fill[3]);
+    let ramp = edit.and_then(|edit| edit.opacity_ramp);
+    if base_alpha != 25_500 || opacity != 100 || ramp.is_some() {
+        for (y, row) in mask.rows_mut().enumerate() {
+            cancel.check()?;
+            let local = ramp.map_or(opacity, |ramp| {
+                let position = (y as f64 + 0.5) * 100. / h;
                 (f64::from(opacity) * ramp.multiplier(position)).round() as u32
-            })
-            .collect::<Vec<_>>()
-    });
+            });
+            for sample in row {
+                let alpha = (u32::from(sample[0]) * base_alpha + 12_750) / 25_500;
+                sample[0] = ((alpha * local + 50) / 100) as u8;
+            }
+        }
+    }
+    if projected.is_none() && scale == 1. && angle == 0. {
+        let width = paper.width() as usize;
+        for (dx, dy, row) in crate::render::clipped_rows(&mask, paper.dimensions(), x, y) {
+            cancel.check()?;
+            let start = (dy * width + dx) * 4;
+            let pixels = &mut paper.as_mut()[start..start + row.len() * 4];
+            for (&alpha, pixel) in row.iter().zip(pixels.chunks_exact_mut(4)) {
+                if alpha != 0 {
+                    ink_effects::blend_ink(
+                        Rgba::from_slice_mut(pixel),
+                        Rgba([color[0], color[1], color[2], alpha]),
+                    );
+                }
+            }
+        }
+        return Ok(());
+    }
     for y in ((cy + top).floor().max(0.) as u32)
         ..((cy + bottom).ceil().max(0.) as u32).min(paper.height())
     {
@@ -424,29 +508,18 @@ pub(crate) fn paint(
             } else {
                 (dx, dy)
             };
-            let sx = ((dx * cos + dy * sin) / scale + w / 2. + 1e-9).floor();
-            let sy = ((-dx * sin + dy * cos) / scale + h / 2. + 1e-9).floor();
-            if !(sx >= 0. && sy >= 0. && sx < w && sy < h) {
+            // The mask stores samples at pixel centers. Projected corners describe pixel edges.
+            let sx = (dx * cos + dy * sin) / scale + w / 2.;
+            let sy = (-dx * sin + dy * cos) / scale + h / 2.;
+            if !(sx > -0.5 && sy > -0.5 && sx < w + 0.5 && sy < h + 0.5) {
                 continue;
             }
-            let alpha = (u32::from(mask[(sx as u32, sy as u32)][0])
-                * u32::from(base_opacity)
-                * u32::from(base_fill[3])
-                + 12_750)
-                / 25_500;
-            let local = row_opacity
-                .as_ref()
-                .map_or(opacity, |rows| rows[sy as usize]);
-            let alpha = (alpha * local + 50) / 100;
-            let pixel = &mut paper[(x, y)];
-            if pixel[3] < 255 {
-                use image::Pixel;
-                pixel.blend(&Rgba([color[0], color[1], color[2], alpha as u8]));
-                continue;
-            }
-            for (ch, value) in pixel.0[..3].iter_mut().zip(color) {
-                *ch =
-                    ((u32::from(*ch) * (255 - alpha) + u32::from(value) * alpha + 127) / 255) as u8;
+            let alpha = crate::render::sample_coverage(&mask, sx - 0.5, sy - 0.5);
+            if alpha != 0 {
+                ink_effects::blend_ink(
+                    &mut paper[(x, y)],
+                    Rgba([color[0], color[1], color[2], alpha]),
+                );
             }
         }
     }
@@ -456,6 +529,65 @@ pub(crate) fn paint(
 #[cfg(test)]
 mod tests {
     use super::{Adjustment, Adjustments};
+
+    #[test]
+    fn fine_paint_samples_pixel_centers_and_zero_edges_in_tinted_ramp_space() {
+        use super::*;
+        let tile = || Tile {
+            id: 1,
+            x: 4,
+            y: 4,
+            baseline: 6,
+            is_grid_table: false,
+            is_text: true,
+            is_native_diagram: false,
+            illustration: None,
+            source: None,
+            mask: GrayImage::from_raw(2, 2, vec![255, 127, 10, 200]).unwrap(),
+        };
+        let mut paper = RgbaImage::new(10, 10);
+        let mut p = Parameters {
+            ink_thickness: 0.,
+            ink_softness: 0.,
+            ink_opacity: 100,
+            fill: [41, 106, 201, 255],
+            ..Parameters::default()
+        };
+        paint(&mut paper, tile(), &p, None, &Cancellation::default()).unwrap();
+        for (x, y, alpha) in [(4, 4, 255), (5, 4, 127), (4, 5, 10), (5, 5, 200)] {
+            assert_eq!(paper[(x, y)].0, [41, 106, 201, alpha]);
+        }
+        p.ink_opacity = 80;
+        p.fill[3] = 200;
+        let edit = Adjustment {
+            id: 1,
+            dx: 0,
+            dy: 0,
+            scale: 100,
+            angle: 0,
+            opacity: 80,
+            opacity_ramp: Some(OpacityRamp([[0, 0], [100, 100]])),
+            thickness: 0,
+            softness: 0,
+            color: None,
+            warp: Some([1., 0., 0.5, 0., 1., 0., 0., 0.]),
+        };
+        let mut paper = RgbaImage::new(10, 10);
+        paint(
+            &mut paper,
+            tile(),
+            &p,
+            Some(&edit),
+            &Cancellation::default(),
+        )
+        .unwrap();
+        for (y, row) in [(4, [16, 24, 8]), (5, [2, 40, 38])] {
+            for (i, alpha) in row.into_iter().enumerate() {
+                assert_eq!(paper[(4 + i as u32, y)].0, [41, 106, 201, alpha]);
+            }
+            assert_eq!(paper[(7, y)].0, [0; 4]);
+        }
+    }
 
     #[test]
     fn parses_perspective_edits_for_ten_thousand_glyphs() {

@@ -39,6 +39,7 @@ mod glyph;
 mod homework;
 mod illustration;
 mod ink;
+pub(crate) use ink::coverage::{clipped_rows, sample_coverage};
 mod line;
 mod paragraph;
 mod units;
@@ -68,7 +69,8 @@ struct Pages<'a, F>
 where
     F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>,
 {
-    background: RgbaImage,
+    // Transparent pages can start with a zeroed canvas of the same size.
+    background: Option<RgbaImage>,
     canvas: RgbaImage,
     ink_layer: Option<RgbaImage>,
     mask: GrayImage,
@@ -80,7 +82,7 @@ where
     x: f32,
     y: f32,
     previous_bottom: f32,
-    table_clearance: bool,
+    fine_layout: fine_edit::LayoutVersion,
     table_edge: Vec<i32>,
     written_lines: usize,
     line: Vec<LineUnit>,
@@ -113,8 +115,9 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
         )
     }
 
-    fn emit_page(&mut self, force: bool) -> Result<()> {
-        if (!self.dirty && !force) || self.stopped {
+    fn emit_page(&mut self, end_of_document: bool) -> Result<()> {
+        let empty_document = end_of_document && self.count == 0;
+        if (!self.dirty && !empty_document) || self.stopped {
             return Ok(());
         }
         self.cancel.check()?;
@@ -122,7 +125,8 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
             return Err(Error::new("page_limit", "页数超出限制"));
         }
         self.flush_ink()?;
-        let canvas = std::mem::replace(&mut self.canvas, self.background.clone());
+        let canvas = std::mem::take(&mut self.canvas);
+        let (width, height) = canvas.dimensions();
         let alpha = if self.p.fine_edit {
             self.tile_area = 0;
             Some(PageInk::Fine(std::mem::take(&mut self.tiles)))
@@ -135,8 +139,15 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
         };
         (self.emit)(self.count, canvas, alpha)?;
         self.count += 1;
-        self.stopped = self.count >= self.stop_after
+        self.stopped = end_of_document
+            || self.count >= self.stop_after
             || (self.p.preview && !self.p.full_preview && !self.p.pdf_save);
+        if !self.stopped {
+            self.canvas = self
+                .background
+                .clone()
+                .unwrap_or_else(|| RgbaImage::new(width, height));
+        }
         self.x = self.p.left_margin;
         self.y = self.p.top_margin + self.p.line_spacing;
         self.previous_bottom = self.p.top_margin;
@@ -149,9 +160,20 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
             return Ok(());
         }
         let mut units = std::mem::take(&mut self.line);
-        let mut layout = line::LineLayout::fit(&mut units, self.p, self.canvas.height());
+        let mut layout = line::LineLayout::fit(
+            &mut units,
+            self.p,
+            self.canvas.height(),
+            self.fine_layout.legacy_mask(),
+        );
         let mut anchor = layout.baseline(self.y, self.dirty.then_some(self.previous_bottom));
-        if !self.table_edge.is_empty() && line::intrudes_on_table(&units, anchor, &self.table_edge)
+        if !self.table_edge.is_empty()
+            && line::intrudes_on_table(
+                &units,
+                anchor,
+                &self.table_edge,
+                self.fine_layout.legacy_mask(),
+            )
         {
             let bottom = self.table_edge.iter().copied().max().unwrap_or_default();
             anchor = layout.baseline(anchor, Some(bottom as f32));
@@ -172,14 +194,28 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
                 u.x + u.glyph.left,
                 anchor.round() as i32 + u.dy + u.glyph.top,
             );
-            if self.table_clearance && u.is_grid_table {
+            if self.fine_layout != fine_edit::LayoutVersion::Fine2 && u.is_grid_table {
                 self.table_edge.resize(self.canvas.width() as usize, 0);
             }
             if self.p.fine_edit {
-                for tile in fine::capture(u, origin, anchor.round() as i32, self.p, self.cancel)? {
+                for tile in fine::capture(
+                    u,
+                    origin,
+                    anchor.round() as i32,
+                    self.p,
+                    self.fine_layout.legacy_mask(),
+                    self.cancel,
+                )? {
                     if tile.is_grid_table {
-                        for (x, y, _) in
-                            tile.mask.enumerate_pixels().filter(|(_, _, p)| p[0] >= 128)
+                        let minimum = if self.fine_layout.legacy_mask() {
+                            128
+                        } else {
+                            1
+                        };
+                        for (x, y, _) in tile
+                            .mask
+                            .enumerate_pixels()
+                            .filter(|(_, _, p)| p[0] >= minimum)
                         {
                             if let Some(edge) =
                                 self.table_edge.get_mut((tile.x + x as i32) as usize)
@@ -197,6 +233,7 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
                     ink::RigidPlacement {
                         origin,
                         align_to_rulings: u.align_to_rulings,
+                        protect_lines: u.is_native_diagram,
                         table_edge: if u.is_grid_table {
                             &mut self.table_edge
                         } else {
@@ -218,9 +255,9 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
         self.dirty = true;
         Ok(())
     }
-    fn flush(&mut self, force: bool) -> Result<()> {
+    fn flush(&mut self, end_of_document: bool) -> Result<()> {
         self.finish_line()?;
-        self.emit_page(force)
+        self.emit_page(end_of_document)
     }
     fn newline(&mut self) -> Result<()> {
         if self.line.is_empty() {
@@ -423,10 +460,16 @@ fn render_planes(
     };
     let mut composer = composition::UnitComposer::new(p, &r.text, source.as_deref(), (w, h));
     let mut glyphs = Glyphs::with_parameters(&r.fonts, p)?;
+    let fine_layout = fine_edit::LayoutVersion::for_document(&r.text, &r.params);
+    glyphs.use_legacy_masks(fine_layout.legacy_mask());
     let mut pages = Pages {
-        canvas: background.clone(),
+        canvas: if transparent {
+            std::mem::take(&mut background)
+        } else {
+            background.clone()
+        },
         ink_layer: (p.ink_layers && !p.fine_edit).then(|| RgbaImage::new(w, h)),
-        background,
+        background: (!transparent).then_some(background),
         mask: if p.fine_edit {
             GrayImage::new(0, 0)
         } else {
@@ -440,7 +483,7 @@ fn render_planes(
         x: p.left_margin,
         y: p.top_margin + p.line_spacing,
         previous_bottom: p.top_margin,
-        table_clearance: !fine_edit::uses_legacy_layout(&r.text, &r.params),
+        fine_layout,
         table_edge: Vec::new(),
         written_lines: 0,
         line: Vec::new(),
@@ -474,7 +517,7 @@ fn render_planes(
                 for (offset, unit) in rest.enumerate() {
                     let mut g = glyphs.unit(unit, p.font_size, i + 1 + offset)?;
                     if let Some(cell) = fixed_cell(unit, p) {
-                        g = g.place_in_cell(cell);
+                        g = g.place_in_cell(cell, fine_layout.legacy_mask());
                     }
                     width = width.max(cursor + g.right() as f32);
                     cursor += g.step(
@@ -575,9 +618,13 @@ fn render_planes(
                 }
                 let usable_height = h as f32 - p.top_margin - p.bottom_margin;
                 let cell = fixed_cell(unit, p);
-                let mut g = glyph.fit(paragraph.usable_width(), usable_height);
+                let mut g = glyph.fit(
+                    paragraph.usable_width(),
+                    usable_height,
+                    fine_layout.legacy_mask(),
+                );
                 if let Some(cell) = cell {
-                    g = g.place_in_cell(cell);
+                    g = g.place_in_cell(cell, fine_layout.legacy_mask());
                 }
                 let jitter_x = if cell.is_none() && p.grid_layout && keeps_grid_cell(unit) {
                     normal(&mut pages.rng, p.word_spacing_sigma)
@@ -619,7 +666,7 @@ fn render_planes(
         }
     }
     if !pages.stopped {
-        pages.flush(pages.count == 0)?;
+        pages.flush(true)?;
     }
     Ok(pages.count)
 }
@@ -662,15 +709,15 @@ mod ruled_tests {
             line_spacing: 45.,
             ..Default::default()
         };
-        let layout = line::LineLayout::fit(&mut units, &params, 110);
+        let layout = line::LineLayout::fit(&mut units, &params, 110, false);
         let baseline = 96.;
         let mut edge = vec![0; 180];
         edge[60..90].fill(102);
         edge[10..18].fill(68);
-        assert!(!line::intrudes_on_table(&units, baseline, &edge));
+        assert!(!line::intrudes_on_table(&units, baseline, &edge, false));
         assert!(!layout.overflows(baseline));
         edge[10..18].fill(89);
-        assert!(line::intrudes_on_table(&units, baseline, &edge));
+        assert!(line::intrudes_on_table(&units, baseline, &edge, false));
         assert!(layout.overflows(layout.baseline(baseline, Some(102.))));
     }
 
@@ -701,7 +748,7 @@ mod ruled_tests {
             let cancel = Cancellation::default();
             let bg = blank_paper(180, 193, &p);
             let mut pages = Pages {
-                background: bg.clone(),
+                background: Some(bg.clone()),
                 canvas: bg,
                 ink_layer: None,
                 mask: GrayImage::new(180, 193),
@@ -713,7 +760,7 @@ mod ruled_tests {
                 x: 10.,
                 y: 10. + spacing,
                 previous_bottom: 10.,
-                table_clearance: true,
+                fine_layout: fine_edit::LayoutVersion::Coverage,
                 table_edge: Vec::new(),
                 written_lines: 0,
                 line: vec![],

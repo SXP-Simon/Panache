@@ -6,9 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/models/fine_edit.dart';
 import 'package:handwriting_app/models/ink_page.dart';
 import 'package:handwriting_app/services/api.dart';
+import 'package:handwriting_app/services/fine_draft.dart';
 import 'package:handwriting_app/services/workspace.dart';
 import 'package:handwriting_app/services/workspace_storage.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 class MemoryStorage implements WorkspaceStorage {
   final values = <String, String>{};
@@ -23,6 +25,23 @@ class MemoryStorage implements WorkspaceStorage {
     await gate?.future;
     if (fail) throw StateError('disk full');
     values[key] = value;
+  }
+}
+
+class UnreliablePreferences extends Fake implements SharedPreferences {
+  final cache = <String, String>{}, persisted = <String, String>{};
+  bool failExtension = false;
+  @override
+  String? get(String key) => cache[key];
+  @override
+  String? getString(String key) => cache[key];
+
+  @override
+  Future<bool> setString(String key, String value) async {
+    cache[key] = value;
+    if (key == FineDraft.extensionSlot && failExtension) return false;
+    persisted[key] = value;
+    return true;
   }
 }
 
@@ -317,6 +336,78 @@ void main() {
     },
   );
 
+  test(
+    'a failed rollback metadata write keeps the full draft and retries',
+    () async {
+      final current = '4' * 64, legacy = '3' * 64;
+      final prefs = UnreliablePreferences()..failExtension = true;
+      final storage = PreferencesWorkspaceStorage(prefs);
+      final w = Workspace(api: ControlledApi(), storage: storage);
+      await w.initialize();
+      w.text = 'draft';
+      final fine = FinePage(
+        current,
+        Uint8List(0),
+        const [],
+        rollbackKey: legacy,
+      );
+      final page = InkPage(Uint8List(0), null, fine: fine);
+      w.generation
+        ..pages = [page.paper]
+        ..inkPages = [page]
+        ..previewRevision = w.editRevision;
+      final edit = FineEdits.fromJson({
+        'key': current,
+        'glyphs': [
+          {
+            'id': 3,
+            'dx': 4,
+            'dy': 1,
+            'scale': 110,
+            'angle': 7,
+            'opacity': 72,
+            'opacity_ramp': [
+              [10, 20],
+              [80, 90],
+            ],
+          },
+        ],
+      }).glyphs[3]!;
+      w.applyFineEdits(fine, [edit]);
+      expect(await w.persistDraft(), isFalse);
+      expect(prefs.persisted[FineDraft.extensionSlot], isNull);
+      expect(storage.read(FineDraft.extensionSlot), isNotEmpty);
+      expect(await w.persistDraft(), isFalse);
+      final reopened = Workspace(api: ControlledApi(), storage: storage);
+      await reopened.initialize();
+      expect(reopened.fineAdjustments(fine)[3], edit);
+      prefs.failExtension = false;
+      expect(await reopened.persistDraft(), isTrue);
+      final saved = jsonDecode(storage.read('flutter.workspace')!)['fineEdits'];
+      expect(saved['key'], legacy);
+      expect(saved['layoutKey'], current);
+      expect(storage.read(FineDraft.extensionSlot), isNotEmpty);
+      w.dispose();
+      await w.persist();
+      reopened.text = 'replacement';
+      reopened.edit();
+      prefs.failExtension = true;
+      expect(await reopened.persistDraft(), isFalse);
+      expect(storage.read(FineDraft.extensionSlot), isEmpty);
+      expect(prefs.persisted[FineDraft.extensionSlot], isNotEmpty);
+      expect(await reopened.persistDraft(), isFalse);
+      prefs.failExtension = false;
+      reopened.dispose();
+      await reopened.persist();
+      expect(prefs.persisted[FineDraft.extensionSlot], isEmpty);
+      expect(storage.read(FineDraft.extensionSlot), isEmpty);
+      expect(
+        jsonDecode(storage.read('flutter.workspace')!).containsKey('fineEdits'),
+        isFalse,
+      );
+    },
+  );
+
   test('dispose flushes last input before debounce fires', () async {
     final storage = MemoryStorage();
     final w = Workspace(api: ControlledApi(), storage: storage);
@@ -325,6 +416,7 @@ void main() {
     w.dispose();
     await w.persist();
     expect(jsonDecode(storage.values['flutter.workspace']!)['text'], '最后输入');
+    expect(storage.values.containsKey(FineDraft.extensionSlot), isFalse);
   });
 
   test(

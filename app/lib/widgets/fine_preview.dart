@@ -84,7 +84,7 @@ class _FinePreviewState extends State<FinePreview> {
   final _zoom = TransformationController();
   FinePage get model => widget.page.fine!;
   FineRaster? _raster;
-  ui.Image? _committed;
+  FineFrame? _committed;
   FineSelectionDrag? _gesture;
   FineCornerDrag? _cornerDrag;
   List<Offset>? get _corners => _selection.tool != FineTool.perspective
@@ -173,9 +173,9 @@ class _FinePreviewState extends State<FinePreview> {
         image.dispose();
         return;
       }
-      final old = _committed;
+      final old = _committed?.image;
       setState(() {
-        _committed = image;
+        _committed = (image: image, edits: edits, look: look);
         _failed = false;
         _awaitingPixels = _pending;
       });
@@ -202,7 +202,7 @@ class _FinePreviewState extends State<FinePreview> {
     _focus.dispose();
     _zoom.dispose();
     _raster?.dispose();
-    _committed?.dispose();
+    _committed?.image.dispose();
     for (final image in _retired) {
       image.dispose();
     }
@@ -407,7 +407,8 @@ class _FinePreviewState extends State<FinePreview> {
     int? thickness,
     int? softness,
   }) {
-    final changesShape = thickness != null || softness != null;
+    final changesShape =
+        thickness != null || softness != null || opacity != null;
     setState(() {
       _shapeDraft = changesShape;
       _draft = _selection.adjust(
@@ -600,9 +601,9 @@ class _FinePreviewState extends State<FinePreview> {
   Widget _paper(BuildContext context) {
     final l = AppLocalizations.of(context)!;
     final raster = _raster;
-    final image = _committed;
+    final frame = _committed;
     if (_failed) return Center(child: Text(l.fineUnavailable));
-    if (raster == null || image == null) {
+    if (raster == null || frame == null) {
       return const Center(child: CircularProgressIndicator());
     }
     final color = Theme.of(context).colorScheme.primary;
@@ -615,6 +616,7 @@ class _FinePreviewState extends State<FinePreview> {
         if (fit <= 0 || !fit.isFinite) return const SizedBox.shrink();
         _updateViewport(bounds.biggest, fit);
         _scheduleDefaultZoom();
+        final visible = _visible;
         final surface = SizedBox.fromSize(
           size: _size * fit,
           child: PreviewImageActions(
@@ -633,9 +635,9 @@ class _FinePreviewState extends State<FinePreview> {
               child: CustomPaint(
                 painter: FinePreviewPainter(
                   raster,
-                  image,
+                  frame,
                   widget.look,
-                  _visible,
+                  visible,
                   draft: _draft.isNotEmpty || _awaitingPixels,
                   corners: widget.editing ? _corners : null,
                   handleScale: _zoom.value.getMaxScaleOnAxis(),
@@ -645,7 +647,7 @@ class _FinePreviewState extends State<FinePreview> {
                           for (final glyph in model.glyphs.where(
                             (glyph) => _selection.selected.contains(glyph.id),
                           ))
-                            FinePose(glyph, _visible[glyph.id]).bounds,
+                            FinePose(glyph, visible[glyph.id]).bounds,
                         }
                       : {},
                   box: _gesture?.box,

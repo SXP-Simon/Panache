@@ -3,16 +3,44 @@ use image::{GrayImage, Luma, Rgba, RgbaImage};
 use crate::{Cancellation, Parameters, Result};
 
 pub fn coverage(ink: &RgbaImage) -> GrayImage {
-    GrayImage::from_fn(ink.width(), ink.height(), |x, y| {
-        let pixel = ink[(x, y)];
-        Luma([((u16::from(255 - pixel[0]) * u16::from(pixel[3]) + 127) / 255) as u8])
-    })
+    let samples = ink
+        .pixels()
+        .map(|pixel| ((u16::from(255 - pixel[0]) * u16::from(pixel[3]) + 127) / 255) as u8)
+        .collect();
+    GrayImage::from_raw(ink.width(), ink.height(), samples).unwrap()
 }
 
 pub fn transparent_mask(alpha: &GrayImage) -> RgbaImage {
     RgbaImage::from_fn(alpha.width(), alpha.height(), |x, y| {
         Rgba([0, 0, 0, alpha[(x, y)][0]])
     })
+}
+
+/// Source-over on straight RGBA. Transparent paper keeps the exact pen RGB,
+/// including on edges with only one level of coverage.
+#[inline]
+pub(crate) fn blend_ink(pixel: &mut Rgba<u8>, ink: Rgba<u8>) {
+    if ink[3] == 0 {
+        return;
+    }
+    if ink[3] == 255 || pixel[3] == 0 {
+        *pixel = ink;
+        return;
+    }
+    let alpha = u32::from(ink[3]);
+    if pixel[3] == 255 {
+        for (ch, value) in pixel.0[..3].iter_mut().zip(ink.0) {
+            *ch = ((u32::from(*ch) * (255 - alpha) + u32::from(value) * alpha + 127) / 255) as u8;
+        }
+        return;
+    }
+    let dest = u32::from(pixel[3]) * (255 - alpha);
+    let source = alpha * 255;
+    let total = source + dest;
+    for (ch, value) in pixel.0[..3].iter_mut().zip(ink.0) {
+        *ch = ((u32::from(*ch) * dest + u32::from(value) * source + total / 2) / total) as u8;
+    }
+    pixel[3] = ((total + 127) / 255) as u8;
 }
 
 enum Kernel {
@@ -132,16 +160,10 @@ pub fn composite(
                 (u32::from(mask[(x, y)][0]) * u32::from(p.ink_opacity) * u32::from(p.fill[3])
                     + 12_750)
                     / 25_500;
-            let pixel = &mut paper[(x, y)];
-            if pixel[3] < 255 {
-                use image::Pixel;
-                pixel.blend(&Rgba([p.fill[0], p.fill[1], p.fill[2], alpha as u8]));
-                continue;
-            }
-            for (channel, ink) in pixel.0[..3].iter_mut().zip(p.fill) {
-                *channel = ((u32::from(*channel) * (255 - alpha) + u32::from(ink) * alpha + 127)
-                    / 255) as u8;
-            }
+            blend_ink(
+                &mut paper[(x, y)],
+                Rgba([p.fill[0], p.fill[1], p.fill[2], alpha as u8]),
+            );
         }
     }
     Ok(paper)
