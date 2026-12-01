@@ -48,7 +48,7 @@ def snapshot(home):
 
 async def catalog(client, info, *, enabled):
     tools = (await client.list_tools()).tools
-    assert len(tools) == (25 if enabled else 19)
+    assert len(tools) == (26 if enabled else 20)
     assert {t.name for t in tools} & NAMES == (NAMES if enabled else set())
     assert ("start_rsi_task" in info.instructions) == enabled
     assert any(ARGS & t.inputSchema.get("properties", {}).keys() for t in tools) == enabled
@@ -152,8 +152,12 @@ async def selection_delivery(binary, home, key, tid, review):
         pair = report["paired_comparison"]
         assert pair["pairing_key"] == "case_fingerprint" and pair["paired_case_count"] == 1
         assert pair["isolated_draft_pairs"] == 1 and pair["shared_draft_pairs"] == 0
-        assert pair["delta"] == {"selected": -1, "delivered": -1, "pixel_matched_deliveries": -1,
-                                 "mean_steps": -1, "non_monotonic_selections": -1}
+        assert pair["delta"] == {
+            "selected": -1, "delivered": -1, "pixel_matched_deliveries": -1,
+            "first_pixel_matched_deliveries": -1, "published_exports": -2,
+            "tasks_with_multiple_published_exports": -1,
+            "mean_steps": -1, "non_monotonic_selections": -1,
+        }
         policies = (await call(client, "read_rsi_policy")).structuredContent["policy_summaries"]
         assert policies[0]["latest_summary"] == {
             "tasks": 1, "delivered": 0, "pixel_matched_deliveries": 0,
