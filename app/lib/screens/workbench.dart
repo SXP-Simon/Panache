@@ -926,7 +926,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       initialMode: preparation.tableMode,
     );
     if (!mounted || mode == null || locked) return;
-    await preparation.run(mode, english: english);
+    await preparation.run(mode, english: english, packages: w.activeTexPackages);
   }
 
   Future<void> letterDialog() async {
@@ -942,6 +942,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   Future<void> textPreview() => showTextPreviewDialog(
     context,
     text: editor.text,
+    packages: w.activeTexPackages,
     onOpenLink: (uri) => unawaited(launchUrl(uri)),
   );
 

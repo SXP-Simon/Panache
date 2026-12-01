@@ -51,13 +51,20 @@ final _env = RegExp(r'^\\(begin|end)\{([a-zA-Z][a-zA-Z0-9*]*)\}');
 
 // Explicit math and literal ranges share one scanner so conversion and Markdown
 // cleanup agree about where source must be preserved.
-List<MathSegment> scanMathSegments(String text, {int Function(String, int)? packageCommandEnd}) {
+List<MathSegment> scanMathSegments(
+  String text, {
+  int Function(String, int)? packageCommandEnd,
+  bool includeBareCommands = false,
+}) {
   final result = <MathSegment>[];
   final links = _LinkDelimiters(text);
   for (var cursor = 0; cursor < text.length;) {
     if (packageCommandEnd != null && text[cursor] == r'\') {
       final end = packageCommandEnd(text, cursor);
       if (end > cursor) {
+        if (includeBareCommands) {
+          result.add(MathSegment(cursor, end, text.substring(cursor, end), math: true));
+        }
         cursor = end;
         continue;
       }

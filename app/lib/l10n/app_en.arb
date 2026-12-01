@@ -1,5 +1,7 @@
 {
   "@@locale": "en",
+  "texPackageIssues": "TeX package issues ({count})",
+  "@texPackageIssues": {"placeholders": {"count": {"type": "int"}}},
   "pngBlur": "PNG finish",
   "pngBlurHint": "Soften the paper and ink together in previews, single PNGs and ZIP exports.",
   "pngBlurOff": "Off",

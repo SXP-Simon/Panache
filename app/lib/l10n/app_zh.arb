@@ -1,5 +1,7 @@
 {
   "@@locale": "zh",
+  "texPackageIssues": "TeX 扩展包诊断（{count} 项）",
+  "@texPackageIssues": {"placeholders": {"count": {"type": "int"}}},
   "pngBlur": "PNG 成稿柔化",
   "pngBlurHint": "柔化合成后的纸张与笔迹，适用于预览、单页 PNG 和 ZIP。",
   "pngBlurOff": "关闭",

@@ -311,7 +311,9 @@ class TexPackageSnapshot {
 
 /// Accepts either a package or an ordered bundle. Invalid entries have diagnostics.
 ({List<TexPackage> packages, List<TexPackageDiagnostic> diagnostics})
-parseTexPackageBundleJson(String source) {
+parseTexPackageBundleJson(String source, {
+  List<TexPackageDiagnostic> Function(TexPackage) validate = validateTexPackage,
+}) {
   final packages = <TexPackage>[];
   final diagnostics = <TexPackageDiagnostic>[];
   void malformed(Object error) => diagnostics.add(TexPackageDiagnostic(
@@ -319,12 +321,16 @@ parseTexPackageBundleJson(String source) {
     message: 'Invalid TeX package JSON', detail: error.toString(),
   ));
   try {
-    final root = jsonDecode(source) as Map<String, dynamic>;
-    final entries = root.containsKey('packages') ? root['packages'] as List : [root];
+    final root = jsonDecode(source);
+    final entries = switch (root) {
+      List entries => entries,
+      {'packages': final entries} => entries as List,
+      _ => [root],
+    };
     for (final entry in entries) {
       try {
         final package = TexPackage.fromJson(entry as Map<String, dynamic>);
-        final issues = validateTexPackage(package);
+        final issues = validate(package);
         diagnostics.addAll(issues);
         if (issues.every((d) => d.severity != TexDiagnosticSeverity.error)) {
           packages.add(package);
@@ -347,6 +353,9 @@ parseTexPackageJson(String source) {
     package: bundle.packages.firstOrNull,
     diagnostics: [
       ...bundle.diagnostics,
+      if (bundle.packages.isEmpty && bundle.diagnostics.isEmpty)
+        const TexPackageDiagnostic(code: 'invalid_json', severity: TexDiagnosticSeverity.error,
+          message: 'Expected a TeX package'),
       if (bundle.packages.length > 1)
         const TexPackageDiagnostic(
           code: 'multiple_packages',

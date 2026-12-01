@@ -274,20 +274,25 @@ TexConversionReport convertLatexDetailed(String text, {Iterable<TexPackage> pack
       formulasConverted: conversion.converted, formulasFallback: conversion.fallback);
 }
 
+extension TexPackageScanning on CompiledTexPackages {
+  int bareCommandEnd(String source, int start) {
+    final token = texToken.matchAsPrefix(source, start);
+    if (token == null) return start;
+    final name = token[0]!.substring(1);
+    if (name == 'ce' && hasCapability('mhchem-reaction-arrows')) {
+      return readTexArgument(source, token.end)?.end ?? start;
+    }
+    final arity = commandArity(name);
+    return arity == null ? start : _commandEnd(source, token.end, name, arity, this);
+  }
+}
+
 class _Conversion {
   _Conversion(this.packages) : diagnostics = [...packages.diagnostics];
   final CompiledTexPackages packages;
   final List<TexPackageDiagnostic> diagnostics;
   final used = <String>{};
   int converted = 0, fallback = 0;
-
-  int bareCommandEnd(String source, int start) {
-    final token = texToken.matchAsPrefix(source, start);
-    if (token == null) return start;
-    final name = token[0]!.substring(1);
-    final arity = packages.commandArity(name);
-    return arity == null ? start : _commandEnd(source, token.end, name, arity, packages);
-  }
 
   String? formula(String source) {
     String? result;
@@ -308,7 +313,7 @@ class _Conversion {
 String _convertText(String text, [_Conversion? conversion]) {
   final out = StringBuffer();
   var cursor = 0;
-  final scanCommand = conversion == null || conversion.packages.isEmpty ? null : conversion.bareCommandEnd;
+  final scanCommand = conversion == null || conversion.packages.isEmpty ? null : conversion.packages.bareCommandEnd;
   for (final segment in scanMathSegments(text, packageCommandEnd: scanCommand)) {
     out.write(_bareText(text.substring(cursor, segment.start), conversion));
     final raw = text.substring(segment.start, segment.end);
