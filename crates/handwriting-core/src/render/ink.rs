@@ -23,7 +23,7 @@ pub(super) fn paste_mask(dest: &mut GrayImage, src: &GrayImage, x: i32, y: i32) 
     }
 }
 // 2026-10-12：四邻域连通区域整体扰动；旋转方向沿用 handright，算法许可见 NOTICE。
-pub(super) fn perturb(
+pub(super) fn legacy_perturb(
     mask: &mut GrayImage,
     canvas: &mut RgbaImage,
     p: &Parameters,
@@ -187,6 +187,9 @@ fn draw_paper_pattern(paper: &mut RgbaImage, p: &Parameters, pattern: PaperPatte
 }
 
 pub(crate) mod coverage;
+mod text;
+pub(super) use text::perturb;
+
 mod rigid;
 pub(super) use rigid::{RigidPlacement, legacy_paint_math_unit, paint_math_unit};
 
