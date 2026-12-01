@@ -1,0 +1,38 @@
+00:00 +0: loading C:/src/panache-88-draft-base/app/test/interop_evidence.dart
+00:00 +0: old old2r.seed.2
+old old2r.seed.2 key=cd6ac95968a7abf54fa986e60b465eaeb0a0b63ed22e107f08188e238461bbf6 saved keys={flutter.workspace}
+00:00 +1: old old3r.seed.3
+old old3r.seed.3 key=8295de9d5b2dc0e28aab9bf3935f8c7e908b04b9596db887054667d06d92220d saved keys={flutter.workspace}
+00:00 +2: All tests passed!
+00:00 +0: loading C:/src/panache-mask-coverage/app/test/interop_evidence.dart
+00:00 +0: new old2r.edit.2
+new old2r.edit.2 key=cd6ac95968a7abf54fa986e60b465eaeb0a0b63ed22e107f08188e238461bbf6 saved keys={flutter.workspace}
+00:00 +1: new old3r.edit.3
+new old3r.edit.3 key=8295de9d5b2dc0e28aab9bf3935f8c7e908b04b9596db887054667d06d92220d saved keys={flutter.workspace}
+00:00 +2: new newidlr.seed.0
+new newidlr.seed.0 key=dd9f4de89dfa0c704231f4815918f538d8fd6d96b8c6ed4b7d2b0178ab3d1ac0 saved keys={flutter.workspace, flutter.workspace.fine}
+00:00 +3: new newedr.seed.0
+new newedr.seed.0 key=dd9f4de89dfa0c704231f4815918f538d8fd6d96b8c6ed4b7d2b0178ab3d1ac0 saved keys={flutter.workspace, flutter.workspace.fine}
+00:00 +4: new newclr.seed.0
+new newclr.seed.0 key=dd9f4de89dfa0c704231f4815918f538d8fd6d96b8c6ed4b7d2b0178ab3d1ac0 saved keys={flutter.workspace, flutter.workspace.fine}
+00:00 +5: All tests passed!
+00:00 +0: loading C:/src/panache-88-draft-base/app/test/interop_evidence.dart
+00:00 +0: old old2r.changed.2
+old old2r.changed.2 key=cd6ac95968a7abf54fa986e60b465eaeb0a0b63ed22e107f08188e238461bbf6 saved keys={flutter.workspace}
+00:00 +1: old old3r.changed.3
+old old3r.changed.3 key=8295de9d5b2dc0e28aab9bf3935f8c7e908b04b9596db887054667d06d92220d saved keys={flutter.workspace}
+00:00 +2: old newidlr.idle.0
+old newidlr.idle.0 key=8295de9d5b2dc0e28aab9bf3935f8c7e908b04b9596db887054667d06d92220d saved keys={flutter.workspace, flutter.workspace.fine}
+00:00 +3: old newedr.edit.0
+old newedr.edit.0 key=8295de9d5b2dc0e28aab9bf3935f8c7e908b04b9596db887054667d06d92220d saved keys={flutter.workspace, flutter.workspace.fine}
+00:00 +4: old newclr.clear.0
+old newclr.clear.0 key=8295de9d5b2dc0e28aab9bf3935f8c7e908b04b9596db887054667d06d92220d saved keys={flutter.workspace, flutter.workspace.fine}
+00:00 +5: All tests passed!
+00:00 +0: loading C:/src/panache-mask-coverage/app/test/interop_evidence.dart
+00:00 +0: new newidlr.read.0
+new newidlr.read.0 key=dd9f4de89dfa0c704231f4815918f538d8fd6d96b8c6ed4b7d2b0178ab3d1ac0 saved keys={flutter.workspace, flutter.workspace.fine}
+00:00 +1: new newedr.changed.3
+new newedr.changed.3 key=8295de9d5b2dc0e28aab9bf3935f8c7e908b04b9596db887054667d06d92220d saved keys={flutter.workspace, flutter.workspace.fine}
+00:00 +2: new newclr.cleared.0
+new newclr.cleared.0 key=dd9f4de89dfa0c704231f4815918f538d8fd6d96b8c6ed4b7d2b0178ab3d1ac0 saved keys={flutter.workspace, flutter.workspace.fine}
+00:00 +3: All tests passed!

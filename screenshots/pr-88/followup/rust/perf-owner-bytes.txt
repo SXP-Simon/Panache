@@ -1,0 +1,9 @@
+owners page=1654x2339 band=20x17 before_bytes=125856 after_bytes=1672
+owners page=1654x2339 band=4x4 before_bytes=39744 after_bytes=144
+owners page=1654x2339 band=3x18 before_bytes=132480 after_bytes=400
+owners page=42x39 band=20x17 before_bytes=3344 after_bytes=1672
+owners page=24x24 band=4x4 before_bytes=624 after_bytes=144
+owners page=25x40 band=3x18 before_bytes=2160 after_bytes=400
+owners page=42x39 band=20x17 before_bytes=3344 after_bytes=1672
+owners page=24x24 band=4x4 before_bytes=624 after_bytes=144
+owners page=25x40 band=3x18 before_bytes=2160 after_bytes=400

@@ -1,0 +1,74 @@
+{
+  "before/near": {
+    "frames": 360,
+    "frame_interval_ms": [
+      6.08,
+      12.34
+    ],
+    "complete_timer_frames": 89,
+    "longest_context_query_ms": [
+      1.48,
+      10.85
+    ]
+  },
+  "before/far": {
+    "frames": 360,
+    "frame_interval_ms": [
+      66.78,
+      115.36
+    ],
+    "complete_timer_frames": 89,
+    "longest_context_query_ms": [
+      42.68,
+      62.5
+    ]
+  },
+  "before/dense": {
+    "frames": 360,
+    "frame_interval_ms": [
+      48.7,
+      85.0
+    ],
+    "complete_timer_frames": 89,
+    "longest_context_query_ms": [
+      29.81,
+      41.23
+    ]
+  },
+  "after/near": {
+    "frames": 360,
+    "frame_interval_ms": [
+      6.08,
+      12.22
+    ],
+    "complete_timer_frames": 89,
+    "longest_context_query_ms": [
+      1.05,
+      1.99
+    ]
+  },
+  "after/far": {
+    "frames": 360,
+    "frame_interval_ms": [
+      6.08,
+      12.16
+    ],
+    "complete_timer_frames": 89,
+    "longest_context_query_ms": [
+      1.56,
+      1.91
+    ]
+  },
+  "after/dense": {
+    "frames": 360,
+    "frame_interval_ms": [
+      54.69,
+      103.2
+    ],
+    "complete_timer_frames": 89,
+    "longest_context_query_ms": [
+      27.12,
+      31.61
+    ]
+  }
+}
