@@ -8,6 +8,8 @@ import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/l10n/app_localizations.dart';
 import 'package:handwriting_app/screens/dialogs/tex_packages_dialog.dart';
+import 'package:handwriting_app/screens/dialogs/tex_packages/playground_tab.dart'
+    show playgroundExample;
 import 'package:handwriting_app/screens/dialogs/text_tools_dialogs.dart';
 import 'package:handwriting_app/services/workspace.dart';
 import 'package:handwriting_app/tex_packages/tex_package.dart';
@@ -28,6 +30,7 @@ Future<void> host(
   void Function(BuildContext) open, {
   Size size = const Size(1200, 800),
   ThemeMode? themeMode,
+  Locale locale = const Locale('en'),
 }) async {
   t.view.devicePixelRatio = 1;
   t.view.physicalSize = size;
@@ -35,12 +38,10 @@ Future<void> host(
   addTearDown(t.view.resetDevicePixelRatio);
   await t.pumpWidget(
     MaterialApp(
-      theme: handwritingTheme(
-        size.width == 360 ? Brightness.dark : Brightness.light,
-      ),
+      theme: handwritingTheme(Brightness.light),
       darkTheme: handwritingTheme(Brightness.dark),
       themeMode: themeMode,
-      locale: const Locale('en'),
+      locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
@@ -66,7 +67,13 @@ Future<void> reveal(WidgetTester t, Finder f) async {
           matching: find.byType(Scrollable),
         )
         .first;
-    await t.scrollUntilVisible(f, 500, scrollable: list, maxScrolls: 120);
+    final position = t.state<ScrollableState>(list).position;
+    while (f.evaluate().isEmpty && position.extentAfter > 0) {
+      position.jumpTo(
+        (position.pixels + 320).clamp(0, position.maxScrollExtent),
+      );
+      await t.pump();
+    }
   }
   await t.ensureVisible(f.first);
   await t.pumpAndSettle();
@@ -98,9 +105,9 @@ void main() {
     await t.pumpAndSettle();
     await press(t, 'Create a copy');
     await t.enterText(field('Name').first, 'Course statistics');
-    final template = field('Expansion template').first;
+    final template = field('Expansion template');
     await reveal(t, template);
-    await t.enterText(template, 'Z(#1)');
+    await t.enterText(template.first, 'Z(#1)');
     await press(t, 'Save and enable');
     expect(find.text('Library').hitTestable(), findsOneWidget);
     expect(w.activeTexPackages.single.name, 'Course statistics');
@@ -204,7 +211,7 @@ void main() {
     },
   );
 
-  for (final width in [360.0, 1200.0, 1280.0]) {
+  for (final width in [360.0, 760.0, 1200.0, 1280.0]) {
     testWidgets('live previews and insertion at width $width', (t) async {
       String? inserted;
       w.saveCustomTexPackage(imported, enabled: true);
@@ -220,7 +227,12 @@ void main() {
       await press(t, 'Editor');
       await press(t, 'Playground');
       const snippet = r'$\lab{x}$ and $\ce{A <=>[H2O][OH-] B}$';
-      await t.enterText(field('LaTeX / Markdown snippet'), snippet);
+      await t.enterText(
+        find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.hintText == playgroundExample,
+        ),
+        snippet,
+      );
       await t.pumpAndSettle();
       expect(find.byType(Math), findsNWidgets(2));
       expect(
@@ -231,12 +243,124 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.widgetWithText(Chip, r'\lab'), findsOneWidget);
+      expect(find.text(r'\lab'), findsOneWidget);
       await press(t, 'Insert into editor');
       expect(inserted, snippet);
       expect(t.takeException(), isNull);
     });
   }
+
+  for (final width in [360.0, 760.0, 1200.0, 1280.0]) {
+    for (final theme in [ThemeMode.light, ThemeMode.dark]) {
+      for (final lang in ['en', 'zh']) {
+        testWidgets('Gallery, studio and playground • $width $theme $lang', (
+          t,
+        ) async {
+          await host(
+            t,
+            (c) => showTexPackagesDialog(c, workspace: w),
+            size: Size(width, 800),
+            themeMode: theme,
+            locale: Locale(lang),
+          );
+          final l = AppLocalizations.of(t.element(find.byType(TabBar)))!;
+          final name = lang == 'en' ? 'Chemical Reaction Arrows' : '化学反应箭头';
+          await reveal(t, find.text(name));
+          expect(find.text(w.activeTexPackages.first.name), findsNothing);
+          expect(t.takeException(), isNull);
+          await press(t, l.texEditor);
+          await reveal(t, field(l.texId));
+          expect(t.takeException(), isNull);
+          await press(t, l.texJson);
+          await reveal(t, field(l.texJson));
+          await t.enterText(field(l.texJson), '{');
+          await t.pumpAndSettle();
+          expect(find.textContaining(l.texIssueJson), findsOneWidget);
+          expect(t.takeException(), isNull);
+          await press(t, l.texPlay);
+          expect(find.text(l.texHandwrittenOffline), findsOneWidget);
+          expect((w.api as ControlledApi).submittedFields, isNull);
+          expect(t.takeException(), isNull);
+        });
+      }
+    }
+  }
+  testWidgets('Category filters combine with a clearable search', (t) async {
+    w.saveCustomTexPackage(imported, enabled: false);
+    await host(t, (c) => showTexPackagesDialog(c, workspace: w));
+    for (final (label, expected) in [
+      ('Enabled · 1', 'Chemical Reaction Arrows'),
+      ('Custom · 1', 'Lab notes'),
+      ('Built-in · 6', 'Chemical Reaction Arrows'),
+      ('All · 7', 'Chemical Reaction Arrows'),
+    ]) {
+      await press(t, label);
+      expect(
+        t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label)).selected,
+        isTrue,
+      );
+      expect(find.text(expected), findsOneWidget);
+      if (label.startsWith('Custom')) {
+        expect(find.text('Chemical Reaction Arrows'), findsNothing);
+      }
+    }
+    await t.enterText(
+      field('Search names, IDs, descriptions or commands'),
+      'no-match',
+    );
+    await t.pumpAndSettle();
+    expect(find.text('No matching packages'), findsOneWidget);
+    await t.tap(find.byTooltip('Clear search'));
+    await t.pumpAndSettle();
+    expect(find.text('Chemical Reaction Arrows'), findsOneWidget);
+  });
+  testWidgets('Connected playground renders its own debounced PNG', (t) async {
+    final api = ControlledApi();
+    w.api = api;
+    w.connected = true;
+    await host(t, (c) => showTexPackagesDialog(c, workspace: w));
+    await t.tap(find.text('Playground'));
+    await t.pump();
+    await t.enterText(
+      find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == playgroundExample,
+      ),
+      'first',
+    );
+    await t.pump(const Duration(milliseconds: 300));
+    await t.enterText(
+      find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == playgroundExample,
+      ),
+      'second',
+    );
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 449));
+    expect(api.submittedFields, isNull);
+    await t.pump(const Duration(milliseconds: 1));
+    expect(api.submittedFields, containsPair('text', 'second'));
+    expect(api.submittedFields, containsPair('width', '720'));
+    expect(api.submittedFields, containsPair('ink_layers', 'false'));
+    expect(api.submittedFields, containsPair('transparent_background', 'true'));
+    expect(api.submittedFields, isNot(contains('paper_pattern')));
+    final png = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==',
+    );
+    api.submission.complete('specimen');
+    api.rendered.complete([png]);
+    await t.pumpAndSettle();
+    expect(
+      t
+          .widgetList<Image>(find.byType(Image))
+          .where((image) => image.image is MemoryImage)
+          .single
+          .image,
+      isA<MemoryImage>().having((m) => m.bytes, 'PNG', png),
+    );
+    expect(w.pages, isEmpty);
+    expect(w.previewTaskId, isNull);
+    expect(w.generation.available, isTrue);
+  });
 
   testWidgets('English dark theme renders all tabs at mobile width', (t) async {
     await host(
@@ -261,7 +385,12 @@ void main() {
     expect(find.text('Save and enable'), findsOneWidget);
     expect(t.takeException(), isNull);
     await press(t, 'Playground');
-    expect(field('LaTeX / Markdown snippet'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == playgroundExample,
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Formula preview'), findsOneWidget);
     expect(find.text('Handwriting engine output'), findsOneWidget);
     expect(t.takeException(), isNull);
@@ -362,15 +491,20 @@ void main() {
     await t.tap(edit);
     await t.pumpAndSettle();
     await t.enterText(field('Package ID'), 'custom.updated');
-    final template = field('Expansion template').first;
+    final template = field('Expansion template');
     await reveal(t, template);
-    await t.enterText(template, 'Z(#1)');
+    await t.enterText(template.first, 'Z(#1)');
     await press(t, 'Save and enable');
     expect(w.allTexPackages.map((p) => p.id), isNot(contains('custom.lab')));
     expect(w.enabledTexPackageIds, contains('custom.updated'));
     expect(convertLatex(r'\lab{x}', packages: w.activeTexPackages), 'Z(x)');
     await press(t, 'Playground');
-    await t.enterText(field('LaTeX / Markdown snippet'), r'\lab{x}');
+    await t.enterText(
+      find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == playgroundExample,
+      ),
+      r'\lab{x}',
+    );
     await t.pumpAndSettle();
     expect(
       find.byWidgetPredicate((v) => v is SelectableText && v.data == 'Z(x)'),
@@ -392,7 +526,7 @@ void main() {
       ),
     );
     expect(
-      find.widgetWithText(Chip, w.activeTexPackages.first.name),
+      find.widgetWithText(Chip, 'Chemical Reaction Arrows'),
       findsOneWidget,
     );
     await press(t, 'Manage TeX packages');

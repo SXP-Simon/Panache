@@ -1,13 +1,15 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../../l10n/app_localizations.dart';
 import '../../../tex_packages/tex_package.dart';
 import '../../../tex_packages/tex_package_validator.dart';
 import '../../../tex_packages/tex_package_syntax.dart';
+import '../../../utils/latex.dart';
 import 'diagnostic_text.dart';
+import 'package_display.dart';
+import 'studio_widgets.dart';
 import 'starter_templates.dart';
 
 class EditorTab extends StatefulWidget {
@@ -54,7 +56,7 @@ class _EditorTabState extends State<EditorTab> {
     } catch (e) {
       return (
         package: null,
-        errors: ['${l.texIssueJson} ? $e'],
+        errors: ['${l.texIssueJson} · $e'],
         malformed: true,
       );
     }
@@ -79,13 +81,29 @@ class _EditorTabState extends State<EditorTab> {
       key: ValueKey(key),
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: TextFormField(
+        style:
+            const {
+              'id',
+              'command',
+              'template',
+              'input',
+              'pattern',
+              'replacement',
+              'example',
+              'bodyTemplate',
+              'aboveTemplate',
+              'belowTemplate',
+              'previewTemplate',
+            }.contains(key)
+            ? mono
+            : null,
         initialValue: tags
             ? (value as List).join(', ')
             : value?.toString() ?? '',
         decoration: InputDecoration(
           labelText: label,
           helperText: hint,
-          helperMaxLines: 3,
+          helperMaxLines: 4,
         ),
         keyboardType: numeric ? TextInputType.number : null,
         onChanged: (v) => change(() {
@@ -137,183 +155,332 @@ class _EditorTabState extends State<EditorTab> {
     );
   }
 
+  Widget fields(List<(Widget, int)> items, {double breakpoint = 480}) =>
+      LayoutBuilder(
+        builder: (_, box) {
+          if (box.maxWidth < breakpoint) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 2,
+              children: [for (final item in items) item.$1],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 12,
+            children: [
+              for (final (child, flex) in items)
+                Expanded(flex: flex, child: child),
+            ],
+          );
+        },
+      );
+
+  Widget optional(Map<String, dynamic> row) {
+    final enabled = row['optionalArgDefault'] != null;
+    return fields([
+      (
+        Row(
+          children: [
+            Switch(
+              value: enabled,
+              onChanged: (v) => change(() {
+                if (v) {
+                  row['optionalArgDefault'] = '';
+                } else {
+                  row.remove('optionalArgDefault');
+                }
+              }),
+            ),
+            const SizedBox(width: 6),
+            Flexible(child: Text(l.texOptional)),
+          ],
+        ),
+        1,
+      ),
+      if (enabled) (field(row, 'optionalArgDefault', l.texDefault), 1),
+    ], breakpoint: 300);
+  }
+
+  List<Widget> ruleFields(String key, Map<String, dynamic> row) {
+    if (key == 'examples') {
+      return [
+        fields([
+          (field(row, 'input', l.texInput), 2),
+          (field(row, 'note', l.texNote), 1),
+        ]),
+      ];
+    }
+    if (key == 'transforms') {
+      return [
+        fields([
+          (field(row, 'name', l.texName), 1),
+          (field(row, 'pattern', l.texPattern), 2),
+        ]),
+        field(row, 'replacement', l.texReplacement),
+      ];
+    }
+    final drawing = key == 'drawings';
+    return [
+      fields([
+        (field(row, 'command', l.texCommand), drawing ? 2 : 3),
+        (field(row, 'args', l.texArgs, numeric: true), 1),
+        if (drawing)
+          (
+            choice(row, 'primitive', l.texPrimitive, [
+              'arrow',
+              'box',
+              'stack',
+            ], 'arrow'),
+            2,
+          ),
+      ]),
+      if (!drawing) field(row, 'template', l.texTemplate),
+      fields([
+        if (drawing && row['primitive'] == 'arrow')
+          (
+            choice(row, 'arrowKind', l.texKind, [
+              ...arrowSymbols.keys,
+              '#1',
+            ], '->'),
+            1,
+          ),
+        if (drawing && row['primitive'] == 'box')
+          (
+            choice(row, 'boxStyle', l.texStyle, [
+              'solid',
+              'dashed',
+              'double',
+            ], 'solid'),
+            1,
+          ),
+        (optional(row), 2),
+      ]),
+      if (drawing) ...[
+        fields([
+          (field(row, 'bodyTemplate', l.texBody), 1),
+          (field(row, 'aboveTemplate', l.texAbove), 1),
+        ]),
+        fields([
+          (field(row, 'belowTemplate', l.texBelow), 1),
+          (field(row, 'previewTemplate', l.texPreviewTemplate), 1),
+        ]),
+      ],
+      field(row, 'example', l.texExample),
+    ];
+  }
+
   Widget rules(
     String key,
     String title,
     Map<String, dynamic> Function() create,
   ) {
-    final rows = data[key] as List;
+    final rows = (data[key] as List).cast<Map<String, dynamic>>();
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 10,
       children: [
-        const Divider(),
-        Text(title, style: Theme.of(context).textTheme.titleMedium),
-        for (final row in rows.cast<Map<String, dynamic>>())
+        Row(
+          children: [
+            Expanded(
+              child: Wrap(
+                spacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(title, style: Theme.of(context).textTheme.titleMedium),
+                  StudioBadge('${rows.length}'),
+                ],
+              ),
+            ),
+            Flexible(
+              child: OutlinedButton.icon(
+                onPressed: () => change(() => rows.add(create())),
+                icon: const Icon(Icons.add, size: 16),
+                label: Text('${l.texAdd} · $title'),
+              ),
+            ),
+          ],
+        ),
+        for (final (i, row) in rows.indexed)
           Card(
             key: ObjectKey(row),
             child: Padding(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(14),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 6,
                 children: [
-                  if (key == 'macros' || key == 'drawings') ...[
-                    field(row, 'command', l.texCommand),
-                    field(row, 'args', l.texArgs, numeric: true),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(l.texOptional),
-                      value: row['optionalArgDefault'] != null,
-                      onChanged: (v) => change(() {
-                        if (v) {
-                          row['optionalArgDefault'] = '';
-                        } else {
-                          row.remove('optionalArgDefault');
-                        }
-                      }),
-                    ),
-                    if (row['optionalArgDefault'] != null)
-                      field(row, 'optionalArgDefault', l.texDefault),
-                    if (key == 'macros') field(row, 'template', l.texTemplate),
-                    if (key == 'drawings') ...[
-                      choice(row, 'primitive', l.texPrimitive, [
-                        'arrow',
-                        'box',
-                        'stack',
-                      ], 'arrow'),
-                      if (row['primitive'] == 'arrow')
-                        choice(row, 'arrowKind', l.texKind, [
-                          ...arrowSymbols.keys,
-                          '#1',
-                        ], '->'),
-                      if (row['primitive'] == 'box')
-                        choice(row, 'boxStyle', l.texStyle, [
-                          'solid',
-                          'dashed',
-                          'double',
-                        ], 'solid'),
-                      field(row, 'bodyTemplate', l.texBody),
-                      field(row, 'aboveTemplate', l.texAbove),
-                      field(row, 'belowTemplate', l.texBelow),
-                      field(row, 'previewTemplate', l.texPreviewTemplate),
+                  Row(
+                    children: [
+                      StudioBadge('#${i + 1}'),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          (row['command'] ?? row['name'] ?? row['input'] ?? '')
+                              .toString(),
+                          style: mono,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          foregroundColor: Theme.of(context).colorScheme.error,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: () => change(() => rows.remove(row)),
+                        icon: const Icon(Icons.delete_outline, size: 16),
+                        label: Text(l.texDelete),
+                      ),
                     ],
-                    field(row, 'example', l.texExample),
-                  ],
-                  if (key == 'transforms') ...[
-                    field(row, 'name', l.texName),
-                    field(row, 'pattern', l.texPattern),
-                    field(row, 'replacement', l.texReplacement),
-                  ],
-                  if (key == 'examples') ...[
-                    field(row, 'input', l.texInput),
-                    field(row, 'note', l.texNote),
-                  ],
-                  Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: TextButton.icon(
-                      onPressed: () => change(() => rows.remove(row)),
-                      icon: const Icon(Icons.remove_circle_outline),
-                      label: Text(l.texDelete),
-                    ),
                   ),
+                  ...ruleFields(key, row),
                 ],
               ),
             ),
           ),
-        TextButton.icon(
-          onPressed: () => change(() => rows.add(create())),
-          icon: const Icon(Icons.add),
-          label: Text('${l.texAdd} · $title'),
-        ),
       ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final result = validate();
-    final valid = result.errors.isEmpty;
-    final fields = <Widget>[
-      Wrap(
-        spacing: 8,
-        children: [
-          for (final template in starterTemplates(l))
-            ActionChip(
-              avatar: const Icon(Icons.post_add),
-              label: Text(template.name),
-              onPressed: () => widget.onTemplate(template),
-            ),
-        ],
-      ),
-      Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: SegmentedButton<bool>(
-          showSelectedIcon: false,
-          segments: [
-            ButtonSegment(
-              value: false,
-              label: Text(l.texForm),
-              icon: const Icon(Icons.edit_note),
-            ),
-            ButtonSegment(
-              value: true,
-              label: Text(l.texJson),
-              icon: const Icon(Icons.code),
-            ),
-          ],
-          selected: {jsonMode},
-          onSelectionChanged: (values) {
-            if (!values.single && result.malformed) return;
-            change(() {
-              if (values.single) {
-                source.text = const JsonEncoder.withIndent('  ').convert(data);
-              } else {
-                data = result.package!.toJson();
-              }
-              jsonMode = values.single;
-            });
-          },
+    final result = validate(), scheme = Theme.of(context).colorScheme;
+    final valid = result.errors.isEmpty, p = result.package;
+    final status = valid
+        ? l.texValid
+        : l.texPackageIssues(result.errors.length);
+    final statusColor = valid
+        ? ColorScheme.fromSeed(
+            seedColor: Colors.green,
+            brightness: scheme.brightness,
+          ).primary
+        : scheme.error;
+    final icon = Icon(
+      valid ? Icons.check_circle : Icons.error_outline,
+      color: statusColor,
+      size: 18,
+    );
+    final statusBadge = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        icon,
+        const SizedBox(width: 6),
+        Flexible(child: Text(status)),
+      ],
+    );
+    final mode = SegmentedButton<bool>(
+      showSelectedIcon: false,
+      segments: [
+        ButtonSegment(
+          value: false,
+          label: Text(l.texForm),
+          icon: const Icon(Icons.edit_note),
         ),
-      ),
-      if (jsonMode) ...[
-        TextField(
-          controller: source,
-          minLines: 8,
-          maxLines: 18,
-          style: const TextStyle(fontFamily: 'monospace'),
-          decoration: InputDecoration(
-            labelText: l.texJson,
-            errorText: result.malformed ? result.errors.first : null,
-            errorMaxLines: 4,
+        ButtonSegment(
+          value: true,
+          label: Text(l.texJson),
+          icon: const Icon(Icons.code),
+        ),
+      ],
+      selected: {jsonMode},
+      onSelectionChanged: (values) {
+        if (!values.single && result.malformed) return;
+        change(() {
+          if (values.single) {
+            source.text = const JsonEncoder.withIndent('  ').convert(data);
+          } else {
+            data = result.package!.toJson();
+          }
+          jsonMode = values.single;
+        });
+      },
+    );
+    final templates = Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(l.texTemplates, style: Theme.of(context).textTheme.labelMedium),
+        for (final template in starterTemplates(l))
+          ActionChip(
+            label: Text(template.name),
+            onPressed: () => widget.onTemplate(template),
           ),
-          onChanged: (_) => change(() {}),
+      ],
+    );
+    final bar = Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+      child: OverflowBar(
+        alignment: MainAxisAlignment.spaceBetween,
+        spacing: 12,
+        overflowSpacing: 8,
+        children: [templates, mode],
+      ),
+    );
+    final actions = Wrap(
+      spacing: 10,
+      runSpacing: 6,
+      children: [
+        OutlinedButton.icon(
+          icon: const Icon(Icons.science_outlined),
+          label: Text(l.texDraftTry),
+          onPressed: valid ? () => widget.onTry(p!) : null,
         ),
+        FilledButton.icon(
+          icon: const Icon(Icons.save),
+          label: Text(l.texSave),
+          onPressed: valid ? () => widget.onSave(p!) : null,
+        ),
+      ],
+    );
+    final body = <Widget>[
+      if (jsonMode) ...[
         Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            TextButton.icon(
+            OutlinedButton.icon(
               onPressed: result.malformed
                   ? null
                   : () => change(
-                      () =>
-                          source.text = const JsonEncoder.withIndent('  ')
-                              .convert(jsonDecode(source.text)),
+                      () => source.text = const JsonEncoder.withIndent(
+                        '  ',
+                      ).convert(jsonDecode(source.text)),
                     ),
               icon: const Icon(Icons.format_align_left),
               label: Text(l.texFormat),
             ),
-            TextButton.icon(
-              onPressed: () =>
-                  Clipboard.setData(ClipboardData(text: source.text)),
+            OutlinedButton.icon(
+              onPressed: () => copyStudioText(context, source.text),
               icon: const Icon(Icons.copy),
               label: Text(l.texCopy),
             ),
+            StudioBadge(status),
           ],
         ),
+        TextField(
+          controller: source,
+          minLines: 14,
+          maxLines: 24,
+          style: mono.copyWith(height: 1.5),
+          decoration: InputDecoration(labelText: l.texJson),
+          onChanged: (_) => change(() {}),
+        ),
       ] else ...[
-        field(data, 'id', l.texId, hint: l.texIdHint),
-        field(data, 'name', l.texName),
-        field(data, 'version', l.texVersion),
-        field(data, 'author', l.texAuthor),
-        field(data, 'description', l.texDesc),
-        field(data, 'tags', l.texTags, tags: true),
+        StudioCard(l.texPackageInfo, [
+          fields([
+            (field(data, 'id', l.texId, hint: l.texIdHint), 3),
+            (field(data, 'version', l.texVersion), 1),
+          ], breakpoint: 520),
+          fields([
+            (field(data, 'name', l.texName), 2),
+            (field(data, 'author', l.texAuthor), 1),
+          ], breakpoint: 520),
+          field(data, 'description', l.texDesc),
+          field(data, 'tags', l.texTags, tags: true),
+        ]),
         rules(
           'macros',
           l.texMacros,
@@ -337,69 +504,128 @@ class _EditorTabState extends State<EditorTab> {
         rules('examples', l.texExamples, () => {'input': '', 'note': ''}),
       ],
     ];
-    final footer = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Divider(),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                valid ? Icons.check_circle : Icons.error_outline,
-                color: valid
-                    ? ColorScheme.fromSeed(
-                        seedColor: Colors.green,
-                        brightness: Theme.of(context).brightness,
-                      ).primary
-                    : Theme.of(context).colorScheme.error,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(valid ? l.texValid : result.errors.join('\n')),
-              ),
-            ],
-          ),
-          Wrap(
-            spacing: 8,
-            children: [
-              FilledButton.icon(
-                onPressed: valid ? () => widget.onSave(result.package!) : null,
-                icon: const Icon(Icons.save),
-                label: Text(l.texSave),
-              ),
-              TextButton.icon(
-                onPressed: valid ? () => widget.onTry(result.package!) : null,
-                icon: const Icon(Icons.science_outlined),
-                label: Text(l.texDraftTry),
-              ),
-            ],
-          ),
-        ],
-      ),
+    final errorList = Text(
+      result.errors.map((s) => '• $s').join('\n'),
+      style: TextStyle(color: scheme.error),
     );
+    const padding = EdgeInsets.fromLTRB(20, 18, 20, 20);
     return LayoutBuilder(
       builder: (context, bounds) {
-        if (bounds.maxHeight < 320) {
-          return ListView(
-            padding: const EdgeInsets.all(12),
-            children: [...fields, footer],
-          );
-        }
+        final split = bounds.maxWidth >= 860 && !jsonMode;
+        final footer = Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 6,
+            children: [
+              if (!split && !valid) errorList,
+              OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                overflowSpacing: 6,
+                children: [statusBadge, actions],
+              ),
+            ],
+          ),
+        );
+        final compact = bounds.maxHeight < 520;
+        final form = ListView(
+          primary: false,
+          padding: padding,
+          children: [
+            if (compact) ...[
+              bar,
+              const Divider(height: 1),
+              const SizedBox(height: 18),
+            ],
+            for (final item in body)
+              Padding(padding: const EdgeInsets.only(bottom: 14), child: item),
+            if (bounds.maxHeight < 320) footer,
+          ],
+        );
+        final sample = p == null ? '' : primaryExampleInput(p);
         return Column(
           children: [
+            if (!compact) ...[bar, const Divider(height: 1)],
             Expanded(
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: fields,
+              child: split
+                  ? Row(
+                      children: [
+                        Expanded(flex: 13, child: form),
+                        const VerticalDivider(width: 1),
+                        Expanded(
+                          flex: 8,
+                          child: ListView(
+                            primary: false,
+                            padding: const EdgeInsets.fromLTRB(16, 18, 20, 20),
+                            children: [
+                              StudioCard(l.texLivePreview, [
+                                Text(
+                                  l.texFormula,
+                                  style: Theme.of(context).textTheme.labelSmall
+                                      ?.copyWith(
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                ),
+                                if (p != null)
+                                  PackageSpecimen(p, size: 18)
+                                else
+                                  Text(l.texNoExamples),
+                                if (p != null && sample.isNotEmpty)
+                                  Text(
+                                    l.texOutput,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                  ),
+                                if (p != null && sample.isNotEmpty)
+                                  PaperWell(
+                                    SelectableText(
+                                      convertLatexDetailed(
+                                        sample,
+                                        packages: [p],
+                                      ).output,
+                                      style: mono,
+                                    ),
+                                  ),
+                              ]),
+                              const SizedBox(height: 14),
+                              StudioCard(
+                                l.texValidation,
+                                [
+                                  statusBadge,
+                                  if (!valid) errorList,
+                                  if (valid && p != null)
+                                    Text(
+                                      l.texStats(
+                                        p.macros.length,
+                                        p.drawings.length,
+                                        p.transforms.length,
+                                        p.examples.length,
+                                      ),
+                                    ),
+                                ],
+                                color: Color.alphaBlend(
+                                  statusColor.withValues(alpha: .09),
+                                  scheme.surface,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    )
+                  : form,
+            ),
+            if (bounds.maxHeight >= 320) ...[
+              const Divider(height: 1),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: bounds.maxHeight * .35),
+                child: SingleChildScrollView(child: footer),
               ),
-            ),
-            ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: bounds.maxHeight * 0.35),
-              child: SingleChildScrollView(child: footer),
-            ),
+            ],
           ],
         );
       },

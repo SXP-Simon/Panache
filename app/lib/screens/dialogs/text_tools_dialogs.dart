@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../l10n/app_localizations.dart';
 import '../../tex_packages/tex_package.dart';
 
+import 'tex_packages/package_display.dart';
+
 typedef LetterInputs = ({String body, String signature, String date});
 
 Future<String?> showPrepareTextDialog(
@@ -31,7 +33,12 @@ Future<String?> showPrepareTextDialog(
                 spacing: 6,
                 children: [
                   for (final p in packages)
-                    Chip(label: Text(p.name, overflow: TextOverflow.ellipsis)),
+                    Chip(
+                      label: Text(
+                        displayPackageName(p, Localizations.localeOf(context)),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                 ],
               ),
             ],

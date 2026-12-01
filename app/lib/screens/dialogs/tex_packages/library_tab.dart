@@ -5,6 +5,10 @@ import '../../../services/workspace.dart';
 import '../../../tex_packages/tex_package.dart';
 
 import 'diagnostic_text.dart';
+import 'package_display.dart';
+import 'studio_widgets.dart';
+
+enum _Filter { all, enabled, builtIn, custom }
 
 class LibraryTab extends StatefulWidget {
   const LibraryTab({
@@ -36,6 +40,7 @@ class _LibraryTabState extends State<LibraryTab> {
   }
 
   String feedback = '';
+  _Filter filter = _Filter.all;
   Workspace get w => widget.workspace;
   AppLocalizations get l => AppLocalizations.of(context)!;
 
@@ -111,7 +116,17 @@ class _LibraryTabState extends State<LibraryTab> {
   }
 
   Widget button(String label, IconData icon, VoidCallback? action) =>
-      TextButton.icon(onPressed: action, icon: Icon(icon), label: Text(label));
+      TextButton.icon(
+        style: TextButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          foregroundColor: label == l.texDelete
+              ? Theme.of(context).colorScheme.error
+              : null,
+        ),
+        onPressed: action,
+        icon: Icon(icon),
+        label: Text(label),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -121,157 +136,326 @@ class _LibraryTabState extends State<LibraryTab> {
       ...p.macros.map((m) => m.command),
       ...p.drawings.map((d) => d.command),
     ];
-    final matches = w.allTexPackages.where(
-      (p) => [
-        p.name,
-        p.id,
-        p.description,
-        ...commands(p),
-      ].any((s) => s.toLowerCase().contains(query)),
-    );
+    final theme = Theme.of(context), scheme = theme.colorScheme;
+    final all = w.allTexPackages;
+    bool accepts(TexPackage p, _Filter f) => switch (f) {
+      _Filter.all => true,
+      _Filter.enabled => w.enabledTexPackageIds.contains(p.id),
+      _Filter.builtIn => p.builtIn,
+      _Filter.custom => !p.builtIn,
+    };
+    final matches = all
+        .where(
+          (p) =>
+              accepts(p, filter) &&
+              [
+                p.name,
+                p.id,
+                p.description,
+                ...commands(p),
+              ].any((s) => s.toLowerCase().contains(query)),
+        )
+        .toList();
     final issues = w.compiledTexPackages.diagnostics;
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Text(l.texPackagesHelp),
-        Wrap(
-          spacing: 8,
-          children: [
-            button(l.texNew, Icons.add, widget.onNew),
-            button(
-              l.texPick,
-              Icons.file_open_outlined,
-              widget.onPick == null ? null : () => importSource(widget.onPick!),
-            ),
-            button(l.texPaste, Icons.content_paste, () => importSource(paste)),
-            button(
-              l.texExportAll,
-              Icons.save_alt,
-              custom.isEmpty || widget.onSave == null
-                  ? null
-                  : () => export('custom', custom),
-            ),
-            button(l.texReset, Icons.restore, () async {
-              if (custom.isEmpty ||
-                  await confirm(l.texResetConfirm, l.texReset)) {
-                if (mounted) {
-                  w.resetTexPackagesToDefaults();
-                  setState(() => feedback = '');
-                }
-              }
-            }),
-          ],
-        ),
-        TextField(
-          controller: search,
-          decoration: InputDecoration(
-            labelText: l.texSearch,
-            prefixIcon: const Icon(Icons.search),
+    Widget card(TexPackage p) {
+      final enabled = w.enabledTexPackageIds.contains(p.id), tags = commands(p);
+      final muted = TextStyle(color: scheme.onSurfaceVariant, fontSize: 12);
+      return Card(
+        key: ValueKey(p.id),
+        color: enabled
+            ? Color.alphaBlend(
+                scheme.secondary.withValues(alpha: .06),
+                theme.cardTheme.color ?? scheme.surface,
+              )
+            : null,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(
+            color: enabled
+                ? scheme.secondary.withValues(alpha: .65)
+                : scheme.outlineVariant,
+            width: enabled ? 1.5 : 1,
           ),
-          onChanged: (_) => setState(() {}),
         ),
-        if (feedback.isNotEmpty) SelectableText(feedback),
-        if (issues.isNotEmpty)
-          Card(
-            color: Theme.of(context).colorScheme.errorContainer,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(
-                [
-                  l.texPackageIssues(issues.length),
-                  ...issues.map((issue) => diagnosticText(l, issue)),
-                ].join('\n'),
-              ),
-            ),
-          ),
-        if (matches.isEmpty) Text(l.texEmpty),
-        for (final p in matches)
-          Card(
-            key: ValueKey(p.id),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 8,
+            children: [
+              Row(
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          p.name,
-                          style: Theme.of(context).textTheme.titleMedium,
+                  Expanded(
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      children: [
+                        Text(
+                          displayPackageName(
+                            p,
+                            Localizations.localeOf(context),
+                          ),
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
-                      ),
-                      Semantics(
-                        label: p.name,
-                        child: Switch(
-                          value: w.enabledTexPackageIds.contains(p.id),
-
-                          onChanged: (v) => w.setTexPackageEnabled(p.id, v),
-                        ),
-                      ),
-                    ],
-                  ),
-                  Text(
-                    [
-                      p.id,
-                      p.version,
-                      if (p.author.isNotEmpty) p.author,
-                    ].join(' · '),
-                  ),
-                  Chip(label: Text(p.builtIn ? l.texBuiltIn : l.texCustom)),
-                  if (p.description.isNotEmpty) Text(p.description),
-                  Text(
-                    l.texStats(
-                      p.macros.length,
-                      p.drawings.length,
-                      p.transforms.length,
-                      p.examples.length,
+                        StudioBadge(p.builtIn ? l.texBuiltIn : l.texCustom),
+                      ],
                     ),
                   ),
-                  Wrap(
-                    spacing: 6,
-                    children: [
-                      for (final command in commands(p))
-                        Chip(label: Text(command)),
-                    ],
-                  ),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      button(
-                        l.texTry,
-                        Icons.science_outlined,
-                        () => widget.onTry(p),
-                      ),
-                      button(
-                        p.builtIn ? l.texDuplicate : l.texEdit,
-                        p.builtIn ? Icons.copy : Icons.edit,
-                        () => widget.onEdit(p),
-                      ),
-                      button(
-                        l.texExport,
-                        Icons.save_alt,
-                        widget.onSave == null
-                            ? null
-                            : () => export(p.id, [p.id]),
-                      ),
-                      if (!p.builtIn)
-                        button(l.texDelete, Icons.delete_outline, () async {
-                          if (await confirm(
-                                l.texDeleteConfirm(p.name),
-                                l.texDelete,
-                              ) &&
-                              mounted) {
-                            w.deleteCustomTexPackage(p.id);
-                          }
-                        }),
-                    ],
+                  Semantics(
+                    label: p.name,
+                    child: Switch(
+                      value: enabled,
+                      onChanged: (v) => w.setTexPackageEnabled(p.id, v),
+                    ),
                   ),
                 ],
               ),
-            ),
+              Text(
+                [
+                  p.id,
+                  'v${p.version}',
+                  if (p.author.isNotEmpty) p.author,
+                ].join(' · '),
+                style: muted,
+              ),
+              if (p.description.isNotEmpty)
+                Text(
+                  p.description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13),
+                ),
+              PackageSpecimen(p),
+              Wrap(
+                spacing: 5,
+                runSpacing: 5,
+                children: [
+                  for (final t in tags.take(5)) StudioBadge(t, code: true),
+                  if (tags.length > 5)
+                    StudioBadge('+${tags.length - 5}', code: true),
+                ],
+              ),
+              Text(
+                l.texStats(
+                  p.macros.length,
+                  p.drawings.length,
+                  p.transforms.length,
+                  p.examples.length,
+                ),
+                style: muted.copyWith(fontSize: 11.5),
+              ),
+              const Divider(height: 16),
+              Wrap(
+                spacing: 4,
+                children: [
+                  button(
+                    l.texTry,
+                    Icons.science_outlined,
+                    () => widget.onTry(p),
+                  ),
+                  button(
+                    p.builtIn ? l.texDuplicate : l.texEdit,
+                    p.builtIn ? Icons.copy : Icons.edit,
+                    () => widget.onEdit(p),
+                  ),
+                  button(
+                    l.texExport,
+                    Icons.save_alt,
+                    widget.onSave == null ? null : () => export(p.id, [p.id]),
+                  ),
+                  if (!p.builtIn)
+                    button(l.texDelete, Icons.delete_outline, () async {
+                      if (await confirm(
+                            l.texDeleteConfirm(
+                              displayPackageName(
+                                p,
+                                Localizations.localeOf(context),
+                              ),
+                            ),
+                            l.texDelete,
+                          ) &&
+                          mounted) {
+                        w.deleteCustomTexPackage(p.id);
+                      }
+                    }),
+                ],
+              ),
+            ],
           ),
-      ],
+        ),
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, box) {
+        final wide = box.maxWidth >= 760;
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+          children: [
+            Text(
+              l.texPackagesHelp,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                SizedBox(
+                  width: wide ? 320 : box.maxWidth - 40,
+                  child: TextField(
+                    controller: search,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: l.texSearch,
+                      prefixIcon: const Icon(Icons.search),
+                      suffixIcon: search.text.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: l.texClearSearch,
+                              icon: const Icon(Icons.close),
+                              onPressed: () => setState(search.clear),
+                            ),
+                    ),
+                  ),
+                ),
+                for (final (f, label) in [
+                  (_Filter.all, l.texFilterAll),
+                  (_Filter.enabled, l.texFilterEnabled),
+                  (_Filter.builtIn, l.texBuiltIn),
+                  (_Filter.custom, l.texCustom),
+                ])
+                  ChoiceChip(
+                    showCheckmark: false,
+                    selected: filter == f,
+                    label: Text(
+                      '$label · ${all.where((p) => accepts(p, f)).length}',
+                    ),
+                    onSelected: (_) => setState(() => filter = f),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                FilledButton.icon(
+                  onPressed: widget.onNew,
+                  icon: const Icon(Icons.add),
+                  label: Text(l.texNew),
+                ),
+                OutlinedButton.icon(
+                  label: Text(l.texPick),
+                  icon: const Icon(Icons.file_open_outlined),
+                  onPressed: widget.onPick == null
+                      ? null
+                      : () => importSource(widget.onPick!),
+                ),
+                OutlinedButton.icon(
+                  label: Text(l.texPaste),
+                  icon: const Icon(Icons.content_paste),
+                  onPressed: () => importSource(paste),
+                ),
+                button(
+                  l.texExportAll,
+                  Icons.save_alt,
+                  custom.isEmpty || widget.onSave == null
+                      ? null
+                      : () => export('custom', custom),
+                ),
+                button(l.texReset, Icons.restore, () async {
+                  if (custom.isEmpty ||
+                      await confirm(l.texResetConfirm, l.texReset)) {
+                    if (mounted) {
+                      w.resetTexPackagesToDefaults();
+                      setState(() => feedback = '');
+                    }
+                  }
+                }),
+              ],
+            ),
+
+            const SizedBox(height: 12),
+            if (feedback.isNotEmpty)
+              Card(
+                color: scheme.secondaryContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.info_outline),
+                      const SizedBox(width: 8),
+                      Expanded(child: SelectableText(feedback)),
+                      IconButton(
+                        tooltip: l.close,
+                        onPressed: () => setState(() => feedback = ''),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (issues.isNotEmpty)
+              Card(
+                color: scheme.errorContainer,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        color: scheme.onErrorContainer,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          [
+                            l.texPackageIssues(issues.length),
+                            ...issues.map(
+                              (issue) => '• ${diagnosticText(l, issue)}',
+                            ),
+                          ].join('\n'),
+                          style: TextStyle(color: scheme.onErrorContainer),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (matches.isEmpty) Text(l.texEmpty),
+            for (var i = 0; i < matches.length; i += wide ? 2 : 1) ...[
+              if (i > 0 || feedback.isNotEmpty || issues.isNotEmpty)
+                SizedBox(height: wide ? 14 : 12),
+              if (wide)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: card(matches[i])),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: i + 1 < matches.length
+                          ? card(matches[i + 1])
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
+                )
+              else
+                card(matches[i]),
+            ],
+          ],
+        );
+      },
     );
   }
 }

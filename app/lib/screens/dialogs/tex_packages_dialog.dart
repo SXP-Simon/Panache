@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../l10n/app_localizations.dart';
 import '../../services/workspace.dart';
 import '../../tex_packages/tex_package.dart';
+import 'tex_packages/package_display.dart';
+import 'tex_packages/studio_widgets.dart';
 import 'tex_packages/editor_tab.dart';
 import 'tex_packages/library_tab.dart';
 import 'tex_packages/playground_tab.dart';
@@ -75,120 +77,207 @@ class _ManagerState extends State<_Manager>
     setState(() {
       overlay = withDraft;
       trial = !withDraft && !w.enabledTexPackageIds.contains(p.id) ? p : null;
-      input.text =
-          [
-            ...p.examples.map((example) => example.input),
-            ...p.macros.map((rule) => rule.example),
-            ...p.drawings.map((rule) => rule.example),
-          ].where((example) => example.isNotEmpty).firstOrNull ??
-          input.text;
+      final example = primaryExampleInput(p);
+      if (example.isNotEmpty) input.text = example;
     });
     tabs.animateTo(2);
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: w,
-    builder: (context, _) => Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1120, maxHeight: 840),
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 0),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      l.texPackages,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: l.close,
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close),
-                  ),
-                ],
-              ),
-            ),
-            TabBar(
-              controller: tabs,
-              tabs: [
-                Tab(text: l.texLibrary),
-                Tab(text: l.texEditor),
-                Tab(text: l.texPlay),
-              ],
-            ),
-            Expanded(
-              child: IndexedStack(
-                index: tabs.index,
-                sizing: StackFit.expand,
-                children: [
-                  LibraryTab(
-                    key: ObjectKey(lastSaved),
-                    initialQuery: lastSaved?.id ?? '',
-                    workspace: w,
-                    onPick: widget.pick,
-                    onSave: widget.save,
-                    onNew: () => edit(starterTemplates(l).first),
-                    onEdit: (p) => edit(p, existing: !p.builtIn),
-                    onTry: play,
-                  ),
-                  EditorTab(
-                    key: ObjectKey(seed),
-                    initial: seed!,
-                    unavailableIds: {
-                      for (final id in ids)
-                        if (id != editedId) id,
-                    },
-                    onTemplate: edit,
-                    onDraft: (p) => draft = p,
-                    onTry: (p) => play(p, withDraft: true),
-                    onSave: (p) {
-                      final issues = w.saveCustomTexPackage(p, enabled: true);
-                      if (issues.any(
-                        (d) => d.severity == TexDiagnosticSeverity.error,
-                      )) {
-                        return;
-                      }
-                      if (editedId != null && editedId != p.id) {
-                        w.deleteCustomTexPackage(editedId!);
-                      }
-                      lastSaved = p;
-                      editedId = p.id;
-                      draft = p;
-                      tabs.animateTo(0);
-                    },
-                  ),
-                  if (tabs.index == 2)
-                    PlaygroundTab(
-                      controller: input,
-                      packages: [
-                        ...w.activeTexPackages,
-                        if (trial != null &&
-                            !w.enabledTexPackageIds.contains(trial!.id))
-                          trial!,
-                      ],
-                      draft: draft,
-                      includeDraft: overlay,
-                      onOverlay: (v) => setState(() => overlay = v),
-                      onInsertText: widget.insert == null
-                          ? null
-                          : (s) {
-                              widget.insert!(s);
-                              Navigator.pop(context);
-                            },
-                    )
-                  else
-                    const SizedBox.shrink(),
-                ],
-              ),
-            ),
-          ],
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context), scheme = theme.colorScheme;
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: BorderSide(color: scheme.outlineVariant),
+    );
+    return Theme(
+      data: theme.copyWith(
+        inputDecorationTheme: theme.inputDecorationTheme.copyWith(
+          isDense: true,
+          filled: true,
+          border: border,
+          enabledBorder: border,
+          focusedBorder: border.copyWith(
+            borderSide: BorderSide(color: scheme.secondary, width: 1.8),
+          ),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 12,
+          ),
+        ),
+        cardTheme: theme.cardTheme.copyWith(
+          margin: EdgeInsets.zero,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: scheme.outlineVariant),
+          ),
         ),
       ),
-    ),
-  );
+      child: ListenableBuilder(
+        listenable: w,
+        builder: (context, _) => Dialog(
+          insetPadding: MediaQuery.sizeOf(context).width >= 700
+              ? const EdgeInsets.all(20)
+              : const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1180, maxHeight: 860),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(20, 14, 12, 12),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: scheme.primaryContainer,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(
+                          Icons.extension_outlined,
+                          color: scheme.primary,
+                          size: 20,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Wrap(
+                          spacing: 12,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              l.texPackages,
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                fontSize: 22,
+                              ),
+                            ),
+                            StudioBadge(
+                              l.texEnabledCount(
+                                w.enabledTexPackageIds.length,
+                                w.allTexPackages.length,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: l.close,
+                        onPressed: () => Navigator.pop(context),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
+                  ),
+                ),
+                TabBar(
+                  controller: tabs,
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  indicatorColor: scheme.primary,
+                  dividerColor: scheme.outlineVariant,
+                  overlayColor: WidgetStateProperty.resolveWith(
+                    (states) => states.contains(WidgetState.hovered)
+                        ? scheme.primary.withValues(alpha: .06)
+                        : Colors.transparent,
+                  ),
+                  tabs: [
+                    for (final (icon, label) in [
+                      (Icons.widgets_outlined, l.texLibrary),
+                      (Icons.tune_outlined, l.texEditor),
+                      (Icons.science_outlined, l.texPlay),
+                    ])
+                      Tab(
+                        height: 44,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(icon, size: 18),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                label,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+                Expanded(
+                  child: IndexedStack(
+                    index: tabs.index,
+                    sizing: StackFit.expand,
+                    children: [
+                      LibraryTab(
+                        key: ObjectKey(lastSaved),
+                        initialQuery: lastSaved?.id ?? '',
+                        workspace: w,
+                        onPick: widget.pick,
+                        onSave: widget.save,
+                        onNew: () => edit(starterTemplates(l).first),
+                        onEdit: (p) => edit(p, existing: !p.builtIn),
+                        onTry: play,
+                      ),
+                      EditorTab(
+                        key: ObjectKey(seed),
+                        initial: seed!,
+                        unavailableIds: {
+                          for (final id in ids)
+                            if (id != editedId) id,
+                        },
+                        onTemplate: edit,
+                        onDraft: (p) => draft = p,
+                        onTry: (p) => play(p, withDraft: true),
+                        onSave: (p) {
+                          final issues = w.saveCustomTexPackage(
+                            p,
+                            enabled: true,
+                          );
+                          if (issues.any(
+                            (d) => d.severity == TexDiagnosticSeverity.error,
+                          )) {
+                            return;
+                          }
+                          if (editedId != null && editedId != p.id) {
+                            w.deleteCustomTexPackage(editedId!);
+                          }
+                          lastSaved = p;
+                          editedId = p.id;
+                          draft = p;
+                          tabs.animateTo(0);
+                        },
+                      ),
+                      if (tabs.index == 2)
+                        PlaygroundTab(
+                          workspace: w,
+                          controller: input,
+                          packages: [
+                            ...w.activeTexPackages,
+                            if (trial != null &&
+                                !w.enabledTexPackageIds.contains(trial!.id))
+                              trial!,
+                          ],
+                          draft: draft,
+                          includeDraft: overlay,
+                          onOverlay: (v) => setState(() => overlay = v),
+                          onInsertText: widget.insert == null
+                              ? null
+                              : (s) {
+                                  widget.insert!(s);
+                                  Navigator.pop(context);
+                                },
+                        )
+                      else
+                        const SizedBox.shrink(),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
