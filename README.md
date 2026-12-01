@@ -2,7 +2,7 @@
 
 **Turn text, equations, tables, and circuit diagrams into handwritten pages, on built-in paper or on a photo of your own.**
 
-[Download Panache](https://github.com/SXP-Simon/Panache/releases/latest) · [Write your first page](https://heliannuits.me/Panache/en/guide/getting-started/) · [Self-host the web app](https://heliannuits.me/Panache/en/self-hosting/docker/) · [简体中文](README.zh-CN.md)
+[▶ Watch the demo (72 s, in Chinese)](https://heliannuits.me/Panache/assets/panache-promo-6757a4fb253766.mp4) · [Download Panache](https://github.com/SXP-Simon/Panache/releases/latest) · [Write your first page](https://heliannuits.me/Panache/en/guide/getting-started/) · [Self-host the web app](https://heliannuits.me/Panache/en/self-hosting/docker/) · [简体中文](README.zh-CN.md)
 
 | Light | Dark |
 | --- | --- |
@@ -29,33 +29,27 @@ An AI client used Panache to lay out the same sample STEM assignment on two phot
 
 ## Samples
 
-| Process state diagram | Resource allocation table |
+| Process state diagram | Banker's algorithm |
 | --- | --- |
-| [![Process state diagram with step-by-step notes on a photo of ruled paper](assets/examples/process-states-60b3a1d31f00.webp)](assets/examples/process-states-60b3a1d31f00.webp) | [![Banker's algorithm resource allocation table and working on a photo of ruled paper](assets/examples/bankers-algorithm-40bcfd843ae0.webp)](assets/examples/bankers-algorithm-40bcfd843ae0.webp) |
+| [![Process state diagram with step-by-step notes on a photo of ruled paper, each row sitting on a ruled line](assets/examples/process-states-dcae4fb2a3de.webp)](assets/examples/process-states-dcae4fb2a3de.webp) | [![Banker's algorithm allocation table and safe-sequence working on a photo of ruled paper, table rows aligned with the ruled lines](assets/examples/bankers-algorithm-50dc74821414.webp)](assets/examples/bankers-algorithm-50dc74821414.webp) |
 
-| Flowchart strokes | RC circuit connections |
+| Flowchart close-up | Circuit close-up |
 | --- | --- |
-| [![Flowchart strokes](assets/examples/process-states-detail-66221f736d96.webp)](assets/examples/process-states-detail-66221f736d96.webp) | [![RC circuit connections](assets/examples/rc-ladder-e6d4e4ec1974.webp)](assets/examples/rc-ladder-e6d4e4ec1974.webp) |
+| [![Flowchart close-up: nodes, arrows, and labels follow the paper's perspective](assets/examples/process-states-detail-4d6d2092bf9d.webp)](assets/examples/process-states-detail-4d6d2092bf9d.webp) | [![Circuit close-up: switch, resistor, capacitor, and source between the dotted lines](assets/examples/rc-circuit-detail-cac3dc4f1dee.webp)](assets/examples/rc-circuit-detail-cac3dc4f1dee.webp) |
 
-| Equations, circuits, and tables | A Tang poem |
-| --- | --- |
-| [![RC networks, a bridge rectifier, a probability table, chemical formulas, and calculus on ruled paper](docs/assets/images/panache-showcase.webp)](docs/assets/images/panache-showcase.webp) | [![Handwritten copy of the poem Spring at Qiantang Lake](assets/examples/spring-at-qiantang-lake-6806782d66f9.webp)](assets/examples/spring-at-qiantang-lake-6806782d66f9.webp) |
+An AI client wrote all of these samples with Panache on phone photos of homework paper. Each row starts on a ruled line and follows the camera's perspective, and out-of-focus areas of the photo soften the ink too. Tables, flowcharts, and circuits are drawn by the engine. Font: 李国夫手写体 (Li Guofu handwriting). Click for full size.
 
 ## Equations and TeX packages
 
 Write equations in LaTeX. Ten built-in packages are enabled by default, covering chemical reaction arrows, boxes and stacking, probability and statistics, linear algebra, calculus and physics, discrete math and logic, engineering units, thermochemistry and electrochemistry, circuits and signal processing, and quantum and tensor notation.
 
-Import your course's own shorthand as a JSON package. In the playground, type a snippet to compare the equation preview with real handwriting side by side, then insert it into the editor.
+Turn packages on or off, import, or export them in the library. Write your course's own shorthand as a new package in Create & edit, using a form or JSON, with a live equation preview and validation. In the playground, type a snippet to compare the equation preview with real handwriting side by side, then insert it into the editor.
 
-[![TeX package playground: equation preview on the left, real handwriting of a reaction arrow with conditions on the right](docs/assets/images/panache-tex-playground-7b04fb9a7eb5.webp)](docs/assets/images/panache-tex-playground-7b04fb9a7eb5.webp)
+| Library | Create & edit | Playground |
+| --- | --- | --- |
+| [![Package library: all ten built-in packages enabled, with toggle, import, and export](docs/assets/images/panache-tex-library-38e655cee64f.webp)](docs/assets/images/panache-tex-library-38e655cee64f.webp) | [![Create and edit: a form defining a reaction-arrow command, with live equation preview and validation on the right](docs/assets/images/panache-tex-editor-5526a6179c84.webp)](docs/assets/images/panache-tex-editor-5526a6179c84.webp) | [![Playground: equation preview on the left, real handwriting of a reaction arrow with conditions on the right](docs/assets/images/panache-tex-playground-7b04fb9a7eb5.webp)](docs/assets/images/panache-tex-playground-7b04fb9a7eb5.webp) |
 
 [TeX package guide](docs/tex-packages.md) · [Supported math](docs/math-support.md)
-
-## Demo video
-
-[▶ Watch the Panache demo (72 seconds, in Chinese)](https://heliannuits.me/Panache/assets/panache-promo-6757a4fb253766.mp4)
-
-[![Play the Panache demo](docs/assets/images/panache-poem-banner.png)](https://heliannuits.me/Panache/assets/panache-promo-6757a4fb253766.mp4)
 
 ## Local MCP for AI clients
 

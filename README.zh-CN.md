@@ -2,7 +2,7 @@
 
 **把正文、公式、表格和电路图写成手写稿，写在内置纸样上，或写在你拍下的纸上。**
 
-[下载 Panache](https://github.com/SXP-Simon/Panache/releases/latest) · [写下第一页](https://heliannuits.me/Panache/guide/getting-started/) · [自行部署网页版](https://heliannuits.me/Panache/self-hosting/docker/) · [English](README.md)
+[▶ 观看展示视频（72 秒）](https://heliannuits.me/Panache/assets/panache-promo-6757a4fb253766.mp4) · [下载 Panache](https://github.com/SXP-Simon/Panache/releases/latest) · [写下第一页](https://heliannuits.me/Panache/guide/getting-started/) · [自行部署网页版](https://heliannuits.me/Panache/self-hosting/docker/) · [English](README.md)
 
 | 浅色 | 深色 |
 | --- | --- |
@@ -29,33 +29,27 @@
 
 ## 手写样张
 
-| 进程状态转换图 | 资源分配表 |
+| 进程状态转换图 | 银行家算法 |
 | --- | --- |
-| [![横线纸照片上的进程状态转换图和逐条说明](assets/examples/process-states-60b3a1d31f00.webp)](assets/examples/process-states-60b3a1d31f00.webp) | [![横线纸照片上的银行家算法资源分配表和计算过程](assets/examples/bankers-algorithm-40bcfd843ae0.webp)](assets/examples/bankers-algorithm-40bcfd843ae0.webp) |
+| [![横线纸照片上的进程状态转换图和逐条说明，字迹逐行落在横线上](assets/examples/process-states-dcae4fb2a3de.webp)](assets/examples/process-states-dcae4fb2a3de.webp) | [![横线纸照片上的银行家算法资源分配表和安全序列推算，表格行与纸上横线对齐](assets/examples/bankers-algorithm-50dc74821414.webp)](assets/examples/bankers-algorithm-50dc74821414.webp) |
 
-| 流程图线条近景 | RC 电路接线近景 |
+| 流程图近景 | 电路图近景 |
 | --- | --- |
-| [![流程图线条近景](assets/examples/process-states-detail-66221f736d96.webp)](assets/examples/process-states-detail-66221f736d96.webp) | [![RC 电路接线近景](assets/examples/rc-ladder-e6d4e4ec1974.webp)](assets/examples/rc-ladder-e6d4e4ec1974.webp) |
+| [![流程图近景：节点、箭头和标签随纸面透视倾斜](assets/examples/process-states-detail-4d6d2092bf9d.webp)](assets/examples/process-states-detail-4d6d2092bf9d.webp) | [![电路图近景：开关、电阻、电容和电源落在点线之间](assets/examples/rc-circuit-detail-cac3dc4f1dee.webp)](assets/examples/rc-circuit-detail-cac3dc4f1dee.webp) |
 
-| 公式、电路与表格 | 《钱塘湖春行》 |
-| --- | --- |
-| [![横线纸上的 RC 网络、桥式整流、概率分布表、化学式和微积分](docs/assets/images/panache-showcase.webp)](docs/assets/images/panache-showcase.webp) | [![手写的《钱塘湖春行》](assets/examples/spring-at-qiantang-lake-6806782d66f9.webp)](assets/examples/spring-at-qiantang-lake-6806782d66f9.webp) |
+这些样张都由 AI 客户端调用 Panache 写在手机拍的作业纸上：逐行贴着纸上横线起笔，随拍摄角度透视，照片远处的失焦也会落到字迹上。表格、流程图和电路图由引擎直接画出。字体为李国夫手写体，点击可看原尺寸。
 
 ## 公式与 TeX 扩展包
 
 公式直接用 LaTeX 书写。十个内置扩展包默认启用，涵盖化学反应箭头、边框与堆叠、概率统计、线性代数、微积分与物理、离散数学与逻辑、工程单位、热化学与电化学、电路与信号处理，以及量子与张量记号。
 
-课程里的专用写法可以做成 JSON 扩展包导入。在「演练场」输入片段，即可并排对照公式预览和真实手写效果，确认后插入编辑器。
+在「扩展包库」开关、导入或导出扩展包。课程里的专用写法可以在「创建与编辑」用表单或 JSON 写成新扩展包，边写边看公式预览和校验结果。在「演练场」输入片段，即可并排对照公式预览和真实手写效果，确认后插入编辑器。
 
-[![TeX 扩展包演练场：左侧是公式预览，右侧是带条件的反应箭头的真实手写预览](docs/assets/images/panache-tex-playground-7b04fb9a7eb5.webp)](docs/assets/images/panache-tex-playground-7b04fb9a7eb5.webp)
+| 扩展包库 | 创建与编辑 | 演练场 |
+| --- | --- | --- |
+| [![扩展包库：十个内置扩展包全部启用，可开关、导入和导出](docs/assets/images/panache-tex-library-38e655cee64f.webp)](docs/assets/images/panache-tex-library-38e655cee64f.webp) | [![创建与编辑：用表单定义反应箭头命令，右侧实时显示公式预览和校验结果](docs/assets/images/panache-tex-editor-5526a6179c84.webp)](docs/assets/images/panache-tex-editor-5526a6179c84.webp) | [![演练场：左侧是公式预览，右侧是带条件的反应箭头的真实手写预览](docs/assets/images/panache-tex-playground-7b04fb9a7eb5.webp)](docs/assets/images/panache-tex-playground-7b04fb9a7eb5.webp) |
 
 [扩展包指南](docs/tex-packages.md) · [公式支持范围](docs/math-support.md)
-
-## 展示视频
-
-[▶ 观看《让文字落在纸上》展示视频（72 秒）](https://heliannuits.me/Panache/assets/panache-promo-6757a4fb253766.mp4)
-
-[![播放 Panache 横屏展示视频](docs/assets/images/panache-poem-banner.png)](https://heliannuits.me/Panache/assets/panache-promo-6757a4fb253766.mp4)
 
 ## 用 AI 客户端生成手写稿
 
