@@ -1,7 +1,8 @@
+import '../tex_packages/tex_package_syntax.dart';
 import 'physics_latex.dart';
 import 'siunitx_latex.dart';
 
-String normalizeCourseLatex(String source) {
+String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) {
   source = normalizePhysicsLatex(source);
   final out = StringBuffer();
   var cursor = 0;
@@ -30,7 +31,7 @@ String normalizeCourseLatex(String source) {
       case 'text' || 'textrm' || 'textbf' || 'textit' || 'texttt' || 'verb':
         replacement = null;
       case 'ce':
-        replacement = _chemicalFormula(first.body);
+        replacement = _chemicalFormula(first.body, enableReactionArrows);
       case 'num':
         replacement = normalizeSiNumber(first.body);
       case 'si' || 'unit':
@@ -170,7 +171,7 @@ String? _chemicalSpeciesBody(String value) {
   return result.toString();
 }
 
-String? _chemicalFormula(String source) {
+String? _chemicalFormula(String source, bool enableReactionArrows) {
   if (source.length > 4096 || source.trim().isEmpty) return null;
   const arrows = {
     '->': r'\rightarrow',
@@ -182,10 +183,28 @@ String? _chemicalFormula(String source) {
   final parts = <String>[];
   var cursor = 0;
   final value = source.trim();
+  final conditions = <int, String>{};
   for (final match in delimiter.allMatches(value)) {
+    if (match.start < cursor) continue;
     parts.add(value.substring(cursor, match.start));
     parts.add(match[1] ?? match[2]!);
     cursor = match.end;
+    if (enableReactionArrows && match[1] != null) {
+      final labels = <String>[];
+      while (labels.length < 2 && value.startsWith('[', cursor)) {
+        final arg = readTexArgument(value, cursor, optional: true);
+        if (arg == null || arg.body.length > 256 ||
+            RegExp(r'\\SI(?![A-Za-z])|[\x00-\x1f\x7f]').hasMatch(arg.body)) {
+          return null;
+        }
+        labels.add(_chemicalSpecies(arg.body) ?? arg.body);
+        cursor = arg.end;
+      }
+      if (labels.isNotEmpty) {
+        final above = labels.first, below = labels.elementAtOrNull(1) ?? '';
+        conditions[parts.length - 1] = '\\cearrow{${match[1]}}{$above}{$below}';
+      }
+    }
   }
   parts.add(value.substring(cursor));
   if (parts.length > 127) return null;
@@ -193,7 +212,7 @@ String? _chemicalFormula(String source) {
   for (var index = 0; index < parts.length; index++) {
     final part = parts[index];
     if (index.isOdd) {
-      final op = part == '+' ? '+' : arrows[part];
+      final op = conditions[index] ?? (part == '+' ? '+' : arrows[part]);
       if (op == null) return null;
       result.add(op);
     } else {
