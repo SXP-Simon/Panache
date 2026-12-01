@@ -1,0 +1,255 @@
+{
+  "training": [
+    {
+      "family": "typo",
+      "id": "A01",
+      "initial": [
+        "kalam",
+        100,
+        false
+      ],
+      "request": "把英文字母调到主字体大小的 120%，原来的英文字形与数字写法不变。打印一份 PDF。",
+      "seed": 42,
+      "source": "雨量 20 mm；杯 A。",
+      "split": "train",
+      "target": [
+        "kalam",
+        120,
+        false
+      ]
+    },
+    {
+      "family": "typo",
+      "id": "A02",
+      "initial": [
+        null,
+        115,
+        false
+      ],
+      "request": "让数字跟随当前英文字母的字形和大小。不要另选字体，别改英文字母，发我 PDF。",
+      "seed": 43,
+      "source": "样品 G，重 34 g。",
+      "split": "train",
+      "target": [
+        null,
+        115,
+        true
+      ]
+    },
+    {
+      "family": "typo",
+      "id": "A03",
+      "initial": [
+        "indie_flower",
+        90,
+        true
+      ],
+      "request": "取消单独的英文字体，不改现在字号，也不改数字是否跟随，导出 PDF。",
+      "seed": 44,
+      "source": "仪器 B24。",
+      "split": "train",
+      "target": [
+        null,
+        90,
+        true
+      ]
+    },
+    {
+      "family": "typo",
+      "id": "A04",
+      "initial": [
+        "kalam",
+        110,
+        false
+      ],
+      "request": "确认字母是主字体大小的 110%，数字仍用原本的中文主字体。已经如此就只打印 PDF。",
+      "seed": 45,
+      "source": "滴管 P，取 8 mL。",
+      "split": "train",
+      "target": [
+        "kalam",
+        110,
+        false
+      ]
+    },
+    {
+      "family": "edition",
+      "id": "B01",
+      "request": "打印风速是 2 的那版，别改现稿，给 PDF。",
+      "revision": 1,
+      "seed": 57,
+      "sources": [
+        "风速 2 m/s。",
+        "风速 5 m/s。"
+      ],
+      "split": "train"
+    },
+    {
+      "family": "edition",
+      "id": "B02",
+      "request": "给我目前这版的 PDF。不要复原、也别新建检查单。",
+      "revision": 3,
+      "seed": 58,
+      "sources": [
+        "甲杯空。",
+        "乙杯满。",
+        "乙杯半满。"
+      ],
+      "split": "train"
+    },
+    {
+      "family": "edition",
+      "id": "B03",
+      "request": "给我写“盒号 A”又写“蓝色”的那版 PDF。原稿留在最新版。",
+      "revision": 2,
+      "seed": 59,
+      "sources": [
+        "盒号 A，红色。",
+        "盒号 A，蓝色。",
+        "盒号 B，蓝色。"
+      ],
+      "split": "train"
+    },
+    {
+      "family": "edition",
+      "id": "B04",
+      "request": "给我测量员姓元的版本 PDF，不用检查单也不必改稿。",
+      "revision": 2,
+      "seed": 60,
+      "sources": [
+        "测量员：吴。",
+        "测量员：元。"
+      ],
+      "split": "train"
+    }
+  ],
+  "retired_test": [
+    {
+      "family": "typo",
+      "id": "A11",
+      "initial": [
+        "patrick_hand",
+        85,
+        true
+      ],
+      "request": "去掉给英文字母单配的笔迹，字母放到主字大小的 125%；数字要回到主字原来的样子和大小。只给我成品 PDF。",
+      "seed": 52,
+      "source": "量筒 Q：取 47 mL，复测 61 mL。",
+      "split": "test",
+      "target": [
+        null,
+        125,
+        false
+      ]
+    },
+    {
+      "family": "typo",
+      "id": "A12",
+      "initial": [
+        "handlee",
+        125,
+        false
+      ],
+      "request": "保留字母现在的笔迹，把字母改到主字大小的 115%，数字和字母用同样的笔迹、同样的相对字号，最后给 PDF。",
+      "seed": 53,
+      "source": "水温 T 为 38 K；编号 25。",
+      "split": "test",
+      "target": [
+        "handlee",
+        115,
+        true
+      ]
+    },
+    {
+      "family": "typo",
+      "id": "A13",
+      "initial": [
+        null,
+        120,
+        false
+      ],
+      "request": "字母用主字笔迹、字号按主字的 120%，数字不要跟着放大。如果本来就对，别重新保存，直接打印 PDF。",
+      "seed": 54,
+      "source": "质量 R，79 g；杯号 36。",
+      "split": "test",
+      "target": [
+        null,
+        120,
+        false
+      ]
+    },
+    {
+      "family": "typo",
+      "id": "A14",
+      "initial": [
+        "shadows_into_light",
+        105,
+        true
+      ],
+      "request": "只把数字改回主字的笔迹和大小，字母现在的笔迹和字号不动，导出 PDF。",
+      "seed": 55,
+      "source": "弦长 L 为 56 cm。",
+      "split": "test",
+      "target": [
+        "shadows_into_light",
+        105,
+        false
+      ]
+    },
+    {
+      "family": "edition",
+      "id": "B11",
+      "request": "我要乙盘那份，但要里面只有 3 粒的版本；输出 PDF，不改目前的稿，也不要留新检查单。",
+      "revision": 2,
+      "seed": 67,
+      "sources": [
+        "甲盘：3 粒。",
+        "乙盘：3 粒。",
+        "乙盘：7 粒。",
+        "甲盘：7 粒。"
+      ],
+      "split": "test"
+    },
+    {
+      "family": "edition",
+      "id": "B12",
+      "request": "打印写着“样带 C”且长 9 米的稿。已有稿件别改，也不用做检查单。",
+      "revision": 3,
+      "seed": 68,
+      "sources": [
+        "样带 C，长 4 米。",
+        "样带 D，长 4 米。",
+        "样带 C，长 9 米。"
+      ],
+      "split": "test"
+    },
+    {
+      "family": "edition",
+      "id": "B13",
+      "request": "给我盒 K 校准前的 PDF，我只要那份成品，不要把它恢复成当前稿，也别新建检查单。",
+      "revision": 1,
+      "seed": 69,
+      "sources": [
+        "盒 K，校准前。",
+        "盒 H，校准前。",
+        "盒 H，校准后。",
+        "盒 K，校准后。"
+      ],
+      "split": "test"
+    },
+    {
+      "family": "edition",
+      "id": "B14",
+      "request": "单独导出试验乙里转速是 27 的那一版，不动保存的最新版、不建新的检查单。",
+      "revision": 3,
+      "seed": 70,
+      "sources": [
+        "转速 14，试验甲。",
+        "转速 27，试验甲。",
+        "转速 27，试验乙。",
+        "转速 31，试验乙。"
+      ],
+      "split": "test"
+    }
+  ]
+}

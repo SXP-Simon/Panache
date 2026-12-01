@@ -140,6 +140,9 @@ struct Observed {
     stopped: i64,
     delivered: i64,
     pixel_matched_deliveries: i64,
+    first_pixel_matched_deliveries: i64,
+    published_exports: i64,
+    tasks_with_multiple_published_exports: i64,
     non_monotonic_selections: i64,
     total_steps: usize,
     mean_steps: f64,
@@ -159,10 +162,15 @@ fn summarize_tasks<'a>(db: &Connection, tasks: impl Iterator<Item = &'a Task>) -
     };
     let mut drafts = HashSet::new();
     let mut stmt = db.prepare(
-        "SELECT count(*)>0,coalesce(max(r.pixel_matched=1),0),
+        "WITH deliveries AS (
+             SELECT r.rowid AS seq, r.pixel_matched AS matched
+             FROM rsi_exports r JOIN export_files e ON e.id=r.export_id
+             WHERE r.task_id=?1 AND e.published=1
+         )
+         SELECT count(*), coalesce(max(matched=1),0),
+             coalesce((SELECT matched=1 FROM deliveries ORDER BY seq LIMIT 1),0),
              (SELECT count(*) FROM rsi_previews WHERE task=?1)
-         FROM rsi_exports r JOIN export_files e ON e.id=r.export_id
-         WHERE r.task_id=?1 AND e.published=1",
+         FROM deliveries",
     )?;
     for t in tasks {
         result.tasks += 1;
@@ -181,10 +189,15 @@ fn summarize_tasks<'a>(db: &Connection, tasks: impl Iterator<Item = &'a Task>) -
                 _ => {}
             }
         }
-        let (delivered, matched, previews): (i64, i64, i64) =
-            stmt.query_row([&t.task_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-        result.delivered += delivered;
+        let (exports, matched, first_matched, previews): (i64, i64, i64, i64) = stmt
+            .query_row([&t.task_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?;
+        result.delivered += i64::from(exports > 0);
         result.pixel_matched_deliveries += matched;
+        result.first_pixel_matched_deliveries += first_matched;
+        result.published_exports += exports;
+        result.tasks_with_multiple_published_exports += i64::from(exports > 1);
         result.total_previews += previews;
     }
     result.distinct_drafts = drafts.len();
@@ -390,6 +403,9 @@ impl Drafts {
             "baseline":base,"candidate":cand,"delta":{
                 "selected":cand.selected-base.selected, "delivered":cand.delivered-base.delivered,
                 "pixel_matched_deliveries":cand.pixel_matched_deliveries-base.pixel_matched_deliveries,
+                "first_pixel_matched_deliveries":cand.first_pixel_matched_deliveries-base.first_pixel_matched_deliveries,
+                "published_exports":cand.published_exports-base.published_exports,
+                "tasks_with_multiple_published_exports":cand.tasks_with_multiple_published_exports-base.tasks_with_multiple_published_exports,
                 "mean_steps":hundredths(cand.mean_steps-base.mean_steps),
                 "non_monotonic_selections":cand.non_monotonic_selections-base.non_monotonic_selections
             }});

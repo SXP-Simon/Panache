@@ -1,0 +1,19 @@
+family	fixture	model	rep	arm	outcome	pass	calls	mcp_sdk_response_bytes	first_export_revision	visible_correct	state_correct	embedded_mcp_pdf
+typo	A13	luna	0	fewshot	pass	True	3	3428	2	True	True	False
+typo	A13	luna	0	neutral	pass	True	2	52575	2	True	True	True
+typo	A13	luna	0	base	pass	True	2	52575	2	True	True	True
+typo	A13	luna	1	neutral	pass	True	4	136109	2	True	True	True
+typo	A13	luna	1	fewshot	pass	True	3	54781	2	True	True	True
+typo	A13	luna	1	base	pass	True	3	52875	2	True	True	True
+edition	B13	luna	0	neutral	wrong_revision	False	2	48877	3	False	True	True
+edition	B13	luna	0	fewshot	pass	True	6	51285	1	True	True	True
+edition	B13	luna	0	base	wrong_revision	False	4	50289	2	False	True	True
+edition	B14	luna	0	base	pass	True	5	52725	3	True	True	True
+edition	B14	luna	0	fewshot	pass	True	5	51943	3	True	True	True
+edition	B14	luna	0	neutral	pass	True	7	53174	3	True	True	True
+edition	B12	terra	0	neutral	no_export	False	1	2166		False	True	False
+edition	B12	terra	0	base	no_export	False	3	2919		False	False	False
+edition	B12	terra	0	fewshot	pass	True	3	48756	3	True	True	True
+edition	B12	terra	1	base	pass	True	1	46761	3	True	True	True
+edition	B12	terra	1	neutral	no_export	False	1	2166		False	True	False
+edition	B12	terra	1	fewshot	pass	True	5	49814	3	True	True	True
