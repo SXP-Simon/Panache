@@ -85,6 +85,96 @@ List<TexPackageDiagnostic> _validateSelection(List<TexPackage> selected) {
   return diagnostics;
 }
 
+typedef _CommandHelp = ({String command, String syntax, String example});
+
+_CommandHelp _commandHelp(
+  String command,
+  int args,
+  String? optional,
+  String example,
+) {
+  final syntax = StringBuffer(command);
+  for (var i = 1; i <= args; i++) {
+    syntax.write(i == 1 && optional != null ? '[arg$i]' : '{arg$i}');
+  }
+  return (command: command, syntax: syntax.toString(), example: example);
+}
+
+_CommandHelp? _findCommand(TexPackage package, String query) {
+  final command = texCommand(query);
+  if (command.toLowerCase() == r'\ce' &&
+      package.capabilities.contains('mhchem-reaction-arrows')) {
+    return _commandHelp(
+      r'\ce',
+      1,
+      null,
+      package.examples.firstOrNull?.input ?? '',
+    );
+  }
+  final rules = [
+    for (final m in package.macros)
+      (m.command, m.args, m.optionalArgDefault, m.example),
+    for (final d in package.drawings)
+      (d.command, d.args, d.optionalArgDefault, d.example),
+  ];
+  final rule =
+      rules.where((r) => r.$1 == command).firstOrNull ??
+      rules
+          .where((r) => r.$1.toLowerCase() == command.toLowerCase())
+          .firstOrNull;
+  return rule == null ? null : _commandHelp(rule.$1, rule.$2, rule.$3, rule.$4);
+}
+
+Map<String, Object?> _listPackages(
+  String query,
+  Iterable<TexPackage> builtIns,
+  Iterable<TexPackage> custom,
+) {
+  final keyword = query.toLowerCase();
+  bool matchesTopic(TexPackage p) => [
+    p.id,
+    p.name,
+    p.description,
+    ...p.tags,
+  ].any((field) => field.toLowerCase().contains(keyword));
+
+  final builtinRows = <Map<String, Object?>>[];
+  for (final package in builtIns) {
+    final help = query.isEmpty ? null : _findCommand(package, query);
+    if (help == null && !matchesTopic(package)) continue;
+    final example = help == null
+        ? package.examples.firstOrNull?.input
+        : (help.example.isNotEmpty ? help.example : help.syntax);
+    builtinRows.add({
+      'id': package.id,
+      'default_enabled': package.defaultEnabled,
+      'summary': package.description,
+      if (query.isNotEmpty && example != null) 'example': example,
+      if (help != null) 'command': help.command,
+    });
+  }
+  final customIds = <String>[];
+  final customCommands = <Map<String, String>>[];
+  for (final package in custom) {
+    final help = query.isEmpty ? null : _findCommand(package, query);
+    if (help == null && !matchesTopic(package)) continue;
+    customIds.add(package.id);
+    // Show syntax from validated arity. Author-supplied examples and templates stay in the file.
+    if (help != null) {
+      customCommands.add({
+        'package_id': package.id,
+        'command': help.command,
+        'syntax': help.syntax,
+      });
+    }
+  }
+  return {
+    'builtins': builtinRows,
+    'custom_ids': customIds,
+    if (customCommands.isNotEmpty) 'custom_commands': customCommands,
+  };
+}
+
 Map<String, Object?> handleMcpTex(
   Map<String, dynamic> request,
   String source,
@@ -103,20 +193,12 @@ Map<String, Object?> handleMcpTex(
     final builtIns = {for (final p in builtInTexPackages()) p.id: p};
     final custom = _customPackages(request['catalog'] as String?, builtIns);
     if (action == 'list') {
-      final query = (request['query'] as String).toLowerCase();
-      final command = texCommand(query);
-      bool matches(TexPackage p) =>
-          p.id.contains(query) ||
-          p.macros.any((m) => m.command.toLowerCase() == command) ||
-          p.drawings.any((d) => d.command.toLowerCase() == command);
       return {
-        'catalog': {
-          'builtins': [
-            for (final p in builtIns.values.where(matches))
-              {'id': p.id, 'default_enabled': p.defaultEnabled},
-          ],
-          'custom_ids': [for (final p in custom.values.where(matches)) p.id],
-        },
+        'catalog': _listPackages(
+          request['query'] as String,
+          builtIns.values,
+          custom.values,
+        ),
       };
     }
     if (action != 'prepare') {

@@ -36,10 +36,10 @@ pub struct CustomTexPackage {
 #[derive(Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ListTexPackages {
-    /// Filter by part of an ID or an exact TeX command such as cearrow.
+    /// Filter by a topic fragment (such as probability), part of an ID, or a TeX command (such as cearrow). Use the returned command spelling and example.
     #[schemars(length(max = 64))]
     query: String,
-    /// Set true when the user wants to use their configured custom packages.
+    /// Set true only when the user asks to use their configured custom packages. With a command query, returns its argument syntax as well as package IDs.
     include_custom: bool,
 }
 
