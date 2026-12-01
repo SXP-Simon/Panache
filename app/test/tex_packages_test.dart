@@ -1,7 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_math_fork/flutter_math.dart' show Math;
 
 import 'package:flutter_math_fork/tex.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:handwriting_app/screens/dialogs/tex_packages/package_display.dart';
 import 'package:handwriting_app/tex_packages/tex_package.dart';
 import 'package:handwriting_app/tex_packages/tex_package_builtins.dart';
 import 'package:handwriting_app/tex_packages/tex_package_engine.dart';
@@ -219,17 +224,64 @@ void main() {
     }
   });
 
+  test('all ten defaults compile together and with the community packages', () {
+    expect(packages, hasLength(10));
+    for (final package in packages) {
+      expect(package.defaultEnabled, isTrue, reason: package.id);
+      final names = package.name.split(' / ');
+      expect(names, hasLength(2));
+      expect(displayPackageName(package, const Locale('zh')), names.first);
+      expect(displayPackageName(package, const Locale('en')), names.last);
+    }
+    expect(CompiledTexPackages.compile(packages).diagnostics, isEmpty);
+    final community = <TexPackage>[];
+    for (final file in Directory('../examples/tex-packages').listSync().whereType<File>()) {
+      if (!file.path.endsWith('.panache-tex.json')) continue;
+      final bundle = parseTexPackageBundleJson(file.readAsStringSync());
+      expect(bundle.diagnostics, isEmpty, reason: file.path);
+      community.addAll(bundle.packages);
+    }
+    expect(community.map((p) => p.id), containsAll([
+      'community.quantum-mechanics', 'community.control-theory', 'community.organic-chemistry',
+    ]));
+    expect(CompiledTexPackages.compile([...packages, ...community]).diagnostics, isEmpty);
+  });
+
+  test('default packages preserve native commands', () {
+    for (final formula in [
+      r'\dv{f}{x}', r'\pdv[2]{u}{x}', r'\abs{x}', r'\norm{v}',
+      r'\SI{9.81}{\metre\per\second\squared}', r'\qty{4.7}{\kilo\ohm}',
+      r'\si{\metre}', r'\unit{\second}', r'\num{12}',
+      r'\ce{2H2 + O2 -> 2H2O}', r'\bra{\psi}', r'\ket{\phi}', r'\braket{\psi|\phi}',
+    ]) {
+      final raw = math(formula);
+      final result = convertLatexDetailed(raw, packages: packages);
+      expect(result.formulasConverted, 1, reason: formula);
+      expect(result.output, convertLatex(raw), reason: formula);
+    }
+  });
+
   for (final package in packages) {
-    for (final example in package.examples) {
-      test('${package.id} ${example.input}', () {
-        final raw = math(example.input);
-        final report = convertLatexDetailed(raw, packages: [package]);
-        expect(report.formulasConverted, 1, reason: report.diagnostics.map((d) => d.message).join(', '));
-        expect(report.formulasFallback, 0);
-        expect(report.output, isNot(raw));
-        expect(report.output, isNot(contains('PNCHDRW')));
-        final preview = prepareFormulaForPreview(example.input, packages: [package]);
-        TexParser(preview, const TexParserSettings(throwOnError: true, strict: Strict.ignore)).parse();
+    final examples = {
+      ...package.examples.map((e) => e.input),
+      ...package.macros.map((m) => m.example),
+      ...package.drawings.map((d) => d.example),
+    };
+    for (final example in examples) {
+      test('${package.id} $example', () {
+        final raw = math(example);
+        for (final active in [[package], packages]) {
+          final report = convertLatexDetailed(raw, packages: active);
+          expect(report.diagnostics, isEmpty);
+          expect(report.output.trim(), isNotEmpty);
+          expect(report.formulasConverted, 1);
+          expect(report.formulasFallback, 0);
+          expect(report.output, isNot(raw));
+          expect(report.output, isNot(contains('PNCHDRW')));
+          final preview = prepareFormulaForPreview(example, packages: active);
+          expect(Math.tex(preview).parseError, isNull);
+          TexParser(preview, const TexParserSettings(throwOnError: true, strict: Strict.ignore)).parse();
+        }
       });
     }
   }

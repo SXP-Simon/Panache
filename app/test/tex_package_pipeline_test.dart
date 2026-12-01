@@ -25,11 +25,12 @@ const custom = TexPackage(
 const chemistryId = 'panache.mhchem-arrows';
 
 void main() {
+  final builtinIds = builtInTexPackages().map((p) => p.id).toSet();
   test(
     'store validates imports, preserves order and invalidates its cache',
     () {
       final store = TexPackageStore();
-      expect(store.enabledIds, {chemistryId});
+      expect(store.enabledIds, builtinIds);
       final initial = store.compiled;
       expect(store.compiled, same(initial));
       final reserved = custom.copyWith(id: chemistryId);
@@ -44,7 +45,7 @@ void main() {
       expect(imported.diagnostics.single.severity, TexDiagnosticSeverity.error);
       expect(imported.imported.single.id, custom.id);
       expect(store.compiled, isNot(same(initial)));
-      expect(store.activePackages.map((p) => p.id), [chemistryId, custom.id]);
+      expect(store.activePackages.map((p) => p.id), [...builtinIds, custom.id]);
       expect(jsonDecode(store.exportJson(ids: [custom.id])), custom.toJson());
       expect(
         jsonDecode(store.exportJson(ids: [chemistryId, custom.id]))['packages'],
@@ -65,7 +66,7 @@ void main() {
       expect(restored.enabledIds, isEmpty);
       store.resetToDefaults();
       expect(store.customPackages, isEmpty);
-      expect(store.enabledIds, {chemistryId});
+      expect(store.enabledIds, builtinIds);
     },
   );
 
@@ -132,7 +133,9 @@ void main() {
       final first = Workspace(storage: storage, api: ControlledApi());
       await first.initialize();
       first.text = r'$\expect{X}$';
-      first.setTexPackageEnabled(chemistryId, false);
+      for (final id in builtinIds) {
+        first.setTexPackageEnabled(id, false);
+      }
       expect(
         first.importTexPackagesJson(custom.toPrettyJson()).diagnostics,
         isEmpty,
@@ -160,7 +163,7 @@ void main() {
       );
       second.resetTexPackagesToDefaults();
       expect(await second.persistDraft(), isTrue);
-      expect(second.enabledTexPackageIds, {chemistryId});
+      expect(second.enabledTexPackageIds, builtinIds);
       expect(second.allTexPackages.any((p) => p.id == custom.id), isFalse);
       second.dispose();
 

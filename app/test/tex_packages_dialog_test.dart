@@ -95,14 +95,15 @@ void main() {
     t,
   ) async {
     await host(t, (c) => showTexPackagesDialog(c, workspace: w));
-    await t.tap(find.byType(Switch).first);
-    await t.pumpAndSettle();
-    expect(w.enabledTexPackageIds, isEmpty);
+    expect(w.enabledTexPackageIds, hasLength(10));
     await t.enterText(
       field('Search names, IDs, descriptions or commands'),
       'probability',
     );
     await t.pumpAndSettle();
+    await t.tap(find.byType(Switch));
+    await t.pumpAndSettle();
+    expect(w.enabledTexPackageIds, isNot(contains('panache.probability')));
     await press(t, 'Create a copy');
     await t.enterText(field('Name').first, 'Course statistics');
     final template = field('Expansion template');
@@ -110,7 +111,7 @@ void main() {
     await t.enterText(template.first, 'Z(#1)');
     await press(t, 'Save and enable');
     expect(find.text('Library').hitTestable(), findsOneWidget);
-    expect(w.activeTexPackages.single.name, 'Course statistics');
+    expect(w.activeTexPackages.map((p) => p.name), contains('Course statistics'));
     expect(convertLatex(r'\expect{x}', packages: w.activeTexPackages), 'Z(x)');
     await reveal(t, find.text('Course statistics'));
   });
@@ -264,7 +265,7 @@ void main() {
             locale: Locale(lang),
           );
           final l = AppLocalizations.of(t.element(find.byType(TabBar)))!;
-          final name = lang == 'en' ? 'Chemical Reaction Arrows' : '化学反应箭头';
+          final name = lang == 'en' ? 'mhchem Reaction Arrows' : '化学反应箭头';
           await reveal(t, find.text(name));
           expect(find.text(w.activeTexPackages.first.name), findsNothing);
           expect(t.takeException(), isNull);
@@ -289,10 +290,10 @@ void main() {
     w.saveCustomTexPackage(imported, enabled: false);
     await host(t, (c) => showTexPackagesDialog(c, workspace: w));
     for (final (label, expected) in [
-      ('Enabled · 1', 'Chemical Reaction Arrows'),
+      ('Enabled · 10', 'mhchem Reaction Arrows'),
       ('Custom · 1', 'Lab notes'),
-      ('Built-in · 6', 'Chemical Reaction Arrows'),
-      ('All · 7', 'Chemical Reaction Arrows'),
+      ('Built-in · 10', 'mhchem Reaction Arrows'),
+      ('All · 11', 'mhchem Reaction Arrows'),
     ]) {
       await press(t, label);
       expect(
@@ -301,7 +302,7 @@ void main() {
       );
       expect(find.text(expected), findsOneWidget);
       if (label.startsWith('Custom')) {
-        expect(find.text('Chemical Reaction Arrows'), findsNothing);
+        expect(find.text('mhchem Reaction Arrows'), findsNothing);
       }
     }
     await t.enterText(
@@ -312,7 +313,7 @@ void main() {
     expect(find.text('No matching packages'), findsOneWidget);
     await t.tap(find.byTooltip('Clear search'));
     await t.pumpAndSettle();
-    expect(find.text('Chemical Reaction Arrows'), findsOneWidget);
+    expect(find.text('mhchem Reaction Arrows'), findsOneWidget);
   });
   testWidgets('Connected playground renders its own debounced PNG', (t) async {
     final api = ControlledApi();
@@ -526,7 +527,7 @@ void main() {
       ),
     );
     expect(
-      find.widgetWithText(Chip, 'Chemical Reaction Arrows'),
+      find.widgetWithText(Chip, 'mhchem Reaction Arrows'),
       findsOneWidget,
     );
     await press(t, 'Manage TeX packages');

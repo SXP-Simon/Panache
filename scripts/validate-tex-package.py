@@ -10,6 +10,7 @@ from pathlib import Path
 BUILTINS = {
     "panache.mhchem-arrows", "panache.boxed", "panache.probability",
     "panache.linear-algebra", "panache.calculus-physics", "panache.logic-sets",
+    "panache.siunitx-extra", "panache.thermochem", "panache.ee-signals", "panache.quantum-dirac",
 }
 ARROWS = {"->", "<-", "<->", "<=>", "=>", "<=", "<==>"}
 CHEMISTRY = "mhchem-reaction-arrows"
