@@ -75,12 +75,20 @@ class FinePose {
   }
 }
 
+typedef FineFrame = ({
+  ui.Image image,
+  Map<int, FineAdjustment> edits,
+  InkLook look,
+});
+
 typedef _Shape = ({
   double thickness,
   double softness,
   int opacity,
   FineOpacityRamp? ramp,
 });
+
+typedef _Mask = ({_Shape shape, Uint8List base, Uint8List pixels});
 
 _Shape _shape(InkLook look, FineAdjustment? edit) => (
   opacity: edit?.opacity ?? 100,
@@ -126,7 +134,7 @@ class FineRaster {
   late final Uint8List _displayPixels;
   late final int _displayWidth;
   final _slots = <int, ({int x, int y})>{};
-  final _masks = <int, ({_Shape shape, Uint8List pixels})>{};
+  final _masks = <int, _Mask>{};
   InkLook? _look;
   ui.Image? _displayAtlas;
   bool _disposed = false;
@@ -160,19 +168,31 @@ class FineRaster {
     }
   }
 
-  Uint8List _mask(FineGlyph glyph, InkLook look, _Shape shape) {
+  Uint8List _shapeMask(FineGlyph glyph, _Shape shape) {
     final mask = Uint8List(glyph.width * glyph.height);
     for (var y = 0; y < glyph.height; y++) {
       final start = (glyph.ay + y) * _width + glyph.ax;
       mask.setRange(y * glyph.width, (y + 1) * glyph.width, _pixels, start);
     }
-    final shaped = shapeInkAlpha(
+    return shapeInkAlpha(
       (alpha: mask, width: glyph.width, height: glyph.height),
       shape.thickness,
       shape.softness,
     );
+  }
+
+  _Mask _mask(FineGlyph glyph, InkLook look, _Shape shape) {
+    final cached = _masks[glyph.id];
+    final base =
+        cached != null &&
+            cached.shape.thickness == shape.thickness &&
+            cached.shape.softness == shape.softness
+        ? cached.base
+        : _shapeMask(glyph, shape);
     final opacity = look.opacity * (look.color >> 24 & 255);
+    var pixels = base;
     if (opacity != 25500 || shape.opacity != 100 || shape.ramp != null) {
+      pixels = Uint8List(base.length);
       for (var y = 0; y < glyph.height; y++) {
         var local = shape.opacity;
         if (shape.ramp case final r?) {
@@ -182,12 +202,12 @@ class FineRaster {
         }
         for (var x = 0; x < glyph.width; x++) {
           final i = y * glyph.width + x;
-          final alpha = (shaped[i] * opacity + 12750) ~/ 25500;
-          shaped[i] = (alpha * local + 50) ~/ 100;
+          final alpha = (base[i] * opacity + 12750) ~/ 25500;
+          pixels[i] = (alpha * local + 50) ~/ 100;
         }
       }
     }
-    return shaped;
+    return (shape: shape, base: base, pixels: pixels);
   }
 
   Future<void> prepare(InkLook look, Map<int, FineAdjustment> edits) async {
@@ -198,13 +218,13 @@ class FineRaster {
       final shape = _shape(base, edits[glyph.id]);
       if (!rebuild && _masks[glyph.id]?.shape == shape) continue;
       final mask = _mask(glyph, base, shape);
-      _masks[glyph.id] = (shape: shape, pixels: mask);
+      _masks[glyph.id] = mask;
       changed = true;
       final slot = _slots[glyph.id]!;
       for (var y = 0; y < glyph.height; y++) {
         final start = ((slot.y + y) * _displayWidth + slot.x) * 4;
         for (var x = 0; x < glyph.width; x++) {
-          _displayPixels[start + x * 4 + 3] = mask[y * glyph.width + x];
+          _displayPixels[start + x * 4 + 3] = mask.pixels[y * glyph.width + x];
         }
       }
     }
@@ -223,7 +243,76 @@ class FineRaster {
     _look = look;
   }
 
-  void paint(ui.Canvas canvas, Map<int, FineAdjustment> edits, InkLook look) {
+  void paint(
+    ui.Canvas canvas,
+    Map<int, FineAdjustment> edits,
+    InkLook look, {
+    FineFrame? committed,
+  }) {
+    final display = ui.Paint()..filterQuality = ui.FilterQuality.low;
+    final pageBounds = ui.Rect.fromLTWH(
+      0,
+      0,
+      paper.width.toDouble(),
+      paper.height.toDouble(),
+    );
+    ui.Rect? dirty;
+    for (final glyph in page.glyphs) {
+      final edit = edits[glyph.id];
+      if (committed != null &&
+          committed.look == look &&
+          committed.edits[glyph.id] == edit) {
+        continue;
+      }
+      var rect = FinePose(glyph, edit).paintBounds;
+      if (committed != null) {
+        rect = rect.expandToInclude(
+          FinePose(glyph, committed.edits[glyph.id]).paintBounds,
+        );
+      }
+      rect = rect.intersect(pageBounds);
+      if (!rect.isEmpty) dirty = dirty?.expandToInclude(rect) ?? rect;
+    }
+    final background = committed?.image ?? paper;
+    if (dirty == null) {
+      canvas.drawImage(background, ui.Offset.zero, display);
+      return;
+    }
+    // Rasterize at paper resolution before zooming. One pixel covers the display
+    // filter's footprint and another supplies its samples at the patch boundary.
+    final patch = ui.Rect.fromLTRB(
+      dirty.left.floorToDouble(),
+      dirty.top.floorToDouble(),
+      dirty.right.ceilToDouble(),
+      dirty.bottom.ceilToDouble(),
+    ).inflate(1).intersect(pageBounds);
+    final samples = patch.inflate(1).intersect(pageBounds);
+    final recorder = ui.PictureRecorder();
+    final local = ui.Canvas(recorder)..translate(-samples.left, -samples.top);
+    _paintPaper(local, edits, look, samples);
+    final picture = recorder.endRecording();
+    final image = picture.toImageSync(
+      samples.width.toInt(),
+      samples.height.toInt(),
+    );
+    picture.dispose();
+    canvas.save();
+    canvas.clipRect(patch, clipOp: ui.ClipOp.difference, doAntiAlias: false);
+    canvas.drawImage(background, ui.Offset.zero, display);
+    canvas.restore();
+    canvas.save();
+    canvas.clipRect(patch, doAntiAlias: false);
+    canvas.drawImage(image, samples.topLeft, display);
+    canvas.restore();
+    image.dispose();
+  }
+
+  void _paintPaper(
+    ui.Canvas canvas,
+    Map<int, FineAdjustment> edits,
+    InkLook look,
+    ui.Rect samples,
+  ) {
     canvas.drawImage(paper, ui.Offset.zero, ui.Paint());
     final atlas = _displayAtlas;
     if (atlas == null) return;
@@ -236,6 +325,7 @@ class FineRaster {
     for (final glyph in page.glyphs) {
       final edit = edits[glyph.id];
       final pose = FinePose(glyph, edit);
+      if (!samples.overlaps(pose.paintBounds)) continue;
       final color = ui.Color(edit?.color ?? fineInkLook(glyph, paintLook).color)
           .withValues(alpha: 1);
       brush.colorFilter = ui.ColorFilter.mode(color, ui.BlendMode.srcIn);
@@ -302,7 +392,7 @@ class FineRaster {
       final cached = _masks[glyph.id];
       final mask = _look == look && cached?.shape == shape
           ? cached!.pixels
-          : _mask(glyph, baseLook, shape);
+          : _mask(glyph, baseLook, shape).pixels;
       for (
         var y = math.max(0, rect.top.floor());
         y < math.min(height, rect.bottom.ceil());

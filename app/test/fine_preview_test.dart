@@ -233,6 +233,101 @@ void main() {
     },
   );
 
+  testWidgets('zoomed drag and committed ink use the same paper pixels', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final atlas = img.Image(width: 9, height: 5, numChannels: 4);
+      for (var y = 1; y < 4; y++) {
+        for (final x in [1, 4, 7]) {
+          atlas.setPixelRgba(x, y, 255, 0, 0, 255);
+        }
+      }
+      final page = InkPage(
+        img.encodePng(img.Image(width: 24, height: 12, numChannels: 4)),
+        null,
+        fine: FinePage('0' * 64, img.encodePng(atlas), const [
+          FineGlyph(1, 4, 3, 3, 5, 0, 0, 7, null),
+          FineGlyph(2, 7, 3, 3, 5, 3, 0, 7, null),
+          FineGlyph(3, 19, 3, 3, 5, 6, 0, 7, null),
+        ]),
+      );
+      final raster = await FineRaster.decode(page);
+      final edits = FineEdits.fromJson({
+        'key': page.fine!.key,
+        'glyphs': [
+          {
+            'id': 1,
+            'dx': 2,
+            'dy': 0,
+            'scale': 100,
+            'angle': 0,
+            'opacity': 80,
+            'warp': [1, 0, .5, 0, 1, 0, 0, 0],
+          },
+        ],
+      }).glyphs;
+      const originalEdits = <int, FineAdjustment>{};
+      await raster.prepare(defaultInkLook, originalEdits);
+      final original = await raster.render(originalEdits, defaultInkLook);
+      await raster.prepare(defaultInkLook, edits);
+      final finalImage = await raster.render(edits, defaultInkLook);
+      try {
+        for (final scale in [.6, 1.0, 1.75, 2.0, 4.0]) {
+          Future<Uint8List> pixels({required bool dragging}) async {
+            final recorder = ui.PictureRecorder();
+            final canvas = Canvas(recorder)
+              ..translate(.25, .5)
+              ..scale(scale);
+            if (dragging) {
+              raster.paint(
+                canvas,
+                edits,
+                defaultInkLook,
+                committed: (
+                  image: original,
+                  edits: originalEdits,
+                  look: defaultInkLook,
+                ),
+              );
+            } else {
+              canvas.drawImage(
+                finalImage,
+                Offset.zero,
+                Paint()..filterQuality = FilterQuality.low,
+              );
+            }
+            final picture = recorder.endRecording();
+            final image = await picture.toImage(
+              (24 * scale + 1).ceil(),
+              (12 * scale + 1).ceil(),
+            );
+            try {
+              return (await image.toByteData())!.buffer.asUint8List();
+            } finally {
+              picture.dispose();
+              image.dispose();
+            }
+          }
+
+          final actual = await pixels(dragging: true);
+          final expected = await pixels(dragging: false);
+          for (var i = 3; i < actual.length; i += 4) {
+            expect(
+              actual[i],
+              closeTo(expected[i], 1),
+              reason: 'zoom $scale, byte $i',
+            );
+          }
+        }
+      } finally {
+        original.dispose();
+        finalImage.dispose();
+        raster.dispose();
+      }
+    });
+  });
+
   testWidgets(
     'saving a fine page preserves transparent paper and translucent ink',
     (tester) async {

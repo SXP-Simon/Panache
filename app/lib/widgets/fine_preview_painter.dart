@@ -1,5 +1,3 @@
-import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
 
 import '../models/fine_edit.dart';
@@ -10,7 +8,7 @@ import '../utils/fine_raster.dart';
 class FinePreviewPainter extends CustomPainter {
   FinePreviewPainter(
     this.raster,
-    this.image,
+    this.frame,
     this.look,
     this.edits, {
     required this.draft,
@@ -22,7 +20,7 @@ class FinePreviewPainter extends CustomPainter {
     required this.color,
   });
   final FineRaster raster;
-  final ui.Image image;
+  final FineFrame frame;
   final InkLook look;
   final Map<int, FineAdjustment> edits;
   final bool draft;
@@ -36,13 +34,13 @@ class FinePreviewPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
-    final fit = size.width / image.width;
+    final fit = size.width / frame.image.width;
     canvas.scale(fit);
     if (draft) {
-      raster.paint(canvas, edits, look);
+      raster.paint(canvas, edits, look, committed: frame);
     } else {
       canvas.drawImage(
-        image,
+        frame.image,
         Offset.zero,
         Paint()..filterQuality = FilterQuality.low,
       );
