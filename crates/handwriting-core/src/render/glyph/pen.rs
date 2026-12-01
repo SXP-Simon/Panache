@@ -18,6 +18,7 @@ pub(super) struct MathPen {
     pub naturalness: f32,
     pub seed: u64,
     pub(super) legacy_mask: bool,
+    pub(super) hand_drawn_greek: bool,
 }
 
 impl MathPen {
@@ -72,9 +73,9 @@ impl MathPen {
     }
 
     // 2026-12-02：多数中文手写字体的希腊字母借自印刷体，Ω 与 μ 改用字体采样的笔迹手绘；
-    // 旧版精调稿保留字体字形，避免已保存字位漂移。
+    // Fine5 之前保存的精调稿保留字体字形，避免已保存字位漂移。
     fn greek(&self, c: char, size: f32) -> Result<Option<Glyph>> {
-        if self.legacy_mask {
+        if !self.hand_drawn_greek {
             return Ok(None);
         }
         let mut paths: Vec<Vec<(f32, f32)>> = Vec::new();
@@ -463,7 +464,7 @@ mod tests {
                 assert!(omega.top < mu.top, "{name}: Ω reaches cap height");
                 assert!(mu.bottom() > omega.bottom(), "{name}: μ descends");
             }
-            pen.legacy_mask = true;
+            pen.hand_drawn_greek = false;
             assert!(pen.symbol('\u{3a9}', 36.).unwrap().is_none());
         }
     }

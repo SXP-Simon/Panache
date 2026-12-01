@@ -131,6 +131,9 @@ impl<'a> Glyphs<'a> {
     pub(super) fn use_legacy_masks(&mut self, legacy: bool) {
         self.pen.legacy_mask = legacy;
     }
+    pub(super) fn use_hand_drawn_greek(&mut self, enabled: bool) {
+        self.pen.hand_drawn_greek = enabled;
+    }
     pub fn with_parameters(book: &'a FontBook, p: &Parameters) -> Result<Self> {
         let mut glyphs = Self::new(book);
         glyphs.latin_font = p

@@ -664,6 +664,47 @@ fn table_clearance_keeps_its_pagination_at_every_pen_opacity() {
 }
 
 #[test]
+fn fine4_drafts_keep_font_greek_geometry() {
+    use fine_edit::Adjustments;
+    use sha2::{Digest, Sha256};
+    let mut req = request("kΩμF");
+    req.params.fine_edit = true;
+    req.params.seed = 2;
+    let geometry = |req: &RenderRequest| {
+        let (key, items) = fine_edit::inspect_page(req, 1, &Cancellation::default()).unwrap();
+        let items: Vec<_> = items
+            .into_iter()
+            .map(|g| (g.id, g.bounds, g.baseline))
+            .collect();
+        (key, items)
+    };
+    let (current_key, hand_drawn) = geometry(&req);
+    let mut hash = Sha256::new();
+    hash.update(b"panache-fine-4\0");
+    hash.update(req.text.as_bytes());
+    hash.update([0; 3]);
+    let key = format!("{:x}", hash.finalize());
+    assert_ne!(current_key, key);
+    req.params.fine_edits = Some(Adjustments {
+        key: key.clone(),
+        glyphs: vec![],
+    });
+    let (saved_key, saved) = geometry(&req);
+    assert_eq!(saved_key, key);
+    // Golden paper coordinates from 4d84ca2, before Ω and μ were hand-drawn.
+    assert_eq!(
+        saved,
+        [
+            (0, [6, 25, 19, 26], 46),
+            (1, [19, 24, 24, 27], 46),
+            (2, [37, 30, 21, 25], 46),
+            (3, [52, 24, 21, 27], 46),
+        ]
+    );
+    assert_ne!(saved, hand_drawn);
+}
+
+#[test]
 fn saved_keys_reopen_their_original_tile_coordinates() {
     use fine_edit::Adjustments;
     use sha2::{Digest, Sha256};
