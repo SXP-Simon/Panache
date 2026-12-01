@@ -208,6 +208,12 @@
   },
   "pdfNoText": "该页没有可替换的文字。导出会保留原页图像。如需写字，请使用「在原页上填字」。",
   "pdfPartial": "该页含部分无法替换的文字或无法完整绘制的元素，请核对预览。",
+  "pdfLoadingPage": "正在载入 PDF 第 {page} 页……",
+  "@pdfLoadingPage": {
+    "placeholders": {
+      "page": { "type": "int" }
+    }
+  },
   "pdfProgress": "正在导出第 {current} / {total} 页",
   "@pdfProgress": {
     "placeholders": {
@@ -310,6 +316,7 @@
   "validation": "请输入文字、选择字体，并检查纸张尺寸、边距和参数。",
   "pending": "排队中",
   "processing": "正在生成",
+  "loadingTaskResult": "正在读取生成结果……",
   "completed": "生成完成",
   "failed": "生成失败",
   "busyNote": "正在生成，请稍候。",
@@ -386,6 +393,7 @@
   "textPreview": "文本与公式预览",
   "characters": "字符",
   "invalidServer": "请填写有效的 HTTP 或 HTTPS 服务地址",
+  "openingWorkspace": "正在打开工作台……",
   "backendStarting": "正在启动内置手写引擎……",
   "backendFailed": "内置手写引擎无法运行，请重试。若问题持续，请重新安装客户端。",
   "backendRetry": "重新启动",
@@ -418,6 +426,8 @@
   "paletteIris": "鸢尾",
   "paletteCeladon": "青瓷",
   "paletteCoral": "珊瑚玫瑰",
+  "paletteIndigo": "靛蓝赤铜",
+  "paletteAmber": "琥珀石青",
   "paletteCustom": "自定义配色",
   "paletteRestore": "恢复默认配色",
   "primaryThemeColor": "主色",

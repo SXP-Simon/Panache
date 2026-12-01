@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import '../l10n/app_localizations.dart';
 import '../models/settings.dart';
 import '../theme/handwriting_theme.dart';
+import '../widgets/engine_startup_screen.dart';
 import 'desktop_backend.dart';
 import 'desktop_exit.dart';
 
@@ -31,11 +32,14 @@ class DesktopBootstrap extends StatefulWidget {
   State<DesktopBootstrap> createState() => _DesktopBootstrapState();
 }
 
+enum _StartupPhase { idle, startingEngine, openingWorkspace, ready, failed }
+
 class _DesktopBootstrapState extends State<DesktopBootstrap> {
   DesktopBackend? backend;
   Workspace? workspace;
   AppLifecycleListener? lifecycle;
-  bool failed = false, starting = false, closing = false;
+  _StartupPhase phase = _StartupPhase.idle;
+  bool closing = false;
 
   @override
   void initState() {
@@ -62,20 +66,18 @@ class _DesktopBootstrapState extends State<DesktopBootstrap> {
   }
 
   Future<void> start() async {
-    if (starting) return;
+    if (phase != _StartupPhase.idle && phase != _StartupPhase.failed) return;
     final recoverInterruptedUpdate = widget.recoverInterruptedUpdate;
-    setState(() {
-      starting = true;
-      failed = false;
-    });
+    setState(() => phase = _StartupPhase.startingEngine);
     workspace?.dispose();
     workspace = null;
-    await backend?.stop();
     final current = DesktopBackend();
-    backend = current;
     Workspace? candidate;
     updater.DesktopUpdateStartup? updateStartup;
     try {
+      await backend?.stop();
+      if (!mounted || closing) return;
+      backend = current;
       final support = (await getApplicationSupportDirectory()).path;
       if (!usesMobileBackend) {
         updateStartup = updater.DesktopUpdateStartup.read(support);
@@ -105,17 +107,22 @@ class _DesktopBootstrapState extends State<DesktopBootstrap> {
         settingsFactory: usesMobileBackend ? Settings.notebook : Settings.new,
       );
       candidate = readyWorkspace;
+      setState(() => phase = _StartupPhase.openingWorkspace);
       await readyWorkspace.initialize();
-      if (!mounted || closing || !readyWorkspace.connected) {
+      if (!readyWorkspace.connected) {
+        throw StateError(
+          'Workspace connection failed: ${readyWorkspace.error}',
+        );
+      }
+      if (!mounted || closing) {
+        candidate = null;
         readyWorkspace.dispose();
         await current.stop();
-        _showStartupFailure();
         return;
       }
       setState(() {
         workspace = readyWorkspace;
-        failed = false;
-        starting = false;
+        phase = _StartupPhase.ready;
       });
       if (!usesMobileBackend) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -131,18 +138,20 @@ class _DesktopBootstrapState extends State<DesktopBootstrap> {
           current.exited!.then((_) {
             if (mounted &&
                 !closing &&
-                !starting &&
+                phase == _StartupPhase.ready &&
                 identical(backend, current)) {
-              setState(() {
-                failed = true;
-              });
+              _showStartupFailure();
             }
           }),
         );
       }
     } catch (error) {
       candidate?.dispose();
-      await current.stop();
+      try {
+        await current.stop();
+      } catch (stopError) {
+        debugPrint('Bundled backend cleanup failed: $stopError');
+      }
       debugPrint('Bundled backend startup failed: $error');
       _showStartupFailure();
     }
@@ -162,10 +171,7 @@ class _DesktopBootstrapState extends State<DesktopBootstrap> {
 
   void _showStartupFailure() {
     if (!mounted || closing) return;
-    setState(() {
-      failed = true;
-      starting = false;
-    });
+    setState(() => phase = _StartupPhase.failed);
   }
 
   @override
@@ -179,7 +185,7 @@ class _DesktopBootstrapState extends State<DesktopBootstrap> {
 
   @override
   Widget build(BuildContext context) {
-    if (workspace != null && !failed) return widget.builder(workspace!);
+    if (phase == _StartupPhase.ready) return widget.builder(workspace!);
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       onGenerateTitle: (context) => AppLocalizations.of(context)!.appTitle,
@@ -193,27 +199,13 @@ class _DesktopBootstrapState extends State<DesktopBootstrap> {
       home: Builder(
         builder: (context) {
           final l = AppLocalizations.of(context)!;
-          return Scaffold(
-            body: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (!failed) const CircularProgressIndicator(),
-                    const SizedBox(height: 24),
-                    Text(failed ? l.backendFailed : l.backendStarting),
-                    if (failed) ...[
-                      const SizedBox(height: 16),
-                      FilledButton(
-                        onPressed: starting ? null : start,
-                        child: Text(l.backendRetry),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
+          return EngineStartupScreen(
+            message: switch (phase) {
+              _StartupPhase.failed => l.backendFailed,
+              _StartupPhase.openingWorkspace => l.openingWorkspace,
+              _ => l.backendStarting,
+            },
+            onRetry: phase == _StartupPhase.failed ? start : null,
           );
         },
       ),

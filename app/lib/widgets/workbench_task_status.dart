@@ -8,6 +8,7 @@ List<Widget> workbenchTaskStatus(
   required String error,
   required int? queueWaitSeconds,
   required bool generating,
+  required int progress,
   required String phase,
   required String stage,
   required int pagesCompleted,
@@ -15,12 +16,23 @@ List<Widget> workbenchTaskStatus(
   required VoidCallback onDismissError,
 }) {
   final l = AppLocalizations.of(context)!;
+  final status = switch (phase) {
+    'pending' => l.pending,
+    'completed' => l.loadingTaskResult,
+    'cancelling' => l.stoppingTask,
+    _ => stage == 'exporting' ? l.exportingTask : l.processing,
+  };
   final taskStatus = generating
       ? Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
             children: [
-              const LinearProgressIndicator(),
+              LinearProgressIndicator(
+                value: phase == 'processing' && progress > 0
+                    ? progress.clamp(0, 100) / 100
+                    : null,
+                semanticsLabel: status,
+              ),
               const SizedBox(height: 8),
               if (onCancel != null)
                 TextButton.icon(
@@ -29,12 +41,7 @@ List<Widget> workbenchTaskStatus(
                   icon: const Icon(Icons.cancel_outlined),
                   label: Text(l.stopGeneration),
                 ),
-              Text(switch (phase) {
-                'pending' => l.pending,
-                'completed' => l.completed,
-                'cancelling' => l.stoppingTask,
-                _ => stage == 'exporting' ? l.exportingTask : l.processing,
-              }),
+              ExcludeSemantics(child: Text(status)),
               if (pagesCompleted > 0) Text(l.generatedPages(pagesCompleted)),
             ],
           ),

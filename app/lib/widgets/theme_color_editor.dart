@@ -101,6 +101,18 @@ class _ThemeColorEditorState extends State<ThemeColorEditor>
         const Color(0xff924e56),
         const Color(0xff597c70),
       ),
+      (
+        'indigo',
+        l.paletteIndigo,
+        const Color(0xff355780),
+        const Color(0xff995c40),
+      ),
+      (
+        'amber',
+        l.paletteAmber,
+        const Color(0xff845b23),
+        const Color(0xff486d76),
+      ),
     ];
     final selected = options
         .where((recipe) => recipe.$3 == primary && recipe.$4 == secondary)
