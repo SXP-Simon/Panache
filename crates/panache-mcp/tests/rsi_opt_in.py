@@ -22,6 +22,7 @@ NAMES = {
     "read_rsi_policy", "publish_rsi_policy", "validate_rsi_policy",
 }
 ARGS = {"rsi_task_id", "rsi_decision_id"}
+DEFAULT_TOOLS = 20
 STYLE = {"seed": 42}
 
 
@@ -48,7 +49,7 @@ def snapshot(home):
 
 async def catalog(client, info, *, enabled):
     tools = (await client.list_tools()).tools
-    assert len(tools) == (26 if enabled else 20)
+    assert len(tools) == DEFAULT_TOOLS + (len(NAMES) if enabled else 0)
     assert {t.name for t in tools} & NAMES == (NAMES if enabled else set())
     assert ("start_rsi_task" in info.instructions) == enabled
     assert any(ARGS & t.inputSchema.get("properties", {}).keys() for t in tools) == enabled
@@ -204,7 +205,8 @@ async def run(binary, home):
         })
         assert response.isError and "保留原有检查记录" in response.content[0].text
     rejected_deliveries, isolated_pairs, fingerprint = await selection_delivery(binary, home, key, tid, review["review_id"])
-    print(json.dumps({"default_tools": 19, "enabled_tools": 25, "catalog_utf8": [off, on],
+    print(json.dumps({"default_tools": DEFAULT_TOOLS, "enabled_tools": DEFAULT_TOOLS + len(NAMES),
+                      "catalog_utf8": [off, on],
                       "raw_requests_rejected": rejected, "reopened_task": True,
                       "invalid_deliveries_rejected": rejected_deliveries, "bound_pdfs_equal": 2,
                       "isolated_draft_pairs": isolated_pairs, "case_fingerprint": fingerprint}))
