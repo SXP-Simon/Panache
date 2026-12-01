@@ -809,6 +809,62 @@ fn table_clearance_keeps_its_pagination_at_every_pen_opacity() {
 }
 
 #[test]
+fn fine5_replays_the_unit_strokes_and_page_pixels_from_pr_95() {
+    use sha2::{Digest, Sha256};
+    let mut req = request("kΩμF");
+    req.params.seed = 2;
+    req.params.fine_edit = true;
+    let mut key = Sha256::new();
+    key.update(b"panache-fine-5\0");
+    key.update(req.text.as_bytes());
+    key.update([0; 3]);
+    let key = format!("{:x}", key.finalize());
+    req.params.fine_edits = Some(fine_edit::Adjustments {
+        key: key.clone(),
+        glyphs: vec![fine_edit::Adjustment {
+            id: 2,
+            dx: 5,
+            dy: -3,
+            scale: 110,
+            angle: 7,
+            opacity: 80,
+            opacity_ramp: None,
+            color: None,
+            thickness: 0,
+            softness: 0,
+            warp: None,
+        }],
+    });
+    let cancel = Cancellation::default();
+    let (actual_key, glyphs) = fine_edit::inspect_page(&req, 1, &cancel).unwrap();
+    assert_eq!(actual_key, key);
+    assert_eq!(
+        glyphs
+            .iter()
+            .map(|g| (g.id, g.bounds, g.baseline))
+            .collect::<Vec<_>>(),
+        [
+            (0, [6, 25, 19, 26], 46),
+            (1, [19, 23, 26, 28], 46),
+            (2, [39, 29, 22, 29], 46),
+            (3, [55, 24, 21, 27], 46),
+        ]
+    );
+    // Raw RGBA from the same request on 1881df06, independent of PNG compression.
+    assert_eq!(
+        render(&req, &cancel, |_, page| {
+            assert_eq!(
+                format!("{:x}", Sha256::digest(page.as_raw())),
+                "dd5f1eb5cb18cd02d3d3d69b5276ef0875d909337cbfa38d0689e87a6b70e93c"
+            );
+            Ok(())
+        })
+        .unwrap(),
+        1
+    );
+}
+
+#[test]
 fn fine4_drafts_keep_font_greek_geometry() {
     use fine_edit::Adjustments;
     use sha2::{Digest, Sha256};
@@ -823,7 +879,7 @@ fn fine4_drafts_keep_font_greek_geometry() {
             .collect();
         (key, items)
     };
-    let (current_key, hand_drawn) = geometry(&req);
+    let (current_key, current) = geometry(&req);
     let mut hash = Sha256::new();
     hash.update(b"panache-fine-4\0");
     hash.update(req.text.as_bytes());
@@ -846,7 +902,8 @@ fn fine4_drafts_keep_font_greek_geometry() {
             (3, [52, 24, 21, 27], 46),
         ]
     );
-    assert_ne!(saved, hand_drawn);
+    // Fine6 preserves WenKai’s native Greek glyphs, as Fine4 did.
+    assert_eq!(saved, current);
 }
 
 #[test]

@@ -108,6 +108,7 @@ pub(super) struct Glyphs<'a> {
     cache: HashMap<(char, u32), Glyph>,
     cache_bytes: usize,
     pen: pen::MathPen,
+    layout_version: crate::fine_edit::LayoutVersion,
     drawing_stream: u64,
 }
 type Path = (Vec<(i32, i32)>, i32);
@@ -122,17 +123,16 @@ impl<'a> Glyphs<'a> {
             cache: HashMap::new(),
             cache_bytes: 0,
             pen: pen::MathPen::sample(book.primary()),
+            layout_version: crate::fine_edit::LayoutVersion::CURRENT,
             drawing_stream: 0,
         }
     }
     pub(super) fn legacy_mask(&self) -> bool {
         self.pen.legacy_mask
     }
-    pub(super) fn use_legacy_masks(&mut self, legacy: bool) {
-        self.pen.legacy_mask = legacy;
-    }
-    pub(super) fn use_hand_drawn_greek(&mut self, enabled: bool) {
-        self.pen.hand_drawn_greek = enabled;
+    pub(super) fn set_layout_version(&mut self, version: crate::fine_edit::LayoutVersion) {
+        self.layout_version = version;
+        self.pen.legacy_mask = version.legacy_mask();
     }
     pub fn with_parameters(book: &'a FontBook, p: &Parameters) -> Result<Self> {
         let mut glyphs = Self::new(book);
@@ -163,13 +163,35 @@ impl<'a> Glyphs<'a> {
         if let Some(g) = self.cache.get(&key) {
             return Ok(g.clone());
         }
+        use pen::greek::GlyphSource;
+        let glyph = match pen::greek::source(self.book.primary(), c, self.layout_version) {
+            GlyphSource::Pen(letter) => self.pen.draw_greek(letter, size)?,
+            GlyphSource::Font(c) => {
+                if let Some(glyph) = self.circled(c, size)? {
+                    glyph
+                } else if let Some(glyph) = self.pen.symbol(c, size)? {
+                    glyph
+                } else {
+                    self.font_glyph(c, size, uses_latin)?
+                }
+            }
+        };
+        if self.cache.len() >= 1024 || self.cache_bytes + glyph.mask.len() > 8 * 1024 * 1024 {
+            self.cache.clear();
+            self.cache_bytes = 0;
+        }
+        self.cache_bytes += glyph.mask.len();
+        self.cache.insert(key, glyph.clone());
+        Ok(glyph)
+    }
+    fn font_glyph(&self, c: char, size: f32, uses_latin: bool) -> Result<Glyph> {
         let selected = match self.latin_font {
             Some(font) if uses_latin && crate::fonts::visible_glyph(font, c) => font,
             _ => self.book.for_char(c),
         };
         let (m, data) = selected.rasterize(c, size);
         let advance = m.advance_width.max((m.xmin + m.width as i32) as f32);
-        let mut glyph = if m.width == 0 || m.height == 0 {
+        let glyph = if m.width == 0 || m.height == 0 {
             Glyph::empty(advance)
         } else {
             Self::check_size(m.width as u32, m.height as u32)?;
@@ -182,22 +204,9 @@ impl<'a> Glyphs<'a> {
             }
         };
         // 2026-10-15：裁去栅格化器的空白外缘，避免间距由透明 padding 决定。
-        if glyph.ink {
-            glyph = Self::trim(glyph);
-        }
-        if let Some(symbol) = self.circled(c, size)? {
-            glyph = symbol;
-        } else if let Some(symbol) = self.pen.symbol(c, size)? {
-            glyph = symbol;
-        }
-        if self.cache.len() >= 1024 || self.cache_bytes + glyph.mask.len() > 8 * 1024 * 1024 {
-            self.cache.clear();
-            self.cache_bytes = 0;
-        }
-        self.cache_bytes += glyph.mask.len();
-        self.cache.insert(key, glyph.clone());
-        Ok(glyph)
+        Ok(if glyph.ink { Self::trim(glyph) } else { glyph })
     }
+
     fn trim(mut g: Glyph) -> Glyph {
         let mut bounds = (g.mask.width(), g.mask.height(), 0, 0);
         for (x, y, p) in g.mask.enumerate_pixels() {
