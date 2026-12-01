@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -173,6 +174,51 @@ void main() {
       expect(mode, PdfImportMode.fill);
     },
   );
+
+  testWidgets('page loading and retry keep the requested page number', (
+    tester,
+  ) async {
+    final second = Completer<PdfSourcePage>();
+    var attempts = 0;
+    await tester.pumpWidget(
+      host(
+        PdfWorkbench(
+          file: Upload('form.pdf', Uint8List(0)),
+          mode: PdfImportMode.fill,
+          loadFont: () async => 'Ahem',
+          fetch: (index) async {
+            if (index == 1 && attempts++ == 0) {
+              throw const FormatException('page');
+            }
+            return index == 1
+                ? await second.future
+                : PdfSourcePage.fromJson(sourceJson(0), 0);
+          },
+          ink: Colors.black,
+          save: (_) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Next'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    expect(find.text('Loading PDF page 2…'), findsOneWidget);
+    await tester.tap(find.byTooltip('Previous'));
+    await tester.pump();
+    expect(find.text('Loading PDF page 2…'), findsOneWidget);
+    second.complete(PdfSourcePage.fromJson(sourceJson(1), 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Loading PDF page 2…'), findsNothing);
+    expect(
+      tester
+          .widget<PdfWritingSurface>(find.byType(PdfWritingSurface))
+          .page
+          .index,
+      1,
+    );
+  });
 
   testWidgets(
     'answers stay on their own source page and closing protects edits',

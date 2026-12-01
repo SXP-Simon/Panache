@@ -119,6 +119,7 @@ class WorkbenchLayout extends StatelessWidget {
             error: error,
             queueWaitSeconds: queueWaitSeconds,
             generating: generating,
+            progress: progress,
             phase: phase,
             stage: stage,
             pagesCompleted: pagesCompleted,

@@ -18,7 +18,8 @@ class MobileTestApi extends HandwritingApi {
   MobileTestApi() : super('local://test-engine');
   String? cancelled;
   final terminal = Completer<Map<String, dynamic>>();
-  Completer<void>? stoppingGate;
+  Completer<void>? stoppingGate, previewGate;
+  Map<String, dynamic>? firstStatus;
   final submissions = <Map<String, String>>[];
   int previewReads = 0;
   @override
@@ -32,10 +33,16 @@ class MobileTestApi extends HandwritingApi {
   }
 
   @override
-  Future<Map<String, dynamic>> status(String id) => terminal.future;
+  Future<Map<String, dynamic>> status(String id) async {
+    final first = firstStatus;
+    firstStatus = null;
+    return first ?? await terminal.future;
+  }
+
   @override
   Future<List<Uint8List>> preview(String id) async {
     previewReads++;
+    await previewGate?.future;
     return [
       base64Decode(
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQAAAAA3bvkkAAAACklEQVR42mP4DwABAQEAHLCMmQAAAABJRU5ErkJggg==',
@@ -102,6 +109,31 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('task progress changes to result loading until preview arrives', (
+    tester,
+  ) async {
+    final workspace = await openWorkbench(tester, size: const Size(1080, 800));
+    final api = workspace.api as MobileTestApi;
+    api.firstStatus = {'task_status': 'processing', 'task_progress': 46};
+    api.previewGate = Completer<void>();
+    workspace.text = 'draft';
+    final generated = workspace.generate();
+    await tester.pump();
+    await tester.pump();
+    final bar = find.byType(LinearProgressIndicator);
+    expect(tester.widget<LinearProgressIndicator>(bar).value, .46);
+    api.terminal.complete({'task_status': 'completed', 'task_progress': 100});
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(find.text(labels(tester).loadingTaskResult), findsOneWidget);
+    expect(tester.widget<LinearProgressIndicator>(bar).value, isNull);
+    api.previewGate!.complete();
+    await tester.pumpAndSettle();
+    await generated;
+    expect(bar, findsNothing);
+    expect(workspace.pages, hasLength(1));
+  });
 
   testWidgets(
     'slash hint follows the edited ratio without changing the draft',
