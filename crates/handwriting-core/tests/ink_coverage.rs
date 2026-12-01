@@ -53,9 +53,8 @@ fn transparent_page_preserves_font_coverage_through_each_render_path() {
                 },
             };
             let pages = render(&request, &Cancellation::default(), |_, page| {
-                let alpha = GrayImage::from_fn(page.width(), page.height(), |x, y| {
-                    Luma([page[(x, y)][3]])
-                });
+                let alpha =
+                    GrayImage::from_fn(page.width(), page.height(), |x, y| Luma([page[(x, y)][3]]));
                 let actual = crop_ink(&alpha);
                 let expected = crop_ink(&expected);
                 assert_eq!(actual.dimensions(), expected.dimensions());
