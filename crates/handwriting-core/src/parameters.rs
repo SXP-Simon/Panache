@@ -103,6 +103,9 @@ pub struct Parameters {
     pub fill: [u8; 4],
     pub underlined: bool,
     pub background_ruled: bool,
+    /// Use the measured writing area and keep body ink above its photographed ruling.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guided_rows: bool,
     pub english_spacing: bool,
     pub grid_layout: bool,
     pub width: Option<u32>,
@@ -156,6 +159,7 @@ impl Default for Parameters {
             fill: [0, 0, 0, 255],
             underlined: false,
             background_ruled: false,
+            guided_rows: false,
             english_spacing: false,
             grid_layout: false,
             width: Some(2481),

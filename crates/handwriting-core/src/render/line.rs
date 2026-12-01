@@ -1,6 +1,6 @@
 //! Vertical placement of buffered ink, including formulas spanning multiple paper rulings.
 use super::LineUnit;
-use crate::{LayoutStyle, Parameters};
+use crate::{LayoutStyle, Parameters, fine_edit};
 
 pub(super) struct LineLayout {
     top: f32,
@@ -11,6 +11,7 @@ pub(super) struct LineLayout {
     legacy: bool,
     min_y: i32,
     max_y: i32,
+    aligned_ink: bool,
 }
 
 impl LineLayout {
@@ -32,7 +33,23 @@ impl LineLayout {
             scale_units(units, min_y, factor, f32::floor, legacy);
             (min_y, max_y) = ink_bounds(units);
         }
-        if ruled && p.layout_style == LayoutStyle::Standard {
+        let aligned_ink = p.guided_rows
+            && (units.iter().all(|unit| unit.is_text)
+                || matches!(units, [unit] if unit.is_native_diagram));
+        if aligned_ink {
+            // Roomy cells can spare a wider gap above a thick photographed rule.
+            // Leave most of the unused height above the writing in tighter cells.
+            let spare = p.line_spacing - (max_y - min_y) as f32;
+            gap = gap.max((p.font_size * 0.18).round().min((spare * 0.25).floor()));
+            // A font baseline can run through the visible descenders. Translate the
+            // line as a unit so its strokes retain their relative sizes and positions.
+            let raise = (max_y + gap as i32).max(0);
+            for unit in units {
+                unit.dy -= raise;
+            }
+            min_y -= raise;
+            max_y -= raise;
+        } else if ruled && p.layout_style == LayoutStyle::Standard {
             gap = gap.min((p.line_spacing - p.font_size).max(2.));
             let height = (p.line_spacing - gap).floor() as i32;
             let descent = (p.font_size * 0.30).round() as i32;
@@ -49,6 +66,7 @@ impl LineLayout {
             legacy,
             min_y,
             max_y,
+            aligned_ink,
         }
     }
 
@@ -71,6 +89,29 @@ impl LineLayout {
 
     pub(super) fn ink_bottom(&self, anchor: f32) -> f32 {
         anchor + self.max_y as f32
+    }
+
+    pub(super) fn settle_tiles(&self, tiles: &mut [fine_edit::Tile], anchor: f32) {
+        if !self.aligned_ink || tiles.is_empty() {
+            return;
+        }
+        // Tile capture includes the actual rotation and displacement of each pen
+        // stroke plus fixed transparent padding. Preserve jitter inside the cell.
+        let pad = fine_edit::PAD as i32;
+        let top = tiles.iter().map(|tile| tile.y + pad).min().unwrap();
+        let bottom = tiles
+            .iter()
+            .map(|tile| tile.y + tile.mask.height() as i32 - pad)
+            .max()
+            .unwrap();
+        let lower_bound = (anchor - self.spacing + self.gap).ceil() as i32 - top;
+        let upper_bound = (anchor - self.gap).floor() as i32 - bottom;
+        // Large drawings can occupy several cells. Keep their bottom aligned and
+        // their aspect ratio intact, even when they do not fit a single cell.
+        let dy = 0.clamp(lower_bound.min(upper_bound), upper_bound);
+        for tile in tiles {
+            tile.y += dy;
+        }
     }
 
     pub(super) fn overflows(&self, anchor: f32) -> bool {

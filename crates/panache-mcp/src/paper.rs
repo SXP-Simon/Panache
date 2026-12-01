@@ -22,8 +22,26 @@ pub struct PaperLayout {
     pub projection: Option<PaperProjection>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub guided: bool,
+    // Missing on saved layouts whose paragraph insets and baseline placements must replay.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guided_rows: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub photo_size: Option<[u32; 2]>,
+}
+
+impl Guide {
+    fn points(&self) -> impl Iterator<Item = [u32; 2]> + '_ {
+        std::iter::once(self.left)
+            .chain(self.via.iter().copied())
+            .chain(std::iter::once(self.right))
+    }
+
+    fn height_at(&self, x: f32) -> f32 {
+        let i = self.via.partition_point(|p| (p[0] as f32) < x);
+        let [ax, ay] = if i == 0 { self.left } else { self.via[i - 1] };
+        let [bx, by] = self.via.get(i).copied().unwrap_or(self.right);
+        ay as f32 + (by as f32 - ay as f32) * (x - ax as f32) / (bx - ax) as f32
+    }
 }
 
 impl PaperLayout {
@@ -51,23 +69,17 @@ impl PaperLayout {
         for g in guides {
             ensure!(
                 g.row <= 512
-                    && g.right[0] > g.left[0]
-                    && [g.left, g.right]
-                        .iter()
-                        .all(|p| p[0] < width && p[1] < height),
-                "Invalid guide coordinates or row number"
+                    && g.via.len() <= 7
+                    && g.points().all(|[x, y]| x < width && y < height)
+                    && g.points().zip(g.points().skip(1)).all(|(a, b)| a[0] < b[0]),
+                "Invalid guide coordinates or row number: use left, up to seven via points, and right in strictly increasing x order within the photo"
             );
         }
         let columns = std::array::from_fn(|i| i as f32 * (width - 1) as f32 / 8.);
-        let line = |g: &Guide, x: f32| {
-            g.left[1] as f32
-                + (g.right[1] as f32 - g.left[1] as f32) * (x - g.left[0] as f32)
-                    / (g.right[0] - g.left[0]) as f32
-        };
         let center = width as f32 / 2.;
         let last = guides.last().unwrap();
-        let first_y = line(&guides[0], center);
-        let last_y = line(last, center);
+        let first_y = guides[0].height_at(center);
+        let last_y = last.height_at(center);
         let step = (last_y - first_y) / f32::from(last.row);
         ensure!(
             step.is_finite() && step >= 1. && last_y < height as f32,
@@ -84,9 +96,10 @@ impl PaperLayout {
             let (a, b) = (&pair[0], &pair[1]);
             ensure!(
                 b.row > a.row
-                    && [0., width as f32 - 1.]
+                    && [0, width - 1]
                         .into_iter()
-                        .all(|x| line(b, x) > line(a, x)),
+                        .chain(a.points().chain(b.points()).map(|p| p[0]))
+                        .all(|x| b.height_at(x as f32) > a.height_at(x as f32)),
                 "Guides must be ordered and may not cross within the image"
             );
             let wa = (a.right[0] - a.left[0]) as f32;
@@ -101,13 +114,13 @@ impl PaperLayout {
                         point(a.left[0] as f32, b.left[0] as f32),
                         point(a.right[0] as f32, b.right[0] as f32),
                     ],
-                    heights: columns.map(|x| point(line(a, x), line(b, x))),
+                    heights: columns.map(|x| point(a.height_at(x), b.height_at(x))),
                 });
             }
         }
         rows.push(handwriting_core::photo::Ruling {
             edges: [last.left[0] as f32, last.right[0] as f32],
-            heights: columns.map(|x| line(last, x)),
+            heights: columns.map(|x| last.height_at(x)),
         });
         Ok(Self {
             width,
@@ -126,6 +139,7 @@ impl PaperLayout {
                 rows,
             }),
             guided: true,
+            guided_rows: true,
             photo_size: Some([width, height]),
         })
     }
@@ -133,6 +147,7 @@ impl PaperLayout {
         params.width = None;
         params.height = None;
         params.background_ruled = self.ruled;
+        params.guided_rows = self.guided_rows;
         params.line_spacing = self.line_spacing;
         if self.ruled && params.font_size >= self.line_spacing {
             params.font_size = (self.line_spacing * 0.72).round().max(1.);
@@ -199,6 +214,7 @@ impl ImportedPaper {
                             .as_ref()
                             .map(|_| [image.width(), image.height()]),
                         guided: false,
+                        guided_rows: false,
                         projection: lines.projection,
                         width: lines.image_width,
                         height: lines.image_height,
@@ -212,6 +228,7 @@ impl ImportedPaper {
                 }
                 Err(err) if err.code == "identification_unreliable" => PaperLayout {
                     guided: false,
+                    guided_rows: false,
                     projection: None,
                     photo_size: None,
                     width: image.width(),
@@ -242,5 +259,80 @@ impl ImportedPaper {
             bytes,
             focus,
         })
+    }
+}
+
+#[cfg(test)]
+mod guide_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn guide(row: u16, y: u32, via: Vec<[u32; 2]>) -> Guide {
+        Guide {
+            row,
+            left: [0, y],
+            right: [400, y],
+            via,
+        }
+    }
+
+    #[test]
+    fn measured_bend_is_preserved_across_interpolated_rows_and_storage() {
+        let guides = [
+            guide(0, 90, vec![[200, 104]]),
+            guide(2, 170, vec![[200, 180]]),
+        ];
+        let layout = PaperLayout::from_guides(401, 240, &guides).unwrap();
+        let replay: PaperLayout =
+            serde_json::from_value(serde_json::to_value(layout).unwrap()).unwrap();
+        let projection = replay.projection.unwrap();
+        let PaperProjection::Rulings { first, step, .. } = projection else {
+            panic!("expected row projection")
+        };
+        for (row, center_y) in [104., 142., 180.].into_iter().enumerate() {
+            let paper_y = first + step * row as f32;
+            assert_eq!(projection.photo_point(200., paper_y), [200., center_y]);
+            assert_eq!(
+                projection.photo_point(0., paper_y),
+                [0., 90. + 40. * row as f32]
+            );
+        }
+        let legacy: Guide =
+            serde_json::from_value(json!({"row":0,"left":[10,50],"right":[390,60]})).unwrap();
+        assert!(legacy.via.is_empty());
+        assert_eq!(legacy.height_at(200.), 55.);
+    }
+
+    #[test]
+    fn stored_manual_guides_replay_the_original_writing_area_policy() {
+        let layout =
+            PaperLayout::from_guides(401, 240, &[guide(0, 90, vec![]), guide(1, 130, vec![])])
+                .unwrap();
+        let mut stored = serde_json::to_value(layout).unwrap();
+        for applies in [true, false] {
+            if !applies {
+                stored.as_object_mut().unwrap().remove("guided_rows");
+            }
+            let restored: PaperLayout = serde_json::from_value(stored.clone()).unwrap();
+            let mut params = Parameters::default();
+            restored.apply(&mut params);
+            assert!(restored.guided);
+            assert_eq!(params.guided_rows, applies);
+        }
+    }
+
+    #[test]
+    fn bad_interior_measurements_are_rejected_before_projecting() {
+        for via in [
+            vec![[210, 90], [200, 94]],
+            vec![[0, 90]],
+            vec![[200, 301]],
+            vec![[150, 180]],
+        ] {
+            assert!(
+                PaperLayout::from_guides(401, 300, &[guide(0, 100, via), guide(1, 150, vec![])])
+                    .is_err()
+            );
+        }
     }
 }
