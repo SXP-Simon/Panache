@@ -299,6 +299,12 @@ fn saved_reply(mut saved: Value) -> CallToolResult {
     if let Some(focus) = saved.get("paper_focus_check") {
         message.push_str(&format!("\n底纸边缘原尺寸检查 {focus}。核对新增笔迹与原有印迹的反差时，调用 preview_handwriting {}，按 local_paper_ink_check 查看页首、过渡行与下方正文。", saved["photo_ink_preview_arguments"]));
     }
+    if saved["paper"]["ruled"] == true && saved.get("photo_ink_preview_arguments").is_some() {
+        let hint = "横线纸交付前按最终版本逐页复查。先看整页，再按 ruled_row_check 的行号看原尺寸裁图。检查正文是否逐行写在上下横线之间，首笔是否跟随本行左端，分项缩进是否一致。用当地格高比较上下字号，图前图后都要看。横线或端点缺少测量依据时，回看原纸。";
+        saved["ruled_layout_guidance"] = json!(hint);
+        message.push('\n');
+        message.push_str(hint);
+    }
     if let Some(search) = saved.get("experience_search") {
         message.push_str(&format!(
             "\n{} search_homework_experience {}",

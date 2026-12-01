@@ -267,7 +267,11 @@ fn image(
     let number = section.number;
     let contains_drawing =
         section.text.contains("](data:image/") || section.text.contains("\\begin{circuitikz}");
-    let read_only_sample = if draft.paper.is_some() && !review_allowed {
+    let paper_sample = if draft
+        .paper
+        .as_ref()
+        .is_some_and(|p| p.ruled || !review_allowed)
+    {
         Some(engine.review_baselines(draft, section.clone(), page, cancel)?)
     } else {
         None
@@ -286,13 +290,24 @@ fn image(
         message.push('\n');
         message.push_str(hint);
         data["photo_review_arguments"] = json!({"draft_id":draft.id,"revision":draft.revision,"section":number,"page":page,"view":"review"});
+        if draft.paper.as_ref().is_some_and(|p| p.ruled) {
+            message.push_str("\n先看 ruled_row_check 中接近横线和缺少依据的行，核对首笔、当地格高和图形占格，按 preview_arguments 复看同版原尺寸裁图。");
+        }
     }
-    if let Some(sample) = read_only_sample
-        && let Some(check) =
-            review::local_ink_preview(draft, number, page, &preview.png, &sample, cancel)?
-    {
-        message.push_str(&format!("\n原纸与新增笔迹的局部反差 {check}"));
-        data["local_paper_ink_check"] = check;
+    if let Some(sample) = paper_sample {
+        let checks = review::photo_checks_preview(
+            draft,
+            number,
+            page,
+            &preview.png,
+            &sample,
+            !review_allowed,
+            cancel,
+        )?;
+        for (key, value) in checks {
+            message.push_str(&format!("\n{key} {value}"));
+            data[key] = value;
+        }
     }
     let mut result = reply(message, data);
     result

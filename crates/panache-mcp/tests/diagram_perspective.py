@@ -58,6 +58,16 @@ def slope(quad):
     return (y1 - y0) / (x1 - x0)
 
 
+def ruling_position(point, guides):
+    x, y = point
+    heights = []
+    for guide in guides:
+        (lx, ly), (rx, ry) = guide["left"], guide["right"]
+        heights.append(ly + (ry - ly) * (x - lx) / (rx - lx))
+    i = min(max(sum(h < y for h in heights) - 1, 0), len(heights) - 2)
+    return i + (y - heights[i]) / (heights[i + 1] - heights[i])
+
+
 async def verify(client, home):
     photo = home / "drawing-perspective.png"
     guides = ruled_photo(photo)
@@ -95,6 +105,13 @@ async def verify(client, home):
         assert gap(item["current_photo_quad"], item["paper_aligned_photo_quad"]) < 1.5
         assert max(abs(a) for a in item["axis_difference_deg_top_bottom_left_right"]) < 1
         tl, tr, br, bl = item["current_photo_quad"]
+        positions = item["ruling_positions"]
+        expected = [ruling_position(p, guides) for p in (tl, tr, br, bl)]
+        assert positions["calibrated_row_range"] == [0, len(guides) - 1]
+        assert all(abs(a - b) < 0.01 for a, b in zip(positions["corners_tl_tr_br_bl"], expected, strict=True))
+        assert all(abs(a - b) < 0.01 for a, b in zip(
+            positions["height_in_rows_left_right"], [expected[3] - expected[0], expected[2] - expected[1]], strict=True
+        ))
         ratio = math.dist(bl, br) / math.dist(tl, tr)
         assert math.isclose(item["bottom_to_top_width_ratio"], ratio, rel_tol=1e-5)
         assert math.isclose(item["paper_bottom_to_top_width_ratio"], ratio, rel_tol=1e-5)
@@ -121,6 +138,8 @@ async def verify(client, home):
     assert gap(rotated["current_photo_quad"], rotated["paper_aligned_photo_quad"]) > 5
     assert slope(rotated["current_photo_quad"]) > slope(rotated["paper_aligned_photo_quad"]) + 0.15
     assert abs(rotated["axis_difference_deg_top_bottom_left_right"][0]) > 10
+    top_left, top_right, *_ = rotated["ruling_positions"]["corners_tl_tr_br_bl"]
+    assert abs(top_left - top_right) > 0.2
 
     # Color only the letter. Warping the full drawing must keep that letter inside the frame.
     await edit(3, label, color="#ce2020")
@@ -179,6 +198,7 @@ async def verify(client, home):
     assert uncalibrated["kind"] == "native_diagram" and len(uncalibrated["current_photo_quad"]) == 4
     assert uncalibrated["paper_aligned_photo_quad"] is None
     assert uncalibrated["axis_difference_deg_top_bottom_left_right"] is None
+    assert "ruling_positions" not in uncalibrated
 
 
 async def main(binary):
