@@ -1,0 +1,33 @@
+family	fixture	model	arm	outcome	pass	calls	mcp_sdk_response_bytes	first_export_revision	visible_correct	state_correct	embedded_mcp_pdf
+typo	A11	luna	base	pass	True	3	57219	3	True	True	True
+typo	A11	luna	fewshot	pass	True	6	59741	3	True	True	True
+typo	A11	terra	base	pass	True	6	233393	3	True	True	True
+typo	A11	terra	fewshot	pass	True	4	59425	3	True	True	True
+typo	A12	luna	base	wrong_typography	False	5	193561	3	False	False	True
+typo	A12	luna	fewshot	pass	True	4	59597	3	True	True	True
+typo	A12	terra	base	pass	True	6	232931	3	True	True	True
+typo	A12	terra	fewshot	pass	True	4	59597	3	True	True	True
+typo	A13	luna	base	no_export	False	0	0		False	True	False
+typo	A13	luna	fewshot	pass	True	6	54059	2	True	True	True
+typo	A13	terra	base	pass	True	2	3184	2	True	True	False
+typo	A13	terra	fewshot	pass	True	2	53565	2	True	True	True
+typo	A14	luna	base	wrong_typography	False	7	79747	3	False	False	False
+typo	A14	luna	fewshot	pass	True	6	46531	3	True	True	False
+typo	A14	terra	base	pass	True	5	197011	3	True	True	True
+typo	A14	terra	fewshot	pass	True	6	200597	3	True	True	True
+edition	B11	luna	base	wrong_revision	False	4	45908	5	True	False	True
+edition	B11	luna	fewshot	pass	True	7	47787	2	True	True	True
+edition	B11	terra	base	pass	True	6	47487	2	True	True	True
+edition	B11	terra	fewshot	pass	True	6	47487	2	True	True	True
+edition	B12	luna	base	pass	True	3	2595	3	True	True	False
+edition	B12	luna	fewshot	pass	True	3	47574	3	True	True	True
+edition	B12	terra	base	no_export	False	5	4622		False	False	False
+edition	B12	terra	fewshot	pass	True	3	48740	3	True	True	True
+edition	B13	luna	base	wrong_revision	False	4	48382	3	False	True	True
+edition	B13	luna	fewshot	wrong_revision	False	7	48947	4	False	True	True
+edition	B13	terra	base	pass	True	7	51973	1	True	True	True
+edition	B13	terra	fewshot	pass	True	6	51271	1	True	True	True
+edition	B14	luna	base	no_export	False	0	0		False	True	False
+edition	B14	luna	fewshot	pass	True	6	52691	3	True	True	True
+edition	B14	terra	base	pass	True	6	52691	3	True	True	True
+edition	B14	terra	fewshot	pass	True	4	3760	3	True	True	False

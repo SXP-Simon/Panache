@@ -189,6 +189,7 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
         if layout.overflows(anchor) {
             anchor = layout.fit_empty_page(&mut units);
         }
+        let line_tile_start = self.tiles.len();
         for u in units {
             let origin = (
                 u.x + u.glyph.left,
@@ -248,6 +249,7 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
                 paste_mask(&mut self.mask, &u.glyph.mask, origin.0, origin.1);
             }
         }
+        layout.settle_tiles(&mut self.tiles[line_tile_start..], anchor);
         self.written_lines += 1;
         self.previous_bottom = layout.ink_bottom(anchor);
         self.y = anchor + self.p.line_spacing;

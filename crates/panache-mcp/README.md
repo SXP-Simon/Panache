@@ -173,9 +173,11 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 
 1. 表格、无横线纸和画作均可排字。用户已指定位置或委托选位时，直接按意图排版。落字区有歧义时，简短问“要写在哪个栏，哪些地方留白？”若必填区域在画外，或失焦、遮挡、透视已使它无法定位，建稿前指出具体缺哪一块，请用户补拍该区域或确认只填可见部分。已明确要求只写正文时，直接填写可定位的正文区。
 2. 用 `save_section` 导入照片并保留版本号。用 `preview_handwriting(view="review")` 取得同一页的底纸、成品和叠图。整页复查图长边最多 900 像素，像素坐标以返回的 `photo_size` 为准。检查有字区域的横线、页眉、页边和需要保留的图案。
-3. 调用 `tune_handwriting(draft_id, expected_revision, paper_guides, note)` 在原照片上重排全文。至少给两条参考线，每条提供行号与左右端点。无横线纸也可以指定想写入的区域。传空数组恢复建稿时的校准。旧版本仍可回看；改写书写区域会重置冲突的边距覆盖，重新排版后需重新选字。
+3. 调用 `tune_handwriting(draft_id, expected_revision, paper_guides, note)` 在原照片上重排全文。沿整行书写时，从首个可写格的下边线起编号，量取每条横线自己的左右端点。纸张弯曲处可补最多 7 个中间测点，如 `{"row":0,"left":[32,96],"via":[[180,106]],"right":[365,91]}`。2 至 32 条参考线可覆盖整个书写区，跳行时保留实际行号。无横线纸也可以指定想写入的区域。传空数组恢复建稿时的校准。旧版本仍可回看；改写书写区域会重置冲突的边距覆盖，重新排版后需重新选字。
 4. 局部改动用 `preview_handwriting(view="layout", region=[[x,y],…])` 圈选字形中心，结果按页分批。把选中的 ID 和这次布局返回的版本交给 `adjust_glyphs`。用户点名要改哪几个字时，按 `ids` 的顺序传 `expected_texts`，例如 `ids=[4,6], expected_texts=["春","雨"]`。任一编号对应的文字不符，整批都不保存；版本冲突时重新查布局并定位。相同的字出现多次时，用上下文或位置区分。纯位置选区和旧客户端可以省略文字核对。同一原始行的文字用 `natural_line={"start":[x0,y0],"end":[x1,y1]}` 沿照片上的书写基线定位。默认保留原字号和字宽，短行留白；超长时可换行或扩大可用范围。多行需要统一缩放时使用相同的 `scale_percent`。`place_center` 平移字块；明确需要铺满四角时用 `target_quad`，回执给出纸面字形中心的最大主次轴伸缩比。局部字形还可分别调倾斜、浓度和笔画。调整后复查新版本。
 5. 用 `read_section(view="trajectory")` 回看该稿的近期操作、简短调整理由和按页记录的复盘指标。有下一页时，把 `next_cursor` 作为下一次调用的 `cursor`。把需要人判断的歧义带回当前会话；确定符合用途后导出同一版本。
+
+在横线底纸上交付作业时，用最终版本的 `view="image"` 看整页和 `ruled_row_check`。其中每行给出可见墨迹距上下印线的最小净空、首笔距本行可见左端的水平距离，以及字高占当地格高的比例。零净空表示紧邻，负值表示墨迹进入或越过印线边缘。先打开提示的原尺寸裁图，再对照缩进相同的几行、图前图后的字号和所有可疑行。纸线模糊、端点裁切或归行有歧义时应查看原纸。`view="review"` 将逐行读数保存在 `evidence.ruled_rows.rows`。已有同版整页检查的稿件，导出回执会列出疑似碰线或多行落入同一格的页码及检查单 ID。流程图预留整格时，`diagram_perspective_check.items[].ruling_positions` 可辅助核对图框四角和左右侧跨格数。
 
 要核对局部改动，用 `preview_handwriting(view="review", region=…, revision=新版本, compare_revision=旧版本)` 查看同一区域的底纸、改前和改后图。移动字块时还可用 `previous_region` 圈出旧位置。需要保护的文字或页眉可单独圈选复查。区域使用原尺寸成品像素。[局部坐标与测量示例](tool-design.md#局部改动的复查)
 
@@ -286,8 +288,8 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 2. 用 `advance_rsi_task` 传当前 `expected_step`（初始为 0）。`request_evidence` 写明要消除的疑问。用 `preview_handwriting` 传同一 `rsi_task_id` 和明确的稿件版本，查看图像、布局或局部裁剪并取得 `evidence_id`。整页检查也可直接引用同稿同版已有的 `review_id`，其首次入档时间见 `filed_at_revision`。任务预览单据只在本任务有效，每个任务最多 64 份。设置 `PANACHE_MCP_PRESERVE_REVIEWS=1` 的连接可以查旧单、引用旧单，或省略 `rsi_task_id` 临时看图。
 3. `revise` 引用同版的 `review_ids`、理由、预期变化和一个编辑工具。调用该工具时在 `rsi_decision_id` 传回 `decisions` 末项的 `decision_id`，并使用该稿的当前版本。该工具写入新版本时，同一笔事务会把新版登记为候选。如果回执显示设置已相同且版本号未变，可以沿用当前候选继续审阅。
 4. 从 `candidate_revisions` 中选择满足目标的一版，以 `select` 提交其检查证据和取舍。将选稿回执里的 `export_arguments` 传给 `export_handwriting`，可另加所需格式。传入 `rsi_task_id` 时，服务核对稿号和任务选中的版本，省略 `revision` 就用选定版。无选稿或版本不一致的请求会在生成文件前拒绝；普通导出仍可省略任务号。目标无法满足时用 `stop` 记录未解问题。最后一个决策名额留给选择或停止。重连后用 `read_rsi_task` 和保存的任务 ID 读取选稿导出参数、决策及预览摘要，或用 `read_section(view=review)` 查整页单据。局部裁剪可按原参数重绘；将返回图片的 Base64 字符串做 SHA-256，即可与当时的图片摘要核对。
-5. 用 `read_rsi_task` 的 `deliveries` 区分选稿与交付：只列出按该任务成功发布的导出 ID、版本和格式。`pixel_matched` 表示每一页的渲染像素都与同版整页检查单匹配；ZIP 启用柔化时核对的是柔化前像素，不代表成稿质量。
-6. 用 `publish_rsi_policy` 引用父策略和已结束、有证据的源任务，写明新版规则与预算。用 `validate_rsi_policy` 提交已结束且引用证据的 `task_ids`。每组内稿号和案例都不能重复，本版及祖先策略的源稿和相同起始案例也不能用于验证。`conclusion` 是宿主判断；`observed` 是验证时的服务端统计，多次导出只算一次交付。
+5. 用 `read_rsi_task` 的 `deliveries` 区分选稿与交付：按发布顺序列出该任务成功发布的导出 ID、版本和格式。`pixel_matched` 表示每一页的渲染像素都与同版整页检查单匹配；ZIP 启用柔化时核对的是柔化前像素，不代表成稿质量。
+6. 用 `publish_rsi_policy` 引用父策略和已结束、有证据的源任务，写明新版规则与预算。用 `validate_rsi_policy` 提交已结束且引用证据的 `task_ids`。每组内稿号和案例都不能重复，本版及祖先策略的源稿和相同起始案例也不能用于验证。`conclusion` 是宿主判断；`observed` 是验证时的服务端统计，每个任务只计一次交付，`pixel_matched_deliveries` 只要求有一次导出与检查单匹配。完整报告也会列出首次发布就匹配的任务数 `first_pixel_matched_deliveries`、已发布文件总数 `published_exports` 和发布多个文件的任务数 `tasks_with_multiple_published_exports`。未发布的文件不计入；同一任务同时导出 PDF 和 ZIP 也算多个文件，不能据此判断是否返工。历史报告不补写。像素匹配不能替代按题意核对首份成稿。
 7. 与父策略做 A/B 时，为每个留出案例创建两份独立稿件，显式使用相同的 `style.seed`（默认随机），再把父策略的任务作为 `baseline_task_ids` 提交。任务启动时将该版的样式、调参值、纸张布局及按节号排列的原文做规范 JSON 的 SHA-256，保存为 `case_fingerprint`；稿号、标题、版本号和日期不参与。`paired_comparison` 仅比较两组共有的起始案例，`delta` 为新版减父版；`paired_case_count` 中有 `isolated_draft_pairs` 对独立稿、`shared_draft_pairs` 对同稿。无指纹的旧任务只能按稿号与同样无指纹的旧任务配对。
 8. `read_rsi_policy({})` 的 `policy_summaries` 列出验证次数；`latest_summary` 仅含 `tasks`、`delivered`、`pixel_matched_deliveries`、`mean_steps` 和 `has_paired_comparison`。尚无验证或最近报告没有 `observed` 时为 `null`。传入 `policy_id` 可读含 `observed` 和可选 `paired_comparison` 的完整报告。
 

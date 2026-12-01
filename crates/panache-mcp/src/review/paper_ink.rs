@@ -331,6 +331,7 @@ mod tests {
                     [x as f32, 88.],
                 ]),
                 baseline: 88.,
+                source_baseline: 88,
                 stretch: 1.,
                 paper_vertical_scale: 1.,
             });

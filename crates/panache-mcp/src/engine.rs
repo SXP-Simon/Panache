@@ -487,6 +487,7 @@ impl Engine {
                 let top = glyph_point(g, edit, [0., -hh]);
                 let bottom = glyph_point(g, edit, [0., hh]);
                 text.push(crate::review::TextSample {
+                    source_baseline: g.baseline,
                     bounds,
                     baseline,
                     paper_vertical_scale: edge(top, bottom) / g.bounds[3] as f32,

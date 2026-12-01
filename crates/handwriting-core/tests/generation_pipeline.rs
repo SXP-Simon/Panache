@@ -91,6 +91,151 @@ fn projected_ink_only_keeps_photo_coordinates_and_pdf_paper() {
 }
 
 #[test]
+fn guided_homework_keeps_visible_strokes_inside_the_measured_rows() {
+    use image::RgbaImage;
+    let mut req = request("进程状态\ngypq\n(1) 就绪\n(2) 运行\n转换说明\n进程状态");
+    req.fonts = FontBook::new(
+        &std::fs::read(root().join("assets/font_assets/李国夫手写体.ttf")).unwrap(),
+        &[],
+    )
+    .unwrap();
+    req.params = Parameters {
+        width: Some(320),
+        height: Some(330),
+        layout_style: LayoutStyle::Homework,
+        guided_rows: true,
+        background_ruled: true,
+        fine_edit: true,
+        transparent_background: true,
+        left_margin: 42.,
+        right_margin: 40.,
+        top_margin: 18.,
+        bottom_margin: 24.,
+        perturb_x_sigma: 1.,
+        perturb_y_sigma: 1.,
+        perturb_theta_sigma: 0.07,
+        font_size_sigma: 1.5,
+        ..req.params
+    };
+    let cols = std::array::from_fn(|i| i as f32 * 40.);
+    let map = photo::PaperProjection::Rulings {
+        first: 54.,
+        step: 36.,
+        layout_edges: [42., 280.],
+        columns: cols,
+        rows: (0..8)
+            .map(|row| {
+                let r = row as f32;
+                photo::Ruling {
+                    edges: [52. - r * 4., 260. + r * 5.],
+                    heights: cols.map(|x| 62. + 25. * r + 1.3 * r * r - 0.04 * x),
+                    curve: Vec::new(),
+                }
+            })
+            .collect(),
+    };
+    let photo = RgbaImage::new(320, 330);
+    for seed in [1, 12, 27, 42, 101] {
+        req.params.seed = seed;
+        let mut lefts = [f32::INFINITY; 6];
+        handwriting_core::render::render_on_photo(
+            &req,
+            &Cancellation::default(),
+            1,
+            &map,
+            &photo,
+            |_, ink| {
+                for (x, y, _) in ink.enumerate_pixels().filter(|(_, _, p)| p[3] >= 32) {
+                    let [px, py] = map.paper_point([x as f32, y as f32]);
+                    let row = ((py - 18.) / 36.).floor() as i32;
+                    assert!((0..6).contains(&row), "seed {seed}, row {row}");
+                    let clearance = 54. + row as f32 * 36. - py;
+                    assert!(
+                        (2.0..34.).contains(&clearance),
+                        "seed {seed}, row {row}, gap {clearance}"
+                    );
+                    lefts[row as usize] = lefts[row as usize].min(px - 42.);
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        for (row, start) in lefts.into_iter().enumerate() {
+            let expected = if [2, 3].contains(&row) { 24. } else { 0. };
+            assert!(
+                (start - expected).abs() < 9.,
+                "seed {seed}, row {row}, start {start}"
+            );
+        }
+    }
+    req.text = "(1) ".to_owned() + &"进程状态".repeat(5);
+    let (_, glyphs) = fine_edit::inspect_page(&req, 1, &Cancellation::default()).unwrap();
+    let wrapped = glyphs
+        .iter()
+        .find(|glyph| glyph.baseline > glyphs[0].baseline)
+        .unwrap();
+    assert!((wrapped.bounds[0] + fine_edit::PAD as i32 - 42).abs() < 9);
+}
+
+#[test]
+fn guided_diagram_reserves_whole_rows_before_the_following_text() {
+    let mut req = request(
+        "题目\n\\begin{circuitikz}\n\\draw (0,0) to[V,l=$U_s$] (0,3) to[R,l=$R_1$] (4,3) to[C,l=$C_1$] (4,0) -- (0,0);\n\\end{circuitikz}\n转换说明",
+    );
+    req.params.height = Some(460);
+    req.params.fine_edit = true;
+    req.params.guided_rows = true;
+    req.params.background_ruled = true;
+    req.params.layout_style = LayoutStyle::Homework;
+    let (_, glyphs) = fine_edit::inspect_page(&req, 1, &Cancellation::default()).unwrap();
+    let diagram = glyphs.iter().find(|g| g.is_native_diagram).unwrap();
+    let padding = fine_edit::PAD as i32;
+    let ink_top = |g: &fine_edit::GlyphBounds| g.bounds[1] + padding;
+    let ink_bottom = |g: &fine_edit::GlyphBounds| g.bounds[1] + g.bounds[3] - padding;
+    let after = glyphs.iter().find(|g| g.id > diagram.id).unwrap();
+    let step = req.params.line_spacing as i32;
+    assert!(ink_bottom(diagram) - ink_top(diagram) > step);
+    assert!(ink_top(diagram) > glyphs[0].baseline);
+    assert!(ink_bottom(diagram) < diagram.baseline);
+    assert_eq!(after.baseline, diagram.baseline + step);
+    assert!(ink_top(after) > diagram.baseline);
+}
+
+#[test]
+fn guided_large_type_can_use_multiple_rows_and_pages() {
+    let mut req = request("进程状态\n银行家算法\n转换说明\n进程状态");
+    req.params.fine_edit = true;
+    req.params.full_preview = true;
+    req.params.preview = false;
+    req.params.guided_rows = true;
+    req.params.background_ruled = true;
+    req.params.font_size = req.params.line_spacing;
+    req.params.font_size_sigma = 100.;
+    req.params.perturb_y_sigma = 1.;
+    let cancel = Cancellation::default();
+    for seed in [1, 12, 27, 42] {
+        req.params.seed = seed;
+        let count = handwriting_core::render::count_pages(&req, &cancel).unwrap();
+        let mut ids = Vec::new();
+        for page in 1..=count {
+            let (_, glyphs) = fine_edit::inspect_page(&req, page, &cancel).unwrap();
+            for g in glyphs {
+                let pad = fine_edit::PAD as i32;
+                let top = g.bounds[1] + pad;
+                let bottom = g.bounds[1] + g.bounds[3] - pad;
+                assert!(
+                    top >= 10 && bottom <= 170,
+                    "seed {seed}, page {page}, [{top}, {bottom})"
+                );
+                ids.push(g.id);
+            }
+        }
+        assert!(ids.windows(2).all(|p| p[0] < p[1]));
+        assert!(count > 1);
+    }
+}
+
+#[test]
 fn standard_wrap_keeps_words_and_closing_punctuation_with_their_neighbours() {
     fn lines(text: &str, width: u32) -> Vec<String> {
         let mut req = request(text);

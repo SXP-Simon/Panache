@@ -4,6 +4,10 @@ use crate::{Parameters, text::Node};
 
 pub(super) fn parameters(source: &Parameters, width: u32, height: u32) -> Parameters {
     let mut p = source.clone();
+    if p.guided_rows {
+        // The guide endpoints already delimit the intended writing area.
+        return p;
+    }
     let available = width as f32 - p.left_margin - p.effective_right_margin();
     let inset = (available * 0.06).min(((available - p.font_size * 4.) / 2.).max(0.));
     p.left_margin += inset;

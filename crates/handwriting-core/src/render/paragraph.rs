@@ -58,18 +58,22 @@ impl<'a> ParagraphLayout<'a> {
             } else {
                 style.indent.min(available * 0.15)
             };
-            let prefix: Vec<_> = self.units[i..]
-                .iter()
-                .flat_map(|unit| unit.iter())
-                .take(style.prefix_chars)
-                .cloned()
-                .collect();
-            let hanging = if prefix.is_empty() {
-                0.
+            self.continuation = if p.guided_rows {
+                p.left_margin
             } else {
-                glyphs.unit(&prefix, p.font_size, i)?.advance + p.word_spacing
+                let prefix: Vec<_> = self.units[i..]
+                    .iter()
+                    .flat_map(|unit| unit.iter())
+                    .take(style.prefix_chars)
+                    .cloned()
+                    .collect();
+                let hanging = if prefix.is_empty() {
+                    0.
+                } else {
+                    glyphs.unit(&prefix, p.font_size, i)?.advance + p.word_spacing
+                };
+                p.left_margin + indent + hanging.min(available * 0.25)
             };
-            self.continuation = p.left_margin + indent + hanging.min(available * 0.25);
             pages.x = p.left_margin + indent;
             if style.gap_before {
                 if (style.title || pages.written_lines - self.section_line_start >= 3)
