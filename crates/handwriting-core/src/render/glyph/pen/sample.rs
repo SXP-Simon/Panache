@@ -30,14 +30,35 @@ impl MathPen {
             width,
             axis: axis.clamp(-0.4, -0.16),
             height,
+            lower: lower_height(font).unwrap_or(height).clamp(0.25, height),
+            cap: ['H', '1']
+                .into_iter()
+                .filter(|c| font.lookup_glyph_index(*c) != 0)
+                .map(|c| font.rasterize(c, SAMPLE_SIZE).0.height as f32 / SAMPLE_SIZE)
+                .find(|cap| *cap > 0.)
+                .unwrap_or(0.68)
+                .clamp(height, 0.9),
             slant: slant(font),
             chevrons: ['<', '>'].map(|c| sample_chevron(font, c)),
             root: RootShape::sample(font),
             naturalness: 0.,
             seed: 0,
             legacy_mask: false,
+            hand_drawn_greek: true,
         }
     }
+}
+
+// 手写字体的 x 常高于其它小写字母；取多个小写字母的中位高度。
+fn lower_height(font: &Font) -> Option<f32> {
+    let mut heights: Vec<_> = ['n', 'u', 'o', 'c', 'x']
+        .into_iter()
+        .filter(|c| font.lookup_glyph_index(*c) != 0)
+        .map(|c| font.rasterize(c, SAMPLE_SIZE).0.height as f32 / SAMPLE_SIZE)
+        .filter(|h| *h > 0.)
+        .collect();
+    heights.sort_by(f32::total_cmp);
+    heights.get(heights.len() / 2).copied()
 }
 
 fn stroke_width(font: &Font, c: char) -> Option<f32> {

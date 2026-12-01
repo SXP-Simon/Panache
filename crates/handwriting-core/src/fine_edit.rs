@@ -153,11 +153,13 @@ impl Adjustments {
 }
 
 // Crop extents set the pivot and gradient domain; keep them when reopening saved edits.
-#[derive(Clone, Copy, PartialEq, Eq)]
+// Fine4 switched small glyphs to coverage masks; Fine5 hand-draws Ω and μ.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
     Fine3,
-    Coverage,
+    Fine4,
+    Fine5,
 }
 
 impl LayoutVersion {
@@ -165,7 +167,8 @@ impl LayoutVersion {
         match self {
             Self::Fine2 => b"panache-fine-2\0",
             Self::Fine3 => b"panache-fine-3\0",
-            Self::Coverage => b"panache-fine-4\0",
+            Self::Fine4 => b"panache-fine-4\0",
+            Self::Fine5 => b"panache-fine-5\0",
         }
     }
 
@@ -173,17 +176,21 @@ impl LayoutVersion {
         if p.fine_edit
             && let Some(edits) = &p.fine_edits
         {
-            for version in [Self::Fine3, Self::Fine2] {
+            for version in [Self::Fine4, Self::Fine3, Self::Fine2] {
                 if edits.key == layout_key(text, p, version.prefix()) {
                     return version;
                 }
             }
         }
-        Self::Coverage
+        Self::Fine5
     }
 
     pub(crate) fn legacy_mask(self) -> bool {
-        self != Self::Coverage
+        self < Self::Fine4
+    }
+
+    pub(crate) fn hand_drawn_greek(self) -> bool {
+        self >= Self::Fine5
     }
 }
 
@@ -196,8 +203,7 @@ pub(crate) fn draft_keys(text: &str, p: &Parameters) -> (String, Option<String>)
     let version = LayoutVersion::for_document(text, p);
     (
         layout_key(text, p, version.prefix()),
-        (version == LayoutVersion::Coverage)
-            .then(|| layout_key(text, p, LayoutVersion::Fine3.prefix())),
+        (!version.legacy_mask()).then(|| layout_key(text, p, LayoutVersion::Fine3.prefix())),
     )
 }
 
@@ -248,6 +254,20 @@ mod layout_version_tests {
         params.fine_edits.as_mut().unwrap().key = current.clone();
         assert!(!LayoutVersion::for_document(text, &params).legacy_mask());
         assert_eq!(document_key(text, &params), current);
+        let fine4 = layout_key(text, &params, LayoutVersion::Fine4.prefix());
+        assert_ne!(current, fine4);
+        params.fine_edits.as_mut().unwrap().key = fine4.clone();
+        let saved = LayoutVersion::for_document(text, &params);
+        assert!(saved == LayoutVersion::Fine4);
+        assert!(!saved.legacy_mask() && !saved.hand_drawn_greek());
+        assert_eq!(
+            draft_keys(text, &params),
+            (
+                fine4,
+                Some(layout_key(text, &params, LayoutVersion::Fine3.prefix()))
+            )
+        );
+        assert!(LayoutVersion::for_document("新内容", &params).hand_drawn_greek());
     }
 }
 
