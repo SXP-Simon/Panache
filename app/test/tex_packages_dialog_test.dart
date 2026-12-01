@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/l10n/app_localizations.dart';
@@ -14,6 +15,7 @@ import 'package:handwriting_app/screens/dialogs/text_tools_dialogs.dart';
 import 'package:handwriting_app/services/workspace.dart';
 import 'package:handwriting_app/tex_packages/tex_package.dart';
 import 'package:handwriting_app/utils/latex.dart';
+import 'package:handwriting_app/tex_packages/tex_package_ai_prompt.dart';
 import 'package:handwriting_app/theme/handwriting_theme.dart';
 
 import 'workspace_test.dart' show ControlledApi, MemoryStorage;
@@ -91,6 +93,70 @@ void main() {
   setUp(() => w = Workspace(storage: MemoryStorage(), api: ControlledApi()));
   tearDown(() => w.dispose());
 
+  for (final width in [360.0, 1200.0]) {
+    for (final language in ['en', 'zh']) {
+      for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+        testWidgets('guide and clipboard at $width in $language, $mode', (
+          t,
+        ) async {
+          String? clipboard;
+          final messenger = t.binding.defaultBinaryMessenger;
+          messenger.setMockMethodCallHandler(SystemChannels.platform, (
+            call,
+          ) async {
+            if (call.method == 'Clipboard.setData') {
+              clipboard = call.arguments['text'] as String;
+            }
+            return null;
+          });
+          addTearDown(
+            () => messenger.setMockMethodCallHandler(
+              SystemChannels.platform,
+              null,
+            ),
+          );
+          w.saveCustomTexPackage(imported, enabled: true);
+          await host(
+            t,
+            (c) => showTexPackagesDialog(c, workspace: w),
+            size: Size(width, 740),
+            locale: Locale(language),
+            themeMode: mode,
+          );
+          final l = AppLocalizations.of(t.element(find.byType(TabBar)))!;
+          await press(t, l.texGuide);
+          expect(find.text(l.texGuideTitle), findsOneWidget);
+          expect(t.takeException(), isNull);
+          final prompt = buildTexPackageAiPrompt(
+            zh: language == 'zh',
+            installedPackages: w.allTexPackages,
+          );
+          expect(
+            find.byWidgetPredicate(
+              (w) => w is SelectableText && w.data == prompt,
+            ),
+            findsOneWidget,
+          );
+          for (final (label, expected, feedback) in [
+            (l.texCopyPrompt, prompt, l.texPromptCopied),
+            (
+              l.texCopyTemplate,
+              minimalTexPackageTemplateJson(),
+              l.texTemplateCopied,
+            ),
+          ]) {
+            await press(t, label);
+            expect(clipboard, expected);
+            expect(find.text(feedback), findsOneWidget);
+            expect(t.takeException(), isNull);
+            await t.pump(const Duration(seconds: 5));
+            await t.pumpAndSettle();
+          }
+        });
+      }
+    }
+  }
+
   testWidgets('switch, copy, edit and enable a built-in macro package', (
     t,
   ) async {
@@ -111,7 +177,10 @@ void main() {
     await t.enterText(template.first, 'Z(#1)');
     await press(t, 'Save and enable');
     expect(find.text('Library').hitTestable(), findsOneWidget);
-    expect(w.activeTexPackages.map((p) => p.name), contains('Course statistics'));
+    expect(
+      w.activeTexPackages.map((p) => p.name),
+      contains('Course statistics'),
+    );
     expect(convertLatex(r'\expect{x}', packages: w.activeTexPackages), 'Z(x)');
     await reveal(t, find.text('Course statistics'));
   });
@@ -376,7 +445,7 @@ void main() {
     );
     expect(
       find.text(
-        'Manage formula commands, write packages and compare formula previews with handwriting output.',
+        'Enabled packages apply automatically to Prepare Text, Formula Preview, and Render Preview without breaking built-in LaTeX.',
       ),
       findsOneWidget,
     );
@@ -526,10 +595,7 @@ void main() {
         onManagePackages: () async => [imported],
       ),
     );
-    expect(
-      find.widgetWithText(Chip, 'mhchem Reaction Arrows'),
-      findsOneWidget,
-    );
+    expect(find.widgetWithText(Chip, 'mhchem Reaction Arrows'), findsOneWidget);
     await press(t, 'Manage TeX packages');
     expect(find.widgetWithText(Chip, imported.name), findsOneWidget);
   });

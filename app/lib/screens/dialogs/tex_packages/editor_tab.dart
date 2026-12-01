@@ -10,12 +10,14 @@ import '../../../utils/latex.dart';
 import 'diagnostic_text.dart';
 import 'package_display.dart';
 import 'studio_widgets.dart';
+import 'guide_dialog.dart';
 import 'starter_templates.dart';
 
 class EditorTab extends StatefulWidget {
   const EditorTab({
     super.key,
     required this.initial,
+    required this.installedPackages,
     required this.unavailableIds,
     required this.onTemplate,
     required this.onDraft,
@@ -23,6 +25,7 @@ class EditorTab extends StatefulWidget {
     required this.onTry,
   });
   final TexPackage initial;
+  final List<TexPackage> installedPackages;
   final Set<String> unavailableIds;
   final ValueChanged<TexPackage> onTemplate, onSave, onTry;
   final ValueChanged<TexPackage?> onDraft;
@@ -180,21 +183,24 @@ class _EditorTabState extends State<EditorTab> {
     final enabled = row['optionalArgDefault'] != null;
     return fields([
       (
-        Row(
-          children: [
-            Switch(
-              value: enabled,
-              onChanged: (v) => change(() {
-                if (v) {
-                  row['optionalArgDefault'] = '';
-                } else {
-                  row.remove('optionalArgDefault');
-                }
-              }),
-            ),
-            const SizedBox(width: 6),
-            Flexible(child: Text(l.texOptional)),
-          ],
+        Tooltip(
+          message: l.texOptionalHint(r'\cmd[…]{…}'),
+          child: Row(
+            children: [
+              Switch(
+                value: enabled,
+                onChanged: (v) => change(() {
+                  if (v) {
+                    row['optionalArgDefault'] = '';
+                  } else {
+                    row.remove('optionalArgDefault');
+                  }
+                }),
+              ),
+              const SizedBox(width: 6),
+              Flexible(child: Text(l.texOptional)),
+            ],
+          ),
         ),
         1,
       ),
@@ -235,7 +241,8 @@ class _EditorTabState extends State<EditorTab> {
             2,
           ),
       ]),
-      if (!drawing) field(row, 'template', l.texTemplate),
+      if (!drawing)
+        field(row, 'template', l.texTemplate, hint: l.texMacroTemplateHint),
       fields([
         if (drawing && row['primitive'] == 'arrow')
           (
@@ -263,7 +270,15 @@ class _EditorTabState extends State<EditorTab> {
         ]),
         fields([
           (field(row, 'belowTemplate', l.texBelow), 1),
-          (field(row, 'previewTemplate', l.texPreviewTemplate), 1),
+          (
+            field(
+              row,
+              'previewTemplate',
+              l.texPreviewTemplate,
+              hint: l.texPreviewTemplateHint,
+            ),
+            1,
+          ),
         ]),
       ],
       field(row, 'example', l.texExample),
@@ -273,8 +288,9 @@ class _EditorTabState extends State<EditorTab> {
   Widget rules(
     String key,
     String title,
-    Map<String, dynamic> Function() create,
-  ) {
+    Map<String, dynamic> Function() create, {
+    String? help,
+  }) {
     final rows = (data[key] as List).cast<Map<String, dynamic>>();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -301,6 +317,13 @@ class _EditorTabState extends State<EditorTab> {
             ),
           ],
         ),
+        if (help != null)
+          Text(
+            help,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
         for (final (i, row) in rows.indexed)
           Card(
             key: ObjectKey(row),
@@ -402,6 +425,15 @@ class _EditorTabState extends State<EditorTab> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(l.texTemplates, style: Theme.of(context).textTheme.labelMedium),
+        ActionChip(
+          avatar: const Icon(Icons.auto_awesome_outlined, size: 16),
+          label: Text(l.texStudioPrompt),
+          onPressed: () => copyStudioText(
+            context,
+            studioAiPrompt(context, widget.installedPackages),
+            feedback: l.texPromptCopied,
+          ),
+        ),
         for (final template in starterTemplates(l))
           ActionChip(
             label: Text(template.name),
@@ -415,7 +447,16 @@ class _EditorTabState extends State<EditorTab> {
         alignment: MainAxisAlignment.spaceBetween,
         spacing: 12,
         overflowSpacing: 8,
-        children: [templates, mode],
+        children: [
+          if (MediaQuery.sizeOf(context).width < 640)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: templates,
+            )
+          else
+            templates,
+          mode,
+        ],
       ),
     );
     final actions = Wrap(
@@ -445,9 +486,9 @@ class _EditorTabState extends State<EditorTab> {
               onPressed: result.malformed
                   ? null
                   : () => change(
-                      () => source.text = const JsonEncoder.withIndent(
-                        '  ',
-                      ).convert(jsonDecode(source.text)),
+                      () =>
+                          source.text = const JsonEncoder.withIndent('  ')
+                              .convert(jsonDecode(source.text)),
                     ),
               icon: const Icon(Icons.format_align_left),
               label: Text(l.texFormat),
@@ -485,6 +526,7 @@ class _EditorTabState extends State<EditorTab> {
           'macros',
           l.texMacros,
           () => {'command': '', 'args': 0, 'template': ''},
+          help: l.texMacroShort,
         ),
         rules(
           'drawings',
@@ -495,11 +537,13 @@ class _EditorTabState extends State<EditorTab> {
             'primitive': 'arrow',
             'arrowKind': '->',
           },
+          help: l.texDrawingShort,
         ),
         rules(
           'transforms',
           l.texTransforms,
           () => {'name': '', 'pattern': '', 'replacement': ''},
+          help: l.texTransformShort,
         ),
         rules('examples', l.texExamples, () => {'input': '', 'note': ''}),
       ],

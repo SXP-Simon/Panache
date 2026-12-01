@@ -6,6 +6,7 @@ import '../../tex_packages/tex_package.dart';
 import 'tex_packages/package_display.dart';
 import 'tex_packages/studio_widgets.dart';
 import 'tex_packages/editor_tab.dart';
+import 'tex_packages/guide_dialog.dart';
 import 'tex_packages/library_tab.dart';
 import 'tex_packages/playground_tab.dart';
 import 'tex_packages/starter_templates.dart';
@@ -125,49 +126,82 @@ class _ManagerState extends State<_Manager>
               children: [
                 Padding(
                   padding: const EdgeInsetsDirectional.fromSTEB(20, 14, 12, 12),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: scheme.primaryContainer,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Icon(
-                          Icons.extension_outlined,
-                          color: scheme.primary,
-                          size: 20,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Wrap(
-                          spacing: 12,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              l.texPackages,
-                              style: theme.textTheme.titleLarge?.copyWith(
-                                fontSize: 22,
-                              ),
+                  child: LayoutBuilder(
+                    builder: (context, bounds) {
+                      final compact = bounds.maxWidth < 600;
+                      final heading = Row(
+                        children: [
+                          Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: scheme.primaryContainer,
+                              borderRadius: BorderRadius.circular(10),
                             ),
-                            StudioBadge(
-                              l.texEnabledCount(
-                                w.enabledTexPackageIds.length,
-                                w.allTexPackages.length,
-                              ),
+                            child: Icon(
+                              Icons.extension_outlined,
+                              color: scheme.primary,
+                              size: 20,
                             ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: l.close,
-                        onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.close),
-                      ),
-                    ],
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Wrap(
+                              spacing: 12,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  l.texPackages,
+                                  style: theme.textTheme.titleLarge?.copyWith(
+                                    fontSize: 22,
+                                  ),
+                                ),
+                                StudioBadge(
+                                  l.texEnabledCount(
+                                    w.enabledTexPackageIds.length,
+                                    w.allTexPackages.length,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      );
+                      final actions = Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TextButton.icon(
+                            icon: const Icon(
+                              Icons.auto_awesome_outlined,
+                              size: 18,
+                            ),
+                            label: Text(l.texGuide),
+                            onPressed: () => showTexPackagesGuideDialog(
+                              context,
+                              w.allTexPackages,
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: l.close,
+                            onPressed: () => Navigator.pop(context),
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
+                      );
+                      if (compact) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [heading, actions],
+                        );
+                      }
+                      return Row(
+                        children: [
+                          Expanded(child: heading),
+                          actions,
+                        ],
+                      );
+                    },
                   ),
                 ),
                 TabBar(
@@ -222,6 +256,7 @@ class _ManagerState extends State<_Manager>
                       EditorTab(
                         key: ObjectKey(seed),
                         initial: seed!,
+                        installedPackages: w.allTexPackages,
                         unavailableIds: {
                           for (final id in ids)
                             if (id != editedId) id,

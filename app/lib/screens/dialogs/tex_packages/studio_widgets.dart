@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
+
 import '../../../l10n/app_localizations.dart';
 import '../../../theme/handwriting_palette.dart';
 import '../../../tex_packages/tex_package.dart';
@@ -10,12 +11,20 @@ import '../../../utils/math_segments.dart';
 import 'package_display.dart';
 
 const mono = TextStyle(fontFamily: 'monospace', fontSize: 13);
-Future<void> copyStudioText(BuildContext context, String text) async {
+Future<void> copyStudioText(
+  BuildContext context,
+  String text, {
+  String? feedback,
+}) async {
   await Clipboard.setData(ClipboardData(text: text));
   if (context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(AppLocalizations.of(context)!.texCopied)),
-    );
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(feedback ?? AppLocalizations.of(context)!.texCopied),
+        ),
+      );
   }
 }
 

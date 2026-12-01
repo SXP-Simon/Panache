@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../../services/workspace.dart';
 import 'studio_widgets.dart';
 import 'handwritten_preview.dart';
@@ -116,7 +117,7 @@ class _PlaygroundTabState extends State<PlaygroundTab> {
                         spacing: 12,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          overlay,
+                          Tooltip(message: l.texOverlayHint, child: overlay),
                           if (widget.onInsertText != null)
                             FilledButton.icon(
                               icon: const Icon(Icons.input),
@@ -195,6 +196,11 @@ class _PlaygroundTabState extends State<PlaygroundTab> {
                         onPressed: () => copyStudioText(context, report.output),
                       ),
                     ],
+                  ),
+                  Text(
+                    l.texEngineHint,
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: scheme.onSurfaceVariant),
                   ),
                   Container(
                     padding: const EdgeInsets.all(12),

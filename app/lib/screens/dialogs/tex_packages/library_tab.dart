@@ -7,6 +7,7 @@ import '../../../tex_packages/tex_package.dart';
 import 'diagnostic_text.dart';
 import 'package_display.dart';
 import 'studio_widgets.dart';
+import 'guide_dialog.dart';
 
 enum _Filter { all, enabled, builtIn, custom }
 
@@ -296,7 +297,7 @@ class _LibraryTabState extends State<LibraryTab> {
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
           children: [
             Text(
-              l.texPackagesHelp,
+              l.texLibraryHelp,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
@@ -362,6 +363,12 @@ class _LibraryTabState extends State<LibraryTab> {
                   label: Text(l.texPaste),
                   icon: const Icon(Icons.content_paste),
                   onPressed: () => importSource(paste),
+                ),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.auto_awesome_outlined),
+                  label: Text(l.texWriteAi),
+                  onPressed: () =>
+                      showTexPackagesGuideDialog(context, w.allTexPackages),
                 ),
                 button(
                   l.texExportAll,
