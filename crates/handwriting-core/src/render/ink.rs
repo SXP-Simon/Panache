@@ -186,8 +186,9 @@ fn draw_paper_pattern(paper: &mut RgbaImage, p: &Parameters, pattern: PaperPatte
     }
 }
 
+pub(crate) mod coverage;
 mod rigid;
-pub(super) use rigid::{RigidPlacement, paint_math_unit};
+pub(super) use rigid::{RigidPlacement, legacy_paint_math_unit, paint_math_unit};
 
 #[cfg(test)]
 mod paper_tests {
