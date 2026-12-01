@@ -382,6 +382,7 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
                 "adjust_glyphs",
                 "list_drafts",
                 "save_section",
+                "list_tex_packages",
                 "read_section",
                 "replace_section_text",
                 "preview_handwriting",

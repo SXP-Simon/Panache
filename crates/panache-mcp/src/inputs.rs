@@ -188,6 +188,12 @@ pub struct Save {
     pub section: Option<u32>,
     /// Set only on creation.
     pub title: Option<String>,
+    /// Creation only. Omit for default built-ins or use [] to disable TeX extensions.
+    /// An explicit list replaces the defaults and is applied in order (later rules win).
+    /// Use built-in IDs from list_tex_packages, or {"custom":"id"} for a package the user
+    /// selects from their configured file. The definitions are fixed for this draft.
+    #[schemars(length(max = 32))]
+    pub tex_packages: Option<Vec<crate::markdown::TexPackageChoice>>,
     /// For homework, including text alone, set homework=true. Omit font to use the bundled 李国夫手写体.ttf
     /// when available. Honor a named font, and use relaxed_handwriting=false for steadier letters if requested.
     /// Set only on creation.

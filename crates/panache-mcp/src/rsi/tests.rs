@@ -18,7 +18,11 @@ fn save(drafts: &Drafts, args: Value) -> Result<Value> {
         seed: 42,
         ..Style::default()
     });
-    drafts.save(&input, &input.markdown, style.as_ref(), None, None)
+    drafts.save(
+        &input,
+        &input.markdown,
+        style.as_ref().map(crate::drafts::NewDraft::style_only),
+    )
 }
 
 fn create(drafts: &Drafts, text: &str) -> Result<String> {
@@ -255,7 +259,11 @@ fn fingerprint_uses_ordered_sources_and_paper_at_the_starting_revision() -> Resu
         seed: 999_999,
         ..Style::default()
     };
-    let diff_seed = d.save(&diff_seed_input, "A", Some(&diff_seed_style), None, None)?["draft_id"]
+    let diff_seed = d.save(
+        &diff_seed_input,
+        "A",
+        Some(crate::drafts::NewDraft::style_only(&diff_seed_style)),
+    )?["draft_id"]
         .as_str()
         .unwrap()
         .to_owned();

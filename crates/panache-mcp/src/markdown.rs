@@ -1,39 +1,211 @@
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
 use rquickjs::{CatchResultExt, Context, Runtime};
-use std::time::{Duration, Instant};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    env,
+    fs::File,
+    io::Read,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
-/// 2026-11-22：在无文件和网络 API 的 JS 上下文执行与工作台相同的文本整理 Worker。
-pub fn prepare(worker: &str, source: &str) -> Result<String> {
-    prepare_with_packages(worker, source, None)
+const CATALOG_ENV: &str = "PANACHE_MCP_TEX_PACKAGE_FILE";
+const MAX_CATALOG_BYTES: usize = 256 * 1024;
+const MAX_SNAPSHOT_BYTES: usize = 512 * 1024;
+const WORKER_VERSION: &str =
+    "Use the matching Markdown worker or rebuild it with python scripts/build-text-worker.py";
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum TexPackageChoice {
+    /// A built-in package ID such as panache.ee-signals.
+    BuiltIn(#[schemars(length(min = 1, max = 64))] String),
+    /// A custom ID from the user-configured PANACHE_MCP_TEX_PACKAGE_FILE.
+    Custom(CustomTexPackage),
 }
 
-pub fn prepare_with_packages(
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CustomTexPackage {
+    #[schemars(length(min = 1, max = 64))]
+    custom: String,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ListTexPackages {
+    /// Filter by part of an ID or an exact TeX command such as cearrow.
+    #[schemars(length(max = 64))]
+    query: String,
+    /// Set true when the user wants to use their configured custom packages.
+    include_custom: bool,
+}
+
+#[derive(Deserialize)]
+struct WorkerReply {
+    result: Option<String>,
+    message: Option<String>,
+    catalog: Option<Value>,
+    packages: Option<Vec<Value>>,
+    #[serde(default)]
+    warnings: Vec<String>,
+    #[serde(default)]
+    warning_count: usize,
+    #[serde(default)]
+    saved_packages_validated: bool,
+}
+
+pub struct PreparedDraft {
+    pub text: String,
+    pub packages: Vec<Value>,
+    pub warnings: Vec<String>,
+    pub warning_count: usize,
+}
+
+impl PreparedDraft {
+    pub fn snapshot(&self) -> Result<Option<String>> {
+        if self.packages.is_empty() {
+            return Ok(None);
+        }
+        let json = serde_json::to_string(&self.packages)?;
+        ensure!(
+            json.len() <= MAX_SNAPSHOT_BYTES,
+            "TeX package snapshot exceeds 512 KiB"
+        );
+        Ok(Some(json))
+    }
+}
+
+pub fn package_ids(packages: &[Value]) -> Vec<&str> {
+    packages.iter().filter_map(|p| p["id"].as_str()).collect()
+}
+
+pub fn list_packages(worker: &str, input: &ListTexPackages) -> Result<Value> {
+    ensure!(input.query.len() <= 64, "TeX query exceeds 64 bytes");
+    let catalog = input.include_custom.then(read_catalog).transpose()?;
+    invoke(
+        worker,
+        "",
+        json!({
+            "mcpTex": {"action":"list", "query":input.query.trim(), "catalog":catalog}
+        }),
+    )?
+    .catalog
+    .context(WORKER_VERSION)
+}
+
+pub fn prepare_new(
     worker: &str,
     source: &str,
-    packages_json: Option<&str>,
-) -> Result<String> {
+    choices: Option<&[TexPackageChoice]>,
+) -> Result<PreparedDraft> {
+    if let Some(choices) = choices {
+        ensure!(choices.len() <= 32, "Select at most 32 TeX packages");
+        for choice in choices {
+            let id = match choice {
+                TexPackageChoice::BuiltIn(id) => id,
+                TexPackageChoice::Custom(p) => &p.custom,
+            };
+            ensure!(
+                !id.is_empty() && id.len() <= 64,
+                "Each TeX package ID must contain 1 to 64 bytes"
+            );
+        }
+        if choices.is_empty() {
+            return Ok(PreparedDraft {
+                text: prepare(worker, source, &[])?,
+                packages: Vec::new(),
+                warnings: Vec::new(),
+                warning_count: 0,
+            });
+        }
+    }
+    let uses_custom = choices.is_some_and(|items| {
+        items
+            .iter()
+            .any(|c| matches!(c, TexPackageChoice::Custom(_)))
+    });
+    let catalog = uses_custom.then(read_catalog).transpose()?;
+    let result = invoke(
+        worker,
+        source,
+        json!({
+            "mcpTex": {"action":"prepare", "choices":choices, "catalog":catalog}
+        }),
+    )?;
+    Ok(PreparedDraft {
+        packages: result.packages.context(WORKER_VERSION)?,
+        text: result.result.context("Markdown conversion failed")?,
+        warnings: result.warnings,
+        warning_count: result.warning_count,
+    })
+}
+
+fn read_catalog() -> Result<String> {
+    let path = env::var_os(CATALOG_ENV).map(PathBuf::from).context(
+        "Configure PANACHE_MCP_TEX_PACKAGE_FILE in the MCP client to use custom packages",
+    )?;
+    ensure!(
+        path.is_absolute() && path.metadata().is_ok_and(|meta| meta.is_file()),
+        "PANACHE_MCP_TEX_PACKAGE_FILE must be an absolute path to a regular JSON file"
+    );
+    let mut source = String::new();
+    File::open(path)
+        .context("Open PANACHE_MCP_TEX_PACKAGE_FILE")?
+        .take(MAX_CATALOG_BYTES as u64 + 1)
+        .read_to_string(&mut source)
+        .context("Read PANACHE_MCP_TEX_PACKAGE_FILE as UTF-8")?;
+    ensure!(
+        source.len() <= MAX_CATALOG_BYTES,
+        "PANACHE_MCP_TEX_PACKAGE_FILE exceeds 256 KiB"
+    );
+    Ok(source)
+}
+
+pub fn prepare(worker: &str, source: &str, packages: &[Value]) -> Result<String> {
+    let mut fields = json!({"packages": packages});
+    if !packages.is_empty() {
+        fields["mcpTex"] = json!({"action":"prepare_saved"});
+    }
+    let reply = invoke(worker, source, fields)?;
+    ensure!(
+        packages.is_empty() || reply.saved_packages_validated,
+        WORKER_VERSION
+    );
+    reply.result.context("Markdown conversion failed")
+}
+
+/// Run the same Worker as the workbench in a JS runtime without file or network APIs.
+fn invoke(worker: &str, source: &str, fields: Value) -> Result<WorkerReply> {
     let runtime = Runtime::new()?;
     runtime.set_memory_limit(128 * 1024 * 1024);
     runtime.set_max_stack_size(1024 * 1024);
     let deadline = Instant::now() + Duration::from_secs(30);
     runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
     let context = Context::full(&runtime)?;
-    context.with(|ctx| {
-        let run = || -> rquickjs::Result<String> {
-            ctx.eval::<(), _>("globalThis.self = globalThis; globalThis.postMessage = m => { globalThis.reply = m; };")?;
-            ctx.eval::<(), _>(worker)?;
-            ctx.globals().set("markdownSource", source)?;
-            ctx.globals().set("packagesJson", packages_json.unwrap_or("[]"))?;
-            ctx.eval(r#"
-                const packages = JSON.parse(packagesJson);
-                if (!Array.isArray(packages)) throw Error('Expected a package array');
-                onmessage({data: {text: markdownSource, tableMode: 'latex', packages}});
-                if (typeof reply?.result !== 'string') throw Error('Markdown conversion failed');
-                reply.result
-            "#)
-        };
-        run().catch(&ctx).map_err(|e| anyhow::anyhow!("{e}"))
-    }).context("Markdown worker failed")
+    let response: String = context
+        .with(|ctx| {
+            let run = || -> rquickjs::Result<String> {
+                ctx.eval::<(), _>("globalThis.self = globalThis; globalThis.postMessage = m => { globalThis.reply = m; };")?;
+                ctx.eval::<(), _>(worker)?;
+                ctx.globals().set("markdownSource", source)?;
+                ctx.globals().set("fieldsJson", fields.to_string())?;
+                ctx.eval(r#"
+                    onmessage({data: {text: markdownSource, tableMode: 'latex', ...JSON.parse(fieldsJson)}});
+                    JSON.stringify(reply)
+                "#)
+            };
+            run().catch(&ctx).map_err(|e| anyhow::anyhow!("{e}"))
+        })
+        .context("Markdown worker failed")?;
+    let reply: WorkerReply =
+        serde_json::from_str(&response).context("Read Markdown worker reply")?;
+    if let Some(message) = reply.message {
+        anyhow::bail!("{message}");
+    }
+    Ok(reply)
 }
 
 #[cfg(test)]
@@ -41,16 +213,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mock_worker_receives_packages_and_rejects_invalid_json() {
-        let worker = r#"globalThis.onmessage = event => postMessage({result: JSON.stringify(event.data.packages)});"#;
-        let packages = r#"[{"id":"example"},{"id":"another"}]"#;
+    fn mock_worker_receives_packages() {
+        let worker = r#"globalThis.onmessage = event => postMessage({
+            result: JSON.stringify(event.data.packages),
+            saved_packages_validated: event.data.mcpTex?.action === 'prepare_saved'
+        });"#;
+        let packages = vec![json!({"id":"example"}), json!({"id":"another"})];
         assert_eq!(
-            prepare_with_packages(worker, "text", Some(packages)).unwrap(),
-            packages
+            prepare(worker, "text", &packages).unwrap(),
+            serde_json::to_string(&packages).unwrap()
         );
-        assert_eq!(prepare(worker, "text").unwrap(), "[]");
-        assert!(prepare_with_packages(worker, "text", Some("{")).is_err());
-        assert!(prepare_with_packages(worker, "text", Some("{}")).is_err());
+        assert_eq!(prepare(worker, "text", &[]).unwrap(), "[]");
+        assert!(prepare_new(worker, "text", None).is_err());
     }
 
     #[test]
@@ -61,16 +235,18 @@ mod tests {
             return;
         }
         let worker = std::fs::read_to_string(path).expect("read generated worker");
-        let packages = serde_json::json!([{
+        let packages = [json!({
             "id": "example", "name": "Example",
             "macros": [{"command": "expect", "args": 1, "template": "E(#1)"}],
             "capabilities": ["mhchem-reaction-arrows"],
             "drawings": [{"command": "cearrow", "args": 3, "primitive": "arrow",
                           "arrowKind": "#1", "aboveTemplate": "#2", "belowTemplate": "#3"}]
-        }]);
+        })];
         let source = r"$\expect{X}$ $\ce{H2 ->[\Delta] H}$";
-        let prepared = prepare_with_packages(&worker, source, Some(&packages.to_string())).unwrap();
-        assert_eq!(prepared, "E(X) H₂⟦ arrow: -> ; above=Δ ⟧H");
-        assert_eq!(prepare(&worker, source).unwrap(), source);
+        assert_eq!(
+            prepare(&worker, source, &packages).unwrap(),
+            "E(X) H₂⟦ arrow: -> ; above=Δ ⟧H"
+        );
+        assert_eq!(prepare(&worker, source, &[]).unwrap(), source);
     }
 }
