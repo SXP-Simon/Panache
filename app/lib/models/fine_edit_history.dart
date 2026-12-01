@@ -12,20 +12,17 @@ class FineEditHistory {
   Map<int, FineAdjustment> adjustmentsFor(String key) =>
       _current?.key == key ? _current!.glyphs : const {};
 
-  bool restore(String text, Map<String, dynamic> json) {
-    try {
-      _current = FineEdits.fromJson(json);
-      _text = text;
-      return true;
-    } on FormatException {
-      _current = null;
-    } on TypeError {
-      _current = null;
-    }
-    return false;
+  void restore(String text, FineEdits edits) {
+    _current = edits;
+    _text = text;
   }
 
-  bool apply(String text, String key, List<FineAdjustment> changes) {
+  bool apply(
+    String text,
+    String key,
+    List<FineAdjustment> changes, {
+    String? rollbackKey,
+  }) {
     final saved = forText(text);
     final previous = saved?.key == key ? saved : null;
     final next = <int, FineAdjustment>{...?previous?.glyphs};
@@ -44,7 +41,11 @@ class FineEditHistory {
     _undo.add(previous);
     _redo.clear();
     _text = text;
-    _current = FineEdits(key, next);
+    _current = FineEdits(
+      key,
+      next,
+      rollbackKey: rollbackKey ?? previous?.rollbackKey,
+    );
     return true;
   }
 
@@ -58,7 +59,9 @@ class FineEditHistory {
     final from = redo ? _redo : _undo;
     final to = redo ? _undo : _redo;
     to.add(_current);
-    _current = from.removeLast() ?? FineEdits(_current!.key, const {});
+    _current =
+        from.removeLast() ??
+        FineEdits(_current!.key, const {}, rollbackKey: _current!.rollbackKey);
     return true;
   }
 }

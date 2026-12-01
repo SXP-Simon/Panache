@@ -58,8 +58,9 @@ class FineGlyph {
 }
 
 class FinePage {
-  const FinePage(this.key, this.atlas, this.glyphs);
+  const FinePage(this.key, this.atlas, this.glyphs, {this.rollbackKey});
   final String key;
+  final String? rollbackKey;
   final Uint8List atlas;
   final List<FineGlyph> glyphs;
 
@@ -90,6 +91,7 @@ class FinePage {
       key,
       base64Decode(json['atlas'] as String),
       List.unmodifiable(glyphs),
+      rollbackKey: _readRollbackKey(json['rollback_key'], key),
     );
   }
 }
@@ -126,12 +128,16 @@ FineAdjustment defaultFineAdjustment(int id) => (
 
 bool _validKey(String key) => RegExp(r'^[0-9a-f]{64}$').hasMatch(key);
 
+String? _readRollbackKey(Object? value, String key) =>
+    value is String && value != key && _validKey(value) ? value : null;
+
 class FineEdits {
-  FineEdits(this.key, Map<int, FineAdjustment> glyphs)
+  FineEdits(this.key, Map<int, FineAdjustment> glyphs, {this.rollbackKey})
     : glyphs = Map.unmodifiable(glyphs);
   static const maxGlyphs = 10000;
   final String key;
   final Map<int, FineAdjustment> glyphs;
+  final String? rollbackKey;
 
   factory FineEdits.fromJson(Map<String, dynamic> json) {
     final key = json['key'] as String;

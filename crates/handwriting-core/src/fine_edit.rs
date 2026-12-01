@@ -191,6 +191,16 @@ pub(crate) fn document_key(text: &str, p: &Parameters) -> String {
     layout_key(text, p, LayoutVersion::for_document(text, p).prefix())
 }
 
+/// Older clients replay the common adjustment fields against their own tile bounds.
+pub(crate) fn draft_keys(text: &str, p: &Parameters) -> (String, Option<String>) {
+    let version = LayoutVersion::for_document(text, p);
+    (
+        layout_key(text, p, version.prefix()),
+        (version == LayoutVersion::Coverage)
+            .then(|| layout_key(text, p, LayoutVersion::Fine3.prefix())),
+    )
+}
+
 fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
     let mut hash = Sha256::new();
     hash.update(version);
@@ -216,6 +226,16 @@ mod layout_version_tests {
         };
         let current = document_key(text, &params);
         let legacy = layout_key(text, &params, b"panache-fine-2\0");
+        let fine3 = layout_key(text, &params, LayoutVersion::Fine3.prefix());
+        assert_eq!(
+            draft_keys(text, &params),
+            (current.clone(), Some(fine3.clone()))
+        );
+        params.fine_edits = Some(Adjustments {
+            key: fine3.clone(),
+            glyphs: vec![],
+        });
+        assert_eq!(draft_keys(text, &params), (fine3, None));
         assert_ne!(current, legacy);
         params.fine_edits = Some(Adjustments {
             key: legacy.clone(),
@@ -223,6 +243,7 @@ mod layout_version_tests {
         });
         assert!(LayoutVersion::for_document(text, &params) == LayoutVersion::Fine2);
         assert_eq!(document_key(text, &params), legacy);
+        assert_eq!(draft_keys(text, &params), (legacy, None));
         assert!(!LayoutVersion::for_document("新内容", &params).legacy_mask());
         params.fine_edits.as_mut().unwrap().key = current.clone();
         assert!(!LayoutVersion::for_document(text, &params).legacy_mask());
@@ -250,6 +271,8 @@ pub(crate) const PAGE_TILE_BUDGET: usize = 32_000_000;
 #[derive(Debug, Serialize)]
 pub struct EncodedFinePage {
     pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rollback_key: Option<String>,
     pub atlas: String,
     // 2026-11-18：每项为编号、纸面坐标、蒙版大小、图集坐标、基线。
     pub glyphs: Vec<[i32; 8]>,
@@ -258,7 +281,11 @@ pub struct EncodedFinePage {
     pub illustrations: std::collections::BTreeMap<u32, Vec<u32>>,
 }
 
-pub(crate) fn encode(key: &str, tiles: &[Tile], cancel: &Cancellation) -> Result<EncodedFinePage> {
+pub(crate) fn encode(
+    keys: &(String, Option<String>),
+    tiles: &[Tile],
+    cancel: &Cancellation,
+) -> Result<EncodedFinePage> {
     let area: usize = tiles.iter().map(|t| t.mask.len()).sum();
     let width = (area.isqrt() as u32).max(tiles.iter().map(|t| t.mask.width()).max().unwrap_or(1));
     let (mut x, mut y, mut row) = (0, 0, 0);
@@ -299,7 +326,8 @@ pub(crate) fn encode(key: &str, tiles: &[Tile], cancel: &Cancellation) -> Result
     }
     Ok(EncodedFinePage {
         illustrations,
-        key: key.to_owned(),
+        key: keys.0.clone(),
+        rollback_key: keys.1.clone(),
         atlas: STANDARD.encode(export::png(&atlas)?),
         glyphs,
         source_ranges: tiles.iter().map(|tile| tile.source).collect(),
