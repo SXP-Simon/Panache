@@ -42,7 +42,7 @@ For text alone, paste the passage and say whether you want a printable page, wri
 
 | Flowchart strokes | RC circuit connections |
 | --- | --- |
-| [![Flowchart strokes](assets/examples/process-states-detail-28e25aa6ea66.webp)](assets/examples/process-states-detail-28e25aa6ea66.webp) | [![RC circuit connections](assets/examples/rc-ladder-b4b7a2a56191.webp)](assets/examples/rc-ladder-b4b7a2a56191.webp) |
+| [![Flowchart strokes](assets/examples/process-states-detail-66221f736d96.webp)](assets/examples/process-states-detail-66221f736d96.webp) | [![RC circuit connections](assets/examples/rc-ladder-e6d4e4ec1974.webp)](assets/examples/rc-ladder-e6d4e4ec1974.webp) |
 
 [Handwritten poem](assets/examples/spring-at-qiantang-lake-6806782d66f9.webp)
 
