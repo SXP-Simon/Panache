@@ -1,3 +1,4 @@
+use crate::drafts::NewDraft;
 use crate::{Panache, Paper, Save, State, Style, experience::topic, markdown, paper, reply};
 use anyhow::{Result, ensure};
 use handwriting_core::{Limits, text::Node};
@@ -54,6 +55,10 @@ fn validate(input: &Save, bundled: &[String]) -> Result<Option<Style>> {
         Ok(Some(style))
     } else {
         ensure!(
+            input.tex_packages.is_none(),
+            "tex_packages is set only on creation; this draft uses its saved package selection"
+        );
+        ensure!(
             input.title.is_none()
                 && input.style.is_none()
                 && input.paper_path.is_none()
@@ -65,12 +70,37 @@ fn validate(input: &Save, bundled: &[String]) -> Result<Option<Style>> {
 }
 
 fn prepare_and_save(state: &State, input: &Save, mut style: Option<Style>) -> Result<Value> {
-    let prepared = markdown::prepare(&state.worker, &input.markdown)?;
+    let previous = input
+        .draft_id
+        .as_deref()
+        .map(|id| state.drafts.snapshot(id, None))
+        .transpose()?;
+    let preparation = if let Some(draft) = &previous {
+        ensure!(
+            Some(draft.revision) == input.expected_revision,
+            "Draft is at revision {}. Review it before updating.",
+            draft.revision
+        );
+        let packages = state.drafts.tex_packages(draft.id)?;
+        markdown::PreparedDraft {
+            text: markdown::prepare(&state.worker, &input.markdown, &packages)?,
+            packages,
+            warnings: Vec::new(),
+            warning_count: 0,
+        }
+    } else {
+        markdown::prepare_new(
+            &state.worker,
+            &input.markdown,
+            input.tex_packages.as_deref(),
+        )?
+    };
+    let prepared = &preparation.text;
     ensure!(
         !prepared.trim().is_empty(),
         "Markdown produced no printable text"
     );
-    handwriting_core::validate_document(&prepared, &Limits::default())?;
+    handwriting_core::validate_document(prepared, &Limits::default())?;
     let paper = match (&input.paper_path, &style) {
         (Some(path), Some(style)) => {
             ensure!(
@@ -101,17 +131,15 @@ fn prepare_and_save(state: &State, input: &Save, mut style: Option<Style>) -> Re
         experience_search(
             style,
             paper.as_ref().map(|p| &p.layout),
-            &prepared,
+            prepared,
             &input.markdown,
         )
     } else {
-        let previous = state
-            .drafts
-            .snapshot(input.draft_id.as_deref().expect("existing draft"), None)?;
+        let previous = previous.as_ref().expect("existing draft");
         experience_search(
             &previous.style,
             previous.paper.as_ref(),
-            &prepared,
+            prepared,
             &input.markdown,
         )
     };
@@ -120,13 +148,23 @@ fn prepare_and_save(state: &State, input: &Save, mut style: Option<Style>) -> Re
     let _budget = (bytes > 0)
         .then(|| state.storage.import(bytes))
         .transpose()?;
-    let mut saved = state.drafts.save(
-        input,
-        &prepared,
-        style.as_ref(),
-        paper.as_ref(),
-        font.as_ref().map(|(_, bytes)| bytes.as_slice()),
-    )?;
+    let snapshot = if style.is_some() {
+        preparation.snapshot()?
+    } else {
+        None
+    };
+    let creation = style.as_ref().map(|style| NewDraft {
+        style,
+        paper: paper.as_ref(),
+        font: font.as_ref().map(|(_, bytes)| bytes.as_slice()),
+        tex_packages: snapshot.as_deref(),
+    });
+    let mut saved = state.drafts.save(input, prepared, creation)?;
+    saved["tex_package_ids"] = json!(markdown::package_ids(&preparation.packages));
+    if preparation.warning_count > 0 {
+        saved["tex_package_warnings"] = json!(preparation.warnings);
+        saved["tex_package_warning_count"] = json!(preparation.warning_count);
+    }
     if let Some(paper) = paper {
         let id = saved["draft_id"].as_str().expect("new draft ID");
         let report = paper.focus.report(id, 1, 1, 1, false);
@@ -138,7 +176,7 @@ fn prepare_and_save(state: &State, input: &Save, mut style: Option<Style>) -> Re
     if let Some(search) = search {
         saved["experience_search"] = search;
     }
-    if formula_needs_preview(&input.markdown, &prepared) {
+    if formula_needs_preview(&input.markdown, prepared) {
         saved["formula_review"] = json!({
             "tool":"preview_handwriting",
             "arguments":{"draft_id":saved["draft_id"], "revision":saved["revision"],
@@ -240,6 +278,18 @@ fn saved_reply(mut saved: Value) -> CallToolResult {
         saved["section"],
         saved["revision"]
     );
+    if let Some(ids) = saved["tex_package_ids"].as_array() {
+        message.push_str(&format!(
+            "\n本稿固定使用 {} 个 TeX 扩展包，续写时沿用同一套定义。",
+            ids.len()
+        ));
+    }
+    if let Some(count) = saved["tex_package_warning_count"].as_u64() {
+        message.push_str(&format!(
+            "\n有 {count} 项 TeX 包规则冲突，按所选顺序使用后定义的规则。{}",
+            saved["tex_package_warnings"]
+        ));
+    }
     if saved["paper"]["alignment"] == "unverified" {
         let hint = "未识别到可靠横线。无横线纸和画作均可继续使用。若落字位置不明确，先问用户想写在哪一侧、是否方便圈出区域，或哪些图案要留白。已有指定区域或用户已委托选位时，可直接按意图在本稿排版；用 tune_handwriting 的 paper_guides 定位，再用 preview_handwriting 的 review 视图复查。";
         saved["placement_guidance"] = json!(hint);
@@ -396,7 +446,16 @@ mod tests {
             } else {
                 validate(&input, &[])?.unwrap()
             };
-            let saved = drafts.save(&input, "作业", Some(&style), None, None)?;
+            let saved = drafts.save(
+                &input,
+                "作业",
+                Some(NewDraft {
+                    style: &style,
+                    paper: None,
+                    font: None,
+                    tex_packages: None,
+                }),
+            )?;
             let draft = drafts.snapshot(saved["draft_id"].as_str().unwrap(), Some(1))?;
             let params = controls::parameters(&draft, 1, &draft.controls)?;
             assert_eq!(

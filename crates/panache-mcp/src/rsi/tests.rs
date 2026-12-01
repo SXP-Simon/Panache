@@ -18,7 +18,16 @@ fn save(drafts: &Drafts, args: Value) -> Result<Value> {
         seed: 42,
         ..Style::default()
     });
-    drafts.save(&input, &input.markdown, style.as_ref(), None, None)
+    drafts.save(
+        &input,
+        &input.markdown,
+        style.as_ref().map(|style| crate::drafts::NewDraft {
+            style,
+            paper: None,
+            font: None,
+            tex_packages: None,
+        }),
+    )
 }
 
 fn create(drafts: &Drafts, text: &str) -> Result<String> {
