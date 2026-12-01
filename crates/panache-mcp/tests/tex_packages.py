@@ -162,6 +162,13 @@ async def verify(args, root):
         chemistry, = filtered.structuredContent["builtins"]
         assert chemistry["id"] == BUILTIN and chemistry["default_enabled"]
         assert chemistry["command"] == r"\cearrow" and chemistry["example"] == r"\cearrow{->}{T}{p}"
+        ce, = (await call(client, "list_tex_packages", query="ce")).structuredContent["builtins"]
+        assert ce["id"] == BUILTIN and ce["command"] == r"\ce"
+        laplace, = (await call(client, "list_tex_packages", query="Laplace transform")).structuredContent["builtins"]
+        assert laplace["id"] == "panache.ee-signals" and laplace["example"] == r"f(t) \lpair F(s)"
+        probability, = (await call(client, "list_tex_packages", query="概率 期望")).structuredContent["builtins"]
+        assert probability["id"] == "panache.probability"
+        assert "Standard TeX" in (await call(client, "list_tex_packages", query="frac")).structuredContent["note"]
         custom_list = await call(client, "list_tex_packages", query=SIGNAL.split("{")[0], include_custom=True)
         assert custom_list.structuredContent["builtins"] == []
         assert custom_list.structuredContent["custom_ids"] == [CUSTOM, "community.override"]

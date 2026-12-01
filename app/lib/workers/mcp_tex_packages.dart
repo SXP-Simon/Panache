@@ -125,23 +125,119 @@ _CommandHelp? _findCommand(TexPackage package, String query) {
   return rule == null ? null : _commandHelp(rule.$1, rule.$2, rule.$3, rule.$4);
 }
 
+// Search-only synonyms for MCP discovery; package definitions and draft snapshots stay unchanged.
+const _builtinKeywords = <String, List<String>>{
+  'panache.mhchem-arrows': [
+    'chemistry',
+    'chemical equation',
+    'catalyst',
+    '化学方程式',
+    '催化剂',
+  ],
+  'panache.boxed': ['final answer', 'annotation', '答案'],
+  'panache.probability': [
+    'expectation',
+    'variance',
+    'covariance',
+    'distribution',
+    '方差',
+    '分布',
+  ],
+  'panache.linear-algebra': ['matrix', 'inner product', '矩阵'],
+  'panache.calculus-physics': [
+    'derivative',
+    'gradient',
+    'divergence',
+    'curl',
+    'nabla',
+    '导数',
+    '梯度',
+    '散度',
+    '旋度',
+  ],
+  'panache.logic-sets': ['set theory', 'cardinality', 'proof', '证明'],
+  'panache.siunitx-extra': [
+    'units',
+    'uncertainty',
+    'scientific notation',
+    '单位',
+    '误差',
+  ],
+  'panache.thermochem': [
+    'enthalpy',
+    'gibbs',
+    'equilibrium constant',
+    'electrochemistry',
+    '焓',
+    '吉布斯',
+    '平衡常数',
+    '电化学',
+  ],
+  'panache.ee-signals': [
+    'circuit',
+    'laplace',
+    'fourier',
+    'z-transform',
+    'transform pair arrow',
+    'phasor',
+    '拉普拉斯',
+    '傅里叶',
+    'z 变换',
+  ],
+  'panache.quantum-dirac': [
+    'dirac',
+    'bra-ket',
+    'spin',
+    'qubit',
+    'quantum gate',
+    '狄拉克',
+    '自旋',
+    '量子门',
+  ],
+};
+
 Map<String, Object?> _listPackages(
   String query,
   Iterable<TexPackage> builtIns,
   Iterable<TexPackage> custom,
 ) {
-  final keyword = query.toLowerCase();
-  bool matchesTopic(TexPackage p) => [
-    p.id,
-    p.name,
-    p.description,
-    ...p.tags,
-  ].any((field) => field.toLowerCase().contains(keyword));
+  final terms = query
+      .toLowerCase()
+      .split(RegExp(r'\s+'))
+      .where((term) => term.isNotEmpty)
+      .toList();
+  bool matchesTopic(TexPackage p) {
+    final fields = [
+      p.id,
+      p.name,
+      p.description,
+      ...p.tags,
+      if (p.builtIn) ...?_builtinKeywords[p.id],
+    ].map((field) => field.toLowerCase()).toList();
+    return terms.every((term) => fields.any((field) => field.contains(term)));
+  }
+
+  // An exact command hit is more specific than topic fragments such as "ce" in "Processing".
+  final commandQuery = terms.length == 1 ? query : null;
+  final builtInHelp = {
+    for (final p in builtIns)
+      if (commandQuery != null) p.id: _findCommand(p, commandQuery),
+  };
+  final customHelp = {
+    for (final p in custom)
+      if (commandQuery != null) p.id: _findCommand(p, commandQuery),
+  };
+  final commandOnly = [
+    ...builtInHelp.values,
+    ...customHelp.values,
+  ].any((help) => help != null);
+  bool include(TexPackage p, _CommandHelp? help) =>
+      help != null || (!commandOnly && matchesTopic(p));
 
   final builtinRows = <Map<String, Object?>>[];
   for (final package in builtIns) {
-    final help = query.isEmpty ? null : _findCommand(package, query);
-    if (help == null && !matchesTopic(package)) continue;
+    final help = builtInHelp[package.id];
+    if (!include(package, help)) continue;
     final example = help == null
         ? package.examples.firstOrNull?.input
         : (help.example.isNotEmpty ? help.example : help.syntax);
@@ -156,8 +252,8 @@ Map<String, Object?> _listPackages(
   final customIds = <String>[];
   final customCommands = <Map<String, String>>[];
   for (final package in custom) {
-    final help = query.isEmpty ? null : _findCommand(package, query);
-    if (help == null && !matchesTopic(package)) continue;
+    final help = customHelp[package.id];
+    if (!include(package, help)) continue;
     customIds.add(package.id);
     // Show syntax from validated arity. Author-supplied examples and templates stay in the file.
     if (help != null) {
@@ -172,6 +268,10 @@ Map<String, Object?> _listPackages(
     'builtins': builtinRows,
     'custom_ids': customIds,
     if (customCommands.isNotEmpty) 'custom_commands': customCommands,
+    if (query.isNotEmpty && builtinRows.isEmpty && customIds.isEmpty)
+      'note':
+          'No package matches. Standard TeX needs no package; '
+          'otherwise try one topic word or a command name.',
   };
 }
 

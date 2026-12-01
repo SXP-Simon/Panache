@@ -36,7 +36,7 @@ pub struct CustomTexPackage {
 #[derive(Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ListTexPackages {
-    /// Filter by a topic fragment (such as probability), part of an ID, or a TeX command (such as cearrow). Use the returned command spelling and example.
+    /// Filter by topic words (all must match, such as "laplace transform"), part of an ID, or one TeX command (such as cearrow). A command hit returns only command matches. Use the returned command spelling and example.
     #[schemars(length(max = 64))]
     query: String,
     /// Set true only when the user asks to use their configured custom packages. With a command query, returns its argument syntax as well as package IDs.
@@ -145,7 +145,7 @@ pub fn prepare_new(
 
 fn read_catalog() -> Result<String> {
     let path = env::var_os(CATALOG_ENV).map(PathBuf::from).context(
-        "Configure PANACHE_MCP_TEX_PACKAGE_FILE in the MCP client to use custom packages",
+        "No custom TeX package file is configured. Use built-in packages or standard TeX; ask the user to set PANACHE_MCP_TEX_PACKAGE_FILE in the MCP client only if they need their own packages",
     )?;
     ensure!(
         path.is_absolute() && path.metadata().is_ok_and(|meta| meta.is_file()),
