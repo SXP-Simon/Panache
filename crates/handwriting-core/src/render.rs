@@ -39,6 +39,7 @@ mod glyph;
 mod homework;
 mod illustration;
 mod ink;
+pub(crate) use ink::coverage::sample_coverage;
 mod line;
 mod paragraph;
 mod units;
@@ -80,7 +81,7 @@ where
     x: f32,
     y: f32,
     previous_bottom: f32,
-    table_clearance: bool,
+    fine_layout: fine_edit::LayoutVersion,
     table_edge: Vec<i32>,
     written_lines: usize,
     line: Vec<LineUnit>,
@@ -149,10 +150,20 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
             return Ok(());
         }
         let mut units = std::mem::take(&mut self.line);
-        let mut layout = line::LineLayout::fit(&mut units, self.p, self.canvas.height(), false);
+        let mut layout = line::LineLayout::fit(
+            &mut units,
+            self.p,
+            self.canvas.height(),
+            self.fine_layout.legacy_mask(),
+        );
         let mut anchor = layout.baseline(self.y, self.dirty.then_some(self.previous_bottom));
         if !self.table_edge.is_empty()
-            && line::intrudes_on_table(&units, anchor, &self.table_edge, false)
+            && line::intrudes_on_table(
+                &units,
+                anchor,
+                &self.table_edge,
+                self.fine_layout.legacy_mask(),
+            )
         {
             let bottom = self.table_edge.iter().copied().max().unwrap_or_default();
             anchor = layout.baseline(anchor, Some(bottom as f32));
@@ -173,14 +184,28 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
                 u.x + u.glyph.left,
                 anchor.round() as i32 + u.dy + u.glyph.top,
             );
-            if self.table_clearance && u.is_grid_table {
+            if self.fine_layout != fine_edit::LayoutVersion::Fine2 && u.is_grid_table {
                 self.table_edge.resize(self.canvas.width() as usize, 0);
             }
             if self.p.fine_edit {
-                for tile in fine::capture(u, origin, anchor.round() as i32, self.p, self.cancel)? {
+                for tile in fine::capture(
+                    u,
+                    origin,
+                    anchor.round() as i32,
+                    self.p,
+                    self.fine_layout.legacy_mask(),
+                    self.cancel,
+                )? {
                     if tile.is_grid_table {
-                        for (x, y, _) in
-                            tile.mask.enumerate_pixels().filter(|(_, _, p)| p[0] >= 128)
+                        let minimum = if self.fine_layout.legacy_mask() {
+                            128
+                        } else {
+                            1
+                        };
+                        for (x, y, _) in tile
+                            .mask
+                            .enumerate_pixels()
+                            .filter(|(_, _, p)| p[0] >= minimum)
                         {
                             if let Some(edge) =
                                 self.table_edge.get_mut((tile.x + x as i32) as usize)
@@ -425,6 +450,8 @@ fn render_planes(
     };
     let mut composer = composition::UnitComposer::new(p, &r.text, source.as_deref(), (w, h));
     let mut glyphs = Glyphs::with_parameters(&r.fonts, p)?;
+    let fine_layout = fine_edit::LayoutVersion::for_document(&r.text, &r.params);
+    glyphs.use_legacy_masks(fine_layout.legacy_mask());
     let mut pages = Pages {
         canvas: background.clone(),
         ink_layer: (p.ink_layers && !p.fine_edit).then(|| RgbaImage::new(w, h)),
@@ -442,7 +469,7 @@ fn render_planes(
         x: p.left_margin,
         y: p.top_margin + p.line_spacing,
         previous_bottom: p.top_margin,
-        table_clearance: !fine_edit::uses_legacy_layout(&r.text, &r.params),
+        fine_layout,
         table_edge: Vec::new(),
         written_lines: 0,
         line: Vec::new(),
@@ -476,7 +503,7 @@ fn render_planes(
                 for (offset, unit) in rest.enumerate() {
                     let mut g = glyphs.unit(unit, p.font_size, i + 1 + offset)?;
                     if let Some(cell) = fixed_cell(unit, p) {
-                        g = g.place_in_cell(cell, false);
+                        g = g.place_in_cell(cell, fine_layout.legacy_mask());
                     }
                     width = width.max(cursor + g.right() as f32);
                     cursor += g.step(
@@ -577,9 +604,13 @@ fn render_planes(
                 }
                 let usable_height = h as f32 - p.top_margin - p.bottom_margin;
                 let cell = fixed_cell(unit, p);
-                let mut g = glyph.fit(paragraph.usable_width(), usable_height, false);
+                let mut g = glyph.fit(
+                    paragraph.usable_width(),
+                    usable_height,
+                    fine_layout.legacy_mask(),
+                );
                 if let Some(cell) = cell {
-                    g = g.place_in_cell(cell, false);
+                    g = g.place_in_cell(cell, fine_layout.legacy_mask());
                 }
                 let jitter_x = if cell.is_none() && p.grid_layout && keeps_grid_cell(unit) {
                     normal(&mut pages.rng, p.word_spacing_sigma)
@@ -715,7 +746,7 @@ mod ruled_tests {
                 x: 10.,
                 y: 10. + spacing,
                 previous_bottom: 10.,
-                table_clearance: true,
+                fine_layout: fine_edit::LayoutVersion::Coverage,
                 table_edge: Vec::new(),
                 written_lines: 0,
                 line: vec![],

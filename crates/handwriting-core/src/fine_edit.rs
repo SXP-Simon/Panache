@@ -152,21 +152,43 @@ impl Adjustments {
     }
 }
 
-// 旧偏移和当时的分页绑定；继续编辑同一稿时也不能换到新坐标系。
-pub(crate) fn uses_legacy_layout(text: &str, p: &Parameters) -> bool {
-    p.fine_edit
-        && p.fine_edits
-            .as_ref()
-            .is_some_and(|edits| edits.key == layout_key(text, p, b"panache-fine-2\0"))
+// Crop extents set the pivot and gradient domain; keep them when reopening saved edits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LayoutVersion {
+    Fine2,
+    Fine3,
+    Coverage,
+}
+
+impl LayoutVersion {
+    fn prefix(self) -> &'static [u8] {
+        match self {
+            Self::Fine2 => b"panache-fine-2\0",
+            Self::Fine3 => b"panache-fine-3\0",
+            Self::Coverage => b"panache-fine-4\0",
+        }
+    }
+
+    pub(crate) fn for_document(text: &str, p: &Parameters) -> Self {
+        if p.fine_edit
+            && let Some(edits) = &p.fine_edits
+        {
+            for version in [Self::Fine3, Self::Fine2] {
+                if edits.key == layout_key(text, p, version.prefix()) {
+                    return version;
+                }
+            }
+        }
+        Self::Coverage
+    }
+
+    pub(crate) fn legacy_mask(self) -> bool {
+        self != Self::Coverage
+    }
 }
 
 pub(crate) fn document_key(text: &str, p: &Parameters) -> String {
-    let version: &[u8] = if uses_legacy_layout(text, p) {
-        b"panache-fine-2\0"
-    } else {
-        b"panache-fine-3\0"
-    };
-    layout_key(text, p, version)
+    layout_key(text, p, LayoutVersion::for_document(text, p).prefix())
 }
 
 fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
@@ -199,11 +221,11 @@ mod layout_version_tests {
             key: legacy.clone(),
             glyphs: vec![],
         });
-        assert!(uses_legacy_layout(text, &params));
+        assert!(LayoutVersion::for_document(text, &params) == LayoutVersion::Fine2);
         assert_eq!(document_key(text, &params), legacy);
-        assert!(!uses_legacy_layout("新内容", &params));
+        assert!(!LayoutVersion::for_document("新内容", &params).legacy_mask());
         params.fine_edits.as_mut().unwrap().key = current.clone();
-        assert!(!uses_legacy_layout(text, &params));
+        assert!(!LayoutVersion::for_document(text, &params).legacy_mask());
         assert_eq!(document_key(text, &params), current);
     }
 }

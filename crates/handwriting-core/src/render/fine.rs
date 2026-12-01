@@ -32,10 +32,11 @@ pub(super) fn capture(
     origin: (i32, i32),
     baseline: i32,
     p: &Parameters,
+    legacy_mask: bool,
     cancel: &Cancellation,
 ) -> Result<Vec<fine_edit::Tile>> {
     let Some(parts) = unit.fine_parts else {
-        return Ok(capture_one(unit, origin, baseline, p, cancel)?
+        return Ok(capture_one(unit, origin, baseline, p, legacy_mask, cancel)?
             .into_iter()
             .collect());
     };
@@ -52,15 +53,7 @@ pub(super) fn capture(
             let (w, h) = glyph.mask.dimensions();
             let w = (u64::from(w) * u64::from(width) / u64::from(old_width)).max(1) as u32;
             let h = (u64::from(h) * u64::from(height) / u64::from(old_height)).max(1) as u32;
-            let mut mask = GrayImage::new(w, h);
-            for (old_x, old_y, pixel) in glyph.mask.enumerate_pixels() {
-                let at = (
-                    old_x * w / glyph.mask.width(),
-                    old_y * h / glyph.mask.height(),
-                );
-                mask[at][0] = mask[at][0].max(pixel[0]);
-            }
-            glyph.mask = mask;
+            glyph.resize_mask(w, h, legacy_mask);
         }
         let child = LineUnit {
             glyph,
@@ -74,6 +67,7 @@ pub(super) fn capture(
             (origin.0 + x as i32, origin.1 + y as i32),
             baseline,
             p,
+            legacy_mask,
             cancel,
         )? {
             tiles.push(tile);
@@ -118,6 +112,7 @@ fn capture_one(
     origin: (i32, i32),
     baseline: i32,
     p: &Parameters,
+    legacy_mask: bool,
     cancel: &Cancellation,
 ) -> Result<Option<fine_edit::Tile>> {
     if !unit.glyph.ink {
@@ -147,7 +142,12 @@ fn capture_one(
             ink_depth_sigma: p.ink_depth_sigma,
             ..Parameters::default()
         };
-        ink::paint_math_unit(
+        let paint = if legacy_mask {
+            ink::legacy_paint_math_unit
+        } else {
+            ink::paint_math_unit
+        };
+        paint(
             &mut rendered,
             &raw,
             ink::RigidPlacement {
@@ -166,7 +166,12 @@ fn capture_one(
             ink::paste_mask(&mut padded, &raw, radius as i32, radius as i32);
             raw = padded;
         }
-        ink::perturb(&mut raw, &mut rendered, p, &mut rng, cancel)?;
+        let perturb = if legacy_mask {
+            ink::legacy_perturb
+        } else {
+            ink::perturb
+        };
+        perturb(&mut raw, &mut rendered, p, &mut rng, cancel)?;
     }
     let raw = ink_effects::coverage(&rendered);
     let (mut left, mut top, mut right, mut bottom) = (raw.width(), raw.height(), 0, 0);
