@@ -12,6 +12,10 @@ The two theme colours style the controls and navigation. Change paper or upload 
 
 Desktop and native mobile clients include their rendering engines. The browser workbench connects to a Rust service. This project site hosts documentation and examples.
 
-## Can I import a scanned PDF?
+## Can I use a scanned PDF?
 
-Text extraction depends on the PDF containing extractable text. For a page that is only a photograph, use the image as a paper background and paste the text into the editor.
+Yes. When importing the PDF, choose **Write on the original pages**. The page image stays intact, and you drag a rectangle over a blank area to type, which suits forms and scanned worksheets. If the PDF has readable text, **Rewrite in the original layout** replaces each line with handwriting in place. **Extract plain text** works only when the text can be copied.
+
+## Why don't I see Connect AI client?
+
+The local MCP server ships only with the Windows, macOS and Linux desktop apps; the web and mobile apps have no such entry. On a desktop, make sure you extracted the whole package rather than copying just the executable. See [Connect an AI client](site:guide/ai-client).

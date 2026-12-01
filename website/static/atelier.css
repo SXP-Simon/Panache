@@ -96,6 +96,11 @@ article blockquote { border-left: 2px solid var(--plum); margin: 20px 0; padding
 article pre { overflow: auto; background: var(--wash); border: 1px solid var(--line); padding: 16px; border-radius: 5px; }
 article code { font: .88em/1.6 ui-monospace,Consolas,monospace; }
 article .gallery { padding-block: 12px; }
+article table { width: 100%; border-collapse: collapse; margin-block: 18px; font: 15px/1.65 var(--serif); }
+article th, article td { border-bottom: 1px solid var(--line); padding: 9px 10px; text-align: left; vertical-align: top; }
+article th { font-weight: 600; }
+article p img, article td img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 14px; }
+article p:has(> img), article p:has(> a > img) { margin-block: 22px; }
 .poem { margin: 26px auto; max-width: 551px; }
 .poem img { width: 100%; height: auto; display: block; border: 1px solid var(--line); border-radius: 20px; }
 .search div { display: flex; gap: 8px; }

@@ -1,5 +1,9 @@
 # Studio journal
 
+## [Homework on a photographed page](site:journal/photo-homework)
+
+Rows that start on the rules, follow the camera's perspective and soften out of focus. Four homework samples show tables, flowcharts and circuits drawn in the same pen on a photo.
+
 ## [Putting words on paper](site:journal/ink-on-paper)
 
 Watch a poem, a formula, and a sheet of ruled paper become a manuscript in 72 seconds, then see what changed on phones in v1.18.1.

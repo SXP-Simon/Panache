@@ -19,9 +19,14 @@ ROOT = SITE.parent
 REPO = "https://github.com/SXP-Simon/Panache"
 PRESETS = ("iris", "celadon", "coral")
 GUIDES = ("guide/getting-started", "guide/parameters", "guide/layout-markers",
-          "guide/chinese-letter", "guide/preview-export", "guide/faq", "desktop",
+          "guide/tex-packages", "guide/photo-paper", "guide/chinese-letter",
+          "guide/preview-export", "guide/ai-client", "guide/faq", "desktop",
           "self-hosting/docker", "self-hosting/fonts-and-limits", "development",
           "architecture", "flutter-release", "changelog")
+JOURNAL = ("journal", "journal/photo-homework", "journal/ink-on-paper",
+           "journal/iris-and-ink", "journal/paper-studies")
+FIGURES = ("panache-tex-library-38e655cee64f.webp", "panache-tex-editor-5526a6179c84.webp",
+           "panache-tex-playground-7b04fb9a7eb5.webp")
 
 
 def prepare_gallery(assets):
@@ -50,8 +55,9 @@ def prepare_assets(assets):
     shutil.copyfile(ROOT / "app/assets/fonts/PlayfairDisplay.ttf", assets / "PlayfairDisplay.ttf")
     shutil.copyfile(ROOT / "assets/licenses/PlayfairDisplay-OFL.txt", assets / "PlayfairDisplay-OFL.txt")
     gallery = prepare_gallery(assets)
-    for name in ("panache-showcase.webp", "panache-custom-background.webp", "panache-poem-banner.png"):
+    for name in ("panache-custom-background.webp", "panache-poem-banner.png", *FIGURES):
         shutil.copyfile(ROOT / "docs/assets/images" / name, assets / name)
+    shutil.copytree(ROOT / "assets/examples", assets / "examples", dirs_exist_ok=True)
     return revisions, gallery
 
 
@@ -60,7 +66,7 @@ def load_articles(lang, assets):
     articles = {p.relative_to(folder).with_suffix("").as_posix(): p.read_text(encoding="utf8")
                 for p in folder.rglob("*.md")}
     titles = {key: value.splitlines()[0].removeprefix("# ") for key, value in articles.items()}
-    if set(titles) != {*GUIDES, "journal", "journal/ink-on-paper", "journal/iris-and-ink", "journal/paper-studies"}:
+    if set(titles) != {*GUIDES, *JOURNAL}:
         raise ValueError(f"Incomplete navigation in {lang}")
     search_index = [{"route": key, "title": titles[key],
                      "text": " ".join(value.splitlines()[1:])}
@@ -87,6 +93,7 @@ def render_language(out, templates, lang, revisions, gallery):
         if key in articles:
             source = "\n".join(articles[key].splitlines()[1:])
             source = re.sub(r"\]\(site:([\w/-]+)\)", lambda m: "](" + local(m[1]) + ")", source)
+            source = re.sub(r"\]\(asset:([\w./-]+)\)", lambda m: "](" + asset(m[1]) + ")", source)
             content = markdown.markdown(source, extensions=["fenced_code", "tables", "toc"],
                                         extension_configs={"toc": {"slugify": slugify_unicode}})
         target = out / route / "index.html"

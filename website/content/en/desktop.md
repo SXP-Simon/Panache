@@ -16,4 +16,6 @@ Under the latest stable release of `SXP-Simon/Panache`, choose the file for your
 
 Desktop packages contain the client, fonts and Rust engine. Extract the full package and keep the directory together when moving it. macOS packages are ad-hoc signed and may require approval in Privacy & Security on first launch.
 
+Desktop packages also include a local MCP server, so an AI client can draft, review, revise and export through Panache. See [Connect an AI client](site:guide/ai-client).
+
 Find the installed version under About and feedback. See the [update guide](https://github.com/SXP-Simon/Panache/blob/main/docs/app-updates.md) for platform-specific behaviour.
