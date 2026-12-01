@@ -127,9 +127,12 @@ pub(in crate::render) fn paint_math_unit(
             if protect_lines && (1..128).contains(&alpha) {
                 alpha = alpha.max(wire_center(mask, sx, sy));
             }
-            if coverage::blend_coverage(&mut canvas[(x, y)], ink.fill, alpha)
-                && let Some(edge) = table_edge.get_mut(x as usize)
-            {
+            if alpha == 0 {
+                continue;
+            }
+            coverage::blend_coverage(&mut canvas[(x, y)], ink.fill, alpha);
+            // Table clearance follows the transformed mask even when the pen is transparent.
+            if let Some(edge) = table_edge.get_mut(x as usize) {
                 *edge = (*edge).max(y as i32 + 1);
             }
         }
@@ -290,9 +293,7 @@ mod tests {
     #[test]
     fn unrotated_mask_scales_partial_coverage_by_pen_opacity() {
         let mask = GrayImage::from_raw(5, 1, vec![0, 64, 127, 192, 255]).unwrap();
-        let mut canvas = RgbaImage::new(5, 1);
-        let mut edge = [0; 5];
-        let p = Parameters {
+        let mut p = Parameters {
             left_margin: 0.,
             right_margin: 0.,
             top_margin: 0.,
@@ -305,25 +306,32 @@ mod tests {
             ink_depth_sigma: 0.,
             ..Default::default()
         };
-        paint_math_unit(
-            &mut canvas,
-            &mask,
-            RigidPlacement {
-                origin: (0, 0),
-                align_to_rulings: false,
-                protect_lines: false,
-                table_edge: &mut edge,
-            },
-            &p,
-            &mut ChaCha8Rng::seed_from_u64(0),
-            &Cancellation::default(),
-        )
-        .unwrap();
-        assert_eq!(
-            canvas.pixels().map(|p| p[3]).collect::<Vec<_>>(),
-            [0, 32, 64, 96, 128]
-        );
-        assert_eq!(edge, [0, 1, 1, 1, 1]);
+        for (opacity, expected) in [
+            (255, [0, 64, 127, 192, 255]),
+            (128, [0, 32, 64, 96, 128]),
+            (1, [0, 0, 0, 1, 1]),
+            (0, [0; 5]),
+        ] {
+            p.fill[3] = opacity;
+            let mut canvas = RgbaImage::new(5, 1);
+            let mut edge = [0; 5];
+            paint_math_unit(
+                &mut canvas,
+                &mask,
+                RigidPlacement {
+                    origin: (0, 0),
+                    align_to_rulings: false,
+                    protect_lines: false,
+                    table_edge: &mut edge,
+                },
+                &p,
+                &mut ChaCha8Rng::seed_from_u64(0),
+                &Cancellation::default(),
+            )
+            .unwrap();
+            assert_eq!(canvas.pixels().map(|p| p[3]).collect::<Vec<_>>(), expected);
+            assert_eq!(edge, [0, 1, 1, 1, 1]);
+        }
     }
 
     #[test]

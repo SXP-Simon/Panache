@@ -649,6 +649,21 @@ fn photo_camera_tags_and_manual_fallback_survive_page_exports() {
 }
 
 #[test]
+fn table_clearance_keeps_its_pagination_at_every_pen_opacity() {
+    let mut req = request("⟦ X | 0  1 ; ── ; P | ⅓  ⅔ ⟧\n草草草草草");
+    req.params.height = Some(160);
+    req.params.seed = 0;
+    req.params.perturb_x_sigma = 1.5;
+    req.params.perturb_y_sigma = 18.;
+    req.params.perturb_theta_sigma = 0.35;
+    for opacity in [255, 8, 0] {
+        req.params.fill[3] = opacity;
+        let count = render::count_pages(&req, &Cancellation::default()).unwrap();
+        assert_eq!(count, 2, "pen opacity {opacity}");
+    }
+}
+
+#[test]
 fn saved_keys_reopen_their_original_tile_coordinates() {
     use fine_edit::Adjustments;
     use sha2::{Digest, Sha256};
