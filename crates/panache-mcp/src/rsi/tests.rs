@@ -314,8 +314,23 @@ fn validation_counts_steps_previews_and_published_deliveries_per_task() -> Resul
             ))
         })
     };
-    publish(&first, &early, false)?;
-    publish(&first, &early, true)?;
+    let staged = publish(&first, &early, true)?;
+    let failed_check = publish(&first, &early, false)?;
+    let later_match = publish(&first, &early, true)?;
+    d.connect()?.execute(
+        "UPDATE export_files SET published=0 WHERE id=?",
+        [staged.id],
+    )?;
+    let retry_deliveries = d.read_rsi(TaskQuery {
+        task_id: early.clone(),
+    })?;
+    assert_eq!(
+        retry_deliveries["deliveries"],
+        json!([
+            {"export_id":failed_check.id,"revision":1,"format":"pdf","pixel_matched":false},
+            {"export_id":later_match.id,"revision":1,"format":"pdf","pixel_matched":true}
+        ])
+    );
     let unpublished = publish(&other, &selected, true)?;
     let db = d.connect()?;
     db.execute(
@@ -343,8 +358,9 @@ fn validation_counts_steps_previews_and_published_deliveries_per_task() -> Resul
         report["observed"],
         json!({
             "origin":"server_ledger","tasks":3,"distinct_drafts":3,"selected":2,"stopped":1,
-            "delivered":1,"pixel_matched_deliveries":1,"non_monotonic_selections":1,
-            "total_steps":5,"mean_steps":1.67,"edit_steps":1,"evidence_requests":1,"total_previews":3
+            "delivered":1,"pixel_matched_deliveries":1,"first_pixel_matched_deliveries":0,
+            "published_exports":2,"tasks_with_multiple_published_exports":1,
+            "non_monotonic_selections":1,"total_steps":5,"mean_steps":1.67,"edit_steps":1,"evidence_requests":1,"total_previews":3
         })
     );
     let list = d.read_rsi_policy(serde_json::from_value(json!({}))?)?;
@@ -493,6 +509,7 @@ fn paired_validation_compares_isolated_copies_of_shared_cases_on_the_parent() ->
     assert_eq!(
         comparison["delta"],
         json!({"selected":-1,"delivered":-1,"pixel_matched_deliveries":-1,
+        "first_pixel_matched_deliveries":-1,"published_exports":-1,"tasks_with_multiple_published_exports":0,
         "mean_steps":-2.0,"non_monotonic_selections":-1})
     );
     let list = read(json!({}))?;
