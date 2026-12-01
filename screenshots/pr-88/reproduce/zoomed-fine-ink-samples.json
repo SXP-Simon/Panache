@@ -1,0 +1,15 @@
+{
+  "fixture": {
+    "page": [20, 20], "glyphBounds": [3, 3, 9, 9],
+    "line": "glyph column 4, rows 2 through 6 inclusive, alpha 255; other pixels transparent",
+    "warp": [1, 0, 0.5, 0, 1, 0, 0, 0], "pen": "black, opacity 100",
+    "sampling": "For scale s, alpha at screen y = 7*s for x in [5*s, 11*s). Measured via Flutter 3.47.5 flutter_tester PictureRecorder and rawRgba.",
+    "before": "0ebfbc01",
+    "probe": "panache_blind_alphaprobe_test.dart"
+  },
+  "scales": [
+    {"scale": 1, "beforeDrag":[0,0,128,128,0,0], "afterDrag":[0,0,128,128,0,0], "committed":[0,0,128,128,0,0]},
+    {"scale": 2, "beforeDrag":[0,0,0,0,64,191,191,64,0,0,0,0], "afterDrag":[0,0,0,32,96,128,128,96,32,0,0,0], "committed":[0,0,0,32,96,128,128,96,32,0,0,0]},
+    {"scale": 4, "beforeDrag":[0,0,0,0,0,0,0,0,32,96,159,223,223,159,96,32,0,0,0,0,0,0,0,0], "afterDrag":[0,0,0,0,0,0,16,48,80,112,128,128,128,128,112,80,48,16,0,0,0,0,0,0], "committed":[0,0,0,0,0,0,16,48,80,112,128,128,128,128,112,80,48,16,0,0,0,0,0,0]}
+  ]
+}
