@@ -6,7 +6,8 @@ pub(crate) fn sample_coverage(mask: &GrayImage, x: f64, y: f64) -> u8 {
     if x <= -1. || y <= -1. || x >= f64::from(mask.width()) || y >= f64::from(mask.height()) {
         return 0;
     }
-    let (ix, iy) = (x.floor() as i32, y.floor() as i32);
+    let ix = if x < 0. { -1 } else { x as i32 };
+    let iy = if y < 0. { -1 } else { y as i32 };
     let (fx, fy) = (x - f64::from(ix), y - f64::from(iy));
     let taps =
         if ix >= 0 && iy >= 0 && ix as u32 + 1 < mask.width() && iy as u32 + 1 < mask.height() {
@@ -34,17 +35,24 @@ pub(crate) fn sample_coverage(mask: &GrayImage, x: f64, y: f64) -> u8 {
     let [a, b, c, d] = taps.map(f64::from);
     let top = a * (1. - fx) + b * fx;
     let bottom = c * (1. - fx) + d * fx;
-    (top * (1. - fy) + bottom * fy).round() as u8
+    (top * (1. - fy) + bottom * fy + 0.5) as u8
 }
 
 /// Apply both the pen opacity and mask coverage once. Report whether the pen left ink.
 #[inline]
 pub(super) fn blend_coverage(pixel: &mut Rgba<u8>, mut fill: Rgba<u8>, coverage: u8) -> bool {
+    if coverage == 0 {
+        return false;
+    }
     fill[3] = ((u16::from(fill[3]) * u16::from(coverage) + 127) / 255) as u8;
     if fill[3] == 0 {
         return false;
     }
-    pixel.blend(&fill);
+    if pixel[3] == 0 {
+        *pixel = fill;
+    } else {
+        pixel.blend(&fill);
+    }
     true
 }
 
