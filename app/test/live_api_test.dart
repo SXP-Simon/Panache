@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:archive/archive.dart' show ZipDecoder;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:handwriting_app/models/settings.dart';
 import 'package:handwriting_app/services/api.dart';
 import 'package:handwriting_app/services/workspace.dart';
@@ -102,6 +104,7 @@ void main() {
           opacity: 72,
           color: 0xff1240d0,
           thickness: 7,
+          opacityRamp: (start: 15, from: 33, end: 85, to: 96),
           warp: null,
           softness: -3,
         ),
@@ -156,6 +159,26 @@ void main() {
           if (i % 4 != 3) raw[i],
       ];
       expect(pixels, orderedEquals(rgb));
+
+      w.settings.transparentBackground = true;
+      w.edit();
+      expect(await w.generate(), isTrue, reason: w.error);
+      final transparent = w.inkPages.single!;
+      final copied = img.decodePng(
+        await compositeFinePage(
+          transparent,
+          w.fineAdjustments(transparent.fine!),
+          w.settings.inkLook,
+        ),
+      )!;
+      expect(copied.getPixel(0, 0).a, 0);
+      expect(await w.generate(preview: false), isTrue, reason: w.error);
+      final archive = ZipDecoder().decodeBytes(w.exportBytes!);
+      final exported = img.decodePng(archive.findFile('0.png')!.content)!;
+      expect(
+        exported.getBytes(order: img.ChannelOrder.rgba),
+        orderedEquals(copied.getBytes(order: img.ChannelOrder.rgba)),
+      );
     },
     skip: base.isEmpty ? 'Requires the local Rust engine' : false,
   );

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart' show StandardMessageCodec;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:handwriting_app/l10n/app_localizations.dart';
 import 'package:handwriting_app/main.dart';
 import 'package:handwriting_app/models/fine_edit.dart';
@@ -92,6 +93,7 @@ void main() {
         thickness: 0,
         softness: 0,
         color: null,
+        opacityRamp: null,
         warp: null,
       ),
     ]);
@@ -134,6 +136,102 @@ void main() {
     expect(workspace.error, isEmpty);
     expect(blur.valid, isFalse);
   });
+
+  testWidgets(
+    'live filtering, copy and saved ramps sample only their atlas tile',
+    (tester) async {
+      await tester.runAsync(() async {
+        final atlas = img.Image(width: 4, height: 2, numChannels: 4);
+        const rows = [
+          [255, 127, 255, 255],
+          [10, 200, 255, 255],
+        ];
+        for (var y = 0; y < 2; y++) {
+          for (var x = 0; x < 4; x++) {
+            atlas.setPixelRgba(x, y, rows[y][x], 0, 0, 255);
+          }
+        }
+        final page = InkPage(
+          img.encodePng(img.Image(width: 10, height: 10, numChannels: 4)),
+          null,
+          fine: FinePage('0' * 64, img.encodePng(atlas), const [
+            FineGlyph(1, 4, 4, 2, 2, 0, 0, 6, null),
+            FineGlyph(2, 0, 0, 2, 2, 2, 0, 2, null),
+          ]),
+        );
+        final raster = await FineRaster.decode(page);
+        try {
+          final plain = img.decodePng(await raster.png({}, defaultInkLook))!;
+          expect(
+            [
+              for (var y = 4; y < 6; y++)
+                for (var x = 4; x < 6; x++) plain.getPixel(x, y).a,
+            ],
+            [255, 127, 10, 200],
+          );
+          const look = (
+            opacity: 80,
+            thickness: 0.0,
+            softness: 0.0,
+            color: 0xc8296ac9,
+          );
+          final saved = FineEdits.fromJson({
+            'key': page.fine!.key,
+            'glyphs': [
+              {
+                'id': 1,
+                'dx': 0,
+                'dy': 0,
+                'scale': 100,
+                'angle': 0,
+                'opacity': 80,
+                'opacity_ramp': [
+                  [0, 0],
+                  [100, 100],
+                ],
+                'warp': [1, 0, .5, 0, 1, 0, 0, 0],
+              },
+            ],
+          });
+          expect(FineEdits.fromJson(saved.toJson()).glyphs, saved.glyphs);
+          await raster.prepare(look, saved.glyphs);
+          final copied = img.decodePng(await raster.png(saved.glyphs, look))!;
+          final recorder = ui.PictureRecorder();
+          raster.paint(Canvas(recorder), saved.glyphs, look);
+          final picture = recorder.endRecording();
+          final preview = await picture.toImage(10, 10);
+          try {
+            final raw = (await preview.toByteData(
+              format: ui.ImageByteFormat.rawRgba,
+            ))!;
+            const expected = [
+              [16, 24, 8, 0],
+              [2, 40, 38, 0],
+            ];
+            for (var y = 0; y < 2; y++) {
+              for (var x = 0; x < 4; x++) {
+                final alpha = expected[y][x];
+                final pixel = copied.getPixel(4 + x, 4 + y);
+                expect(pixel.a, alpha);
+                if (alpha != 0) {
+                  expect([pixel.r, pixel.g, pixel.b], [41, 106, 201]);
+                }
+                expect(
+                  raw.getUint8(((4 + y) * 10 + 4 + x) * 4 + 3),
+                  closeTo(alpha, 1),
+                );
+              }
+            }
+          } finally {
+            preview.dispose();
+            picture.dispose();
+          }
+        } finally {
+          raster.dispose();
+        }
+      });
+    },
+  );
 
   testWidgets(
     'saving a fine page preserves transparent paper and translucent ink',

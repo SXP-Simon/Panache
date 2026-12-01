@@ -407,7 +407,8 @@ class _FinePreviewState extends State<FinePreview> {
     int? thickness,
     int? softness,
   }) {
-    final changesShape = thickness != null || softness != null;
+    final changesShape =
+        thickness != null || softness != null || opacity != null;
     setState(() {
       _shapeDraft = changesShape;
       _draft = _selection.adjust(
