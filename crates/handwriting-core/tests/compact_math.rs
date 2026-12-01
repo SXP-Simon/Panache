@@ -136,30 +136,27 @@ fn nonzero_translation_moves_whole_formula_without_detaching_ink_components() {
             shifted.params.perturb_y_sigma = 3.;
             shifted.params.seed = seed;
             let actual = ink_crop(&page(&shifted), grid);
-            if source.contains('√') || source.contains(")/(") {
-                // 2026-10-24：分数线与根顶允许两像素内的自然曲线，不能让结构或字形独立漂移。
-                assert!(actual.width().abs_diff(baseline.width()) <= 2);
-                assert!(actual.height().abs_diff(baseline.height()) <= 2);
-                for (a, b) in [(&baseline, &actual), (&actual, &baseline)] {
-                    for (x, y, _) in a.enumerate_pixels().filter(|(_, _, p)| p[0] < 128) {
-                        assert!(
-                            (-2..=2).any(|dx| (-2..=2).any(|dy| {
-                                let (xx, yy) = (x as i32 + dx, y as i32 + dy);
-                                xx >= 0
-                                    && yy >= 0
-                                    && xx < b.width() as i32
-                                    && yy < b.height() as i32
-                                    && b[(xx as u32, yy as u32)][0] < 128
-                            })),
-                            "{source}/{seed}: formula components moved independently"
-                        );
-                    }
-                }
+            // A fractional translation shares coverage between adjacent samples.
+            // Only hand-drawn fraction bars and radical roofs may vary by two pixels.
+            let radius = if source.contains('√') || source.contains(")/(") {
+                2
             } else {
+                1
+            };
+            for (a, b) in [(&baseline, &actual), (&actual, &baseline)] {
                 assert!(
-                    actual == baseline,
-                    "{source}/{seed}: compound ink must translate as one unit"
+                    a.width().abs_diff(b.width()) <= 2 && a.height().abs_diff(b.height()) <= 2,
+                    "{source}/{seed}: compound bounds changed"
                 );
+                for (x, y, _) in a.enumerate_pixels().filter(|(_, _, p)| p[0] < 128) {
+                    assert!(
+                        (-radius..=radius).any(|dx| (-radius..=radius).any(|dy| {
+                            b.get_pixel_checked((x as i32 + dx) as u32, (y as i32 + dy) as u32)
+                                .is_some_and(|p| p[0] < 224)
+                        })),
+                        "{source}/{seed}: unmatched ink at ({x}, {y})"
+                    );
+                }
             }
         }
     }
@@ -193,4 +190,50 @@ fn rotated_compound_ink_stays_inside_paper_margins() {
             }
         }
     }
+}
+
+#[test]
+fn subscript_and_superscript_share_one_subpixel_translation() {
+    let mut req = request("    xₙ²");
+    let base = page(&req);
+    let centroid = |img: &RgbaImage| {
+        let (mut mass, mut mx, mut my) = (0., 0., 0.);
+        for (x, y, p) in img.enumerate_pixels() {
+            let ink = f64::from(255 - p[0]);
+            mass += ink;
+            mx += ink * f64::from(x);
+            my += ink * f64::from(y);
+        }
+        (mx / mass, my / mass)
+    };
+    let (cx, cy) = centroid(&base);
+    let mut fractional = false;
+    req.params.perturb_x_sigma = 2.;
+    req.params.perturb_y_sigma = 3.;
+    for seed in 1..=8 {
+        req.params.seed = seed;
+        let shifted = page(&req);
+        let (nx, ny) = centroid(&shifted);
+        let (dx, dy) = (nx - cx, ny - cy);
+        fractional |= (dx - dx.round()).abs() > 0.1 || (dy - dy.round()).abs() > 0.1;
+        let mut max_error = 0.;
+        for (x, y, p) in shifted.enumerate_pixels() {
+            let (sx, sy) = (f64::from(x) - dx, f64::from(y) - dy);
+            let (ix, iy) = (sx.floor() as i32, sy.floor() as i32);
+            let (fx, fy) = (sx - sx.floor(), sy - sy.floor());
+            let mut expected = 0.;
+            for (xx, wx) in [(ix, 1. - fx), (ix + 1, fx)] {
+                for (yy, wy) in [(iy, 1. - fy), (iy + 1, fy)] {
+                    let sample = base.get_pixel_checked(xx as u32, yy as u32);
+                    expected += sample.map_or(255., |p| f64::from(p[0])) * wx * wy;
+                }
+            }
+            max_error = f64::max(max_error, (expected - f64::from(p[0])).abs());
+        }
+        assert!(
+            max_error <= 5.,
+            "seed {seed}, peak coverage error {max_error}"
+        );
+    }
+    assert!(fractional, "translations were rounded to whole pixels");
 }
