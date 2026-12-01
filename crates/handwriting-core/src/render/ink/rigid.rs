@@ -4,6 +4,7 @@ use image::Pixel;
 pub(in crate::render) struct RigidPlacement<'a> {
     pub origin: (i32, i32),
     pub align_to_rulings: bool,
+    pub protect_lines: bool,
     pub table_edge: &'a mut [i32],
 }
 
@@ -95,6 +96,7 @@ pub(in crate::render) fn paint_math_unit(
     let RigidPlacement {
         origin,
         align_to_rulings,
+        protect_lines,
         table_edge,
     } = placement;
     let ink = place(canvas, mask, origin, align_to_rulings, p, rng);
@@ -121,7 +123,10 @@ pub(in crate::render) fn paint_math_unit(
             let rx = x as f32 - offset_x - ink.cx;
             let sx = rx * cos - ry * sin + ink.cx;
             let sy = rx * sin + ry * cos + ink.cy;
-            let alpha = coverage::sample_coverage(mask, sx.into(), sy.into());
+            let mut alpha = coverage::sample_coverage(mask, sx.into(), sy.into());
+            if protect_lines && (1..128).contains(&alpha) {
+                alpha = alpha.max(wire_center(mask, sx, sy));
+            }
             if coverage::blend_coverage(&mut canvas[(x, y)], ink.fill, alpha)
                 && let Some(edge) = table_edge.get_mut(x as usize)
             {
@@ -130,6 +135,31 @@ pub(in crate::render) fn paint_math_unit(
         }
     }
     Ok(())
+}
+
+// A subpixel wire can cross a pixel between adjacent raster centers. Restore
+// the coverage of that line segment only within its one-pixel-wide core.
+fn wire_center(mask: &GrayImage, x: f32, y: f32) -> u8 {
+    let (ix, iy) = (x.floor() as i32, y.floor() as i32);
+    let (fx, fy) = (x - ix as f32, y - iy as f32);
+    let core = |dx: i32, dy: i32| {
+        mask.get_pixel_checked((ix + dx) as u32, (iy + dy) as u32)
+            .is_some_and(|p| p[0] >= 128)
+    };
+    let (a, b, c, d) = (core(0, 0), core(1, 0), core(0, 1), core(1, 1));
+    let diagonal = 0.5 * std::f32::consts::SQRT_2;
+    let inside = (a && b && fy <= 0.5)
+        || (c && d && fy >= 0.5)
+        || (a && c && fx <= 0.5)
+        || (b && d && fx >= 0.5)
+        || (a && d && (fx - fy).abs() <= diagonal)
+        || (b && c && (fx + fy - 1.).abs() <= diagonal);
+    let near = |dx: f32, dy: f32| dx * dx + dy * dy <= 0.25;
+    let cap = (a && near(fx, fy))
+        || (b && near(1. - fx, fy))
+        || (c && near(fx, 1. - fy))
+        || (d && near(1. - fx, 1. - fy));
+    if inside || cap { 128 } else { 0 }
 }
 
 // Preserve tile coordinates of saved fine-edit documents.
@@ -145,6 +175,7 @@ pub(in crate::render) fn legacy_paint_math_unit(
         origin,
         align_to_rulings,
         table_edge,
+        ..
     } = placement;
     let RigidInk {
         cx,
@@ -232,6 +263,7 @@ mod tests {
                 RigidPlacement {
                     origin: (42, 44),
                     align_to_rulings: false,
+                    protect_lines: true,
                     table_edge: &mut table_edge,
                 },
                 &p,
@@ -279,6 +311,7 @@ mod tests {
             RigidPlacement {
                 origin: (0, 0),
                 align_to_rulings: false,
+                protect_lines: false,
                 table_edge: &mut edge,
             },
             &p,
@@ -320,6 +353,7 @@ mod tests {
                 RigidPlacement {
                     origin: (60, 70),
                     align_to_rulings: true,
+                    protect_lines: false,
                     table_edge: &mut [],
                 },
                 &p,

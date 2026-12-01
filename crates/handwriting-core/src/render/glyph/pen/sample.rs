@@ -35,6 +35,7 @@ impl MathPen {
             root: RootShape::sample(font),
             naturalness: 0.,
             seed: 0,
+            legacy_mask: false,
         }
     }
 }

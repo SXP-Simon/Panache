@@ -89,9 +89,11 @@ impl Glyphs<'_> {
         let center = (width / 2., (reference.top + reference.bottom()) as f32 / 2.);
         let inner_size = size * if value < 10 { 0.64 } else { 0.52 };
         let nodes: Vec<_> = value.to_string().chars().map(Node::Char).collect();
-        let digits = self
-            .sequence(&nodes, inner_size.max(32.))?
-            .fit(width * 0.52, height * 0.55);
+        let digits = self.sequence(&nodes, inner_size.max(32.))?.fit(
+            width * 0.52,
+            height * 0.55,
+            self.pen.legacy_mask,
+        );
         let x = (center.0 - digits.mask.width() as f32 / 2.).round() as i32 - digits.left;
         let y = (center.1 - digits.mask.height() as f32 / 2.).round() as i32 - digits.top;
         let phase = value as f32 * 0.71 + (self.pen.seed % 13) as f32 * 0.17;

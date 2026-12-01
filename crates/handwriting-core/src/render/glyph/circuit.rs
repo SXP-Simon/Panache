@@ -237,28 +237,10 @@ fn pen_paths(paths: Vec<CircuitPath>, width: f32, pen_offset: f32) -> Result<Opt
         } else {
             0.
         };
-        let reach = (diameter + 1.) * 0.5;
         for pair in points.windows(2) {
-            let ((ax, ay), (bx, by)) = (pair[0], pair[1]);
-            let (dx, dy) = ((bx - ax) as f32, (by - ay) as f32);
-            let length_sq = (dx * dx + dy * dy).max(1.);
-            for y in ay.min(by) - pad..=ay.max(by) + pad {
-                for x in ax.min(bx) - pad..=ax.max(bx) + pad {
-                    let (px, py) = ((x - ax) as f32 - offset, (y - ay) as f32 - offset);
-                    let t = ((px * dx + py * dy) / length_sq).clamp(0., 1.);
-                    let distance = (px - t * dx).hypot(py - t * dy);
-                    let alpha =
-                        ((reach - distance).clamp(0., diameter.min(1.)) * 255.).round() as u8;
-                    // 刚性图在 128 取墨；亚像素细笔的中心线也要能通过这个阈值。
-                    let alpha = if diameter < 1. && distance <= 0.5 {
-                        alpha.max(128)
-                    } else {
-                        alpha
-                    };
-                    let value = &mut mask[((x - left) as u32, (y - top) as u32)][0];
-                    *value = (*value).max(alpha);
-                }
-            }
+            let a = (pair[0].0 - left, pair[0].1 - top);
+            let b = (pair[1].0 - left, pair[1].1 - top);
+            super::stroke::draw(&mut mask, a, b, diameter, offset, true);
         }
     }
     Ok(Some(Glyphs::trim(Glyph {
@@ -398,7 +380,7 @@ impl Glyphs<'_> {
             let y = y - (g.top + g.bottom()) / 2;
             children.push((g, x, y));
         }
-        // 刚性墨迹以 128 为阈值，偶数像素笔宽须落在两列/两行之间。
+        // 偶数笔宽的流程图居于相邻像素之间，保持横竖边框对齐。
         let offset = if circuit.flowchart && (width.round() as u32).is_multiple_of(2) {
             0.5
         } else {
@@ -465,7 +447,7 @@ mod tests {
     }
 
     #[test]
-    fn subpixel_wires_survive_the_page_ink_threshold() {
+    fn subpixel_wires_remain_continuous_in_all_directions() {
         use imageproc::region_labelling::{Connectivity, connected_components};
         for end in [(72, 31), (31, -72), (-72, -13), (-17, 72), (72, 0), (0, 72)] {
             let wire = pen_paths(vec![(vec![(0, 0), end], Stroke::Pen)], 0.75, 0.)

@@ -6,6 +6,7 @@ use std::collections::HashMap;
 mod circled;
 mod pen;
 mod radical;
+mod stroke;
 pub(super) fn is_circled(c: char) -> bool {
     circled::number(c).is_some()
 }
@@ -59,18 +60,18 @@ impl Glyph {
             }
         }
     }
-    pub(super) fn place_in_cell(self, cell: f32) -> Self {
-        let mut glyph = self.fit(cell, f32::INFINITY);
+    pub(super) fn place_in_cell(self, cell: f32, legacy: bool) -> Self {
+        let mut glyph = self.fit(cell, f32::INFINITY, legacy);
         glyph.left = ((cell - glyph.mask.width() as f32) / 2.).round().max(0.) as i32;
         glyph.advance = cell;
         glyph
     }
-    pub fn fit(mut self, width: f32, height: f32) -> Self {
-        self.fit_in_place(width, height);
+    pub fn fit(mut self, width: f32, height: f32, legacy: bool) -> Self {
+        self.fit_in_place(width, height, legacy);
         self
     }
 
-    pub(super) fn fit_in_place(&mut self, width: f32, height: f32) {
+    pub(super) fn fit_in_place(&mut self, width: f32, height: f32, legacy: bool) {
         let footprint = self.advance.max(self.right() as f32) - self.left.min(0) as f32;
         let ratio = (width / footprint.max(1.))
             .min(height / self.mask.height() as f32)
@@ -78,17 +79,24 @@ impl Glyph {
         if ratio < 1. {
             let width = (self.mask.width() as f32 * ratio).floor().max(1.) as u32;
             let height = (self.mask.height() as f32 * ratio).floor().max(1.) as u32;
-            let mut resized = GrayImage::new(width, height);
-            // 2026-10-15：缩小时保留每一条墨迹，不能把单像素根顶/分数线平均成阈值以下而整式消失。
-            for (x, y, p) in self.mask.enumerate_pixels() {
-                let xx = (u64::from(x) * u64::from(width) / u64::from(self.mask.width())) as u32;
-                let yy = (u64::from(y) * u64::from(height) / u64::from(self.mask.height())) as u32;
-                resized[(xx, yy)][0] = resized[(xx, yy)][0].max(p[0]);
-            }
-            self.mask = resized;
+            self.resize_mask(width, height, legacy);
             self.left = (self.left as f32 * ratio).floor() as i32;
             self.top = (self.top as f32 * ratio).floor() as i32;
             self.advance = (self.advance * ratio).floor().max(1.);
+        }
+    }
+
+    pub(super) fn resize_mask(&mut self, width: u32, height: u32, legacy: bool) {
+        if legacy {
+            let mut resized = GrayImage::new(width, height);
+            for (x, y, p) in self.mask.enumerate_pixels() {
+                let xx = x * width / self.mask.width();
+                let yy = y * height / self.mask.height();
+                resized[(xx, yy)][0] = resized[(xx, yy)][0].max(p[0]);
+            }
+            self.mask = resized;
+        } else {
+            self.mask = stroke::resize_coverage(&self.mask, width, height);
         }
     }
 }
@@ -116,6 +124,12 @@ impl<'a> Glyphs<'a> {
             pen: pen::MathPen::sample(book.primary()),
             drawing_stream: 0,
         }
+    }
+    pub(super) fn legacy_mask(&self) -> bool {
+        self.pen.legacy_mask
+    }
+    pub(super) fn use_legacy_masks(&mut self, legacy: bool) {
+        self.pen.legacy_mask = legacy;
     }
     pub fn with_parameters(book: &'a FontBook, p: &Parameters) -> Result<Self> {
         let mut glyphs = Self::new(book);
@@ -218,6 +232,15 @@ impl<'a> Glyphs<'a> {
         children: Vec<PositionedGlyph>,
         paths: Vec<Path>,
     ) -> Result<Glyph> {
+        Self::compose_paths(advance, children, paths, false)
+    }
+
+    pub(super) fn compose_paths(
+        advance: f32,
+        children: Vec<PositionedGlyph>,
+        paths: Vec<Path>,
+        legacy: bool,
+    ) -> Result<Glyph> {
         let mut bounds: Option<(i32, i32, i32, i32)> = None;
         let mut include = |b: (i32, i32, i32, i32)| {
             bounds = Some(match bounds {
@@ -246,12 +269,13 @@ impl<'a> Glyphs<'a> {
         }
         for (points, thickness) in paths {
             for pair in points.windows(2) {
-                Self::stroke(
-                    &mut mask,
-                    (pair[0].0 - left, pair[0].1 - top),
-                    (pair[1].0 - left, pair[1].1 - top),
-                    thickness,
-                );
+                let a = (pair[0].0 - left, pair[0].1 - top);
+                let b = (pair[1].0 - left, pair[1].1 - top);
+                if legacy {
+                    Self::legacy_stroke(&mut mask, a, b, thickness);
+                } else {
+                    stroke::draw(&mut mask, a, b, thickness as f32, 0., false);
+                }
             }
         }
         Ok(Self::trim(Glyph {
@@ -263,7 +287,7 @@ impl<'a> Glyphs<'a> {
         }))
     }
     // 2026-10-15：对角线使用四连通笔画，根钩和顶线在连通域扰动后仍保持连笔。
-    fn stroke(mask: &mut GrayImage, a: (i32, i32), b: (i32, i32), thickness: i32) {
+    fn legacy_stroke(mask: &mut GrayImage, a: (i32, i32), b: (i32, i32), thickness: i32) {
         let steps = (b.0 - a.0).abs().max((b.1 - a.1).abs()).max(1);
         let radius = thickness / 2;
         let mut previous = a;
@@ -459,7 +483,12 @@ impl<'a> Glyphs<'a> {
                     }
                     _ => paths.push((vec![(left, y), (right, y)], thickness)),
                 }
-                Self::compose(body.advance, vec![(body, 0, 0)], paths)
+                Self::compose_paths(
+                    body.advance,
+                    vec![(body, 0, 0)],
+                    paths,
+                    self.pen.legacy_mask,
+                )
             }
             _ => Ok(Glyph::empty(0.)),
         }

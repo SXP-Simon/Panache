@@ -149,9 +149,10 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
             return Ok(());
         }
         let mut units = std::mem::take(&mut self.line);
-        let mut layout = line::LineLayout::fit(&mut units, self.p, self.canvas.height());
+        let mut layout = line::LineLayout::fit(&mut units, self.p, self.canvas.height(), false);
         let mut anchor = layout.baseline(self.y, self.dirty.then_some(self.previous_bottom));
-        if !self.table_edge.is_empty() && line::intrudes_on_table(&units, anchor, &self.table_edge)
+        if !self.table_edge.is_empty()
+            && line::intrudes_on_table(&units, anchor, &self.table_edge, false)
         {
             let bottom = self.table_edge.iter().copied().max().unwrap_or_default();
             anchor = layout.baseline(anchor, Some(bottom as f32));
@@ -197,6 +198,7 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
                     ink::RigidPlacement {
                         origin,
                         align_to_rulings: u.align_to_rulings,
+                        protect_lines: u.is_native_diagram,
                         table_edge: if u.is_grid_table {
                             &mut self.table_edge
                         } else {
@@ -474,7 +476,7 @@ fn render_planes(
                 for (offset, unit) in rest.enumerate() {
                     let mut g = glyphs.unit(unit, p.font_size, i + 1 + offset)?;
                     if let Some(cell) = fixed_cell(unit, p) {
-                        g = g.place_in_cell(cell);
+                        g = g.place_in_cell(cell, false);
                     }
                     width = width.max(cursor + g.right() as f32);
                     cursor += g.step(
@@ -575,9 +577,9 @@ fn render_planes(
                 }
                 let usable_height = h as f32 - p.top_margin - p.bottom_margin;
                 let cell = fixed_cell(unit, p);
-                let mut g = glyph.fit(paragraph.usable_width(), usable_height);
+                let mut g = glyph.fit(paragraph.usable_width(), usable_height, false);
                 if let Some(cell) = cell {
-                    g = g.place_in_cell(cell);
+                    g = g.place_in_cell(cell, false);
                 }
                 let jitter_x = if cell.is_none() && p.grid_layout && keeps_grid_cell(unit) {
                     normal(&mut pages.rng, p.word_spacing_sigma)
@@ -662,15 +664,15 @@ mod ruled_tests {
             line_spacing: 45.,
             ..Default::default()
         };
-        let layout = line::LineLayout::fit(&mut units, &params, 110);
+        let layout = line::LineLayout::fit(&mut units, &params, 110, false);
         let baseline = 96.;
         let mut edge = vec![0; 180];
         edge[60..90].fill(102);
         edge[10..18].fill(68);
-        assert!(!line::intrudes_on_table(&units, baseline, &edge));
+        assert!(!line::intrudes_on_table(&units, baseline, &edge, false));
         assert!(!layout.overflows(baseline));
         edge[10..18].fill(89);
-        assert!(line::intrudes_on_table(&units, baseline, &edge));
+        assert!(line::intrudes_on_table(&units, baseline, &edge, false));
         assert!(layout.overflows(layout.baseline(baseline, Some(102.))));
     }
 

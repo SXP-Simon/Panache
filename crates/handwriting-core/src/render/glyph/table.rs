@@ -175,8 +175,12 @@ impl Glyphs<'_> {
             inset
         };
         let advance = (width + inset + right + cells.pad) as f32;
-        let mut result =
-            Self::compose(advance, cells.positioned(table.kind, inset, offset), paths)?;
+        let mut result = Self::compose_paths(
+            advance,
+            cells.positioned(table.kind, inset, offset),
+            paths,
+            self.pen.legacy_mask,
+        )?;
         if table.kind == TableKind::Matrix {
             let axis = self.glyph('x', size)?;
             result.top += (axis.top + axis.bottom() - result.top - result.bottom()) / 2;

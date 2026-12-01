@@ -153,6 +153,7 @@ fn capture_one(
             ink::RigidPlacement {
                 origin: (radius as i32, radius as i32),
                 align_to_rulings: unit.align_to_rulings,
+                protect_lines: unit.is_native_diagram,
                 table_edge: &mut [],
             },
             &tile_params,
