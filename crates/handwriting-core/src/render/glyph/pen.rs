@@ -10,6 +10,8 @@ pub(super) struct MathPen {
     width: f32,
     axis: f32,
     height: f32,
+    lower: f32,
+    cap: f32,
     slant: f32,
     chevrons: [Option<GrayImage>; 2],
     pub(super) root: super::radical::RootShape,
@@ -69,7 +71,59 @@ impl MathPen {
         )?))
     }
 
+    // 2026-12-02：多数中文手写字体的希腊字母借自印刷体，Ω 与 μ 改用字体采样的笔迹手绘；
+    // 旧版精调稿保留字体字形，避免已保存字位漂移。
+    fn greek(&self, c: char, size: f32) -> Result<Option<Glyph>> {
+        if self.legacy_mask {
+            return Ok(None);
+        }
+        let mut paths: Vec<Vec<(f32, f32)>> = Vec::new();
+        let width;
+        match c {
+            '\u{3a9}' | '\u{2126}' => {
+                let cap = self.cap * size;
+                width = cap * 0.92;
+                let (cx, cy) = (width * 0.5, -cap * 0.56);
+                let (rx, ry) = (width * 0.4, cap * 0.44);
+                let mut stroke = vec![(0., -cap * 0.015), (width * 0.27, 0.)];
+                for i in 0..=24 {
+                    let t = (235. - 290. * i as f32 / 24.).to_radians();
+                    // 右半弧略收窄，避免镜面对称的印刷轮廓。
+                    let r = if t.cos() > 0. { rx * 0.94 } else { rx };
+                    stroke.push((cx + r * t.cos(), cy - ry * t.sin()));
+                }
+                stroke.extend([(width * 0.71, -cap * 0.01), (width * 0.95, -cap * 0.04)]);
+                paths.push(stroke);
+            }
+            '\u{3bc}' | '\u{b5}' => {
+                let x = self.lower * size;
+                width = x * 0.95;
+                paths.push(vec![(width * 0.07, -x), (0., x * 0.5)]);
+                paths.push(vec![
+                    (width * 0.04, -x * 0.45),
+                    (width * 0.16, -x * 0.08),
+                    (width * 0.4, 0.),
+                    (width * 0.63, -x * 0.14),
+                    (width * 0.8, -x * 0.58),
+                    (width * 0.84, -x),
+                ]);
+                paths.push(vec![
+                    (width * 0.84, -x),
+                    (width * 0.83, -x * 0.14),
+                    (width * 0.9, 0.),
+                    (width, -x * 0.07),
+                ]);
+            }
+            _ => return Ok(None),
+        }
+        self.slant_paths(self.axis * size, &mut paths);
+        Ok(Some(self.draw(size, width + size * 0.08, &paths)?))
+    }
+
     pub fn symbol(&self, c: char, size: f32) -> Result<Option<Glyph>> {
+        if let Some(glyph) = self.greek(c, size)? {
+            return Ok(Some(glyph));
+        }
         if !"¬→←↔⇒⇐⇔≤≥≠".contains(c) {
             return Ok(None);
         }
@@ -383,6 +437,35 @@ mod tests {
             widths.len() >= 3,
             "font sampling must not collapse to a fixed pen width"
         );
+    }
+    #[test]
+    fn greek_units_are_single_pen_strokes_except_in_legacy_layouts() {
+        for name in ["云烟体", "李国夫手写体", "霞鹜文楷"] {
+            let font = FontBook::load(
+                &std::fs::read(
+                    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                        .join(format!("../../assets/font_assets/{name}.ttf")),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let mut pen = MathPen::sample(&font);
+            pen.naturalness = 1.;
+            for size in [18., 36., 72.] {
+                for c in ['\u{3a9}', '\u{2126}', '\u{3bc}', '\u{b5}'] {
+                    let g = pen.symbol(c, size).unwrap().unwrap();
+                    assert_eq!(components(&g), 1, "{name} {c} {size}");
+                    assert!(g.advance >= g.right() as f32);
+                    assert!((g.mask.height() as f32) < size);
+                }
+                let omega = pen.symbol('\u{3a9}', size).unwrap().unwrap();
+                let mu = pen.symbol('\u{3bc}', size).unwrap().unwrap();
+                assert!(omega.top < mu.top, "{name}: Ω reaches cap height");
+                assert!(mu.bottom() > omega.bottom(), "{name}: μ descends");
+            }
+            pen.legacy_mask = true;
+            assert!(pen.symbol('\u{3a9}', 36.).unwrap().is_none());
+        }
     }
     #[test]
     fn zero_naturalness_ignores_seed_and_curves_keep_fixed_endpoints() {
