@@ -301,6 +301,12 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 uv run --script crates/panache-mcp/tests/smoke.py target/release/panache-mcp --out output/pdf
 ```
 
+TeX 扩展包回归需要 Poppler 的 `pdfimages`。脚本通过 stdio 验证包选择、续写与重连，并对照预览、PDF 和 ZIP 页面像素。可另传 `--baseline` 和 `--baseline-worker` 指定升级前的可执行文件和 Worker，验证旧稿。
+
+```sh
+uv run --script crates/panache-mcp/tests/tex_packages.py target/release/panache-mcp --out output/tex
+```
+
 用独立的 stdio 会话验证经验候选的交付回执、跨会话检索和撤下。先用 `python3 scripts/build-text-worker.py` 构建 Markdown worker，再运行：
 
 ```sh

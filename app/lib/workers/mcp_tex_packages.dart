@@ -135,10 +135,12 @@ Map<String, Object?> handleMcpTex(
           _ => throw const FormatException('Invalid TeX package selector'),
         };
         final package = available[id];
-        if (package == null)
+        if (package == null) {
           throw FormatException('Unknown TeX package ID: $id');
-        if (!seen.add(id))
+        }
+        if (!seen.add(id)) {
           throw FormatException('Duplicate TeX package ID: $id');
+        }
         selected.add(package);
       }
     }

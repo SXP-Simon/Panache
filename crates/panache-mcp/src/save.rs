@@ -446,16 +446,7 @@ mod tests {
             } else {
                 validate(&input, &[])?.unwrap()
             };
-            let saved = drafts.save(
-                &input,
-                "作业",
-                Some(NewDraft {
-                    style: &style,
-                    paper: None,
-                    font: None,
-                    tex_packages: None,
-                }),
-            )?;
+            let saved = drafts.save(&input, "作业", Some(NewDraft::style_only(&style)))?;
             let draft = drafts.snapshot(saved["draft_id"].as_str().unwrap(), Some(1))?;
             let params = controls::parameters(&draft, 1, &draft.controls)?;
             assert_eq!(

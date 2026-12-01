@@ -25,6 +25,18 @@ pub struct NewDraft<'a> {
 }
 
 #[cfg(test)]
+impl<'a> NewDraft<'a> {
+    pub(crate) fn style_only(style: &'a Style) -> Self {
+        Self {
+            style,
+            paper: None,
+            font: None,
+            tex_packages: None,
+        }
+    }
+}
+
+#[cfg(test)]
 #[test]
 fn concurrent_first_opens_share_a_complete_schema() -> Result<()> {
     let home = tempfile::tempdir()?;
@@ -61,16 +73,7 @@ fn glyph_edit_committed_after_preflight_wins_the_revision() -> Result<()> {
     let home = tempfile::tempdir()?;
     let drafts = Drafts::open(home.path())?;
     let save = serde_json::from_value(json!({"markdown":"字"}))?;
-    let saved = drafts.save(
-        &save,
-        "字",
-        Some(NewDraft {
-            style: &Style::default(),
-            paper: None,
-            font: None,
-            tex_packages: None,
-        }),
-    )?;
+    let saved = drafts.save(&save, "字", Some(NewDraft::style_only(&Style::default())))?;
     let draft = drafts.snapshot(saved["draft_id"].as_str().unwrap(), Some(1))?;
     draft.require_unadjusted_layout()?;
 
