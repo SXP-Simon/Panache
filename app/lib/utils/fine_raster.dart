@@ -169,9 +169,10 @@ class _FinePatchGrid {
       union = union.expandToInclude(patch.bounds);
       area += patch.bounds.width * patch.bounds.height;
     }
-    // CanvasKit reads back every picture separately. For compact edits a
-    // single readback is cheaper, with at most 25% extra paper pixels.
-    if (union.width * union.height <= area * 1.25 &&
+    // CanvasKit synchronizes each readback. Beyond the basic 25% allowance,
+    // spend up to 64 x 64 extra pixels per readback saved, capped at 50% total.
+    final extra = math.min(area * .25, (patches.length - 1) * 4096);
+    if (union.width * union.height <= area * 1.25 + extra &&
         union.longestSide <= 4096) {
       return [_FinePatch(union)];
     }

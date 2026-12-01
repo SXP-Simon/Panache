@@ -138,6 +138,66 @@ void main() {
       });
     },
   );
+  testWidgets('dense drag keeps one readback across cell boundaries', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      const width = 1654, height = 2339;
+      final glyphs = [
+        for (var id = 0; id < 750; id++)
+          FineGlyph(
+            id,
+            36 + id % 25 * 64,
+            36 + id ~/ 25 * 76,
+            24,
+            24,
+            0,
+            0,
+            0,
+            null,
+          ),
+      ];
+      final page = InkPage(
+        img.encodePng(img.Image(width: width, height: height)),
+        null,
+        fine: FinePage(
+          '0' * 64,
+          img.encodePng(img.Image(width: 24, height: 24)),
+          glyphs,
+        ),
+      );
+      final raster = await FineRaster.decode(page);
+      try {
+        final selection = FineSelection()..select(List.generate(512, (i) => i));
+        const viewport = ui.Rect.fromLTWH(0, 0, 1654, 2339);
+        // Replay a full period of both the horizontal and vertical drag offsets.
+        for (var frame = 0; frame < 19 * 9; frame++) {
+          final delta = ui.Offset(2.0 + frame % 19, 4.0 + frame % 9);
+          final edits = selection.move(
+            page.fine!,
+            {},
+            delta,
+            viewport.size,
+            snapToLine: false,
+          );
+          final canvas = _PatchCanvas(raster.paper, viewport);
+          raster.paint(
+            canvas,
+            {for (final edit in edits) edit.id: edit},
+            defaultInkLook,
+            committed: (image: raster.paper, edits: {}, look: defaultInkLook),
+          );
+          expect(
+            canvas.patches,
+            hasLength(1),
+            reason: 'frame $frame, delta $delta',
+          );
+        }
+      } finally {
+        raster.dispose();
+      }
+    });
+  });
   testWidgets('filtered patch seams preserve overlap and transparent paper', (
     tester,
   ) async {
