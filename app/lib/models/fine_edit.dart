@@ -94,6 +94,8 @@ class FinePage {
   }
 }
 
+typedef FineOpacityRamp = ({int start, int from, int end, int to});
+
 typedef FineAdjustment = ({
   int id,
   int dx,
@@ -101,6 +103,7 @@ typedef FineAdjustment = ({
   int scale,
   int angle,
   int opacity,
+  FineOpacityRamp? opacityRamp,
   int? color,
   int thickness,
   int softness,
@@ -114,6 +117,7 @@ FineAdjustment defaultFineAdjustment(int id) => (
   scale: 100,
   angle: 0,
   opacity: 100,
+  opacityRamp: null,
   color: null,
   thickness: 0,
   softness: 0,
@@ -154,6 +158,11 @@ class FineEdits {
           'scale': edit.scale,
           'angle': edit.angle,
           'opacity': edit.opacity,
+          if (edit.opacityRamp case final r?)
+            'opacity_ramp': [
+              [r.start, r.from],
+              [r.end, r.to],
+            ],
           if (edit.thickness != 0) 'thickness': edit.thickness,
           if (edit.softness != 0) 'softness': edit.softness,
           if (edit.warp case final warp?) 'warp': coefficients(warp),
@@ -179,6 +188,7 @@ FineAdjustment _readAdjustment(Map<String, dynamic> value) {
     scale: value['scale'] as int,
     angle: value['angle'] as int,
     opacity: value['opacity'] as int,
+    opacityRamp: _readRamp(value['opacity_ramp']),
     thickness: value['thickness'] as int? ?? 0,
     softness: value['softness'] as int? ?? 0,
     warp: warp,
@@ -197,6 +207,21 @@ FineAdjustment _readAdjustment(Map<String, dynamic> value) {
     throw const FormatException('Invalid fine adjustment');
   }
   return edit;
+}
+
+FineOpacityRamp? _readRamp(Object? value) {
+  if (value == null) return null;
+  if (value case [[int start, int from], [int end, int to]]
+      when start >= 0 &&
+          start < end &&
+          end <= 100 &&
+          from >= 0 &&
+          from <= 100 &&
+          to >= 0 &&
+          to <= 100) {
+    return (start: start, from: from, end: end, to: to);
+  }
+  throw const FormatException('Invalid fine edit opacity ramp');
 }
 
 int? _readColor(List? rgb) {
