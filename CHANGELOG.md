@@ -1,6 +1,7 @@
 # Panache 更新记录
 
 ## 未发布
+- 新增真实手写引擎的 TeX 扩展包展示页 PNG 和 PDF 导出回归测试。
 
 - TeX 扩展包作者可用 JSON Schema 补全字段，用零依赖 Python CLI 检查包及跨包冲突。[扩展包指南](docs/tex-packages.md) 提供有机化学、量子力学和控制理论三个可导入示例。
 

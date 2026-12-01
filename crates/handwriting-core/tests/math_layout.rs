@@ -311,3 +311,69 @@ fn preview_cancellation_and_manual_breaks_survive_tall_math() {
         "cancelled"
     );
 }
+
+#[test]
+fn tex_packages_showcase_exports_real_handwriting_as_png_and_pdf() {
+    use handwriting_core::generation::{self, Output};
+
+    let source = "TeX 扩展包展示 / TeX package showcase\n\
+                  化学、数学与控制理论 / Chemistry, math and control\n\
+                  2H₂ + O₂⟦ arrow: -> ; above=Δ ⟧2H₂O\n\
+                  N₂ + 3H₂⟦ arrow: <=> ; above=Fe ; below=500°C ⟧2NH₃\n\
+                  最终答案：⟦ box: x²+α ⟧  ⟦ box[dashed]: E=mc² ⟧  ⟦ box[double]: (1)/(2) ⟧\n\
+                  X ⟦ stack: ~ ; above=i.i.d. ⟧ 𝒩(0, 1)\n\
+                  A ⟦ stack: = ; above=def ⟧ B\n\
+                  ⟦ box: A⟦ arrow: -> ; above=Pd ; below=Δ ⟧B ⟧\n\
+                  U(s) ⟦ arrow: -> ; above=G(s) ⟧ ⟦ box: Y(s) ⟧";
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let primary = std::fs::read(root.join("../../assets/font_assets/云烟体.ttf")).unwrap();
+    let symbol = std::fs::read(root.join("assets/HandwritingMathSymbols.ttf")).unwrap();
+    let script = std::fs::read(root.join("assets/PanacheMathScript.ttf")).unwrap();
+    let fallback = std::fs::read(root.join("../../assets/font_assets/霞鹜文楷.ttf")).unwrap();
+    let mut r = request(source, 1800, 1500);
+    r.fonts = FontBook::new(&primary, &[script, symbol, fallback]).unwrap();
+    r.params.font_size = 48.;
+    r.params.line_spacing = 105.;
+    r.params.underlined = false;
+    let cancel = Cancellation::default();
+    let mut pngs = Vec::new();
+    generation::generate(
+        &r,
+        &cancel,
+        Output::Preview(&mut |_, bytes| {
+            pngs.push(bytes);
+            Ok(())
+        }),
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(pngs.len(), 1);
+    let png = &pngs[0];
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let image = image::load_from_memory(png).unwrap().to_rgba8();
+    assert_eq!(image.dimensions(), (1800, 1500));
+    assert_inside(std::slice::from_ref(&image), 15);
+
+    // Separate lines by a substantial ink-free gap, tolerating gaps inside glyphs.
+    let mut bands = Vec::new();
+    let mut last_ink = None;
+    for y in 0..image.height() {
+        if (0..image.width()).any(|x| image.get_pixel(x, y)[0] < 128) {
+            if last_ink.is_none_or(|last| y - last > 12) {
+                bands.push((y, y));
+            } else {
+                bands.last_mut().unwrap().1 = y;
+            }
+            last_ink = Some(y);
+        }
+    }
+    assert_eq!(bands.len(), 9, "line ink bands: {bands:?}");
+    assert!(bands.windows(2).all(|pair| pair[0].1 + 12 < pair[1].0));
+
+    let mut pdf = Vec::new();
+    generation::generate(&r, &cancel, Output::Pdf(&mut pdf), |_| Ok(())).unwrap();
+    assert!(pdf.starts_with(b"%PDF-"));
+    if let Some(path) = std::env::var_os("PANACHE_WRITE_SHOWCASE_PNG") {
+        std::fs::write(path, png).unwrap();
+    }
+}
