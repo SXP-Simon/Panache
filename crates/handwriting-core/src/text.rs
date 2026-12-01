@@ -4,11 +4,27 @@ pub enum Node {
     Char(char),
     Fraction(Vec<Node>, Vec<Node>),
     Radical(Vec<Node>, Vec<Node>),
-    Scripts { upper: Vec<Node>, lower: Vec<Node> },
+    Scripts {
+        upper: Vec<Node>,
+        lower: Vec<Node>,
+    },
     Accent(Vec<Node>, char),
+    Arrow(Arrow),
+    Boxed {
+        body: Vec<Node>,
+        style: BoxStyle,
+    },
+    Stack {
+        base: Vec<Node>,
+        above: Vec<Node>,
+        below: Vec<Node>,
+    },
     Table(Table),
     Circuit(circuit::Circuit),
-    Image { alt: String, data: String },
+    Image {
+        alt: String,
+        data: String,
+    },
     Break,
     Newline,
     RightAlign,
@@ -39,7 +55,9 @@ pub enum TableKind {
 }
 pub mod circuit;
 mod math;
+mod structured;
 mod table;
+pub use structured::{Arrow, ArrowKind, BoxStyle};
 
 pub fn normalize(text: &str, english_spacing: bool) -> String {
     normalize_for_layout(text, english_spacing, false)
@@ -73,35 +91,52 @@ pub(crate) fn normalize_for_layout(
             && s.chars()
                 .all(|c| c.is_ascii_alphanumeric() || ".,!?;:'\"()-_".contains(c))
     }
+    fn spaced(s: &str, out: &mut String) {
+        let mut words = s.split(' ').peekable();
+        while let Some(word) = words.next() {
+            out.push_str(word);
+            if let Some(next) = words.peek() {
+                out.push_str(if english(word) && english(next) {
+                    "  "
+                } else {
+                    " "
+                });
+            }
+        }
+    }
     s.split('\n')
         .map(|line| {
             // 2026-10-20：双空格是表格列边界，不能被英文词距选项再次翻倍。
             let chars: Vec<_> = line.chars().collect();
             let pairs = bracket_matches(&chars);
             let mut index = 0;
+            let mut start = 0;
+            let mut out = String::new();
             while index < chars.len() {
-                if chars[index] == '⟦'
-                    && let Some(end) = pairs[index]
-                {
-                    if table::parse(&chars[index + 1..end], 0).is_some() {
+                if chars[index] == '⟦' {
+                    let end = pairs[index].unwrap_or(chars.len());
+                    let content = &chars[index + 1..end];
+                    if structured::header(content).is_some() {
+                        spaced(&chars[start..index].iter().collect::<String>(), &mut out);
+                        let next = (end + 1).min(chars.len());
+                        out.extend(&chars[index..next]);
+                        index = next;
+                        start = index;
+                        continue;
+                    }
+                    if end < chars.len() && table::parse(content, 0).is_some() {
                         return line.to_owned();
                     }
-                    index = end + 1;
-                } else {
-                    index += 1;
+                    if end < chars.len() {
+                        index = end;
+                    }
                 }
+                index += 1;
             }
-            let parts: Vec<_> = line.split(' ').collect();
-            let mut out = String::new();
-            for (i, part) in parts.iter().enumerate() {
-                out.push_str(part);
-                if i + 1 < parts.len() {
-                    out.push_str(if english(part) && english(parts[i + 1]) {
-                        "  "
-                    } else {
-                        " "
-                    });
-                }
+            if start == 0 {
+                spaced(line, &mut out);
+            } else {
+                spaced(&chars[start..].iter().collect::<String>(), &mut out);
             }
             out
         })
@@ -149,7 +184,16 @@ pub fn parse(text: &str) -> Vec<Node> {
                     restore(upper, images);
                     restore(lower, images);
                 }
-                Node::Accent(a, _) => restore(a, images),
+                Node::Accent(a, _) | Node::Boxed { body: a, .. } => restore(a, images),
+                Node::Arrow(Arrow { above, below, .. }) => {
+                    restore(above, images);
+                    restore(below, images);
+                }
+                Node::Stack { base, above, below } => {
+                    restore(base, images);
+                    restore(above, images);
+                    restore(below, images);
+                }
                 Node::Table(table) => {
                     for row in &mut table.rows {
                         for cell in row {
@@ -355,16 +399,25 @@ fn parse_inline(s: &str, depth: usize) -> Vec<Node> {
             i = end;
             continue;
         }
-        if cs[i] == '⟦'
-            && let Some(end) = pairs[i]
-        {
-            if let Some(table) = table::parse(&cs[i + 1..end], depth) {
-                out.push(Node::Table(table));
-            } else {
-                out.extend(cs[i..=end].iter().copied().map(Node::Char));
+        if cs[i] == '⟦' {
+            if let Some(end) = pairs[i] {
+                let content = &cs[i + 1..end];
+                let node = match structured::header(content) {
+                    Some((header, fields)) => structured::parse(header, fields, depth),
+                    None => table::parse(content, depth).map(Node::Table),
+                };
+                if let Some(node) = node {
+                    out.push(node);
+                } else {
+                    out.extend(cs[i..=end].iter().copied().map(Node::Char));
+                }
+                i = end + 1;
+                continue;
             }
-            i = end + 1;
-            continue;
+            if structured::header(&cs[i + 1..]).is_some() {
+                out.extend(cs[i..].iter().copied().map(Node::Char));
+                break;
+            }
         }
         if cs[i] == '!'
             && cs.get(i + 1) == Some(&'[')

@@ -100,7 +100,16 @@ fn rendered_characters(source: &str) -> Vec<char> {
                     collect(upper, chars);
                     collect(lower, chars);
                 }
-                Node::Accent(body, _) => collect(body, chars),
+                Node::Accent(body, _) | Node::Boxed { body, .. } => collect(body, chars),
+                Node::Arrow(text::Arrow { above, below, .. }) => {
+                    collect(above, chars);
+                    collect(below, chars);
+                }
+                Node::Stack { base, above, below } => {
+                    collect(base, chars);
+                    collect(above, chars);
+                    collect(below, chars);
+                }
                 // 2026-10-22：表格也可能独占某个希腊字母或工程符号，递归收集嵌套公式。
                 Node::Circuit(circuit) => {
                     for segment in &circuit.segments {

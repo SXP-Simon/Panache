@@ -79,6 +79,15 @@ fn assert_inside(images: &[RgbaImage], margin: u32) {
     }
 }
 #[test]
+fn annotated_inline_units_fit_within_page_margins() {
+    let source = "A ⟦ arrow: <=> ; above=high temperature ; below=H₂O ⟧ B\n⟦ box[double]: ⟦ stack: (1)/(2) ; above=x ; below=y ⟧ ⟧²";
+    for width in [140, 540] {
+        let mut r = request(source, width, 460);
+        r.params.underlined = false;
+        assert_inside(&pages(&r), 14);
+    }
+}
+#[test]
 fn standard_ruled_inline_subscripts_use_consecutive_rows() {
     let source = "O₁(1,1)：d₁²=0，d₂²=32→ 簇 1\n\
                   O₂(2,2)：d₁²=2，d₂²=18→ 簇 1\n\

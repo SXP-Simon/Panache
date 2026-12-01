@@ -326,6 +326,9 @@ impl<'a> Glyphs<'a> {
         let thickness = (size * 0.035).round().max(1.) as i32;
         match n {
             Node::Char(c) => self.glyph(*c, size),
+            Node::Arrow(arrow) => self.annotated_arrow(arrow, size, depth),
+            Node::Boxed { body, style } => self.boxed(body, *style, size, depth),
+            Node::Stack { base, above, below } => self.stack(base, above, below, size, depth),
             Node::Table(table) => self.table(table, size, depth + 1),
             Node::Circuit(circuit) => self.circuit(circuit, size, depth + 1),
             Node::Fraction(num, den) => {
@@ -465,6 +468,7 @@ impl<'a> Glyphs<'a> {
 
 mod circuit;
 mod sequence;
+mod structured;
 mod table;
 #[cfg(test)]
 mod tests;

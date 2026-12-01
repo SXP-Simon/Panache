@@ -43,7 +43,12 @@ pub(super) fn layout_units(nodes: &[Node]) -> Vec<&[Node]> {
         let base = matches!(&nodes[start], Node::Char(c) if !c.is_whitespace())
             || matches!(
                 &nodes[start],
-                Node::Fraction(..) | Node::Radical(..) | Node::Accent(..)
+                Node::Fraction(..)
+                    | Node::Radical(..)
+                    | Node::Accent(..)
+                    | Node::Arrow(_)
+                    | Node::Boxed { .. }
+                    | Node::Stack { .. }
             );
         if base {
             while matches!(nodes.get(index), Some(Node::Scripts { .. })) {

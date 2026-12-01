@@ -1,6 +1,7 @@
 //! 2026-10-24：数学连接笔画采样所选主字体；轻微曲线固定端点，不改变公式拓扑。
 use super::{Glyph, Glyphs, Path};
 use crate::Result;
+use crate::text::ArrowKind;
 use image::GrayImage;
 
 mod sample;
@@ -77,36 +78,18 @@ impl MathPen {
         let h = (self.height * size * 0.33).max(2.5);
         let w = (size * (self.height + 0.18)).max(6.);
         let mut paths: Vec<Vec<(f32, f32)>> = Vec::new();
-        let mut width = w;
+        let width;
         match c {
             '¬' => {
                 width = w * 0.76;
                 paths.push(vec![(0., axis), (width, axis), (width, axis + h * 0.8)]);
             }
-            '→' | '←' | '↔' | '⇒' | '⇐' | '⇔' => {
-                let double = "⇒⇐⇔".contains(c);
-                let left = "←↔⇐⇔".contains(c);
-                let right = "→↔⇒⇔".contains(c);
-                let head = w * 0.28;
-                let separation = (h * 0.42).max(self.thickness(size) + 1.2);
-                for y in if double {
-                    vec![axis - separation, axis + separation]
-                } else {
-                    vec![axis]
-                } {
-                    let inset = if double { head * separation / h } else { 0. };
-                    paths.push(vec![
-                        (if left { inset } else { 0. }, y),
-                        (w - if right { inset } else { 0. }, y),
-                    ]);
-                }
-                if left {
-                    paths.push(vec![(head, axis - h), (0., axis), (head, axis + h)]);
-                }
-                if right {
-                    paths.push(vec![(w - head, axis - h), (w, axis), (w - head, axis + h)]);
-                }
-            }
+            '→' => return self.arrow(ArrowKind::Right, size, w).map(Some),
+            '←' => return self.arrow(ArrowKind::Left, size, w).map(Some),
+            '↔' => return self.arrow(ArrowKind::Both, size, w).map(Some),
+            '⇒' => return self.arrow(ArrowKind::DoubleRight, size, w).map(Some),
+            '⇐' => return self.arrow(ArrowKind::DoubleLeft, size, w).map(Some),
+            '⇔' => return self.arrow(ArrowKind::DoubleBoth, size, w).map(Some),
             '≤' | '≥' => {
                 width = w * 0.74;
                 let center = axis - h * 0.35;
@@ -133,12 +116,60 @@ impl MathPen {
             }
             _ => unreachable!(),
         }
-        for path in &mut paths {
+        self.slant_paths(axis, &mut paths);
+        Ok(Some(self.draw(size, width + size * 0.08, &paths)?))
+    }
+
+    pub(super) fn arrow(&self, kind: ArrowKind, size: f32, w: f32) -> Result<Glyph> {
+        use ArrowKind::*;
+        let axis = self.axis * size;
+        let h = (self.height * size * 0.33).max(2.5);
+        let head = (size * (self.height + 0.18)).max(6.) * 0.28;
+        let sep = (h * 0.42).max(self.thickness(size) + 1.2);
+        let mut paths = Vec::new();
+        if kind == Equilibrium {
+            paths.push(vec![
+                (0., axis - sep),
+                (w, axis - sep),
+                (w - head, axis - sep - h),
+            ]);
+            paths.push(vec![
+                (w, axis + sep),
+                (0., axis + sep),
+                (head, axis + sep + h),
+            ]);
+        } else {
+            let left = matches!(kind, Left | Both | DoubleLeft | DoubleBoth);
+            let right = matches!(kind, Right | Both | DoubleRight | DoubleBoth);
+            let double = matches!(kind, DoubleRight | DoubleLeft | DoubleBoth);
+            if double {
+                let inset = head * sep / h;
+                for y in [axis - sep, axis + sep] {
+                    paths.push(vec![
+                        (if left { inset } else { 0. }, y),
+                        (w - if right { inset } else { 0. }, y),
+                    ]);
+                }
+            } else {
+                paths.push(vec![(0., axis), (w, axis)]);
+            }
+            if left {
+                paths.push(vec![(head, axis - h), (0., axis), (head, axis + h)]);
+            }
+            if right {
+                paths.push(vec![(w - head, axis - h), (w, axis), (w - head, axis + h)]);
+            }
+        }
+        self.slant_paths(axis, &mut paths);
+        self.draw(size, w + size * 0.08, &paths)
+    }
+
+    fn slant_paths(&self, axis: f32, paths: &mut [Vec<(f32, f32)>]) {
+        for path in paths {
             for p in path {
                 p.0 += (axis - p.1) * self.slant;
             }
         }
-        Ok(Some(self.draw(size, width + size * 0.08, &paths)?))
     }
 
     pub(super) fn draw(&self, size: f32, advance: f32, paths: &[Vec<(f32, f32)>]) -> Result<Glyph> {
