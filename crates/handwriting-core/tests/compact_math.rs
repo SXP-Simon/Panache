@@ -163,6 +163,28 @@ fn nonzero_translation_moves_whole_formula_without_detaching_ink_components() {
 }
 
 #[test]
+fn monospaced_ink_is_clipped_to_the_physical_page_with_spacing_compensation() {
+    let mut req = request("湖湖湖湖湖湖湖");
+    req.params.width = Some(120);
+    req.params.height = Some(120);
+    req.params.left_margin = 0.;
+    req.params.right_margin = 0.;
+    req.params.top_margin = 0.;
+    req.params.bottom_margin = 0.;
+    req.params.font_size = 20.;
+    req.params.line_spacing = 30.;
+    req.params.word_spacing = 10.;
+    req.params.monospaced = true;
+    let image = page(&req);
+    assert_eq!(image.dimensions(), (120, 120));
+    assert!(
+        image
+            .enumerate_pixels()
+            .any(|(x, _, p)| x >= 100 && p[0] < 128)
+    );
+}
+
+#[test]
 fn rotated_compound_ink_stays_inside_paper_margins() {
     for source in [
         "xₙ²",

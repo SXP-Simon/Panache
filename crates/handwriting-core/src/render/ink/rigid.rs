@@ -109,10 +109,10 @@ pub(in crate::render) fn paint_math_unit(
     let left = (offset_x + x0 - fringe).max(p.left_margin).max(0.).ceil() as u32;
     let top = (offset_y + y0 - fringe).max(p.top_margin).max(0.).ceil() as u32;
     let right = (offset_x + x1 + fringe)
-        .min(canvas.width() as f32 - p.effective_right_margin() - 1.)
+        .min(canvas.width() as f32 - 1. - p.effective_right_margin().max(0.))
         .floor() as u32;
     let bottom = (offset_y + y1 + fringe)
-        .min(canvas.height() as f32 - p.bottom_margin - 1.)
+        .min(canvas.height() as f32 - 1. - p.bottom_margin.max(0.))
         .floor() as u32;
     for y in top..=bottom {
         if (y - top).is_multiple_of(32) {
