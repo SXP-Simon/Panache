@@ -16,6 +16,60 @@ fn books() -> &'static [FontBook] {
     })
 }
 #[test]
+fn arrow_shaft_stretches_under_longer_labels() {
+    let mut gs = Glyphs::new(&books()[0]);
+    let ink_span_at_axis = |g: &Glyph, axis: i32| {
+        let xs: Vec<_> = (0..g.mask.width())
+            .filter(|&x| (axis - 2..=axis + 2).any(|y| g.mask[(x, (y - g.top) as u32)][0] >= 128))
+            .collect();
+        xs.last().unwrap() - xs.first().unwrap()
+    };
+    let axis = {
+        let x = gs.glyph('x', 40.).unwrap();
+        (x.top + x.bottom()) / 2
+    };
+    let mut arrow = |source| gs.sequence(&text::parse(source), 40.).unwrap();
+    let short = arrow("⟦ arrow: -> ; above=Δ ⟧");
+    let long = arrow("⟦ arrow: -> ; above=high temperature ⟧");
+    assert!(long.mask.width() > short.mask.width());
+    assert!(ink_span_at_axis(&long, axis) > ink_span_at_axis(&short, axis));
+}
+
+#[test]
+fn frames_and_annotations_surround_the_same_baseline_ink() {
+    let mut gs = Glyphs::new(&books()[0]);
+    let body = gs.sequence(&text::parse("Ag"), 40.).unwrap();
+    for (source, boxed) in [
+        ("⟦ box: Ag ⟧", true),
+        ("⟦ box[dashed]: Ag ⟧", true),
+        ("⟦ box[double]: Ag ⟧", true),
+        ("⟦ stack: Ag ; above=longer ; below=g ⟧", false),
+    ] {
+        let g = gs.sequence(&text::parse(source), 40.).unwrap();
+        assert!(
+            g.top < body.top && g.bottom() > body.bottom(),
+            "{source}: {}..{} must surround {}..{}",
+            g.top,
+            g.bottom(),
+            body.top,
+            body.bottom()
+        );
+        let x = (0..=g.mask.width() - body.mask.width())
+            .find(|&x| {
+                body.mask
+                    .enumerate_pixels()
+                    .all(|(dx, dy, p)| g.mask[(x + dx, (body.top - g.top) as u32 + dy)] == *p)
+            })
+            .expect("body ink must remain on its baseline");
+        if boxed {
+            assert!(x > 0 && x + body.mask.width() < g.mask.width());
+        } else {
+            assert!(x.abs_diff((g.mask.width() - body.mask.width()) / 2) <= 1);
+        }
+    }
+}
+
+#[test]
 fn logical_negation_is_a_continuous_bar_and_right_leg_in_handwritten_fonts() {
     for name in ["云烟体", "华阳手写体", "李国夫手写体", "霞鹜文楷"] {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

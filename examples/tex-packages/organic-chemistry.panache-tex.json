@@ -1,0 +1,96 @@
+{
+  "$schema": "../../docs/schemas/panache-tex-package.schema.json",
+  "schemaVersion": 1,
+  "id": "community.organic-chemistry",
+  "name": "有机化学",
+  "version": "1.0.0",
+  "description": "反应条件、逆合成箭头和常见取代基。",
+  "tags": [
+    "organic-chemistry"
+  ],
+  "macros": [
+    {
+      "command": "\\ph",
+      "args": 0,
+      "template": "\\mathrm{Ph}"
+    },
+    {
+      "command": "\\me",
+      "args": 0,
+      "template": "\\mathrm{Me}"
+    },
+    {
+      "command": "\\et",
+      "args": 0,
+      "template": "\\mathrm{Et}"
+    }
+  ],
+  "drawings": [
+    {
+      "command": "\\heatarrow",
+      "args": 0,
+      "primitive": "arrow",
+      "arrowKind": "->",
+      "aboveTemplate": "\\Delta"
+    },
+    {
+      "command": "\\uvarrow",
+      "args": 0,
+      "primitive": "arrow",
+      "arrowKind": "->",
+      "aboveTemplate": "h\\nu"
+    },
+    {
+      "command": "\\catarrow",
+      "args": 2,
+      "primitive": "arrow",
+      "arrowKind": "->",
+      "aboveTemplate": "#2",
+      "optionalArgDefault": "",
+      "belowTemplate": "#1"
+    },
+    {
+      "command": "\\eqcat",
+      "args": 1,
+      "primitive": "arrow",
+      "arrowKind": "<=>",
+      "aboveTemplate": "#1"
+    },
+    {
+      "command": "\\retrosyn",
+      "args": 0,
+      "primitive": "arrow",
+      "arrowKind": "=>"
+    }
+  ],
+  "examples": [
+    {
+      "input": "A \\heatarrow B",
+      "note": "加热反应"
+    },
+    {
+      "input": "A \\uvarrow B",
+      "note": "光化学反应"
+    },
+    {
+      "input": "A \\catarrow[\\Delta]{\\mathrm{Pd}} B",
+      "note": "箭头上写催化剂，下写加热条件"
+    },
+    {
+      "input": "A \\catarrow{\\mathrm{Ni}} B",
+      "note": "省略下方条件"
+    },
+    {
+      "input": "A \\eqcat{\\mathrm{H}^{+}} B",
+      "note": "酸催化平衡"
+    },
+    {
+      "input": "\\ph-\\mathrm{O}-\\et \\retrosyn \\ph-\\mathrm{OH}+\\et-\\mathrm{Br}",
+      "note": "苯乙醚逆合成时断开氧与乙基之间的键"
+    },
+    {
+      "input": "\\ph-\\me",
+      "note": "甲苯的苯基与甲基简写"
+    }
+  ]
+}

@@ -40,6 +40,10 @@ class WorkbenchEditor extends StatelessWidget {
     required this.onChanged,
     this.onEditImage,
     this.onOpenGuide,
+    this.activeTexPackageCount = 0,
+    this.texPackagesLocked = false,
+    this.onOpenTexPackages,
+    this.onOpenTexGuide,
     this.guideUnread = false,
     this.onUndo,
     this.onRedo,
@@ -59,6 +63,57 @@ class WorkbenchEditor extends StatelessWidget {
   final ValueChanged<IllustrationMarker>? onEditImage;
   final VoidCallback? onUndo, onRedo, onOpenGuide;
   final bool guideUnread;
+  final int activeTexPackageCount;
+  final bool texPackagesLocked;
+  final VoidCallback? onOpenTexPackages, onOpenTexGuide;
+
+  Widget _texPackagesHint(ThemeData theme, AppLocalizations l) {
+    final colors = theme.colorScheme;
+    final compact = TextButton.styleFrom(visualDensity: VisualDensity.compact);
+    return Container(
+      key: const ValueKey('home-tex-packages-hint'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        border: Border.all(color: colors.outlineVariant),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 8,
+            children: [
+              Icon(Icons.extension_outlined, size: 16, color: colors.primary),
+              Flexible(
+                child: Text(
+                  l.homeTexPackagesBanner(activeTexPackageCount),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+            ],
+          ),
+          TextButton.icon(
+            key: const ValueKey('home-open-tex-packages'),
+            style: compact,
+            onPressed: locked || texPackagesLocked ? null : onOpenTexPackages,
+            icon: const Icon(Icons.extension_outlined, size: 16),
+            label: Text(l.homeTexPackagesManage),
+          ),
+          TextButton.icon(
+            key: const ValueKey('home-open-tex-guide'),
+            style: compact,
+            onPressed: locked || texPackagesLocked ? null : onOpenTexGuide,
+            icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+            label: Text(l.homeTexPackagesAiGuide),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _historyControls(ThemeData theme, AppLocalizations l) => Wrap(
     alignment: WrapAlignment.spaceBetween,
@@ -88,6 +143,7 @@ class WorkbenchEditor extends StatelessWidget {
     final l = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final markers = illustrationMarkers(controller.text);
+    final showTexPackages = onOpenTexPackages != null || onOpenTexGuide != null;
     return WorkbenchPanel(
       title: l.editor,
       icon: Icons.edit_outlined,
@@ -134,7 +190,9 @@ class WorkbenchEditor extends StatelessWidget {
                 width: double.infinity,
                 height: math.max(
                   152,
-                  constraints.maxHeight - (markers.isEmpty ? 168 : 248),
+                  constraints.maxHeight -
+                      (markers.isEmpty ? 168 : 248) -
+                      (showTexPackages ? 44 : 0),
                 ),
                 child: ManuscriptTextField(
                   controller: controller,
@@ -160,6 +218,10 @@ class WorkbenchEditor extends StatelessWidget {
                   );
                 },
               ),
+              if (showTexPackages) ...[
+                const SizedBox(height: 8),
+                _texPackagesHint(theme, l),
+              ],
               if (markers.isNotEmpty) ...[
                 Text(
                   l.editIllustrationHelp,

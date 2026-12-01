@@ -10,4 +10,5 @@ flutter:
         - asset: font_assets/霞鹜文楷.ttf
   assets:
     - font_assets/
+    - latin_fonts/
     - licenses/

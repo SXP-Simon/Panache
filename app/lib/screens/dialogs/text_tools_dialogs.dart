@@ -1,25 +1,56 @@
 import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
+import '../../tex_packages/tex_package.dart';
+
+import 'tex_packages/package_display.dart';
 
 typedef LetterInputs = ({String body, String signature, String date});
 
 Future<String?> showPrepareTextDialog(
   BuildContext context, {
   required String initialMode,
+  List<TexPackage> activePackages = const [],
+  Future<List<TexPackage>> Function()? onManagePackages,
 }) async {
   final l = AppLocalizations.of(context)!;
   var selected = initialMode;
+  var packages = activePackages;
   final accepted = await showDialog<String>(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, update) => AlertDialog(
+        scrollable: true,
         title: Text(l.prepareText),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(l.prepareTextHelp),
+            if (packages.isNotEmpty) ...[
+              Text(l.texEnabled, style: Theme.of(context).textTheme.titleSmall),
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (final p in packages)
+                    Chip(
+                      label: Text(
+                        displayPackageName(p, Localizations.localeOf(context)),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+              ),
+            ],
+            if (onManagePackages != null)
+              TextButton.icon(
+                icon: const Icon(Icons.extension_outlined),
+                label: Text(l.texManage),
+                onPressed: () async {
+                  final refreshed = await onManagePackages();
+                  if (context.mounted) update(() => packages = refreshed);
+                },
+              ),
             const SizedBox(height: 20),
             DropdownButtonFormField<String>(
               isExpanded: true,

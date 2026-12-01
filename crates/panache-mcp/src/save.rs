@@ -168,12 +168,15 @@ fn formula_needs_preview(markdown: &str, prepared: &str) -> bool {
         || [r"\frac", r"\dfrac", r"\tfrac", r"\sqrt", r"\(", r"\["]
             .iter()
             .any(|marker| markdown.contains(marker))
-        || (prepared.contains('/') || prepared.contains('√'))
+        || (prepared.contains('/') || prepared.contains('√') || prepared.contains('⟦'))
             && handwriting_core::text::parse(prepared)
                 .iter()
                 .any(|node| match node {
                     Node::Fraction(n, d) => !calendar_month(n, d),
-                    Node::Radical(..) => true,
+                    Node::Radical(..)
+                    | Node::Arrow(_)
+                    | Node::Boxed { .. }
+                    | Node::Stack { .. } => true,
                     _ => false,
                 })
 }
@@ -273,6 +276,8 @@ mod tests {
         assert!(formula_needs_preview(r"`\frac{9}{4}`", r"\frac{9}{4}"));
         assert!(formula_needs_preview("$x^2$", "x²"));
         assert!(formula_needs_preview("18/6", "18/6"));
+        assert!(formula_needs_preview("", "⟦ box: x ⟧"));
+        assert!(!formula_needs_preview("", "⟦ arrow: unknown ⟧"));
         assert!(!formula_needs_preview("输入 / 输出", "输入 / 输出"));
         assert!(!formula_needs_preview("目录", "目录"));
     }

@@ -1,5 +1,8 @@
 import 'package:flutter_math_fork/tex.dart';
 
+import '../tex_packages/tex_package.dart';
+import '../tex_packages/tex_package_engine.dart';
+import '../tex_packages/tex_package_syntax.dart';
 import 'course_latex.dart';
 import 'latex_ast.dart';
 import 'math_segments.dart';
@@ -84,36 +87,36 @@ int _argumentEnd(String text, int start) {
   return token == null ? start : cursor + token[0]!.length;
 }
 
-String _bareText(String text) {
+String _bareText(String text, [_Conversion? conversion]) {
   final lines = text.split('\n');
   return [
     for (var i = 0; i < lines.length; i++)
-      _bareLine(lines[i], hasNextLine: i < lines.length - 1),
+      _bareLine(lines[i], hasNextLine: i < lines.length - 1, conversion: conversion),
   ].join('\n');
 }
 
 final _lineBreak = RegExp(r'\\\\[ \t]*(?:\[[^\]]*\])?[ \t]*$');
 
-String _bareLine(String line, {required bool hasNextLine}) {
+String _bareLine(String line, {required bool hasNextLine, _Conversion? conversion}) {
   if (!withinMathBudget(line)) return line;
   // Keep all physics arguments in view before the generic token scanner.
   if (RegExp(r'\\(?:dv|pdv|abs|norm)(?![A-Za-z])').hasMatch(line)) {
     final normalized = normalizePhysicsLatex(line);
-    return normalized == line ? line : _bareText(normalized);
+    return normalized == line ? line : _bareText(normalized, conversion);
   }
   if (_lineBreak.hasMatch(line)) {
     final prefix = line.replaceFirst(_lineBreak, '');
-    return '${_bareText(prefix)}${hasNextLine ? '' : '\n'}';
+    return '${_bareText(prefix, conversion)}${hasNextLine ? '' : '\n'}';
   }
   if (_isBare(line.trim())) {
-    var converted = _formula(line.trim());
+    var converted = (conversion?.formula ?? _formula)(line.trim());
     if (converted == null) return line;
     if (hasNextLine && converted.endsWith('\n')) {
       converted = converted.substring(0, converted.length - 1);
     }
     return '${RegExp(r'^\s*').firstMatch(line)![0]}$converted${RegExp(r'\s*$').firstMatch(line)![0]}';
   }
-  return _convertBareTokens(line);
+  return _convertBareTokens(line, conversion);
 }
 
 final _bareCommand = RegExp(
@@ -182,7 +185,19 @@ int _scriptsEnd(String line, int end) {
 }
 
 final _spaces = RegExp(r'\s*');
-int _commandEnd(String line, int end, String name, int arity) {
+int _commandEnd(String line, int end, String name, int arity, CompiledTexPackages? packages) {
+  if (packages?.commandArity(name) != null) {
+    if (packages!.hasOptionalArg(name)) {
+      end = readTexArgument(line, end, optional: true)?.end ?? end;
+      arity--;
+    }
+    for (var i = 0; i < arity; i++) {
+      final arg = readTexArgument(line, end);
+      if (arg == null) return end;
+      end = arg.end;
+    }
+    return _scriptsEnd(line, end);
+  }
   if (name == 'sqrt') {
     final next = _spaces.matchAsPrefix(line, end)!.end;
     if (next < line.length && line[next] == '[') end = _argumentEnd(line, next);
@@ -201,7 +216,7 @@ int _commandEnd(String line, int end, String name, int arity) {
   return _scriptsEnd(line, end);
 }
 
-String _convertBareTokens(String line) {
+String _convertBareTokens(String line, _Conversion? conversion) {
   var cursor = 0;
   final out = StringBuffer();
   while (cursor < line.length) {
@@ -229,32 +244,82 @@ String _convertBareTokens(String line) {
       if (paired > start) end = paired;
     }
     if (name != null) {
-      final arity = _commandArity(name);
+      final arity = conversion?.packages.commandArity(name) ?? _commandArity(name);
       if (arity > 0 &&
           RegExp(r'\s+[a-zA-Z]').matchAsPrefix(line, end) != null) {
         out.write(line.substring(start, end));
         cursor = end;
         continue;
       }
-      end = _commandEnd(line, end, name, arity);
+      end = _commandEnd(line, end, name, arity, conversion?.packages);
     }
     final raw = line.substring(start, end);
-    out.write(_formula(raw) ?? raw);
+    out.write((conversion?.formula ?? _formula)(raw) ?? raw);
     cursor = end;
   }
   out.write(line.substring(cursor));
   return out.toString();
 }
 
-String convertLatex(String text) {
+String convertLatex(String text, {Iterable<TexPackage> packages = const []}) =>
+    packages.isEmpty ? _convertText(text) : convertLatexDetailed(text, packages: packages).output;
+
+String prepareFormulaForPreview(String formula, {Iterable<TexPackage> packages = const []}) =>
+    CompiledTexPackages.compile(packages).prepareFormulaForPreview(formula);
+
+TexConversionReport convertLatexDetailed(String text, {Iterable<TexPackage> packages = const []}) {
+  final conversion = _Conversion(CompiledTexPackages.compile(packages));
+  return TexConversionReport(output: _convertText(text, conversion),
+      diagnostics: conversion.diagnostics, usedCommands: conversion.used,
+      formulasConverted: conversion.converted, formulasFallback: conversion.fallback);
+}
+
+extension TexPackageScanning on CompiledTexPackages {
+  int bareCommandEnd(String source, int start) {
+    final token = texToken.matchAsPrefix(source, start);
+    if (token == null) return start;
+    final name = token[0]!.substring(1);
+    if (name == 'ce' && hasCapability('mhchem-reaction-arrows')) {
+      return readTexArgument(source, token.end)?.end ?? start;
+    }
+    final arity = commandArity(name);
+    return arity == null ? start : _commandEnd(source, token.end, name, arity, this);
+  }
+}
+
+class _Conversion {
+  _Conversion(this.packages) : diagnostics = [...packages.diagnostics];
+  final CompiledTexPackages packages;
+  final List<TexPackageDiagnostic> diagnostics;
+  final used = <String>{};
+  int converted = 0, fallback = 0;
+
+  String? formula(String source) {
+    String? result;
+    try {
+      result = packages.isEmpty ? _formula(source) : packages.convertFormula(source, _formula, used);
+    } on TexPackageDiagnostic catch (d) {
+      diagnostics.add(d);
+    }
+    if (result == null) {
+      fallback++;
+    } else {
+      converted++;
+    }
+    return result;
+  }
+}
+
+String _convertText(String text, [_Conversion? conversion]) {
   final out = StringBuffer();
   var cursor = 0;
-  for (final segment in scanMathSegments(text)) {
-    out.write(_bareText(text.substring(cursor, segment.start)));
+  final scanCommand = conversion == null || conversion.packages.isEmpty ? null : conversion.packages.bareCommandEnd;
+  for (final segment in scanMathSegments(text, packageCommandEnd: scanCommand)) {
+    out.write(_bareText(text.substring(cursor, segment.start), conversion));
     final raw = text.substring(segment.start, segment.end);
-    out.write(segment.math ? _formula(segment.body) ?? raw : raw);
+    out.write(segment.math ? (conversion?.formula ?? _formula)(segment.body) ?? raw : raw);
     cursor = segment.end;
   }
-  out.write(_bareText(text.substring(cursor)));
+  out.write(_bareText(text.substring(cursor), conversion));
   return out.toString();
 }
