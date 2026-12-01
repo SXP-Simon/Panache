@@ -206,7 +206,7 @@ void main() {
             tester.getRect(fontLabel).bottom,
             lessThan(
               tester
-                  .getRect(find.byKey(const ValueKey('font-test.ttf-null')))
+                  .getRect(find.byKey(const ValueKey('font-picker-trigger')))
                   .top,
             ),
           );
