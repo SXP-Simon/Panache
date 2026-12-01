@@ -164,6 +164,8 @@ void main() {
         (defaultThemeColor, defaultSecondaryThemeColor),
         (const Color(0xFF27665D), const Color(0xFFA28247)),
         (const Color(0xFF924E56), const Color(0xFF597C70)),
+        (const Color(0xFF355780), const Color(0xFF995C40)),
+        (const Color(0xFF845B23), const Color(0xFF486D76)),
         (const Color(0xFF3C96CA), const Color(0xFF7955A3)),
         (const Color(0xFFFF00FF), const Color(0xFF00FF00)),
       ]) {

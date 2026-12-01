@@ -393,6 +393,8 @@
   "paletteIris": "Iris",
   "paletteCeladon": "Celadon",
   "paletteCoral": "Coral rose",
+  "paletteIndigo": "Indigo & copper",
+  "paletteAmber": "Amber & slate",
   "paletteCustom": "Custom palette",
   "paletteRestore": "Restore default palette",
   "primaryThemeColor": "Primary color",
