@@ -1,0 +1,84 @@
+{
+  "$schema": "../../docs/schemas/panache-tex-package.schema.json",
+  "schemaVersion": 1,
+  "id": "community.quantum-mechanics",
+  "name": "量子力学",
+  "version": "1.0.0",
+  "description": "对易关系、狄拉克矩阵元和态投影。",
+  "tags": [
+    "quantum-mechanics"
+  ],
+  "macros": [
+    {
+      "command": "\\comm",
+      "args": 2,
+      "template": "\\left[#1,#2\\right]"
+    },
+    {
+      "command": "\\acomm",
+      "args": 2,
+      "template": "\\left\\{#1,#2\\right\\}"
+    },
+    {
+      "command": "\\mel",
+      "args": 3,
+      "template": "\\langle #1 | #2 | #3 \\rangle"
+    },
+    {
+      "command": "\\ev",
+      "args": 2,
+      "template": "\\mel{#1}{#2}{#1}"
+    },
+    {
+      "command": "\\ketbra",
+      "args": 2,
+      "template": "| #1 \\rangle \\langle #2 |"
+    },
+    {
+      "command": "\\op",
+      "args": 1,
+      "template": "\\hat{#1}"
+    },
+    {
+      "command": "\\hilbert",
+      "args": 0,
+      "template": "\\mathcal{H}"
+    }
+  ],
+  "drawings": [
+    {
+      "command": "\\boxstate",
+      "args": 1,
+      "primitive": "box",
+      "boxStyle": "double",
+      "bodyTemplate": "#1",
+      "previewTemplate": "\\boxed{#1}"
+    }
+  ],
+  "examples": [
+    {
+      "input": "\\comm{\\op{x}}{\\op{p}}=i\\hbar",
+      "note": "位置与动量的对易关系"
+    },
+    {
+      "input": "\\acomm{A}{B}=AB+BA",
+      "note": "反对易子"
+    },
+    {
+      "input": "\\mel{m}{V}{n}",
+      "note": "跃迁矩阵元"
+    },
+    {
+      "input": "E=\\ev{\\psi}{H}",
+      "note": "归一化态的能量期望"
+    },
+    {
+      "input": "P=\\ketbra{n}{n}",
+      "note": "单态投影算符"
+    },
+    {
+      "input": "\\boxstate{|\\psi\\rangle\\in\\hilbert}",
+      "note": "态空间"
+    }
+  ]
+}

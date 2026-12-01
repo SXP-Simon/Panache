@@ -1,0 +1,433 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Panache TeX 扩展包 / TeX package",
+  "description": "单包或有序包集合。 One package or an ordered bundle.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/package",
+      "not": {
+        "required": [
+          "packages"
+        ]
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "packages"
+      ],
+      "properties": {
+        "$schema": {
+          "description": "编辑器使用的 Schema 路径或 URI。 Schema path or URI used by the editor.",
+          "type": "string",
+          "format": "uri-reference"
+        },
+        "packages": {
+          "description": "依次注册的包。 Packages in registration order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/package"
+          }
+        }
+      }
+    },
+    {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/package"
+      }
+    }
+  ],
+  "$defs": {
+    "package": {
+      "type": "object",
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "$schema": {
+          "description": "编辑器使用的 Schema 路径或 URI。 Schema path or URI used by the editor.",
+          "type": "string",
+          "format": "uri-reference"
+        },
+        "schemaVersion": {
+          "description": "文件格式版本，省略时为 1。 Format version, defaults to 1.",
+          "const": 1
+        },
+        "id": {
+          "description": "稳定的包标识。 Stable package identifier.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+        },
+        "name": {
+          "description": "管理器中的显示名称。 Display name in the manager.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "version": {
+          "description": "作者提供的版本号。 Author-assigned package version.",
+          "type": "string",
+          "default": "1.0.0"
+        },
+        "description": {
+          "description": "用途说明。 Human-readable description.",
+          "type": "string"
+        },
+        "author": {
+          "description": "作者或维护者。 Author or maintainer.",
+          "type": "string"
+        },
+        "tags": {
+          "description": "用于分类的标签。 Classification tags.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "builtIn": {
+          "description": "内置包标记。 Built-in package flag.",
+          "type": "boolean",
+          "default": false
+        },
+        "defaultEnabled": {
+          "description": "默认启用标记。 Default enablement flag.",
+          "type": "boolean",
+          "default": false
+        },
+        "capabilities": {
+          "description": "引擎能力标识。 Engine capability identifiers.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "macros": {
+          "description": "宏定义。 Macro definitions.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/macro"
+          }
+        },
+        "drawings": {
+          "description": "手写绘制规则。 Handwriting drawing rules.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/drawing"
+          }
+        },
+        "transforms": {
+          "description": "按顺序执行的正则变换。 Ordered regular expression transforms.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/transform"
+          }
+        },
+        "examples": {
+          "description": "演练场示例。 Playground examples.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/example"
+          }
+        }
+      }
+    },
+    "macro": {
+      "type": "object",
+      "required": [
+        "command",
+        "args",
+        "template"
+      ],
+      "properties": {
+        "command": {
+          "description": "TeX 命令，由英文字母组成，可省略开头的反斜杠。 ASCII control word with an optional leading backslash.",
+          "type": "string",
+          "pattern": "^\\\\?[A-Za-z]+$"
+        },
+        "args": {
+          "description": "参数总数，包括可选的第一个参数。 Total arity including the optional first argument.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "optionalArgDefault": {
+          "description": "省略方括号时 #1 的值，空字符串也是默认值。 Value of #1 when brackets are omitted, including an empty string.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "description": "用途说明。 Human-readable description.",
+          "type": "string"
+        },
+        "example": {
+          "description": "本条命令的调用示例。 Sample invocation.",
+          "type": "string"
+        },
+        "template": {
+          "description": "展开为 LaTeX，参数写作 #1 至 #9。 LaTeX expansion using #1 through #9.",
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "optionalArgDefault": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "optionalArgDefault"
+            ]
+          },
+          "then": {
+            "properties": {
+              "args": {
+                "minimum": 1
+              }
+            },
+            "required": [
+              "args"
+            ]
+          }
+        }
+      ]
+    },
+    "drawing": {
+      "type": "object",
+      "required": [
+        "command",
+        "args",
+        "primitive"
+      ],
+      "properties": {
+        "command": {
+          "description": "TeX 命令，由英文字母组成，可省略开头的反斜杠。 ASCII control word with an optional leading backslash.",
+          "type": "string",
+          "pattern": "^\\\\?[A-Za-z]+$"
+        },
+        "args": {
+          "description": "参数总数，包括可选的第一个参数。 Total arity including the optional first argument.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "optionalArgDefault": {
+          "description": "省略方括号时 #1 的值，空字符串也是默认值。 Value of #1 when brackets are omitted, including an empty string.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "description": "用途说明。 Human-readable description.",
+          "type": "string"
+        },
+        "example": {
+          "description": "本条命令的调用示例。 Sample invocation.",
+          "type": "string"
+        },
+        "primitive": {
+          "description": "手写绘制原语。 Handwriting drawing primitive.",
+          "enum": [
+            "arrow",
+            "box",
+            "stack"
+          ]
+        },
+        "arrowKind": {
+          "description": "固定箭头或含参数的方向模板。 Fixed arrow or parameterized direction.",
+          "type": ["string", "null"]
+        },
+        "boxStyle": {
+          "description": "边框线型。 Box border style.",
+          "enum": [
+            "solid",
+            "dashed",
+            "double"
+          ],
+          "default": "solid"
+        },
+        "bodyTemplate": {
+          "description": "主体。 Body expression.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "aboveTemplate": {
+          "description": "上方标注。 Upper label.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "belowTemplate": {
+          "description": "下方标注。 Lower label.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "previewTemplate": {
+          "description": "预览用 LaTeX，省略时从原语推导。 Preview LaTeX, derived from the primitive when omitted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "optionalArgDefault": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "optionalArgDefault"
+            ]
+          },
+          "then": {
+            "properties": {
+              "args": {
+                "minimum": 1
+              }
+            },
+            "required": [
+              "args"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "primitive": {
+                "const": "arrow"
+              }
+            },
+            "required": [
+              "primitive"
+            ]
+          },
+          "then": {
+            "properties": {
+              "arrowKind": {
+                "anyOf": [
+                  {"enum": ["->", "<-", "<->", "<=>", "=>", "<=", "<==>"]},
+                  {"type": "string", "pattern": "#[1-9]"}
+                ]
+              }
+            },
+            "required": [
+              "arrowKind"
+            ]
+          },
+          "else": {
+            "properties": {
+              "bodyTemplate": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "bodyTemplate"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "primitive": {
+                "const": "stack"
+              }
+            },
+            "required": [
+              "primitive"
+            ]
+          },
+          "then": {
+            "anyOf": [
+              {
+                "properties": {
+                  "aboveTemplate": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  }
+                },
+                "required": [
+                  "aboveTemplate"
+                ]
+              },
+              {
+                "properties": {
+                  "belowTemplate": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  }
+                },
+                "required": [
+                  "belowTemplate"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "transform": {
+      "type": "object",
+      "required": [
+        "name",
+        "pattern",
+        "replacement"
+      ],
+      "properties": {
+        "name": {
+          "description": "变换名称。 Transform name.",
+          "type": "string"
+        },
+        "pattern": {
+          "description": "Dart 正则表达式，最多 256 个 UTF-16 单元。 Dart regex, up to 256 UTF-16 code units.",
+          "type": "string",
+          "maxLength": 256
+        },
+        "replacement": {
+          "description": "替换文本，$0 为整次匹配，$1 至 $9 为捕获组。 Replacement using $0 for the match and $1 through $9 for captures.",
+          "type": "string"
+        },
+        "description": {
+          "description": "用途说明。 Human-readable description.",
+          "type": "string"
+        }
+      }
+    },
+    "example": {
+      "type": "object",
+      "required": [
+        "input"
+      ],
+      "properties": {
+        "input": {
+          "description": "不带数学定界符的 LaTeX 公式。 LaTeX formula without math delimiters.",
+          "type": "string"
+        },
+        "expected": {
+          "description": "预期输出。 Expected result.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "description": "示例说明。 Example note.",
+          "type": "string"
+        }
+      }
+    }
+  }
+}

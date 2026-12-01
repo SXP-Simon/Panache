@@ -1,0 +1,90 @@
+{
+  "$schema": "../../docs/schemas/panache-tex-package.schema.json",
+  "schemaVersion": 1,
+  "id": "community.control-theory",
+  "name": "控制理论与信号处理",
+  "version": "1.0.0",
+  "description": "变换记号、传递函数和带标签的信号流。",
+  "tags": [
+    "control-theory"
+  ],
+  "macros": [
+    {
+      "command": "\\laplace",
+      "args": 1,
+      "template": "\\mathcal{L}\\left\\{#1\\right\\}"
+    },
+    {
+      "command": "\\invlaplace",
+      "args": 1,
+      "template": "\\mathcal{L}^{-1}\\left\\{#1\\right\\}"
+    },
+    {
+      "command": "\\fourier",
+      "args": 1,
+      "template": "\\mathcal{F}\\left\\{#1\\right\\}"
+    },
+    {
+      "command": "\\ztrans",
+      "args": 1,
+      "template": "\\mathcal{Z}\\left\\{#1\\right\\}"
+    },
+    {
+      "command": "\\tf",
+      "args": 2,
+      "template": "\\frac{#1}{#2}"
+    }
+  ],
+  "drawings": [
+    {
+      "command": "\\block",
+      "args": 1,
+      "primitive": "box",
+      "bodyTemplate": "#1"
+    },
+    {
+      "command": "\\sigarrow",
+      "args": 1,
+      "primitive": "arrow",
+      "arrowKind": "->",
+      "aboveTemplate": "#1"
+    },
+    {
+      "command": "\\sysnote",
+      "args": 2,
+      "primitive": "stack",
+      "bodyTemplate": "#1",
+      "aboveTemplate": "#2"
+    }
+  ],
+  "examples": [
+    {
+      "input": "F(s)=\\laplace{f(t)}",
+      "note": "单边拉普拉斯变换记号"
+    },
+    {
+      "input": "f(t)=\\invlaplace{F(s)}",
+      "note": "拉普拉斯逆变换"
+    },
+    {
+      "input": "X(\\omega)=\\fourier{x(t)}",
+      "note": "频域表示"
+    },
+    {
+      "input": "X(z)=\\ztrans{x[n]}",
+      "note": "离散时间信号的 Z 变换"
+    },
+    {
+      "input": "\\block{G(s)}=\\tf{K}{Ts+1}",
+      "note": "一阶系统"
+    },
+    {
+      "input": "U(s) \\sigarrow{G(s)} Y(s)",
+      "note": "输入到输出的信号流"
+    },
+    {
+      "input": "\\sysnote{G(s)}{K>0}",
+      "note": "标注增益条件"
+    }
+  ]
+}
