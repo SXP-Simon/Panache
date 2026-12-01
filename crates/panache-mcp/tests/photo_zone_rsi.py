@@ -4,7 +4,6 @@ import asyncio
 import base64
 import io
 import json
-import os
 from pathlib import Path
 from hashlib import sha256
 import subprocess
@@ -109,6 +108,7 @@ def approved_guides(f):
 
 def passes(score):
     return (score["mean_first_glyph_row_error_px"] <= 6
+            and all(count >= 24 for count in score["visible_ink_pixels_by_row"])
             and score["out_of_corridor_pixels"] <= 60
             and score["protected_print_changed_pixels"] == 0)
 
@@ -125,15 +125,29 @@ async def inspect(invoke, f, paper, header, key, path):
     png = base64.b64decode(next(c.data for c in result.content if c.type == "image"))
     path.write_bytes(png)
     preview = Image.open(io.BytesIO(png)).convert("RGB")
-    raster = np.array(preview)
+    score = score_pixels(f, paper, np.array(preview), header)
+    score["mean_first_glyph_row_error_px"] = round(float(np.mean(errors)), 3)
+    return preview, score
+
+
+def score_pixels(f, paper, raster, header):
     assert raster.shape == paper.shape
     mask = np.any(raster != paper, axis=2)
     y, x = np.where(mask)
     outside = ((y < f.top(x, 0) - 34) | (y > f.top(x, 3) + 15)
                | (x < f.left - 14) | (x > f.right + 10))
     x0, y0, x1, y1 = header
-    return preview, {
-        "mean_first_glyph_row_error_px": round(float(np.mean(errors)), 3),
+    # Check inside each line's writing band, away from the adjacent line's descenders.
+    # Ignore faint raster differences when establishing the presence of handwriting.
+    delta = np.abs(raster[y, x].astype(np.int16) - paper[y, x])
+    visible = (delta.max(axis=1) >= 8) & (x >= f.left) & (x <= f.right)
+    by_row = []
+    for row in range(len(TEXT.splitlines())):
+        above_baseline = f.top(x, row) - y
+        by_row.append(int(np.count_nonzero(
+            visible & (above_baseline >= 0) & (above_baseline <= 0.65 * f.step))))
+    return {
+        "visible_ink_pixels_by_row": by_row,
         "ink_pixels": int(mask.sum()),
         "out_of_corridor_pixels": int(outside.sum()),
         "protected_print_changed_pixels": int(mask[y0:y1 + 1, x0:x1 + 1].sum()),
