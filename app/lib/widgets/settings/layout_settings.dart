@@ -271,10 +271,18 @@ Widget layoutPresetSettings(
   ], collapsible: false);
 }
 
-Widget spacingSettings(AppLocalizations l, SettingsFields fields) {
+Widget spacingSettings(
+  AppLocalizations l,
+  SettingsFields fields,
+  ValueChanged<bool>? onLayoutDrag,
+) {
   final settings = fields.settings;
   return settingsGroup('spacing', l.sizeSpacing, Icons.format_size, [
-    fields.parameterGrid(parameters.take(3)),
+    fields.parameterGrid(
+      parameters.take(3),
+      layoutSliders: true,
+      onDrag: onLayoutDrag,
+    ),
     fields.settingSwitch(
       l.indentFirstLine,
       settings.firstLineIndent,

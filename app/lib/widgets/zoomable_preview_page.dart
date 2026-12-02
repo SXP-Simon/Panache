@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import '../l10n/app_localizations.dart';
 import '../models/fine_edit.dart';
 import '../models/ink_page.dart';
+import '../services/image_clipboard.dart';
 import '../utils/ink_effects.dart';
 import 'fine_preview.dart';
 import 'live_ink_preview.dart';
@@ -206,41 +207,7 @@ class _ZoomablePageState extends State<ZoomablePreviewPage>
     if (_dragging) setState(() => _dragging = false);
   }
 
-  Widget _image(AppLocalizations l) {
-    final ink = widget.ink;
-    final look = widget.look;
-    final copy = widget.copyImage;
-    if (ink?.fine != null) {
-      return SizedBox.expand(
-        child: FinePreview(
-          page: ink!,
-          look: look,
-          edits: widget.fineEdits,
-          copyImage: copy,
-        ),
-      );
-    }
-    return PreviewImageActions(
-      bytes: widget.bytes,
-      onOpen: widget.onOpen,
-      copyImage: ink == null
-          ? copy
-          : (_) async => copy(await compositeInkPage(ink, look)),
-      child: Semantics(
-        identifier: widget.active ? 'preview-image' : null,
-        child: ink != null
-            ? LiveInkPreview(page: ink, look: look, label: l.preview)
-            : Image.memory(
-                widget.bytes,
-                fit: BoxFit.contain,
-                gaplessPlayback: true,
-                semanticLabel: l.preview,
-              ),
-      ),
-    );
-  }
-
-  Widget _viewer(AppLocalizations l) {
+  Widget _viewer() {
     return RepaintBoundary(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -289,7 +256,15 @@ class _ZoomablePageState extends State<ZoomablePreviewPage>
                         child: Hero(
                           tag: widget.heroTag,
                           transitionOnUserGestures: true,
-                          child: _image(l),
+                          child: PreviewPageImage(
+                            bytes: widget.bytes,
+                            ink: widget.ink,
+                            look: widget.look,
+                            fineEdits: widget.fineEdits,
+                            copyImage: widget.copyImage,
+                            onOpen: widget.onOpen,
+                            active: widget.active,
+                          ),
                         ),
                       ),
                     ),
@@ -306,7 +281,7 @@ class _ZoomablePageState extends State<ZoomablePreviewPage>
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context)!;
-    final viewer = _viewer(l);
+    final viewer = _viewer();
     if (!widget.readerMode) return viewer;
     return Column(
       children: [
@@ -358,6 +333,62 @@ class _ZoomablePageState extends State<ZoomablePreviewPage>
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Displays the same ink, fine edits and paper in the reader and compact layout pane.
+class PreviewPageImage extends StatelessWidget {
+  const PreviewPageImage({
+    super.key,
+    required this.bytes,
+    required this.ink,
+    required this.look,
+    required this.fineEdits,
+    this.onOpen,
+    this.active = false,
+    this.copyImage = copyPreviewImage,
+  });
+  final Uint8List bytes;
+  final InkPage? ink;
+  final InkLook look;
+  final Map<int, FineAdjustment> fineEdits;
+  final VoidCallback? onOpen;
+  final bool active;
+  final ImageClipboardWriter copyImage;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context)!;
+    final ink = this.ink;
+    final copy = copyImage;
+    if (ink?.fine != null) {
+      return SizedBox.expand(
+        child: FinePreview(
+          page: ink!,
+          look: look,
+          edits: fineEdits,
+          copyImage: copy,
+        ),
+      );
+    }
+    return PreviewImageActions(
+      bytes: bytes,
+      onOpen: onOpen,
+      copyImage: ink == null
+          ? copy
+          : (_) async => copy(await compositeInkPage(ink, look)),
+      child: Semantics(
+        identifier: active ? 'preview-image' : null,
+        child: ink != null
+            ? LiveInkPreview(page: ink, look: look, label: l.preview)
+            : Image.memory(
+                bytes,
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+                semanticLabel: l.preview,
+              ),
+      ),
     );
   }
 }

@@ -51,13 +51,18 @@ pub fn generate(
         Some(finish) if finish.active() => finish.apply(&image, cancel),
         _ => Ok(image),
     };
+    let target = request.params.preview_page;
+    let stop_after = target.unwrap_or(usize::MAX);
     match output {
         Output::Preview(emit) => {
-            render::render(request, cancel, |index, image| {
+            render::render_until_page(request, cancel, stop_after, |index, image| {
+                if target.is_some_and(|page| page != index + 1) {
+                    return Ok(());
+                }
                 cancel.check()?;
                 let bytes = camera.png(&finish_png(image)?)?;
                 cancel.check()?;
-                emit(index, bytes)?;
+                emit(if target.is_some() { 0 } else { index }, bytes)?;
                 progress(Event::PageReady(index + 1))?;
                 cancel.check()
             })?;
@@ -67,7 +72,10 @@ pub fn generate(
                 .params
                 .fine_edit
                 .then(|| fine_edit::draft_keys(&request.text, &request.params));
-            crate::render::render_pages(request, cancel, usize::MAX, |index, paper, alpha| {
+            crate::render::render_pages(request, cancel, stop_after, |index, paper, alpha| {
+                if target.is_some_and(|page| page != index + 1) {
+                    return Ok(());
+                }
                 let alpha = alpha.ok_or_else(|| Error::new("invalid_parameter", "ink_layers"))?;
                 cancel.check()?;
                 let paper = STANDARD.encode(export::png(&paper)?);
@@ -90,7 +98,7 @@ pub fn generate(
                         ),
                     };
                 emit(
-                    index,
+                    if target.is_some() { 0 } else { index },
                     EncodedInkPage {
                         paper,
                         ink,

@@ -113,6 +113,9 @@ pub struct Parameters {
     pub seed: u64,
     pub preview: bool,
     pub full_preview: bool,
+    /// One-based page requested by an interactive preview, independent of saved layout.
+    #[serde(skip)]
+    pub preview_page: Option<usize>,
     pub pdf_save: bool,
 }
 impl Default for Parameters {
@@ -167,6 +170,7 @@ impl Default for Parameters {
             seed: 0,
             preview: true,
             full_preview: true,
+            preview_page: None,
             pdf_save: false,
         }
     }
@@ -252,6 +256,15 @@ impl Parameters {
         p.preview = boolean(f, "preview", true)?;
         p.full_preview = boolean(f, "full_preview", true)?;
         p.pdf_save = boolean(f, "pdf_save", false)?;
+        if let Some(value) = f.get("preview_page") {
+            let page: usize = value
+                .parse()
+                .map_err(|_| Error::new("invalid_parameter", "preview_page"))?;
+            if !p.preview || p.pdf_save || !p.full_preview || page == 0 {
+                return Err(Error::new("invalid_parameter", "preview_page"));
+            }
+            p.preview_page = Some(page);
+        }
         let uniform = f
             .get("export_blur_px")
             .map(|v| v.parse())
@@ -309,6 +322,12 @@ impl Parameters {
         Ok(p)
     }
     pub fn validate(&self, width: u32, height: u32, limits: &Limits) -> Result<()> {
+        if self
+            .preview_page
+            .is_some_and(|page| page > limits.max_pages)
+        {
+            return Err(Error::new("page_limit", "页数超出限制"));
+        }
         if self.photo_ink_light > 100 {
             return Err(Error::new(
                 "invalid_parameter",
