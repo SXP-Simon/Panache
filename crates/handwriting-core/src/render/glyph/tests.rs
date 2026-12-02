@@ -2,6 +2,8 @@ use super::*;
 use crate::text;
 use std::{collections::VecDeque, path::PathBuf, sync::OnceLock};
 
+mod set_symbols;
+
 fn books() -> &'static [FontBook] {
     static BOOKS: OnceLock<Vec<FontBook>> = OnceLock::new();
     BOOKS.get_or_init(|| {

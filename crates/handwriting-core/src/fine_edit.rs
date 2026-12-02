@@ -153,7 +153,8 @@ impl Adjustments {
 }
 
 // Crop extents set the pivot and gradient domain; keep them when reopening saved edits.
-// Fine4 introduced coverage masks; Fine5 drew all Ω/μ. Fine6 selects Greek forms per primary font.
+// Fine4 introduced coverage masks; Fine5 drew all Ω/μ. Fine6 selects Greek forms per
+// primary font. Fine7 also adapts set notation, which can change the tile geometry.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -161,10 +162,11 @@ pub(crate) enum LayoutVersion {
     Fine4,
     Fine5,
     Fine6,
+    Fine7,
 }
 
 impl LayoutVersion {
-    pub(crate) const CURRENT: Self = Self::Fine6;
+    pub(crate) const CURRENT: Self = Self::Fine7;
 
     fn prefix(self) -> &'static [u8] {
         match self {
@@ -173,6 +175,7 @@ impl LayoutVersion {
             Self::Fine4 => b"panache-fine-4\0",
             Self::Fine5 => b"panache-fine-5\0",
             Self::Fine6 => b"panache-fine-6\0",
+            Self::Fine7 => b"panache-fine-7\0",
         }
     }
 
@@ -180,7 +183,13 @@ impl LayoutVersion {
         if p.fine_edit
             && let Some(edits) = &p.fine_edits
         {
-            for version in [Self::Fine5, Self::Fine4, Self::Fine3, Self::Fine2] {
+            for version in [
+                Self::Fine6,
+                Self::Fine5,
+                Self::Fine4,
+                Self::Fine3,
+                Self::Fine2,
+            ] {
                 if edits.key == layout_key(text, p, version.prefix()) {
                     return version;
                 }
@@ -267,7 +276,7 @@ mod layout_version_tests {
                 Some(layout_key(text, &params, LayoutVersion::Fine3.prefix()))
             )
         );
-        assert!(LayoutVersion::for_document("新内容", &params) == LayoutVersion::Fine6);
+        assert!(LayoutVersion::for_document("新内容", &params) == LayoutVersion::Fine7);
     }
 }
 
