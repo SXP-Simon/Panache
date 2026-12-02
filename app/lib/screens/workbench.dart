@@ -37,6 +37,7 @@ import '../widgets/workbench_controls.dart';
 import '../widgets/fine_preview.dart';
 import '../widgets/workbench_editor.dart';
 import '../widgets/workbench_preview.dart';
+import '../widgets/zoomable_preview_page.dart' show PreviewPageImage;
 import '../widgets/workbench_layout.dart';
 import '../widgets/ink_parameter_controls.dart';
 import '../widgets/workbench_information.dart';
@@ -145,6 +146,22 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
         );
       },
       submit: () => unawaited(w.generate(live: true)),
+      sample: (stillDragging) {
+        if (!w.api.supportsPreviewPage) return;
+        final page = w.page;
+        final text = w.text;
+        unawaited(
+          w.generate(
+            live: true,
+            samplePage: page,
+            acceptSample: () =>
+                stillDragging() &&
+                page == w.page &&
+                destination == 0 &&
+                w.text == text,
+          ),
+        );
+      },
     );
     editor.text = w.text;
     editor.addListener(rememberEditorSelection);
@@ -591,7 +608,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     error: w.error,
     queueWaitSeconds: w.generation.queueWaitSeconds,
     busy: locked,
-    generating: w.busy,
+    generating: w.busy && !w.generation.sampling,
     progress: w.progress,
     phase: w.phase,
     stage: w.generation.stage,
@@ -777,6 +794,19 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     }
   }
 
+  Widget compactLayoutPreview() {
+    final bytes = w.pages.elementAtOrNull(w.page);
+    if (bytes == null) return const SizedBox.shrink();
+    final ink = w.inkPages.elementAtOrNull(w.page);
+    return PreviewPageImage(
+      key: ObjectKey(bytes),
+      bytes: bytes,
+      ink: ink,
+      look: w.settings.inkLook,
+      fineEdits: ink?.fine == null ? const {} : w.fineAdjustments(ink!.fine!),
+    );
+  }
+
   Widget settingsPanel(bool wide) => WorkbenchSettings(
     settings: w.settings,
     fonts: w.fonts,
@@ -793,6 +823,16 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       colorKey: const ValueKey('settings-ink-color'),
     ),
     onEdited: w.edit,
+    onLayoutDrag: livePreview.setDragging,
+    layoutPreview:
+        !wide &&
+            mobileTab == 1 &&
+            settingsSection == SettingsSection.layout &&
+            livePreview.enabled &&
+            !keyboardVisible &&
+            w.text.trim().isNotEmpty
+        ? compactLayoutPreview()
+        : null,
     onSelectFont: (value) {
       w.settings.font = value;
       w.fontFile = null;

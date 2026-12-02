@@ -68,6 +68,76 @@ void main() {
         : false,
   );
   test(
+    'page two after spacing changes matches the settled draft, ZIP and PDF',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      HttpOverrides.global = null;
+      SharedPreferences.setMockInitialValues({});
+      final w = Workspace(api: HandwritingApi(base));
+      addTearDown(w.dispose);
+      await w.initialize();
+      expect(w.api.supportsPreviewPage, isTrue);
+      w.text = List.generate(12, (i) => '第$i段，手写排版的字间距会改变这一行的换行位置。').join('\n');
+      w.settings.fullPreview = true;
+      w.settings.values.addAll({
+        'font_size': '23',
+        'line_spacing': '32',
+        'width': '300',
+        'height': '240',
+        'left_margin': '15',
+        'right_margin': '15',
+        'top_margin': '15',
+        'bottom_margin': '15',
+      });
+      expect(await w.generate(), isTrue, reason: w.error);
+      final oldCount = w.pages.length;
+      expect(oldCount, greaterThan(2));
+      w.page = 1;
+      final oldPage = await w.currentPreviewImage();
+      w.settings.values['word_spacing'] = '17';
+      w.edit();
+      expect(
+        await w.generate(live: true, samplePage: 1, acceptSample: () => true),
+        isTrue,
+        reason: w.error,
+      );
+      final sampled = await w.currentPreviewImage();
+      expect(sampled, isNot(orderedEquals(oldPage)));
+      expect(w.pages, hasLength(oldCount));
+      expect(w.previewStale, isTrue);
+      expect(await w.generate(live: true), isTrue, reason: w.error);
+      expect(w.page, 1);
+      expect(w.pages.length, greaterThan(oldCount));
+      expect(await w.currentPreviewImage(), orderedEquals(sampled));
+      expect(await w.generate(preview: false), isTrue, reason: w.error);
+      final archive = ZipDecoder().decodeBytes(w.exportBytes!);
+      expect(archive.files, hasLength(w.pages.length));
+      final preview = img.decodePng(sampled)!;
+      final exported = img.decodePng(archive.findFile('1.png')!.content)!;
+      expect(
+        exported.getBytes(order: img.ChannelOrder.rgba),
+        orderedEquals(preview.getBytes(order: img.ChannelOrder.rgba)),
+      );
+      expect(
+        await w.generate(preview: false, pdf: true),
+        isTrue,
+        reason: w.error,
+      );
+      final pdf = latin1.decode(w.exportBytes!);
+      final images = RegExp(r'/Subtype /Image').allMatches(pdf).toList();
+      expect(images, hasLength(w.pages.length));
+      final start = pdf.indexOf('\nstream\n', images[1].end) + 8;
+      final end = pdf.indexOf('\nendstream', start);
+      expect(
+        zlib.decode(w.exportBytes!.sublist(start, end)),
+        orderedEquals(preview.getBytes(order: img.ChannelOrder.rgb)),
+      );
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+    skip: base.isEmpty ? 'Requires the local Rust engine' : false,
+  );
+
+  test(
     'Rust exports the exact pixels from ordinary and fine-edit Flutter copies',
     () async {
       TestWidgetsFlutterBinding.ensureInitialized();

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../l10n/app_localizations.dart';
 import '../../models/settings.dart';
 import '../workbench_controls.dart';
+import '../ink_parameter_controls.dart' show settingsSliderOverlay;
 
 Widget settingsGroup(
   String id,
@@ -56,7 +57,11 @@ class SettingsFields {
     onChanged: edited(change),
   );
 
-  Widget parameterGrid(Iterable<Parameter> fields) => LayoutBuilder(
+  Widget parameterGrid(
+    Iterable<Parameter> fields, {
+    bool layoutSliders = false,
+    ValueChanged<bool>? onDrag,
+  }) => LayoutBuilder(
     builder: (context, constraints) {
       final minWidth = 140 * MediaQuery.textScalerOf(context).scale(1);
       final columns = constraints.maxWidth >= minWidth * 2 + 8 ? 2 : 1;
@@ -75,28 +80,41 @@ class SettingsFields {
                   label: Localizations.localeOf(context).languageCode == 'en'
                       ? p.en
                       : p.zh,
-                  child: TextFormField(
-                    key: ValueKey(
-                      p.key.startsWith('strikethrough_')
-                          ? '${p.key}-$settingsRevision-${settings.strikethroughEnabled}'
-                          : '${p.key}-$settingsRevision',
-                    ),
-                    initialValue: settings.values[p.key],
-                    enabled:
-                        !locked &&
-                        (!p.key.startsWith('strikethrough_') ||
-                            settings.strikethroughEnabled),
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    validator: (s) => p.accepts(s)
-                        ? null
-                        : AppLocalizations.of(context)!.validation,
-                    onChanged: (s) {
-                      settings.values[p.key] = s;
-                      onEdited();
-                    },
-                  ),
+                  child: layoutSliders
+                      ? _LayoutParameter(
+                          key: ValueKey((p.key, settingsRevision)),
+                          parameter: p,
+                          value: settings.values[p.key]!,
+                          revision: settingsRevision,
+                          locked: locked,
+                          onDrag: onDrag,
+                          onChanged: (raw) {
+                            settings.values[p.key] = raw;
+                            onEdited();
+                          },
+                        )
+                      : TextFormField(
+                          key: ValueKey(
+                            p.key.startsWith('strikethrough_')
+                                ? '${p.key}-$settingsRevision-${settings.strikethroughEnabled}'
+                                : '${p.key}-$settingsRevision',
+                          ),
+                          initialValue: settings.values[p.key],
+                          enabled:
+                              !locked &&
+                              (!p.key.startsWith('strikethrough_') ||
+                                  settings.strikethroughEnabled),
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          validator: (s) => p.accepts(s)
+                              ? null
+                              : AppLocalizations.of(context)!.validation,
+                          onChanged: (s) {
+                            settings.values[p.key] = s;
+                            onEdited();
+                          },
+                        ),
                 ),
               ),
             ),
@@ -104,6 +122,99 @@ class SettingsFields {
       );
     },
   );
+}
+
+/// The slider covers common values; the number field retains the full range.
+class _LayoutParameter extends StatefulWidget {
+  const _LayoutParameter({
+    super.key,
+    required this.parameter,
+    required this.value,
+    required this.revision,
+    required this.locked,
+    required this.onChanged,
+    this.onDrag,
+  });
+
+  final Parameter parameter;
+  final String value;
+  final int revision;
+  final bool locked;
+  final ValueChanged<String> onChanged;
+  final ValueChanged<bool>? onDrag;
+
+  @override
+  State<_LayoutParameter> createState() => _LayoutParameterState();
+}
+
+class _LayoutParameterState extends State<_LayoutParameter> {
+  late final _text = TextEditingController(text: widget.value);
+  double? _dragMax;
+
+  @override
+  void didUpdateWidget(_LayoutParameter oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_text.text != widget.value) _text.text = widget.value;
+  }
+
+  @override
+  void dispose() {
+    if (_dragMax != null) widget.onDrag?.call(false);
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.parameter;
+    final min = p.minimum.toDouble();
+    final commonMax = switch (p.key) {
+      'word_spacing' => 100.0,
+      'line_spacing' => 400.0,
+      _ => 256.0,
+    };
+    final value = int.tryParse(widget.value)?.toDouble() ?? min;
+    final max = _dragMax ?? (value > commonMax ? value : commonMax);
+    return Column(
+      children: [
+        TextFormField(
+          key: ValueKey('${p.key}-${widget.revision}'),
+          controller: _text,
+          enabled: !widget.locked,
+          keyboardType: TextInputType.number,
+          validator: (s) =>
+              p.accepts(s) ? null : AppLocalizations.of(context)!.validation,
+          onChanged: widget.onChanged,
+        ),
+        settingsSliderOverlay(
+          Slider(
+            key: ValueKey('${p.key}-slider'),
+            semanticFormatterCallback: (n) => n.round().toString(),
+            min: min,
+            max: max,
+            value: value.clamp(min, max),
+            divisions: (max - min).round().clamp(1, 1000),
+            onChangeStart: (_) {
+              _dragMax = max;
+              widget.onDrag?.call(true);
+            },
+            onChanged: widget.locked
+                ? null
+                : (n) {
+                    final raw = n.round().toString();
+                    if (raw == _text.text) return;
+                    _text.text = raw;
+                    widget.onChanged(raw);
+                  },
+            onChangeEnd: (_) {
+              _dragMax = null;
+              widget.onDrag?.call(false);
+            },
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// Labels participate in layout rather than painting above an outlined field.
