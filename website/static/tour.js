@@ -259,16 +259,48 @@
     });
 
     // A fling from outside stops at the tour's edge instead of sailing through it.
+    // Touch momentum ignores scrollTo, so the root is frozen until the finger lifts.
+    const root = document.documentElement;
+    let fingers = 0, touchy = false, frozen = false, thawTimer = 0;
+    const thaw = () => {
+      clearTimeout(thawTimer);
+      thawTimer = setTimeout(() => {
+        if (fingers) return;
+        root.style.overflow = "";
+        frozen = false;
+        lastY = scrollY;
+      }, 160);
+    };
+    const halt = (y) => {
+      if (touch) touch.done = true;
+      if (fingers || touchy) {
+        frozen = true;
+        root.style.overflow = "hidden";
+        thaw();
+      }
+      scrollTo({ top: y, behavior: "instant" });
+      lastY = y;
+    };
+    const count = (e) => {
+      fingers = e.touches.length;
+      touchy = true;
+      if (frozen && !fingers) thaw();
+    };
+    addEventListener("touchstart", count, { passive: true });
+    addEventListener("touchend", count, { passive: true });
+    addEventListener("touchcancel", count, { passive: true });
+    addEventListener("wheel", () => (touchy = false), { passive: true });
+
     let lastY = scrollY;
     addEventListener("scroll", () => {
       const y = scrollY;
       const from = lastY;
       lastY = y;
-      if (busy) return;
+      if (busy || frozen) return;
       const { top, total } = metrics();
       const end = top + total;
-      if (from < top - 2 && y > top + 8 && y <= end) { scrollTo({ top, behavior: "instant" }); lastY = top; }
-      else if (from > end + 2 && y < end - 8 && y >= top) { scrollTo({ top: end, behavior: "instant" }); lastY = end; }
+      if (from < top - 2 && y > top + 2 && y <= end) halt(top);
+      else if (from > end + 2 && y < end - 2 && y >= top) halt(end);
     }, { passive: true });
 
     tabs.forEach((t, i) => t.addEventListener("click", () => go(firsts[i])));
