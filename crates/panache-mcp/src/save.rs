@@ -1,5 +1,7 @@
 use crate::drafts::NewDraft;
-use crate::{Panache, Paper, Save, State, Style, experience::topic, markdown, paper, reply};
+use crate::{
+    Panache, Paper, PaperScene, Save, State, Style, experience::topic, markdown, paper, reply,
+};
 use anyhow::{Result, ensure};
 use handwriting_core::{Limits, text::Node};
 use rmcp::model::CallToolResult;
@@ -27,8 +29,11 @@ fn validate(input: &Save, bundled: &[String]) -> Result<Option<Style>> {
         "Section too long"
     );
     ensure!(
-        input.paper_path.is_some() || (input.paper_mode.is_none() && input.paper_guides.is_none()),
-        "paper_mode and paper_guides require paper_path at creation"
+        input.paper_path.is_some()
+            || (input.paper_mode.is_none()
+                && input.paper_guides.is_none()
+                && input.paper_scene.is_none()),
+        "paper_mode, paper_guides and paper_scene require paper_path at creation"
     );
     if input.draft_id.is_none() {
         ensure!(
@@ -107,17 +112,40 @@ fn prepare_and_save(state: &State, input: &Save, mut style: Option<Style>) -> Re
                 matches!(style.paper, Paper::Plain),
                 "Choose either paper_path or a paper preset"
             );
-            Some(paper::ImportedPaper::read(
+            let ink_only = style.transparent_background && input.paper_scene.is_none();
+            let mut paper = paper::ImportedPaper::read(
                 path,
                 style.font_size,
                 input.paper_mode.unwrap_or_default(),
                 input.paper_guides.as_deref(),
-            )?)
+                input
+                    .paper_scene
+                    .or(ink_only.then_some(PaperScene::Artwork)),
+            )?;
+            if ink_only {
+                paper.layout.scene_source = paper::SceneSource::TransparentOutput;
+            }
+            Some(paper)
         }
         _ => None,
     };
     let font = match &mut style {
         Some(style) => {
+            if let Some(paper) = &paper {
+                let layout = &paper.layout;
+                if style.homework && layout.scene == PaperScene::CleanNotes {
+                    style.relaxed_handwriting =
+                        input.style.as_ref().map(|s| s.clean_notes_variation());
+                }
+                if layout.guided_rows
+                    && !layout.guided
+                    && input.style.as_ref().is_none_or(|s| s.font_size.is_none())
+                {
+                    // Use the existing ruled-paper size allowance even when the nominal
+                    // default fits but its visible strokes and the two clearances do not.
+                    style.font_size = style.font_size.min(layout.ruled_font_size() as u8);
+                }
+            }
             let font = state.import_catalog_font(&style.font, 1)?;
             if let Some((handle, _)) = &font {
                 style.font.clone_from(handle);
@@ -165,10 +193,13 @@ fn prepare_and_save(state: &State, input: &Save, mut style: Option<Style>) -> Re
         saved["tex_package_warnings"] = json!(preparation.warnings);
         saved["tex_package_warning_count"] = json!(preparation.warning_count);
     }
-    if let Some(paper) = paper {
+    if let Some(paper) = paper
+        && paper.layout.scene == PaperScene::Photographed
+        && let Some(focus) = paper.focus
+    {
         let id = saved["draft_id"].as_str().expect("new draft ID");
-        let report = paper.focus.report(id, 1, 1, 1, false);
-        state.paper_focus.remember(id, paper.focus);
+        let report = focus.report(id, 1, 1, 1, false);
+        state.paper_focus.remember(id, focus);
         saved["photo_ink_preview_arguments"] = json!({"draft_id":id,"revision":1,"section":1,"page":1,
             "view":if state.preserve_reviews {"image"} else {"review"}});
         saved["paper_focus_check"] = report;
@@ -226,7 +257,7 @@ fn experience_search(
     prepared: &str,
     markdown: &str,
 ) -> Option<Value> {
-    style.homework.then(|| json!({
+    (style.homework && paper.is_none_or(|p| p.scene == PaperScene::Photographed)).then(|| json!({
         "tool":"search_homework_experience",
         "arguments":{"tags":experience_topics(style, paper, prepared, markdown)},
         "guidance":"用 query 传入用户的作业原话检索已验证经验，再核对适用范围。也可单用下列主题标签，或在 query 上加标签缩小范围。未命中时查看 available_tags，有贴合本题的已有词可补入重试，否则照常完成。若接下来要修订已有内容，先看修前版的具体位置，改后复核同处。"
@@ -242,7 +273,7 @@ pub(super) fn experience_topics(
     let mut tags = vec![topic::HOMEWORK];
     if let Some(paper) = paper {
         tags.push(topic::IMPORTED_PAPER);
-        if paper.photo_size.is_some() {
+        if paper.scene == PaperScene::Photographed && paper.photo_size.is_some() {
             tags.push(topic::PHOTOGRAPHED_PAPER);
         }
     }
@@ -290,8 +321,20 @@ fn saved_reply(mut saved: Value) -> CallToolResult {
             saved["tex_package_warnings"]
         ));
     }
-    if saved["paper"]["alignment"] == "unverified" {
-        let hint = "未识别到可靠横线。无横线纸和画作均可继续使用。若落字位置不明确，先问用户想写在哪一侧、是否方便圈出区域，或哪些图案要留白。已有指定区域或用户已委托选位时，可直接按意图在本稿排版；用 tune_handwriting 的 paper_guides 定位，再用 preview_handwriting 的 review 视图复查。";
+    if saved["paper"]["scene"] == "clean_notes" {
+        if saved["paper"]["alignment"] == "unverified" {
+            message.push_str(
+                "\n已按电子笔记排版。未测得可靠横线；若文字需要贴线，先用 view=image 核对位置。",
+            );
+        } else {
+            message
+                .push_str("\n按电子笔记生成。若需要查看成图，可用 view=image；版面合适即可交付。");
+        }
+    } else if saved["paper"]["scene"] == "artwork" {
+        message.push_str("\n按创作用途排版。查看配色、笔画和留白时用 view=image。");
+    }
+    if saved["paper"]["alignment"] == "unverified" && saved["paper"]["scene"] == "photographed" {
+        let hint = "未识别到可靠横线。无横线纸和画作均可继续使用。若落字位置不明确，先问用户想写在哪一侧、是否方便圈出区域，或哪些图案要留白。已有指定区域或用户已委托选位时，先核对成图。只有落字确实偏离目标且能量出书写基线时，才用 tune_handwriting 的 paper_guides 定位并复查。";
         saved["placement_guidance"] = json!(hint);
         message.push('\n');
         message.push_str(hint);

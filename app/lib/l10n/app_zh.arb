@@ -345,7 +345,7 @@
   "guideExportHint": "选择 PDF 或图片 ZIP。手机上先在「预览」页点「导出」。",
   "guidePractice": "试试其他用法",
   "guidePreviewOptionsTitle": "即时预览和全部页面",
-  "guidePreviewOptionsHint": "开启「即时预览」，修改文字或排版参数后会自动更新预览。关闭后，可点「生成预览」手动更新。\n\n开启「预览全部页面」，就能用箭头翻看整份稿件。长稿可关闭此选项来更快地预览第一页。PDF 和 ZIP 仍可导出全部页面。",
+  "guidePreviewOptionsHint": "开启「即时预览」，修改文字或排版参数后会自动更新预览。拖动字号、行距或字距滑块时可查看当前页，松手后按所选范围重新分页。关闭后，可点「生成预览」手动更新。\n\n开启「预览全部页面」，就能用箭头翻看整份稿件。长稿可关闭此选项来更快地预览第一页。PDF 和 ZIP 仍可导出全部页面。",
   "guideMathTitle": "渲染公式和电路",
   "guideMathHint": "粘贴 $x^2+1$ 这样的公式，点「生成预览」。支持常见分数、根式和上下标。常见 CircuiTikZ 电路可粘贴完整环境直接预览。10 套理工科 TeX 扩展包默认启用，也支持自定义宏、带标注的箭头和手写边框。",
   "guideTexPackagesTitle": "TeX 公式可自行扩展",

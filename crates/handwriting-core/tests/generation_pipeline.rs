@@ -421,6 +421,34 @@ fn preview_prefix_stops_before_the_next_page_and_matches_export() {
 }
 
 #[test]
+fn current_page_preview_stops_at_the_target_and_omits_missing_pages() {
+    let mut req = request("第一段\n---\n第二段\n---\n第三段");
+    let cancel = Cancellation::default();
+    let preview = |req: &RenderRequest| {
+        let mut images = Vec::new();
+        generation::generate(
+            req,
+            &cancel,
+            Output::Preview(&mut |index, png| {
+                assert_eq!(index, images.len());
+                images.push(png);
+                Ok(())
+            }),
+            |_| Ok(()),
+        )
+        .unwrap();
+        images
+    };
+    let full = preview(&req);
+    assert_eq!(full.len(), 3);
+    req.params.preview_page = Some(2);
+    req.limits.max_pages = 2;
+    assert_eq!(preview(&req), full[1..2]);
+    req.text = "只剩一页".into();
+    assert!(preview(&req).is_empty());
+}
+
+#[test]
 fn shared_pipeline_preserves_pages_pdf_and_zip() {
     for scenario in 0..5 {
         let mut request = request("手写 Hello √((a)/(b)) + x²\n---\n第二页");

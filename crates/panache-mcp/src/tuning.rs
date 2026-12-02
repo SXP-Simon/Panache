@@ -97,7 +97,10 @@ pub fn apply(state: &State, mut input: Tune) -> Result<CallToolResult> {
         draft.paper = if guides.is_empty() {
             state.drafts.snapshot(draft.id, Some(1))?.paper
         } else {
-            Some(paper::PaperLayout::from_guides(w, h, guides)?)
+            let mut layout = paper::PaperLayout::from_guides(w, h, guides)?;
+            layout.scene = paper.scene;
+            layout.scene_source = paper.scene_source;
+            Some(layout)
         };
         for key in [
             "top_margin",

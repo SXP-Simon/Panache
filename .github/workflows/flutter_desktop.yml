@@ -68,6 +68,7 @@ jobs:
             python crates/panache-mcp/tests/smoke.py "$binary"
             python crates/panache-mcp/tests/context_metrics.py "$binary"
             if [[ "$RUNNER_OS" == Linux ]]; then
+              python crates/panache-mcp/tests/paper_scenes.py "$binary"
               python crates/panache-mcp/tests/export_file.py "$binary" app/web/prepare-text-worker.js \
                 --out "$RUNNER_TEMP/panache-export-regression"
             fi

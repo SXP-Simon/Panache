@@ -26,6 +26,7 @@ class ApiEngineGateway implements EngineGateway, EngineCatalog {
       'task_cancellation': info.canCancel,
       'task_submission_id': info.canChooseTaskId,
       'export_blur': info.canBlurPng,
+      'preview_page': info.canPreviewPage,
       'fine_edit': info.canFineEdit,
       'local_fonts': info.canListLocalFonts,
     },

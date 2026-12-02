@@ -1,5 +1,5 @@
 use crate::{
-    Panache, Preview, PreviewView, State,
+    Panache, PaperScene, Preview, PreviewView, State,
     drafts::{Section, Snapshot},
     engine::{Engine, export_blur},
     reply, review,
@@ -218,7 +218,15 @@ fn render(
         !state.preserve_reviews,
         cancel,
     )?;
-    add_paper_focus(state, &draft, number, page, result).map(Prepared::Ready)
+    if draft
+        .paper
+        .as_ref()
+        .is_some_and(|p| p.scene == PaperScene::Photographed)
+    {
+        add_paper_focus(state, &draft, number, page, result).map(Prepared::Ready)
+    } else {
+        Ok(Prepared::Ready(result))
+    }
 }
 
 fn add_paper_focus(
@@ -267,11 +275,11 @@ fn image(
     let number = section.number;
     let contains_drawing =
         section.text.contains("](data:image/") || section.text.contains("\\begin{circuitikz}");
-    let paper_sample = if draft
+    let photo = draft
         .paper
         .as_ref()
-        .is_some_and(|p| p.ruled || !review_allowed)
-    {
+        .filter(|p| p.scene == PaperScene::Photographed);
+    let paper_sample = if photo.is_some_and(|p| p.ruled || !review_allowed) {
         Some(engine.review_baselines(draft, section.clone(), page, cancel)?)
     } else {
         None
@@ -279,13 +287,21 @@ fn image(
     let (preview, cached) = engine.preview_with_refresh(draft, section, page, fresh, cancel)?;
     let mut message = format!("第 {number} 节 · 第 {page} 页 · 版本 {}", draft.revision);
     let mut data = json!({"draft_id":draft.id,"revision":draft.revision,"section":number,"page_in_section":page,"cached":cached});
-    if contains_drawing {
+    if let Some(paper) = &draft.paper {
+        data["paper_scene"] = json!(paper.scene);
+    }
+    if contains_drawing
+        && draft
+            .paper
+            .as_ref()
+            .is_none_or(|p| p.scene == PaperScene::Photographed)
+    {
         let hint = "如果当前页既有手绘图又有文字，在判断笔迹一致前，用 view=review 加 region 框住一段图线和旁边的字，同倍率比较粗细和墨色。先对照节点和分支标签与正文的字形、字号，再看箭杆和框线是否接近文字的主笔画。在横线纸上沿箭杆追到箭头。图线与纸线重合时，优先平移整图或调整节点间距，缩放整图会连同标签一起缩放。同页看图与字只传当前版，省略 compare_revision。看不清时说明还不能判断。";
         message.push('\n');
         message.push_str(hint);
         data["illustration_inspection"] = json!(hint);
     }
-    if draft.paper.is_some() && review_allowed {
+    if photo.is_some() && review_allowed {
         let hint = "用 view=review 的 local_paper_ink_check 在原尺寸查看页首和正文，把新笔迹和附近原纸印迹放在一起看。页首纸线淡而字重时，先局部调 opacity，再查看过渡行。整页缩略图会掩盖反差。按 adjacent_row_check 检查邻行字形，有流程图或图标时按 diagram_perspective_check 对照四角、图线方向及近远宽窄。";
         message.push('\n');
         message.push_str(hint);
