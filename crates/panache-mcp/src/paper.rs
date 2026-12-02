@@ -1,15 +1,31 @@
 pub mod focus;
 
-use crate::{Guide, PaperMode};
+use crate::{Guide, PaperMode, PaperScene};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use handwriting_core::photo::PaperProjection;
 use handwriting_core::{Limits, Parameters, imaging};
+use image::{GenericImageView, Pixel, Rgba};
 use serde::{Deserialize, Serialize};
 use std::{fs::File, io::Read, path::Path};
 
+#[derive(Clone, Copy, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SceneSource {
+    Requested,
+    TransparentOutput,
+    MeasuredFlatPaper,
+    ConservativeFallback,
+    #[default]
+    Legacy,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct PaperLayout {
+    #[serde(default)]
+    pub scene: PaperScene,
+    #[serde(default)]
+    pub scene_source: SceneSource,
     pub width: u32,
     pub height: u32,
     pub ruled: bool,
@@ -70,7 +86,7 @@ impl Guide {
 
 impl PaperLayout {
     pub fn summary(&self) -> serde_json::Value {
-        let mut data = serde_json::json!({"width":self.width,"height":self.height,"ruled":self.ruled,"line_spacing":self.line_spacing,"left":self.left,"right":self.right,"top":self.top,"bottom":self.bottom});
+        let mut data = serde_json::json!({"scene":self.scene,"scene_source":self.scene_source,"width":self.width,"height":self.height,"ruled":self.ruled,"line_spacing":self.line_spacing,"left":self.left,"right":self.right,"top":self.top,"bottom":self.bottom});
         if let Some(map) = &self.projection {
             data["alignment"] = serde_json::json!(if self.guided {
                 "manual_guides"
@@ -79,11 +95,33 @@ impl PaperLayout {
             });
             data["photo_size"] = serde_json::json!(self.photo_size);
         } else if !self.ruled {
-            data["alignment"] = serde_json::json!("unverified");
+            data["alignment"] = serde_json::json!(if self.scene == PaperScene::Artwork {
+                "original_canvas"
+            } else {
+                "unverified"
+            });
         } else {
             data["alignment"] = serde_json::json!("stored_canvas");
         }
         data
+    }
+    fn canvas(width: u32, height: u32, font_size: u8) -> Self {
+        Self {
+            scene: PaperScene::Photographed,
+            scene_source: SceneSource::ConservativeFallback,
+            guided: false,
+            guided_rows: false,
+            projection: None,
+            photo_size: None,
+            width,
+            height,
+            ruled: false,
+            line_spacing: (f32::from(font_size) * 1.65).round(),
+            left: width / 12,
+            right: width / 12,
+            top: height / 18,
+            bottom: height / 18,
+        }
     }
     pub fn from_guides(width: u32, height: u32, guides: &[Guide]) -> Result<Self> {
         ensure!(
@@ -137,6 +175,8 @@ impl PaperLayout {
         }
         rows.push(last.ruling(last, 0., &columns));
         Ok(Self {
+            scene: PaperScene::Photographed,
+            scene_source: SceneSource::Requested,
             width,
             height,
             ruled: true,
@@ -164,18 +204,22 @@ impl PaperLayout {
         params.guided_rows = self.guided_rows;
         params.line_spacing = self.line_spacing;
         if self.ruled && params.font_size >= self.line_spacing {
-            params.font_size = (self.line_spacing * 0.72).round().max(1.);
+            params.font_size = self.ruled_font_size();
         }
         params.left_margin = self.left as f32;
         params.right_margin = self.right as f32;
         params.top_margin = self.top as f32;
         params.bottom_margin = self.bottom as f32;
     }
+
+    pub fn ruled_font_size(&self) -> f32 {
+        (self.line_spacing * 0.72).round().max(1.)
+    }
 }
 
 pub struct ImportedPaper {
     pub layout: PaperLayout,
-    pub focus: focus::Profile,
+    pub focus: Option<focus::Profile>,
     pub bytes: Vec<u8>,
 }
 
@@ -185,6 +229,7 @@ impl ImportedPaper {
         font_size: u8,
         mode: PaperMode,
         guides: Option<&[Guide]>,
+        scene: Option<PaperScene>,
     ) -> Result<Self> {
         ensure!(
             path.is_absolute() && path.is_file(),
@@ -201,9 +246,12 @@ impl ImportedPaper {
             .read_to_end(&mut bytes)?;
         let image = imaging::decode(&bytes, &limits)?;
         let mut corrected_background = false;
-        let layout = if let Some(guides) = guides {
+        let mut regular_spacing = false;
+        let mut layout = if let Some(guides) = guides {
             ensure!(mode == PaperMode::Photo, "paper_guides require photo mode");
             PaperLayout::from_guides(image.width(), image.height(), guides)?
+        } else if scene == Some(PaperScene::Artwork) && mode == PaperMode::Photo {
+            PaperLayout::canvas(image.width(), image.height(), font_size)
         } else {
             let detected = match mode {
                 PaperMode::Photo => imaging::identify_photo(&image),
@@ -211,6 +259,7 @@ impl ImportedPaper {
             };
             match detected {
                 Ok(mut lines) => {
+                    regular_spacing = lines.confidence >= 0.9 && lines.projection.is_none();
                     if mode == PaperMode::Flatten {
                         if let Some(corrected) = lines.corrected_background.take() {
                             bytes = STANDARD.decode(corrected)?;
@@ -223,6 +272,8 @@ impl ImportedPaper {
                         lines.projection = None;
                     }
                     PaperLayout {
+                        scene: PaperScene::Photographed,
+                        scene_source: SceneSource::ConservativeFallback,
                         photo_size: lines
                             .projection
                             .as_ref()
@@ -240,20 +291,9 @@ impl ImportedPaper {
                         bottom: lines.layout_bottom_margin,
                     }
                 }
-                Err(err) if err.code == "identification_unreliable" => PaperLayout {
-                    guided: false,
-                    guided_rows: false,
-                    projection: None,
-                    photo_size: None,
-                    width: image.width(),
-                    height: image.height(),
-                    ruled: false,
-                    line_spacing: (f32::from(font_size) * 1.65).round(),
-                    left: image.width() / 12,
-                    right: image.width() / 12,
-                    top: image.height() / 18,
-                    bottom: image.height() / 18,
-                },
+                Err(err) if err.code == "identification_unreliable" => {
+                    PaperLayout::canvas(image.width(), image.height(), font_size)
+                }
                 Err(err) => return Err(err.into()),
             }
         };
@@ -263,17 +303,69 @@ impl ImportedPaper {
         };
         layout.apply(&mut params);
         params.validate(layout.width, layout.height, &limits)?;
-        let focus = if corrected_background {
-            focus::measure(&imaging::decode(&bytes, &limits)?)
-        } else {
-            focus::measure(&image)
+        let focus = match scene {
+            Some(PaperScene::Artwork | PaperScene::CleanNotes) => None,
+            _ if corrected_background => Some(focus::measure(&imaging::decode(&bytes, &limits)?)),
+            _ => Some(focus::measure(&image)),
         };
+        layout.scene = scene.unwrap_or_else(|| {
+            if regular_spacing
+                && !corrected_background
+                && focus.as_ref().is_some_and(|p| p.sharp_across_sheet())
+                && even_paper_color(&image)
+            {
+                PaperScene::CleanNotes
+            } else {
+                PaperScene::Photographed
+            }
+        });
+        layout.scene_source = match (scene, layout.scene) {
+            (Some(_), _) => SceneSource::Requested,
+            (None, PaperScene::CleanNotes) => SceneSource::MeasuredFlatPaper,
+            _ => SceneSource::ConservativeFallback,
+        };
+        if (layout.scene == PaperScene::CleanNotes && layout.ruled)
+            || (layout.scene == PaperScene::Photographed
+                && regular_spacing
+                && !corrected_background)
+        {
+            // The detected note grid also supplies a real baseline for each row.
+            // Align visible strokes within the cell just as for measured guides.
+            layout.guided_rows = true;
+        }
         Ok(Self {
             layout,
             bytes,
             focus,
         })
     }
+}
+
+// Compare the dominant substrate color in 16 cells. Median samples ignore thin rulings;
+// using each RGB channel also catches a color cast with little change in luminance.
+fn even_paper_color(image: &impl GenericImageView<Pixel = Rgba<u8>>) -> bool {
+    let mut low = [255_u8; 3];
+    let mut high = [0_u8; 3];
+    for row in 0..4 {
+        for col in 0..4 {
+            let mut channels = [[0; 49]; 3];
+            for i in 0..49 {
+                let x = ((col * 7 + i % 7) * 2 + 1) as u32 * image.width() / 56;
+                let y = ((row * 7 + i / 7) * 2 + 1) as u32 * image.height() / 56;
+                let mut color = Rgba([255; 4]);
+                color.blend(&image.get_pixel(x, y));
+                for (values, &value) in channels.iter_mut().zip(&color.0) {
+                    values[i] = value;
+                }
+            }
+            for (c, values) in channels.iter_mut().enumerate() {
+                let median = *values.select_nth_unstable(24).1;
+                low[c] = low[c].min(median);
+                high[c] = high[c].max(median);
+            }
+        }
+    }
+    (0..3).all(|c| high[c] - low[c] <= 12)
 }
 
 #[cfg(test)]
@@ -377,6 +469,29 @@ mod guide_tests {
             assert!(restored.guided);
             assert_eq!(params.guided_rows, applies);
         }
+    }
+
+    #[test]
+    fn color_sampling_separates_shaded_and_uniform_flat_rulings() {
+        for (shaded, expected) in [(false, true), (true, false)] {
+            let sheet = image::RgbaImage::from_fn(480, 480, |x, y| {
+                let value = if y % 32 < 2 { 135 } else { 236 };
+                let tint = if shaded { (x / 8) as u8 } else { 0 };
+                Rgba([value, value - tint, value, 255])
+            });
+            assert_eq!(even_paper_color(&sheet), expected);
+        }
+    }
+
+    #[test]
+    fn stored_layouts_without_scene_keep_the_photo_workflow() {
+        let layout: PaperLayout = serde_json::from_value(json!({
+            "width":400,"height":240,"ruled":true,"line_spacing":32,
+            "left":24,"right":24,"top":32,"bottom":24
+        }))
+        .unwrap();
+        assert_eq!(layout.scene, PaperScene::Photographed);
+        assert_eq!(layout.summary()["scene_source"], "legacy");
     }
 
     #[test]

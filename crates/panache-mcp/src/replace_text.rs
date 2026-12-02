@@ -50,6 +50,7 @@ pub(super) async fn run(server: &Panache, input: ReplaceText) -> Result<CallTool
         let update = Save {
             rsi_decision_id: input.rsi_decision_id,
             paper_path: None,
+            paper_scene: None,
             paper_mode: None,
             paper_guides: None,
             markdown: new_source,

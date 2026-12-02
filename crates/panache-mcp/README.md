@@ -81,11 +81,21 @@ cargo build --locked --release -p panache-mcp
 
 遇到手摆保护时，先告诉用户文字尚未修改、位置仍在原版。整节保存会重新排版，新版不会自动继承手摆。让用户选择保留现版，或允许重新排版后看预览。用户要求保持原位时，不能仅凭旧字形编号或相同的移动距离就声称位置已经恢复。明确同意重新排版后，可以按同一版本读全原文、保留其余内容，用相同版本号调用 `save_section` 并预览新版。若无法确保图片等内容能完整重存，应先告诉用户并保留原稿。
 
-写作业时，客户端可直接传 `{"markdown":"第一题","style":{"homework":true}}`。纯文字、预设纸和照片底纸共用作业默认值：优先使用随包的李国夫手写体，字的大小和倾斜有轻微变化。指定字体会优先使用；想让字更整齐可加 `"relaxed_handwriting":false`。同一稿件的随机种子随稿保存。
+写作业时，客户端可直接传 `{"markdown":"第一题","style":{"homework":true}}`。作业优先使用随包的李国夫手写体。清晰笔记默认采用较稳的字形，其他作业的字形大小和倾斜有轻微变化。指定字体会优先使用；想让字更整齐可加 `"relaxed_handwriting":false`。同一稿件的随机种子随稿保存。
 
 稿件会原样保存嵌入的图片，正文里的插图会画成手绘线稿，无法保留原彩。颜色很重要时，请先看这一页的小样，别把插图改成整页底纸。
 
 使用自己的纸张时，在第一次调用 `save_section` 时传入 `paper_path`，例如 `{"markdown":"第一题","paper_path":"C:/作业/南昌大学横线纸.jpg"}`。路径指向运行 MCP 的电脑上的图片。默认保留原照片，按识别到的横线投影字迹和插图。`paper` 返回排版尺寸、边距、行距、识线结果，投影时另有原照尺寸。可用 `preview_handwriting(view="paper")` 单独看底纸，或在导入时通过 `paper_guides` 指定参考线。需要校平底纸时传 `paper_mode="flatten"`。无可靠横线时保留底图，使用普通行距。纸张随稿件保存一次，后续追加、回查、预览和导出可在原图移动后继续使用。
+
+### 按使用场景建稿
+
+| 用户想要的成品 | 建稿和交付 |
+| --- | --- |
+| 海报题字、社交配文 | 在 `style` 选定字体、字号和墨色。只要字样时传 `"transparent_background":true`，然后 `export_handwriting(format="zip")`，每页 PNG 保留原画布和透明边缘。若要把上传的插画作为构图底图，传 `paper_scene="artwork"`，按需要用 `view="image"` 看留白。 |
+| 平板截图、清晰横线笔记 | 首次传 `paper_path`、`paper_scene="clean_notes"` 和 `style.homework=true`。正文与纸张就绪后即可导出。用户想先看版面，或工具提示公式等具体内容需要核对时，再看对应页。 |
+| 透视、阴影或清晰度变化明显的实拍纸 | 首次传 `paper_path` 和 `paper_scene="photographed"`。按回执看成稿与原照，检查落行、笔画和附近纸面。发现错位再量参考线，发现局部墨色失配再调整并复看同处。 |
+
+只知道底图、用途未明时可省略 `paper_scene`。导入回执的 `paper.scene` 给出工作方式，`paper.scene_source` 给出依据。规则横线、清晰边缘和均匀底色支持自动选用清晰笔记。新稿检测到可靠的平面横线时，将笔画放进对应格子，未指定字号时按行距留白。证据不足时保留照片复核入口；这种回执的来源为 `conservative_fallback`。明确指定的场景优先。带参考底纸创建透明稿时，省略场景会选用艺术排版。已有透明稿导出 PDF 仍带底纸。
 
 如果照片是聊天附件，先用客户端支持的文件传送功能，把照片交给 Panache。云端没有这项功能时，可在照片所在电脑连接桌面版再使用。复制手机或另一台电脑上的路径不能传照片。带视觉能力的模型可以查看客户端转交的预览图。客户端或模型只能处理文字时，可读取版面和像素测量，并请用户打开导出文件确认外观，再按反馈修改。
 
@@ -261,7 +271,7 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 
 普通作业可直接用题目原话查询，例如 `search_homework_experience({"query":"保留旧教材的分数命令，计算行要排成上下分数"})`。SQLite FTS5 对每条经验的适用条件、动作、理由按 BM25 排序，三栏权重依次是 4、2、1。连续汉字按相邻双字切分，拉丁字母和数字按词处理。不同词元可以分别命中。题面中明确排除的内容也可能在字面上匹配，采用前须读返回的 `scope`。全文查询接受最多 1200 个字符，每页最多 20 条，可用 `next_offset` 翻页。
 
-原有 `search_homework_experience({"tags":["homework","table","formula"]})` 仍按标签检索；规则的所有必要标签都要被查询覆盖。也可以同时传 `query` 和非空 `tags`，先限定标签范围，再按全文相关性排序。作业以 `style.homework=true` 保存后，`experience_search` 会提示宿主使用原话及可选标签。两种检索都只展示已验证且有效的经验，返回来源检查单。未命中时可查看 `available_tags`。
+原有 `search_homework_experience({"tags":["homework","table","formula"]})` 仍按标签检索；规则的所有必要标签都要被查询覆盖。也可以同时传 `query` 和非空 `tags`，先限定标签范围，再按全文相关性排序。一般作业以 `style.homework=true` 保存后，`experience_search` 会提示宿主使用原话及可选标签。上传底纸采用清晰笔记或艺术排版时，客户端可直接交付；这两条流程省去常规的经验检索和导出复盘提示。两种检索都只展示已验证且有效的经验，返回来源检查单。未命中时可查看 `available_tags`。
 
 修订已有作业时，先用 `preview_handwriting(view="review", revision=修前版, section=节, page=页)` 查看原版受影响的位置，保存 `review_id`。改后核对同处，必要时带 `compare_revision` 和同一 `region` 对照。若交付时才补看旧版，在结论里注明事后复核。提交候选时尽量沿用建稿主题词，只选检索该做法所必需的标签，把具体条件写进 `scope`。
 
