@@ -47,6 +47,51 @@ int bareDelimiterEnd(String text, int start) {
   return start;
 }
 
+// A linear sum copied as Unicode groups its limits with parentheses. TeX
+// would attach only the opening parenthesis to the sum.
+final _linearSum = RegExp(r'∑\\?_\(([^(){}\\\r\n]+)\)\^\(([^(){}\\\r\n]+)\)');
+String _sumTex(Match m) => '\\sum_{${m[1]}}^{${m[2]}}';
+
+// Leave TeX commands (including literal text arguments) to the TeX parser.
+String _delimitedBody(String body) =>
+    body.contains('∑') && !RegExp(r'\\(?!_)').hasMatch(body)
+    ? body.replaceAllMapped(_linearSum, _sumTex)
+    : body;
+
+// A TeX row break may have an optional length, e.g. \\[2pt]. Skip that
+// token when looking for the end of a copied display, including inside arrays.
+final _copiedBracket = RegExp(r'(?<!\\)(\\{2}|\\{4})(\[|\])');
+final _spacingArgument = RegExp(
+  r'[ \t]*[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)[ \t]*(?:[a-zA-Z]+|\\[a-zA-Z]+)|\\[a-zA-Z]+)[ \t]*\]',
+);
+
+MathSegment? _copiedDisplay(String text, int start) {
+  final open = _copiedBracket.matchAsPrefix(text, start);
+  if (open == null ||
+      open[2] != '[' ||
+      _spacingArgument.matchAsPrefix(text, open.end) != null) {
+    return null;
+  }
+  for (final next in _copiedBracket.allMatches(text, open.end)) {
+    if (next[2] == '[') {
+      if (_spacingArgument.matchAsPrefix(text, next.end) != null) continue;
+      return null;
+    }
+    final body = text.substring(open.end, next.start);
+    if (body.contains('`')) return null;
+    final valid = next[1] == open[1] && withinMathBudget(body);
+    return MathSegment(
+      start,
+      next.end,
+      valid ? _delimitedBody(body) : body,
+      math: valid,
+      display: true,
+      safeMathLiteral: !valid,
+    );
+  }
+  return null;
+}
+
 final _env = RegExp(r'^\\(begin|end)\{([a-zA-Z][a-zA-Z0-9*]*)\}');
 
 // Explicit math and literal ranges share one scanner so conversion and Markdown
@@ -58,6 +103,7 @@ List<MathSegment> scanMathSegments(
 }) {
   final result = <MathSegment>[];
   final links = _LinkDelimiters(text);
+  var braceDepth = 0;
   for (var cursor = 0; cursor < text.length;) {
     if (packageCommandEnd != null && text[cursor] == r'\') {
       final end = packageCommandEnd(text, cursor);
@@ -76,8 +122,12 @@ List<MathSegment> scanMathSegments(
         continue;
       }
     }
-    final segment = _segmentAt(text, cursor, links);
+    final segment = _segmentAt(text, cursor, links, braceDepth);
     if (segment == null) {
+      if (text[cursor] == '{' && !_escaped(text, cursor)) braceDepth++;
+      if (text[cursor] == '}' && braceDepth > 0 && !_escaped(text, cursor)) {
+        braceDepth--;
+      }
       cursor += text.startsWith(r'\\', cursor) ? 2 : 1;
     } else {
       result.add(segment);
@@ -87,7 +137,12 @@ List<MathSegment> scanMathSegments(
   return result;
 }
 
-MathSegment? _segmentAt(String text, int start, _LinkDelimiters links) {
+MathSegment? _segmentAt(
+  String text,
+  int start,
+  _LinkDelimiters links,
+  int braceDepth,
+) {
   final c = text[start];
   if (c == '`' || (c == '~' && text.startsWith('~~~', start))) {
     final end = _codeEnd(text, start, c);
@@ -101,6 +156,16 @@ MathSegment? _segmentAt(String text, int start, _LinkDelimiters links) {
       text.substring(start, end),
       safeMathLiteral: true,
     );
+  }
+  if (c == '∑' && braceDepth == 0) {
+    final sum = _linearSum.matchAsPrefix(text, start);
+    if (sum != null) {
+      return MathSegment(start, sum.end, _sumTex(sum), math: true);
+    }
+  }
+  if (braceDepth == 0 && text.startsWith(r'\\', start)) {
+    final copied = _copiedDisplay(text, start);
+    if (copied != null) return copied;
   }
   final boundary =
       start == 0 || RegExp(r'''[\s"'([{:：，；]''').hasMatch(text[start - 1]);
@@ -402,7 +467,7 @@ MathSegment _delimitedMath(
   return MathSegment(
     start,
     closed ? end + delimiter.close.length : end,
-    body,
+    valid ? _delimitedBody(body) : body,
     math: valid,
     display: delimiter.display,
     safeMathLiteral: !valid,
