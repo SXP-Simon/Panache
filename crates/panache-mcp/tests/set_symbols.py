@@ -79,7 +79,8 @@ async def audit(binary):
 
 async def main(args):
     os.environ["PANACHE_MARKDOWN_WORKER"] = str(args.markdown_worker.resolve(strict=True))
-    os.environ.setdefault("PANACHE_FONT_DIR", str(Path(__file__).resolve().parents[3] / "assets/font_assets"))
+    bundled_fonts = Path(__file__).resolve().parents[3] / "assets/font_assets"
+    os.environ["PANACHE_FONT_DIR"] = str(bundled_fonts.resolve(strict=True))
     baseline, old_control = await audit(args.baseline.resolve(strict=True))
     candidate, new_control = await audit(args.candidate.resolve(strict=True))
     assert len(SYMBOLS) == len(set(SYMBOLS)) == 43

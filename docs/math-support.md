@@ -36,6 +36,12 @@ Rust 引擎负责分式、根式、上下标、重音、二维手写表格和纸
 
 ![李国夫手写体集合符号的实际引擎导出对照](assets/images/set-symbols-comparison.png)
 
+要复核两个版本的实际导出，在仓库根目录运行下列命令，将前两个参数换为两份 MCP 可执行文件的路径。脚本使用仓库内的字体，检查透明 PNG 的字框与墨迹，并输出两种字体各自找回的字符。
+
+```bash
+uv run --script crates/panache-mcp/tests/set_symbols.py /path/to/baseline-mcp /path/to/candidate-mcp app/web/prepare-text-worker.js
+```
+
 ## TeX 扩展包与手写结构
 
 在工作台启用扩展包后，公式预览与手写转换共用同一组宏、正则变换和绘图定义。编写规则、导入包和检查冲突见[TeX 扩展包指南](tex-packages.md)。
