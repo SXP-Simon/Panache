@@ -169,6 +169,11 @@ impl<'a> Glyphs<'a> {
             GlyphSource::Font(c) => {
                 if let Some(glyph) = self.circled(c, size)? {
                     glyph
+                } else if let Some(glyph) =
+                    self.pen
+                        .set_symbol(self.book.primary(), c, size, self.layout_version)?
+                {
+                    glyph
                 } else if let Some(glyph) = self.pen.symbol(c, size)? {
                     glyph
                 } else {

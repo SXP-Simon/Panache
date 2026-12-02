@@ -1,5 +1,5 @@
 //! Choose a primary-font glyph or a sampled pen stroke before applying the font fallback chain.
-use super::{Glyph, MathPen};
+use super::{Glyph, MathPen, Stroke, is_li_guofu, quadratic_stroke};
 use crate::{Result, fine_edit::LayoutVersion, fonts::visible_glyph};
 use fontdue::Font;
 
@@ -74,13 +74,7 @@ pub(in crate::render::glyph) fn source(
         };
     }
 
-    // fontdue caches this fingerprint when it opens the font. Only the reviewed Li Guofu
-    // asset gets an override; renaming it works, and a different font with its name keeps its ink.
-    #[cfg(target_pointer_width = "64")]
-    const LI_GUOFU: usize = 0xbd51_9b80_bc0b_2e1f;
-    #[cfg(target_pointer_width = "32")]
-    const LI_GUOFU: usize = 0x1e2c_70eb;
-    if font.file_hash() == LI_GUOFU {
+    if is_li_guofu(font) {
         return Pen(letter);
     }
     if visible_glyph(font, c) {
@@ -168,10 +162,6 @@ impl MathPen {
         self.draw(size, width + size * 0.08, &paths)
     }
 }
-
-// Each stroke starts with its pen-down point, followed by quadratic control/end pairs.
-// Coordinates are hundredths of the sampled cap or lowercase height; y=0 is the baseline.
-type Stroke = &'static [(i16, i16)];
 
 impl Letter {
     #[rustfmt::skip]
@@ -272,26 +262,6 @@ impl Letter {
             Self::Omega | Self::Mu => unreachable!("unit strokes retain their Fine5 geometry"),
         }
     }
-}
-
-fn quadratic_stroke(stroke: Stroke, height: f32) -> Vec<(f32, f32)> {
-    let scale = |(x, y): (i16, i16)| (f32::from(x) * height / 100., f32::from(y) * height / 100.);
-    let mut start = scale(stroke[0]);
-    let mut path = vec![start];
-    for pair in stroke[1..].chunks_exact(2) {
-        let control = scale(pair[0]);
-        let end = scale(pair[1]);
-        for i in 1..=8 {
-            let t = i as f32 / 8.;
-            let u = 1. - t;
-            path.push((
-                u * u * start.0 + 2. * u * t * control.0 + t * t * end.0,
-                u * u * start.1 + 2. * u * t * control.1 + t * t * end.1,
-            ));
-        }
-        start = end;
-    }
-    path
 }
 
 #[cfg(test)]

@@ -893,6 +893,65 @@ fn fine5_replays_the_unit_strokes_and_page_pixels_from_pr_95() {
 }
 
 #[test]
+fn fine6_replays_adjusted_set_notation_pixel_for_pixel() {
+    use sha2::{Digest, Sha256};
+    let mut req = request("C∪{a} ⊆ B");
+    req.fonts = FontBook::new(
+        &std::fs::read(root().join("assets/font_assets/李国夫手写体.ttf")).unwrap(),
+        &[std::fs::read(root().join("assets/font_assets/霞鹜文楷.ttf")).unwrap()],
+    )
+    .unwrap();
+    req.params.fine_edit = true;
+    // Captured with a translated, resized and rotated union on v1.23.0 (67280c86).
+    let key = "35be3824036a0f0314cf56a80bc89538716a153becb187af544ce57f84d8d8c6";
+    req.params.fine_edits = Some(fine_edit::Adjustments {
+        key: key.into(),
+        glyphs: vec![fine_edit::Adjustment {
+            id: 1,
+            dx: 3,
+            dy: -2,
+            scale: 115,
+            angle: 4,
+            opacity: 85,
+            opacity_ramp: None,
+            color: None,
+            thickness: 0,
+            softness: 0,
+            warp: None,
+        }],
+    });
+    let cancel = Cancellation::default();
+    let (saved_key, glyphs) = fine_edit::inspect_page(&req, 1, &cancel).unwrap();
+    assert_eq!(saved_key, key);
+    assert_eq!(
+        glyphs
+            .into_iter()
+            .map(|g| (g.id, g.bounds, g.baseline))
+            .collect::<Vec<_>>(),
+        [
+            (0, [6, 33, 20, 17], 46),
+            (1, [20, 26, 24, 25], 46),
+            (2, [38, 26, 15, 28], 46),
+            (3, [47, 32, 17, 18], 46),
+            (4, [58, 26, 15, 28], 46),
+            (6, [74, 24, 26, 26], 46),
+            (8, [101, 27, 19, 24], 46),
+        ]
+    );
+    assert_eq!(
+        render(&req, &cancel, |_, page| {
+            assert_eq!(
+                format!("{:x}", Sha256::digest(page.as_raw())),
+                "a5aaa4b6d5c2bddb673592ed0b1b7ccbf049fd3221a9a0e67c6787beabdee1cd"
+            );
+            Ok(())
+        })
+        .unwrap(),
+        1
+    );
+}
+
+#[test]
 fn fine4_drafts_keep_font_greek_geometry() {
     use fine_edit::Adjustments;
     use sha2::{Digest, Sha256};
