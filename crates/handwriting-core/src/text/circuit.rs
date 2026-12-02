@@ -53,6 +53,7 @@ struct Parser<'a> {
     current: Point,
     relative: Point,
     rp: bool,
+    extended_units: bool,
 }
 impl<'a> Parser<'a> {
     fn space(&mut self) {
@@ -196,7 +197,7 @@ impl<'a> Parser<'a> {
             text: if text.is_empty() {
                 String::new()
             } else {
-                labels::normalize(&text)?
+                labels::normalize(&text, self.extended_units)?
             },
         });
         Some(())
@@ -256,7 +257,10 @@ impl<'a> Parser<'a> {
                 (Component::wire(), Route::HorizontalFirst)
             } else if self.eat("to") {
                 let options = self.group('[', ']')?;
-                (Component::parse(&options, self.rp)?, Route::Direct)
+                (
+                    Component::parse(&options, self.rp, self.extended_units)?,
+                    Route::Direct,
+                )
             } else {
                 return None;
             };
@@ -290,6 +294,10 @@ impl<'a> Parser<'a> {
     }
 }
 pub fn parse(source: &str) -> Option<Circuit> {
+    parse_with_units(source, true)
+}
+
+fn parse_with_units(source: &str, extended_units: bool) -> Option<Circuit> {
     if source.len() > 32768 {
         return None;
     }
@@ -307,6 +315,7 @@ pub fn parse(source: &str) -> Option<Circuit> {
         current: Point(0., 0.),
         relative: Point(0., 0.),
         rp: false,
+        extended_units,
     };
     p.space();
     if p.source[p.at..].starts_with('[') {
@@ -382,7 +391,7 @@ fn environment_end(source: &str, start: usize) -> usize {
     }
     source.len()
 }
-pub(super) fn document(source: &str) -> Option<Vec<super::Node>> {
+pub(super) fn document(source: &str, extended_units: bool) -> Option<Vec<super::Node>> {
     if !source.contains(BEGIN) {
         return None;
     }
@@ -427,7 +436,7 @@ pub(super) fn document(source: &str) -> Option<Vec<super::Node>> {
     let mut previous = 0;
     for (start, end) in spans {
         nodes.extend(super::parse(&source[previous..start]));
-        if let Some(circuit) = parse(&source[start..end]) {
+        if let Some(circuit) = parse_with_units(&source[start..end], extended_units) {
             nodes.push(super::Node::Circuit(circuit));
         } else {
             nodes.extend(source[start..end].chars().map(|c| {

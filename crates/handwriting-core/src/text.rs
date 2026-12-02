@@ -145,7 +145,11 @@ pub(crate) fn normalize_for_layout(
 }
 
 pub fn parse(text: &str) -> Vec<Node> {
-    if let Some(nodes) = circuit::document(text) {
+    parse_with_circuit_units(text, true)
+}
+
+pub(crate) fn parse_with_circuit_units(text: &str, extended_units: bool) -> Vec<Node> {
+    if let Some(nodes) = circuit::document(text, extended_units) {
         return nodes;
     }
     let spans = crate::inline_document::image_payloads(text);

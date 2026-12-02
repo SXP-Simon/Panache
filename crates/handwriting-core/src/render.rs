@@ -450,7 +450,9 @@ fn render_planes(
         p.english_spacing,
         p.first_line_indent || p.monospaced,
     );
-    let nodes = text::parse(&normalized);
+    let fine_layout = fine_edit::LayoutVersion::for_document(&r.text, &r.params);
+    let nodes =
+        text::parse_with_circuit_units(&normalized, fine_layout >= fine_edit::LayoutVersion::Fine8);
     let source = p
         .fine_edit
         .then(|| fine::source_ranges(&r.text, &normalized, &nodes))
@@ -462,7 +464,6 @@ fn render_planes(
     };
     let mut composer = composition::UnitComposer::new(p, &r.text, source.as_deref(), (w, h));
     let mut glyphs = Glyphs::with_parameters(&r.fonts, p)?;
-    let fine_layout = fine_edit::LayoutVersion::for_document(&r.text, &r.params);
     glyphs.set_layout_version(fine_layout);
     let mut pages = Pages {
         canvas: if transparent {
