@@ -175,10 +175,103 @@
       render(k, bi);
     };
 
-    tabs.forEach((t, i) => t.addEventListener("click", () => {
-      const { top, unit } = metrics();
-      scrollTo({ top: top + unit * (starts[i] + 0.12), behavior: reduce ? "auto" : "smooth" });
-    }));
+    // Every beat has a resting point; the first and last sit on the tour's edges.
+    const firsts = [];
+    const marks = scenes.flatMap((s, k) => (firsts.push(firsts.length ? firsts.at(-1) + scenes[k - 1].length : 0),
+      s.map((_, j) => starts[k] + (weights[k] * (j + 0.5)) / s.length)));
+    const last = marks.length - 1;
+    const restAt = (i, { top, total, unit } = metrics()) =>
+      Math.round(i <= 0 ? top : i >= last ? top + total : top + unit * marks[i]);
+    const here = () => {
+      const m = metrics();
+      if (scrollY < m.top - 2 || scrollY > m.top + m.total + 2) return -1;
+      let best = 0;
+      for (let i = 1; i <= last; i++) if (Math.abs(restAt(i, m) - scrollY) < Math.abs(restAt(best, m) - scrollY)) best = i;
+      return best;
+    };
+
+    let busy = false;
+    let doneTimer = 0;
+    const go = (i) => {
+      busy = true;
+      clearTimeout(doneTimer);
+      const done = () => { clearTimeout(doneTimer); busy = false; };
+      doneTimer = setTimeout(done, 900);
+      addEventListener("scrollend", () => setTimeout(done, 60), { once: true });
+      scrollTo({ top: restAt(clamp(i, 0, last)), behavior: reduce ? "auto" : "smooth" });
+    };
+
+    // One wheel gesture moves one beat; its inertia tail is swallowed.
+    let lastT = 0, lastAbs = 0, stepT = 0, acc = 0, used = false, free = false;
+    addEventListener("wheel", (e) => {
+      if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      const d = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
+      const now = performance.now();
+      const abs = Math.abs(d);
+      if (now - lastT > 180 || (abs > lastAbs * 1.5 + 4 && now - stepT > 400)) { used = false; free = false; acc = 0; }
+      lastT = now;
+      lastAbs = abs;
+      const i = here();
+      if (i < 0) { used = true; return; }
+      if (free) return;
+      if (busy || used) { e.preventDefault(); return; }
+      const dir = Math.sign(d);
+      if (!dir) return;
+      if ((dir > 0 && i >= last) || (dir < 0 && i <= 0)) { free = true; return; }
+      e.preventDefault();
+      acc += d;
+      if (Math.abs(acc) < 24) return;
+      used = true;
+      stepT = now;
+      go(i + dir);
+    }, { passive: false });
+
+    let touch = null;
+    addEventListener("touchstart", (e) => {
+      touch = e.touches.length === 1 ? { y: e.touches[0].clientY, dir: 0, done: false } : null;
+    }, { passive: true });
+    addEventListener("touchmove", (e) => {
+      if (!touch || e.touches.length !== 1) return;
+      const i = here();
+      if (i < 0 || touch.dir === 2) return;
+      const dy = touch.y - e.touches[0].clientY;
+      if (!touch.dir) {
+        if (Math.abs(dy) < 6) return;
+        touch.dir = Math.sign(dy);
+        if ((touch.dir > 0 && i >= last) || (touch.dir < 0 && i <= 0)) { touch.dir = 2; return; }
+      }
+      e.preventDefault();
+      if (touch.done || busy || Math.abs(dy) < 36) return;
+      touch.done = true;
+      go(i + touch.dir);
+    }, { passive: false });
+
+    const keys = { ArrowDown: 1, PageDown: 1, ArrowUp: -1, PageUp: -1, " ": 1 };
+    addEventListener("keydown", (e) => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || !(e.key in keys)) return;
+      if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+      if (e.key === " " && e.target.closest?.("a, button")) return;
+      const i = here();
+      const dir = e.key === " " && e.shiftKey ? -1 : keys[e.key];
+      if (i < 0 || (dir > 0 && i >= last) || (dir < 0 && i <= 0)) return;
+      e.preventDefault();
+      if (!busy) go(i + dir);
+    });
+
+    // A fling from outside stops at the tour's edge instead of sailing through it.
+    let lastY = scrollY;
+    addEventListener("scroll", () => {
+      const y = scrollY;
+      const from = lastY;
+      lastY = y;
+      if (busy) return;
+      const { top, total } = metrics();
+      const end = top + total;
+      if (from < top - 2 && y > top + 8 && y <= end) { scrollTo({ top, behavior: "instant" }); lastY = top; }
+      else if (from > end + 2 && y < end - 8 && y >= top) { scrollTo({ top: end, behavior: "instant" }); lastY = end; }
+    }, { passive: true });
+
+    tabs.forEach((t, i) => t.addEventListener("click", () => go(firsts[i])));
     addEventListener("scroll", () => (raf ||= requestAnimationFrame(update)), { passive: true });
     addEventListener("resize", update);
     new ResizeObserver(place).observe(frame);
