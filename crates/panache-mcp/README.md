@@ -81,7 +81,7 @@ cargo build --locked --release -p panache-mcp
 
 遇到手摆保护时，先告诉用户文字尚未修改、位置仍在原版。整节保存会重新排版，新版不会自动继承手摆。让用户选择保留现版，或允许重新排版后看预览。用户要求保持原位时，不能仅凭旧字形编号或相同的移动距离就声称位置已经恢复。明确同意重新排版后，可以按同一版本读全原文、保留其余内容，用相同版本号调用 `save_section` 并预览新版。若无法确保图片等内容能完整重存，应先告诉用户并保留原稿。
 
-写作业时，客户端可直接传 `{"markdown":"第一题","style":{"homework":true}}`。作业优先使用随包的李国夫手写体。清晰笔记默认采用较稳的字形，其他作业的字形大小和倾斜有轻微变化。指定字体会优先使用；想让字更整齐可加 `"relaxed_handwriting":false`。同一稿件的随机种子随稿保存。
+写作业时，客户端可直接传 `{"markdown":"第一题","style":{"homework":true}}`。作业优先使用随包的李国夫手写体。新建清晰笔记作业时，`style.relaxed_handwriting` 默认是 `false`，字形较稳。想增加字形大小和倾斜的变化，可以设为 `true`，这也是其他新建作业的默认值。指定字体会优先使用。同一稿件的随机种子随稿保存。
 
 稿件会原样保存嵌入的图片，正文里的插图会画成手绘线稿，无法保留原彩。颜色很重要时，请先看这一页的小样，别把插图改成整页底纸。
 
@@ -91,11 +91,13 @@ cargo build --locked --release -p panache-mcp
 
 | 用户想要的成品 | 建稿和交付 |
 | --- | --- |
-| 海报题字、社交配文 | 在 `style` 选定字体、字号和墨色。只要字样时传 `"transparent_background":true`，然后 `export_handwriting(format="zip")`，每页 PNG 保留原画布和透明边缘。若要把上传的插画作为构图底图，传 `paper_scene="artwork"`，按需要用 `view="image"` 看留白。 |
+| 海报题字、社交配文 | 在 `style` 选定字体、字号和墨色。只要字样时传 `"transparent_background":true`，然后 `export_handwriting(format="zip")`，每页 PNG 保留排版画布大小和透明边缘。若要把上传的插画作为构图底图，传 `paper_scene="artwork"`，按需要用 `view="image"` 看留白。 |
 | 平板截图、清晰横线笔记 | 首次传 `paper_path`、`paper_scene="clean_notes"` 和 `style.homework=true`。正文与纸张就绪后即可导出。用户想先看版面，或工具提示公式等具体内容需要核对时，再看对应页。 |
 | 透视、阴影或清晰度变化明显的实拍纸 | 首次传 `paper_path` 和 `paper_scene="photographed"`。按回执看成稿与原照，检查落行、笔画和附近纸面。发现错位再量参考线，发现局部墨色失配再调整并复看同处。 |
 
-只知道底图、用途未明时可省略 `paper_scene`。导入回执的 `paper.scene` 给出工作方式，`paper.scene_source` 给出依据。规则横线、清晰边缘和均匀底色支持自动选用清晰笔记。新稿检测到可靠的平面横线时，将笔画放进对应格子，未指定字号时按行距留白。证据不足时保留照片复核入口；这种回执的来源为 `conservative_fallback`。明确指定的场景优先。带参考底纸创建透明稿时，省略场景会选用艺术排版。已有透明稿导出 PDF 仍带底纸。
+艺术底图在默认 `paper_mode="photo"` 且未传 `paper_guides` 时沿用原画布，装饰横线不参与排版。显式传 `paper_mode="flatten"` 会尝试识线并校平。识出横线且字号达到或超过行距时，字号会随之缩小。要按自己量取的参考线排版，可在 `photo` 模式传 `paper_guides`。
+
+只知道底图、用途未明时可省略 `paper_scene`。导入回执的 `paper.scene` 给出工作方式，`paper.scene_source` 给出依据。规则横线、清晰边缘和均匀底色支持自动选用清晰笔记。新稿检测到可靠的平面横线时，将笔画放进对应格子，未指定字号时按行距留白。证据不足时保留照片复核入口；这种回执的来源为 `conservative_fallback`。明确指定的场景优先。带参考底纸创建透明稿时，省略场景会选用艺术排版。若要生成能叠回清晰横线纸的透明字层，建稿时同时传 `style.transparent_background=true` 和 `paper_scene="clean_notes"`，再导出 PNG ZIP。透明稿导出 PDF 时保留底纸。
 
 ![上图对比清晰笔记首次生成的落行，下图对比实拍纸按线校准前后的四句正文](../../docs/experiments/paper-scenes-comparison.webp)
 
