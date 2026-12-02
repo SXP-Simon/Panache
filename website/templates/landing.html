@@ -85,8 +85,8 @@
     <img data-src="{{ asset('tour-palettes-ab3838d02f99.webp') }}" width="640" height="487" decoding="async" alt="{{ 'Palette settings: Iris, Celadon, Coral rose, Indigo copper and Amber azurite' if en else '主题配色：鸢尾、青瓷、珊瑚玫瑰、靛蓝赤铜和琥珀石青' }}">
   </figure>
   <figure class="tour-aside compare" data-aside-el="compare">
-    <img data-src="{{ asset('tour-paper-before-d911cdfe80c5.webp') }}" width="900" height="1200" decoding="async" alt="{{ 'A photographed sheet of ruled paper' if en else '拍下的横线纸' }}">
-    <img class="compare-after" data-src="{{ asset('tour-paper-after-5327cb3f27ed.webp') }}" width="900" height="1200" decoding="async" alt="{{ 'The same photo with notes and a diagram written along its lines' if en else '同一张照片上沿横线写好的笔记与示意图' }}">
+    <img data-src="{{ asset('tour-paper-before-26abd033d0db.webp') }}" width="900" height="1200" decoding="async" alt="{{ 'A photographed sheet of ruled paper' if en else '拍下的横线纸' }}">
+    <img class="compare-after" data-src="{{ asset('tour-paper-after-b2079de98108.webp') }}" width="900" height="1200" decoding="async" alt="{{ 'The same photo with notes and a diagram written along its lines' if en else '同一张照片上沿横线写好的笔记与示意图' }}">
     <span class="compare-line" aria-hidden="true"></span>
     <figcaption><span>{{ 'Photo' if en else '底纸' }}</span><span>{{ 'Written' if en else '成稿' }}</span></figcaption>
   </figure>
@@ -135,7 +135,7 @@
 
 {% set reel = [
   [(gallery['iris-light'], 1280, 800), ('panache-tex-playground-7b04fb9a7eb5.webp', 1440, 900), (gallery['celadon-dark'], 1280, 800), ('tour-font-gallery-66a222de4d53.webp', 1440, 900), (gallery['coral-light'], 1280, 800), ('tour-paper-settings-b1edc404573e.webp', 1440, 900), (gallery['iris-dark'], 1280, 800), ('panache-tex-library-38e655cee64f.webp', 1440, 900), (gallery['celadon-light'], 1280, 800), ('tour-font-specimen-381c47fa243b.webp', 1440, 900)],
-  [('examples/process-states-dcae4fb2a3de.webp', 1440, 1920), ('panache-promo-f7d5275f09afde.webp', 1200, 676), ('examples/flower-shadow-a07835481c3a.webp', 1152, 768), ('poem.webp', 551, 465), ('examples/bankers-algorithm-50dc74821414.webp', 1440, 1920), ('tour-paper-after-5327cb3f27ed.webp', 900, 1200), ('examples/angled-sheet-5ad065421e7c.webp', 1067, 1152), ('panache-promo-5ba13fe6ea50e7.webp', 1200, 676)],
+  [('examples/process-states-dcae4fb2a3de.webp', 1440, 1920), ('panache-promo-f7d5275f09afde.webp', 1200, 676), ('examples/flower-shadow-a07835481c3a.webp', 1152, 768), ('poem.webp', 551, 465), ('examples/bankers-algorithm-50dc74821414.webp', 1440, 1920), ('tour-paper-after-b2079de98108.webp', 900, 1200), ('examples/angled-sheet-5ad065421e7c.webp', 1067, 1152), ('panache-promo-5ba13fe6ea50e7.webp', 1200, 676)],
 ] %}
 <div class="reel" aria-hidden="true"><div class="reel-rows">
 {% for row in reel %}<div class="reel-row{{ ' is-reverse' if loop.last else '' }}">
