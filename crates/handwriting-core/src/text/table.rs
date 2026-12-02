@@ -1,7 +1,7 @@
 //! 2026-10-20：仅识别带一致分隔规则的可读矩阵协议，普通括号与歧义输入保留原文。
 use super::{Table, TableKind, TableRule, parse_inline};
 
-fn split_top(source: &[char], delimiter: char) -> Option<Vec<String>> {
+pub(super) fn split_top(source: &[char], delimiter: char) -> Option<Vec<String>> {
     let mut stack = Vec::new();
     let mut parts = Vec::new();
     let mut start = 0;

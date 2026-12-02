@@ -14,16 +14,16 @@ pub(super) fn normal(rng: &mut ChaCha8Rng, sigma: f32) -> f32 {
     }
 }
 pub(super) fn paste_mask(dest: &mut GrayImage, src: &GrayImage, x: i32, y: i32) {
-    for (xx, yy, p) in src.enumerate_pixels() {
-        let dx = x + xx as i32;
-        let dy = y + yy as i32;
-        if dx >= 0 && dy >= 0 && dx < dest.width() as i32 && dy < dest.height() as i32 {
-            dest[(dx as u32, dy as u32)][0] = dest[(dx as u32, dy as u32)][0].max(p[0]);
+    let width = dest.width() as usize;
+    for (dx, dy, row) in coverage::clipped_rows(src, dest.dimensions(), x, y) {
+        let start = dy * width + dx;
+        for (dst, &sample) in dest.as_mut()[start..start + row.len()].iter_mut().zip(row) {
+            *dst = (*dst).max(sample);
         }
     }
 }
 // 2026-10-12：四邻域连通区域整体扰动；旋转方向沿用 handright，算法许可见 NOTICE。
-pub(super) fn perturb(
+pub(super) fn legacy_perturb(
     mask: &mut GrayImage,
     canvas: &mut RgbaImage,
     p: &Parameters,
@@ -186,8 +186,12 @@ fn draw_paper_pattern(paper: &mut RgbaImage, p: &Parameters, pattern: PaperPatte
     }
 }
 
+pub(crate) mod coverage;
+mod text;
+pub(super) use text::perturb;
+
 mod rigid;
-pub(super) use rigid::{RigidPlacement, paint_math_unit};
+pub(super) use rigid::{RigidPlacement, legacy_paint_math_unit, paint_math_unit};
 
 #[cfg(test)]
 mod paper_tests {

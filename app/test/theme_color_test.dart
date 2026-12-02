@@ -176,6 +176,13 @@ void main() {
       await tester.tap(celadon);
       await tester.pumpAndSettle();
       expect(tester.widget<ChoiceChip>(celadon).selected, isTrue);
+      for (final id in ['indigo', 'amber']) {
+        final preset = find.byKey(ValueKey('palette-$id'));
+        await tester.ensureVisible(preset);
+        await tester.tap(preset);
+        await tester.pumpAndSettle();
+        expect(tester.widget<ChoiceChip>(preset).selected, isTrue);
+      }
       final afterRecipe = app().theme!.colorScheme;
       expect(afterRecipe.primary, isNot(light.primary));
       expect(afterRecipe.secondaryContainer, isNot(light.secondaryContainer));
@@ -183,7 +190,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('app-preferences')));
       await tester.pumpAndSettle();
-      expect(tester.widget<ChoiceChip>(celadon).selected, isTrue);
+      expect(
+        tester
+            .widget<ChoiceChip>(find.byKey(const ValueKey('palette-amber')))
+            .selected,
+        isTrue,
+      );
       final reset = find.text('Restore default palette');
       await tester.ensureVisible(reset);
       await tester.pumpAndSettle();

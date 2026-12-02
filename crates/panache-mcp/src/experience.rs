@@ -14,6 +14,29 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
+pub(crate) mod topic {
+    pub const HOMEWORK: &str = "homework";
+    pub const IMPORTED_PAPER: &str = "imported-paper";
+    pub const PHOTOGRAPHED_PAPER: &str = "photographed-paper";
+    pub const RULED_PAPER: &str = "ruled-paper";
+    pub const GRID_PAPER: &str = "grid-paper";
+    pub const TABLE: &str = "table";
+    pub const FLOWCHART: &str = "flowchart";
+    pub const ILLUSTRATION: &str = "illustration";
+    pub const FORMULA: &str = "formula";
+    pub const CANONICAL: &[&str] = &[
+        HOMEWORK,
+        IMPORTED_PAPER,
+        PHOTOGRAPHED_PAPER,
+        RULED_PAPER,
+        GRID_PAPER,
+        TABLE,
+        FLOWCHART,
+        ILLUSTRATION,
+        FORMULA,
+    ];
+}
+
 pub(crate) fn initialize(db: &rusqlite::Transaction<'_>) -> Result<()> {
     db.execute_batch("
         CREATE TABLE IF NOT EXISTS experience_rules (
@@ -49,7 +72,8 @@ pub struct SourceReview {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
-    /// All tags must apply. Prefer reusable terms such as formula, table or photographed-paper.
+    /// Canonical topics: homework, imported-paper, photographed-paper, ruled-paper, grid-paper, table, flowchart, illustration, formula.
+    /// All tags must apply. Extra domain tags describe narrower scope: validation offers match canonical topics, then hosts check the extra tags.
     tags: Vec<String>,
     /// Observable conditions under which this one action helps.
     scope: String,
@@ -297,7 +321,7 @@ impl Drafts {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
             if state == "pending" || state == "active" {
-                for tag in tags {
+                for tag in &tags {
                     tx.execute(
                         "INSERT OR IGNORE INTO experience_tags(rule_id,tag) VALUES(?,?)",
                         params![id, tag],
@@ -314,10 +338,24 @@ impl Drafts {
                     "This rule is permanently unavailable to ordinary search. Recording it again does not reactivate it."
                 }
             };
-            result.push(json!({"rule_id":id,"status":state,"next_step":next_step}));
+            let mut item = json!({"rule_id":id,"status":state,"next_step":next_step});
+            let extra_tags: Vec<_> = tags
+                .iter()
+                .filter(|tag| !topic::CANONICAL.contains(&tag.as_str()))
+                .collect();
+            if !extra_tags.is_empty() {
+                item["extra_tags"] = json!(extra_tags);
+            }
+            result.push(item);
         }
         tx.commit()?;
-        Ok(json!({"rules":result}))
+        Ok(
+            if result.iter().any(|item| item.get("extra_tags").is_some()) {
+                json!({"rules":result,"canonical_topics":topic::CANONICAL})
+            } else {
+                json!({"rules":result})
+            },
+        )
     }
 
     pub fn search_experience(&self, input: Search) -> Result<Value> {

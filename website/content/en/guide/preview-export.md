@@ -2,9 +2,15 @@
 
 Use first-page preview while choosing the font. Live preview refreshes after edits. Enable all-page preview before exporting and check margins and line endings. After zooming in, choose Fit page to see the full sheet.
 
-In the fine editor, select a character or lasso a group to move it, adjust its ink or transform its corners. Phones can use the full-screen editor.
+In **Fine edit**, tap a character or use **Box select** or **Lasso** for a group. Move it, change its opacity or **Local ink**, or drag its **Corner perspective**. On a photo of ruled paper, turn on **Snap to lines** so moved writing lands on the nearest rule. Phones can use **Full-screen edit**.
 
 Save the current image to share a single page. Export a PDF for a multi-page document, or an image ZIP for a PNG of each page.
+
+### PNG finish
+
+With a photo as paper, **PNG finish** adds a **Uniform** blur or a **Two-point gradient** from sharp at **Start A** to soft at **End B** to previews, single PNGs and image ZIPs, imitating a phone camera's depth of field. PDFs are unaffected. Set it to **Off** before fine editing. See [Write on paper you photograph](site:guide/photo-paper).
+
+### Transparent PNG
 
 Under **Paper**, turn on **Transparent PNG (ink only)** and refresh the preview. Save the current page as a transparent PNG or export all pages in an image ZIP. PDF exports retain the paper.
 

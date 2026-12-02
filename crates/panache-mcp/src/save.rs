@@ -1,6 +1,7 @@
-use crate::{Panache, Paper, Save, State, Style, markdown, paper, reply};
+use crate::drafts::NewDraft;
+use crate::{Panache, Paper, Save, State, Style, experience::topic, markdown, paper, reply};
 use anyhow::{Result, ensure};
-use handwriting_core::Limits;
+use handwriting_core::{Limits, text::Node};
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
 
@@ -54,6 +55,10 @@ fn validate(input: &Save, bundled: &[String]) -> Result<Option<Style>> {
         Ok(Some(style))
     } else {
         ensure!(
+            input.tex_packages.is_none(),
+            "tex_packages is set only on creation; this draft uses its saved package selection"
+        );
+        ensure!(
             input.title.is_none()
                 && input.style.is_none()
                 && input.paper_path.is_none()
@@ -65,12 +70,37 @@ fn validate(input: &Save, bundled: &[String]) -> Result<Option<Style>> {
 }
 
 fn prepare_and_save(state: &State, input: &Save, mut style: Option<Style>) -> Result<Value> {
-    let prepared = markdown::prepare(&state.worker, &input.markdown)?;
+    let previous = input
+        .draft_id
+        .as_deref()
+        .map(|id| state.drafts.snapshot(id, None))
+        .transpose()?;
+    let preparation = if let Some(draft) = &previous {
+        ensure!(
+            Some(draft.revision) == input.expected_revision,
+            "Draft is at revision {}. Review it before updating.",
+            draft.revision
+        );
+        let packages = state.drafts.tex_packages(draft.id)?;
+        markdown::PreparedDraft {
+            text: markdown::prepare(&state.worker, &input.markdown, &packages)?,
+            packages,
+            warnings: Vec::new(),
+            warning_count: 0,
+        }
+    } else {
+        markdown::prepare_new(
+            &state.worker,
+            &input.markdown,
+            input.tex_packages.as_deref(),
+        )?
+    };
+    let prepared = &preparation.text;
     ensure!(
         !prepared.trim().is_empty(),
         "Markdown produced no printable text"
     );
-    handwriting_core::validate_document(&prepared, &Limits::default())?;
+    handwriting_core::validate_document(prepared, &Limits::default())?;
     let paper = match (&input.paper_path, &style) {
         (Some(path), Some(style)) => {
             ensure!(
@@ -101,17 +131,15 @@ fn prepare_and_save(state: &State, input: &Save, mut style: Option<Style>) -> Re
         experience_search(
             style,
             paper.as_ref().map(|p| &p.layout),
-            &prepared,
+            prepared,
             &input.markdown,
         )
     } else {
-        let previous = state
-            .drafts
-            .snapshot(input.draft_id.as_deref().expect("existing draft"), None)?;
+        let previous = previous.as_ref().expect("existing draft");
         experience_search(
             &previous.style,
             previous.paper.as_ref(),
-            &prepared,
+            prepared,
             &input.markdown,
         )
     };
@@ -120,13 +148,23 @@ fn prepare_and_save(state: &State, input: &Save, mut style: Option<Style>) -> Re
     let _budget = (bytes > 0)
         .then(|| state.storage.import(bytes))
         .transpose()?;
-    let mut saved = state.drafts.save(
-        input,
-        &prepared,
-        style.as_ref(),
-        paper.as_ref(),
-        font.as_ref().map(|(_, bytes)| bytes.as_slice()),
-    )?;
+    let snapshot = if style.is_some() {
+        preparation.snapshot()?
+    } else {
+        None
+    };
+    let creation = style.as_ref().map(|style| NewDraft {
+        style,
+        paper: paper.as_ref(),
+        font: font.as_ref().map(|(_, bytes)| bytes.as_slice()),
+        tex_packages: snapshot.as_deref(),
+    });
+    let mut saved = state.drafts.save(input, prepared, creation)?;
+    saved["tex_package_ids"] = json!(markdown::package_ids(&preparation.packages));
+    if preparation.warning_count > 0 {
+        saved["tex_package_warnings"] = json!(preparation.warnings);
+        saved["tex_package_warning_count"] = json!(preparation.warning_count);
+    }
     if let Some(paper) = paper {
         let id = saved["draft_id"].as_str().expect("new draft ID");
         let report = paper.focus.report(id, 1, 1, 1, false);
@@ -138,7 +176,47 @@ fn prepare_and_save(state: &State, input: &Save, mut style: Option<Style>) -> Re
     if let Some(search) = search {
         saved["experience_search"] = search;
     }
+    if formula_needs_preview(&input.markdown, prepared) {
+        saved["formula_review"] = json!({
+            "tool":"preview_handwriting",
+            "arguments":{"draft_id":saved["draft_id"], "revision":saved["revision"],
+                "section":saved["section"], "view":"image", "export_blur_px":0},
+            "guidance":"若本次修改涉及公式或需照抄的命令，交付前按实际页码和 region 查看候选版原尺寸裁图。先读出分子、分数线、分母及符号，再对照题意。另核对必须原样保留的命令及相邻内容。有错先修订，再看同处。"
+        });
+    }
     Ok(saved)
+}
+
+// A bare year/month is parsed as a fraction; don't use that node as evidence of math.
+fn calendar_month(numerator: &[Node], denominator: &[Node]) -> bool {
+    fn digits(nodes: &[Node]) -> Option<u32> {
+        nodes.iter().try_fold(0, |number, node| match node {
+            Node::Char(c) => Some(number * 10 + c.to_digit(10)?),
+            _ => None,
+        })
+    }
+    numerator.len() == 4
+        && (1..=2).contains(&denominator.len())
+        && digits(numerator).is_some_and(|year| (1900..=2100).contains(&year))
+        && digits(denominator).is_some_and(|month| (1..=12).contains(&month))
+}
+
+fn formula_needs_preview(markdown: &str, prepared: &str) -> bool {
+    markdown.match_indices('$').take(2).count() == 2
+        || [r"\frac", r"\dfrac", r"\tfrac", r"\sqrt", r"\(", r"\["]
+            .iter()
+            .any(|marker| markdown.contains(marker))
+        || (prepared.contains('/') || prepared.contains('√') || prepared.contains('⟦'))
+            && handwriting_core::text::parse(prepared)
+                .iter()
+                .any(|node| match node {
+                    Node::Fraction(n, d) => !calendar_month(n, d),
+                    Node::Radical(..)
+                    | Node::Arrow(_)
+                    | Node::Boxed { .. }
+                    | Node::Stack { .. } => true,
+                    _ => false,
+                })
 }
 
 /// Compact hints from the actual paper and prepared section. The host adds task intent.
@@ -161,36 +239,34 @@ pub(super) fn experience_topics(
     prepared: &str,
     markdown: &str,
 ) -> Vec<&'static str> {
-    let mut tags = vec!["homework"];
+    let mut tags = vec![topic::HOMEWORK];
     if let Some(paper) = paper {
-        tags.push("imported-paper");
+        tags.push(topic::IMPORTED_PAPER);
         if paper.photo_size.is_some() {
-            tags.push("photographed-paper");
+            tags.push(topic::PHOTOGRAPHED_PAPER);
         }
     }
     if matches!(style.paper, Paper::Ruled) || paper.is_some_and(|p| p.ruled) {
-        tags.push("ruled-paper");
+        tags.push(topic::RULED_PAPER);
     }
     if matches!(style.paper, Paper::Grid) {
-        tags.push("grid-paper");
+        tags.push(topic::GRID_PAPER);
     }
     if prepared.contains('⟦') {
-        tags.push("table");
+        tags.push(topic::TABLE);
     }
     if prepared.contains("\\begin{circuitikz}[flowchart]") {
-        tags.push("flowchart");
+        tags.push(topic::FLOWCHART);
     }
     if prepared.contains("](data:image/") {
-        tags.push("illustration");
+        tags.push(topic::ILLUSTRATION);
     }
     if prepared.contains('=')
         || prepared.contains(")/(")
-        || markdown.contains("$$")
         || prepared.contains(r"\frac{")
-        || markdown.contains(r"\frac{")
-        || (markdown.contains(r"\(") && markdown.contains(r"\)"))
+        || formula_needs_preview(markdown, prepared)
     {
-        tags.push("formula");
+        tags.push(topic::FORMULA);
     }
     tags
 }
@@ -202,6 +278,18 @@ fn saved_reply(mut saved: Value) -> CallToolResult {
         saved["section"],
         saved["revision"]
     );
+    if let Some(ids) = saved["tex_package_ids"].as_array() {
+        message.push_str(&format!(
+            "\n本稿固定使用 {} 个 TeX 扩展包，续写时沿用同一套定义。",
+            ids.len()
+        ));
+    }
+    if let Some(count) = saved["tex_package_warning_count"].as_u64() {
+        message.push_str(&format!(
+            "\n有 {count} 项 TeX 包规则冲突，按所选顺序使用后定义的规则。{}",
+            saved["tex_package_warnings"]
+        ));
+    }
     if saved["paper"]["alignment"] == "unverified" {
         let hint = "未识别到可靠横线。无横线纸和画作均可继续使用。若落字位置不明确，先问用户想写在哪一侧、是否方便圈出区域，或哪些图案要留白。已有指定区域或用户已委托选位时，可直接按意图在本稿排版；用 tune_handwriting 的 paper_guides 定位，再用 preview_handwriting 的 review 视图复查。";
         saved["placement_guidance"] = json!(hint);
@@ -211,11 +299,24 @@ fn saved_reply(mut saved: Value) -> CallToolResult {
     if let Some(focus) = saved.get("paper_focus_check") {
         message.push_str(&format!("\n底纸边缘原尺寸检查 {focus}。核对新增笔迹与原有印迹的反差时，调用 preview_handwriting {}，按 local_paper_ink_check 查看页首、过渡行与下方正文。", saved["photo_ink_preview_arguments"]));
     }
+    if saved["paper"]["ruled"] == true && saved.get("photo_ink_preview_arguments").is_some() {
+        let hint = "横线纸交付前按最终版本逐页复查。先看整页，再按 ruled_row_check 的行号看原尺寸裁图。检查正文是否逐行写在上下横线之间，首笔是否跟随本行左端，分项缩进是否一致。用当地格高比较上下字号，图前图后都要看。横线或端点缺少测量依据时，回看原纸。";
+        saved["ruled_layout_guidance"] = json!(hint);
+        message.push('\n');
+        message.push_str(hint);
+    }
     if let Some(search) = saved.get("experience_search") {
         message.push_str(&format!(
             "\n{} search_homework_experience {}",
             search["guidance"].as_str().unwrap(),
             search["arguments"]
+        ));
+    }
+    if let Some(check) = saved.get("formula_review") {
+        message.push_str(&format!(
+            "\n{} preview_handwriting {}",
+            check["guidance"].as_str().unwrap(),
+            check["arguments"]
         ));
     }
     reply(message, saved)
@@ -225,6 +326,67 @@ fn saved_reply(mut saved: Value) -> CallToolResult {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn formula_preview_is_scoped_to_math_and_literal_commands() {
+        assert!(formula_needs_preview(r"`\frac{9}{4}`", r"\frac{9}{4}"));
+        assert!(formula_needs_preview("$x^2$", "x²"));
+        assert!(formula_needs_preview("18/6", "18/6"));
+        assert!(formula_needs_preview("", "⟦ box: x ⟧"));
+        assert!(!formula_needs_preview("", "⟦ arrow: unknown ⟧"));
+        assert!(!formula_needs_preview("输入 / 输出", "输入 / 输出"));
+        assert!(!formula_needs_preview("目录", "目录"));
+    }
+
+    #[test]
+    fn formula_topics_cover_markdown_and_prepared_notation_but_not_plain_slashes() {
+        let style = Style::default();
+        for (markdown, prepared) in [
+            ("$x^2$", "x²"),
+            (r"\sqrt{12}", "√12"),
+            (r"\dfrac{3}{4}", "¾"),
+            (r"\tfrac{1}{2}", "½"),
+            ("", "18/6"),
+            ("", "√12"),
+            ("", r"\frac{1}{2}"),
+        ] {
+            assert!(
+                experience_topics(&style, None, prepared, markdown).contains(&"formula"),
+                "{markdown:?} / {prepared:?}"
+            );
+        }
+        assert_eq!(
+            experience_topics(&style, None, "输入 / 输出", "输入 / 输出"),
+            ["homework"]
+        );
+    }
+
+    #[test]
+    fn calendar_slashes_do_not_prompt_formula_review_or_hide_real_math() {
+        let style = Style::default();
+        for (markdown, prepared, expected) in [
+            ("日期：2026/11/30", "日期：2026/11/30", false),
+            ("2026/11 作业", "2026/11 作业", false),
+            ("2026/01", "2026/01", false),
+            ("2026/13", "2026/13", true),
+            ("18/6", "18/6", true),
+            ("2026/11 作业：3/4", "2026/11 作业：3/4", true),
+            ("$x^2$", "x²", true),
+            (r"\sqrt{12}", "√12", true),
+            (r"\dfrac{3}{4}", "¾", true),
+        ] {
+            assert_eq!(
+                formula_needs_preview(markdown, prepared),
+                expected,
+                "{markdown}"
+            );
+            assert_eq!(
+                experience_topics(&style, None, prepared, markdown).contains(&topic::FORMULA),
+                expected,
+                "{markdown}"
+            );
+        }
+    }
 
     #[test]
     fn ordinary_homework_suggests_task_tags_and_legacy_styles_keep_their_reply() -> Result<()> {
@@ -290,7 +452,7 @@ mod tests {
             } else {
                 validate(&input, &[])?.unwrap()
             };
-            let saved = drafts.save(&input, "作业", Some(&style), None, None)?;
+            let saved = drafts.save(&input, "作业", Some(NewDraft::style_only(&style)))?;
             let draft = drafts.snapshot(saved["draft_id"].as_str().unwrap(), Some(1))?;
             let params = controls::parameters(&draft, 1, &draft.controls)?;
             assert_eq!(

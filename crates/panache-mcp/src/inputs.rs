@@ -120,9 +120,14 @@ pub enum PaperMode {
 pub struct Guide {
     /// Count writable baselines from row 0. At the image center, leave one full row interval above row 0; on a tight crop start at the next visible ruling.
     pub row: u16,
-    /// Left and right endpoints [x,y] of this same baseline in original photo pixels.
+    /// Left end [x,y] of this ruling or chosen field in native photo pixels. For full-width ruled writing, measure its actual end on this row, including any change in x with perspective.
     pub left: [u32; 2],
+    /// Right end [x,y] of the same ruling or field. On a printed line use its center, leaving ink clearance to the layout.
     pub right: [u32; 2],
+    /// Optional interior [x,y] measurements for a curved ruling, ordered left to right. The projection follows straight segments through these points (up to seven per guide).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 7))]
+    pub via: Vec<[u32; 2]>,
 }
 
 // Only creation distinguishes an omitted font from an explicitly selected default.
@@ -168,7 +173,7 @@ pub struct Save {
     /// Keep the header, rulings and perspective even for PDF export. Use flatten for a requested straightened sheet;
     /// recreate a blank template only when requested.
     pub paper_mode: Option<PaperMode>,
-    /// Optional photo-space baselines overriding auto detection on import. Give 2..32 guides, first row 0, last row the last writable line; intermediate guides refine the fit.
+    /// Optional photo-space baselines overriding auto detection. Cover the writing area with 2..32 guides, first writable baseline row 0. On photographed ruled paper measure each visible writable line when possible. Keep the actual row numbers for skipped lines; their positions are interpolated.
     pub paper_guides: Option<Vec<Guide>>,
     /// Original Markdown of just this section. A new section starts on a fresh page.
     /// In prose, put a space on both sides of `/` when it separates terms, as in `输入 / 输出` or `input / output`.
@@ -188,6 +193,12 @@ pub struct Save {
     pub section: Option<u32>,
     /// Set only on creation.
     pub title: Option<String>,
+    /// Creation only. Omit for default built-ins or use [] to disable TeX extensions.
+    /// An explicit list replaces the defaults and is applied in order (later rules win).
+    /// Use built-in IDs from list_tex_packages, or {"custom":"id"} for a package the user
+    /// selects from their configured file. The definitions are fixed for this draft.
+    #[schemars(length(max = 32))]
+    pub tex_packages: Option<Vec<crate::markdown::TexPackageChoice>>,
     /// For homework, including text alone, set homework=true. Omit font to use the bundled 李国夫手写体.ttf
     /// when available. Honor a named font, and use relaxed_handwriting=false for steadier letters if requested.
     /// Set only on creation.
@@ -235,7 +246,7 @@ pub struct Tune {
     /// Set to true only when the user wants to preserve manual glyph adjustments. Reject reflow that would stop applying them. Ink and camera changes can still be saved.
     #[serde(default)]
     pub preserve_local_adjustments: bool,
-    /// Replace the writing area on the saved paper with 2..32 photo-space baselines. Use the top and bottom writable lines even on unruled paper. Pass [] to restore the original import calibration. Existing text is reflowed.
+    /// Replace the writing area with 2..32 photo-space baselines from first to last writable row. On ruled paper trace both actual ends per row; on unruled paper choose the intended field. Pass [] to restore the original import calibration. Existing text is reflowed.
     /// Setting guides (including []) clears saved top_margin, bottom_margin, left_margin, right_margin, and text line_spacing unless those keys are included in changes in the same call.
     /// To keep specific overrides, resend only their approved saved values in changes; omit them to inherit from the paper. Restoring those numbers still reflows hand-placed text. If its placement must stay, also set preserve_local_adjustments=true. If refused, leave the draft as it is.
     pub paper_guides: Option<Vec<Guide>>,
@@ -437,6 +448,9 @@ pub struct Preview {
 #[serde(deny_unknown_fields)]
 pub struct Export {
     pub draft_id: String,
+    /// For an RSI delivery, use the task ID from export_arguments. The task must have a selection.
+    /// Omit revision to use that selection automatically. A supplied revision must match it.
+    pub rsi_task_id: Option<String>,
     pub revision: Option<u32>,
     /// PDF includes the paper. ZIP contains page PNGs and respects the transparent_background ink control.
     pub format: Option<Format>,

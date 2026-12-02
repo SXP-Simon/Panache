@@ -30,9 +30,75 @@ class GuideUnreadBadge extends StatelessWidget {
 }
 
 class WorkbenchGuide extends StatelessWidget {
-  const WorkbenchGuide({super.key, required this.onOpen});
+  const WorkbenchGuide({
+    super.key,
+    required this.onOpen,
+    this.activeTexPackageCount = 0,
+    this.onOpenTexPackages,
+    this.onOpenTexPlayground,
+    this.onOpenTexGuide,
+  });
 
   final ValueChanged<GuideTarget> onOpen;
+  final int activeTexPackageCount;
+  final VoidCallback? onOpenTexPackages, onOpenTexPlayground, onOpenTexGuide;
+
+  Widget _texPackagesCard(ThemeData theme, AppLocalizations l) => WorkbenchCard(
+    key: const ValueKey('guide-tex-packages-card'),
+    margin: EdgeInsets.zero,
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 10,
+        children: [
+          Row(
+            spacing: 10,
+            children: [
+              const NouveauIconSeal(Icons.extension_outlined),
+              Expanded(
+                child: Text(
+                  l.guideTexPackagesTitle,
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+              if (activeTexPackageCount > 0)
+                Badge(
+                  backgroundColor: theme.colorScheme.secondaryContainer,
+                  textColor: theme.colorScheme.onSecondaryContainer,
+                  label: Text(l.guideTexPackagesCount(activeTexPackageCount)),
+                ),
+            ],
+          ),
+          Text(l.guideTexPackagesHint, style: theme.textTheme.bodyMedium),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.tonalIcon(
+                key: const ValueKey('guide-open-tex-packages'),
+                onPressed: onOpenTexPackages,
+                icon: const Icon(Icons.extension_outlined),
+                label: Text(l.guideTexPackagesOpen),
+              ),
+              OutlinedButton.icon(
+                key: const ValueKey('guide-open-tex-playground'),
+                onPressed: onOpenTexPlayground,
+                icon: const Icon(Icons.science_outlined),
+                label: Text(l.guideTexPackagesPlayground),
+              ),
+              TextButton.icon(
+                key: const ValueKey('guide-open-tex-guide'),
+                onPressed: onOpenTexGuide,
+                icon: const Icon(Icons.auto_awesome_outlined),
+                label: Text(l.guideTexPackagesAiGuide),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -71,66 +137,75 @@ class WorkbenchGuide extends StatelessWidget {
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 680),
-        child: ListView(
+        child: SingleChildScrollView(
           key: const ValueKey('beginner-guide'),
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-          children: [
-            WorkbenchChapterHeading(
-              title: l.guideBeginner,
-              introduction: l.guideIntro,
-              emblem: const NouveauIconSeal(Icons.menu_book_outlined),
-            ),
-            const SizedBox(height: 16),
-            WorkbenchCard(
-              margin: EdgeInsets.zero,
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                children: [
-                  for (final (index, (title, hint, target))
-                      in steps.indexed) ...[
-                    if (index > 0) const NouveauWaveDivider(height: 8),
-                    ListTile(
-                      key: ValueKey('guide-step-${index + 1}'),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                      ),
-                      leading: CircleAvatar(
-                        radius: 16,
-                        backgroundColor: theme.colorScheme.primaryContainer,
-                        foregroundColor: theme.colorScheme.onPrimaryContainer,
-                        child: Text(
-                          '${index + 1}',
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            color: theme.colorScheme.onPrimaryContainer,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              WorkbenchChapterHeading(
+                title: l.guideBeginner,
+                introduction: l.guideIntro,
+                emblem: const NouveauIconSeal(Icons.menu_book_outlined),
+              ),
+              const SizedBox(height: 16),
+              WorkbenchCard(
+                margin: EdgeInsets.zero,
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    for (final (index, (title, hint, target))
+                        in steps.indexed) ...[
+                      if (index > 0) const NouveauWaveDivider(height: 8),
+                      ListTile(
+                        key: ValueKey('guide-step-${index + 1}'),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                        ),
+                        leading: CircleAvatar(
+                          radius: 16,
+                          backgroundColor: theme.colorScheme.primaryContainer,
+                          foregroundColor: theme.colorScheme.onPrimaryContainer,
+                          child: Text(
+                            '${index + 1}',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              color: theme.colorScheme.onPrimaryContainer,
+                            ),
                           ),
                         ),
+                        title: Text(title),
+                        subtitle: Text(hint),
+                        trailing: const Icon(Icons.chevron_right, size: 20),
+                        onTap: () => onOpen(target),
                       ),
-                      title: Text(title),
-                      subtitle: Text(hint),
-                      trailing: const Icon(Icons.chevron_right, size: 20),
-                      onTap: () => onOpen(target),
-                    ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-            const SizedBox(height: 20),
-            Semantics(
-              header: true,
-              child: Text(l.guidePractice, style: theme.textTheme.titleLarge),
-            ),
-            const SizedBox(height: 8),
-            for (final (id, icon, title, hint) in topics)
-              ExpansionTile(
-                key: PageStorageKey('guide-topic-$id'),
-                tilePadding: const EdgeInsets.symmetric(horizontal: 8),
-                childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                leading: NouveauIconSeal(icon),
-                title: Text(title),
-                expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [Text(hint, style: theme.textTheme.bodyMedium)],
+              if (onOpenTexPackages != null ||
+                  onOpenTexPlayground != null ||
+                  onOpenTexGuide != null) ...[
+                const SizedBox(height: 16),
+                _texPackagesCard(theme, l),
+              ],
+              const SizedBox(height: 20),
+              Semantics(
+                header: true,
+                child: Text(l.guidePractice, style: theme.textTheme.titleLarge),
               ),
-          ],
+              const SizedBox(height: 8),
+              for (final (id, icon, title, hint) in topics)
+                ExpansionTile(
+                  key: PageStorageKey('guide-topic-$id'),
+                  tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+                  childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  leading: NouveauIconSeal(icon),
+                  title: Text(title),
+                  expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [Text(hint, style: theme.textTheme.bodyMedium)],
+                ),
+            ],
+          ),
         ),
       ),
     );

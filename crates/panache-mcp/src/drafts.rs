@@ -17,6 +17,25 @@ const REVISION_CONFLICT: &str = "Revision conflict; read the latest revision bef
 
 pub struct Drafts(PathBuf);
 
+pub struct NewDraft<'a> {
+    pub style: &'a Style,
+    pub paper: Option<&'a ImportedPaper>,
+    pub font: Option<&'a [u8]>,
+    pub tex_packages: Option<&'a str>,
+}
+
+#[cfg(test)]
+impl<'a> NewDraft<'a> {
+    pub(crate) fn style_only(style: &'a Style) -> Self {
+        Self {
+            style,
+            paper: None,
+            font: None,
+            tex_packages: None,
+        }
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn concurrent_first_opens_share_a_complete_schema() -> Result<()> {
@@ -54,7 +73,7 @@ fn glyph_edit_committed_after_preflight_wins_the_revision() -> Result<()> {
     let home = tempfile::tempdir()?;
     let drafts = Drafts::open(home.path())?;
     let save = serde_json::from_value(json!({"markdown":"字"}))?;
-    let saved = drafts.save(&save, "字", Some(&Style::default()), None, None)?;
+    let saved = drafts.save(&save, "字", Some(NewDraft::style_only(&Style::default())))?;
     let draft = drafts.snapshot(saved["draft_id"].as_str().unwrap(), Some(1))?;
     draft.require_unadjusted_layout()?;
 
@@ -85,6 +104,29 @@ pub struct Snapshot<'a> {
 }
 
 impl Snapshot<'_> {
+    pub fn experience_topics(
+        &self,
+        sections: &[Section],
+    ) -> Result<std::collections::BTreeMap<u32, Vec<&'static str>>> {
+        let db = self.drafts.connect()?;
+        let mut source =
+            db.prepare("SELECT source FROM sections WHERE draft=? AND number=? AND revision=?")?;
+        sections
+            .iter()
+            .map(|s| {
+                let tags = source.query_row(params![self.id, s.number, s.version], |r| {
+                    Ok(crate::save::experience_topics(
+                        &self.style,
+                        self.paper.as_ref(),
+                        &s.text,
+                        r.get_ref(0)?.as_str()?,
+                    ))
+                })?;
+                Ok((s.number, tags))
+            })
+            .collect()
+    }
+
     pub fn font_name(&self) -> &str {
         self.controls
             .get("font")
@@ -314,6 +356,9 @@ impl Drafts {
                 revision INTEGER NOT NULL, source TEXT NOT NULL, prepared TEXT NOT NULL,
                 PRIMARY KEY(draft,number,revision)
             );
+            CREATE TABLE IF NOT EXISTS draft_tex_packages (
+                draft TEXT PRIMARY KEY REFERENCES drafts(id), packages TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS paper_layouts (
                 draft TEXT NOT NULL, revision INTEGER NOT NULL, layout TEXT NOT NULL,
                 PRIMARY KEY(draft,revision)
@@ -329,6 +374,12 @@ impl Drafts {
             CREATE TABLE IF NOT EXISTS papers (
                 draft TEXT PRIMARY KEY REFERENCES drafts(id), layout TEXT NOT NULL, image BLOB NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS export_files(
+                id TEXT PRIMARY KEY, draft TEXT NOT NULL, revision INTEGER NOT NULL,
+                format TEXT NOT NULL, temp_name TEXT NOT NULL, identity TEXT NOT NULL,
+                published INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS exports_by_draft ON export_files(draft,id);
         ",
         )?;
         crate::experience::initialize(&tx)?;
@@ -346,11 +397,25 @@ impl Drafts {
         &self,
         input: &crate::Save,
         prepared: &str,
-        new_style: Option<&Style>,
-        paper: Option<&ImportedPaper>,
-        font: Option<&[u8]>,
+        creation: Option<NewDraft<'_>>,
     ) -> Result<Value> {
-        self.save_scoped(input, prepared, new_style, paper, font, false)
+        self.save_scoped(input, prepared, creation, false)
+    }
+
+    pub fn tex_packages(&self, draft: &str) -> Result<Vec<Value>> {
+        let snapshot: Option<String> = self
+            .connect()?
+            .query_row(
+                "SELECT packages FROM draft_tex_packages WHERE draft=?1",
+                [draft],
+                |r| r.get(0),
+            )
+            .optional()?;
+        // Missing rows also cover drafts saved before package support.
+        snapshot
+            .map(|s| serde_json::from_str(&s).context("Read saved TeX packages"))
+            .transpose()
+            .map(Option::unwrap_or_default)
     }
 
     pub fn plain_replacement_source(&self, input: &crate::ReplaceText) -> Result<(String, String)> {
@@ -391,16 +456,14 @@ impl Drafts {
     }
 
     pub fn save_plain_replacement(&self, input: &crate::Save, prepared: &str) -> Result<Value> {
-        self.save_scoped(input, prepared, None, None, None, true)
+        self.save_scoped(input, prepared, None, true)
     }
 
     fn save_scoped(
         &self,
         input: &crate::Save,
         prepared: &str,
-        new_style: Option<&Style>,
-        paper: Option<&ImportedPaper>,
-        font: Option<&[u8]>,
+        creation: Option<NewDraft<'_>>,
         existing_only: bool,
     ) -> Result<Value> {
         if existing_only {
@@ -418,7 +481,14 @@ impl Drafts {
             .draft_id
             .clone()
             .unwrap_or_else(|| Uuid::new_v4().to_string());
-        if let Some(style) = new_style {
+        let paper = creation.as_ref().and_then(|assets| assets.paper);
+        if let Some(NewDraft {
+            style,
+            font,
+            tex_packages,
+            ..
+        }) = creation
+        {
             tx.execute(
                 "INSERT INTO drafts VALUES (?1,?2,?3,0,0,0)",
                 params![
@@ -437,6 +507,12 @@ impl Drafts {
                 tx.execute(
                     "INSERT INTO papers (draft,layout,image) VALUES (?1,?2,?3)",
                     params![id, serde_json::to_string(&paper.layout)?, paper.bytes],
+                )?;
+            }
+            if let Some(packages) = tex_packages {
+                tx.execute(
+                    "INSERT INTO draft_tex_packages VALUES (?1,?2)",
+                    params![id, packages],
                 )?;
             }
         }
@@ -642,8 +718,16 @@ impl Drafts {
     }
 
     pub fn snapshot<'a>(&'a self, id: &'a str, requested: Option<u32>) -> Result<Snapshot<'a>> {
-        let (latest, style, layout): (u32, String, Option<String>) = self
-            .connect()?
+        self.snapshot_in(&self.connect()?, id, requested)
+    }
+
+    pub(crate) fn snapshot_in<'a>(
+        &'a self,
+        db: &Connection,
+        id: &'a str,
+        requested: Option<u32>,
+    ) -> Result<Snapshot<'a>> {
+        let (latest, style, layout): (u32, String, Option<String>) = db
             .query_row("SELECT d.revision,d.style,p.layout FROM drafts d LEFT JOIN papers p ON p.draft=d.id WHERE d.id=?1", [id], |r| {
                 Ok((r.get(0)?, r.get(1)?,r.get(2)?))
             })
@@ -654,8 +738,7 @@ impl Drafts {
             (1..=latest).contains(&revision),
             "Unknown revision (latest: {latest})"
         );
-        let settings: Option<(u32, u32, String)> = self
-            .connect()?
+        let settings: Option<(u32, u32, String)> = db
             .query_row(
                 "SELECT s.revision,COALESCE(c.layout_revision,s.revision),s.controls
              FROM settings s LEFT JOIN camera_revisions c USING(draft,revision)
@@ -668,7 +751,7 @@ impl Drafts {
             Some((r, layout, s)) => (r, layout, serde_json::from_str(&s)?),
             None => (0, 0, crate::controls::Changes::new()),
         };
-        let updated_layout: Option<String> = self.connect()?.query_row(
+        let updated_layout: Option<String> = db.query_row(
             "SELECT layout FROM paper_layouts WHERE draft=? AND revision<=? ORDER BY revision DESC LIMIT 1",
             params![id,revision], |r| r.get(0)).optional()?;
         Ok(Snapshot {

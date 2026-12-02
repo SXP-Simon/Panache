@@ -8,6 +8,7 @@ pub struct PageReview {
     pub review_id: String,
     pub earlier_reference: Option<Value>,
     pub visibility_flag: bool,
+    pub flagged_ruled_cells: u32,
     pub pixel_sha256: Option<String>,
 }
 
@@ -193,7 +194,10 @@ impl Snapshot<'_> {
         let mut statement = db.prepare(
             "SELECT cur.section, cur.page, COALESCE(json_extract(cur.evidence,'$.visibility')
                 IN ('no_visible_change','very_low_contrast'), 0), cur.pixel_sha256, cur.review_id,
-                prior.revision, prior.review_id
+                prior.revision, prior.review_id,
+                (SELECT count(*) FROM json_each(cur.evidence,'$.ruled_rows.rows') AS cell
+                 WHERE cell.value->>'status' = 'ink_near_or_across_ruling'
+                    OR cell.value->>'layout_rows_in_cell' > 1)
              FROM review_observations cur LEFT JOIN review_observations prior ON prior.seq=(
                 SELECT prev.seq FROM review_observations prev
                 WHERE prev.draft=cur.draft AND prev.section=cur.section AND prev.page=cur.page
@@ -213,6 +217,7 @@ impl Snapshot<'_> {
                             .zip(row.get::<_, Option<String>>(6)?)
                             .map(|(revision, id)| json!({"revision":revision,"review_id":id})),
                         visibility_flag: row.get(2)?,
+                        flagged_ruled_cells: row.get(7)?,
                         pixel_sha256: row.get(3)?,
                     },
                 ))
@@ -411,7 +416,11 @@ mod tests {
             "b",
             "other-pixels",
             "content",
-            &json!({"visibility":"very_low_contrast","photo_size":[400,500]}),
+            &json!({"visibility":"very_low_contrast","photo_size":[400,500],"ruled_rows":{"rows":[
+                {"status":"ink_near_or_across_ruling","layout_rows_in_cell":2},
+                {"status":"multiple_layout_rows_in_cell","layout_rows_in_cell":2},
+                {"status":"insufficient_evidence","layout_rows_in_cell":1}
+            ]}}),
         )?;
         assert_ne!(first["review_id"], changed["review_id"]);
         assert_ne!(changed["review_id"], upgraded["review_id"]);
@@ -419,6 +428,7 @@ mod tests {
         assert_eq!(old.page_observation(1, 1, false)?, legacy);
         let reviewed = rev2.reviewed_pages()?;
         assert!(reviewed[&(1, 1)].visibility_flag);
+        assert_eq!(reviewed[&(1, 1)].flagged_ruled_cells, 2);
         assert_eq!(
             reviewed[&(1, 1)].pixel_sha256.as_deref(),
             Some("other-pixels")
@@ -426,6 +436,7 @@ mod tests {
         assert!(old.reviewed_pages()?[&(1, 1)].pixel_sha256.is_none());
         let rev3 = drafts.snapshot("d", Some(3))?;
         rev3.record_review(1, 1, "a", "pixels", "content", &observation)?;
+        assert_eq!(rev3.reviewed_pages()?[&(1, 1)].flagged_ruled_cells, 0);
         assert!(reviewed[&(1, 1)].earlier_reference.is_none());
         assert_eq!(
             rev3.reviewed_pages()?[&(1, 1)].earlier_reference,

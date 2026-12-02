@@ -9,14 +9,21 @@ TextPreparationJob startTextPreparation(
   String text, {
   String tableMode = 'latex',
   bool english = false,
+  List<Map<String, dynamic>> packages = const [],
   String? scriptUrl,
-}) => _WebJob(text, tableMode, english, scriptUrl);
+}) => _WebJob(text, tableMode, english, packages, scriptUrl);
 
 class _WebJob implements TextPreparationJob {
   final _result = Completer<String>();
   web.Worker? _worker;
   Timer? _timeout;
-  _WebJob(String text, String mode, bool english, String? scriptUrl) {
+  _WebJob(
+    String text,
+    String mode,
+    bool english,
+    List<Map<String, dynamic>> packages,
+    String? scriptUrl,
+  ) {
     try {
       final worker = web.Worker(
         (scriptUrl ??
@@ -38,7 +45,12 @@ class _WebJob implements TextPreparationJob {
         StateError('Text worker failed to load'),
       )).toJS;
       worker.postMessage(
-        {'text': text, 'tableMode': mode, 'english': english}.jsify(),
+        {
+          'text': text,
+          'tableMode': mode,
+          'english': english,
+          'packages': packages,
+        }.jsify(),
       );
       _timeout = Timer(
         const Duration(minutes: 2),

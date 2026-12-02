@@ -1,0 +1,307 @@
+import 'dart:async';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:handwriting_app/l10n/app_localizations.dart';
+import 'package:handwriting_app/models/settings.dart';
+import 'package:handwriting_app/models/upload.dart';
+import 'package:handwriting_app/screens/dialogs/font_picker_dialog.dart';
+import 'package:handwriting_app/services/font_preview_loader.dart';
+import 'package:handwriting_app/theme/handwriting_theme.dart';
+import 'package:handwriting_app/widgets/font_specimen_preview.dart';
+import 'package:handwriting_app/widgets/workbench_settings.dart';
+
+void noop() {}
+
+Widget workbench(
+  Settings settings, {
+  required List<String> fonts,
+  Upload? upload,
+  required ValueChanged<String?> onSelect,
+  required Brightness brightness,
+  required Locale locale,
+}) => MaterialApp(
+  theme: handwritingTheme(brightness),
+  locale: locale,
+  supportedLocales: AppLocalizations.supportedLocales,
+  localizationsDelegates: AppLocalizations.localizationsDelegates,
+  home: Scaffold(
+    body: WorkbenchSettings(
+      settings: settings,
+      fonts: fonts,
+      fontFile: upload,
+      background: null,
+      settingsRevision: 0,
+      locked: false,
+      activeSection: SettingsSection.layout,
+      onEdited: noop,
+      onSelectFont: onSelect,
+      onColorSelected: (_) {},
+      onUploadFont: noop,
+      onRemoveFont: noop,
+      onDefaultPreset: noop,
+      onSmallPreset: noop,
+      onSavePreset: noop,
+      onLoadPreset: noop,
+      onExportPreset: noop,
+      onImportPreset: noop,
+      onUploadBackground: noop,
+      onDetectBackground: noop,
+      onRemoveBackground: noop,
+    ),
+  ),
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  tearDown(FontPreviewLoader.resetForTest);
+  test('display names remove only a final supported extension', () {
+    for (final ext in ['ttf', 'OTF', 'ttc', 'Woff', 'woff2']) {
+      expect(formatFontDisplayName('云烟.体.$ext'), '云烟.体');
+    }
+    for (final name in ['', '云烟体', 'font.ttf.old', 'notes.txt']) {
+      expect(formatFontDisplayName(name), name);
+    }
+  });
+
+  test('cache deduplicates requests, identifies uploads by content and retries failures', () async {
+    final calls = <String>[];
+    final gate = Completer<void>();
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    FontPreviewLoader.resetForTest(
+      overrideLoader: (family, read) async {
+        calls.add(family);
+        if (family.contains('Upload')) {
+          expect((await read()).buffer.asUint8List(), bytes);
+        }
+        if (family.endsWith('missing.ttf') &&
+            calls.where((f) => f == family).length == 1) {
+          throw StateError('missing');
+        }
+        await gate.future;
+      },
+    );
+    final loader = FontPreviewLoader.instance;
+    expect(loader.cachedPrimaryFamily(fontName: '霞鹜文楷.ttf'), wenKaiFamily);
+    expect(await loader.loadPrimaryFont(fontName: '霞鹜文楷.ttf'), wenKaiFamily);
+    final primary = loader.loadPrimaryFont(fontName: '云烟体.ttf');
+    final duplicate = loader.loadPrimaryFont(fontName: '云烟体.ttf');
+    final upload = Upload('my.ttf', bytes);
+    final custom = loader.loadPrimaryFont(
+      fontName: '霞鹜文楷.ttf',
+      fontFile: upload,
+    );
+    final latin = loader.loadLatinFont('handlee');
+    expect(calls, hasLength(2));
+    expect(loader.cachedLatinFamily('handlee'), isNull);
+    gate.complete();
+    final uploadedFamily = 'PanachePreview-Upload-${sha256.convert(bytes)}';
+    expect(await Future.wait([primary, duplicate, custom, latin]), [
+      'PanachePreview-云烟体.ttf',
+      'PanachePreview-云烟体.ttf',
+      uploadedFamily,
+      'PanachePreview-Latin-handlee',
+    ]);
+    expect(loader.cachedPrimaryFamily(fontName: '云烟体.ttf'), await primary);
+    expect(
+      await loader.loadPrimaryFont(
+        fontName: null,
+        fontFile: Upload('copy.otf', bytes),
+      ),
+      uploadedFamily,
+    );
+    expect(
+      await loader.loadLatinFont('handlee'),
+      loader.cachedLatinFamily('handlee'),
+    );
+    expect(calls, hasLength(3));
+    expect(await loader.loadPrimaryFont(fontName: 'missing.ttf'), isNull);
+    expect(
+      await loader.loadPrimaryFont(fontName: 'missing.ttf'),
+      'PanachePreview-missing.ttf',
+    );
+  });
+
+  test('real asset bundle contains every Latin typeface and rejects missing or invalid data', () async {
+    final loader = FontPreviewLoader.instance;
+    expect(latinFontAssetFiles.keys, unorderedEquals(latinFonts.keys));
+    for (final key in latinFonts.keys) {
+      expect(await loader.loadLatinFont(key), 'PanachePreview-Latin-$key');
+    }
+    expect(await loader.loadPrimaryFont(fontName: 'missing.ttf'), isNull);
+    expect(
+      await loader.loadPrimaryFont(
+        fontName: null,
+        fontFile: Upload('bad.ttf', Uint8List(64)),
+      ),
+      isNull,
+    );
+  });
+
+  testWidgets(
+    'editable specimen follows font, upload, ink and mixed script settings',
+    (tester) async {
+      FontPreviewLoader.resetForTest(overrideLoader: (_, _) async {});
+      final settings = Settings()
+        ..font = '云烟体.ttf'
+        ..latinFont = 'handlee'
+        ..latinDigits = false
+        ..latinScale = 125;
+      Future<void> show({Upload? upload}) async {
+        await tester.pumpWidget(
+          workbench(
+            settings,
+            fonts: ['云烟体.ttf'],
+            upload: upload,
+            onSelect: (_) {},
+            brightness: Brightness.light,
+            locale: const Locale('zh'),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await show();
+      final specimen = find.byKey(const ValueKey('font-specimen-preview'));
+      expect(tester.widget(specimen), isA<FontSpecimenPreview>());
+      expect(find.text('云烟体'), findsOneWidget);
+      expect(find.text('云烟体 + Handlee'), findsOneWidget);
+      await tester.tap(find.byTooltip('编辑试写文字'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.descendant(of: specimen, matching: find.byType(TextFormField)),
+        '墨Ab12。',
+      );
+      await tester.pumpAndSettle();
+      List<TextSpan> runs() {
+        final text = tester.widget<Text>(
+          find.descendant(
+            of: specimen,
+            matching: find.byWidgetPredicate(
+              (w) => w is Text && w.textSpan?.toPlainText() == '墨Ab12。',
+            ),
+          ),
+        );
+        return (text.textSpan! as TextSpan).children!.cast<TextSpan>();
+      }
+
+      expect(runs().map((s) => s.style!.fontFamily), [
+        'PanachePreview-云烟体.ttf',
+        'PanachePreview-Latin-handlee',
+        'PanachePreview-云烟体.ttf',
+        'PanachePreview-云烟体.ttf',
+      ]);
+      expect(runs().map((s) => s.style!.fontSize), [24, 30, 24, 24]);
+      settings
+        ..fill = '(255,255,255,1)'
+        ..latinDigits = true
+        ..latinScale = 75
+        ..latinFont = 'kalam';
+      final upload = Upload('个人.otf', Uint8List.fromList([9]));
+      await show(upload: upload);
+      expect(runs()[0].style!.fontFamily, startsWith('PanachePreview-Upload-'));
+      expect(runs()[2].style!.fontFamily, 'PanachePreview-Latin-kalam');
+      expect(runs()[2].style!.fontSize, 18);
+      expect(runs()[0].style!.color, const Color(0xff23201b));
+      expect(find.byTooltip('浅色墨水在样张中加深显示'), findsOneWidget);
+      expect(find.text('个人 + Kalam'), findsOneWidget);
+      settings.latinFont = null;
+      await show(upload: upload);
+      expect(runs()[1].style!.fontFamily, runs()[0].style!.fontFamily);
+      expect(runs()[1].style!.fontSize, 18);
+      expect(runs()[2].style!.fontSize, 24);
+    },
+  );
+
+  for (final width in [360.0, 1280.0]) {
+    for (final lang in ['en', 'zh']) {
+      for (final brightness in Brightness.values) {
+        testWidgets(
+          'gallery at $width in $lang $brightness compares and selects real fonts',
+          (tester) async {
+            FontPreviewLoader.resetForTest(overrideLoader: (_, _) async {});
+            tester.view.devicePixelRatio = 1;
+            tester.view.physicalSize = Size(width, width == 360 ? 800 : 860);
+            addTearDown(tester.view.resetPhysicalSize);
+            addTearDown(tester.view.resetDevicePixelRatio);
+            final manifest = (await tester.runAsync(
+              () => AssetManifest.loadFromAssetBundle(rootBundle),
+            ))!;
+            final fonts = manifest
+                .listAssets()
+                .where(
+                  (p) =>
+                      p.startsWith(
+                        'packages/handwriting_assets/font_assets/',
+                      ) &&
+                      p.endsWith('.ttf'),
+                )
+                .map((p) => p.split('/').last)
+                .toList();
+            expect(fonts, contains('云烟体.ttf'));
+            String? picked;
+            await tester.pumpWidget(
+              workbench(
+                Settings()..font = fonts.first,
+                fonts: fonts,
+                onSelect: (value) => picked = value,
+                brightness: brightness,
+                locale: Locale(lang),
+              ),
+            );
+            await tester.pumpAndSettle();
+            await tester.tap(find.byKey(const ValueKey('font-picker-trigger')));
+            await tester.pumpAndSettle();
+            final dialog = find.byType(FontPickerDialog);
+            expect(dialog, findsOneWidget);
+            await tester.enterText(
+              find.byKey(const ValueKey('font-picker-sample-input')),
+              '墨 Ab12',
+            );
+            await tester.pumpAndSettle();
+            final scroll = find
+                .descendant(of: dialog, matching: find.byType(Scrollable))
+                .first;
+            for (final font in fonts) {
+              final card = find.byKey(ValueKey('font-picker-item-$font'));
+              await tester.scrollUntilVisible(card, 120, scrollable: scroll);
+              await tester.pumpAndSettle();
+              expect(
+                find.descendant(
+                  of: card,
+                  matching: find.text(formatFontDisplayName(font)),
+                ),
+                findsOneWidget,
+              );
+              expect(
+                find.descendant(of: card, matching: find.text(font)),
+                findsNothing,
+              );
+              final sample = tester.widget<Text>(
+                find.descendant(
+                  of: card,
+                  matching: find.byWidgetPredicate(
+                    (w) => w is Text && w.textSpan?.toPlainText() == '墨 Ab12',
+                  ),
+                ),
+              );
+              expect(
+                (sample.textSpan! as TextSpan).style!.fontFamily,
+                FontPreviewLoader.instance.cachedPrimaryFamily(fontName: font),
+              );
+            }
+            await tester.tap(
+              find.byKey(ValueKey('font-picker-item-${fonts.last}')),
+            );
+            await tester.pumpAndSettle();
+            expect(picked, fonts.last);
+            expect(dialog, findsNothing);
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
+  }
+}

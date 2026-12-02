@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import '../../l10n/app_localizations.dart';
 import '../../models/settings.dart';
 import '../../models/upload.dart';
+import '../../screens/dialogs/font_picker_dialog.dart';
+import '../../services/font_preview_loader.dart';
+import '../font_specimen_preview.dart';
 import '../ink_color_control.dart';
 import '../ink_parameter_controls.dart';
 import 'settings_fields.dart';
@@ -20,29 +23,104 @@ Widget fontSettings(
   required VoidCallback? onBrowseLocalFonts,
 }) {
   final settings = fields.settings;
+  final name = formatFontDisplayName(fontFile?.name ?? settings.font ?? '');
   return settingsGroup('font', l.fontChoices, Icons.font_download_outlined, [
     Semantics(
       identifier: 'font-select',
+      button: true,
       child: SettingsFieldLabel(
         label: l.font,
-        child: DropdownButtonFormField<String>(
-          key: ValueKey('font-${settings.font}-${fontFile?.name}'),
-          hint: Text(l.chooseBundledFont),
-          initialValue: fontFile == null && fonts.contains(settings.font)
-              ? settings.font
-              : null,
-          isExpanded: true,
-          items: fonts
-              .map(
-                (f) => DropdownMenuItem(
-                  value: f,
-                  child: Text(f, overflow: TextOverflow.ellipsis),
+        child: Builder(
+          builder: (context) {
+            final theme = Theme.of(context);
+            return InkWell(
+              key: const ValueKey('font-picker-trigger'),
+              borderRadius: BorderRadius.circular(12),
+              onTap: fields.locked
+                  ? null
+                  : () async {
+                      final picked = await showFontPickerDialog(
+                        context,
+                        fonts: fonts,
+                        selectedFont: fontFile == null ? settings.font : null,
+                        latinFont: settings.latinFont,
+                        latinScale: settings.latinScale,
+                        latinDigits: settings.latinDigits,
+                        inkColor: Color(settings.inkLook.color),
+                        onUploadFont: onUploadFont,
+                        onBrowseLocalFonts: onBrowseLocalFonts,
+                      );
+                      if (context.mounted && picked != null) {
+                        onSelectFont(picked);
+                      }
+                    },
+              child: InputDecorator(
+                decoration: InputDecoration(enabled: !fields.locked),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          PreviewFontFamilies(
+                            fontName: settings.font,
+                            fontFile: fontFile,
+                            builder: (primary, _, _) => Text(
+                              name.isEmpty ? l.chooseBundledFont : name,
+                              style: TextStyle(
+                                fontFamily: primary,
+                                fontFamilyFallback: const [wenKaiFamily],
+                              ),
+                            ),
+                          ),
+                          if (name.isNotEmpty)
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.secondaryContainer,
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                child: Text(
+                                  fontFile == null
+                                      ? l.fontSourceBundled
+                                      : l.fontSourceCustom,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color:
+                                        theme.colorScheme.onSecondaryContainer,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      l.fontBrowseAction,
+                      style: theme.textTheme.labelMedium,
+                    ),
+                    const Icon(Icons.chevron_right, size: 18),
+                  ],
                 ),
-              )
-              .toList(),
-          onChanged: fields.locked ? null : onSelectFont,
+              ),
+            );
+          },
         ),
       ),
+    ),
+    FontSpecimenPreview(
+      key: const ValueKey('font-specimen-preview'),
+      fontName: settings.font,
+      fontFile: fontFile,
+      latinFont: settings.latinFont,
+      latinScale: settings.latinScale,
+      latinDigits: settings.latinDigits,
+      inkColor: Color(settings.inkLook.color),
     ),
     const SizedBox(height: 6),
     if (fontFile != null)
@@ -75,12 +153,20 @@ Widget fontSettings(
         key: ValueKey('latin-font-${fields.settingsRevision}'),
         isExpanded: true,
         initialValue: settings.latinFont ?? '',
+        selectedItemBuilder: (_) => [
+          Text(l.inheritLatinFont, overflow: TextOverflow.ellipsis),
+          for (final entry in latinFonts.entries)
+            if (settings.latinFont == entry.key)
+              _LatinFontMenuItem(entry.key, entry.value)
+            else
+              Text(entry.value, overflow: TextOverflow.ellipsis),
+        ],
         items: [
           DropdownMenuItem(value: '', child: Text(l.inheritLatinFont)),
           for (final entry in latinFonts.entries)
             DropdownMenuItem(
               value: entry.key,
-              child: Text(entry.value, overflow: TextOverflow.ellipsis),
+              child: _LatinFontMenuItem(entry.key, entry.value),
             ),
         ],
         onChanged: fields.edited(
@@ -111,6 +197,32 @@ Widget fontSettings(
         ),
       ),
   ], collapsible: false);
+}
+
+class _LatinFontMenuItem extends StatelessWidget {
+  const _LatinFontMenuItem(this.fontKey, this.name);
+  final String fontKey, name;
+
+  @override
+  Widget build(BuildContext context) => PreviewFontFamilies(
+    latinFont: fontKey,
+    builder: (_, latin, _) => Row(
+      children: [
+        Flexible(
+          child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            AppLocalizations.of(context)!.latinFontSpecimen,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontFamily: latin, fontSize: 18),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 Widget layoutPresetSettings(

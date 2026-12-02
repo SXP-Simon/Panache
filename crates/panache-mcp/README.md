@@ -46,6 +46,25 @@ cargo build --locked --release -p panache-mcp
 
 开发构建从仓库读取字体和生成的 `app/web/prepare-text-worker.js`。移动可执行文件时，可将 `font_assets/` 和 `prepare-text-worker.js` 放在程序旁，或用 `PANACHE_FONT_DIR`、`PANACHE_MARKDOWN_WORKER` 指定位置。字体保留各自的[许可记录](../../assets/licenses/FONT-LICENSES.md)。
 
+### TeX 扩展包
+
+新稿省略 `tex_packages` 时会启用与工作台同源的默认内置包。可以直接写 `$\ce{2H2 + O2 ->[\Delta] 2H2O}$`，生成带条件的反应箭头。用 Markdown 反引号包住命令即可按字面打印。`tex_packages: []` 关闭扩展，普通公式仍可使用。
+
+如需自定义包，在 MCP 客户端的 `panache.env` 中设置 `PANACHE_MCP_TEX_PACKAGE_FILE`，值为运行 MCP 的电脑上的 JSON 文件绝对路径。支持[扩展包指南](../../docs/tex-packages.md)中的单包、包数组和 `{ "packages": [...] }`。只有请求查看或选用自定义包时才读取这个文件。MCP 与工作台各自配置扩展包，MCP 工具可按稿件选择包。
+
+普通分数等标准 TeX 可直接写。需要陌生的学科记号时，调用 `list_tex_packages` 查看内置包的用途和默认状态。可用 `query` 按主题、ID 或命令查一条写法示例，例如 `"变换对"` 或 `"Laplace transform"`；多个词需同时命中，命令精确命中时只返回该命令。默认已启用的内置包可直接使用。只有用户要使用自己配置的包时才传 `include_custom: true`。再传 `query: "sigarrow"` 可查到它的命令拼写和参数格式。没查到需要的命令时，确认用户想采用什么写法。比如选用[控制理论示例包](../../examples/tex-packages/control-theory.panache-tex.json)时，先让本地配置指向该文件，再用以下参数建稿。
+
+```json
+{
+  "markdown": "$U(s) \\sigarrow{G(s)} Y(s)$",
+  "tex_packages": ["panache.mhchem-arrows", {"custom": "community.control-theory"}]
+}
+```
+
+显式列表就是完整选择，按列表顺序加载。两个包定义同一命令时，后面的规则生效，保存回执会提示冲突。未知 ID、重复 ID、无效包或规则循环会在保存前报错。文件最多 256 KiB，包目录和每份稿件的选择各最多 32 个包、512 条规则，随稿保存的定义最多 512 KiB。
+
+包列表只能在建稿时指定。服务把所选定义保存到稿件中，之后的整节保存与局部替换沿用当时的定义。`save_section` 回执和 `read_section(view="summary")` 返回 `tex_package_ids`，按加载顺序排列。预览和导出读取指定版本已经整理好的文本。升级前的稿件继续使用空选择，修改或删除自定义包文件只影响之后新建的稿件。想使用另一套定义时，可读取原文创建新稿。
+
 ## 写稿、预览和复查
 
 只有一句「帮我做一份手写作业」时，先贴要写的内容。想打印，就用普通纸样做 PDF；想填在老师发的练习纸上，就用那张纸的照片；想把字放进海报，就用透明字迹，解开 ZIP 后取出 PNG。已经说清「用这段话做打印版」就可以直接开始。
@@ -56,9 +75,9 @@ cargo build --locked --release -p panache-mcp
 
 试验性的 `replace_section_text` 可按当前稿件版本替换已有节中的一整行，无需重传节内图片。整节的各块须用空行分隔，每块须为单行正文或已验证的独立内嵌图片。默认模式下，所有正文行只允许字母（含汉字）、数字和行内普通半角空格。即使只想改「春天」，另一段的「踏青真好。」也会因含句号触发下面的重试提示。
 
-旧值与新值须不同，默认各为 1–160 个字符。旧值须独占一行，并且在整节原文中只出现一次。例如，另一行的「初春天气」也含有「春天」，替换就会因匹配有歧义而被拒绝。目标节已有保存的手摆字形调整时也会拒绝。创建、追加或修改其他复杂内容可用 `save_section` 传完整原文；对已有节的小改字先尝试快捷替换，它会先检查当前正文有没有保存过手摆。
+旧值与新值须不同，默认各为 1–160 个字符。旧值须独占一行，并且在整节原文中只出现一次。例如，另一行的「初春天气」也含有「春天」，替换就会因匹配有歧义而被拒绝。目标节已有保存的手摆字形调整时也会拒绝。创建、追加或修改其他复杂内容可用 `save_section` 传完整原文；已知整节含公式、代码等复杂标记时，可直接读取同版原文。快捷替换会先核对整节结构与已保存的手摆。
 
-遇到普通标点或长行时，按回执原样重试 `replace_section_text`，加上 `retry_plain=true`。服务直接使用已存原稿，核对处理后的全文只变了目标行、内嵌图片数据完全一致后才保存。重试仍要求唯一的完整独立段、相同版本和引擎字数上限；支持的额外字符是 `，。！？；：、（）“”‘’,.!?;:()`。复杂标记、找不到的文字或目标有歧义时，保留原稿并核对具体位置。
+只有回执明确提示普通标点或长行可重试时，才原样重试 `replace_section_text`，加上 `retry_plain=true`。服务直接使用已存原稿，核对处理后的全文只变了目标行、内嵌图片数据完全一致后才保存。重试仍要求唯一的完整独立段、相同版本和引擎字数上限；支持的额外字符是 `，。！？；：、（）“”‘’,.!?;:()`。复杂标记、找不到的文字或目标有歧义时，保留原稿并核对具体位置。
 
 遇到手摆保护时，先告诉用户文字尚未修改、位置仍在原版。整节保存会重新排版，新版不会自动继承手摆。让用户选择保留现版，或允许重新排版后看预览。用户要求保持原位时，不能仅凭旧字形编号或相同的移动距离就声称位置已经恢复。明确同意重新排版后，可以按同一版本读全原文、保留其余内容，用相同版本号调用 `save_section` 并预览新版。若无法确保图片等内容能完整重存，应先告诉用户并保留原稿。
 
@@ -73,11 +92,11 @@ cargo build --locked --release -p panache-mcp
 | 工具 | 用法 |
 | --- | --- |
 | `list_fonts` | 按名称、文件名或来源（`bundled`、`user`、`system`）检索字体。默认 20 项，使用 `next_offset` 翻页。传入 `sample` 可在稿件的纸张上比较当前字体和一至两个候选字体。 |
-| `save_section` | 用 `markdown` 新建稿件。首次可传标题、字体、字号、纸样、墨色、种子和作业排版模式。返回 `draft_id`、版本号和节号。 |
+| `save_section` | 用 `markdown` 新建稿件。首次可传标题、字体、字号、纸样、墨色、种子和作业排版模式。返回 `draft_id`、版本号和节号。含公式或 TeX 命令的节还会返回 `formula_review`。若本次涉及这些内容，补上成稿页码和原尺寸 `region`，分别核对公式结构、字面命令和邻近内容。 |
 | `list_drafts` | 找回本地稿件和最新版本。每批 20 条，可传 `offset`。 |
 | `read_section` | `summary` 取版本、长度和样式；默认 `excerpt` 隐去正文中已识别的内嵌图片数据；`source` 读取精确 Markdown。后两种视图按字符分页，默认 1000 字，单次最多 4000 字。 |
 | `preview_handwriting` | 默认返回首页 PNG。用 `section`、`page` 查看指定节中的一页，两者从 1 开始。 |
-| `export_handwriting` | 按节顺序导出整份稿件，返回绝对路径、版本和实际页数。格式可选 `pdf` 或 `zip`，ZIP 从 `0.png` 开始编号。导出结果的 `review.unreviewed_pages` 按打印顺序列出缺少整页复盘的 `section`、`page`。只要求导出并列出缺单页时，直接转述回执。用户要求补验时，再按导出的版本和坐标调用 `preview_handwriting(view="review")` 建单。仅 ZIP 返回 `review.zip_pixels`，与该版各页最近一次整页检查单比对：`pages_matching_latest_review` 计相同页数，`different_pages` 列出像素不同的节内页码，`reviewed_pages_without_digest` 计有单但无摘要的页数。无单的页不参与比对；这些数字不表示用户已看过成品。 |
+| `export_handwriting` | 按节顺序导出整份稿件，返回绝对路径、版本和实际页数。格式可选 `pdf` 或 `zip`，ZIP 从 `0.png` 开始编号。导出结果的 `review.unreviewed_pages` 按打印顺序列出缺少整页复盘的 `section`、`page`。只要求导出并列出缺单页时，直接转述回执。用户要求补验时，再按导出的版本和坐标调用 `preview_handwriting(view="review")` 建单。PDF 的 `review.pdf_pixels` 和 ZIP 的 `review.zip_pixels` 都与该版各页最近一次整页检查单比对：`pages_matching_latest_review` 计相同页数，`different_pages` 列出像素不同的节内页码，`reviewed_pages_without_digest` 计有单但无摘要的页数。无单的页不参与比对。PDF 含底纸，若检查单来自透明预览，回执会标明 `not_compared_transparent_preview`。 上传底纸仍含透明像素的页会列入 `not_compared_translucent_pages`，因为 PDF 无法保留其透明度。像素匹配只说明成品与检查单中的图像一致。 |
 | `describe_controls` | 调参时可将参数直接放在 `changes` 内，也可写成 `{"changes":{"variation":{"perturb_theta_sigma":0.07}}}`。传 `{}` 列出参数组；只传 `group` 查看参数、单位、范围和枚举值。传 `group` 和 `draft_id` 读取当前保存版的实际值，另带 `revision` 可查指定版。行距和页面几何查 `layout`；底纸参考线校准不在该组。 |
 | `tune_handwriting` | 可在原稿上更新参考线、导入本机字体，并一次提交多项全稿参数，如 `{"ink_opacity":85,"word_spacing":2}`。`null` 恢复建稿时的设置。 |
 | `storage_usage` | 查询目录和逐稿用量，以及当前预算。 |
@@ -154,9 +173,11 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 
 1. 表格、无横线纸和画作均可排字。用户已指定位置或委托选位时，直接按意图排版。落字区有歧义时，简短问“要写在哪个栏，哪些地方留白？”若必填区域在画外，或失焦、遮挡、透视已使它无法定位，建稿前指出具体缺哪一块，请用户补拍该区域或确认只填可见部分。已明确要求只写正文时，直接填写可定位的正文区。
 2. 用 `save_section` 导入照片并保留版本号。用 `preview_handwriting(view="review")` 取得同一页的底纸、成品和叠图。整页复查图长边最多 900 像素，像素坐标以返回的 `photo_size` 为准。检查有字区域的横线、页眉、页边和需要保留的图案。
-3. 调用 `tune_handwriting(draft_id, expected_revision, paper_guides, note)` 在原照片上重排全文。至少给两条参考线，每条提供行号与左右端点。无横线纸也可以指定想写入的区域。传空数组恢复建稿时的校准。旧版本仍可回看；改写书写区域会重置冲突的边距覆盖，重新排版后需重新选字。
+3. 调用 `tune_handwriting(draft_id, expected_revision, paper_guides, note)` 在原照片上重排全文。沿整行书写时，从首个可写格的下边线起编号，量取每条横线自己的左右端点。纸张弯曲处可补最多 7 个中间测点，如 `{"row":0,"left":[32,96],"via":[[180,106]],"right":[365,91]}`。2 至 32 条参考线可覆盖整个书写区，跳行时保留实际行号。无横线纸也可以指定想写入的区域。传空数组恢复建稿时的校准。旧版本仍可回看；改写书写区域会重置冲突的边距覆盖，重新排版后需重新选字。
 4. 局部改动用 `preview_handwriting(view="layout", region=[[x,y],…])` 圈选字形中心，结果按页分批。把选中的 ID 和这次布局返回的版本交给 `adjust_glyphs`。用户点名要改哪几个字时，按 `ids` 的顺序传 `expected_texts`，例如 `ids=[4,6], expected_texts=["春","雨"]`。任一编号对应的文字不符，整批都不保存；版本冲突时重新查布局并定位。相同的字出现多次时，用上下文或位置区分。纯位置选区和旧客户端可以省略文字核对。同一原始行的文字用 `natural_line={"start":[x0,y0],"end":[x1,y1]}` 沿照片上的书写基线定位。默认保留原字号和字宽，短行留白；超长时可换行或扩大可用范围。多行需要统一缩放时使用相同的 `scale_percent`。`place_center` 平移字块；明确需要铺满四角时用 `target_quad`，回执给出纸面字形中心的最大主次轴伸缩比。局部字形还可分别调倾斜、浓度和笔画。调整后复查新版本。
 5. 用 `read_section(view="trajectory")` 回看该稿的近期操作、简短调整理由和按页记录的复盘指标。有下一页时，把 `next_cursor` 作为下一次调用的 `cursor`。把需要人判断的歧义带回当前会话；确定符合用途后导出同一版本。
+
+在横线底纸上交付作业时，用最终版本的 `view="image"` 看整页和 `ruled_row_check`。其中每行给出可见墨迹距上下印线的最小净空、首笔距本行可见左端的水平距离，以及字高占当地格高的比例。零净空表示紧邻，负值表示墨迹进入或越过印线边缘。先打开提示的原尺寸裁图，再对照缩进相同的几行、图前图后的字号和所有可疑行。纸线模糊、端点裁切或归行有歧义时应查看原纸。`view="review"` 将逐行读数保存在 `evidence.ruled_rows.rows`。已有同版整页检查的稿件，导出回执会列出疑似碰线或多行落入同一格的页码及检查单 ID。流程图预留整格时，`diagram_perspective_check.items[].ruling_positions` 可辅助核对图框四角和左右侧跨格数。
 
 要核对局部改动，用 `preview_handwriting(view="review", region=…, revision=新版本, compare_revision=旧版本)` 查看同一区域的底纸、改前和改后图。移动字块时还可用 `previous_region` 圈出旧位置。需要保护的文字或页眉可单独圈选复查。区域使用原尺寸成品像素。[局部坐标与测量示例](tool-design.md#局部改动的复查)
 
@@ -246,7 +267,7 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 
 普通作业导出后，`experience_reflection` 附上 `export_id` 和最多八个已检查页面的引用。如果同一页在之前的版本也有原生检查单，`earlier_reference` 会指向最近的已检查旧版。更多页面可通过 `read_section(view="review")` 查回。
 
-需要记录经验是否真的用在交付版时，可以在 `export_handwriting` 传可选的 `applied_experience_ids`（最多 16 个）。只填宿主已经按适用条件采用的经验，搜到但没用过的不填，也不必为这个字段额外检索。省略表示「未报告」；传 `[]` 表示「明确没用」。发布成功后，`experience_application` 回执说明实际保存的 ID（`basis="host_report"`）和忽略的项数。重复、未生效、已撤回或未知的 ID 不保存；全部无效或超出上限时不写采用记录，仍正常导出。记录按 `export_id` 关联到确切稿件和版本；它不改成稿、经验状态或检索排序，也不能证明经验带来了收益。
+需要记录经验是否真的用在交付版时，可以在 `export_handwriting` 传可选的 `applied_experience_ids`（最多 16 个）。只填宿主已经按适用条件采用的经验，搜到但没用过的不填，也不必为这个字段额外检索。省略表示「未报告」；传 `[]` 表示「明确没用」。发布成功后，`experience_application` 回执说明实际保存的 ID（`basis="host_report"`）和忽略的项数。 文本回执同步给出已记录的 ID 和忽略项数，也显示明确未采用或声明未入档的情况。重复、未生效、已撤回或未知的 ID 不保存；全部无效或超出上限时不写采用记录，仍正常导出。记录按 `export_id` 关联到确切稿件和版本；它不改成稿、经验状态或检索排序，也不能证明经验带来了收益。
 
 已知经验 ID 时，`read_homework_experience` 的 `applications` 返回 `basis="host_report"`、声明采用这条经验的已发布导出数 `reported_exports`，以及最近最多 20 次的 `items`（`export_id`、`draft_id`、`revision` 和分页用的 `seq`）。同一导出重复填同一 ID 只计一次；同一版本的两次导出分别计数。把这一页的 `applications.next_after` 传给 `applications_after` 可看更早的交付，原有 `after` 仍只翻验证记录 `cases`。退役不会擦掉历史声明；零条声明不等于从来没用。只有按 ID 审计时能看到这项统计，不进入检索结果或排序。
 
@@ -266,8 +287,11 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 1. 用 `save_section` 准备初稿。`read_rsi_policy({})` 列出策略版本，初始版本为 `pilot-v1`。用 `start_rsi_task` 提交稿号、起始版本、目标、策略 ID 和实际的 `decision_provider`。任务固定使用当时的规则。
 2. 用 `advance_rsi_task` 传当前 `expected_step`（初始为 0）。`request_evidence` 写明要消除的疑问。用 `preview_handwriting` 传同一 `rsi_task_id` 和明确的稿件版本，查看图像、布局或局部裁剪并取得 `evidence_id`。整页检查也可直接引用同稿同版已有的 `review_id`，其首次入档时间见 `filed_at_revision`。任务预览单据只在本任务有效，每个任务最多 64 份。设置 `PANACHE_MCP_PRESERVE_REVIEWS=1` 的连接可以查旧单、引用旧单，或省略 `rsi_task_id` 临时看图。
 3. `revise` 引用同版的 `review_ids`、理由、预期变化和一个编辑工具。调用该工具时在 `rsi_decision_id` 传回 `decisions` 末项的 `decision_id`，并使用该稿的当前版本。该工具写入新版本时，同一笔事务会把新版登记为候选。如果回执显示设置已相同且版本号未变，可以沿用当前候选继续审阅。
-4. 从 `candidate_revisions` 中选择满足目标的一版，以 `select` 提交其检查证据和取舍。调用 `export_handwriting` 时，将回执中的 `selected_revision` 作为 `revision` 传入。目标无法满足时用 `stop` 记录未解问题。最后一个决策名额留给选择或停止。重连后用 `read_rsi_task` 和保存的任务 ID 读取决策、预览参数与摘要，或用 `read_section(view=review)` 查整页单据。局部裁剪可按原参数重绘；将返回图片的 Base64 字符串做 SHA-256，即可与当时的图片摘要核对。
-5. 用 `publish_rsi_policy` 引用父策略和已结束、有证据的源任务，写明下一版的执行、审阅、成稿选择、实验选择规则和预算。后续任务显式选用新版本。用 `validate_rsi_policy` 记录新版本在独立稿件上的实测结论、失败和局限；用 `read_rsi_policy` 查回这些宿主评估及对应任务。
+4. 从 `candidate_revisions` 中选择满足目标的一版，以 `select` 提交其检查证据和取舍。将选稿回执里的 `export_arguments` 传给 `export_handwriting`，可另加所需格式。传入 `rsi_task_id` 时，服务核对稿号和任务选中的版本，省略 `revision` 就用选定版。无选稿或版本不一致的请求会在生成文件前拒绝；普通导出仍可省略任务号。目标无法满足时用 `stop` 记录未解问题。最后一个决策名额留给选择或停止。重连后用 `read_rsi_task` 和保存的任务 ID 读取选稿导出参数、决策及预览摘要，或用 `read_section(view=review)` 查整页单据。局部裁剪可按原参数重绘；将返回图片的 Base64 字符串做 SHA-256，即可与当时的图片摘要核对。
+5. 用 `read_rsi_task` 的 `deliveries` 区分选稿与交付：按发布顺序列出该任务成功发布的导出 ID、版本和格式。`pixel_matched` 表示每一页的渲染像素都与同版整页检查单匹配；ZIP 启用柔化时核对的是柔化前像素，不代表成稿质量。
+6. 用 `publish_rsi_policy` 引用父策略和已结束、有证据的源任务，写明新版规则与预算。用 `validate_rsi_policy` 提交已结束且引用证据的 `task_ids`。每组内稿号和案例都不能重复，本版及祖先策略的源稿和相同起始案例也不能用于验证。`conclusion` 是宿主判断；`observed` 是验证时的服务端统计，每个任务只计一次交付，`pixel_matched_deliveries` 只要求有一次导出与检查单匹配。完整报告也会列出首次发布就匹配的任务数 `first_pixel_matched_deliveries`、已发布文件总数 `published_exports` 和发布多个文件的任务数 `tasks_with_multiple_published_exports`。未发布的文件不计入；同一任务同时导出 PDF 和 ZIP 也算多个文件，不能据此判断是否返工。历史报告不补写。像素匹配不能替代按题意核对首份成稿。
+7. 与父策略做 A/B 时，为每个留出案例创建两份独立稿件，显式使用相同的 `style.seed`（默认随机），再把父策略的任务作为 `baseline_task_ids` 提交。任务启动时将该版的样式、调参值、纸张布局及按节号排列的原文做规范 JSON 的 SHA-256，保存为 `case_fingerprint`；稿号、标题、版本号和日期不参与。`paired_comparison` 仅比较两组共有的起始案例，`delta` 为新版减父版；`paired_case_count` 中有 `isolated_draft_pairs` 对独立稿、`shared_draft_pairs` 对同稿。无指纹的旧任务只能按稿号与同样无指纹的旧任务配对。
+8. `read_rsi_policy({})` 的 `policy_summaries` 列出验证次数；`latest_summary` 仅含 `tasks`、`delivered`、`pixel_matched_deliveries`、`mean_steps` 和 `has_paired_comparison`。尚无验证或最近报告没有 `observed` 时为 `null`。传入 `policy_id` 可读含 `observed` 和可选 `paired_comparison` 的完整报告。
 
 需要验收指引时，调用 `read_rsi_policy({"policy_id":"pilot-v1","include_evidence_guide":true})`，并记录响应的 `evidence_guide.version`。回放时传入 `evidence_guide_version` 可读取同一版。按任务选择 `checks` 中的项目，例如按 `formula_rendering` 从原尺寸成稿读回分式，按 `mixed_content_projection` 对照图表两端与附近纸纹，按 `focus_and_contrast` 检查不同区域的纸色和笔迹。将调用参数补上实际稿号、候选版本和节页，裁区按 `region_from` 取得。[实拍作业指引](evidence-guide-v2.json) · [首版指引](evidence-guide-v1.json)
 
@@ -277,6 +301,12 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 
 ```sh
 uv run --script crates/panache-mcp/tests/smoke.py target/release/panache-mcp --out output/pdf
+```
+
+TeX 扩展包回归需要 Poppler 的 `pdfimages`。脚本通过 stdio 验证包选择、续写与重连，并对照预览、PDF 和 ZIP 页面像素。可另传 `--baseline` 和 `--baseline-worker` 指定升级前的可执行文件和 Worker，验证旧稿。
+
+```sh
+uv run --script crates/panache-mcp/tests/tex_packages.py target/release/panache-mcp --out output/tex
 ```
 
 用独立的 stdio 会话验证经验候选的交付回执、跨会话检索和撤下。先用 `python3 scripts/build-text-worker.py` 构建 Markdown worker，再运行：

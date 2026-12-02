@@ -55,13 +55,13 @@
 <img class="app-mark" src="{{ asset('app-icon.png') }}" width="512" height="512" alt="{{ 'Panache app icon' if en else 'Panache 应用图标' }}">
 </section>
 <section class="journal-band"><div class="wrap journal-feature">
-{% for path,picture in [('journal/ink-on-paper',demo_poster),('journal/iris-and-ink','poem.webp')] %}
+{% for path,picture in [('journal/photo-homework','examples/process-states-dcae4fb2a3de.webp'),('journal/ink-on-paper',demo_poster)] %}
 <a href="{{ local(path) }}"><div class="paper-thumb"><img src="{{ asset(picture) }}" loading="lazy" alt=""></div><h2>{{ titles[path] }}</h2></a>
 {% endfor %}
 </div></section>
 {% include "gallery.html" %}
 <section class="resources wrap"><h2>{{ 'Guides' if en else '使用手册' }}</h2><div class="resource-grid">
-{% for path in ['guide/getting-started','guide/parameters','self-hosting/docker'] %}
+{% for path in ['guide/getting-started','guide/photo-paper','guide/tex-packages','guide/ai-client','guide/parameters','self-hosting/docker'] %}
 <a href="{{ local(path) }}">{{ titles[path] }} ↗</a>{% endfor %}</div></section>
 <section class="support wrap" id="support" aria-labelledby="support-title">
   <h2 id="support-title">{{ 'Support Simon' if en else '支持作者' }}</h2>
@@ -96,7 +96,6 @@
 </form><p aria-live="polite" data-status></p><ul data-results></ul>{% endif %}
 {% if key=='journal/iris-and-ink' %}<figure class="poem"><img src="{{ asset('poem.webp') }}" alt="{{ 'Full manuscript in Zhi Mang Xing' if en else '完整的三节行书诗稿' }}"></figure>{% include "gallery.html" %}{% endif %}
 {% if key=='journal/paper-studies' %}<figure class="poem"><a href="{{ asset('panache-custom-background.webp') }}"><img src="{{ asset('panache-custom-background.webp') }}" alt="{{ 'Two original paper backgrounds beside the completed handwritten pages' if en else '两张校用纸底图与生成后的手稿并排对照' }}"></a></figure>{% endif %}
-{% if key=='guide/layout-markers' %}<figure class="poem"><a href="{{ asset('panache-showcase.webp') }}"><img loading="lazy" src="{{ asset('panache-showcase.webp') }}" alt="{{ 'Handwritten circuit, matrix, probability table and calculus on ruled paper' if en else '横线纸上的手写电路、矩阵、概率表格与微积分' }}"></a></figure>{% endif %}
 </article></div>
 {% endif %}
 </main>

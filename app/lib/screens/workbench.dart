@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
@@ -20,6 +21,8 @@ import 'dialogs/paper_area_dialog.dart';
 import '../utils/image_data.dart';
 import '../utils/image_markers.dart';
 import 'dialogs/text_tools_dialogs.dart';
+import 'dialogs/tex_packages_dialog.dart';
+import 'dialogs/tex_packages/guide_dialog.dart';
 import 'dialogs/text_preview_dialog.dart';
 import '../models/upload.dart';
 import '../services/illustration_import.dart';
@@ -631,6 +634,10 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     images: w.images,
     onEditImage: editImage,
     onOpenGuide: () => selectDestination(1),
+    texPackagesLocked: w.busy,
+    activeTexPackageCount: w.activeTexPackages.length,
+    onOpenTexPackages: texPackagesDialog,
+    onOpenTexGuide: texPackagesGuideDialog,
     guideUnread: widget.guideUnread,
     onUndo: () {
       final text = preparation.undoText(editor.text);
@@ -686,6 +693,13 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
           locked ? null : prepareTextDialog,
           identifier: 'prepare-text',
           description: l.prepareTextHelp,
+        ),
+        EditorAction(
+          l.texPackages,
+          Icons.extension_outlined,
+          locked ? null : texPackagesDialog,
+          identifier: 'tex-packages',
+          description: l.texPackagesHelp,
         ),
         EditorAction(
           l.letter,
@@ -919,14 +933,53 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     if (mounted && base != null) await action(() => w.setBase(base));
   }
 
+  void openTexPackagesFromGuide({int initialTabIndex = 0}) {
+    if (locked) return;
+    openGuideTarget(GuideTarget.editor);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(texPackagesDialog(initialTabIndex: initialTabIndex));
+      }
+    });
+  }
+
+  Future<void> texPackagesGuideDialog() async {
+    if (locked) return;
+    await showTexPackagesGuideDialog(context, w.allTexPackages);
+  }
+
+  Future<void> texPackagesDialog({int initialTabIndex = 0}) async {
+    if (locked) return;
+    await showTexPackagesDialog(
+      context,
+      workspace: w,
+      initialTabIndex: initialTabIndex,
+      onPickJsonFile: () async {
+        final file = await pick(['json']);
+        return file == null ? null : utf8.decode(file.bytes);
+      },
+      onSaveJsonFile: (filename, content) => saveBytes(
+        utf8.encode(content),
+        'json',
+        name: filename.substring(0, filename.length - '.json'.length),
+      ),
+      onInsertText: insert,
+    );
+  }
+
   Future<void> prepareTextDialog() async {
     if (locked) return;
     final mode = await showPrepareTextDialog(
       context,
       initialMode: preparation.tableMode,
+      activePackages: w.activeTexPackages,
+      onManagePackages: () async {
+        await texPackagesDialog();
+        return w.activeTexPackages;
+      },
     );
     if (!mounted || mode == null || locked) return;
-    await preparation.run(mode, english: english);
+    await preparation.run(mode, english: english, packages: w.activeTexPackages);
   }
 
   Future<void> letterDialog() async {
@@ -942,6 +995,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   Future<void> textPreview() => showTextPreviewDialog(
     context,
     text: editor.text,
+    packages: w.activeTexPackages,
     onOpenLink: (uri) => unawaited(launchUrl(uri)),
   );
 
@@ -990,7 +1044,14 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   }
 
   Widget information() => destination == 1
-      ? WorkbenchGuide(onOpen: openGuideTarget)
+      ? WorkbenchGuide(
+          onOpen: openGuideTarget,
+          activeTexPackageCount: w.activeTexPackages.length,
+          onOpenTexPackages: () => openTexPackagesFromGuide(),
+          onOpenTexPlayground: () =>
+              openTexPackagesFromGuide(initialTabIndex: 2),
+          onOpenTexGuide: texPackagesGuideDialog,
+        )
       : WorkbenchInformation(
           updates: widget.updates,
           onReload: reloadUpdatedWeb,

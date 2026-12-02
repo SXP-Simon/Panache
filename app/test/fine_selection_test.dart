@@ -40,6 +40,7 @@ void main() {
       color: 0xff336699,
       thickness: 1,
       softness: 2,
+      opacityRamp: null,
       warp: (1.0, 0.1, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0),
     );
     final edits = <int, FineAdjustment>{
@@ -59,6 +60,7 @@ void main() {
       color: null,
       thickness: -2,
       softness: 0,
+      opacityRamp: null,
       warp: null,
     ));
     expect(changed.last, (
@@ -71,6 +73,7 @@ void main() {
       color: 0xff336699,
       thickness: -2,
       softness: 2,
+      opacityRamp: null,
       warp: previous.warp,
     ));
     expect(edits, {7: previous, 8: defaultFineAdjustment(8)});

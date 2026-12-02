@@ -1,5 +1,6 @@
 use super::*;
-use crate::{Style, storage::Storage};
+use crate::Style;
+use crate::drafts::NewDraft;
 use serde::de::DeserializeOwned;
 use tempfile::TempDir;
 
@@ -7,7 +8,6 @@ fn fixture() -> Result<(TempDir, Drafts)> {
     let home = tempfile::tempdir()?;
     std::fs::create_dir(home.path().join("exports"))?;
     let drafts = Drafts::open(home.path())?;
-    Storage::open(home.path(), &drafts)?;
     Ok((home, drafts))
 }
 
@@ -17,7 +17,7 @@ fn args<T: DeserializeOwned>(data: Value) -> T {
 
 fn draft(db: &Drafts, text: &str, pixels: &str) -> Result<Value> {
     let save = args(json!({"markdown":text}));
-    let result = db.save(&save, text, Some(&Style::default()), None, None)?;
+    let result = db.save(&save, text, Some(NewDraft::style_only(&Style::default())))?;
     let id = result["draft_id"].as_str().unwrap();
     make_case(db, id, 1, pixels)
 }
@@ -219,7 +219,7 @@ fn source_evidence_and_export_must_match_and_a_bad_batch_rolls_back() -> Result<
     let early = draft(&db, "unfinished", "early")?;
     let id = early["draft_id"].as_str().unwrap();
     let save = args(json!({"draft_id":id,"section":1,"expected_revision":1,"markdown":"repaired"}));
-    db.save(&save, "repaired", None, None, None)?;
+    db.save(&save, "repaired", None)?;
     let final_case = make_case(&db, id, 2, "final")?;
     let mut req = record(&final_case, "table");
     req["rules"][0]["reviews"]
@@ -346,6 +346,70 @@ fn instruction_identity_preserves_case_and_internal_whitespace() -> Result<()> {
 }
 
 #[test]
+fn recording_reports_only_normalized_extra_tags_on_the_rules_that_have_them() -> Result<()> {
+    let (_home, db) = fixture()?;
+    let source = draft(&db, "source", "source")?;
+    let mut request = record(&source, " Formula ");
+    let canonical = db.record_experience(args(request.clone()))?;
+    assert!(canonical.get("canonical_topics").is_none());
+    assert!(canonical["rules"][0].get("extra_tags").is_none());
+
+    let mut narrower = request["rules"][0].clone();
+    narrower["tags"] = json!([" Formula ", " Matrix ", "matrix"]);
+    request["rules"].as_array_mut().unwrap().push(narrower);
+    let mixed = db.record_experience(args(request))?;
+    assert_eq!(mixed["canonical_topics"], json!(topic::CANONICAL));
+    assert!(mixed["rules"][0].get("extra_tags").is_none());
+    assert_eq!(mixed["rules"][1]["extra_tags"], json!(["matrix"]));
+    Ok(())
+}
+
+#[test]
+fn validation_matches_structural_topics_and_prefers_rules_without_extra_tags() -> Result<()> {
+    let (_home, db) = fixture()?;
+    let source = draft(&db, "source", "source")?;
+    let page = draft(&db, "independent formula", "formula-page")?;
+    let add = |tags: &[&str]| -> Result<Value> {
+        let mut req = record(&source, tags[0]);
+        req["rules"][0]["tags"] = json!(tags);
+        Ok(db.record_experience(args(req))?["rules"][0]["rule_id"].clone())
+    };
+    let offer = || {
+        db.validation_opportunity(
+            page["draft_id"].as_str().unwrap(),
+            1,
+            page["export_id"].as_str().unwrap(),
+            &[json!({"section":1,"page":1,"reference":page["reviews"][0],
+                "pixel_sha256":"formula-page","tags":["homework","formula"]})],
+        )
+    };
+
+    for tags in [
+        &["homework", "table", "alignment"][..],
+        &["homework", "formula", "photographed-paper"],
+        &["homework"],
+        &["homework", "misc"],
+        &["misc"],
+    ] {
+        add(tags)?;
+    }
+    assert!(offer()?.is_none());
+
+    let matrix = add(&["homework", "formula", "matrix"])?;
+    let candidate = offer()?.unwrap();
+    assert_eq!(candidate["read_candidate"]["arguments"]["rule_id"], matrix);
+    assert_eq!(candidate["matched_tags"], json!(["formula", "homework"]));
+    assert_eq!(candidate["extra_tags"], json!(["matrix"]));
+
+    let exact = add(&["homework", "formula"])?;
+    let candidate = offer()?.unwrap();
+    assert_eq!(candidate["read_candidate"]["arguments"]["rule_id"], exact);
+    assert_eq!(candidate["matched_tags"], json!(["formula", "homework"]));
+    assert!(candidate.get("extra_tags").is_none());
+    Ok(())
+}
+
+#[test]
 fn offers_one_pending_rule_for_a_published_independent_review() -> Result<()> {
     let (_home, db) = fixture()?;
     let source = draft(&db, "source", "source")?;
@@ -354,7 +418,7 @@ fn offers_one_pending_rule_for_a_published_independent_review() -> Result<()> {
     let draft_id = revision_one["draft_id"].as_str().unwrap();
     let save =
         args(json!({"draft_id":draft_id,"section":1,"expected_revision":1,"markdown":"fixed"}));
-    db.save(&save, "fixed", None, None, None)?;
+    db.save(&save, "fixed", None)?;
     let fixed = make_case(&db, draft_id, 2, "after")?;
     let clean = draft(&db, "independent clean layout", "clean")?;
     let id = db.record_experience(args(record(&source, "formula")))?["rules"][0]["rule_id"].clone();

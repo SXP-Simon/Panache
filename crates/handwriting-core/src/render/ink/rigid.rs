@@ -4,22 +4,28 @@ use image::Pixel;
 pub(in crate::render) struct RigidPlacement<'a> {
     pub origin: (i32, i32),
     pub align_to_rulings: bool,
+    pub protect_lines: bool,
     pub table_edge: &'a mut [i32],
 }
 
-pub(in crate::render) fn paint_math_unit(
-    canvas: &mut RgbaImage,
+struct RigidInk {
+    cx: f32,
+    cy: f32,
+    dx: f32,
+    dy: f32,
+    angle: f32,
+    bounds: (f32, f32, f32, f32),
+    fill: Rgba<u8>,
+}
+
+fn place(
+    canvas: &RgbaImage,
     mask: &GrayImage,
-    placement: RigidPlacement<'_>,
+    origin: (i32, i32),
+    align_to_rulings: bool,
     p: &Parameters,
     rng: &mut ChaCha8Rng,
-    cancel: &Cancellation,
-) -> Result<()> {
-    let RigidPlacement {
-        origin,
-        align_to_rulings,
-        table_edge,
-    } = placement;
+) -> RigidInk {
     let cx = (mask.width() - 1) as f32 / 2.;
     let cy = (mask.height() - 1) as f32 / 2.;
     let sampled_angle = normal(rng, p.perturb_theta_sigma);
@@ -68,6 +74,121 @@ pub(in crate::render) fn paint_math_unit(
         (p.fill[2] as f32 + ink).clamp(0., 255.) as u8,
         p.fill[3],
     ]);
+    RigidInk {
+        cx,
+        cy,
+        dx,
+        dy,
+        angle,
+        bounds: b,
+        fill,
+    }
+}
+
+pub(in crate::render) fn paint_math_unit(
+    canvas: &mut RgbaImage,
+    mask: &GrayImage,
+    placement: RigidPlacement<'_>,
+    p: &Parameters,
+    rng: &mut ChaCha8Rng,
+    cancel: &Cancellation,
+) -> Result<()> {
+    let RigidPlacement {
+        origin,
+        align_to_rulings,
+        protect_lines,
+        table_edge,
+    } = placement;
+    let ink = place(canvas, mask, origin, align_to_rulings, p, rng);
+    let (sin, cos) = ink.angle.sin_cos();
+    let offset_x = origin.0 as f32 + ink.dx;
+    let offset_y = origin.1 as f32 + ink.dy;
+    // A bilinear tap reaches one source pixel beyond its center on each axis.
+    let fringe = cos.abs() + sin.abs();
+    let (x0, y0, x1, y1) = ink.bounds;
+    let left = (offset_x + x0 - fringe).max(p.left_margin).max(0.).ceil() as u32;
+    let top = (offset_y + y0 - fringe).max(p.top_margin).max(0.).ceil() as u32;
+    let right = (offset_x + x1 + fringe)
+        .min(canvas.width() as f32 - 1. - p.effective_right_margin().max(0.))
+        .floor() as u32;
+    let bottom = (offset_y + y1 + fringe)
+        .min(canvas.height() as f32 - 1. - p.bottom_margin.max(0.))
+        .floor() as u32;
+    for y in top..=bottom {
+        if (y - top).is_multiple_of(32) {
+            cancel.check()?;
+        }
+        let ry = y as f32 - offset_y - ink.cy;
+        for x in left..=right {
+            let rx = x as f32 - offset_x - ink.cx;
+            let sx = rx * cos - ry * sin + ink.cx;
+            let sy = rx * sin + ry * cos + ink.cy;
+            let mut alpha = coverage::sample_coverage(mask, sx.into(), sy.into());
+            if protect_lines && (1..128).contains(&alpha) {
+                alpha = alpha.max(wire_center(mask, sx, sy));
+            }
+            if alpha == 0 {
+                continue;
+            }
+            coverage::blend_coverage(&mut canvas[(x, y)], ink.fill, alpha);
+            // Table clearance follows the transformed mask even when the pen is transparent.
+            if let Some(edge) = table_edge.get_mut(x as usize) {
+                *edge = (*edge).max(y as i32 + 1);
+            }
+        }
+    }
+    Ok(())
+}
+
+// A subpixel wire can cross a pixel between adjacent raster centers. Restore
+// the coverage of that line segment only within its one-pixel-wide core.
+fn wire_center(mask: &GrayImage, x: f32, y: f32) -> u8 {
+    let (ix, iy) = (x.floor() as i32, y.floor() as i32);
+    let (fx, fy) = (x - ix as f32, y - iy as f32);
+    let core = |dx: i32, dy: i32| {
+        mask.get_pixel_checked((ix + dx) as u32, (iy + dy) as u32)
+            .is_some_and(|p| p[0] >= 128)
+    };
+    let (a, b, c, d) = (core(0, 0), core(1, 0), core(0, 1), core(1, 1));
+    let diagonal = 0.5 * std::f32::consts::SQRT_2;
+    let inside = (a && b && fy <= 0.5)
+        || (c && d && fy >= 0.5)
+        || (a && c && fx <= 0.5)
+        || (b && d && fx >= 0.5)
+        || (a && d && (fx - fy).abs() <= diagonal)
+        || (b && c && (fx + fy - 1.).abs() <= diagonal);
+    let near = |dx: f32, dy: f32| dx * dx + dy * dy <= 0.25;
+    let cap = (a && near(fx, fy))
+        || (b && near(1. - fx, fy))
+        || (c && near(fx, 1. - fy))
+        || (d && near(1. - fx, 1. - fy));
+    if inside || cap { 128 } else { 0 }
+}
+
+// Preserve tile coordinates of saved fine-edit documents.
+pub(in crate::render) fn legacy_paint_math_unit(
+    canvas: &mut RgbaImage,
+    mask: &GrayImage,
+    placement: RigidPlacement<'_>,
+    p: &Parameters,
+    rng: &mut ChaCha8Rng,
+    cancel: &Cancellation,
+) -> Result<()> {
+    let RigidPlacement {
+        origin,
+        align_to_rulings,
+        table_edge,
+        ..
+    } = placement;
+    let RigidInk {
+        cx,
+        cy,
+        dx,
+        dy,
+        angle,
+        fill,
+        ..
+    } = place(canvas, mask, origin, align_to_rulings, p, rng);
     let (sin, cos) = angle.sin_cos();
     let project = |x: u32, y: u32| {
         let (rx, ry) = (x as f32 - cx, y as f32 - cy);
@@ -145,6 +266,7 @@ mod tests {
                 RigidPlacement {
                     origin: (42, 44),
                     align_to_rulings: false,
+                    protect_lines: true,
                     table_edge: &mut table_edge,
                 },
                 &p,
@@ -155,15 +277,60 @@ mod tests {
             let ink = GrayImage::from_fn(canvas.width(), canvas.height(), |x, y| {
                 Luma([canvas[(x, y)][3]])
             });
-            assert_eq!(
-                table_edge.into_iter().max(),
-                ink.enumerate_pixels()
-                    .filter(|(_, _, p)| p[0] > 0)
-                    .map(|(_, y, _)| y as i32 + 1)
-                    .max()
-            );
-            let labels = connected_components(&ink, Connectivity::Eight, Luma([0]));
+            for (x, bottom) in table_edge.into_iter().enumerate() {
+                let last = (0..ink.height()).rfind(|&y| ink[(x as u32, y)][0] > 0);
+                assert_eq!(bottom, last.map_or(0, |y| y as i32 + 1));
+            }
+            assert!(ink.pixels().any(|p| (1..=127).contains(&p[0])));
+            let visible = GrayImage::from_fn(ink.width(), ink.height(), |x, y| {
+                Luma([u8::from(ink[(x, y)][0] >= 40)])
+            });
+            let labels = connected_components(&visible, Connectivity::Eight, Luma([0]));
             assert_eq!(labels.pixels().map(|p| p[0]).max(), Some(2), "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn unrotated_mask_scales_partial_coverage_by_pen_opacity() {
+        let mask = GrayImage::from_raw(5, 1, vec![0, 64, 127, 192, 255]).unwrap();
+        let mut p = Parameters {
+            left_margin: 0.,
+            right_margin: 0.,
+            top_margin: 0.,
+            bottom_margin: 0.,
+            word_spacing: 0.,
+            fill: [10, 20, 30, 128],
+            perturb_theta_sigma: 0.,
+            perturb_x_sigma: 0.,
+            perturb_y_sigma: 0.,
+            ink_depth_sigma: 0.,
+            ..Default::default()
+        };
+        for (opacity, expected) in [
+            (255, [0, 64, 127, 192, 255]),
+            (128, [0, 32, 64, 96, 128]),
+            (1, [0, 0, 0, 1, 1]),
+            (0, [0; 5]),
+        ] {
+            p.fill[3] = opacity;
+            let mut canvas = RgbaImage::new(5, 1);
+            let mut edge = [0; 5];
+            paint_math_unit(
+                &mut canvas,
+                &mask,
+                RigidPlacement {
+                    origin: (0, 0),
+                    align_to_rulings: false,
+                    protect_lines: false,
+                    table_edge: &mut edge,
+                },
+                &p,
+                &mut ChaCha8Rng::seed_from_u64(0),
+                &Cancellation::default(),
+            )
+            .unwrap();
+            assert_eq!(canvas.pixels().map(|p| p[3]).collect::<Vec<_>>(), expected);
+            assert_eq!(edge, [0, 1, 1, 1, 1]);
         }
     }
 
@@ -194,6 +361,7 @@ mod tests {
                 RigidPlacement {
                     origin: (60, 70),
                     align_to_rulings: true,
+                    protect_lines: false,
                     table_edge: &mut [],
                 },
                 &p,

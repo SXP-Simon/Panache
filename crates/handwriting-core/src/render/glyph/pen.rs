@@ -1,19 +1,24 @@
 //! 2026-10-24：数学连接笔画采样所选主字体；轻微曲线固定端点，不改变公式拓扑。
 use super::{Glyph, Glyphs, Path};
 use crate::Result;
+use crate::text::ArrowKind;
 use image::GrayImage;
 
+pub(super) mod greek;
 mod sample;
 
 pub(super) struct MathPen {
     width: f32,
     axis: f32,
     height: f32,
+    lower: f32,
+    cap: f32,
     slant: f32,
     chevrons: [Option<GrayImage>; 2],
     pub(super) root: super::radical::RootShape,
     pub naturalness: f32,
     pub seed: u64,
+    pub(super) legacy_mask: bool,
 }
 
 impl MathPen {
@@ -26,10 +31,13 @@ impl MathPen {
         };
         let width = (source.width() as f32 * size / 96.).round().max(3.) as u32;
         let height = (source.height() as f32 * size / 96.).round().max(3.) as u32;
-        let mut mask =
-            image::imageops::resize(source, width, height, image::imageops::FilterType::Triangle);
-        // 2026-10-24：缩小字体原笔画时保留墨迹，不能把草写尖角平均成断续小点。
-        if size < 96. {
+        let mut mask = if size < 96. && !self.legacy_mask {
+            super::stroke::resize_coverage(source, width, height)
+        } else {
+            image::imageops::resize(source, width, height, image::imageops::FilterType::Triangle)
+        };
+        // Recreate the original chevron width and tile bounds in saved layouts.
+        if size < 96. && self.legacy_mask {
             for (x, y, p) in source.enumerate_pixels() {
                 let xx = x * width / source.width();
                 let yy = y * height / source.height();
@@ -77,36 +85,18 @@ impl MathPen {
         let h = (self.height * size * 0.33).max(2.5);
         let w = (size * (self.height + 0.18)).max(6.);
         let mut paths: Vec<Vec<(f32, f32)>> = Vec::new();
-        let mut width = w;
+        let width;
         match c {
             '¬' => {
                 width = w * 0.76;
                 paths.push(vec![(0., axis), (width, axis), (width, axis + h * 0.8)]);
             }
-            '→' | '←' | '↔' | '⇒' | '⇐' | '⇔' => {
-                let double = "⇒⇐⇔".contains(c);
-                let left = "←↔⇐⇔".contains(c);
-                let right = "→↔⇒⇔".contains(c);
-                let head = w * 0.28;
-                let separation = (h * 0.42).max(self.thickness(size) + 1.2);
-                for y in if double {
-                    vec![axis - separation, axis + separation]
-                } else {
-                    vec![axis]
-                } {
-                    let inset = if double { head * separation / h } else { 0. };
-                    paths.push(vec![
-                        (if left { inset } else { 0. }, y),
-                        (w - if right { inset } else { 0. }, y),
-                    ]);
-                }
-                if left {
-                    paths.push(vec![(head, axis - h), (0., axis), (head, axis + h)]);
-                }
-                if right {
-                    paths.push(vec![(w - head, axis - h), (w, axis), (w - head, axis + h)]);
-                }
-            }
+            '→' => return self.arrow(ArrowKind::Right, size, w).map(Some),
+            '←' => return self.arrow(ArrowKind::Left, size, w).map(Some),
+            '↔' => return self.arrow(ArrowKind::Both, size, w).map(Some),
+            '⇒' => return self.arrow(ArrowKind::DoubleRight, size, w).map(Some),
+            '⇐' => return self.arrow(ArrowKind::DoubleLeft, size, w).map(Some),
+            '⇔' => return self.arrow(ArrowKind::DoubleBoth, size, w).map(Some),
             '≤' | '≥' => {
                 width = w * 0.74;
                 let center = axis - h * 0.35;
@@ -133,12 +123,60 @@ impl MathPen {
             }
             _ => unreachable!(),
         }
-        for path in &mut paths {
+        self.slant_paths(axis, &mut paths);
+        Ok(Some(self.draw(size, width + size * 0.08, &paths)?))
+    }
+
+    pub(super) fn arrow(&self, kind: ArrowKind, size: f32, w: f32) -> Result<Glyph> {
+        use ArrowKind::*;
+        let axis = self.axis * size;
+        let h = (self.height * size * 0.33).max(2.5);
+        let head = (size * (self.height + 0.18)).max(6.) * 0.28;
+        let sep = (h * 0.42).max(self.thickness(size) + 1.2);
+        let mut paths = Vec::new();
+        if kind == Equilibrium {
+            paths.push(vec![
+                (0., axis - sep),
+                (w, axis - sep),
+                (w - head, axis - sep - h),
+            ]);
+            paths.push(vec![
+                (w, axis + sep),
+                (0., axis + sep),
+                (head, axis + sep + h),
+            ]);
+        } else {
+            let left = matches!(kind, Left | Both | DoubleLeft | DoubleBoth);
+            let right = matches!(kind, Right | Both | DoubleRight | DoubleBoth);
+            let double = matches!(kind, DoubleRight | DoubleLeft | DoubleBoth);
+            if double {
+                let inset = head * sep / h;
+                for y in [axis - sep, axis + sep] {
+                    paths.push(vec![
+                        (if left { inset } else { 0. }, y),
+                        (w - if right { inset } else { 0. }, y),
+                    ]);
+                }
+            } else {
+                paths.push(vec![(0., axis), (w, axis)]);
+            }
+            if left {
+                paths.push(vec![(head, axis - h), (0., axis), (head, axis + h)]);
+            }
+            if right {
+                paths.push(vec![(w - head, axis - h), (w, axis), (w - head, axis + h)]);
+            }
+        }
+        self.slant_paths(axis, &mut paths);
+        self.draw(size, w + size * 0.08, &paths)
+    }
+
+    fn slant_paths(&self, axis: f32, paths: &mut [Vec<(f32, f32)>]) {
+        for path in paths {
             for p in path {
                 p.0 += (axis - p.1) * self.slant;
             }
         }
-        Ok(Some(self.draw(size, width + size * 0.08, &paths)?))
     }
 
     pub(super) fn draw(&self, size: f32, advance: f32, paths: &[Vec<(f32, f32)>]) -> Result<Glyph> {
@@ -200,7 +238,7 @@ impl MathPen {
                     .collect()
             })
             .collect();
-        let high = Glyphs::compose(advance * scale as f32, vec![], dense)?;
+        let high = Glyphs::compose_paths(advance * scale as f32, vec![], dense, self.legacy_mask)?;
         let left = (high.left as f32 / scale as f32).floor() as i32;
         let top = (high.top as f32 / scale as f32).floor() as i32;
         let right = (high.right() as f32 / scale as f32).ceil() as i32;
@@ -348,6 +386,33 @@ mod tests {
             widths.len() >= 3,
             "font sampling must not collapse to a fixed pen width"
         );
+    }
+    #[test]
+    fn greek_units_have_connected_ink_and_distinct_vertical_metrics() {
+        for name in ["云烟体", "李国夫手写体", "霞鹜文楷"] {
+            let font = FontBook::load(
+                &std::fs::read(
+                    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                        .join(format!("../../assets/font_assets/{name}.ttf")),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let mut pen = MathPen::sample(&font);
+            pen.naturalness = 1.;
+            for size in [18., 36., 72.] {
+                for c in [greek::Letter::Omega, greek::Letter::Mu] {
+                    let g = pen.draw_greek(c, size).unwrap();
+                    assert_eq!(components(&g), 1, "{name} {c:?} {size}");
+                    assert!(g.advance >= g.right() as f32);
+                    assert!((g.mask.height() as f32) < size);
+                }
+                let omega = pen.draw_greek(greek::Letter::Omega, size).unwrap();
+                let mu = pen.draw_greek(greek::Letter::Mu, size).unwrap();
+                assert!(omega.top < mu.top, "{name}: Ω reaches cap height");
+                assert!(mu.bottom() > omega.bottom(), "{name}: μ descends");
+            }
+        }
     }
     #[test]
     fn zero_naturalness_ignores_seed_and_curves_keep_fixed_endpoints() {

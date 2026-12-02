@@ -14,7 +14,11 @@ import '../utils/text_tools.dart';
 import '../utils/image_data.dart';
 import 'api.dart';
 import 'engine_gateway.dart';
+import 'fine_draft.dart';
 import '../view_models/generation_view_model.dart';
+import '../tex_packages/tex_package.dart';
+import '../tex_packages/tex_package_engine.dart';
+import 'tex_package_store.dart';
 import 'workspace_storage.dart';
 import 'uploaded_font_storage.dart';
 import 'legacy_stub.dart' if (dart.library.js_interop) 'legacy_web.dart';
@@ -70,7 +74,14 @@ class Workspace extends ChangeNotifier {
 
   void applyFineEdits(FinePage page, List<FineAdjustment> values) {
     if (busy || previewStale || _finePageKey != page.key) return;
-    if (_fineHistory.apply(text, page.key, values)) edit(inkOnly: true);
+    if (_fineHistory.apply(
+      text,
+      page.key,
+      values,
+      rollbackKey: page.rollbackKey,
+    )) {
+      edit(inkOnly: true);
+    }
   }
 
   void stepFineHistory({required bool redo}) {
@@ -108,6 +119,7 @@ class Workspace extends ChangeNotifier {
   bool connected = false, disposed = false, initialized = false;
   WorkspaceStorage? storage;
   Future<void> _writes = Future<void>.value();
+  String? _confirmedFineExtension;
   int _connection = 0, _editRevision = 0;
   int get editRevision => _editRevision;
   String? get previewTaskId => generation.previewTaskId;
@@ -158,6 +170,59 @@ class Workspace extends ChangeNotifier {
   String get exportExtension => generation.exportExtension;
   set exportExtension(String value) => generation.exportExtension = value;
 
+  final _texPackages = TexPackageStore();
+  List<TexPackage> get allTexPackages => _texPackages.allPackages;
+  List<TexPackage> get activeTexPackages => _texPackages.activePackages;
+  Set<String> get enabledTexPackageIds => _texPackages.enabledIds;
+  CompiledTexPackages get compiledTexPackages => _texPackages.compiled;
+  TexPackageSnapshot get texPackageSnapshot => _texPackages.captureSnapshot();
+  bool _texPackagesDirty = false;
+
+  void _packagesChanged() {
+    _texPackagesDirty = true;
+    edit();
+    unawaited(persist());
+  }
+
+  void setTexPackageEnabled(String id, bool enabled) {
+    if (_texPackages.setEnabled(id, enabled)) _packagesChanged();
+  }
+
+  List<TexPackageDiagnostic> saveCustomTexPackage(
+    TexPackage pkg, {
+    bool? enabled,
+  }) {
+    final issues = _texPackages.upsertCustomPackage(pkg, enabled: enabled);
+    if (issues.every((d) => d.severity != TexDiagnosticSeverity.error)) {
+      _packagesChanged();
+    }
+    return issues;
+  }
+
+  void deleteCustomTexPackage(String id) {
+    if (_texPackages.deleteCustomPackage(id)) _packagesChanged();
+  }
+
+  TexPackageImport importTexPackagesJson(
+    String source, {
+    bool enableImported = true,
+  }) {
+    final result = _texPackages.importJson(
+      source,
+      enableImported: enableImported,
+    );
+    if (result.imported.isNotEmpty) _packagesChanged();
+    return result;
+  }
+
+  void resetTexPackagesToDefaults() {
+    _texPackages.resetToDefaults();
+    _packagesChanged();
+  }
+
+  String exportTexPackagesJson({Iterable<String>? ids}) =>
+      _texPackages.exportJson(ids: ids);
+
   Future<void> initialize() async {
     if (initialized || _initializing || disposed) return;
     final revision = _editRevision;
@@ -170,6 +235,10 @@ class Workspace extends ChangeNotifier {
       _initializing = false;
     }
     if (disposed) return;
+    final packages = storage!.read('flutter.tex_packages');
+    if (packages != null && !_texPackagesDirty) {
+      _texPackages.restoreStorageJson(packages);
+    }
     final saved = storage!.read('flutter.workspace');
     var restoreUploadedFont = false;
     if (saved != null && revision == _editRevision) {
@@ -194,6 +263,8 @@ class Workspace extends ChangeNotifier {
     if (saved == null && revision == _editRevision) {
       _restoreLegacyDraft();
     }
+    if (_texPackagesDirty) await _saveTexPackages();
+    if (disposed) return;
     final base = storage!.read('flutter.api');
     if (base != null && base != api.base && !kIsWeb && !managedBackend) {
       api.close();
@@ -225,7 +296,19 @@ class Workspace extends ChangeNotifier {
         };
       }
       if (data['fineEdits'] case final Map<String, dynamic> edits) {
-        if (_fineHistory.restore(text, edits)) fineEnabled = true;
+        final restored = FineDraft.read(
+          edits,
+          storage?.read(FineDraft.extensionSlot),
+        );
+        if (restored != null) {
+          _fineHistory.restore(text, restored);
+          fineEnabled = true;
+        }
+      }
+      if (data['texPackages'] case final Map<String, dynamic> snapshot) {
+        final previous = _texPackages.toStorageJson();
+        _texPackages.applyDocumentSnapshot(snapshot);
+        _texPackagesDirty = previous != _texPackages.toStorageJson();
       }
     } catch (_) {
       // Leave invalid drafts untouched until the next edit.
@@ -312,20 +395,41 @@ class Workspace extends ChangeNotifier {
     saveTimer?.cancel();
     final font = fontFile;
     final fineEdits = _fineHistory.forText(text);
+    final fineDraft = fineEdits != null && fineEdits.glyphs.isNotEmpty
+        ? FineDraft.encode(
+            fineEdits,
+            page: inkPages.elementAtOrNull(page)?.fine,
+          )
+        : null;
     final snapshot = jsonEncode({
       'text': text,
       'settings': settings.toJson(),
+      'texPackages': texPackageSnapshot.toJson(),
       'images': images,
       'uploadedFont': font != null || _fontRestorePending,
-      if (fineEdits != null && fineEdits.glyphs.isNotEmpty)
-        'fineEdits': fineEdits.toJson(),
+      if (fineDraft != null) 'fineEdits': fineDraft.edits,
     });
-    return _write(
+    final packageWrite = _texPackagesDirty
+        ? _saveTexPackages()
+        : Future.value(true);
+    final draftWrite = _write(
       'flutter.workspace',
       snapshot,
       font: font,
       saveFont: !_fontRestorePending,
+      fineExtension: fineDraft?.extension,
     );
+    return Future.wait([packageWrite, draftWrite])
+        .then((results) => results.every((ok) => ok));
+  }
+
+  Future<bool> _saveTexPackages() async {
+    final value = _texPackages.toStorageJson();
+    final saved = await _write('flutter.tex_packages', value);
+    if (saved && value == _texPackages.toStorageJson()) {
+      _texPackagesDirty = false;
+    }
+    return saved;
   }
 
   Future<bool> _write(
@@ -333,6 +437,7 @@ class Workspace extends ChangeNotifier {
     String value, {
     Upload? font,
     bool saveFont = false,
+    String? fineExtension,
   }) {
     final storage = this.storage;
     if (storage == null) return Future<bool>.value(false);
@@ -345,6 +450,18 @@ class Workspace extends ChangeNotifier {
             _savedFont = font;
           }
           await storage.write(key, value);
+          if (key == 'flutter.workspace') {
+            final extension = fineExtension ?? '';
+            final cached = storage.read(FineDraft.extensionSlot);
+            // SharedPreferences updates its cache before the platform write.
+            // A cached value alone cannot confirm a failed write or clear.
+            if (!(cached == null && extension.isEmpty) &&
+                (_confirmedFineExtension != extension || cached != extension)) {
+              _confirmedFineExtension = null;
+              await storage.write(FineDraft.extensionSlot, extension);
+            }
+            _confirmedFineExtension = extension;
+          }
         })
         .then(
           (_) => true,

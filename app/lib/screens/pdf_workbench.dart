@@ -244,16 +244,6 @@ class _PdfWorkbenchState extends State<PdfWorkbench> {
 
   Widget _pageContent(PdfSourcePage? source) {
     final progress = exporting;
-    if (progress != null) {
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const CircularProgressIndicator(),
-          const SizedBox(height: 12),
-          Text(l.pdfProgress(progress, count)),
-        ],
-      );
-    }
     final error = failure;
     if (error != null) {
       return Column(
@@ -269,7 +259,26 @@ class _PdfWorkbenchState extends State<PdfWorkbench> {
         ],
       );
     }
-    if (source == null) return const CircularProgressIndicator();
+    if (source == null || progress != null) {
+      final label = progress == null
+          ? l.pdfLoadingPage(index + 1)
+          : l.pdfProgress(progress, count);
+      return SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!MediaQuery.disableAnimationsOf(context)) ...[
+              const ExcludeSemantics(child: CircularProgressIndicator()),
+              const SizedBox(height: 12),
+            ],
+            Semantics(
+              liveRegion: true,
+              child: Text(label, textAlign: TextAlign.center),
+            ),
+          ],
+        ),
+      );
+    }
     return PdfWritingSurface(
       key: ValueKey(index),
       page: source,

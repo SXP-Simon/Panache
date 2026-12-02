@@ -351,8 +351,10 @@ impl ServerHandler for Panache {
             "For ordinary homework, search_homework_experience with query copied from the user's homework description (in its original language) before choosing how to render or check it. Use active rules only over their stated scope. If correcting an existing homework draft, inspect the reported location at its current revision before editing. Recheck that location in the revised output. When export returns experience_reflection, decide whether the evidence supports zero, one or several separately testable lessons. ",
             "When a published homework export offers experience_validation and its matched_tags concern the work you just checked, call its read_candidate tool to check scope. If work you already observed directly tests the rule, call validate_homework_experience with the offered delivery and review references, kind, passed and a concrete observation. This check is optional for delivery and separate from deciding whether to record a new lesson. Skip unrelated or inconclusive cases and deliver the published file. Never apply a candidate to this assignment or change, re-review, or re-export the draft for validation. \x20",
             "For a school assignment, even text alone, set style.homework=true on creation; omit font unless the user specifies one. For further variation (字稍微草一点), inspect describe_controls(group=variation). For requested crossed-out mistakes (涂改痕迹), inspect group=strike. ",
+            "Standard TeX needs no package selection. For unfamiliar disciplinary notation, use list_tex_packages by topic or command before saving. New drafts enable default built-ins; [] disables extensions. Only query configured custom packages when the user asks to use them. Keep literal commands in Markdown backticks. Existing drafts keep their saved definitions. ",
             "English letters and digits follow the main font by default. Leave Latin controls unset unless the user requests a different look for them or dislikes how they appear. For a font comparison, show the labeled images from list_fonts(sample=...) on the actual draft paper and mixed text. A paper_path must be readable on the server computer. For a chat photo, use client transfer or run Panache on the computer with the photo. Ask for the missing file only if needed. ",
             "For print-and-report, export once and report review.unreviewed_pages. Look up existing receipts with read_section(view=review); full-page preview_handwriting(view=review) files a check. Last-page lookups use current pagination and cannot confirm the historical last page. Follow photo_appearance.preview_arguments for a native detail crop. ",
+            "For handwriting on photographed ruled paper, check the final revision page by page. Use ruled_row_check when available and compare the finished page and native crops with the original rulings. Trace each prose row between its two rules, check the first ink against that row's left endpoint and intended indent, and compare letter height relative to the local row gap above and below a drawing. For a whole-cell diagram reservation, check both edges against its reserved rows. If placement drifts, measure the actual endpoints across the writing area for paper_guides, reflow and recheck affected pages. ",
             "For a new labeled flowchart, use the native [flowchart] example in save_section.markdown so its lettering follows the selected font. For diagrams or icons on a paper photo, inspect diagram_perspective_check in the page review at the final position. Compare both horizontal edges and both side directions, near/far widths and nearby writing against the actual paper. Projection already covers the complete drawing. If it matches, retain it. If only this drawing differs and four actual reference corners can be located, apply target_quad with whole_drawing=true and verify the labels and arrows together. For uploaded sheets, follow paper_focus_check on import and preview. Compare nearby printed edges with added strokes in the sharper, transition and softer areas at native size before export. If a mismatch is visible, adjust only the affected writing or diagram, then recheck the transition and the sharper area. At native size compare local_paper_ink_check for the first written row with nearby photographed marks. If the top looks too dark, taper local opacity into the body and recheck. Use opacity_ramp within a tall drawing that crosses the transition. For a plain PNG export leave blur unset. For a lightly softened PNG with no direction specified, start with uniform export_blur_px=0.6. For a photographed worksheet PNG, after local edits check whether review supplies png_finish_comparison. If it does, compare its clear and gradient native crops at both locations before choosing. Keep the clear finish when both fit or delicate writing fades. Only when the requested PNG finish should soften paper and ink together across the photograph, use export_blur_gradient instead. Position its two anchors from the request or inspected photo. Preview the same revision at both ends and in between with view=image and region, then export ZIP using the same finish. If images cannot reach the model, use the reported measurements and ask the user to inspect the page before judging its appearance. ",
             "Forms, unruled paper and artwork are supported. Follow specified or delegated placement, matching field orientation and preserving printed labels. ",
             "If the intended writing area is ambiguous, ask which field to fill or leave clear. ",
@@ -392,7 +394,7 @@ impl Panache {
 
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
-        description = "Resume a task with its pinned policy, candidate revisions, preview receipts, decisions and selected revision."
+        description = "Resume a task with its pinned policy, candidate revisions, preview receipts, decisions, selected revision and published deliveries. When the task has a selection, pass its export_arguments to export_handwriting."
     )]
     async fn read_rsi_task(&self, Parameters(input): Parameters<rsi::TaskQuery>) -> CallToolResult {
         self.storage_task(move |_, drafts| drafts.read_rsi(input))
@@ -401,7 +403,7 @@ impl Panache {
 
     #[tool(
         annotations(open_world_hint = false),
-        description = "Record one host decision at expected_step. For request_evidence, call preview_handwriting with rsi_task_id. For revise, pass the returned decision_id to the chosen edit tool as rsi_decision_id. Select a reviewed candidate for export or stop with remaining uncertainty."
+        description = "Record one host decision at expected_step. For request_evidence, call preview_handwriting with rsi_task_id. For revise, pass the returned decision_id to the chosen edit tool as rsi_decision_id. For select, pass the resulting export_arguments to export_handwriting to bind delivery to the selected revision. Stop with any remaining uncertainty."
     )]
     async fn advance_rsi_task(
         &self,
@@ -413,7 +415,7 @@ impl Panache {
 
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
-        description = "List policy versions or read one immutable rule set with its source tasks and validation reports. Set include_evidence_guide=true for versioned acceptance checks and existing tool arguments."
+        description = "List policy versions with validation counts and latest observed outcomes, or read one immutable rule set with its source tasks and validation reports. Set include_evidence_guide=true for versioned acceptance checks and existing tool arguments."
     )]
     async fn read_rsi_policy(
         &self,
@@ -437,7 +439,7 @@ impl Panache {
 
     #[tool(
         annotations(open_world_hint = false),
-        description = "Attach a host evaluation referencing closed tasks that tested this policy on separate drafts."
+        description = "Record a host conclusion and observed metrics for closed tasks on distinct held-out cases. Compare to the parent using isolated drafts with identical starting content, style, and paper."
     )]
     async fn validate_rsi_policy(
         &self,
@@ -509,7 +511,7 @@ impl Panache {
 
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
-        description = "List groups with {}. Pass group for fields, units, ranges and choices; add draft_id for effective values (optional revision). Use layout for text spacing and geometry, paper_guides for stationery lines, variation for loose writing, strike for occasional crossed-out mistakes and typography for Latin font, scale and digits."
+        description = "List groups with {}. Pass group for fields, units, ranges and choices; add draft_id for effective values (optional revision). Use layout for text spacing and geometry, tune_handwriting.paper_guides for measured stationery lines, variation for loose writing, strike for occasional crossed-out mistakes and typography for Latin font, scale and digits."
     )]
     fn describe_controls(&self, Parameters(input): Parameters<Describe>) -> CallToolResult {
         tool_result((|| {
@@ -567,7 +569,7 @@ impl Panache {
     }
 
     #[tool(
-        description = "Revise a draft's controls, font_path or paper_guides. If the user wants earlier hand-placed text kept in place, pass preserve_local_adjustments=true on this call. Ink-only changes keep placement. Map the writing area onto the first/last writable baselines even on artwork or unruled paper. After a font, size or guide change, inspect the new layout. Use view=image to inspect without filing a check."
+        description = "Revise a draft's controls, font_path or paper_guides. If the user wants earlier hand-placed text kept in place, pass preserve_local_adjustments=true on this call. Ink-only changes keep placement. Map the writing area onto the first/last writable baselines even on artwork or unruled paper. After a font, size or guide change, inspect the new layout and ruled_row_check on lined paper. Use view=image to inspect without filing a check."
     )]
     async fn tune_handwriting(&self, Parameters(input): Parameters<Tune>) -> CallToolResult {
         let state = self.0.clone();
@@ -586,7 +588,7 @@ impl Panache {
 
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
-        description = "Search bundled, personal and system fonts. To compare fonts on the saved paper, pass sample with draft_id, one or two candidate IDs and an optional native-pixel crop. The current image retains local edits. Candidates reflow, so check which words occupy the same region. Samples show the paper even for transparent PNG drafts. Returns labeled images and tune_handwriting arguments without editing the draft."
+        description = "Search bundled, personal and system fonts. Set include_sample_guidance=false when only looking up an already approved font. To compare fonts on the saved paper, pass sample with draft_id, one or two candidate IDs and an optional native-pixel crop. The current image retains local edits. Candidates reflow, so check which words occupy the same region. Samples show the paper even for transparent PNG drafts. Returns labeled images and tune_handwriting arguments without editing the draft."
     )]
     async fn list_fonts(
         &self,
@@ -647,14 +649,36 @@ impl Panache {
     }
 
     #[tool(
-        description = "Create a draft from text or a problem supplied in chat. To show its first page, save first, then preview. Saves Markdown without rendering. For schoolwork with or without a photo, set style.homework=true. For a local text change try replace_section_text first to check saved placements. For new flowcharts use \\begin{circuitikz}[flowchart] with node[rectangle], node[diamond] or node[circle] and \\draw[->] connections. The labels and outlines use the manuscript pen. Keep the diagram at natural scale. On a photo inspect diagram_perspective_check: compare its whole frame and labels with the local paper plane, both across and down the sheet, as well as their pen weight. On creation, optionally import a local stationery image with paper_path. Append or revise a section with expected_revision. Each section starts a new page. Keep the returned draft_id and revision. Returns detected paper.alignment."
+        description = "Create a draft from text or a problem supplied in chat. To show its first page, save first, then preview. Saves Markdown without rendering. Use standard TeX without selecting packages. For unfamiliar subject-specific notation, call list_tex_packages by topic or command before saving and check its example and default_enabled flag. Omit tex_packages to use defaults. Select a custom ID at creation only when the user asks for their configured package. Keep commands meant to be copied verbatim in backticks. If a command is unavailable, do not guess a package or change settings. For schoolwork with or without a photo, set style.homework=true. Use replace_section_text for a local change in a wholly plain section. For a section with formulas, code or other markup, read the exact source before updating. For new flowcharts use \\begin{circuitikz}[flowchart] with node[rectangle], node[diamond] or node[circle] and \\draw[->] connections. The labels and outlines use the manuscript pen. Keep the diagram at natural scale. On a photo inspect diagram_perspective_check: compare its whole frame and labels with the local paper plane, both across and down the sheet, as well as their pen weight. On creation, optionally import a local stationery image with paper_path. Append or revise a section with expected_revision. Each section starts a new page. Keep the returned draft_id and revision. Returns detected paper.alignment."
     )]
     async fn save_section(&self, Parameters(input): Parameters<Save>) -> CallToolResult {
         tool_result(save::run(self, input).await)
     }
 
     #[tool(
-        description = "Replace one whole line in an existing section at its current revision without resending Markdown or inline images. The entire section must consist of blank-line-separated blocks: single lines of letters (including Han characters), digits and interior ASCII spaces, or validated standalone embedded images. Try this first even when formatting is uncertain. On refusal follow the returned recovery instructions."
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Discover TeX capabilities before saving unfamiliar notation. With no query, list built-in package IDs, short purposes and default flags. Search by a topic fragment, ID or command for a usage example. Leave tex_packages omitted for default built-ins and ordinary TeX. Use include_custom=true only when the user asks for their configured custom packages. A matching custom command returns its spelling and argument syntax. An unconfigured file or an empty match is a reason to ask the user or use an already approved standard equivalent. This tool accepts no file paths and changes no settings."
+    )]
+    async fn list_tex_packages(
+        &self,
+        Parameters(input): Parameters<markdown::ListTexPackages>,
+    ) -> CallToolResult {
+        let result = async {
+            let state = self.0.clone();
+            let permit = state.prepare_slot.clone().acquire_owned().await?;
+            let catalog = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                markdown::list_packages(&state.worker, &input)
+            })
+            .await??;
+            Ok(reply(catalog.to_string(), catalog))
+        }
+        .await;
+        tool_result(result)
+    }
+
+    #[tool(
+        description = "Replace one whole line in an existing section at its current revision without resending Markdown or inline images. The entire section must consist of blank-line-separated blocks: single lines of letters (including Han characters), digits and interior ASCII spaces, or validated standalone embedded images. Skip this shortcut for sections containing formulas, code, headings or other formatting. On refusal follow the recovery instructions. Retry only when the result requests retry_plain=true."
     )]
     async fn replace_section_text(
         &self,
@@ -691,7 +715,7 @@ impl Panache {
 
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
-        description = "Read saved checks without filing one: view=review with review_id (检查单号), or section and page at a revision (default: current). For a check before added text, pass its literal before_text and section; page=\"last\" repaginates the old revision with the current environment. It cannot confirm the original last page. On a miss use IDs in other_recorded_reviews to read known checks. Cite review_id and receipt_summary or report no_recorded_review. Stored measurements and feedback belong to that version. Use view=trajectory for edits and evidence across versions; filter section and feedback_origin=user_quote for events[].details.text. Text views: excerpt (default, omits image data), summary, source (exact Markdown). When paging through one source revision, pass the revision returned by the first source page on every subsequent page together with its next_offset."
+        description = "Read saved checks without filing one: view=review with review_id (检查单号), or section and page at a revision (default: current). For a check before added text, pass its literal before_text and section; page=\"last\" repaginates the old revision with the current environment. It cannot confirm the original last page. On a miss use IDs in other_recorded_reviews to read known checks. Cite review_id and receipt_summary or report no_recorded_review. Stored measurements and feedback belong to that version. Use view=trajectory for edits and evidence across versions; filter section and feedback_origin=user_quote for events[].details.text. Text views: excerpt (default, omits image data), summary (includes saved TeX package IDs), source (exact Markdown). When paging through one source revision, pass the revision returned by the first source page on every subsequent page together with its next_offset."
     )]
     async fn read_section(
         &self,
@@ -734,6 +758,9 @@ impl Panache {
                 result["paper"] = layout.summary();
             }
             if input.view == Some(ReadView::Summary) {
+                result["tex_package_ids"] = json!(markdown::package_ids(
+                    &self.0.drafts.tex_packages(draft.id)?
+                ));
                 return Ok(reply(result.to_string(), result));
             }
             let message = format!(
@@ -751,7 +778,7 @@ impl Panache {
 
     #[tool(
         annotations(open_world_hint = false),
-        description = "Use view=image to see the page without filing a check. A full-page view=review without compare_revision renders and records a check. To look up an existing check without rendering use read_section(view=review, section, page). view=review returns paper, finished appearance, overlay and full-page evidence. For a diagram on photographed paper, open diagram_perspective_check in review to compare the current four corners with the local paper axes. Its layout_arguments identify the whole drawing. To adjust only new ink on a photo, use full-page view=review; if photo_ink_adjustment is returned, pass its describe_arguments unchanged to describe_controls (group=ink), compare native crops, and preserve the print. Only when the requested PNG finish can soften both paper and ink, set export_blur_px for uniform softness or export_blur_gradient for two full-page focus anchors in image view. Use the same finish for ZIP. Add region for a 1:1 crop. Open the supplied crop arguments at native size before adjusting softness. With compare_revision and no region it reads stored data, review IDs, intervening edits and limitations. Add before_review_id to pin the earlier stored check for that draft, revision, section and page. With region it rerenders labeled crops in the current environment using native image coordinates and measures visible changes. The crops do not contain archived pixels. Add compare_revision for paired before/after and previous_region for the old location of moved content. Use a separate region to inspect protected content. view=layout returns glyph IDs and base boxes [x,y,width,height], paginated by offset/limit. Use region to select current glyph centers. drawings_only selects native diagrams and whole raster drawings. illustrations_only selects raster units including independently editable details. Edit its Markdown to change a label. Projected layouts include base photo_quad (TL,TR,BR,BL) and photo_baseline. view=paper returns the saved background."
+        description = "Use view=image to see the page without filing a check. On imported ruled paper its ruled_row_check compares visible ink with the photographed lines. A full-page view=review without compare_revision renders and records a check. To look up an existing check without rendering use read_section(view=review, section, page). view=review returns paper, finished appearance, overlay and full-page evidence. For a diagram on photographed paper, open diagram_perspective_check in review to compare the current four corners with the local paper axes. Its layout_arguments identify the whole drawing. To adjust only new ink on a photo, use full-page view=review; if photo_ink_adjustment is returned, pass its describe_arguments unchanged to describe_controls (group=ink), compare native crops, and preserve the print. Only when the requested PNG finish can soften both paper and ink, set export_blur_px for uniform softness or export_blur_gradient for two full-page focus anchors in image view. Use the same finish for ZIP. Add region for a 1:1 crop. Open the supplied crop arguments at native size before adjusting softness. With compare_revision and no region it reads stored data, review IDs, intervening edits and limitations. Add before_review_id to pin the earlier stored check for that draft, revision, section and page. With region it rerenders labeled crops in the current environment using native image coordinates and measures visible changes. The crops do not contain archived pixels. Add compare_revision for paired before/after and previous_region for the old location of moved content. Use a separate region to inspect protected content. view=layout returns glyph IDs and base boxes [x,y,width,height], paginated by offset/limit. Use region to select current glyph centers. drawings_only selects native diagrams and whole raster drawings. illustrations_only selects raster units including independently editable details. Edit its Markdown to change a label. Projected layouts include base photo_quad (TL,TR,BR,BL) and photo_baseline. view=paper returns the saved background."
     )]
     async fn preview_handwriting(
         &self,
@@ -846,7 +873,7 @@ impl Panache {
     }
 
     #[tool(
-        description = "Export a revision in section order as PDF (default, includes paper) or ZIP of PNGs. Return the path, page count and review.unreviewed_pages for print-and-report. To look up a listed page use read_section(view=review); only a requested new check needs preview_handwriting(view=review) at the exported revision. ZIP supports uniform export_blur_px or directional export_blur_gradient as shown in preview_handwriting. For transparent PNGs set transparent_background=true in the ink group before exporting ZIP. For clients that can receive embedded files, request include_file. An embedded resource URI is not a user-visible download URL. The returned path is local to the computer running Panache. With only this path, tell the user in their language: 'On the computer running Panache, open this file: <path>'. Put the path in inline code, never in a download link. If the chat host confirms a visible attachment, point to that attachment instead; if its receipt gives a download URL, include that exact URL in the final reply."
+        description = "Export a revision in section order as PDF (default, includes paper) or ZIP of PNGs. For print-and-report, return the path, page count, review.unreviewed_pages and any pixel mismatch or comparison limitation in the receipt. To look up a listed page use read_section(view=review); only a requested new check needs preview_handwriting(view=review) at the exported revision. ZIP supports uniform export_blur_px or directional export_blur_gradient as shown in preview_handwriting. For transparent PNGs set transparent_background=true in the ink group before exporting ZIP. For clients that can receive embedded files, request include_file. An embedded resource URI is not a user-visible download URL. The returned path is local to the computer running Panache. With only this path, tell the user in their language: 'On the computer running Panache, open this file: <path>'. Put the path in inline code, never in a download link. If the chat host confirms a visible attachment, point to that attachment instead; if its receipt gives a download URL, include that exact URL in the final reply."
     )]
     async fn export_handwriting(
         &self,
@@ -860,53 +887,59 @@ impl Panache {
             let finish = engine::export_blur::finish(input.export_blur_px, input.export_blur_gradient)?;
             let active_finish = finish.filter(|f| f.active());
             ensure!(matches!(format, Format::Zip) || active_finish.is_none(), "Nonzero PNG blur requires format=zip. For PDF, omit the blur settings or use zero strength.");
-            let draft = state.drafts.snapshot(&input.draft_id, input.revision)?;
+            let revision = match input.rsi_task_id.as_deref() {
+                Some(task_id) => Some(state.drafts.rsi_export_revision(task_id, &input.draft_id, input.revision)?),
+                None => input.revision,
+            };
+            let draft = state.drafts.snapshot(&input.draft_id, revision)?;
             let sections = state.drafts.sections(&input.draft_id, draft.revision, None)?;
             let reviewed_pages = draft.reviewed_pages()?;
             let mut unreviewed = Vec::new();
             let mut visibility_flags = 0;
+            let mut ruled_flags = Vec::new();
             let reflect = draft.style.homework && !state.preserve_reviews;
             let mut evidence = Vec::new();
             let topics = if reflect {
-                sections.iter().map(|section| {
-                    (section.number, save::experience_topics(&draft.style, draft.paper.as_ref(), &section.text, ""))
-                }).collect::<std::collections::BTreeMap<_,_>>()
+                draft.experience_topics(&sections)?
             } else {
                 Default::default()
             };
             let mut validation_pages = Vec::new();
             let mut matching = 0;
             let mut different = Vec::new();
+            let mut pdf_pages_with_alpha = Vec::new();
             let params = controls::parameters(&draft, 1, &draft.controls)?;
             let zero_text_ink = params.ink_opacity == 0 || params.fill[3] == 0;
-            let storage::PublishedExport {id: export_id, path, pages, file, application} = state.storage.export(
-                &state.drafts, draft.id, draft.revision, format, input.applied_experience_ids.as_deref(), |writer| engine.export(
-                writer, &draft, sections, (format, active_finish), cancel,
-                |pages, section, page, image| {
+            let pdf_adds_paper = matches!(format, Format::Pdf) && params.transparent_background;
+            let pdf_may_drop_alpha = matches!(format, Format::Pdf) && draft.paper.is_some();
+            let render = |writer: &mut storage::BudgetWriter<'_>| {
+                let pages = engine.export(writer, &draft, sections, (format, active_finish), cancel, |pages, section, page, image| {
                     match reviewed_pages.get(&(section, page)) {
                         Some(record) => {
                             visibility_flags += usize::from(record.visibility_flag);
+                            if record.flagged_ruled_cells > 0 {
+                                ruled_flags.push(json!({"section":section,"page":page,"review_id":record.review_id,
+                                    "flagged_cells":record.flagged_ruled_cells}));
+                            }
                             if reflect && record.pixel_sha256.is_some() && evidence.len() < 8 {
                                 evidence.push(json!({"section":section,"page":page,
                                     "earlier_reference":record.earlier_reference,
                                     "reference":{"revision":draft.revision,"review_id":record.review_id}}));
                             }
-                            let zip = matches!(format, Format::Zip);
-                            let validation_topics = topics.get(&section)
-                                .filter(|tags| tags.len() > 1 && validation_pages.len() < 8 && active_finish.is_none());
-                            if (zip || validation_topics.is_some()) && let Some(saved) = &record.pixel_sha256 {
-                                let exact = review::pixel_sha256(image) == *saved;
-                                if zip {
-                                    if exact {
-                                        matching += 1;
-                                    } else {
-                                        different.push(json!({"section":section,"page":page}));
+                            if !pdf_adds_paper && let Some(saved) = &record.pixel_sha256 {
+                                if pdf_may_drop_alpha && image.pixels().any(|pixel| pixel[3] != 255) {
+                                    pdf_pages_with_alpha.push(json!({"section":section,"page":page}));
+                                } else if review::pixel_sha256(image) == *saved {
+                                    matching += 1;
+                                    if let Some(tags) = topics.get(&section)
+                                        .filter(|tags| tags.len() > 1 && validation_pages.len() < 8 && active_finish.is_none())
+                                    {
+                                        validation_pages.push(json!({"section":section,"page":page,"tags":tags,
+                                            "reference":{"revision":draft.revision,"review_id":record.review_id},
+                                            "earlier_reference":record.earlier_reference,"pixel_sha256":saved}));
                                     }
-                                }
-                                if exact && let Some(tags) = validation_topics {
-                                    validation_pages.push(json!({"section":section,"page":page,"tags":tags,
-                                        "reference":{"revision":draft.revision,"review_id":record.review_id},
-                                        "earlier_reference":record.earlier_reference,"pixel_sha256":saved}));
+                                } else {
+                                    different.push(json!({"section":section,"page":page}));
                                 }
                             }
                         }
@@ -917,8 +950,17 @@ impl Panache {
                             .with_message(format!("{pages} pages rendered"));
                         let _ = tokio::runtime::Handle::current().block_on(peer.notify_progress(update));
                     }
-                },
-            ))?;
+                })?;
+                let delivery = input.rsi_task_id.as_deref().map(|task_id| storage::RsiDelivery {
+                    task_id,
+                    pixel_matched: unreviewed.is_empty() && different.is_empty() && !pdf_adds_paper
+                        && pdf_pages_with_alpha.is_empty() && matching == pages && pages > 0,
+                });
+                Ok((pages, delivery))
+            };
+            let storage::PublishedExport {id: export_id, path, pages, file, application} = state.storage.export(
+                &state.drafts, draft.id, draft.revision, format, input.applied_experience_ids.as_deref(), render,
+            )?;
             let reviewed = pages - unreviewed.len();
             let warning = if zero_text_ink || visibility_flags > 0 {
                 "墨迹可见性需要复查。"
@@ -940,28 +982,47 @@ impl Panache {
                 "unreviewed_pages": unreviewed,
             });
             let mut pixel_warning = String::new();
-            if matches!(format, Format::Zip) {
-                let without_digest = reviewed - matching - different.len();
+            if pdf_adds_paper && reviewed > 0 {
+                review["pdf_pixels"] = json!({
+                    "status":"not_compared_transparent_preview",
+                    "reviewed_pages_not_compared":reviewed,
+                });
+                pixel_warning.push_str(" PDF 含底纸。已有检查单来自透明预览，本次未比对像素。");
+            } else {
+                let without_digest = reviewed - matching - different.len() - pdf_pages_with_alpha.len();
                 if !different.is_empty() {
-                    let stage = if active_finish.is_some() { "柔化前" } else { "ZIP 中" };
+                    let stage = match format {
+                        Format::Pdf => "PDF 中",
+                        Format::Zip if active_finish.is_some() => "柔化前",
+                        Format::Zip => "ZIP 中",
+                    };
                     pixel_warning = format!(" {stage}这些页的像素与该版最近一次整页检查单不一致：{}。", serde_json::to_string(&different)?);
                 }
                 if without_digest > 0 {
                     pixel_warning.push_str(&format!(" {without_digest} 页的检查单没有像素摘要，无法比对。"));
                 }
-                let comparison = json!({
+                let mut comparison = json!({
                     "pages_matching_latest_review": matching,
                     "different_pages": different,
                     "reviewed_pages_without_digest": without_digest,
                 });
-                review["zip_pixels"] = if let Some(finish) = active_finish {
+                if !pdf_pages_with_alpha.is_empty() {
+                    pixel_warning.push_str(&format!(" PDF 不保留透明底纸的透明度，未比对这些页：{}。", serde_json::to_string(&pdf_pages_with_alpha)?));
+                    comparison["not_compared_translucent_pages"] = json!(pdf_pages_with_alpha);
+                }
+                let field = if matches!(format, Format::Pdf) { "pdf_pixels" } else { "zip_pixels" };
+                review[field] = if let Some(finish) = active_finish {
                     let mut evidence = json!({"status":"not_compared_after_export_blur","before_blur":comparison});
                     finish.write_metadata(&mut evidence);
                     pixel_warning.push_str(" 此次导出的 PNG 已按所选参数柔化。检查单的像素摘要对应柔化前的页面。");
                     evidence
                 } else { comparison };
             }
-            let message = format!("已导出 **{pages} 页**（版本 {}）。该版已有 {reviewed}/{pages} 页复盘证据。{warning}{remaining}{pixel_warning}\n\n运行 Panache 的电脑上的文件：`{}`", draft.revision, path.display());
+            let mut message = format!("已导出 **{pages} 页**（版本 {}）。该版已有 {reviewed}/{pages} 页复盘证据。{warning}{remaining}{pixel_warning}\n\n运行 Panache 的电脑上的文件：`{}`", draft.revision, path.display());
+            if !ruled_flags.is_empty() {
+                message.push_str(&format!("\n本版有 {} 页的检查单提示墨迹紧邻或跨过横线，或多行文字落入同一格。按 review_id 查看具体位置并核对原图。", ruled_flags.len()));
+                review["pages_with_ruled_row_flags"] = json!(ruled_flags);
+            }
             let mut metadata = json!({
                 "draft_id": input.draft_id, "revision": draft.revision, "export_id": export_id, "path": path, "pages": pages, "review": review,
             });
@@ -969,8 +1030,16 @@ impl Panache {
                 finish.write_metadata(&mut metadata);
             }
             if let Some(application) = application {
+                message.push_str("\n\n");
+                message.push_str(&application.receipt_text());
                 metadata["experience_application"] = serde_json::to_value(application)?;
             }
+            let message = if let Some(task_id) = input.rsi_task_id {
+                metadata["rsi_task_id"] = json!(task_id);
+                format!("{message}\n\nRSI 任务 `{task_id}` 已按选定版本 {} 导出。", draft.revision)
+            } else {
+                message
+            };
             let mut result = reply(message, metadata);
             if input.include_file {
                 delivery::include_file(&mut result, file, &path, format);
@@ -1043,7 +1112,7 @@ async fn main() -> Result<()> {
         preserve_reviews,
         rsi_enabled,
         tools: Panache::visible_tools(rsi_enabled),
-        storage: storage::Storage::open(&home, &drafts)?,
+        storage: storage::Storage::open(&home)?,
         drafts,
         local_fonts: LocalFonts::new(engine.names.clone(), Limits::default().max_file_bytes)
             .with_bundled_dir(font_dir),
