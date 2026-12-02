@@ -119,11 +119,6 @@ footer .brand { font-size: 27px; } footer span { margin-right: auto; color: var(
 .scroll-cue i { position: relative; width: 1px; height: 34px; background: var(--line); overflow: hidden; }
 .scroll-cue i::after { content: ""; position: absolute; inset: 0; background: var(--plum); transform: translateY(-100%); }
 #after-tour { scroll-margin-top: 0; outline: none; }
-.marquee { overflow: hidden; border-block: 1px solid var(--line); padding-block: 14px; background: var(--sheet); }
-.marquee-track { display: flex; width: max-content; align-items: center; }
-.marquee span { padding-inline: 22px; white-space: nowrap; font: 400 clamp(20px,2.4vw,30px)/1.3 var(--serif); letter-spacing: -.02em; }
-.marquee .latin { font-style: italic; color: var(--plum); }
-.marquee i { font-style: normal; color: var(--gilt); }
 .tour { --len: 38svh; position: relative; }
 .tour-track { height: calc(100svh + var(--n) * var(--len)); }
 .tour-pin { position: sticky; top: 0; height: 100svh; overflow: hidden; display: flex; align-items: center; }
@@ -190,7 +185,6 @@ footer .brand { font-size: 27px; } footer span { margin-right: auto; color: var(
 .reel-rows { display: grid; gap: 18px; rotate: -4deg; margin-inline: -6vw; }
 .reel-row { display: flex; gap: 18px; width: max-content; }
 .reel-row img { display: block; height: clamp(110px,14vw,196px); width: auto; border: 1px solid var(--line); border-radius: 26px 12px; background: var(--sheet); }
-@keyframes marquee { to { transform: translateX(-50%); } }
 @keyframes reel { to { transform: translateX(-50%); } }
 @keyframes cue { 0% { transform: translateY(-100%); } 60%, 100% { transform: translateY(100%); } }
 @keyframes caret { 50% { opacity: 0; } }
@@ -217,10 +211,9 @@ footer .brand { font-size: 27px; } footer span { margin-right: auto; color: var(
 }
 @media (prefers-reduced-motion: no-preference) {
   .scroll-cue i::after { animation: cue 2.4s ease-in-out infinite; }
-  .marquee-track { animation: marquee 48s linear infinite; }
   .reel-row { animation: reel 90s linear infinite; }
   .reel-row.is-reverse { animation-direction: reverse; animation-duration: 110s; }
-  .marquee:hover .marquee-track, .reel:hover .reel-row { animation-play-state: paused; }
+  .reel:hover .reel-row { animation-play-state: paused; }
   .tour.is-ready [data-reveal] { opacity: 0; translate: 0 18px; transition: opacity .8s ease, translate .8s cubic-bezier(.22,.7,.2,1); }
   .tour.is-ready [data-reveal].is-in { opacity: 1; translate: none; }
   .tour-layer { transition: transform .9s cubic-bezier(.22,.7,.2,1); }

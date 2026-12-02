@@ -1,8 +1,3 @@
-{% set phrases = ['予你勇气，写你所想', 'mon panache', '让文字落在纸上', 'Write what’s on your mind', '公式 · 表格 · 流程图', 'Ink on paper', '诗、笔记与实验报告', 'Panache'] %}
-<div class="marquee" aria-hidden="true"><div class="marquee-track">
-{% for _ in range(2) %}{% for phrase in phrases %}<span class="{{ 'latin' if phrase.isascii() or '’' in phrase else '' }}">{{ phrase }}</span><i>❦</i>{% endfor %}{% endfor %}
-</div></div>
-
 {% set shots = [
   ('iris', gallery['iris-light'], 1280, 800, 'Iris workbench in light mode', '鸢尾配色的浅色工作台'),
   ('celadon', gallery['celadon-light'], 1280, 800, 'Celadon workbench in light mode', '青瓷配色的浅色工作台'),
