@@ -144,7 +144,10 @@
         load(k + 1);
       }
       const nb = scenes[k].length;
-      chips[k].forEach((c, j) => c.classList.toggle("is-on", j === bi));
+      chips[k].forEach((c, j) => {
+        c.classList.toggle("is-on", j === bi);
+        c.classList.toggle("is-past", j < bi);
+      });
       tour.style.setProperty("--beat", ((bi + 1) / nb).toFixed(3));
       const b = scenes[k][bi];
       clearTimeout(swapTimer);

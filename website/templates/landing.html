@@ -110,18 +110,24 @@
   </div>
 </div>
 <div class="tour-copy">
+  <div class="steps-wrap">
+  <svg class="vine" viewBox="0 0 24 100" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M12 0C7 8 7 14 12 22S17 36 12 44 7 58 12 66 17 80 12 88 9 96 12 100" pathLength="1"/>
+    <path class="vine-ink" d="M12 0C7 8 7 14 12 22S17 36 12 44 7 58 12 66 17 80 12 88 9 96 12 100" pathLength="1"/>
+  </svg>
   <ol class="steps" aria-label="{{ 'Tour steps' if en else '导览步骤' }}">
   {% for step in steps %}
   <li><button type="button" class="step" aria-current="{{ 'step' if loop.first else 'false' }}" data-weight="{{ 1 + (step.beats|length - 1) * 0.5 }}" data-beats='{{ step.beats|tojson }}'>
-    <span class="step-no">{{ '%02d' % loop.index }}</span>
+    <span class="step-no">{{ ['I','II','III','IV','V','VI','VII','VIII'][loop.index0] }}</span>
     <span class="step-name">{{ step.en if en else step.zh }}</span>
     <span class="step-say"><span>
       <span class="step-line">{{ step.say_en if en else step.say_zh }}</span>
-      <span class="chips">{% for beat in step.beats %}<span class="chip{{ ' is-on' if loop.first else '' }}" data-chip>{{ beat.en if en else beat.zh }}</span>{% endfor %}</span>
+      <span class="beats">{% for beat in step.beats %}{% if not loop.first %}<i aria-hidden="true">❧</i>{% endif %}<span class="beat{{ ' is-on' if loop.first else '' }}" data-chip>{{ beat.en if en else beat.zh }}</span>{% endfor %}</span>
     </span></span>
   </button></li>
   {% endfor %}
   </ol>
+  </div>
   <a class="tour-skip" href="#after-tour">{{ 'Skip the tour' if en else '跳过导览' }} ↓</a>
 </div>
 </div></div></div>
