@@ -494,6 +494,8 @@ class Workspace extends ChangeNotifier {
     bool preview = true,
     bool pdf = false,
     bool live = false,
+    int? samplePage,
+    bool Function()? acceptSample,
   }) async {
     if (disposed ||
         busy ||
@@ -517,6 +519,14 @@ class Workspace extends ChangeNotifier {
       pdf: pdf,
       supportsPngBlur: api.supportsPngBlur,
     );
+    // All deliveries from a page-preview-capable engine should reproduce
+    // the line breaks seen while adjusting the layout, including PDF.
+    if (api.supportsPreviewPage) fields['seed'] = '0';
+    if (samplePage != null) {
+      assert(preview && live && acceptSample != null);
+      fields['preview_page'] = (samplePage + 1).toString();
+      fields['full_preview'] = 'true';
+    }
     if (fineEnabled && api.supportsFineEdit) {
       fields['fine_edit'] = 'true';
       fields['seed'] = '0';
@@ -546,8 +556,10 @@ class Workspace extends ChangeNotifier {
       revision: revision,
       preview: preview,
       pdf: pdf,
-      onSubmitted: persist,
-      acceptPreview: live ? () => revision == _editRevision : null,
+      onSubmitted: samplePage == null ? persist : null,
+      samplePage: samplePage,
+      acceptPreview:
+          acceptSample ?? (live ? () => revision == _editRevision : null),
     );
   }
 

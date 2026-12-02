@@ -213,6 +213,16 @@ pub fn measure(img: &impl GenericImageView<Pixel = Rgba<u8>>) -> Profile {
 }
 
 impl Profile {
+    /// Positive support for the short workflow. Unknown or locally broad edge
+    /// profiles stay on the photo path unless the user identifies the scene.
+    pub(super) fn sharp_across_sheet(&self) -> bool {
+        self.samples.iter().all(|s| s.width < 2.)
+            && (0..GRID).all(|k| {
+                self.samples.iter().any(|s| s.cell[0] == k)
+                    && self.samples.iter().any(|s| s.cell[1] == k)
+            })
+    }
+
     pub fn report(
         &self,
         draft: &str,

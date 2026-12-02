@@ -63,7 +63,11 @@ pub struct Style {
     pub paper: Paper,
     /// RGB hex color, e.g. #302c30.
     pub ink: String,
+    /// Export the ink alone on a transparent canvas for PNG previews and ZIP assets. PDF includes the paper.
+    pub transparent_background: bool,
     /// Pixels at the paper's native resolution (794 × 1123 for presets). Accepted range 16–72.
+    /// Omit to fit the default size inside reliably detected flat ruled rows.
+    #[schemars(transform = remove_schema_default)]
     pub font_size: u8,
     /// Use for a school assignment, with or without a paper photo. Selects homework layout and its handwriting defaults.
     pub homework: bool,
@@ -88,6 +92,7 @@ impl Default for Style {
             font: "霞鹜文楷.ttf".into(),
             paper: Paper::Plain,
             ink: "#302c30".into(),
+            transparent_background: false,
             font_size: 34,
             homework: false,
             relaxed_handwriting: None,
@@ -115,6 +120,16 @@ pub enum PaperMode {
     Flatten,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PaperScene {
+    Artwork,
+    CleanNotes,
+    // Historical drafts used the detailed photo workflow.
+    #[default]
+    Photographed,
+}
+
 #[derive(serde::Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Guide {
@@ -130,22 +145,33 @@ pub struct Guide {
     pub via: Vec<[u32; 2]>,
 }
 
-// Only creation distinguishes an omitted font from an explicitly selected default.
+// Only creation distinguishes omitted choices from explicitly selected defaults.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreationStyle {
-    #[serde(default, deserialize_with = "explicit_font")]
+    #[serde(default, deserialize_with = "explicit_value")]
     font: Option<String>,
+    #[serde(default, deserialize_with = "explicit_value")]
+    pub font_size: Option<u8>,
     #[serde(flatten)]
     settings: Style,
 }
-fn explicit_font<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
-    String::deserialize(d).map(Some)
+fn explicit_value<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 impl CreationStyle {
+    pub fn clean_notes_variation(&self) -> bool {
+        self.settings.relaxed_handwriting.unwrap_or(false)
+    }
+
     pub fn resolve(&self, bundled: &[String]) -> Style {
         let mut style = self.settings.clone();
+        if let Some(size) = self.font_size {
+            style.font_size = size;
+        }
         if let Some(font) = &self.font {
             style.font.clone_from(font);
         } else if style.homework && bundled.iter().any(|id| id == "李国夫手写体.ttf") {
@@ -173,6 +199,10 @@ pub struct Save {
     /// Keep the header, rulings and perspective even for PDF export. Use flatten for a requested straightened sheet;
     /// recreate a blank template only when requested.
     pub paper_mode: Option<PaperMode>,
+    /// Workflow for an imported background. Choose artwork for a designed composition,
+    /// clean_notes for an ordinary flat note, or photographed to match the original
+    /// perspective, light and focus. Omit to use the measured paper. Independent of paper_mode.
+    pub paper_scene: Option<PaperScene>,
     /// Optional photo-space baselines overriding auto detection. Cover the writing area with 2..32 guides, first writable baseline row 0. On photographed ruled paper measure each visible writable line when possible. Keep the actual row numbers for skipped lines; their positions are interpolated.
     pub paper_guides: Option<Vec<Guide>>,
     /// Original Markdown of just this section. A new section starts on a fresh page.
@@ -499,7 +529,7 @@ pub struct ReviewFeedback {
 
 #[cfg(test)]
 mod seed_schema_tests {
-    use super::Style;
+    use super::{CreationStyle, Style};
     use serde_json::{Value, json};
 
     #[test]
@@ -517,7 +547,11 @@ mod seed_schema_tests {
                 .as_array()
                 .is_some_and(|fields| fields.contains(&json!("seed")))
         );
-        assert_eq!(schema["properties"]["font_size"]["default"], 34);
+        assert!(schema["properties"]["font_size"].get("default").is_none());
+        let automatic: CreationStyle = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(automatic.font_size, None);
+        let chosen: CreationStyle = serde_json::from_value(json!({"font_size":34})).unwrap();
+        assert_eq!(chosen.font_size, Some(34));
 
         let explicit: Style = serde_json::from_value(json!({"seed": 42})).unwrap();
         assert_eq!(explicit.seed, 42);

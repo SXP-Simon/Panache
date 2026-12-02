@@ -7,7 +7,8 @@ import '../models/ink_page.dart';
 import '../services/engine_contract.dart';
 
 class _GenerationOperation {
-  _GenerationOperation(this.engine);
+  _GenerationOperation(this.engine, {required this.sampling});
+  final bool sampling;
   final EngineGateway engine;
   final _submitted = Completer<String?>();
   bool cancelled = false;
@@ -39,6 +40,7 @@ class GenerationViewModel extends ChangeNotifier {
   String? previewTaskId;
   int _generation = 0;
   _GenerationOperation? _operation;
+  bool get sampling => _operation?.sampling == true;
   bool get stopping => _operation?.stopping != null;
   bool get available =>
       !disposed &&
@@ -53,10 +55,14 @@ class GenerationViewModel extends ChangeNotifier {
     required bool pdf,
     Future<void> Function()? onSubmitted,
     bool Function()? acceptPreview,
+    int? samplePage,
   }) async {
     if (!available) return false;
     final generation = ++_generation;
-    final operation = _GenerationOperation(engine);
+    final operation = _GenerationOperation(
+      engine,
+      sampling: samplePage != null,
+    );
     _operation = operation;
     bool current() =>
         !disposed && generation == _generation && !operation.cancelled;
@@ -79,19 +85,27 @@ class GenerationViewModel extends ChangeNotifier {
         final task = await engine.status(submittedId);
         if (!current()) return false;
         if (_publishStatus(task, deadline)) break;
-        await Future<void>.delayed(const Duration(seconds: 2));
+        await Future<void>.delayed(
+          samplePage == null
+              ? const Duration(seconds: 2)
+              : const Duration(milliseconds: 100),
+        );
       }
       if (!current()) return false;
       if (preview) {
         if (acceptPreview?.call() == false) return false;
         final rendered = await engine.preview(submittedId);
         if (!current() || acceptPreview?.call() == false) return false;
-        _publishPreview(
-          rendered,
-          submittedId,
-          revision,
-          keepPage: acceptPreview != null,
-        );
+        if (samplePage == null) {
+          _publishPreview(
+            rendered,
+            submittedId,
+            revision,
+            keepPage: acceptPreview != null,
+          );
+        } else if (rendered.length == 1 && page == samplePage) {
+          _publishSample(rendered.single);
+        }
       } else {
         final bytes = await engine.export(submittedId);
         if (!current()) return false;
@@ -155,6 +169,21 @@ class GenerationViewModel extends ChangeNotifier {
       throw TimeoutException('Task timed out');
     }
     return false;
+  }
+
+  void _publishSample(Uint8List packet) {
+    // Only a settled preview can replace the page count and draft revision.
+    final ink = InkPage.fromPacket(packet);
+    if (pages.isEmpty && page == 0) {
+      pages = [ink?.paper ?? packet];
+      inkPages = [ink];
+    } else if (page < pages.length) {
+      pages = [...pages]..[page] = ink?.paper ?? packet;
+      inkPages = [
+        for (var i = 0; i < pages.length; i++)
+          i == page ? ink : inkPages.elementAtOrNull(i),
+      ];
+    }
   }
 
   void _publishPreview(

@@ -168,6 +168,18 @@ async def run(args, home):
             assert z.namelist() == ["0.png"] and png_image(z.read("0.png")).tobytes() == ink.tobytes()
 
         if not args.baseline:
+            # A new transparent asset can reach the same export pixels directly at revision 1.
+            key = (await invoke("save_section", markdown=TEXT,
+                                style={**style, "transparent_background": True})).structuredContent["draft_id"]
+            archive = await generate("ink-v1-direct", key, 1, "zip")
+            with ZipFile(io.BytesIO(archive)) as z:
+                direct = png_image(z.read("0.png"))
+                assert direct.size == ink.size and direct.tobytes() == ink.tobytes()
+            # A ruled design can serve as a poster background without dictating text placement.
+            saved = await invoke("save_section", markdown=TEXT, style=style,
+                                 paper_path=str(photo), paper_scene="artwork")
+            assert saved.structuredContent["paper"]["alignment"] == "original_canvas"
+            assert "photo_ink_preview_arguments" not in saved.structuredContent
             # Incompressible synthetic paper exercises the real oversized export path.
             noise = random.Random(31).randbytes(640 * 640 * 3)
             oversize_photo = home / "oversize.png"
