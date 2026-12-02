@@ -25,6 +25,43 @@ const CONTAINS: Stroke = &[
     (53, 45),
     (90, 33),
 ];
+const SQUARE_CUP: Stroke = &[
+    (6, -49),
+    (4, -10),
+    (5, 32),
+    (4, 41),
+    (11, 41),
+    (50, 43),
+    (80, 38),
+    (86, 38),
+    (86, 32),
+    (86, -7),
+    (90, -46),
+];
+const SQUARE_SIDE: Stroke = &[
+    (90, -44),
+    (49, -42),
+    (12, -42),
+    (4, -42),
+    (5, -36),
+    (4, 1),
+    (5, 33),
+    (5, 40),
+    (11, 40),
+    (49, 41),
+    (91, 34),
+];
+const COMPLEMENT: Stroke = &[
+    (72, -44),
+    (46, -63),
+    (25, -35),
+    (9, -14),
+    (10, 10),
+    (9, 46),
+    (34, 48),
+    (54, 51),
+    (72, 35),
+];
 const BRACE: Stroke = &[
     (35, -51),
     (17, -50),
@@ -62,12 +99,14 @@ impl MathPen {
             return Ok(None);
         }
         let stroke = match c {
-            '∪' | '∩' | '⋃' | '⋂' => CUP,
-            '∈' | '∉' | '∋' | '∌' | '⊂' | '⊃' | '⊆' | '⊇' | '⊄' | '⊅' | '⊈' | '⊉' | '⊊' | '⊋' => {
-                CONTAINS
-            }
+            '∪' | '∩' | '⋃' | '⋂' | '⊎' | '⨄' | '⋒' | '⋓' => CUP,
+            '⊔' | '⊓' | '⨆' | '⨅' => SQUARE_CUP,
+            '⊏' | '⊐' | '⊑' | '⊒' | '⋢' | '⋣' => SQUARE_SIDE,
+            '∈' | '∉' | '∋' | '∌' | '⊂' | '⊃' | '⊆' | '⊇' | '⊄' | '⊅' | '⊈' | '⊉' | '⊊' | '⊋'
+            | '⫅' | '⫆' | '⫋' | '⫌' | '⋐' | '⋑' => CONTAINS,
             '{' | '}' => BRACE,
             '∅' => EMPTY,
+            '∁' => COMPLEMENT,
             '∖' => &[(10, -46), (41, -9), (77, 41)],
             _ => return Ok(None),
         };
@@ -75,48 +114,100 @@ impl MathPen {
             return Ok(None);
         }
 
-        let height = size
-            * match c {
-                '{' | '}' => self.cap * 1.18,
-                '⋃' | '⋂' => self.cap * 1.35,
-                _ => self.height,
-            };
+        // In the compound bowls the closest center lines are about 0.24 of the
+        // outline height apart. Reserve a pixel gap after stroking and rounding.
+        let compound_height =
+            (self.height * size).max(((self.thickness(size) + 2.8) / 0.24).min(size));
+        let height = match c {
+            '{' | '}' => size * self.cap * 1.18,
+            '⋃' | '⋂' | '⨅' | '⨆' => size * self.cap * 1.35,
+            '⨄' => (size * self.cap * 1.35).max(compound_height * 1.18),
+            '⊎' | '⋒' | '⋓' | '⋐' | '⋑' => compound_height,
+            '∁' => size * self.cap,
+            _ => size * self.height,
+        };
         let width = height
             * match c {
                 '{' | '}' => 0.40,
-                '∖' => 0.83,
+                '∖' | '∁' => 0.83,
                 _ => 0.96,
             };
         let mut paths = vec![quadratic_stroke(stroke, height)];
-        if matches!(c, '∈' | '∉' | '∋' | '∌') {
-            paths.push(quadratic_stroke(&[(5, -5), (40, -7), (78, -5)], height));
+        match c {
+            '∈' | '∉' | '∋' | '∌' => {
+                paths.push(quadratic_stroke(&[(5, -5), (40, -7), (78, -5)], height))
+            }
+            '⊎' | '⨄' => {
+                paths.push(quadratic_stroke(&[(28, -8), (44, -9), (59, -8)], height));
+                paths.push(quadratic_stroke(&[(44, -25), (44, -9), (43, 9)], height));
+            }
+            '⋒' | '⋓' => {
+                let inner = paths[0]
+                    .iter()
+                    .map(|&(x, y)| (height * 0.27 + x * 0.41, y * 0.58 - height * 0.20))
+                    .collect();
+                paths.push(inner);
+            }
+            '⋐' | '⋑' => {
+                let inner = paths[0]
+                    .iter()
+                    .map(|&(x, y)| (height * 0.29 + x * 0.62, y * 0.34 - height * 0.04))
+                    .collect();
+                paths.push(inner);
+            }
+            _ => {}
         }
-        let underlined = matches!(c, '⊆' | '⊇' | '⊈' | '⊉' | '⊊' | '⊋');
+        let bars = match c {
+            '⫅' | '⫆' | '⫋' | '⫌' => 2,
+            '⊆' | '⊇' | '⊈' | '⊉' | '⊊' | '⊋' | '⊑' | '⊒' | '⋢' | '⋣' => 1,
+            _ => 0,
+        };
+        let bar_shift = if bars == 2 { height * 0.12 } else { 0. };
         for (x, y) in paths.iter_mut().flatten() {
-            if matches!(c, '∋' | '∌' | '⊃' | '⊅' | '⊇' | '⊉' | '⊋' | '}') {
+            if matches!(
+                c,
+                '∋' | '∌'
+                    | '⊃'
+                    | '⊅'
+                    | '⊇'
+                    | '⊉'
+                    | '⊋'
+                    | '⊐'
+                    | '⊒'
+                    | '⋣'
+                    | '⫆'
+                    | '⫌'
+                    | '⋑'
+                    | '}'
+            ) {
                 *x = width - *x;
             }
-            if matches!(c, '∩' | '⋂') {
+            if matches!(c, '∩' | '⋂' | '⊓' | '⨅' | '⋒') {
                 *y = -*y;
             }
-            if underlined {
-                *y = *y * 0.76 - height * 0.12;
+            if bars > 0 {
+                *y = *y * 0.76 - height * 0.12 - bar_shift;
             }
         }
-        if underlined {
-            // Leave a pen lift under the bowl even at small sizes and with broad nibs.
-            let clearance = (height * 0.24).max(self.thickness(size) + 2.0);
-            let y = height * 0.20 + clearance;
-            paths.push(vec![(width * 0.04, y), (width * 0.91, y - height * 0.035)]);
-            if matches!(c, '⊊' | '⊋') {
-                // Strict inclusion crosses the lower bar alone, unlike ⊈ and ⊉.
+        if bars > 0 {
+            // Separate the bowl and all comparison bars even with broad nibs.
+            let clearance = (height * 0.24).max(self.thickness(size) + 2.);
+            let first = height * 0.20 + clearance - bar_shift;
+            let mut y = first;
+            for _ in 0..bars {
+                paths.push(vec![(width * 0.04, y), (width * 0.91, y - height * 0.035)]);
+                y += clearance;
+            }
+            if matches!(c, '⊊' | '⊋' | '⫋' | '⫌') {
+                // Strict inclusion crosses the comparison bar(s) alone.
+                let last = y - clearance;
                 paths.push(vec![
-                    (width * 0.40, y + height * 0.14),
-                    (width * 0.57, y - clearance * 0.46),
+                    (width * 0.40, last + height * 0.14),
+                    (width * 0.57, first - clearance * 0.46),
                 ]);
             }
         }
-        if matches!(c, '∅' | '∉' | '∌' | '⊄' | '⊅' | '⊈' | '⊉') {
+        if matches!(c, '∅' | '∉' | '∌' | '⊄' | '⊅' | '⊈' | '⊉' | '⋢' | '⋣') {
             // Keep the cancellation stroke rising in both directions of a relation.
             paths.push(quadratic_stroke(&[(16, 55), (49, 4), (80, -56)], height));
         }
