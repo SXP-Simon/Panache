@@ -2,6 +2,56 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/screens/live_preview_scheduler.dart';
 
 void main() {
+  testWidgets(
+    'release on a rendered revision does not skip the next debounce',
+    (tester) async {
+      var revision = 1;
+      final submissions = <int>[];
+      final scheduler = LivePreviewScheduler(
+        readDraft: () => (revision: revision, previewRevision: 1, full: false),
+        submit: (_) => submissions.add(revision),
+      );
+      addTearDown(scheduler.dispose);
+      scheduler.setEnabled(true);
+      scheduler.setDragging(true);
+      scheduler.setDragging(false);
+      revision++;
+      scheduler.refresh();
+      await tester.pump(const Duration(milliseconds: 349));
+      expect(submissions, isEmpty);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(submissions, [2]);
+    },
+  );
+
+  testWidgets('release waits for a busy sample and settles its own revision', (
+    tester,
+  ) async {
+    var available = true;
+    const revision = 1;
+    final submissions = <int>[];
+    final scheduler = LivePreviewScheduler(
+      canSubmit: () => available,
+      readDraft: () => (revision: revision, previewRevision: 0, full: true),
+      submit: (_) => submissions.add(revision),
+      sample: (stillDragging) {
+        available = false;
+        expectSync(stillDragging(), isTrue);
+      },
+    );
+    addTearDown(scheduler.dispose);
+    scheduler.setEnabled(true);
+    scheduler.setDragging(true);
+    await tester.pump(const Duration(milliseconds: 100));
+    scheduler.setDragging(false);
+    await tester.pump(const Duration(seconds: 1));
+    expect(submissions, isEmpty);
+    available = true;
+    scheduler.refresh();
+    await tester.pump(Duration.zero);
+    expect(submissions, [1]);
+  });
+
   testWidgets('only the latest eligible revision is submitted once', (
     tester,
   ) async {
@@ -12,7 +62,7 @@ void main() {
     scheduler = LivePreviewScheduler(
       readDraft: () =>
           (revision: revision, previewRevision: rendered, full: false),
-      submit: () {
+      submit: (_) {
         submissions.add(revision);
         // Starting a generation synchronously notifies workspace listeners.
         scheduler.refresh();
@@ -48,7 +98,7 @@ void main() {
     final scheduler = LivePreviewScheduler(
       readDraft: () =>
           available ? (revision: 5, previewRevision: null, full: true) : null,
-      submit: () => calls++,
+      submit: (_) => calls++,
     )..setEnabled(true);
     available = false;
     await tester.pump(const Duration(milliseconds: 750));

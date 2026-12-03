@@ -136,11 +136,11 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       onFailure: () => notify(l.prepareTextFailed),
     )..addListener(refreshPreparation);
     livePreview = LivePreviewScheduler(
+      canSubmit: () => w.generation.available,
       readDraft: () {
         if (destination != 0 ||
-            locked ||
+            editingLocked ||
             composing ||
-            !w.generation.available ||
             editor.text.trim().isEmpty) {
           return null;
         }
@@ -150,7 +150,8 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
           full: w.settings.fullPreview,
         );
       },
-      submit: () => unawaited(w.generate(live: true)),
+      submit: (allowRetry) =>
+          unawaited(w.generate(live: true, onRateLimited: allowRetry)),
       sample: (stillDragging) {
         if (!w.api.supportsPreviewPage) return;
         final page = w.page;

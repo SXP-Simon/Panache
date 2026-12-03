@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/services/engine_gateway.dart';
+import 'package:handwriting_app/screens/live_preview_scheduler.dart';
 import 'package:handwriting_app/view_models/generation_view_model.dart';
 import 'package:handwriting_app/models/engine_failure.dart';
 
@@ -11,13 +12,14 @@ class ControlledEngine implements EngineGateway {
   final exited = Completer<void>();
   final cancelled = <String>[];
   bool failIdentity = false;
+  String? reservedId;
   int previewReads = 0;
   @override
   bool get supportsCancel => true;
   @override
   String? createTaskId() {
     if (failIdentity) throw StateError('identity unavailable');
-    return null;
+    return reservedId;
   }
 
   @override
@@ -45,6 +47,157 @@ class ControlledEngine implements EngineGateway {
 }
 
 void main() {
+  test(
+    'obsolete automatic failure does not replace current draft status',
+    () async {
+      final model = GenerationViewModel();
+      addTearDown(model.dispose);
+      final engine = ControlledEngine();
+      var revision = 1;
+      final pending = model.generate(
+        GenerationRequest({}, {}),
+        engine,
+        revision: revision,
+        preview: true,
+        pdf: false,
+        livePreview: true,
+        acceptPreview: () => revision == 1,
+      );
+      revision++;
+      engine.submitted.completeError(
+        const EngineFailure('obsolete', code: 'old'),
+      );
+      expect(await pending, isFalse);
+      expect(model.error, isEmpty);
+      expect(model.errorCode, isNull);
+      expect(model.available, isTrue);
+    },
+  );
+
+  test(
+    'rejected queue submission with a reserved ID has no worker to stop',
+    () async {
+      final model = GenerationViewModel();
+      addTearDown(model.dispose);
+      final engine = ControlledEngine()..reservedId = 'reserved';
+      final pending = model.generate(
+        GenerationRequest({}, {}),
+        engine,
+        revision: 1,
+        preview: true,
+        pdf: false,
+        livePreview: true,
+      );
+      engine.submitted.completeError(
+        const EngineFailure('busy', code: 'queue_full', retryAfterSeconds: 30),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(engine.cancelled, isEmpty);
+      expect(await pending, isFalse);
+      expect(model.busy, isFalse);
+      expect(model.error, 'busy');
+    },
+  );
+
+  test('obsolete failure stays hidden after cancellation cleanup', () async {
+    final model = GenerationViewModel();
+    addTearDown(model.dispose);
+    final engine = ControlledEngine()..reservedId = 'reserved';
+    var revision = 1;
+    final pending = model.generate(
+      GenerationRequest({}, {}),
+      engine,
+      revision: revision,
+      preview: true,
+      pdf: false,
+      livePreview: true,
+      acceptPreview: () => revision == 1,
+    );
+    engine.submitted.completeError(const EngineFailure('uncertain upload'));
+    await Future<void>.delayed(Duration.zero);
+    expect(engine.cancelled, ['reserved']);
+    expect(model.busy, isTrue);
+    revision++;
+    engine.exited.complete();
+    expect(await pending, isFalse);
+    expect(model.error, isEmpty);
+    expect(model.available, isTrue);
+  });
+
+  testWidgets('rate limit expiry notifies availability without another edit', (
+    tester,
+  ) async {
+    final model = GenerationViewModel();
+    addTearDown(model.dispose);
+    final engine = ControlledEngine();
+    final availability = <bool>[];
+    model.addListener(() => availability.add(model.available));
+    final pending = model.generate(
+      GenerationRequest({}, {}),
+      engine,
+      revision: 1,
+      preview: true,
+      pdf: false,
+      livePreview: true,
+    );
+    engine.submitted.completeError(
+      const EngineFailure('busy', retryAfterSeconds: 2),
+    );
+    expect(await pending, isFalse);
+    expect(availability, [false, false]);
+    await tester.pump(const Duration(milliseconds: 1999));
+    expect(availability, [false, false]);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(availability, [false, false, true]);
+  });
+
+  testWidgets('automatic retry waits for cooldown; ordinary error stops', (
+    tester,
+  ) async {
+    final model = GenerationViewModel();
+    addTearDown(model.dispose);
+    final engines = <ControlledEngine>[];
+    final scheduler = LivePreviewScheduler(
+      canSubmit: () => model.available,
+      readDraft: () =>
+          (revision: 1, previewRevision: model.previewRevision, full: false),
+      submit: (allowRetry) {
+        final engine = ControlledEngine();
+        engines.add(engine);
+        unawaited(
+          model.generate(
+            GenerationRequest({}, {}),
+            engine,
+            revision: 1,
+            preview: true,
+            pdf: false,
+            livePreview: true,
+            onRateLimited: allowRetry,
+          ),
+        );
+      },
+    );
+    addTearDown(scheduler.dispose);
+    model.addListener(scheduler.refresh);
+    scheduler.setEnabled(true);
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(engines, hasLength(1));
+    engines.single.submitted.completeError(
+      const EngineFailure('busy', retryAfterSeconds: 2),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 349));
+    expect(engines, hasLength(1));
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(engines, hasLength(2));
+    engines.last.submitted.completeError(const EngineFailure('bad draft'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 10));
+    expect(engines, hasLength(2));
+    expect(model.error, 'bad draft');
+  });
+
   test(
     'queue failures preserve code and retry delay without parsing text',
     () async {

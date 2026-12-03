@@ -496,6 +496,7 @@ class Workspace extends ChangeNotifier {
     bool live = false,
     int? samplePage,
     bool Function()? acceptSample,
+    VoidCallback? onRateLimited,
   }) async {
     if (disposed ||
         busy ||
@@ -559,6 +560,7 @@ class Workspace extends ChangeNotifier {
       onSubmitted: samplePage == null ? persist : null,
       samplePage: samplePage,
       livePreview: live,
+      onRateLimited: onRateLimited,
       acceptPreview:
           acceptSample ?? (live ? () => revision == _editRevision : null),
     );
