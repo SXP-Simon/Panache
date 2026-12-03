@@ -39,6 +39,10 @@ CUSTOM_SOURCE = (
 STYLE = {"font": "霞鹜文楷.ttf", "font_size": 40, "seed": 23}
 
 
+def literal(value):
+    return f"\u2063\u2060{value}\u2063\u2064"
+
+
 @asynccontextmanager
 async def session(args, home, *, catalog=None, baseline=False, worker=None):
     selected_worker = args.baseline_worker if baseline else (worker or args.worker)
@@ -189,7 +193,7 @@ async def verify(args, root):
         await source_is(client, default, DEFAULT_SOURCE)
         default_text = prepared(home, default)
         assert "Standard ½" in default_text and "Markdown only" in default_text
-        assert "⟦ arrow: -> ; above=Δ ⟧" in default_text and f"Literal {CHEMISTRY}" in default_text
+        assert "⟦ arrow: -> ; above=Δ ⟧" in default_text and f"Literal {literal(CHEMISTRY)}" in default_text
         default_png = await export(client, default, "default-builtins", root, args.out)
 
         result = await save(client, DEFAULT_SOURCE, tex_packages=[])
@@ -212,7 +216,7 @@ async def verify(args, root):
         await source_is(client, custom, CUSTOM_SOURCE)
         custom_text = prepared(home, custom)
         assert "⟦ arrow: -> ; above=G ⟧" in custom_text
-        assert f"Literal {SIGNAL}" in custom_text and "Course macro ½" in custom_text
+        assert f"Literal {literal(SIGNAL)}" in custom_text and "Course macro ½" in custom_text
         custom_png = await export(client, custom, "custom-v1", root, args.out)
         unselected = revision((await save(client, CUSTOM_SOURCE)).structuredContent)
         assert f"$U {SIGNAL} Y$" in prepared(home, unselected)
@@ -281,7 +285,10 @@ async def verify(args, root):
         if args.baseline:
             legacy_update = (await call(client, "save_section", draft_id=legacy["draft_id"],
                                         expected_revision=1, section=1, markdown=DEFAULT_SOURCE)).structuredContent
-            assert legacy_update["tex_package_ids"] == [] and prepared(home, revision(legacy_update)) == legacy_text
+            assert legacy_update["tex_package_ids"] == []
+            assert prepared(home, revision(legacy_update)) == legacy_text.replace(
+                f"Literal {CHEMISTRY}", f"Literal {literal(CHEMISTRY)}"
+            )
             assert legacy_png == await export(client, legacy, "legacy-after-upgrade", root, args.out)
             assert legacy_png == await preview(client, revision(legacy_update))
 

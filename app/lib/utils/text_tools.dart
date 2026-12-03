@@ -4,6 +4,11 @@ import 'image_markers.dart';
 import 'markdown_literals.dart';
 
 String expandImages(String text, Map<String, String> images) {
+  if (images.isEmpty || !text.contains('![')) return text;
+  return _outsideCode(text, (plain) => _expandImages(plain, images));
+}
+
+String _expandImages(String text, Map<String, String> images) {
   var result = text.replaceAllMapped(
     RegExp(r'!\[(插图[ \t]*[#:_-]?[ \t]*(\d+)(?:\|[^\]]+)?)\](?!\()'),
     (m) => images[m[2]] == null ? m[0]! : '\n![${m[1]}](${images[m[2]]})\n',
@@ -39,17 +44,36 @@ String _replaceEmbeddedImages(
 }
 
 String collapseImages(String text, Map<String, String> images) =>
-    _replaceEmbeddedImages(text, (match, end) {
-      final payload = compactImagePayload(text.substring(match.end, end));
-      if (payload == null) return null;
-      final data = '${match[2]}$payload';
-      final existing = images.entries.where((e) => e.value == data).firstOrNull;
-      final id = existing?.key ?? nextIllustrationId(images, text);
-      images[id] = data;
-      final alt = match[1]!;
-      final scale = alt.contains('|') ? '|${alt.split('|').last}' : '';
-      return '![插图 $id$scale]';
-    });
+    !text.contains('data:image/')
+    ? text
+    : _outsideCode(
+        text,
+        (plain) => _replaceEmbeddedImages(plain, (match, end) {
+          final payload = compactImagePayload(plain.substring(match.end, end));
+          if (payload == null) return null;
+          final data = '${match[2]}$payload';
+          final existing = images.entries
+              .where((e) => e.value == data)
+              .firstOrNull;
+          final id = existing?.key ?? nextIllustrationId(images, text);
+          images[id] = data;
+          final alt = match[1]!;
+          final scale = alt.contains('|') ? '|${alt.split('|').last}' : '';
+          return '![插图 $id$scale]';
+        }),
+      );
+
+String _outsideCode(String text, String Function(String) transform) {
+  final output = StringBuffer();
+  var cursor = 0;
+  for (final range in illustrationTextRanges(text)) {
+    output.write(text.substring(cursor, range.start));
+    output.write(transform(text.substring(range.start, range.end)));
+    cursor = range.end;
+  }
+  output.write(text.substring(cursor));
+  return output.toString();
+}
 
 // Literal ranges from the shared scanner keep their original spelling unless replaced.
 String _replaceSegments(String text, String? Function(String) replacement) {
@@ -72,13 +96,24 @@ String cleanMarkdown(
   String tableMode = 'latex',
   bool english = false,
   String Function(String)? transformMath,
+  bool carryLiteralCode = false,
 }) {
   const quotedStart = '$markdownTokenStart\uFDD1';
+  const quotedTableStart = '$tableCodeTokenStart\u2421';
   var s = text
       .replaceAll(markdownTokenStart, quotedStart)
+      .replaceAll(tableCodeTokenStart, quotedTableStart)
       .replaceAll('\r\n', '\n')
       .replaceAll('\r', '\n');
-  final code = protectMarkdownCode(s, inline: false);
+  final preparedCode = protectPreparedCode(s);
+  s = preparedCode.text;
+  String encodeLiteral(String value) =>
+      encodePreparedCode(preparedCode.restore(value));
+  final code = protectMarkdownCode(
+    s,
+    inline: false,
+    encodeLiteral: carryLiteralCode ? encodeLiteral : null,
+  );
   s = code.text;
   final protected = MarkdownPlaceholders('${markdownTokenStart}HW', '\uE101');
   final scriptStars = MarkdownPlaceholders(
@@ -91,9 +126,16 @@ String cleanMarkdown(
   s = _replaceSegments(
     s,
     (source) =>
-        source.contains(r'\begin{circuitikz}') ? protected.save(source) : null,
+        !source.startsWith('`') && source.contains(r'\begin{circuitikz}')
+        ? protected.save(source)
+        : null,
   );
 
+  // Hide code before converting tables so cells keep the same literal boundary.
+  final earlyCode = carryLiteralCode
+      ? protectMarkdownCode(s, encodeLiteral: encodeLiteral, texSafeToken: true)
+      : null;
+  s = earlyCode?.text ?? s;
   if (tableMode == 'latex') {
     s = _convertMarkdownTables(s, protected.save);
   }
@@ -109,8 +151,8 @@ String cleanMarkdown(
         .firstMatch(source);
     return protected.save(fenced?[2] ?? source);
   });
-  final bodyCode = protectMarkdownCode(s);
-  s = bodyCode.text;
+  final bodyCode = earlyCode ?? protectMarkdownCode(s);
+  if (earlyCode == null) s = bodyCode.text;
   // Converted script stars must not become Markdown emphasis on a second cleanup.
   s = s.replaceAllMapped(
     RegExp(r'[_^](?:\(\*\)|\{\*\}|\*)'),
@@ -183,9 +225,10 @@ String cleanMarkdown(
   // Keep literal code masked until both cleanup stages have finished.
   s = transformMath?.call(s) ?? s;
   s = scriptStars.restore(s);
-  return code
-      .restore(bodyCode.restore(s))
-      .replaceAll(quotedStart, markdownTokenStart);
+  return preparedCode
+      .restore(code.restore(bodyCode.restore(s)))
+      .replaceAll(quotedStart, markdownTokenStart)
+      .replaceAll(quotedTableStart, tableCodeTokenStart);
 }
 
 String _cleanLines(String source, String tableMode, bool english) {

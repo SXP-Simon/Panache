@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/tex_packages/tex_package_builtins.dart';
 import 'package:handwriting_app/utils/prepare_text.dart';
+import 'package:handwriting_app/utils/markdown_literals.dart';
 
 void main() {
   const first = 'S=∑_(n=1)^(∞)(2n-1)/(2ⁿ)';
@@ -36,7 +37,10 @@ void main() {
   });
 
   test('旧输入继续支持代码、路径、Markdown、TeX 字面量和换行间距', () {
-    expect(prepare(r'代码：`\\[ ∑_(n=1)^(∞) \\]`'), r'代码：\\[ ∑_(n=1)^(∞) \\]');
+    expect(
+      prepare(r'代码：`\\[ ∑_(n=1)^(∞) \\]`'),
+      '代码：${encodePreparedCode(r'\\[ ∑_(n=1)^(∞) \\]')}',
+    );
     expect(prepare(r'\\server\share 和 _强调_'), r'\\server\share 和 强调');
     expect(
       prepare(

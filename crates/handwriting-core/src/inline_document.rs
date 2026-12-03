@@ -3,6 +3,10 @@ use std::ops::Range;
 
 // 2026-10-16：图片负载与正文分开计量，扫描时不为 base64 分配字符索引。
 pub(crate) fn image_payloads(text: &str) -> Vec<Range<usize>> {
+    image_payloads_legacy(&crate::text::literal::mask_for_image_scan(text))
+}
+
+pub(crate) fn image_payloads_legacy(text: &str) -> Vec<Range<usize>> {
     let mut spans = Vec::new();
     let mut fence: Option<(char, usize)> = None;
     let mut offset = 0;

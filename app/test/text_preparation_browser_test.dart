@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:web/web.dart' as web;
 import 'package:handwriting_app/services/text_preparation/web.dart';
 import 'package:handwriting_app/services/text_preparation/contract.dart';
+import 'package:handwriting_app/utils/markdown_literals.dart';
 
 void main() {
   late String scriptUrl;
@@ -37,7 +38,7 @@ void main() {
         r'$x^2+\frac13$ and `x^2`',
         scriptUrl: scriptUrl,
       );
-      expect(await job.result, 'Example\nx²+⅓ and x^2');
+      expect(await job.result, 'Example\nx²+⅓ and ${encodePreparedCode('x^2')}');
     },
   );
   test(

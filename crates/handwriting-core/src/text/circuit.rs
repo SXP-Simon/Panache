@@ -435,7 +435,10 @@ pub(super) fn document(source: &str, extended_units: bool) -> Option<Vec<super::
     let mut nodes = Vec::new();
     let mut previous = 0;
     for (start, end) in spans {
-        nodes.extend(super::parse(&source[previous..start]));
+        nodes.extend(super::parse_with_circuit_units(
+            &source[previous..start],
+            true,
+        ));
         if let Some(circuit) = parse_with_units(&source[start..end], extended_units) {
             nodes.push(super::Node::Circuit(circuit));
         } else {
@@ -449,6 +452,6 @@ pub(super) fn document(source: &str, extended_units: bool) -> Option<Vec<super::
         }
         previous = end;
     }
-    nodes.extend(super::parse(&source[previous..]));
+    nodes.extend(super::parse_with_circuit_units(&source[previous..], true));
     Some(nodes)
 }

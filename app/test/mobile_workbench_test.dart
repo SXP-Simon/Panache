@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:handwriting_app/l10n/app_localizations.dart';
@@ -11,7 +12,9 @@ import 'package:handwriting_app/main.dart';
 import 'package:handwriting_app/models/settings.dart';
 import 'package:handwriting_app/services/api.dart';
 import 'package:handwriting_app/services/workspace.dart';
+import 'package:handwriting_app/utils/markdown_literals.dart';
 import 'package:handwriting_app/utils/paper_exif.dart';
+import 'package:handwriting_app/widgets/workbench_preview.dart';
 import 'package:handwriting_app/widgets/workbench_settings.dart';
 
 class MobileTestApi extends HandwritingApi {
@@ -956,6 +959,102 @@ void main() {
     }
   }
 
+  testWidgets(
+    'keyboard edits visible Markdown code and submits intact frames',
+    (tester) async {
+      final workspace = await openWorkbench(
+        tester,
+        size: const Size(1280, 900),
+      );
+      final api = workspace.api as MobileTestApi;
+      api.terminal.complete({'task_status': 'completed'});
+      const raw = r'代码 `\sqrt{a}` 和 $\sqrt{b}$';
+      const shown = r'代码 `\sqrt{a}` 和 √(b)';
+      var clipboard = raw;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.getData') return {'text': clipboard};
+        if (call.method == 'Clipboard.setData') {
+          clipboard = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+      final input = find.byKey(const ValueKey('text-editor'));
+      final l = labels(tester);
+      Future<void> chord(LogicalKeyboardKey key) async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(key);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+      }
+
+      await tester.tap(input);
+      await chord(LogicalKeyboardKey.keyV);
+      expect(workspace.text, raw);
+      await tester.tap(find.byKey(const ValueKey('editor-tools')));
+      await tester.pumpAndSettle();
+      final cleanup = find.widgetWithText(ListTile, l.prepareText);
+      await tester.ensureVisible(cleanup);
+      await tester.tap(cleanup);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, l.apply));
+      await waitPreparation(tester);
+      final controller = tester.widget<TextField>(input).controller!;
+      expect(controller.text, shown);
+      expect(
+        find.text('${shown.runes.length} ${l.characters}'),
+        findsOneWidget,
+      );
+      await tester.tap(input);
+      await chord(LogicalKeyboardKey.keyA);
+      await chord(LogicalKeyboardKey.keyC);
+      expect(clipboard, shown);
+
+      // Start from the end and backspace immediately inside the visible code
+      // delimiter. No caret step or edit can hit a transport control.
+      controller.selection = TextSelection.collapsed(offset: shown.length);
+      final close = shown.lastIndexOf('`');
+      for (var offset = shown.length; offset > close; offset--) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      }
+      expect(controller.selection.baseOffset, close);
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      expect(controller.text, shown.replaceRange(close - 1, close, ''));
+      expect(workspace.text, '代码 ${encodePreparedCode(r'\sqrt{a')} 和 √(b)');
+      tester.testTextInput.updateEditingValue(
+        TextEditingValue(
+          text: shown.replaceFirst('{a}', '{c}'),
+          selection: TextSelection.collapsed(offset: close),
+        ),
+      );
+      await tester.pump();
+      final expected = '代码 ${encodePreparedCode(r'\sqrt{c}')} 和 √(b)';
+      expect(workspace.text, expected);
+      await tester.tap(find.byKey(const ValueKey('generate-preview')));
+      await tester.pumpAndSettle();
+      expect(api.submissions.single['text'], expected);
+
+      const alternative = '代码 ``x`` 后文';
+      await tester.enterText(input, alternative);
+      final start = alternative.indexOf('后文');
+      controller.selection = TextSelection(
+        baseOffset: start,
+        extentOffset: start + 2,
+      );
+      await tester.pump();
+      expect(controller.text, alternative);
+      final preview = tester.widget<WorkbenchPreview>(
+        find.byType(WorkbenchPreview),
+      );
+      final range = preview.fineSource!.value!;
+      expect(workspace.text.substring(range.start, range.end), '后文');
+      await tester.pump(const Duration(milliseconds: 500));
+    },
+  );
+
   for (final locale in [const Locale('zh'), const Locale('en')]) {
     testWidgets(
       'manual spacing survives until Markdown cleanup ${locale.languageCode}',
@@ -991,7 +1090,7 @@ void main() {
         await openCleanup();
         await tester.tap(find.widgetWithText(FilledButton, l.apply));
         await waitPreparation(tester);
-        const prepared = '第一段\n第二段 x²；代码 x^2';
+        final prepared = '第一段\n第二段 x²；代码 ${encodePreparedCode('x^2')}';
         expect(workspace.text, prepared);
         await openCleanup();
         await tester.tap(find.widgetWithText(FilledButton, l.apply));
@@ -1111,7 +1210,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, l.apply));
     await waitPreparation(tester);
     expect(workspace.text, contains('⟦'));
-    expect(workspace.text, startsWith('代码 x^2'));
+    expect(workspace.text, startsWith('代码 ${encodePreparedCode('x^2')}'));
     await openPrepare();
     await tester.tap(
       find.descendant(
@@ -1124,7 +1223,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, l.apply));
     await waitPreparation(tester);
-    expect(workspace.text, startsWith('代码 x^2'));
+    expect(workspace.text, startsWith('代码 ${encodePreparedCode('x^2')}'));
     expect(workspace.text, isNot(contains('⟦')));
     expect(workspace.text, contains('x²'));
     await tester.tap(find.widgetWithText(TextButton, l.undo));

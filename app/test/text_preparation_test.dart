@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/services/text_preparation/prepare.dart';
+import 'package:handwriting_app/utils/markdown_literals.dart';
 
 void main() {
   test(
@@ -13,7 +14,10 @@ void main() {
         '\n\n'
         r'$x^2+\frac13$ and `x^2`',
       );
-      expect(await job.result, 'Example\nx²+⅓ and x^2');
+      expect(
+        await job.result,
+        'Example\nx²+⅓ and ${encodePreparedCode('x^2')}',
+      );
       await job.cancel();
     },
   );
