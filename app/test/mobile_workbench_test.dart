@@ -14,6 +14,7 @@ import 'package:handwriting_app/services/api.dart';
 import 'package:handwriting_app/services/workspace.dart';
 import 'package:handwriting_app/utils/markdown_literals.dart';
 import 'package:handwriting_app/utils/paper_exif.dart';
+import 'package:handwriting_app/widgets/workbench_preview.dart';
 import 'package:handwriting_app/widgets/workbench_settings.dart';
 
 class MobileTestApi extends HandwritingApi {
@@ -95,7 +96,7 @@ void main() {
     tester.element(find.byKey(const ValueKey('text-editor'))),
   )!;
 
-  Future<void> waitPreparation(WidgetTester tester) async {
+  Future<void> waitPreparationWorker(WidgetTester tester) async {
     final deadline = DateTime.now().add(const Duration(seconds: 10));
     await tester.pump();
     while (find
@@ -108,6 +109,10 @@ void main() {
       );
       await tester.pump();
     }
+  }
+
+  Future<void> waitPreparation(WidgetTester tester) async {
+    await waitPreparationWorker(tester);
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pumpAndSettle();
   }
@@ -607,7 +612,7 @@ void main() {
     expect(keyed('text-editor'), findsOneWidget);
   });
 
-  testWidgets('live preview resumes after text preparation unlocks editing', (
+  testWidgets('can prepare a replacement during live preview', (
     tester,
   ) async {
     final workspace = await openWorkbench(tester, size: const Size(390, 880));
@@ -636,6 +641,46 @@ void main() {
     expect(workspace.text, '第一段');
     await tester.pump(const Duration(milliseconds: 350));
     expect(api.submissions.map((fields) => fields['text']), ['### 第一段', '第一段']);
+    expect(workspace.previewStale, isFalse);
+
+    const replacement = '### 第二段';
+    final previousPreview = workspace.generation.previewRevision;
+    await tester.enterText(keyed('text-editor'), replacement);
+    final previewGate = Completer<void>();
+    api.previewGate = previewGate;
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(api.submissions.last['text'], replacement);
+    expect(workspace.busy, isTrue);
+
+    await tester.tap(keyed('editor-tools'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.ensureVisible(cleanup);
+    await tester.pump();
+    expect(tester.widget<ListTile>(cleanup).enabled, isTrue);
+    await tester.tap(cleanup);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(workspace.busy, isTrue);
+    await tester.tap(find.widgetWithText(FilledButton, l.apply));
+    await tester.pump();
+    expect(keyed('stop-text-preparation'), findsOneWidget);
+
+    await waitPreparationWorker(tester);
+    expect(workspace.text, '第二段');
+    expect(workspace.busy, isTrue);
+    previewGate.complete();
+    await tester.pump();
+    expect(workspace.generation.previewRevision, previousPreview);
+    expect(workspace.previewStale, isTrue);
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(api.submissions.map((fields) => fields['text']), [
+      '### 第一段',
+      '第一段',
+      replacement,
+      '第二段',
+    ]);
     expect(workspace.previewStale, isFalse);
   });
 
@@ -978,10 +1023,7 @@ void main() {
       expect(controller.selection.baseOffset, close);
       await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
       expect(controller.text, shown.replaceRange(close - 1, close, ''));
-      expect(
-        workspace.text,
-        '代码 ${encodePreparedCode(r'\sqrt{a')} 和 √(b)',
-      );
+      expect(workspace.text, '代码 ${encodePreparedCode(r'\sqrt{a')} 和 √(b)');
       tester.testTextInput.updateEditingValue(
         TextEditingValue(
           text: shown.replaceFirst('{a}', '{c}'),
@@ -994,6 +1036,22 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('generate-preview')));
       await tester.pumpAndSettle();
       expect(api.submissions.single['text'], expected);
+
+      const alternative = '代码 ``x`` 后文';
+      await tester.enterText(input, alternative);
+      final start = alternative.indexOf('后文');
+      controller.selection = TextSelection(
+        baseOffset: start,
+        extentOffset: start + 2,
+      );
+      await tester.pump();
+      expect(controller.text, alternative);
+      final preview = tester.widget<WorkbenchPreview>(
+        find.byType(WorkbenchPreview),
+      );
+      final range = preview.fineSource!.value!;
+      expect(workspace.text.substring(range.start, range.end), '后文');
+      await tester.pump(const Duration(milliseconds: 500));
     },
   );
 

@@ -65,27 +65,9 @@ pub fn normalize(text: &str, english_spacing: bool) -> String {
 }
 
 pub(crate) fn normalize_prepared(text: &str, english: bool, preserve_indent: bool) -> String {
-    let mut ranges = literal::spans(text).peekable();
-    if ranges.peek().is_none() {
-        return normalize_for_layout(text, english, preserve_indent);
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut previous = 0;
-    for span in ranges {
-        out.push_str(&normalize_for_layout(
-            &text[previous..span.start],
-            english,
-            preserve_indent,
-        ));
-        out.push_str(&text[span.clone()]);
-        previous = span.end;
-    }
-    out.push_str(&normalize_for_layout(
-        &text[previous..],
-        english,
-        preserve_indent,
-    ));
-    out
+    literal::normalize(text, |masked| {
+        normalize_for_layout(masked, english, preserve_indent)
+    })
 }
 
 pub(crate) fn normalize_for_layout(

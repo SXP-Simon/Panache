@@ -91,11 +91,9 @@ pub(crate) fn mask_for_image_scan(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-pub(super) fn parse(text: &str, parse_document: impl FnOnce(&str) -> Vec<Node>) -> Vec<Node> {
+fn mask_frames(text: &str) -> Option<(String, HashMap<char, &str>)> {
     let mut ranges = spans(text).peekable();
-    if ranges.peek().is_none() {
-        return parse_document(text);
-    }
+    ranges.peek()?;
     // A distinct non-syntax character protects the entire literal from the circuit,
     // page-break and formula passes, including inside parsed table cells.
     let used: HashSet<_> = text.chars().filter(|&c| c as u32 >= 0xf0000).collect();
@@ -107,20 +105,36 @@ pub(super) fn parse(text: &str, parse_document: impl FnOnce(&str) -> Vec<Node>) 
     let mut masked = String::with_capacity(text.len());
     let mut previous = 0;
     for span in ranges {
-        let Some(marker) = markers.next() else {
-            // Valid requests fit well below this because each frame uses four characters.
-            return parse_document(text);
-        };
+        let marker = markers.next()?;
         masked.push_str(&text[previous..span.start]);
         masked.push(marker);
-        chunks.insert(
-            marker,
-            &text[span.start + OPEN.len()..span.end - CLOSE.len()],
-        );
+        chunks.insert(marker, &text[span.clone()]);
         previous = span.end;
     }
     masked.push_str(&text[previous..]);
-    restore(parse_document(&masked), &chunks)
+    Some((masked, chunks))
+}
+
+pub(super) fn normalize(text: &str, normalize: impl FnOnce(&str) -> String) -> String {
+    let Some((masked, frames)) = mask_frames(text) else {
+        return normalize(text);
+    };
+    let mut out = String::with_capacity(text.len());
+    for ch in normalize(&masked).chars() {
+        if let Some(frame) = frames.get(&ch) {
+            out.push_str(frame);
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+pub(super) fn parse(text: &str, parse_document: impl FnOnce(&str) -> Vec<Node>) -> Vec<Node> {
+    match mask_frames(text) {
+        Some((masked, frames)) => restore(parse_document(&masked), &frames),
+        None => parse_document(text),
+    }
 }
 
 fn restore(nodes: Vec<Node>, chunks: &HashMap<char, &str>) -> Vec<Node> {
@@ -129,7 +143,8 @@ fn restore(nodes: Vec<Node>, chunks: &HashMap<char, &str>) -> Vec<Node> {
     for mut node in nodes {
         match &mut node {
             Node::Char(c) => {
-                if let Some(code) = chunks.get(c) {
+                if let Some(frame) = chunks.get(c) {
+                    let code = &frame[OPEN.len()..frame.len() - CLOSE.len()];
                     out.extend(code.replace(ESCAPE, SEPARATOR).chars().map(|c| {
                         if c == '\n' {
                             Node::Newline
@@ -179,6 +194,15 @@ mod tests {
 
     fn frame(body: &str) -> String {
         format!("{OPEN}{}{CLOSE}", body.replace(SEPARATOR, ESCAPE))
+    }
+
+    #[test]
+    fn english_spacing_preserves_columns_next_to_literal_cells() {
+        let source = format!("A B\n⟦ matrix: New York  {} ; a  b ⟧", frame("x  y"));
+        let normalized = normalize_prepared(&source, true, false);
+        assert_eq!(normalized, source.replacen("A B", "A  B", 1));
+        assert!(parse(&normalized).iter().any(|n| matches!(n, Node::Table(t)
+            if t.rows.len() == 2 && t.rows.iter().all(|row| row.len() == 2))));
     }
 
     #[test]

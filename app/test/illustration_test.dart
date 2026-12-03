@@ -8,10 +8,31 @@ import 'package:handwriting_app/main.dart';
 import 'package:handwriting_app/services/workspace.dart';
 import 'package:handwriting_app/utils/image_data.dart';
 import 'package:handwriting_app/utils/image_markers.dart';
+import 'package:handwriting_app/utils/markdown_literals.dart';
 import 'package:handwriting_app/utils/text_tools.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('only illustrations outside Markdown examples are rewritten', () {
+    const marker = '![插图 1]';
+    const url = 'data:image/png;base64,YQ==';
+    final images = {'1': url};
+    final framed = encodePreparedCode(marker);
+    expect(
+      expandImages('$framed $marker', images),
+      '$framed \n![插图 1]($url)\n',
+    );
+    final shown = '`$marker` $marker';
+    expect(illustrationMarkers(shown).single.start, shown.lastIndexOf(marker));
+    const embedded = '![例]($url)';
+    final code = encodePreparedCode(embedded);
+    expect(collapseImages('$code $embedded', images), '$code $marker');
+    expect(
+      collapseImages('`$embedded` $embedded', images),
+      '`$embedded` $marker',
+    );
+  });
 
   test('marker occurrences are exact, legacy compatible and collision safe', () {
     const text =

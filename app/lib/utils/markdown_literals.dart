@@ -28,16 +28,16 @@ class MarkdownPlaceholders {
 
 // Invisible delimiters carry literal Markdown through the prepared text string.
 // Doubling the separator quotes it inside the frame. Keep in sync with Rust text/literal.rs.
-const _literalSeparator = '\u2063';
-const _literalOpen = '\u2063\u2060';
-const _literalClose = '\u2063\u2064';
+const preparedCodeSeparator = '\u2063';
+const preparedCodeOpen = '\u2063\u2060';
+const preparedCodeClose = '\u2063\u2064';
 final _preparedCode = RegExp(
-  '$_literalOpen(?:[^$_literalSeparator]|'
-  '$_literalSeparator$_literalSeparator)*$_literalClose',
+  '$preparedCodeOpen(?:[^$preparedCodeSeparator]|'
+  '$preparedCodeSeparator$preparedCodeSeparator)*$preparedCodeClose',
 );
 
 String encodePreparedCode(String value) =>
-    '$_literalOpen${value.replaceAll(_literalSeparator, _literalSeparator * 2)}$_literalClose';
+    '$preparedCodeOpen${value.replaceAll(preparedCodeSeparator, preparedCodeSeparator * 2)}$preparedCodeClose';
 
 ({String text, String Function(String) restore}) protectPreparedCode(
   String source,
@@ -55,12 +55,83 @@ String encodePreparedCode(String value) =>
   );
 }
 
+final _fenceLine = RegExp(r'^( {0,3})(`{3,}|~{3,})(.*)$', multiLine: true);
+final _tickRuns = RegExp(r'`+');
+
+Iterable<
+  ({int start, int end, int bodyStart, int bodyEnd, int indent, bool block})
+>
+editableCodeSpans(String text) sync* {
+  if (!text.contains('`') && !text.contains('~~~')) return;
+  RegExpMatch? opening;
+  var cursor = 0;
+  for (final line in _fenceLine.allMatches(text)) {
+    final mark = line[2]!;
+    if (opening == null) {
+      if (mark[0] != '`' || !line[3]!.contains('`')) opening = line;
+      continue;
+    }
+    final fence = opening[2]!;
+    if (mark[0] != fence[0] ||
+        mark.length < fence.length ||
+        line[3]!.trim().isNotEmpty) {
+      continue;
+    }
+    yield* _inlineSpans(text, cursor, opening.start);
+    final start = opening.end + 1;
+    yield (
+      start: opening.start,
+      end: line.end,
+      bodyStart: start,
+      bodyEnd: line.start > start ? line.start - 1 : start,
+      indent: opening[1]!.length,
+      block: true,
+    );
+    cursor = line.end;
+    opening = null;
+  }
+  yield* _inlineSpans(text, cursor, text.length);
+}
+
+Iterable<
+  ({int start, int end, int bodyStart, int bodyEnd, int indent, bool block})
+>
+_inlineSpans(String text, int start, int end) sync* {
+  final runs = _tickRuns.allMatches(text.substring(start, end)).toList();
+  for (final (a, b) in _pairedRuns(runs)) {
+    yield (
+      start: start + a.start,
+      end: start + b.end,
+      bodyStart: start + a.end,
+      bodyEnd: start + b.start,
+      indent: 0,
+      block: false,
+    );
+  }
+}
+
+Iterable<(RegExpMatch, RegExpMatch)> _pairedRuns(List<RegExpMatch> runs) sync* {
+  final nextByLength = <int, int>{};
+  final nextRun = List<int?>.filled(runs.length, null);
+  for (var i = runs.length - 1; i >= 0; i--) {
+    final length = runs[i].end - runs[i].start;
+    nextRun[i] = nextByLength[length];
+    nextByLength[length] = i;
+  }
+  for (var index = 0; index < runs.length; index++) {
+    final opening = runs[index];
+    final closing = nextRun[index];
+    if (closing == null) continue;
+    yield (opening, runs[closing]);
+    index = closing;
+  }
+}
+
 ({String text, String Function(String) restore}) protectMarkdownCode(
   String source, {
   bool inline = true,
   String Function(String)? encodeLiteral,
   bool texSafeToken = false,
-  bool preserveCodeEdits = false,
 }) {
   final tokenStart = texSafeToken ? tableCodeTokenStart : markdownTokenStart;
   var prefix = '${tokenStart}CODE';
@@ -81,7 +152,7 @@ String encodePreparedCode(String value) =>
   final output = <String>[];
   for (var index = 0; index < lines.length; index++) {
     final line = lines[index];
-    final opening = RegExp(r'^( {0,3})(`{3,}|~{3,})(.*)$').firstMatch(line);
+    final opening = _fenceLine.firstMatch(line);
     final fence = opening?[2];
     if (fence == null || (fence[0] == '`' && opening![3]!.contains('`'))) {
       output.add(line);
@@ -102,35 +173,16 @@ String encodePreparedCode(String value) =>
       final leading = RegExp(r'^ *').firstMatch(current)![0]!.length;
       body.add(current.substring(indent < leading ? indent : leading));
     }
-    if (preserveCodeEdits && end == lines.length) {
-      output.addAll(lines.skip(index));
-      break;
-    }
     index = end;
-    final kept = preserveCodeEdits
-        ? body
-        : body.where((line) => line.trim().isNotEmpty);
-    output.add(save(kept.join('\n')));
+    output.add(save(body.where((line) => line.trim().isNotEmpty).join('\n')));
   }
   final joined = output.join('\n');
   final result = StringBuffer();
-  final runs = inline
-      ? RegExp(r'`+').allMatches(joined).toList()
-      : <RegExpMatch>[];
-  final nextByLength = <int, int>{};
-  final nextRun = List<int?>.filled(runs.length, null);
-  for (var i = runs.length - 1; i >= 0; i--) {
-    final length = runs[i].end - runs[i].start;
-    nextRun[i] = nextByLength[length];
-    nextByLength[length] = i;
-  }
   var cursor = 0;
-  for (var index = 0; index < runs.length; index++) {
-    final opening = runs[index];
-    final closing = nextRun[index];
-    if (closing == null) continue;
+  final runs = inline ? _tickRuns.allMatches(joined).toList() : <RegExpMatch>[];
+  for (final (opening, closing) in _pairedRuns(runs)) {
     var value = joined
-        .substring(opening.end, runs[closing].start)
+        .substring(opening.end, closing.start)
         .replaceAll('\n', ' ');
     if (value.startsWith(' ') &&
         value.endsWith(' ') &&
@@ -139,8 +191,7 @@ String encodePreparedCode(String value) =>
     }
     result.write(joined.substring(cursor, opening.start));
     result.write(save(value));
-    cursor = runs[closing].end;
-    index = closing;
+    cursor = closing.end;
   }
   result.write(joined.substring(cursor));
   return (text: result.toString(), restore: values.restore);
@@ -180,8 +231,8 @@ String stripMarkdownLinks(String source) {
 Iterable<({int start, int end, int bodyStart, int bodyEnd, String body})>
 preparedCodeSpans(String text) sync* {
   for (final span in _preparedCode.allMatches(text)) {
-    final start = span.start + _literalOpen.length;
-    final end = span.end - _literalClose.length;
+    final start = span.start + preparedCodeOpen.length;
+    final end = span.end - preparedCodeClose.length;
     yield (
       start: span.start,
       end: span.end,
@@ -189,10 +240,32 @@ preparedCodeSpans(String text) sync* {
       bodyEnd: end,
       body: text
           .substring(start, end)
-          .replaceAll(_literalSeparator * 2, _literalSeparator),
+          .replaceAll(preparedCodeSeparator * 2, preparedCodeSeparator),
     );
   }
 }
 
 int preparedSeparatorCount(String text) =>
-    _literalSeparator.allMatches(text).length;
+    preparedCodeSeparator.allMatches(text).length;
+
+/// Split at code boundaries before looking for image references. Offsets always
+/// refer to the caller's original string, including in the editable Markdown.
+Iterable<({int start, int end})> illustrationTextRanges(String text) sync* {
+  Iterable<({int start, int end})> plain(int from, int to) sync* {
+    var cursor = from;
+    for (final code in editableCodeSpans(text.substring(from, to))) {
+      if (cursor < from + code.start) {
+        yield (start: cursor, end: from + code.start);
+      }
+      cursor = from + code.end;
+    }
+    if (cursor < to) yield (start: cursor, end: to);
+  }
+
+  var cursor = 0;
+  for (final frame in _preparedCode.allMatches(text)) {
+    yield* plain(cursor, frame.start);
+    cursor = frame.end;
+  }
+  yield* plain(cursor, text.length);
+}

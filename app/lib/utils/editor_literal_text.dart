@@ -75,7 +75,8 @@ class EditorLiteralText {
     text = output.toString();
   }
 
-  final String prepared;
+  late final String prepared;
+  final _typedEdits = <({int start, int end, int source, int sourceEnd})>[];
   late final String text;
   final _spans =
       <
@@ -139,6 +140,15 @@ class EditorLiteralText {
 
   int sourceOffset(int offset, {bool selectionEnd = false}) {
     var shift = 0;
+    for (final edit in _typedEdits) {
+      if (offset < edit.start) break;
+      if (offset < edit.end) {
+        return selectionEnd && offset > edit.start
+            ? edit.sourceEnd
+            : edit.source;
+      }
+      shift = edit.sourceEnd - edit.end;
+    }
     for (final span in _spans) {
       if (offset < span.start) break;
       if (offset >= span.end) {
@@ -163,32 +173,88 @@ class EditorLiteralText {
 
   /// Encode only code boundaries. The editor has already prepared all other
   /// material, so re-running the Markdown or TeX cleaner here would eat edits.
-  static String encode(String visible) {
-    var prefix = '${markdownTokenStart}EDITOR';
-    while (visible.contains(prefix)) {
-      prefix += markdownTokenStart;
-    }
-    final circuits = MarkdownPlaceholders(prefix, '\uE101');
-    final masked = StringBuffer();
+  static String encode(String visible) =>
+      EditorLiteralText.fromVisible(visible).prepared;
+
+  EditorLiteralText.fromVisible(String visible) {
+    text = visible;
+    final output = StringBuffer();
     var cursor = 0;
-    for (final segment in scanMathSegments(visible)) {
-      if (!segment.display || !segment.body.startsWith(r'\begin{circuitikz}')) {
-        continue;
-      }
-      masked.write(visible.substring(cursor, segment.start));
-      masked.write(circuits.save(segment.body));
-      cursor = segment.end;
+    var containsCode = false;
+    void replaceRange(int start, int end, String replacement) {
+      output.write(visible.substring(cursor, start));
+      final source = output.length;
+      output.write(replacement);
+      _typedEdits.add((
+        start: start,
+        end: end,
+        source: source,
+        sourceEnd: output.length,
+      ));
+      cursor = end;
     }
-    masked.write(visible.substring(cursor));
-    final code = protectMarkdownCode(
-      masked.toString(),
-      encodeLiteral: encodePreparedCode,
-      preserveCodeEdits: true,
-    );
-    final unescaped = code.text.replaceAllMapped(
-      _plainEntities,
-      (match) => match[1] == 'amp' ? '&' : '`',
-    );
-    return circuits.restore(code.restore(unescaped));
+
+    void plain(int from, int to) {
+      for (final m in _plainEntities.allMatches(visible.substring(from, to))) {
+        replaceRange(from + m.start, from + m.end, m[1] == 'amp' ? '&' : '`');
+      }
+    }
+
+    void encodeRegion(int from, int to) {
+      final region = visible.substring(from, to);
+      for (final span in editableCodeSpans(region)) {
+        plain(cursor, from + span.start);
+        var start = from + span.bodyStart;
+        var end = from + span.bodyEnd;
+        if (start == end) {
+          replaceRange(from + span.start, from + span.end, '');
+          continue;
+        }
+        if (!span.block) {
+          final body = visible.substring(start, end).replaceAll('\n', ' ');
+          if (body.startsWith(' ') &&
+              body.endsWith(' ') &&
+              body.trim().isNotEmpty) {
+            start++;
+            end--;
+          }
+        }
+        containsCode = true;
+        replaceRange(from + span.start, start, preparedCodeOpen);
+        final content = visible.substring(start, end);
+        final rewrites = span.block && span.indent > 0
+            ? RegExp(
+                '^ {1,${span.indent}}|$preparedCodeSeparator',
+                multiLine: true,
+              )
+            : (span.block ? _escapedSeparator : _inlineRewrites);
+        for (final m in rewrites.allMatches(content)) {
+          final value = m[0]!;
+          replaceRange(
+            start + m.start,
+            start + m.end,
+            value == preparedCodeSeparator
+                ? value * 2
+                : (value == '\n' ? ' ' : ''),
+          );
+        }
+        replaceRange(end, from + span.end, preparedCodeClose);
+      }
+      plain(cursor, to);
+    }
+
+    var regionStart = 0;
+    for (final circuit in _circuits(visible)) {
+      encodeRegion(regionStart, circuit.start);
+      output.write(visible.substring(cursor, circuit.end));
+      cursor = regionStart = circuit.end;
+    }
+    encodeRegion(regionStart, visible.length);
+    output.write(visible.substring(cursor));
+    prepared = output.toString();
+    hasCode = containsCode;
   }
+
+  static final _escapedSeparator = RegExp(preparedCodeSeparator);
+  static final _inlineRewrites = RegExp('[$preparedCodeSeparator\n]');
 }
