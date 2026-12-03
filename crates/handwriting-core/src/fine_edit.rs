@@ -155,7 +155,8 @@ impl Adjustments {
 // Crop extents set the pivot and gradient domain; keep them when reopening saved edits.
 // Fine4 introduced coverage masks; Fine5 drew all Ω/μ. Fine6 selects Greek forms per
 // primary font. Fine7 also adapts set notation. Fine8 recognizes more circuit unit labels.
-// Fine9 separates touching nested radical roofs. Fine10 recognizes prepared literal code.
+// Fine9 separates touching nested radical roofs. Fine10 preserves literal frames.
+// Fine11 distinguishes implicit delimiter spaces in upright circuit micro-units. Fine10 recognizes prepared literal code.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -167,10 +168,11 @@ pub(crate) enum LayoutVersion {
     Fine8,
     Fine9,
     Fine10,
+    Fine11,
 }
 
 impl LayoutVersion {
-    pub(crate) const CURRENT: Self = Self::Fine10;
+    pub(crate) const CURRENT: Self = Self::Fine11;
 
     fn prefix(self) -> &'static [u8] {
         match self {
@@ -183,6 +185,7 @@ impl LayoutVersion {
             Self::Fine8 => b"panache-fine-8\0",
             Self::Fine9 => b"panache-fine-9\0",
             Self::Fine10 => b"panache-fine-10\0",
+            Self::Fine11 => b"panache-fine-11\0",
         }
     }
 
@@ -191,6 +194,7 @@ impl LayoutVersion {
             && let Some(edits) = &p.fine_edits
         {
             for version in [
+                Self::Fine10,
                 Self::Fine9,
                 Self::Fine8,
                 Self::Fine7,
@@ -289,7 +293,7 @@ mod layout_version_tests {
         let fine8 = layout_key(text, &params, LayoutVersion::Fine8.prefix());
         params.fine_edits.as_mut().unwrap().key = fine8.clone();
         assert_eq!(document_key(text, &params), fine8);
-        assert!(LayoutVersion::for_document("新内容", &params) == LayoutVersion::Fine10);
+        assert!(LayoutVersion::for_document("新内容", &params) == LayoutVersion::CURRENT);
     }
 }
 

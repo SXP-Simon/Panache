@@ -1,5 +1,5 @@
 //! Component options are order independent: a later source type can determine an earlier arrow.
-use super::{Label, labels};
+use super::{Label, LabelSyntax, labels};
 
 pub(super) fn split_options(source: &str) -> Option<Vec<&str>> {
     let mut out = Vec::new();
@@ -74,7 +74,7 @@ impl Component {
         }
     }
 
-    pub(super) fn parse(source: &str, rp: bool, extended_units: bool) -> Option<Self> {
+    pub(super) fn parse(source: &str, rp: bool, label_syntax: LabelSyntax) -> Option<Self> {
         let mut kind = None;
         let mut pending = Vec::new();
         let mut marks = None;
@@ -93,7 +93,7 @@ impl Component {
                     }
                     key = "l";
                 }
-                pending.push(PendingLabel::parse(key, value.trim(), rp, extended_units)?);
+                pending.push(PendingLabel::parse(key, value.trim(), rp, label_syntax)?);
             } else if let Some(name) = component_name(item) {
                 if kind.replace(name).is_some() {
                     return None;
@@ -136,7 +136,7 @@ struct PendingLabel<'a> {
 }
 
 impl<'a> PendingLabel<'a> {
-    fn parse(key: &'a str, value: &str, rp: bool, extended_units: bool) -> Option<Self> {
+    fn parse(key: &'a str, value: &str, rp: bool, label_syntax: LabelSyntax) -> Option<Self> {
         let mut chars = key.chars();
         let kind = chars.next()?;
         let modifiers = chars.as_str();
@@ -155,7 +155,7 @@ impl<'a> PendingLabel<'a> {
         Some(Self {
             kind,
             modifiers,
-            text: labels::normalize(value, extended_units)?,
+            text: labels::normalize(value, label_syntax)?,
         })
     }
 

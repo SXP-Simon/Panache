@@ -170,11 +170,15 @@ pub(crate) fn normalize_for_layout(
 }
 
 pub fn parse(text: &str) -> Vec<Node> {
-    literal::parse(text, |masked| parse_with_circuit_units(masked, true))
+    parse_with_literal_frames(text, circuit::LabelSyntax::UprightUnits)
 }
 
-pub(crate) fn parse_with_circuit_units(text: &str, extended_units: bool) -> Vec<Node> {
-    if let Some(nodes) = circuit::document(text, extended_units) {
+pub(crate) fn parse_with_literal_frames(text: &str, syntax: circuit::LabelSyntax) -> Vec<Node> {
+    literal::parse(text, |masked| parse_with_circuit_labels(masked, syntax))
+}
+
+pub(crate) fn parse_with_circuit_labels(text: &str, syntax: circuit::LabelSyntax) -> Vec<Node> {
+    if let Some(nodes) = circuit::document(text, syntax) {
         return nodes;
     }
     let spans = crate::inline_document::image_payloads_legacy(text);

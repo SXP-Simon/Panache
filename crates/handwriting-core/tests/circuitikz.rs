@@ -281,3 +281,30 @@ fn circuit_unit_aliases_keep_labels_and_topology_consistent() {
         );
     }
 }
+
+#[test]
+fn upright_micro_unit_spaces_only_delimit_control_words() {
+    let label = |source: &str| {
+        circuit::parse(&env(&format!(r"\draw (0,0) to[C,l={{{source}}}] (4,0);")))
+            .map(|drawing| drawing.segments[0].labels[0].text.clone())
+    };
+    for (source, expected) in [
+        (r"$100\,\mathrm{\mu F}$", "100 μF"),
+        (r"\(100\,\mathrm {\mu  V}\)", "100 μV"),
+        (r"$100\,\mathrm{\mu Hz}$", "100 μHz"),
+        (r"$100\,\mathrm{\mu{}F}$", "100 μF"),
+        (r"$100\,\mathrm{\mu\ F}$", "100 μ F"),
+        (r"$100\,\mathrm{\mu\,F}$", "100 μ F"),
+        (r"$\qty{100}{\micro\farad}$", "100 μF"),
+        (r"$t\neq 0$", "t≠ 0"),
+        (r"$\text{100 μ F}$", "100 μ F"),
+        (r"$\text{\mathrm{\mu F}}$", "μ F"),
+        (r"$\mathrm{\mu Field}$", "μ Field"),
+        (r"100\,\mathrm{\mu F}", "100 μ F"),
+        ("100 μ F", "100 μ F"),
+        ("100 μF", "100 μF"),
+    ] {
+        assert_eq!(label(source).as_deref(), Some(expected), "{source}");
+    }
+    assert_eq!(label("$100\\,\\mathrm{\\mu\tF}$"), None);
+}
