@@ -3,6 +3,23 @@ import 'package:handwriting_app/utils/editor_literal_text.dart';
 import 'package:handwriting_app/utils/markdown_literals.dart';
 
 void main() {
+  test('fine selections follow the delimiters actually typed', () {
+    for (final visible in ['甲 ``字𠀀`` 乙', '甲\n  ~~~~txt\n  字𠀀\n  ~~~~\n乙']) {
+      final projection = EditorLiteralText.fromVisible(visible);
+      expect(projection.text, visible);
+      expect(projection.prepared, contains(encodePreparedCode('字𠀀')));
+      for (final word in ['字', '𠀀', '乙']) {
+        final start = visible.indexOf(word);
+        expect(
+          projection.prepared.substring(
+            projection.sourceOffset(start),
+            projection.sourceOffset(start + word.length, selectionEnd: true),
+          ),
+          word,
+        );
+      }
+    }
+  });
   test(
     'editor offsets refer to the encoded UTF-16 payload and the text after it',
     () {

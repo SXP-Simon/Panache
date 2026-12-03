@@ -403,11 +403,13 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     final value = collapseIllustrations
         ? collapseImages(visible, w.images)
         : visible;
-    w.text = encodeEditorText(value);
+    editorProjection = editingPreparedCode
+        ? EditorLiteralText.fromVisible(value)
+        : EditorLiteralText(value);
+    w.text = editorProjection.prepared;
     if (value != visible) {
       showPreparedDraft(w.text);
     } else {
-      editorProjection = EditorLiteralText(w.text);
       rememberEditorSelection();
     }
   }

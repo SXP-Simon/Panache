@@ -4,6 +4,11 @@ import 'image_markers.dart';
 import 'markdown_literals.dart';
 
 String expandImages(String text, Map<String, String> images) {
+  if (images.isEmpty || !text.contains('![')) return text;
+  return _outsideCode(text, (plain) => _expandImages(plain, images));
+}
+
+String _expandImages(String text, Map<String, String> images) {
   var result = text.replaceAllMapped(
     RegExp(r'!\[(插图[ \t]*[#:_-]?[ \t]*(\d+)(?:\|[^\]]+)?)\](?!\()'),
     (m) => images[m[2]] == null ? m[0]! : '\n![${m[1]}](${images[m[2]]})\n',
@@ -39,17 +44,36 @@ String _replaceEmbeddedImages(
 }
 
 String collapseImages(String text, Map<String, String> images) =>
-    _replaceEmbeddedImages(text, (match, end) {
-      final payload = compactImagePayload(text.substring(match.end, end));
-      if (payload == null) return null;
-      final data = '${match[2]}$payload';
-      final existing = images.entries.where((e) => e.value == data).firstOrNull;
-      final id = existing?.key ?? nextIllustrationId(images, text);
-      images[id] = data;
-      final alt = match[1]!;
-      final scale = alt.contains('|') ? '|${alt.split('|').last}' : '';
-      return '![插图 $id$scale]';
-    });
+    !text.contains('data:image/')
+    ? text
+    : _outsideCode(
+        text,
+        (plain) => _replaceEmbeddedImages(plain, (match, end) {
+          final payload = compactImagePayload(plain.substring(match.end, end));
+          if (payload == null) return null;
+          final data = '${match[2]}$payload';
+          final existing = images.entries
+              .where((e) => e.value == data)
+              .firstOrNull;
+          final id = existing?.key ?? nextIllustrationId(images, text);
+          images[id] = data;
+          final alt = match[1]!;
+          final scale = alt.contains('|') ? '|${alt.split('|').last}' : '';
+          return '![插图 $id$scale]';
+        }),
+      );
+
+String _outsideCode(String text, String Function(String) transform) {
+  final output = StringBuffer();
+  var cursor = 0;
+  for (final range in illustrationTextRanges(text)) {
+    output.write(text.substring(cursor, range.start));
+    output.write(transform(text.substring(range.start, range.end)));
+    cursor = range.end;
+  }
+  output.write(text.substring(cursor));
+  return output.toString();
+}
 
 // Literal ranges from the shared scanner keep their original spelling unless replaced.
 String _replaceSegments(String text, String? Function(String) replacement) {

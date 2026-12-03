@@ -14,6 +14,7 @@ import 'package:handwriting_app/services/api.dart';
 import 'package:handwriting_app/services/workspace.dart';
 import 'package:handwriting_app/utils/markdown_literals.dart';
 import 'package:handwriting_app/utils/paper_exif.dart';
+import 'package:handwriting_app/widgets/workbench_preview.dart';
 import 'package:handwriting_app/widgets/workbench_settings.dart';
 
 class MobileTestApi extends HandwritingApi {
@@ -978,10 +979,7 @@ void main() {
       expect(controller.selection.baseOffset, close);
       await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
       expect(controller.text, shown.replaceRange(close - 1, close, ''));
-      expect(
-        workspace.text,
-        '代码 ${encodePreparedCode(r'\sqrt{a')} 和 √(b)',
-      );
+      expect(workspace.text, '代码 ${encodePreparedCode(r'\sqrt{a')} 和 √(b)');
       tester.testTextInput.updateEditingValue(
         TextEditingValue(
           text: shown.replaceFirst('{a}', '{c}'),
@@ -994,6 +992,22 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('generate-preview')));
       await tester.pumpAndSettle();
       expect(api.submissions.single['text'], expected);
+
+      const alternative = '代码 ``x`` 后文';
+      await tester.enterText(input, alternative);
+      final start = alternative.indexOf('后文');
+      controller.selection = TextSelection(
+        baseOffset: start,
+        extentOffset: start + 2,
+      );
+      await tester.pump();
+      expect(controller.text, alternative);
+      final preview = tester.widget<WorkbenchPreview>(
+        find.byType(WorkbenchPreview),
+      );
+      final range = preview.fineSource!.value!;
+      expect(workspace.text.substring(range.start, range.end), '后文');
+      await tester.pump(const Duration(milliseconds: 500));
     },
   );
 
