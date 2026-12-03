@@ -112,7 +112,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   AppLocalizations get l => AppLocalizations.of(context)!;
   bool get english => Localizations.localeOf(context).languageCode == 'en';
   bool get locked => w.busy || editingLocked;
-  bool get preparationLocked =>
+  bool get documentToolsLocked =>
       editingLocked || (w.busy && !w.generation.livePreviewRunning);
   bool get editingLocked =>
       operation ||
@@ -740,13 +740,13 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
         EditorAction(
           l.pageBreak,
           Icons.insert_page_break_outlined,
-          locked ? null : () => insert('\n---\n'),
+          documentToolsLocked ? null : () => insert('\n---\n'),
           description: l.pageBreakHelp,
         ),
         EditorAction(
           l.prepareText,
           Icons.format_clear,
-          preparationLocked ? null : prepareTextDialog,
+          documentToolsLocked ? null : prepareTextDialog,
           identifier: 'prepare-text',
           description: l.prepareTextHelp,
         ),
@@ -1047,7 +1047,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   }
 
   Future<void> prepareTextDialog() async {
-    if (preparationLocked) return;
+    if (documentToolsLocked) return;
     final mode = await showPrepareTextDialog(
       context,
       initialMode: preparation.tableMode,
@@ -1057,7 +1057,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
         return w.activeTexPackages;
       },
     );
-    if (!mounted || mode == null || preparationLocked) return;
+    if (!mounted || mode == null || documentToolsLocked) return;
     await preparation.run(mode, english: english, packages: w.activeTexPackages);
   }
 

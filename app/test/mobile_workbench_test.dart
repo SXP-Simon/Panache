@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:handwriting_app/l10n/app_localizations.dart';
 import 'package:handwriting_app/main.dart';
@@ -22,6 +23,7 @@ class MobileTestApi extends HandwritingApi {
   String? cancelled;
   final terminal = Completer<Map<String, dynamic>>();
   Completer<void>? stoppingGate, previewGate;
+  Completer<http.Response>? exportGate;
   Map<String, dynamic>? firstStatus;
   final submissions = <Map<String, String>>[];
   int previewReads = 0;
@@ -52,6 +54,10 @@ class MobileTestApi extends HandwritingApi {
       ),
     ];
   }
+
+  @override
+  Future<http.Response> result(String id) =>
+      exportGate?.future ?? super.result(id);
 
   @override
   bool get supportsCancel => true;
@@ -769,6 +775,87 @@ void main() {
       expect(workspace.previewStale, isFalse);
     },
   );
+
+  testWidgets('page break stays available for live preview only', (
+    tester,
+  ) async {
+    final workspace = await openWorkbench(tester, size: const Size(1440, 900));
+    final api = workspace.api as MobileTestApi;
+    api.terminal.complete({'task_status': 'completed'});
+    Finder keyed(String key) => find.byKey(ValueKey(key));
+    final pageBreak = find.widgetWithText(ListTile, labels(tester).pageBreak);
+
+    Future<void> openTools() async {
+      await tester.ensureVisible(keyed('editor-tools'));
+      await tester.tap(keyed('editor-tools'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 550));
+      await tester.scrollUntilVisible(
+        pageBreak,
+        80,
+        scrollable: find
+            .descendant(
+              of: find.byType(BottomSheet),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pump();
+    }
+
+    Future<void> closeTools() async {
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 550));
+    }
+
+    await tester.enterText(keyed('text-editor'), 'Page one');
+    api.previewGate = Completer<void>();
+    await tester.tap(keyed('live-preview'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(api.previewReads, 1);
+
+    await openTools();
+    expect(tester.widget<ListTile>(pageBreak).enabled, isTrue);
+    await tester.tap(pageBreak);
+    await tester.pump();
+    expect(workspace.text, 'Page one\n---\n');
+    expect(
+      tester.widget<FilledButton>(keyed('generate-preview')).onPressed,
+      isNull,
+    );
+    api.previewGate!.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pumpAndSettle();
+    expect(api.submissions.last['text'], workspace.text);
+    expect(workspace.previewStale, isFalse);
+
+    api.previewGate = Completer<void>();
+    await tester.tap(keyed('generate-preview'));
+    await tester.pump();
+    expect(workspace.busy, isTrue);
+    await openTools();
+    expect(tester.widget<ListTile>(pageBreak).enabled, isFalse);
+    expect(tester.widget<ListTile>(keyed('prepare-text')).enabled, isFalse);
+    await closeTools();
+    api.previewGate!.complete();
+    await tester.pumpAndSettle();
+
+    api.exportGate = Completer<http.Response>();
+    await tester.tap(keyed('export-pdf'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 550));
+    expect(workspace.busy, isTrue);
+    expect(api.submissions.last['pdf_save'], 'true');
+    await openTools();
+    expect(tester.widget<ListTile>(pageBreak).enabled, isFalse);
+    expect(tester.widget<ListTile>(keyed('prepare-text')).enabled, isFalse);
+    await closeTools();
+    api.exportGate!.completeError(StateError('export fixture closed'));
+    await tester.pumpAndSettle();
+  });
 
   testWidgets('generation completion respects navigation and newer edits', (
     tester,
