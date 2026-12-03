@@ -76,11 +76,14 @@ String _outsideCode(String text, String Function(String) transform) {
 }
 
 // Literal ranges from the shared scanner keep their original spelling unless replaced.
-String _replaceSegments(String text, String? Function(String) replacement) {
+String _replaceSegments(
+  String text,
+  String? Function(String, MathSegment) replacement,
+) {
   final out = StringBuffer();
   var cursor = 0;
   for (final segment in scanMathSegments(text)) {
-    final value = replacement(text.substring(segment.start, segment.end));
+    final value = replacement(text.substring(segment.start, segment.end), segment);
     if (value == null) continue;
     out.write(text.substring(cursor, segment.start));
     out.write(value);
@@ -125,7 +128,7 @@ String cleanMarkdown(
   // source before table recognition so an unsupported diagram stays editable.
   s = _replaceSegments(
     s,
-    (source) =>
+    (source, _) =>
         !source.startsWith('`') && source.contains(r'\begin{circuitikz}')
         ? protected.save(source)
         : null,
@@ -140,7 +143,9 @@ String cleanMarkdown(
     s = _convertMarkdownTables(s, protected.save);
   }
 
-  s = _replaceSegments(s, (source) {
+  var hasCopiedMath = false;
+  s = _replaceSegments(s, (source, segment) {
+    if (segment.math && source.startsWith(r'\\')) hasCopiedMath = true;
     // Links and images retain the existing Markdown extraction rules.
     if (source.startsWith('![') ||
         source.startsWith('[') ||
@@ -201,6 +206,14 @@ String cleanMarkdown(
       );
   s = s.replaceAllMapped(RegExp(r'~~~[^\n]*\n([\s\S]*?)~~~'), (m) => m[1]!);
   s = stripMarkdownLinks(s);
+  if (hasCopiedMath) {
+    // Chat exports also escape headings, paired bold and hard line breaks.
+    // At this point math, code, paths and embedded images are masked.
+    s = s.replaceAll(RegExp(r'&#(?:x0*20|0*32);', caseSensitive: false), ' ')
+        .replaceAllMapped(RegExp(r'^\\(#{1,6})(?=[ \t])', multiLine: true), (m) => m[1]!)
+        .replaceAllMapped(RegExp(r'\\\*\\\*(.+?)\\\*\\\*'), (m) => '**${m[1]}**')
+        .replaceAll(RegExp(r'(?<!\\)\\(?=\n|$)'), '');
+  }
   s = _cleanLines(s, tableMode, english);
   for (final marker in ['***', '___', '**', '__', '~~', '==']) {
     s = s.replaceAllMapped(
@@ -428,7 +441,7 @@ List<String>? _tableCells(String line) {
 String _tableLatexCell(String cell) {
   // Clean paired decorations before splitting a cell into text and formulas.
   final saved = MarkdownPlaceholders('${markdownTokenStart}CELL', '\uE131');
-  final masked = _replaceSegments(cell, saved.save);
+  final masked = _replaceSegments(cell, (source, _) => saved.save(source));
   cell = saved.restore(cleanMarkdown(masked, tableMode: 'clean'));
   final output = StringBuffer();
   var cursor = 0;

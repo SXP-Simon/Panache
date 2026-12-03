@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/tex_packages/tex_package_builtins.dart';
 import 'package:handwriting_app/utils/prepare_text.dart';
@@ -61,5 +63,62 @@ void main() {
       prepare(r'\[\begin{aligned}x&=1\\[2pt]y&=2\end{aligned}\]'),
       prepare(r'\[\begin{aligned}x&=1\\y&=2\end{aligned}\]'),
     );
+  });
+
+  test(
+    'complete pasted derivation keeps its prose and converts every formula',
+    () {
+      final output = prepare(
+        File('test/fixtures/pasted_integration.md').readAsStringSync(),
+      );
+      expect(output, contains('一、降低 m 的递推公式'));
+      expect(output, contains('我们利用分部积分法'));
+      expect(output, contains('一个降低 m，一个降低 n'));
+      expect('⟦ cases:'.allMatches(output), hasLength(2));
+      expect(output, contains('∫'));
+      expect(output, isNot(contains(r'\')));
+      expect(output, isNot(contains('**')));
+    },
+  );
+
+  test('copied delimiters preserve literals and unsupported commands', () {
+    expect(prepare(r'\\(\unknown{x}\\)'), r'\\(\unknown{x}\\)');
+    expect(prepare(r'\\server\share 和 `\\(m\\)` 和 \\(n\\)'),
+      '${r'\\server\share'} 和 ${encodePreparedCode(r'\\(m\\)')} 和 n');
+  });
+
+  test('copied integration by parts matches normalized TeX', () {
+    const integral = r'I(m,n)=\int \cos^m x\sin^n x\,dx';
+    const cases =
+        r'\begin{cases} u=\cos^{m-1}x\\ dv=\sin^n x\cos x\,dx \end{cases}';
+    const aligned = r'\begin{aligned}d(uv)-v\,du\\={}&u\,dv\end{aligned}';
+    for (final slash in [r'\\', r'\\\\']) {
+      final rows = slash * 2;
+      for (final (open, close, canonical, copied) in [
+        ('[', ']', integral, integral.replaceAll(r'\,', '$slash,')),
+        (
+          '[',
+          ']',
+          cases,
+          cases.replaceAll(r'\\ ', '$rows ').replaceAll(r'\,', '$slash,'),
+        ),
+        (
+          '(',
+          ')',
+          aligned,
+          aligned.replaceAll(r'\\=', '$rows=').replaceAll(r'\,', '$slash,'),
+        ),
+        ('(', ')', 'm', 'm'),
+      ]) {
+        final normal = prepare('\\$open$canonical\\$close');
+        expect(normal, isNot(contains(r'\begin')));
+        expect(normal, isNot(contains(r'\int')));
+        expect(
+          prepare('$slash$open$copied$slash$close'),
+          normal,
+          reason: copied,
+        );
+      }
+    }
   });
 }

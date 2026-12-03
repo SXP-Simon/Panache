@@ -366,7 +366,9 @@ String _casesRow(List<GreenNode?> items, _Child child) {
       cell.write(child(item));
     }
   }
-  if (inside) throw const FormatException('Incomplete cases column');
+  // A row without & has only its opening aligner. The engine still expects
+  // a second, explicitly empty condition cell.
+  if (inside && cells.isEmpty) cells.addAll([cell.toString(), '']);
   if (cells.length != 2) {
     throw const FormatException('Cases need two columns');
   }

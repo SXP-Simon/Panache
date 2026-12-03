@@ -60,32 +60,54 @@ String _delimitedBody(String body) =>
 
 // A TeX row break may have an optional length, e.g. \\[2pt]. Skip that
 // token when looking for the end of a copied display, including inside arrays.
-final _copiedBracket = RegExp(r'(?<!\\)(\\{2}|\\{4})(\[|\])');
+final _copiedDelimiter = RegExp(r'(?<!\\)(\\{2}|\\{4})([\[\]()])');
 final _spacingArgument = RegExp(
   r'[ \t]*[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)[ \t]*(?:[a-zA-Z]+|\\[a-zA-Z]+)|\\[a-zA-Z]+)[ \t]*\]',
 );
 
-MathSegment? _copiedDisplay(String text, int start) {
-  final open = _copiedBracket.matchAsPrefix(text, start);
-  if (open == null ||
-      open[2] != '[' ||
-      _spacingArgument.matchAsPrefix(text, open.end) != null) {
+// A chat copy can escape punctuation more than once while leaving control
+// words such as \int untouched. Decode only the tokens used by these formulas.
+String _copiedBody(String body, int width) {
+  final hasRows = RegExp(r'\\begin\{(?:aligned|cases)\}').hasMatch(body);
+  final decoded = body.replaceAllMapped(RegExp(r'\\{2,}'), (match) {
+    final count = match.end - match.start;
+    final next = match.end < body.length ? body[match.end] : '';
+    if (next == ',' && count == width) return r'\';
+    final escapedRow = count == width * 2;
+    final rowWithSpace = next == ' ' &&
+        (count == width + 1 || count == width * 2 + 1);
+    if (hasRows && (escapedRow || rowWithSpace)) {
+      return r'\\';
+    }
+    return match[0]!;
+  });
+  return _delimitedBody(decoded);
+}
+
+MathSegment? _copiedMath(String text, int start) {
+  final open = _copiedDelimiter.matchAsPrefix(text, start);
+  if (open == null) return null;
+  final display = open[2] == '[';
+  if ((!display && open[2] != '(') ||
+      (display && _spacingArgument.matchAsPrefix(text, open.end) != null)) {
     return null;
   }
-  for (final next in _copiedBracket.allMatches(text, open.end)) {
-    if (next[2] == '[') {
-      if (_spacingArgument.matchAsPrefix(text, next.end) != null) continue;
-      return null;
+  final close = display ? ']' : ')';
+  for (final next in _copiedDelimiter.allMatches(text, open.end)) {
+    if (next[2] == '[' &&
+        _spacingArgument.matchAsPrefix(text, next.end) != null) {
+      continue;
     }
+    if (next[2] != close) return null;
     final body = text.substring(open.end, next.start);
-    if (body.contains('`')) return null;
+    if (body.contains('`') || (!display && body.contains('\n'))) return null;
     final valid = next[1] == open[1] && withinMathBudget(body);
     return MathSegment(
       start,
       next.end,
-      valid ? _delimitedBody(body) : body,
+      valid ? _copiedBody(body, open[1]!.length) : body,
       math: valid,
-      display: true,
+      display: display,
       safeMathLiteral: !valid,
     );
   }
@@ -164,7 +186,7 @@ MathSegment? _segmentAt(
     }
   }
   if (braceDepth == 0 && text.startsWith(r'\\', start)) {
-    final copied = _copiedDisplay(text, start);
+    final copied = _copiedMath(text, start);
     if (copied != null) return copied;
   }
   final boundary =
@@ -290,7 +312,7 @@ int? _pathEnd(String text, int start, String tail, bool boundary) {
       RegExp(r'^[a-zA-Z]:[\\/]|^\\\\[^\s\\/]+[\\/][^\s]').hasMatch(tail) ||
       (boundary &&
           RegExp(
-            r'''^(?:/[^\s/]+/|\.{1,2}/)[^\s]|^(?:[\p{L}\p{N}_.-]{2,}[\\/]|[\p{L}\p{N}_.-]+[\\/][^\s<>"']*\.[a-zA-Z0-9]{1,10}(?=$|[\s.,;:)]))''',
+            r'''^(?:/[^\s/]+/|\.{1,2}/)[^\s]|^(?:[\p{L}\p{N}_.-]{2,}[\\/](?=\S)(?!\*\\\*)|[\p{L}\p{N}_.-]+[\\/][^\s<>"']*\.[a-zA-Z0-9]{1,10}(?=$|[\s.,;:)]))''',
             unicode: true,
           ).hasMatch(tail));
   if (url || path) {
