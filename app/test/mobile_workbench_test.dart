@@ -605,7 +605,7 @@ void main() {
     expect(keyed('text-editor'), findsOneWidget);
   });
 
-  testWidgets('live preview resumes after text preparation unlocks editing', (
+  testWidgets('can prepare a replacement during live preview', (
     tester,
   ) async {
     final workspace = await openWorkbench(tester, size: const Size(390, 880));
@@ -634,6 +634,39 @@ void main() {
     expect(workspace.text, '第一段');
     await tester.pump(const Duration(milliseconds: 350));
     expect(api.submissions.map((fields) => fields['text']), ['### 第一段', '第一段']);
+    expect(workspace.previewStale, isFalse);
+
+    const replacement = '### 第二段';
+    await tester.enterText(keyed('text-editor'), replacement);
+    final previewGate = Completer<void>();
+    api.previewGate = previewGate;
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(api.submissions.last['text'], replacement);
+    expect(workspace.busy, isTrue);
+
+    await tester.tap(keyed('editor-tools'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.ensureVisible(cleanup);
+    await tester.pump();
+    expect(tester.widget<ListTile>(cleanup).enabled, isTrue);
+    await tester.tap(cleanup);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(workspace.busy, isTrue);
+    await tester.tap(find.widgetWithText(FilledButton, l.apply));
+    await tester.pump();
+    expect(keyed('stop-text-preparation'), findsOneWidget);
+
+    previewGate.complete();
+    await waitPreparation(tester);
+    expect(workspace.text, '第二段');
+    expect(api.submissions.map((fields) => fields['text']), [
+      '### 第一段',
+      '第一段',
+      replacement,
+      '第二段',
+    ]);
     expect(workspace.previewStale, isFalse);
   });
 
