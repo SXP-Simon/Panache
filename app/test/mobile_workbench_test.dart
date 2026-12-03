@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:handwriting_app/l10n/app_localizations.dart';
@@ -912,6 +913,89 @@ void main() {
       );
     }
   }
+
+  testWidgets(
+    'keyboard edits visible Markdown code and submits intact frames',
+    (tester) async {
+      final workspace = await openWorkbench(
+        tester,
+        size: const Size(1280, 900),
+      );
+      final api = workspace.api as MobileTestApi;
+      api.terminal.complete({'task_status': 'completed'});
+      const raw = r'代码 `\sqrt{a}` 和 $\sqrt{b}$';
+      const shown = r'代码 `\sqrt{a}` 和 √(b)';
+      var clipboard = raw;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.getData') return {'text': clipboard};
+        if (call.method == 'Clipboard.setData') {
+          clipboard = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+      final input = find.byKey(const ValueKey('text-editor'));
+      final l = labels(tester);
+      Future<void> chord(LogicalKeyboardKey key) async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(key);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+      }
+
+      await tester.tap(input);
+      await chord(LogicalKeyboardKey.keyV);
+      expect(workspace.text, raw);
+      await tester.tap(find.byKey(const ValueKey('editor-tools')));
+      await tester.pumpAndSettle();
+      final cleanup = find.widgetWithText(ListTile, l.prepareText);
+      await tester.ensureVisible(cleanup);
+      await tester.tap(cleanup);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, l.apply));
+      await waitPreparation(tester);
+      final controller = tester.widget<TextField>(input).controller!;
+      expect(controller.text, shown);
+      expect(
+        find.text('${shown.runes.length} ${l.characters}'),
+        findsOneWidget,
+      );
+      await tester.tap(input);
+      await chord(LogicalKeyboardKey.keyA);
+      await chord(LogicalKeyboardKey.keyC);
+      expect(clipboard, shown);
+
+      // Start from the end and backspace immediately inside the visible code
+      // delimiter. No caret step or edit can hit a transport control.
+      controller.selection = TextSelection.collapsed(offset: shown.length);
+      final close = shown.lastIndexOf('`');
+      for (var offset = shown.length; offset > close; offset--) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      }
+      expect(controller.selection.baseOffset, close);
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      expect(controller.text, shown.replaceRange(close - 1, close, ''));
+      expect(
+        workspace.text,
+        '代码 ${encodePreparedCode(r'\sqrt{a')} 和 √(b)',
+      );
+      tester.testTextInput.updateEditingValue(
+        TextEditingValue(
+          text: shown.replaceFirst('{a}', '{c}'),
+          selection: TextSelection.collapsed(offset: close),
+        ),
+      );
+      await tester.pump();
+      final expected = '代码 ${encodePreparedCode(r'\sqrt{c}')} 和 √(b)';
+      expect(workspace.text, expected);
+      await tester.tap(find.byKey(const ValueKey('generate-preview')));
+      await tester.pumpAndSettle();
+      expect(api.submissions.single['text'], expected);
+    },
+  );
 
   for (final locale in [const Locale('zh'), const Locale('en')]) {
     testWidgets(
