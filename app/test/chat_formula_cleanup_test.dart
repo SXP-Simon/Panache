@@ -71,6 +71,8 @@ void main() {
       final output = prepare(
         File('test/fixtures/pasted_integration.md').readAsStringSync(),
       );
+      final standard = File('test/fixtures/pasted_integration_standard.md');
+      expect(output, prepare(standard.readAsStringSync()));
       expect(output, contains('一、降低 m 的递推公式'));
       expect(output, contains('我们利用分部积分法'));
       expect(output, contains('一个降低 m，一个降低 n'));
