@@ -13,7 +13,7 @@ pub(super) struct PreparedGlyph {
 pub(super) struct UnitComposer<'a> {
     p: &'a Parameters,
     text: &'a str,
-    source: Option<&'a [u32]>,
+    source: Option<&'a [[u32; 2]]>,
     page_size: (u32, u32),
     // Captured on the first simulated mistake; repeated mistakes use the same candidate order.
     candidates: Option<Vec<char>>,
@@ -23,7 +23,7 @@ impl<'a> UnitComposer<'a> {
     pub(super) fn new(
         p: &'a Parameters,
         text: &'a str,
-        source: Option<&'a [u32]>,
+        source: Option<&'a [[u32; 2]]>,
         page_size: (u32, u32),
     ) -> Self {
         Self {

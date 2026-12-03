@@ -35,6 +35,41 @@ pub(super) fn spans(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     })
 }
 
+/// Project the stored source onto visible text with its UTF-16 source ranges.
+pub(crate) fn source_characters(text: &str) -> Option<Vec<(char, [u32; 2])>> {
+    let mut frames = spans(text).peekable();
+    frames.peek()?;
+    let mut characters = Vec::new();
+    let mut offset = 0;
+    let mut previous = 0;
+    let mut append = |chunk: &str, offset: &mut u32, escaped: bool| {
+        let mut chars = chunk.chars();
+        while let Some(ch) = chars.next() {
+            let start = *offset;
+            *offset += ch.len_utf16() as u32;
+            if escaped && SEPARATOR.starts_with(ch) {
+                // A validated frame can only contain doubled separators.
+                chars.next();
+                *offset += 1;
+            }
+            characters.push((ch, [start, *offset]));
+        }
+    };
+    for span in frames {
+        append(&text[previous..span.start], &mut offset, false);
+        offset += OPEN.encode_utf16().count() as u32;
+        append(
+            &text[span.start + OPEN.len()..span.end - CLOSE.len()],
+            &mut offset,
+            true,
+        );
+        offset += CLOSE.encode_utf16().count() as u32;
+        previous = span.end;
+    }
+    append(&text[previous..], &mut offset, false);
+    Some(characters)
+}
+
 /// Keep the byte positions of real image payloads without scanning any literal code.
 pub(crate) fn mask_for_image_scan(text: &str) -> Cow<'_, str> {
     let mut ranges = spans(text).peekable();

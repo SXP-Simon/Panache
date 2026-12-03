@@ -5,26 +5,60 @@ use image::{GrayImage, RgbaImage};
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 
-pub(super) fn source_ranges(source: &str, normalized: &str, nodes: &[Node]) -> Option<Vec<u32>> {
-    // 2026-11-18：解析器改写内容时保守地只提供画布选择，避免关联到错误原文。
-    if source != normalized
-        || !source.chars().eq(nodes.iter().map(|node| match node {
-            Node::Char(ch) => *ch,
-            Node::Newline => '\n',
-            _ => '\0',
-        }))
-    {
+pub(super) fn source_ranges(
+    source: &str,
+    normalized: &str,
+    nodes: &[Node],
+    prepared_literals: bool,
+) -> Option<Vec<[u32; 2]>> {
+    // When normalization rewrites the source, or parsing creates structural
+    // nodes, the flat glyph sequence cannot prove source correspondence.
+    if source != normalized {
         return None;
     }
-    let mut index = 0;
+    if prepared_literals
+        && nodes
+            .iter()
+            .all(|node| matches!(node, Node::Char(_) | Node::Newline))
+        && let Some(characters) = crate::text::literal::source_characters(source)
+    {
+        let matches = characters.len() == nodes.len()
+            && characters
+                .iter()
+                .zip(nodes)
+                .all(|((ch, _), node)| match node {
+                    Node::Char(parsed) => ch == parsed,
+                    Node::Newline => *ch == '\n',
+                    _ => false,
+                });
+        return matches.then(|| characters.into_iter().map(|(_, range)| range).collect());
+    }
+    if !source.chars().eq(nodes.iter().map(|node| match node {
+        Node::Char(ch) => *ch,
+        Node::Newline => '\n',
+        _ => '\0',
+    })) {
+        return None;
+    }
+    let mut end = 0;
     Some(
-        std::iter::once(0)
-            .chain(source.chars().map(|ch| {
-                index += ch.len_utf16() as u32;
-                index
-            }))
+        source
+            .chars()
+            .map(|ch| {
+                let start = end;
+                end += ch.len_utf16() as u32;
+                [start, end]
+            })
             .collect(),
     )
+}
+
+pub(super) fn contiguous_range(positions: &[[u32; 2]]) -> Option<[u32; 2]> {
+    let (first, last) = (positions.first()?, positions.last()?);
+    positions
+        .windows(2)
+        .all(|pair| pair[0][1] == pair[1][0])
+        .then_some([first[0], last[1]])
 }
 
 pub(super) fn capture(
@@ -89,13 +123,10 @@ impl Parts {
         glyph: &Glyph,
         children: Vec<PositionedGlyph>,
         start: usize,
-        source: Option<&[u32]>,
+        source: Option<&[[u32; 2]]>,
     ) -> Self {
         let ranges = source.map_or_else(Vec::new, |positions| {
-            positions[start..=start + children.len()]
-                .windows(2)
-                .map(|pair| [pair[0], pair[1]])
-                .collect()
+            positions[start..start + children.len()].to_vec()
         });
         Self {
             children,
@@ -210,4 +241,40 @@ fn capture_one(
         mask,
         source: unit.source,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::text;
+
+    #[test]
+    fn prepared_literal_ranges_follow_stored_utf16_without_including_delimiters() {
+        let source = "A\u{2063}\u{2060}字𠀀\u{2063}\u{2063}\\\nB\u{2063}\u{2064}Z";
+        let nodes = text::parse(source);
+        let ranges = source_ranges(source, source, &nodes, true).unwrap();
+        assert_eq!(
+            ranges,
+            [
+                [0, 1],
+                [3, 4],
+                [4, 6],
+                [6, 8],
+                [8, 9],
+                [9, 10],
+                [10, 11],
+                [13, 14]
+            ]
+        );
+        assert_eq!(contiguous_range(&ranges[..2]), None);
+        assert_eq!(contiguous_range(&ranges[1..3]), Some([3, 6]));
+        assert_eq!(contiguous_range(&ranges[6..]), None);
+
+        assert!(source_ranges(source, source, &nodes, false).is_none());
+        assert!(source_ranges(source, "", &nodes, true).is_none());
+        let formula = format!("{source}\n(1)/(2)");
+        let nodes = text::parse(&formula);
+        assert!(nodes.iter().any(|node| matches!(node, Node::Fraction(..))));
+        assert!(source_ranges(&formula, &formula, &nodes, true).is_none());
+    }
 }

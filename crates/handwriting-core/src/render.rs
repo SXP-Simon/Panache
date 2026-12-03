@@ -463,7 +463,14 @@ fn render_planes(
     };
     let source = p
         .fine_edit
-        .then(|| fine::source_ranges(&r.text, &normalized, &nodes))
+        .then(|| {
+            fine::source_ranges(
+                &r.text,
+                &normalized,
+                &nodes,
+                fine_layout >= fine_edit::LayoutVersion::Fine10,
+            )
+        })
         .flatten();
     let units = if homework_mode {
         homework::units(&nodes)
@@ -670,7 +677,7 @@ fn render_planes(
                     id: node_index as u32,
                     source: source
                         .as_ref()
-                        .map(|positions| [positions[node_index], positions[next_node_index]]),
+                        .and_then(|positions| fine::contiguous_range(&positions[node_index..next_node_index])),
                     fine_parts,
                 });
             }
