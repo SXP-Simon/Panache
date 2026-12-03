@@ -51,11 +51,12 @@ def prepare_assets(assets):
     shutil.copyfile(ROOT / "app/assets/support/wechat-tip.jpg", assets / "support/wechat-tip.jpg")
     shutil.copyfile(ROOT / "app/assets/branding/panache.png", assets / "app-icon.png")
     revisions = {name: hashlib.sha256((assets / name).read_bytes()).hexdigest()[:12]
-                 for name in ("atelier.css", "appearance.js", "studio.js", "app-icon.png")}
+                 for name in ("atelier.css", "appearance.js", "studio.js", "tour.js", "app-icon.png")}
     shutil.copyfile(ROOT / "app/assets/fonts/PlayfairDisplay.ttf", assets / "PlayfairDisplay.ttf")
     shutil.copyfile(ROOT / "assets/licenses/PlayfairDisplay-OFL.txt", assets / "PlayfairDisplay-OFL.txt")
     gallery = prepare_gallery(assets)
-    for name in ("panache-custom-background.webp", "panache-poem-banner.png", *FIGURES):
+    for name in ("panache-custom-background.webp", "panache-poem-banner.png",
+                 "panache-showcase.webp", *FIGURES):
         shutil.copyfile(ROOT / "docs/assets/images" / name, assets / name)
     shutil.copytree(ROOT / "assets/examples", assets / "examples", dirs_exist_ok=True)
     return revisions, gallery

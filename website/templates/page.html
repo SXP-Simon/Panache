@@ -23,7 +23,8 @@
   <script src="{{ asset('appearance.js') }}"></script>
   <link rel="stylesheet" href="{{ asset('atelier.css') }}">
   <link rel="icon" type="image/png" href="{{ asset('app-icon.png') }}">
-  <script src="{{ asset('studio.js') }}" defer></script>
+  <script src="{{ asset('studio.js') }}" defer></script>{% if not key %}
+  <script src="{{ asset('tour.js') }}" defer></script>{% endif %}
 </head>
 <body>
 <a class="skip" href="#main">{{ 'Skip to content' if en else '跳到正文' }}</a>
@@ -46,6 +47,7 @@
 <section class="hero wrap">
 <div class="hero-copy">
 <h1>{{ 'Handwriting generator' if en else '手写体生成器' }}</h1>
+<p class="lede">{{ 'An open-source handwriting typesetter that turns poems, class notes and lab reports into manuscript pages.' if en else '一款开源手写排版工具，把诗、课堂笔记和实验报告排成手稿。' }}</p>
 <div class="actions">
   <a class="button" href="{{ repo }}/releases/latest">{{ 'Download Panache' if en else '下载 Panache' }} <span>↓</span></a>
   <a class="button button-secondary" href="{{ local('desktop') }}">{{ 'Mirror download guide' if en else '镜像下载指南' }}</a>
@@ -53,13 +55,14 @@
 </div>
 </div>
 <img class="app-mark" src="{{ asset('app-icon.png') }}" width="512" height="512" alt="{{ 'Panache app icon' if en else 'Panache 应用图标' }}">
+<a class="scroll-cue" href="#tour"><span>{{ 'Scroll for a tour' if en else '向下滚动，看它如何工作' }}</span><i aria-hidden="true"></i></a>
 </section>
-<section class="journal-band"><div class="wrap journal-feature">
+{% include "landing.html" %}
+<section class="journal-band" id="after-tour" tabindex="-1"><div class="wrap journal-feature">
 {% for path,picture in [('journal/photo-homework','examples/process-states-dcae4fb2a3de.webp'),('journal/ink-on-paper',demo_poster)] %}
 <a href="{{ local(path) }}"><div class="paper-thumb"><img src="{{ asset(picture) }}" loading="lazy" alt=""></div><h2>{{ titles[path] }}</h2></a>
 {% endfor %}
 </div></section>
-{% include "gallery.html" %}
 <section class="resources wrap"><h2>{{ 'Guides' if en else '使用手册' }}</h2><div class="resource-grid">
 {% for path in ['guide/getting-started','guide/photo-paper','guide/tex-packages','guide/ai-client','guide/parameters','self-hosting/docker'] %}
 <a href="{{ local(path) }}">{{ titles[path] }} ↗</a>{% endfor %}</div></section>
