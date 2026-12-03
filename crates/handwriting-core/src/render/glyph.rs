@@ -392,6 +392,9 @@ impl<'a> Glyphs<'a> {
                 )
             }
             Node::Radical(body, index) => {
+                let separate_roofs = index.is_empty()
+                    && matches!(body.as_slice(), [Node::Radical(..)])
+                    && self.layout_version >= crate::fine_edit::LayoutVersion::Fine9;
                 let body = self.sequence_at(body, size, depth + 1)?;
                 let gap = (size * 0.09).round().max(2.) as i32;
                 let top = body.top - gap;
@@ -413,8 +416,15 @@ impl<'a> Glyphs<'a> {
                 }
                 let body_x = offset + stem + (size * 0.04).round().max(1.) as i32 - body.left;
                 let right = body_x + body.right() + gap;
+                let mut stroke = self.radical_stroke(size, offset, stem, top, bottom, right)?;
+                if separate_roofs {
+                    let lift = stroke.roof_lift(&body, body_x);
+                    if lift > 0 {
+                        stroke =
+                            self.radical_stroke(size, offset, stem, top - lift, bottom, right)?;
+                    }
+                }
                 children.push((body, body_x, 0));
-                let stroke = self.radical_stroke(size, offset, stem, top, bottom, right)?;
                 children.push((stroke, 0, 0));
                 Self::compose((right + gap) as f32, children, vec![])
             }

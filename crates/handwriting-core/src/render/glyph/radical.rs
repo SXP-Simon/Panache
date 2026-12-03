@@ -61,6 +61,29 @@ impl RootShape {
         }
     }
 }
+impl Glyph {
+    // The hook is outside the body. Check the roof against the body's first
+    // ink row at each column, including diagonal contact with the adjacent columns.
+    pub(super) fn roof_lift(&self, body: &Self, body_x: i32) -> i32 {
+        let mut lift = 0;
+        for x in 0..body.mask.width() {
+            let Some(y) = (0..body.mask.height()).find(|&y| body.mask[(x, y)][0] >= 96) else {
+                continue;
+            };
+            let x = body_x + body.left + x as i32 - self.left;
+            for sx in (x - 1).max(0)..=(x + 1).min(self.mask.width() as i32 - 1) {
+                if let Some(sy) = (0..self.mask.height())
+                    .rev()
+                    .find(|&sy| self.mask[(sx as u32, sy)][0] >= 96)
+                {
+                    lift = lift.max(self.top + sy as i32 + 2 - (body.top + y as i32));
+                }
+            }
+        }
+        lift
+    }
+}
+
 impl Glyphs<'_> {
     pub(super) fn radical_stroke(
         &self,
@@ -244,6 +267,42 @@ mod tests {
         collections::{HashSet, VecDeque},
         path::PathBuf,
     };
+    #[test]
+    fn directly_nested_roofs_leave_a_clear_row_at_small_sizes() {
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+        let book = FontBook::new(&std::fs::read(path).unwrap(), &[]).unwrap();
+        let mut gs = Glyphs::new(&book);
+        let formula = crate::text::parse("√(√((a)/(b)))");
+        let roof_profile = |glyph: &Glyph| {
+            let x = glyph.mask.width() - 7;
+            let mut ink = (0..glyph.mask.height()).map(|y| glyph.mask[(x, y)][0] >= 96);
+            assert_eq!(ink.find(|&covered| covered), Some(true));
+            [
+                true,
+                ink.next().unwrap(),
+                ink.next().unwrap(),
+                ink.next().unwrap(),
+            ]
+        };
+
+        let current = gs.node(&formula[0], 24.).unwrap();
+        let control = gs.node(&formula[0], 56.).unwrap();
+        gs.set_layout_version(crate::fine_edit::LayoutVersion::Fine8);
+        let saved = gs.node(&formula[0], 24.).unwrap();
+        let saved_control = gs.node(&formula[0], 56.).unwrap();
+        gs.set_layout_version(crate::fine_edit::LayoutVersion::Fine7);
+        let original = gs.node(&formula[0], 24.).unwrap();
+        assert_eq!(original.mask, saved.mask);
+        assert_eq!(original.top, saved.top);
+
+        assert_eq!(roof_profile(&saved), [true, true, true, true]);
+        assert_eq!(roof_profile(&current), [true, true, false, true]);
+        assert_eq!(current.bottom(), saved.bottom());
+        assert_eq!(current.advance, saved.advance);
+        assert_eq!(control.mask, saved_control.mask);
+        assert_eq!(control.top, saved_control.top);
+    }
     #[test]
     fn missing_native_root_keeps_a_natural_fallback_without_replacing_real_font_ink() {
         let book =
