@@ -699,21 +699,17 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     onOpenTexPackages: texPackagesDialog,
     onOpenTexGuide: texPackagesGuideDialog,
     guideUnread: widget.guideUnread,
-    onUndo: () {
+    onUndoPreparation: () {
       final text = preparation.undoText(w.text);
-      if (text != null) {
-        replace(text, keepPreparation: true);
-      } else {
-        undo.undo();
-      }
+      if (text == null) return false;
+      replace(text, keepPreparation: true);
+      return true;
     },
-    onRedo: () {
+    onRedoPreparation: () {
       final text = preparation.redoText(w.text);
-      if (text != null) {
-        replace(text, keepPreparation: true);
-      } else {
-        undo.redo();
-      }
+      if (text == null) return false;
+      replace(text, keepPreparation: true);
+      return true;
     },
     onChanged: (_) {
       preparation.forgetFormatting();

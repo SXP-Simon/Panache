@@ -684,6 +684,92 @@ void main() {
     expect(workspace.previewStale, isFalse);
   });
 
+  testWidgets(
+    'toolbar and keyboard redo preserve prepared code during live preview',
+    (tester) async {
+      final workspace = await openWorkbench(
+        tester,
+        size: const Size(1440, 900),
+      );
+      final api = workspace.api as MobileTestApi;
+      Finder keyed(String key) => find.byKey(ValueKey(key));
+      final input = keyed('text-editor');
+      final l = labels(tester);
+      const source = r'**Code** `\sqrt{a}` and $\sqrt{b}$';
+      final prepared = 'Code ${encodePreparedCode(r'\sqrt{a}')} and √(b)';
+
+      Future<void> historyKey({bool redo = false}) async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        if (redo) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+        if (redo) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+      }
+
+      await tester.enterText(input, source);
+      if (keyed('editor-tools').evaluate().isNotEmpty) {
+        await tester.tap(keyed('editor-tools'));
+        await tester.pumpAndSettle();
+        final cleanup = find.widgetWithText(ListTile, l.prepareText);
+        await tester.ensureVisible(cleanup);
+        await tester.tap(cleanup);
+      } else {
+        await tester.tap(find.widgetWithText(TextButton, l.prepareText));
+      }
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, l.apply));
+      await waitPreparation(tester);
+      expect(workspace.text, prepared);
+      await tester.tap(keyed('live-preview'));
+      await tester.pump();
+      final undo = find.widgetWithText(TextButton, l.undo);
+      final redo = find.widgetWithText(TextButton, l.redo);
+      await tester.ensureVisible(undo);
+      await tester.tap(undo);
+      await tester.pump();
+      expect(workspace.text, source);
+      await tester.showKeyboard(input);
+      await historyKey(redo: true);
+      expect(workspace.text, prepared);
+      expect(api.submissions, isEmpty);
+
+      api.previewGate = Completer<void>();
+      api.terminal.complete({'task_status': 'completed'});
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(api.submissions.single['text'], prepared);
+      expect(api.previewReads, 1);
+      expect(workspace.busy, isTrue);
+      await historyKey();
+      expect(workspace.text, source);
+      expect(tester.widget<TextButton>(redo).onPressed, isNotNull);
+      await tester.tap(redo);
+      await tester.pump();
+      expect(workspace.text, prepared);
+      expect(
+        tester.widget<TextField>(input).controller!.text,
+        r'Code `\sqrt{a}` and √(b)',
+      );
+      await tester.showKeyboard(input);
+      await historyKey();
+      await historyKey(redo: true);
+      expect(workspace.text, prepared);
+      await historyKey();
+      expect(workspace.text, source);
+      expect(api.submissions, hasLength(1));
+
+      api.previewGate!.complete();
+      await tester.pump();
+      expect(workspace.text, source);
+      expect(workspace.pages, isEmpty);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(api.submissions.map((fields) => fields['text']), [prepared, source]);
+      expect(workspace.text, source);
+      expect(workspace.previewStale, isFalse);
+    },
+  );
+
   testWidgets('generation completion respects navigation and newer edits', (
     tester,
   ) async {
