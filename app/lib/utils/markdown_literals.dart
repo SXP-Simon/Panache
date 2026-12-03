@@ -60,6 +60,7 @@ String encodePreparedCode(String value) =>
   bool inline = true,
   String Function(String)? encodeLiteral,
   bool texSafeToken = false,
+  bool preserveCodeEdits = false,
 }) {
   final tokenStart = texSafeToken ? tableCodeTokenStart : markdownTokenStart;
   var prefix = '${tokenStart}CODE';
@@ -88,8 +89,9 @@ String encodePreparedCode(String value) =>
     }
     final indent = opening![1]!.length;
     final body = <String>[];
-    for (index++; index < lines.length; index++) {
-      final current = lines[index];
+    var end = index + 1;
+    for (; end < lines.length; end++) {
+      final current = lines[end];
       final closing = RegExp(r'^ {0,3}(`{3,}|~{3,})[ \t]*$')
           .firstMatch(current)?[1];
       if (closing != null &&
@@ -100,7 +102,15 @@ String encodePreparedCode(String value) =>
       final leading = RegExp(r'^ *').firstMatch(current)![0]!.length;
       body.add(current.substring(indent < leading ? indent : leading));
     }
-    output.add(save(body.where((line) => line.trim().isNotEmpty).join('\n')));
+    if (preserveCodeEdits && end == lines.length) {
+      output.addAll(lines.skip(index));
+      break;
+    }
+    index = end;
+    final kept = preserveCodeEdits
+        ? body
+        : body.where((line) => line.trim().isNotEmpty);
+    output.add(save(kept.join('\n')));
   }
   final joined = output.join('\n');
   final result = StringBuffer();
@@ -165,3 +175,24 @@ String stripMarkdownLinks(String source) {
   output.write(source.substring(cursor));
   return output.toString();
 }
+
+/// Valid transport frames, with their original and decoded payload boundaries.
+Iterable<({int start, int end, int bodyStart, int bodyEnd, String body})>
+preparedCodeSpans(String text) sync* {
+  for (final span in _preparedCode.allMatches(text)) {
+    final start = span.start + _literalOpen.length;
+    final end = span.end - _literalClose.length;
+    yield (
+      start: span.start,
+      end: span.end,
+      bodyStart: start,
+      bodyEnd: end,
+      body: text
+          .substring(start, end)
+          .replaceAll(_literalSeparator * 2, _literalSeparator),
+    );
+  }
+}
+
+int preparedSeparatorCount(String text) =>
+    _literalSeparator.allMatches(text).length;

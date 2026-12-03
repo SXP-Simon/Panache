@@ -18,6 +18,7 @@ import '../services/pdf_pages.dart';
 import 'dialogs/local_font_dialog.dart';
 import '../services/local_fonts.dart';
 import 'dialogs/paper_area_dialog.dart';
+import '../utils/editor_literal_text.dart';
 import '../utils/image_data.dart';
 import '../utils/image_markers.dart';
 import 'dialogs/text_tools_dialogs.dart';
@@ -86,6 +87,8 @@ class Workbench extends StatefulWidget {
 class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   late final Workspace w;
   final editor = TextEditingController();
+  late EditorLiteralText editorProjection;
+  bool editingPreparedCode = false;
   TextEditingValue? lastEditorSelection;
   final editorFocus = FocusNode();
   final editorPane = GlobalKey();
@@ -126,7 +129,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     destination = widget.initialDestination;
     w = widget.workspace ?? Workspace();
     preparation = EditorPreparation(
-      readText: () => editor.text,
+      readText: () => w.text,
       applyText: (text) => replace(text, keepPreparation: true),
       onFailure: () => notify(l.prepareTextFailed),
     )..addListener(refreshPreparation);
@@ -163,7 +166,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
         );
       },
     );
-    editor.text = w.text;
+    showPreparedDraft(w.text);
     editor.addListener(rememberEditorSelection);
     w.addListener(refresh);
     widget.updates?.addListener(refreshUpdates);
@@ -227,13 +230,10 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       restored = true;
       settingsRevision++;
     }
-    if (editor.text != w.text) {
+    if (editorProjection.prepared != w.text) {
       if (preparation.running) unawaited(preparation.stop());
       preparation.forgetFormatting();
-      editor.value = TextEditingValue(
-        text: w.text,
-        selection: TextSelection.collapsed(offset: w.text.length),
-      );
+      showPreparedDraft(w.text);
     }
     if (livePreview.enabled &&
         editor.text.trim().isEmpty &&
@@ -328,9 +328,19 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   void rememberEditorSelection() {
     final value = editor.value;
     final selection = value.selection;
-    fineSource.value = selection.isValid && !selection.isCollapsed
-        ? (start: selection.start, end: selection.end)
-        : null;
+    if (selection.isValid &&
+        !selection.isCollapsed &&
+        selection.end <= value.text.length &&
+        value.text == editorProjection.text) {
+      final start = editorProjection.sourceOffset(selection.start);
+      final end = editorProjection.sourceOffset(
+        selection.end,
+        selectionEnd: true,
+      );
+      fineSource.value = start < end ? (start: start, end: end) : null;
+    } else {
+      fineSource.value = null;
+    }
     final composingNow =
         value.composing.isValid && !value.composing.isCollapsed;
     if (composing != composingNow) {
@@ -348,7 +358,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   final fineInspector = FineInspectorSlot();
 
   Future<bool> enterFineEdit() async {
-    w.text = editor.text;
+    syncEditorText();
     final result = await w.enterFineEdit();
     if (mounted && result) livePreview.markSubmitted(w.editRevision);
     return result;
@@ -362,16 +372,44 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       text: editor.text.replaceRange(start, end, value),
       selection: TextSelection.collapsed(offset: start + value.length),
     );
-    w.text = editor.text;
+    syncEditorText();
     w.edit();
     editorFocus.requestFocus();
   }
 
   void replace(String value, {bool keepPreparation = false}) {
     if (!keepPreparation) preparation.forgetFormatting();
-    editor.text = value;
     w.text = value;
+    showPreparedDraft(value);
     w.edit();
+  }
+
+  void showPreparedDraft(String prepared) {
+    editorProjection = EditorLiteralText(prepared);
+    editingPreparedCode = editorProjection.hasCode;
+    final visible = editorProjection.text;
+    editor.value = TextEditingValue(
+      text: visible,
+      selection: TextSelection.collapsed(offset: visible.length),
+    );
+  }
+
+  String encodeEditorText(String visible) =>
+      editingPreparedCode ? EditorLiteralText.encode(visible) : visible;
+
+  void syncEditorText({bool collapseIllustrations = false}) {
+    final visible = editor.text;
+    if (visible == editorProjection.text) return;
+    final value = collapseIllustrations
+        ? collapseImages(visible, w.images)
+        : visible;
+    w.text = encodeEditorText(value);
+    if (value != visible) {
+      showPreparedDraft(w.text);
+    } else {
+      editorProjection = EditorLiteralText(w.text);
+      rememberEditorSelection();
+    }
   }
 
   Future<void> importText() => action(() async {
@@ -457,7 +495,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       ),
       selection: TextSelection.collapsed(offset: marker.start),
     );
-    w.text = editor.text;
+    syncEditorText();
     // Keep detached bytes for undo/redo; explicit draft reset clears assets.
     w.edit();
   });
@@ -467,7 +505,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       notify(l.validation);
       return;
     }
-    w.text = editor.text;
+    syncEditorText();
     // PDF renders the current layout and its keyed fine edits in one request.
     if (!preview && !pdf && w.finePreviewNeedsRefresh) {
       livePreview.markSubmitted(w.editRevision);
@@ -657,7 +695,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     onOpenTexGuide: texPackagesGuideDialog,
     guideUnread: widget.guideUnread,
     onUndo: () {
-      final text = preparation.undoText(editor.text);
+      final text = preparation.undoText(w.text);
       if (text != null) {
         replace(text, keepPreparation: true);
       } else {
@@ -665,16 +703,16 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       }
     },
     onRedo: () {
-      final text = preparation.redoText(editor.text);
+      final text = preparation.redoText(w.text);
       if (text != null) {
         replace(text, keepPreparation: true);
       } else {
         undo.redo();
       }
     },
-    onChanged: (value) {
+    onChanged: (_) {
       preparation.forgetFormatting();
-      w.text = collapseImages(value, w.images);
+      syncEditorText(collapseIllustrations: true);
       w.edit();
     },
     preparing: preparation.running,
@@ -1028,7 +1066,9 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       initial: extractLetterEnding(editor.text),
     );
     if (mounted && input != null) {
-      replace(formatLetter(input.body, input.signature, input.date));
+      replace(
+        encodeEditorText(formatLetter(input.body, input.signature, input.date)),
+      );
     }
   }
 
@@ -1075,7 +1115,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     if (updates == null) return;
     await updates.updateAndRestart(
       persist: () async {
-        w.text = editor.text;
+        syncEditorText();
         return w.persistDraft();
       },
       canRestart: () => mounted && !w.busy && !operation,
