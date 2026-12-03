@@ -54,13 +54,38 @@ pub enum TableKind {
     Cases,
 }
 pub mod circuit;
+pub(crate) mod literal;
 mod math;
 mod structured;
 mod table;
 pub use structured::{Arrow, ArrowKind, BoxStyle};
 
 pub fn normalize(text: &str, english_spacing: bool) -> String {
-    normalize_for_layout(text, english_spacing, false)
+    normalize_prepared(text, english_spacing, false)
+}
+
+pub(crate) fn normalize_prepared(text: &str, english: bool, preserve_indent: bool) -> String {
+    let mut ranges = literal::spans(text).peekable();
+    if ranges.peek().is_none() {
+        return normalize_for_layout(text, english, preserve_indent);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut previous = 0;
+    for span in ranges {
+        out.push_str(&normalize_for_layout(
+            &text[previous..span.start],
+            english,
+            preserve_indent,
+        ));
+        out.push_str(&text[span.clone()]);
+        previous = span.end;
+    }
+    out.push_str(&normalize_for_layout(
+        &text[previous..],
+        english,
+        preserve_indent,
+    ));
+    out
 }
 
 pub(crate) fn normalize_for_layout(
@@ -145,14 +170,14 @@ pub(crate) fn normalize_for_layout(
 }
 
 pub fn parse(text: &str) -> Vec<Node> {
-    parse_with_circuit_units(text, true)
+    literal::parse(text, |masked| parse_with_circuit_units(masked, true))
 }
 
 pub(crate) fn parse_with_circuit_units(text: &str, extended_units: bool) -> Vec<Node> {
     if let Some(nodes) = circuit::document(text, extended_units) {
         return nodes;
     }
-    let spans = crate::inline_document::image_payloads(text);
+    let spans = crate::inline_document::image_payloads_legacy(text);
     if spans.is_empty() {
         return parse_document(text);
     }

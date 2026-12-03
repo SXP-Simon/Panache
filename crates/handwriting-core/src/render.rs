@@ -445,14 +445,22 @@ fn render_planes(
     }
     let p = &layout;
     p.validate(w, h, &r.limits)?;
-    let normalized = text::normalize_for_layout(
+    let fine_layout = fine_edit::LayoutVersion::for_document(&r.text, &r.params);
+    let normalize = if fine_layout >= fine_edit::LayoutVersion::Fine10 {
+        text::normalize_prepared
+    } else {
+        text::normalize_for_layout
+    };
+    let normalized = normalize(
         &r.text,
         p.english_spacing,
         p.first_line_indent || p.monospaced,
     );
-    let fine_layout = fine_edit::LayoutVersion::for_document(&r.text, &r.params);
-    let nodes =
-        text::parse_with_circuit_units(&normalized, fine_layout >= fine_edit::LayoutVersion::Fine8);
+    let nodes = if fine_layout >= fine_edit::LayoutVersion::Fine10 {
+        text::parse(&normalized)
+    } else {
+        text::parse_with_circuit_units(&normalized, fine_layout >= fine_edit::LayoutVersion::Fine8)
+    };
     let source = p
         .fine_edit
         .then(|| fine::source_ranges(&r.text, &normalized, &nodes))

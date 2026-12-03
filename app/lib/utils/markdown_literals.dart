@@ -1,5 +1,7 @@
 // Quote a literal occurrence at the document boundary before inserting tokens.
 const markdownTokenStart = '\uFDD0';
+// The TeX text parser accepts this temporary table token, unlike noncharacters.
+const tableCodeTokenStart = '\u2420';
 
 /// Only exact tokens issued by this cleanup stage can restore a saved value.
 class MarkdownPlaceholders {
@@ -24,16 +26,55 @@ class MarkdownPlaceholders {
         });
 }
 
+// Invisible delimiters carry literal Markdown through the prepared text string.
+// Doubling the separator quotes it inside the frame. Keep in sync with Rust text/literal.rs.
+const _literalSeparator = '\u2063';
+const _literalOpen = '\u2063\u2060';
+const _literalClose = '\u2063\u2064';
+final _preparedCode = RegExp(
+  '$_literalOpen(?:[^$_literalSeparator]|'
+  '$_literalSeparator$_literalSeparator)*$_literalClose',
+);
+
+String encodePreparedCode(String value) =>
+    '$_literalOpen${value.replaceAll(_literalSeparator, _literalSeparator * 2)}$_literalClose';
+
+({String text, String Function(String) restore}) protectPreparedCode(
+  String source,
+) {
+  final values = MarkdownPlaceholders(
+    '${tableCodeTokenStart}PREPARED',
+    '\u2421',
+  );
+  return (
+    text: source.replaceAllMapped(
+      _preparedCode,
+      (span) => values.save(span[0]!),
+    ),
+    restore: values.restore,
+  );
+}
+
 ({String text, String Function(String) restore}) protectMarkdownCode(
   String source, {
   bool inline = true,
+  String Function(String)? encodeLiteral,
+  bool texSafeToken = false,
 }) {
-  var prefix = '${markdownTokenStart}CODE';
+  final tokenStart = texSafeToken ? tableCodeTokenStart : markdownTokenStart;
+  var prefix = '${tokenStart}CODE';
   while (source.contains(prefix)) {
-    prefix += markdownTokenStart;
+    prefix += tokenStart;
   }
   // A fenced block can be temporarily hidden from the inline pass.
-  final values = MarkdownPlaceholders(prefix, inline ? '\uE111' : '\uE113');
+  final values = MarkdownPlaceholders(
+    prefix,
+    texSafeToken ? '\u2421' : (inline ? '\uE111' : '\uE113'),
+  );
+
+  String save(String value) => values.save(
+    value.isNotEmpty && encodeLiteral != null ? encodeLiteral(value) : value,
+  );
 
   final lines = source.replaceAll(RegExp(r'\r\n?'), '\n').split('\n');
   final output = <String>[];
@@ -59,9 +100,7 @@ class MarkdownPlaceholders {
       final leading = RegExp(r'^ *').firstMatch(current)![0]!.length;
       body.add(current.substring(indent < leading ? indent : leading));
     }
-    output.add(
-      values.save(body.where((line) => line.trim().isNotEmpty).join('\n')),
-    );
+    output.add(save(body.where((line) => line.trim().isNotEmpty).join('\n')));
   }
   final joined = output.join('\n');
   final result = StringBuffer();
@@ -89,7 +128,7 @@ class MarkdownPlaceholders {
       value = value.substring(1, value.length - 1);
     }
     result.write(joined.substring(cursor, opening.start));
-    result.write(values.save(value));
+    result.write(save(value));
     cursor = runs[closing].end;
     index = closing;
   }

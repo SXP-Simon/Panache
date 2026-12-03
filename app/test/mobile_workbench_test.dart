@@ -11,6 +11,7 @@ import 'package:handwriting_app/main.dart';
 import 'package:handwriting_app/models/settings.dart';
 import 'package:handwriting_app/services/api.dart';
 import 'package:handwriting_app/services/workspace.dart';
+import 'package:handwriting_app/utils/markdown_literals.dart';
 import 'package:handwriting_app/utils/paper_exif.dart';
 import 'package:handwriting_app/widgets/workbench_settings.dart';
 
@@ -947,7 +948,7 @@ void main() {
         await openCleanup();
         await tester.tap(find.widgetWithText(FilledButton, l.apply));
         await waitPreparation(tester);
-        const prepared = '第一段\n第二段 x²；代码 x^2';
+        final prepared = '第一段\n第二段 x²；代码 ${encodePreparedCode('x^2')}';
         expect(workspace.text, prepared);
         await openCleanup();
         await tester.tap(find.widgetWithText(FilledButton, l.apply));
@@ -1067,7 +1068,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, l.apply));
     await waitPreparation(tester);
     expect(workspace.text, contains('⟦'));
-    expect(workspace.text, startsWith('代码 x^2'));
+    expect(workspace.text, startsWith('代码 ${encodePreparedCode('x^2')}'));
     await openPrepare();
     await tester.tap(
       find.descendant(
@@ -1080,7 +1081,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, l.apply));
     await waitPreparation(tester);
-    expect(workspace.text, startsWith('代码 x^2'));
+    expect(workspace.text, startsWith('代码 ${encodePreparedCode('x^2')}'));
     expect(workspace.text, isNot(contains('⟦')));
     expect(workspace.text, contains('x²'));
     await tester.tap(find.widgetWithText(TextButton, l.undo));

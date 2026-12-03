@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:handwriting_app/utils/prepare_text.dart';
+import 'package:handwriting_app/utils/markdown_literals.dart';
 import 'package:handwriting_app/utils/text_tools.dart';
 
 void main() {
@@ -33,7 +34,10 @@ void main() {
       const source = 'Legend: `**ink**`\nFormula: $equation';
       const expected = 'Legend: **ink**\nFormula: $equation';
       expect(cleanMarkdown(source), expected);
-      expect(prepareHandwritingText(source), expected);
+      expect(
+        prepareHandwritingText(source),
+        'Legend: ${encodePreparedCode('**ink**')}\nFormula: $equation',
+      );
       expect(
         cleanMarkdown('Printed: $glyph\n~~~text\n$glyph and `**raw**`\n~~~'),
         'Printed: $glyph\n$glyph and `**raw**`',
