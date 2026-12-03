@@ -137,7 +137,7 @@ impl Parser {
         if group { None } else { Some(out) }
     }
 }
-fn unit(source: &str) -> Option<String> {
+fn unit(source: &str, extended_units: bool) -> Option<String> {
     let mut out = String::new();
     let mut chars = source.chars().peekable();
     while let Some(c) = chars.next() {
@@ -165,11 +165,15 @@ fn unit(source: &str) -> Option<String> {
                 "giga" => "G",
                 "milli" => "m",
                 "micro" => "μ",
+                "mu" if extended_units => "μ",
                 "nano" => "n",
                 "pico" => "p",
                 _ => return None,
             });
-        } else if c.is_ascii_alphabetic() || "Ωμ°".contains(c) {
+        } else if c.is_ascii_alphabetic()
+            || "Ωμ°".contains(c)
+            || extended_units && matches!(c, 'µ' | 'Ω')
+        {
             out.push(c);
         } else {
             return None;
@@ -184,7 +188,7 @@ fn decimal(source: &str) -> bool {
         && s.bytes().filter(|c| *c == b'.').count() <= 1
         && s.chars().all(|c| c.is_ascii_digit() || c == '.')
 }
-pub(super) fn normalize(source: &str) -> Option<String> {
+pub(super) fn normalize(source: &str, extended_units: bool) -> Option<String> {
     let mut s = source.trim();
     while s.starts_with('{') && s.ends_with('}') {
         s = s[1..s.len() - 1].trim();
@@ -197,14 +201,31 @@ pub(super) fn normalize(source: &str) -> Option<String> {
     if s.chars().count() > 256 {
         return None;
     }
-    let result = if let Some(s) = s.strip_prefix("\\SI{") {
+    let quantity = s.strip_prefix("\\SI{").or_else(|| {
+        if extended_units {
+            s.strip_prefix("\\qty{")
+        } else {
+            None
+        }
+    });
+    let unit_only = s.strip_prefix("\\si{").or_else(|| {
+        if extended_units {
+            s.strip_prefix("\\unit{")
+        } else {
+            None
+        }
+    });
+    let result = if let Some(s) = quantity {
         let (number, units) = s.split_once("}{")?;
         if !units.ends_with('}') || !decimal(number) {
             return None;
         }
-        format!("{number} {}", unit(&units[..units.len() - 1])?)
-    } else if let Some(s) = s.strip_prefix("\\si{") {
-        unit(s.strip_suffix('}')?)?
+        format!(
+            "{number} {}",
+            unit(&units[..units.len() - 1], extended_units)?
+        )
+    } else if let Some(s) = unit_only {
+        unit(s.strip_suffix('}')?, extended_units)?
     } else {
         Parser {
             chars: s.chars().collect(),
@@ -223,7 +244,7 @@ mod tests {
     #[test]
     fn empty_and_incomplete_math_labels_are_rejected() {
         for label in ["$", "{ $ }", "$$", "$Ω", "Ω$"] {
-            assert_eq!(normalize(label), None, "{label}");
+            assert_eq!(normalize(label, true), None, "{label}");
         }
     }
 
@@ -235,7 +256,7 @@ mod tests {
             (r"\(Ω_1\)", "Ω_(1)"),
             ("Ω_$", "Ω_($)"),
         ] {
-            assert_eq!(normalize(label).as_deref(), Some(expected), "{label}");
+            assert_eq!(normalize(label, true).as_deref(), Some(expected), "{label}");
         }
     }
 }

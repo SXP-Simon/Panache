@@ -74,7 +74,7 @@ impl Component {
         }
     }
 
-    pub(super) fn parse(source: &str, rp: bool) -> Option<Self> {
+    pub(super) fn parse(source: &str, rp: bool, extended_units: bool) -> Option<Self> {
         let mut kind = None;
         let mut pending = Vec::new();
         let mut marks = None;
@@ -93,7 +93,7 @@ impl Component {
                     }
                     key = "l";
                 }
-                pending.push(PendingLabel::parse(key, value.trim(), rp)?);
+                pending.push(PendingLabel::parse(key, value.trim(), rp, extended_units)?);
             } else if let Some(name) = component_name(item) {
                 if kind.replace(name).is_some() {
                     return None;
@@ -136,7 +136,7 @@ struct PendingLabel<'a> {
 }
 
 impl<'a> PendingLabel<'a> {
-    fn parse(key: &'a str, value: &str, rp: bool) -> Option<Self> {
+    fn parse(key: &'a str, value: &str, rp: bool, extended_units: bool) -> Option<Self> {
         let mut chars = key.chars();
         let kind = chars.next()?;
         let modifiers = chars.as_str();
@@ -155,7 +155,7 @@ impl<'a> PendingLabel<'a> {
         Some(Self {
             kind,
             modifiers,
-            text: labels::normalize(value)?,
+            text: labels::normalize(value, extended_units)?,
         })
     }
 

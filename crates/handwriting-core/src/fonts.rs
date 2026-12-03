@@ -133,7 +133,15 @@ fn rendered_characters(source: &str) -> Vec<char> {
         }
     }
     let mut chars = Vec::new();
-    collect(&text::parse(&text::normalize(source, false)), &mut chars);
+    let normalized = text::normalize(source, false);
+    collect(&text::parse(&normalized), &mut chars);
+    if normalized.contains(text::circuit::BEGIN) {
+        // Saved layouts may still draw newly recognized diagrams as literal source.
+        collect(
+            &text::parse_with_circuit_units(&normalized, false),
+            &mut chars,
+        );
+    }
     chars.sort_unstable();
     chars.dedup();
     chars

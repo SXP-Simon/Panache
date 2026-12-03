@@ -221,3 +221,63 @@ fn greek_variants_remain_distinct_physics_variables() {
     let c = circuit::parse(&source).unwrap();
     assert_eq!(c.segments[0].labels[0].text, "Φ_(m)+Ψ+Θ+Σ+ψ+η");
 }
+
+#[test]
+fn circuit_unit_aliases_keep_labels_and_topology_consistent() {
+    let diagram = |resistor: &str, capacitor: &str| {
+        env(&format!(
+            r"\draw (0,0) to[R,l=${resistor}$] (4,0) to[C,l=${capacitor}$] (4,3) -- (0,3) -- (0,0);"
+        ))
+    };
+    let expected =
+        circuit::parse(&diagram(r"\SI{4.7}{\kilo\ohm}", r"\SI{10}{\micro\farad}")).unwrap();
+    assert_eq!(expected.segments[0].labels[0].text, "4.7 kΩ");
+    assert_eq!(expected.segments[1].labels[0].text, "10 μF");
+    for (resistor, capacitor) in [
+        (r"\qty{4.7}{\kilo\ohm}", r"\qty{10}{\micro\farad}"),
+        (r"\SI{4.7}{kΩ}", r"\SI{10}{μF}"),
+        (r"\SI{4.7}{k\Omega}", r"\SI{10}{\mu F}"),
+    ] {
+        assert_eq!(
+            text::parse(&diagram(resistor, capacitor)),
+            [Node::Circuit(expected.clone())],
+            "{resistor}, {capacitor}"
+        );
+    }
+    for (ohm, farad) in [("kΩ", "µF"), ("kΩ", "μF")] {
+        let resistor = format!("4.7 {ohm}");
+        let capacitor = format!("10 {farad}");
+        let direct = text::parse(&diagram(&resistor, &capacitor));
+        assert!(matches!(direct.as_slice(), [Node::Circuit(_)]));
+        assert_eq!(
+            text::parse(&diagram(
+                &format!(r"\qty{{4.7}}{{{ohm}}}"),
+                &format!(r"\qty{{10}}{{{farad}}}"),
+            )),
+            direct
+        );
+    }
+    for (label, expected) in [
+        (r"\unit{kΩ}", "kΩ"),
+        (r"\unit{µF}", "µF"),
+        (r"\unit{\mu F}", "μF"),
+        (r"\si{\micro\farad}", "μF"),
+        (r"\mathrm{\mu{}F}\cdot\mathrm{s}", "μF·s"),
+    ] {
+        let source = env(&format!(r"\draw (0,0) -- (4,0) node {{${label}$}};"));
+        let c = circuit::parse(&source).unwrap_or_else(|| panic!("unsupported label: {label}"));
+        assert_eq!(c.decorations[0].text, expected, "{label}");
+    }
+    for label in [
+        r"\qty{NaN}{\ohm}",
+        r"\unit{\unknown}",
+        r"\qty[mode=text]{4.7}{\ohm}",
+    ] {
+        let source = diagram(label, "C");
+        assert_eq!(
+            text::parse(&source),
+            source.chars().map(Node::Char).collect::<Vec<_>>(),
+            "{label}"
+        );
+    }
+}

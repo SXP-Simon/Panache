@@ -1038,3 +1038,115 @@ fn saved_keys_reopen_their_original_tile_coordinates() {
         );
     }
 }
+
+#[test]
+fn fine7_replays_circuit_source_and_its_adjusted_tail() {
+    use sha2::{Digest, Sha256};
+
+    let mut req = request(concat!(
+        "RC low-pass filter\n\n",
+        "\\begin{circuitikz}\n",
+        r"\draw (0,0) to[V,l=$U_s$] (0,3) to[R,l=$\qty{4.7}{\kilo\ohm}$] (4,3) node[right]{$U_o$} to[C,l_=$\qty{10}{\micro\farad}$] (4,0) -- (0,0) node[ground]{};",
+        "\n\\end{circuitikz}\n\n",
+        "Resistance / capacitance",
+    ));
+    let primary =
+        FontBook::load(&std::fs::read(root().join("assets/font_assets/李国夫手写体.ttf")).unwrap())
+            .unwrap();
+    req.fonts = FontBook::with_text_fallbacks(primary, &req.text, |name| {
+        Ok(Some(FontBook::load(
+            &std::fs::read(root().join("assets/font_assets").join(name)).unwrap(),
+        )?))
+    })
+    .unwrap();
+    let fields = [
+        ("seed", "20261202"),
+        ("font_size", "52"),
+        ("line_spacing", "77"),
+        ("width", "1100"),
+        ("height", "920"),
+        ("left_margin", "65"),
+        ("right_margin", "65"),
+        ("top_margin", "60"),
+        ("bottom_margin", "60"),
+        ("strikethrough_probability", "0"),
+        ("font_size_sigma", "0.026"),
+        ("word_spacing_sigma", "0.04"),
+        ("perturb_x_sigma", "0.25"),
+        ("perturb_y_sigma", "0.25"),
+        ("perturb_theta_sigma", "0.012"),
+        ("english_spacing", "false"),
+        ("fine_edit", "true"),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.into(), value.into()))
+    .collect();
+    req.params = Parameters::from_form(&fields).unwrap();
+
+    let cancel = Cancellation::default();
+    let (_, current) = fine_edit::inspect_page(&req, 1, &cancel).unwrap();
+    assert_eq!(current.iter().filter(|g| g.is_native_diagram).count(), 1);
+
+    // Key, geometry and pixels captured from e4645dd via the generation API.
+    let key = "58e71136afcfbf91218c5c28da31d1dbe441efa7a4b7361554967563700f6173";
+    req.params.fine_edits = Some(fine_edit::Adjustments {
+        key: key.into(),
+        glyphs: [(81, 19, -8), (210, -16, 10)]
+            .map(|(id, dx, dy)| fine_edit::Adjustment {
+                id,
+                dx,
+                dy,
+                scale: 100,
+                angle: 0,
+                opacity: 100,
+                opacity_ramp: None,
+                color: None,
+                thickness: 0,
+                softness: 0,
+                warp: None,
+            })
+            .into(),
+    });
+    let (saved_key, old) = fine_edit::inspect_page(&req, 1, &cancel).unwrap();
+    assert_eq!(saved_key, key);
+    assert_eq!(old.len(), 213);
+    assert!(old.iter().all(|g| !g.is_native_diagram));
+    for (id, span, bounds) in [
+        (81, [81, 82], [893, 339, 33, 33]),
+        (210, [210, 211], [60, 792, 31, 43]),
+    ] {
+        let glyph = old.iter().find(|g| g.id == id).unwrap();
+        assert_eq!(glyph.source_utf16, Some(span));
+        assert_eq!(glyph.bounds, bounds);
+    }
+
+    let page = |req: &RenderRequest| {
+        let mut png = None;
+        generation::generate(
+            req,
+            &cancel,
+            Output::Preview(&mut |_, data| {
+                assert!(png.replace(data).is_none());
+                Ok(())
+            }),
+            |_| Ok(()),
+        )
+        .unwrap();
+        image::load_from_memory(&png.unwrap()).unwrap().to_rgba8()
+    };
+    let adjusted = page(&req);
+    assert_eq!(
+        format!("{:x}", Sha256::digest(adjusted.as_raw())),
+        "1314c2848da42cfb964617ab2ed6b9673ba5e442e23932432238b67705457292"
+    );
+    req.params.fine_edits.as_mut().unwrap().glyphs.pop();
+    let without_tail = page(&req);
+    assert_eq!(
+        adjusted
+            .pixels()
+            .zip(without_tail.pixels())
+            .filter(|(a, b)| a != b)
+            .count(),
+        828
+    );
+}
