@@ -558,6 +558,7 @@ class Workspace extends ChangeNotifier {
       pdf: pdf,
       onSubmitted: samplePage == null ? persist : null,
       samplePage: samplePage,
+      livePreview: live,
       acceptPreview:
           acceptSample ?? (live ? () => revision == _editRevision : null),
     );
