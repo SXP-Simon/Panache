@@ -93,7 +93,7 @@ void main() {
     tester.element(find.byKey(const ValueKey('text-editor'))),
   )!;
 
-  Future<void> waitPreparation(WidgetTester tester) async {
+  Future<void> waitPreparationWorker(WidgetTester tester) async {
     final deadline = DateTime.now().add(const Duration(seconds: 10));
     await tester.pump();
     while (find
@@ -106,6 +106,10 @@ void main() {
       );
       await tester.pump();
     }
+  }
+
+  Future<void> waitPreparation(WidgetTester tester) async {
+    await waitPreparationWorker(tester);
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pumpAndSettle();
   }
@@ -637,6 +641,7 @@ void main() {
     expect(workspace.previewStale, isFalse);
 
     const replacement = '### 第二段';
+    final previousPreview = workspace.generation.previewRevision;
     await tester.enterText(keyed('text-editor'), replacement);
     final previewGate = Completer<void>();
     api.previewGate = previewGate;
@@ -658,9 +663,15 @@ void main() {
     await tester.pump();
     expect(keyed('stop-text-preparation'), findsOneWidget);
 
-    previewGate.complete();
-    await waitPreparation(tester);
+    await waitPreparationWorker(tester);
     expect(workspace.text, '第二段');
+    expect(workspace.busy, isTrue);
+    previewGate.complete();
+    await tester.pump();
+    expect(workspace.generation.previewRevision, previousPreview);
+    expect(workspace.previewStale, isTrue);
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
     expect(api.submissions.map((fields) => fields['text']), [
       '### 第一段',
       '第一段',
