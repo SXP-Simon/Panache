@@ -456,10 +456,17 @@ fn render_planes(
         p.english_spacing,
         p.first_line_indent || p.monospaced,
     );
-    let nodes = if fine_layout >= fine_edit::LayoutVersion::Fine10 {
-        text::parse(&normalized)
+    let label_syntax = if fine_layout >= fine_edit::LayoutVersion::Fine11 {
+        text::circuit::LabelSyntax::UprightUnits
+    } else if fine_layout >= fine_edit::LayoutVersion::Fine8 {
+        text::circuit::LabelSyntax::ExtendedUnits
     } else {
-        text::parse_with_circuit_units(&normalized, fine_layout >= fine_edit::LayoutVersion::Fine8)
+        text::circuit::LabelSyntax::Legacy
+    };
+    let nodes = if fine_layout >= fine_edit::LayoutVersion::Fine10 {
+        text::parse_with_literal_frames(&normalized, label_syntax)
+    } else {
+        text::parse_with_circuit_labels(&normalized, label_syntax)
     };
     let source = p
         .fine_edit

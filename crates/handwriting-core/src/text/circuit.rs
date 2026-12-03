@@ -39,6 +39,13 @@ mod labels;
 mod options;
 use options::{Component, split_options};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LabelSyntax {
+    Legacy,
+    ExtendedUnits,
+    UprightUnits,
+}
+
 enum Route {
     Direct,
     VerticalFirst,
@@ -53,7 +60,7 @@ struct Parser<'a> {
     current: Point,
     relative: Point,
     rp: bool,
-    extended_units: bool,
+    label_syntax: LabelSyntax,
 }
 impl<'a> Parser<'a> {
     fn space(&mut self) {
@@ -197,7 +204,7 @@ impl<'a> Parser<'a> {
             text: if text.is_empty() {
                 String::new()
             } else {
-                labels::normalize(&text, self.extended_units)?
+                labels::normalize(&text, self.label_syntax)?
             },
         });
         Some(())
@@ -258,7 +265,7 @@ impl<'a> Parser<'a> {
             } else if self.eat("to") {
                 let options = self.group('[', ']')?;
                 (
-                    Component::parse(&options, self.rp, self.extended_units)?,
+                    Component::parse(&options, self.rp, self.label_syntax)?,
                     Route::Direct,
                 )
             } else {
@@ -294,10 +301,10 @@ impl<'a> Parser<'a> {
     }
 }
 pub fn parse(source: &str) -> Option<Circuit> {
-    parse_with_units(source, true)
+    parse_with_label_syntax(source, LabelSyntax::UprightUnits)
 }
 
-fn parse_with_units(source: &str, extended_units: bool) -> Option<Circuit> {
+fn parse_with_label_syntax(source: &str, label_syntax: LabelSyntax) -> Option<Circuit> {
     if source.len() > 32768 {
         return None;
     }
@@ -315,7 +322,7 @@ fn parse_with_units(source: &str, extended_units: bool) -> Option<Circuit> {
         current: Point(0., 0.),
         relative: Point(0., 0.),
         rp: false,
-        extended_units,
+        label_syntax,
     };
     p.space();
     if p.source[p.at..].starts_with('[') {
@@ -391,7 +398,7 @@ fn environment_end(source: &str, start: usize) -> usize {
     }
     source.len()
 }
-pub(super) fn document(source: &str, extended_units: bool) -> Option<Vec<super::Node>> {
+pub(super) fn document(source: &str, label_syntax: LabelSyntax) -> Option<Vec<super::Node>> {
     if !source.contains(BEGIN) {
         return None;
     }
@@ -434,12 +441,18 @@ pub(super) fn document(source: &str, extended_units: bool) -> Option<Vec<super::
     }
     let mut nodes = Vec::new();
     let mut previous = 0;
+    // Historical fragment recursion enabled the extended unit grammar even
+    // when the outer document replayed the legacy grammar.
+    let recursive_syntax = match label_syntax {
+        LabelSyntax::Legacy => LabelSyntax::ExtendedUnits,
+        syntax => syntax,
+    };
     for (start, end) in spans {
-        nodes.extend(super::parse_with_circuit_units(
+        nodes.extend(super::parse_with_circuit_labels(
             &source[previous..start],
-            true,
+            recursive_syntax,
         ));
-        if let Some(circuit) = parse_with_units(&source[start..end], extended_units) {
+        if let Some(circuit) = parse_with_label_syntax(&source[start..end], label_syntax) {
             nodes.push(super::Node::Circuit(circuit));
         } else {
             nodes.extend(source[start..end].chars().map(|c| {
@@ -452,6 +465,9 @@ pub(super) fn document(source: &str, extended_units: bool) -> Option<Vec<super::
         }
         previous = end;
     }
-    nodes.extend(super::parse_with_circuit_units(&source[previous..], true));
+    nodes.extend(super::parse_with_circuit_labels(
+        &source[previous..],
+        recursive_syntax,
+    ));
     Some(nodes)
 }

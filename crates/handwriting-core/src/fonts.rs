@@ -138,7 +138,7 @@ fn rendered_characters(source: &str) -> Vec<char> {
     if normalized.contains(text::circuit::BEGIN) {
         // Saved layouts may still draw newly recognized diagrams as literal source.
         collect(
-            &text::parse_with_circuit_units(&normalized, false),
+            &text::parse_with_circuit_labels(&normalized, text::circuit::LabelSyntax::Legacy),
             &mut chars,
         );
     }

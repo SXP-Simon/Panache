@@ -1,7 +1,10 @@
 //! 2026-10-22：仅转写明确支持的有界电路数学标签。
+use super::LabelSyntax;
+
 struct Parser {
     chars: Vec<char>,
     at: usize,
+    upright_units: bool,
 }
 impl Parser {
     fn argument(&mut self, depth: usize) -> Option<String> {
@@ -20,6 +23,36 @@ impl Parser {
             Some(c.to_string())
         }
     }
+    // A complete upright micro-unit argument may contain ASCII delimiter
+    // spaces after the control word. Keep explicit control spaces literal.
+    fn upright_micro_unit(&mut self, depth: usize) -> Option<String> {
+        if depth >= 8 {
+            return None;
+        }
+        let mut start = self.at;
+        while self.chars.get(start) == Some(&' ') {
+            start += 1;
+        }
+        let mut rest = self.chars[start..].iter();
+        if *rest.next()? != '{' || !rest.as_slice().starts_with(&['\\', 'm', 'u', ' ']) {
+            return None;
+        }
+        let body = &rest.as_slice()[3..];
+        let end = body.iter().position(|&c| c == '}')?;
+        let unit = body[..end]
+            .iter()
+            .skip_while(|&&c| c == ' ')
+            .collect::<String>();
+        if !matches!(
+            unit.as_str(),
+            "A" | "F" | "H" | "Hz" | "V" | "W" | "s" | "rad" | "Ω" | "Ω"
+        ) {
+            return None;
+        }
+        self.at = start + 1 + 3 + end + 1;
+        Some(format!("μ{unit}"))
+    }
+
     fn command(&mut self, depth: usize) -> Option<String> {
         let start = self.at;
         let c = *self.chars.get(self.at)?;
@@ -95,6 +128,17 @@ impl Parser {
             "&" => "&",
             "#" => "#",
             "_" => "_",
+            "mathrm" if self.upright_units => {
+                return self
+                    .upright_micro_unit(depth)
+                    .or_else(|| self.argument(depth));
+            }
+            "text" | "textrm" | "operatorname" if self.upright_units => {
+                self.upright_units = false;
+                let argument = self.argument(depth);
+                self.upright_units = true;
+                return argument;
+            }
             "mathrm" | "text" | "textrm" | "operatorname" | "mathbf" | "mathit" => {
                 return self.argument(depth);
             }
@@ -188,19 +232,24 @@ fn decimal(source: &str) -> bool {
         && s.bytes().filter(|c| *c == b'.').count() <= 1
         && s.chars().all(|c| c.is_ascii_digit() || c == '.')
 }
-pub(super) fn normalize(source: &str, extended_units: bool) -> Option<String> {
+pub(super) fn normalize(source: &str, syntax: LabelSyntax) -> Option<String> {
     let mut s = source.trim();
     while s.starts_with('{') && s.ends_with('}') {
         s = s[1..s.len() - 1].trim();
     }
-    if let Some(inner) = s.strip_prefix('$').and_then(|rest| rest.strip_suffix('$')) {
+    let math = if let Some(inner) = s.strip_prefix('$').and_then(|rest| rest.strip_suffix('$')) {
         s = inner;
+        true
     } else if s.starts_with("\\(") && s.ends_with("\\)") {
         s = &s[2..s.len() - 2];
-    }
+        true
+    } else {
+        false
+    };
     if s.chars().count() > 256 {
         return None;
     }
+    let extended_units = syntax != LabelSyntax::Legacy;
     let quantity = s.strip_prefix("\\SI{").or_else(|| {
         if extended_units {
             s.strip_prefix("\\qty{")
@@ -230,6 +279,7 @@ pub(super) fn normalize(source: &str, extended_units: bool) -> Option<String> {
         Parser {
             chars: s.chars().collect(),
             at: 0,
+            upright_units: math && syntax == LabelSyntax::UprightUnits,
         }
         .content(0, false)?
     };
@@ -239,12 +289,12 @@ pub(super) fn normalize(source: &str, extended_units: bool) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize;
+    use super::{LabelSyntax, normalize};
 
     #[test]
     fn empty_and_incomplete_math_labels_are_rejected() {
         for label in ["$", "{ $ }", "$$", "$Ω", "Ω$"] {
-            assert_eq!(normalize(label, true), None, "{label}");
+            assert_eq!(normalize(label, LabelSyntax::UprightUnits), None, "{label}");
         }
     }
 
@@ -256,7 +306,11 @@ mod tests {
             (r"\(Ω_1\)", "Ω_(1)"),
             ("Ω_$", "Ω_($)"),
         ] {
-            assert_eq!(normalize(label, true).as_deref(), Some(expected), "{label}");
+            assert_eq!(
+                normalize(label, LabelSyntax::UprightUnits).as_deref(),
+                Some(expected),
+                "{label}"
+            );
         }
     }
 }

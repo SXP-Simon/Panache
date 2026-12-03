@@ -1150,3 +1150,77 @@ fn fine7_replays_circuit_source_and_its_adjusted_tail() {
         828
     );
 }
+
+#[test]
+fn saved_fine9_circuit_keeps_spacing_ids_and_source_ranges() {
+    use sha2::{Digest, Sha256};
+    let implicit = r"$100\,\mathrm{\mu F}$";
+    let document = |label: &str| {
+        format!(
+            "Before\n\\begin{{circuitikz}}\\draw (0,0) to[C,l={{{label}}}] (4,0);\\end{{circuitikz}}\nAfter"
+        )
+    };
+    let mut saved = request(&document(implicit));
+    saved.params.width = Some(794);
+    saved.params.height = Some(500);
+    saved.params.fine_edit = true;
+    saved.params.english_spacing = false;
+    let cancel = Cancellation::default();
+    let (_, fresh) = fine_edit::inspect_page(&saved, 1, &cancel).unwrap();
+    let drawing_id = fresh.iter().find(|g| g.is_native_diagram).unwrap().id;
+    let tail_id = fresh.iter().find(|g| g.id > drawing_id).unwrap().id;
+    assert_eq!((drawing_id, tail_id), (7, 9));
+    let edits = |text: &str| fine_edit::Adjustments {
+        key: format!(
+            "{:x}",
+            Sha256::digest([b"panache-fine-9\0".as_slice(), text.as_bytes(), &[0; 3]].concat())
+        ),
+        glyphs: [(drawing_id, 8, 4), (tail_id, -5, 9)]
+            .into_iter()
+            .map(|(id, dx, dy)| fine_edit::Adjustment {
+                id,
+                dx,
+                dy,
+                scale: 100,
+                angle: 0,
+                opacity: 100,
+                opacity_ramp: None,
+                color: None,
+                thickness: 0,
+                softness: 0,
+                warp: None,
+            })
+            .collect(),
+    };
+    saved.params.fine_edits = Some(edits(&saved.text));
+    let (key, old) = fine_edit::inspect_page(&saved, 1, &cancel).unwrap();
+    assert_eq!(key, saved.params.fine_edits.as_ref().unwrap().key);
+    let ids_and_ranges = |items: &[fine_edit::GlyphBounds]| {
+        items
+            .iter()
+            .map(|g| (g.id, g.source_utf16))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids_and_ranges(&old), ids_and_ranges(&fresh));
+    // Atomic drawings disable source ranges for the entire mixed document.
+    assert!(old.iter().all(|g| g.source_utf16.is_none()));
+    let page = |req: &RenderRequest| {
+        let mut image = None;
+        assert_eq!(
+            render(req, &cancel, |_, page| {
+                image = Some(page);
+                Ok(())
+            })
+            .unwrap(),
+            1
+        );
+        image.unwrap()
+    };
+    let adjusted = page(&saved);
+    let mut explicit = request(&document(r"$100\,\mathrm{\mu\ F}$"));
+    explicit.params = saved.params.clone();
+    explicit.params.fine_edits = Some(edits(&explicit.text));
+    assert_eq!(adjusted, page(&explicit));
+    saved.params.fine_edits.as_mut().unwrap().glyphs.pop();
+    assert_ne!(adjusted, page(&saved));
+}
