@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChannels;
+import 'package:flutter/services.dart'
+    show LogicalKeyboardKey, StandardMessageCodec, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -66,6 +68,29 @@ class MobileTestApi extends HandwritingApi {
     cancelled = id;
     await stoppingGate?.future;
     if (!terminal.isCompleted) terminal.complete({'task_status': 'cancelled'});
+  }
+}
+
+class _HeldImportPicker extends FilePicker {
+  int calls = 0;
+  final gate = Completer<FilePickerResult?>();
+  @override
+  Future<FilePickerResult?> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    bool allowCompression = false,
+    int compressionQuality = 0,
+    bool allowMultiple = false,
+    bool withData = false,
+    bool withReadStream = false,
+    bool lockParentWindow = false,
+    bool readSequential = false,
+  }) {
+    calls++;
+    return gate.future;
   }
 }
 
@@ -856,6 +881,74 @@ void main() {
     api.exportGate!.completeError(StateError('export fixture closed'));
     await tester.pumpAndSettle();
   });
+
+  for (final importFirst in [true, false]) {
+    testWidgets(
+      'same-frame import and export honor the first operation ($importFirst)',
+      (tester) async {
+        final workspace = await openWorkbench(
+          tester,
+          size: const Size(1440, 900),
+        );
+        final picker = _HeldImportPicker();
+        FilePicker.platform = picker;
+        addTearDown(() {
+          if (!picker.gate.isCompleted) picker.gate.complete(null);
+        });
+        final api = workspace.api as MobileTestApi;
+        api.terminal.complete({'task_status': 'completed'});
+        api.exportGate = Completer<http.Response>();
+        final editor = find.byKey(const ValueKey('text-editor'));
+        final import = find.widgetWithText(
+          TextButton,
+          labels(tester).importText,
+        );
+        final pdf = find.byKey(const ValueKey('export-pdf'));
+        var saves = 0;
+        const saveChannel =
+            'dev.flutter.pigeon.file_saver.FileSaverHostApi.saveAs';
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMessageHandler(saveChannel, (_) async {
+          saves++;
+          return const StandardMessageCodec().encodeMessage(['fixture.pdf']);
+        });
+        addTearDown(() => messenger.setMockMessageHandler(saveChannel, null));
+
+        await tester.enterText(editor, 'draft');
+        await tester.pumpAndSettle();
+        if (importFirst) {
+          await tester.tap(import);
+          expect(picker.calls, 1);
+          expect(picker.gate.isCompleted, isFalse);
+          // These controls still have the callbacks from the last rendered frame.
+          await tester.tap(pdf);
+          await tester.tap(find.byKey(const ValueKey('generate-preview')));
+          await tester.tap(find.byKey(const ValueKey('export-zip')));
+          await tester.pump();
+          expect(api.submissions, isEmpty);
+          expect(workspace.exportBytes, isNull);
+          expect(saves, 0);
+          picker.gate.complete(null);
+          await tester.pumpAndSettle();
+          await tester.tap(pdf);
+        } else {
+          await tester.tap(pdf);
+          await tester.tap(import);
+          expect(picker.calls, 0);
+        }
+        await tester.pump();
+        expect(api.submissions, hasLength(1));
+        expect(api.submissions.single['pdf_save'], 'true');
+        expect(api.submissions.single['text'], 'draft');
+        api.exportGate!.complete(http.Response.bytes([37, 80, 68, 70], 200));
+        await tester.pumpAndSettle();
+        expect(saves, 1);
+        expect(api.submissions, hasLength(1));
+        expect(workspace.text, 'draft');
+        expect(workspace.error, isEmpty);
+      },
+    );
+  }
 
   testWidgets('generation completion respects navigation and newer edits', (
     tester,

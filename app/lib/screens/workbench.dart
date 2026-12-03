@@ -506,6 +506,8 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   });
 
   Future<void> generate({bool preview = true, bool pdf = false}) async {
+    // A file operation can start before the buttons rebuild in this frame.
+    if (operation) return;
     if (!(form.currentState?.validate() ?? w.settings.valid)) {
       notify(l.validation);
       return;
