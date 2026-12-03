@@ -112,6 +112,8 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   AppLocalizations get l => AppLocalizations.of(context)!;
   bool get english => Localizations.localeOf(context).languageCode == 'en';
   bool get locked => w.busy || editingLocked;
+  bool get preparationLocked =>
+      editingLocked || (w.busy && !w.generation.livePreviewRunning);
   bool get editingLocked =>
       operation ||
       preparation.running ||
@@ -747,7 +749,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
         EditorAction(
           l.prepareText,
           Icons.format_clear,
-          locked ? null : prepareTextDialog,
+          preparationLocked ? null : prepareTextDialog,
           identifier: 'prepare-text',
           description: l.prepareTextHelp,
         ),
@@ -1048,7 +1050,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   }
 
   Future<void> prepareTextDialog() async {
-    if (locked) return;
+    if (preparationLocked) return;
     final mode = await showPrepareTextDialog(
       context,
       initialMode: preparation.tableMode,
@@ -1058,7 +1060,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
         return w.activeTexPackages;
       },
     );
-    if (!mounted || mode == null || locked) return;
+    if (!mounted || mode == null || preparationLocked) return;
     await preparation.run(mode, english: english, packages: w.activeTexPackages);
   }
 

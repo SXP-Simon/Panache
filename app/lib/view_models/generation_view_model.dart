@@ -7,8 +7,12 @@ import '../models/ink_page.dart';
 import '../services/engine_contract.dart';
 
 class _GenerationOperation {
-  _GenerationOperation(this.engine, {required this.sampling});
-  final bool sampling;
+  _GenerationOperation(
+    this.engine, {
+    required this.sampling,
+    required this.livePreview,
+  });
+  final bool sampling, livePreview;
   final EngineGateway engine;
   final _submitted = Completer<String?>();
   bool cancelled = false;
@@ -40,6 +44,7 @@ class GenerationViewModel extends ChangeNotifier {
   String? previewTaskId;
   int _generation = 0;
   _GenerationOperation? _operation;
+  bool get livePreviewRunning => _operation?.livePreview == true;
   bool get sampling => _operation?.sampling == true;
   bool get stopping => _operation?.stopping != null;
   bool get available =>
@@ -53,6 +58,7 @@ class GenerationViewModel extends ChangeNotifier {
     required int revision,
     required bool preview,
     required bool pdf,
+    bool livePreview = false,
     Future<void> Function()? onSubmitted,
     bool Function()? acceptPreview,
     int? samplePage,
@@ -62,6 +68,7 @@ class GenerationViewModel extends ChangeNotifier {
     final operation = _GenerationOperation(
       engine,
       sampling: samplePage != null,
+      livePreview: preview && livePreview,
     );
     _operation = operation;
     bool current() =>
