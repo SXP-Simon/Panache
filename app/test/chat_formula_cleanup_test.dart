@@ -38,6 +38,68 @@ void main() {
     expect(prepare(r'\\[\unknown{x}\\]'), r'\\[\unknown{x}\\]');
   });
 
+  test('聊天粘贴的多行推导还原极限、求和与代入下标', () {
+    const source = r'''**（1）**
+
+\\[ \begin{aligned} &\lim\_{n\to\infty}\frac{n^2(n+1)^2}{4n^4}\\\ &=\frac14 \end{aligned} \\]
+
+**（3）**
+
+\\[ \begin{aligned} &\lim\_{n\to\infty}\frac1n \sum\_{k=1}^{n}\frac1{1+\left(\frac kn\right)^2}\\\ &=\int_0^1\frac1{1+x^2}\\,dx\\\ &=\left.\arctan x\right|\_0^1\\\ &=\frac{\pi}{4} \end{aligned} \\]''';
+    const standard = r'''**（1）**
+
+\[ \begin{aligned} &\lim_{n\to\infty}\frac{n^2(n+1)^2}{4n^4}\\ &=\frac14 \end{aligned} \]
+
+**（3）**
+
+\[ \begin{aligned} &\lim_{n\to\infty}\frac1n \sum_{k=1}^{n}\frac1{1+\left(\frac kn\right)^2}\\ &=\int_0^1\frac1{1+x^2}\,dx\\ &=\left.\arctan x\right|_0^1\\ &=\frac{\pi}{4} \end{aligned} \]''';
+    final singleDelimiters = source
+        .replaceAll(r'\\[', r'\[')
+        .replaceAll(r'\\]', r'\]');
+    final expected = prepare(standard);
+    expect(expected, contains('lim_(n→∞)'));
+    for (final pasted in [source, singleDelimiters]) {
+      expect(prepare(pasted), expected, reason: pasted);
+    }
+  });
+
+  test('聊天原文的两道极限题完整转换，与标准 TeX 逐行一致', () {
+    final source = File('test/fixtures/pasted_limits.md').readAsStringSync();
+    final standard = File('test/fixtures/pasted_limits_standard.md')
+        .readAsStringSync();
+    final report = prepareHandwritingTextDetailed(
+      source,
+      packages: builtInTexPackages(),
+    );
+    expect(report.formulasConverted, 2);
+    expect(report.formulasFallback, 0);
+    expect(report.output, prepare(standard));
+    expect('lim_(n→∞)'.allMatches(report.output), hasLength(6));
+    expect(report.output, contains('∑ₖ₌₁ⁿ'));
+    expect(report.output, contains('∫₀¹'));
+    expect(report.output, contains('(arctan x|)₀¹'));
+  });
+
+  test('聊天下标修复保留 TeX 字面下划线', () {
+    expect(prepare(r'\\[\text{a\_b}+x\_y\\]'), 'a_b+x_y');
+    expect(prepare(r'\[\lim\_{x}\]'), 'lim _x');
+    expect(prepare(r'\\[\\lim\\_{x}\\]'), 'lim _x');
+    expect(
+      prepare(r'\[\begin{aligned}\text{a\_b}&=x\_y\end{aligned}\]'),
+      'a_b=x_y',
+    );
+    expect(
+      prepare(r'\[\begin{aligned}\lim\_{x}&=1\\ y&=2\end{aligned}\]'),
+      'lim _x=1\n'
+      'y=2',
+    );
+    expect(
+      prepare(r'\[\begin{aligned}\lim\_{x}&=1\\,y&=2\end{aligned}\]'),
+      'lim _x=1\n'
+      ',y=2',
+    );
+  });
+
   test('旧输入继续支持代码、路径、Markdown、TeX 字面量和换行间距', () {
     expect(
       prepare(r'代码：`\\[ ∑_(n=1)^(∞) \\]`'),

@@ -52,6 +52,23 @@ int bareDelimiterEnd(String text, int start) {
 final _linearSum = RegExp(r'∑\\?_\(([^(){}\\\r\n]+)\)\^\(([^(){}\\\r\n]+)\)');
 String _sumTex(Match m) => '\\sum_{${m[1]}}^{${m[2]}}';
 
+final _copiedLimit = RegExp(
+  r'lim(?:[ \t]*_[ \t]*|[ \t]+)([a-zA-Zα-ω])[ \t]*→[ \t]*([+−-]?∞)',
+);
+final _copiedSum = RegExp(
+  r'∑\(([a-zA-Z][ \t]*=[ \t]*\d+)\)([⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ]+)',
+);
+
+String _copiedSumTex(Match match) {
+  const superscripts = '⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ';
+  const ordinary = '0123456789n';
+  final upper = match[2]!
+      .split('')
+      .map((c) => ordinary[superscripts.indexOf(c)])
+      .join();
+  return '\\sum_{${match[1]}}^{$upper}';
+}
+
 // Leave TeX commands (including literal text arguments) to the TeX parser.
 String _delimitedBody(String body) =>
     body.contains('∑') && !RegExp(r'\\(?!_)').hasMatch(body)
@@ -70,6 +87,18 @@ final _controlLetter = RegExp(r'[a-zA-Z]');
 final _rowEnvironment = RegExp(
   r'\\begin\{(?:aligned|cases|[pbBvV]?matrix|array)\}',
 );
+final _copiedAlignedRow = RegExp(r'(?<!\\)\\{3}[ \t]+&');
+final _copiedSubscript = RegExp(
+  r'\\\\|(\\(?:lim|liminf|limsup|sum|prod|int|right(?:\||\\(?:[|]|rvert|rVert))))'
+  r'(?:\\|\\{3})_(?=[{a-zA-Z0-9]|\\[a-zA-Z])',
+);
+
+// Consume row breaks before looking for the next command.
+String _restoreCopiedSubscripts(String body) =>
+    body.replaceAllMapped(_copiedSubscript, (m) {
+      final base = m[1];
+      return base == null ? m[0]! : '${base}_';
+    });
 
 String _copiedBody(String body, int width) {
   // Some exporters escape every slash, including those in command names.
@@ -102,7 +131,7 @@ String _copiedBody(String body, int width) {
     }
     return match[0]!;
   });
-  return _delimitedBody(decoded);
+  return _delimitedBody(_restoreCopiedSubscripts(decoded));
 }
 
 MathSegment? _copiedMath(String text, int start) {
@@ -204,6 +233,23 @@ MathSegment? _segmentAt(
     final sum = _linearSum.matchAsPrefix(text, start);
     if (sum != null) {
       return MathSegment(start, sum.end, _sumTex(sum), math: true);
+    }
+    final copied = _copiedSum.matchAsPrefix(text, start);
+    if (copied != null) {
+      return MathSegment(start, copied.end, _copiedSumTex(copied), math: true);
+    }
+  }
+  if (c == 'l' &&
+      braceDepth == 0 &&
+      (start == 0 || RegExp(r'[ \t\r\n=]').hasMatch(text[start - 1]))) {
+    final limit = _copiedLimit.matchAsPrefix(text, start);
+    if (limit != null) {
+      return MathSegment(
+        start,
+        limit.end,
+        '\\lim_{${limit[1]}\\to${limit[2]}}',
+        math: true,
+      );
     }
   }
   if (braceDepth == 0 && text.startsWith(r'\\', start)) {
@@ -499,7 +545,7 @@ MathSegment _delimitedMath(
 ) {
   final content = start + delimiter.open.length;
   final (:end, :closed) = _closingDelimiter(text, content, delimiter);
-  final body = text.substring(content, end);
+  var body = text.substring(content, end);
   if (delimiter == _Delimiter.inlineDollar) {
     final amount = _currencyEnd(text, tail, start, end, body, closed);
     if (amount != null) {
@@ -507,6 +553,15 @@ MathSegment _delimitedMath(
     }
   }
   final valid = closed && withinMathBudget(body);
+  // A single-delimited display needs separate evidence of copying: \_ alone
+  // is a valid literal underscore, including inside a standard aligned block.
+  if (valid &&
+      delimiter.display &&
+      _rowEnvironment.hasMatch(body) &&
+      _copiedAlignedRow.hasMatch(body) &&
+      _restoreCopiedSubscripts(body) != body) {
+    body = _copiedBody(body, 2);
+  }
   return MathSegment(
     start,
     closed ? end + delimiter.close.length : end,
