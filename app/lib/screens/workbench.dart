@@ -112,7 +112,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   AppLocalizations get l => AppLocalizations.of(context)!;
   bool get english => Localizations.localeOf(context).languageCode == 'en';
   bool get locked => w.busy || editingLocked;
-  bool get preparationLocked =>
+  bool get documentToolsLocked =>
       editingLocked || (w.busy && !w.generation.livePreviewRunning);
   bool get editingLocked =>
       operation ||
@@ -136,11 +136,11 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       onFailure: () => notify(l.prepareTextFailed),
     )..addListener(refreshPreparation);
     livePreview = LivePreviewScheduler(
+      canSubmit: () => w.generation.available,
       readDraft: () {
         if (destination != 0 ||
-            locked ||
+            editingLocked ||
             composing ||
-            !w.generation.available ||
             editor.text.trim().isEmpty) {
           return null;
         }
@@ -150,8 +150,9 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
           full: w.settings.fullPreview,
         );
       },
-      submit: () => unawaited(w.generate(live: true)),
-      sample: (stillDragging) {
+      submit: (allowRetry) =>
+          unawaited(w.generate(live: true, onRateLimited: allowRetry)),
+      sample: (stillDragging, allowRetry) {
         if (!w.api.supportsPreviewPage) return;
         final page = w.page;
         final text = w.text;
@@ -159,6 +160,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
           w.generate(
             live: true,
             samplePage: page,
+            onRateLimited: allowRetry,
             acceptSample: () =>
                 stillDragging() &&
                 page == w.page &&
@@ -505,6 +507,9 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   });
 
   Future<void> generate({bool preview = true, bool pdf = false}) async {
+    // Recheck before marking a revision. A stale button callback can run
+    // after a file picker starts or while a rejected preview is cooling down.
+    if (editingLocked || !w.generation.available) return;
     if (!(form.currentState?.validate() ?? w.settings.valid)) {
       notify(l.validation);
       return;
@@ -512,13 +517,17 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     syncEditorText();
     // PDF renders the current layout and its keyed fine edits in one request.
     if (!preview && !pdf && w.finePreviewNeedsRefresh) {
-      livePreview.markSubmitted(w.editRevision);
-      final refreshed = await w.generate();
+      final refreshed = await w.generate(
+        onRateLimited: livePreview.markSubmitted(w.editRevision),
+      );
       if (!mounted || !refreshed || w.previewStale) return;
     }
-    if (preview) livePreview.markSubmitted(w.editRevision);
     final navigation = navigationRevision;
-    final succeeded = await w.generate(preview: preview, pdf: pdf);
+    final succeeded = await w.generate(
+      preview: preview,
+      pdf: pdf,
+      onRateLimited: preview ? livePreview.markSubmitted(w.editRevision) : null,
+    );
     if (!mounted || !succeeded) return;
     if (!preview && w.exportBytes != null) {
       await action(() => saveBytes(w.exportBytes!, w.exportExtension));
@@ -649,7 +658,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     width: width,
     error: w.error,
     queueWaitSeconds: w.generation.queueWaitSeconds,
-    busy: locked,
+    busy: editingLocked || !w.generation.available,
     generating: w.busy && !w.generation.sampling,
     progress: w.progress,
     phase: w.phase,
@@ -698,21 +707,17 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     onOpenTexPackages: texPackagesDialog,
     onOpenTexGuide: texPackagesGuideDialog,
     guideUnread: widget.guideUnread,
-    onUndo: () {
+    onUndoPreparation: () {
       final text = preparation.undoText(w.text);
-      if (text != null) {
-        replace(text, keepPreparation: true);
-      } else {
-        undo.undo();
-      }
+      if (text == null) return false;
+      replace(text, keepPreparation: true);
+      return true;
     },
-    onRedo: () {
+    onRedoPreparation: () {
       final text = preparation.redoText(w.text);
-      if (text != null) {
-        replace(text, keepPreparation: true);
-      } else {
-        undo.redo();
-      }
+      if (text == null) return false;
+      replace(text, keepPreparation: true);
+      return true;
     },
     onChanged: (_) {
       preparation.forgetFormatting();
@@ -743,13 +748,13 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
         EditorAction(
           l.pageBreak,
           Icons.insert_page_break_outlined,
-          locked ? null : () => insert('\n---\n'),
+          documentToolsLocked ? null : () => insert('\n---\n'),
           description: l.pageBreakHelp,
         ),
         EditorAction(
           l.prepareText,
           Icons.format_clear,
-          preparationLocked ? null : prepareTextDialog,
+          documentToolsLocked ? null : prepareTextDialog,
           identifier: 'prepare-text',
           description: l.prepareTextHelp,
         ),
@@ -1050,7 +1055,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   }
 
   Future<void> prepareTextDialog() async {
-    if (preparationLocked) return;
+    if (documentToolsLocked) return;
     final mode = await showPrepareTextDialog(
       context,
       initialMode: preparation.tableMode,
@@ -1060,7 +1065,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
         return w.activeTexPackages;
       },
     );
-    if (!mounted || mode == null || preparationLocked) return;
+    if (!mounted || mode == null || documentToolsLocked) return;
     await preparation.run(mode, english: english, packages: w.activeTexPackages);
   }
 

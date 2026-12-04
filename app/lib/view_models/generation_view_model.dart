@@ -36,6 +36,7 @@ class GenerationViewModel extends ChangeNotifier {
   int? queueWaitSeconds;
   int progress = 0, page = 0;
   DateTime? retryAt;
+  Timer? _retryTimer;
   List<Uint8List> pages = [];
   List<InkPage?> inkPages = [];
   Uint8List? exportBytes;
@@ -60,6 +61,7 @@ class GenerationViewModel extends ChangeNotifier {
     required bool pdf,
     bool livePreview = false,
     Future<void> Function()? onSubmitted,
+    VoidCallback? onRateLimited,
     bool Function()? acceptPreview,
     int? samplePage,
   }) async {
@@ -73,7 +75,11 @@ class GenerationViewModel extends ChangeNotifier {
     _operation = operation;
     bool current() =>
         !disposed && generation == _generation && !operation.cancelled;
+    bool acceptsFailure() =>
+        !operation.livePreview || acceptPreview?.call() != false;
     var succeeded = false;
+    var submissionAccepted = false;
+    var queueRejected = false;
     _begin();
     try {
       final requestedId = engine.createTaskId();
@@ -82,6 +88,7 @@ class GenerationViewModel extends ChangeNotifier {
         operation.resolveId(requestedId);
       }
       final submittedId = await engine.submit(request, taskId: requestedId);
+      submissionAccepted = true;
       operation.resolveId(submittedId);
       if (!current()) return false;
       taskId = submittedId;
@@ -123,16 +130,22 @@ class GenerationViewModel extends ChangeNotifier {
       succeeded = true;
     } on EngineFailure catch (e) {
       if (!current()) return false;
-      _publishFailure(e);
+      // Queue rejection precedes worker creation, even with a reserved ID.
+      queueRejected = !submissionAccepted && e.code == 'queue_full';
+      if (e.retryAfterSeconds case final seconds?) {
+        _startRetryWindow(seconds);
+        onRateLimited?.call();
+      }
+      if (acceptsFailure()) _publishFailure(e);
     } catch (e) {
       if (!current()) return false;
-      error = '$e';
+      if (acceptsFailure()) error = '$e';
     } finally {
       operation.resolveId(null);
-      if (!succeeded && current() && _needsStop(engine)) {
+      if (!succeeded && !queueRejected && current() && _needsStop(engine)) {
         final failure = error;
         await cancel();
-        if (!disposed && !busy) {
+        if (!disposed && generation + 1 == _generation && acceptsFailure()) {
           error = failure;
           emit();
         }
@@ -213,9 +226,18 @@ class GenerationViewModel extends ChangeNotifier {
     error = e.message;
     errorCode = e.code;
     queueWaitSeconds = e.retryAfterSeconds;
-    if (e.retryAfterSeconds != null) {
-      retryAt = DateTime.now().add(Duration(seconds: e.retryAfterSeconds!));
-    }
+  }
+
+  void _startRetryWindow(int seconds) {
+    final delay = Duration(seconds: seconds);
+    final deadline = DateTime.now().add(delay);
+    retryAt = deadline;
+    _retryTimer?.cancel();
+    _retryTimer = Timer(delay, () {
+      if (retryAt != deadline) return;
+      retryAt = null;
+      emit();
+    });
   }
 
   bool _needsStop(EngineGateway engine) =>
@@ -287,6 +309,7 @@ class GenerationViewModel extends ChangeNotifier {
   void dispose() {
     ++_generation;
     disposed = true;
+    _retryTimer?.cancel();
     pages = [];
     exportBytes = null;
     super.dispose();

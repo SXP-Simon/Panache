@@ -3,9 +3,12 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChannels;
+import 'package:flutter/services.dart'
+    show LogicalKeyboardKey, StandardMessageCodec, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:handwriting_app/l10n/app_localizations.dart';
 import 'package:handwriting_app/main.dart';
@@ -22,9 +25,11 @@ class MobileTestApi extends HandwritingApi {
   String? cancelled;
   final terminal = Completer<Map<String, dynamic>>();
   Completer<void>? stoppingGate, previewGate;
+  Completer<http.Response>? exportGate;
   Map<String, dynamic>? firstStatus;
   final submissions = <Map<String, String>>[];
   int previewReads = 0;
+  int? nextQueueWait;
   @override
   Future<String> submit(
     Map<String, String> fields,
@@ -32,6 +37,11 @@ class MobileTestApi extends HandwritingApi {
     String? taskId,
   }) async {
     submissions.add(Map.of(fields));
+    final wait = nextQueueWait;
+    nextQueueWait = null;
+    if (wait != null) {
+      throw ApiException('busy', code: 'queue_full', waitSeconds: wait);
+    }
     return 'mobile-task';
   }
 
@@ -54,12 +64,39 @@ class MobileTestApi extends HandwritingApi {
   }
 
   @override
+  Future<http.Response> result(String id) =>
+      exportGate?.future ?? super.result(id);
+
+  @override
   bool get supportsCancel => true;
   @override
   Future<void> cancelTask(String id) async {
     cancelled = id;
     await stoppingGate?.future;
     if (!terminal.isCompleted) terminal.complete({'task_status': 'cancelled'});
+  }
+}
+
+class _HeldImportPicker extends FilePicker {
+  int calls = 0;
+  final gate = Completer<FilePickerResult?>();
+  @override
+  Future<FilePickerResult?> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    bool allowCompression = false,
+    int compressionQuality = 0,
+    bool allowMultiple = false,
+    bool withData = false,
+    bool withReadStream = false,
+    bool lockParentWindow = false,
+    bool readSequential = false,
+  }) {
+    calls++;
+    return gate.future;
   }
 }
 
@@ -489,9 +526,13 @@ void main() {
     expect(keyed('text-editor'), findsOneWidget);
   });
 
-  for (final narrow in [false, true]) {
+  for (final (narrow, rejectFirst) in [
+    (false, false),
+    (true, false),
+    (false, true),
+  ]) {
     testWidgets(
-      'dragging spacing samples page two and settles the last value (narrow=$narrow)',
+      'dragging spacing samples page two and settles the last value (narrow=$narrow, rejectFirst=$rejectFirst)',
       (tester) async {
         final w = await openWorkbench(
           tester,
@@ -537,6 +578,7 @@ void main() {
         await tester.pumpAndSettle();
 
         if (narrow) expect(keyed('compact-layout-preview'), findsOneWidget);
+        if (rejectFirst) api.nextQueueWait = 2;
         final initialSpacing = w.settings.values['word_spacing'];
         final drag = await tester.startGesture(tester.getCenter(slider));
         await drag.moveBy(const Offset(25, 0));
@@ -544,7 +586,18 @@ void main() {
         expect(w.settings.values['word_spacing'], isNot(initialSpacing));
         await tester.pump(const Duration(milliseconds: 110));
         await tester.pump();
-        expect(api.submissions.single['preview_page'], '2');
+        if (rejectFirst) {
+          expect(api.submissions.single['preview_page'], '2');
+          expect(w.pages[1], same(original));
+          await tester.pump(const Duration(seconds: 1));
+          expect(api.submissions, hasLength(1));
+          await tester.pump(const Duration(seconds: 1));
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.pump();
+          expect(api.submissions.last, api.submissions.first);
+        }
+        final accepted = api.submissions.skip(rejectFirst ? 1 : 0);
+        expect(accepted.single['preview_page'], '2');
         expect(w.pages, hasLength(3));
         expect(w.pages.first, same(original));
         expect(w.pages[1], isNot(same(original)));
@@ -554,24 +607,24 @@ void main() {
         await drag.moveBy(const Offset(12, 0));
         await tester.pump(const Duration(milliseconds: 110));
         await tester.pump();
-        expect(api.submissions, hasLength(2));
+        expect(accepted, hasLength(2));
         expect(
-          api.submissions.last['word_spacing'],
-          isNot(api.submissions.first['word_spacing']),
+          accepted.last['word_spacing'],
+          isNot(accepted.first['word_spacing']),
         );
         await drag.moveBy(const Offset(-8, 0));
         await tester.pump();
         await drag.up();
         await tester.pump();
-        expect(api.submissions, hasLength(2));
+        expect(accepted, hasLength(2));
         expect(w.pages[1], same(lastSample));
         api.previewGate!.complete();
         await tester.pumpAndSettle();
-        expect(api.submissions, hasLength(3));
-        expect(api.submissions.last.containsKey('preview_page'), isFalse);
-        expect(api.submissions.last['full_preview'], 'true');
+        expect(accepted, hasLength(3));
+        expect(accepted.last.containsKey('preview_page'), isFalse);
+        expect(accepted.last['full_preview'], 'true');
         expect(
-          api.submissions.last['word_spacing'],
+          accepted.last['word_spacing'],
           w.settings.values['word_spacing'],
         );
         // The fake settled document shrank to a single page.
@@ -683,6 +736,282 @@ void main() {
     ]);
     expect(workspace.previewStale, isFalse);
   });
+
+  testWidgets(
+    'toolbar and keyboard redo preserve prepared code during live preview',
+    (tester) async {
+      final workspace = await openWorkbench(
+        tester,
+        size: const Size(1440, 900),
+      );
+      final api = workspace.api as MobileTestApi;
+      Finder keyed(String key) => find.byKey(ValueKey(key));
+      final input = keyed('text-editor');
+      final l = labels(tester);
+      const source = r'**Code** `\sqrt{a}` and $\sqrt{b}$';
+      final prepared = 'Code ${encodePreparedCode(r'\sqrt{a}')} and √(b)';
+
+      Future<void> historyKey({bool redo = false}) async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        if (redo) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+        if (redo) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+      }
+
+      await tester.enterText(input, source);
+      if (keyed('editor-tools').evaluate().isNotEmpty) {
+        await tester.tap(keyed('editor-tools'));
+        await tester.pumpAndSettle();
+        final cleanup = find.widgetWithText(ListTile, l.prepareText);
+        await tester.ensureVisible(cleanup);
+        await tester.tap(cleanup);
+      } else {
+        await tester.tap(find.widgetWithText(TextButton, l.prepareText));
+      }
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, l.apply));
+      await waitPreparation(tester);
+      expect(workspace.text, prepared);
+      await tester.tap(keyed('live-preview'));
+      await tester.pump();
+      final undo = find.widgetWithText(TextButton, l.undo);
+      final redo = find.widgetWithText(TextButton, l.redo);
+      await tester.ensureVisible(undo);
+      await tester.tap(undo);
+      await tester.pump();
+      expect(workspace.text, source);
+      await tester.showKeyboard(input);
+      await historyKey(redo: true);
+      expect(workspace.text, prepared);
+      expect(api.submissions, isEmpty);
+
+      api.previewGate = Completer<void>();
+      api.terminal.complete({'task_status': 'completed'});
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(api.submissions.single['text'], prepared);
+      expect(api.previewReads, 1);
+      expect(workspace.busy, isTrue);
+      await historyKey();
+      expect(workspace.text, source);
+      expect(tester.widget<TextButton>(redo).onPressed, isNotNull);
+      await tester.tap(redo);
+      await tester.pump();
+      expect(workspace.text, prepared);
+      expect(
+        tester.widget<TextField>(input).controller!.text,
+        r'Code `\sqrt{a}` and √(b)',
+      );
+      await tester.showKeyboard(input);
+      await historyKey();
+      await historyKey(redo: true);
+      expect(workspace.text, prepared);
+      await historyKey();
+      expect(workspace.text, source);
+      expect(api.submissions, hasLength(1));
+
+      api.previewGate!.complete();
+      await tester.pump();
+      expect(workspace.text, source);
+      expect(workspace.pages, isEmpty);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(api.submissions.map((fields) => fields['text']), [prepared, source]);
+      expect(workspace.text, source);
+      expect(workspace.previewStale, isFalse);
+    },
+  );
+
+  testWidgets('page break stays available for live preview only', (
+    tester,
+  ) async {
+    final workspace = await openWorkbench(tester, size: const Size(1440, 900));
+    final api = workspace.api as MobileTestApi;
+    api.terminal.complete({'task_status': 'completed'});
+    Finder keyed(String key) => find.byKey(ValueKey(key));
+    final pageBreak = find.widgetWithText(ListTile, labels(tester).pageBreak);
+
+    Future<void> openTools() async {
+      await tester.ensureVisible(keyed('editor-tools'));
+      await tester.tap(keyed('editor-tools'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 550));
+      await tester.scrollUntilVisible(
+        pageBreak,
+        80,
+        scrollable: find
+            .descendant(
+              of: find.byType(BottomSheet),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pump();
+    }
+
+    Future<void> closeTools() async {
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 550));
+    }
+
+    await tester.enterText(keyed('text-editor'), 'Page one');
+    api.previewGate = Completer<void>();
+    await tester.tap(keyed('live-preview'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(api.previewReads, 1);
+
+    await openTools();
+    expect(tester.widget<ListTile>(pageBreak).enabled, isTrue);
+    await tester.tap(pageBreak);
+    await tester.pump();
+    expect(workspace.text, 'Page one\n---\n');
+    expect(
+      tester.widget<FilledButton>(keyed('generate-preview')).onPressed,
+      isNull,
+    );
+    api.previewGate!.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pumpAndSettle();
+    expect(api.submissions.last['text'], workspace.text);
+    expect(workspace.previewStale, isFalse);
+
+    api.previewGate = Completer<void>();
+    await tester.tap(keyed('generate-preview'));
+    await tester.pump();
+    expect(workspace.busy, isTrue);
+    await openTools();
+    expect(tester.widget<ListTile>(pageBreak).enabled, isFalse);
+    expect(tester.widget<ListTile>(keyed('prepare-text')).enabled, isFalse);
+    await closeTools();
+    api.previewGate!.complete();
+    await tester.pumpAndSettle();
+
+    api.exportGate = Completer<http.Response>();
+    await tester.tap(keyed('export-pdf'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 550));
+    expect(workspace.busy, isTrue);
+    expect(api.submissions.last['pdf_save'], 'true');
+    await openTools();
+    expect(tester.widget<ListTile>(pageBreak).enabled, isFalse);
+    expect(tester.widget<ListTile>(keyed('prepare-text')).enabled, isFalse);
+    await closeTools();
+    api.exportGate!.completeError(StateError('export fixture closed'));
+    await tester.pumpAndSettle();
+  });
+
+  for (final manualFirst in [false, true]) {
+    testWidgets(
+      'live preview retries the same draft after a rejected '
+      '${manualFirst ? "manual" : "automatic"} preview and a cooldown click',
+      (tester) async {
+        final workspace = await openWorkbench(
+          tester,
+          size: const Size(1440, 900),
+        );
+        final api = workspace.api as MobileTestApi;
+        api.nextQueueWait = 2;
+        api.terminal.complete({'task_status': 'completed'});
+        final preview = find.byKey(const ValueKey('generate-preview'));
+        final editor = find.byKey(const ValueKey('text-editor'));
+        await tester.enterText(editor, 'draft');
+        await tester.tap(find.byKey(const ValueKey('live-preview')));
+        await tester.pump();
+        final staleClick = tester.widget<FilledButton>(preview).onPressed!;
+        if (manualFirst) {
+          await tester.tap(preview);
+        } else {
+          await tester.pump(const Duration(milliseconds: 350));
+        }
+        await tester.pump();
+        expect(api.submissions, hasLength(1));
+        expect(workspace.generation.errorCode, 'queue_full');
+        // A callback obtained before the cooldown can still arrive in this frame.
+        staleClick();
+        expect(tester.widget<FilledButton>(preview).onPressed, isNull);
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(milliseconds: 349));
+        expect(api.submissions, hasLength(1));
+        await tester.pump(const Duration(milliseconds: 1));
+        await tester.pumpAndSettle();
+        expect(api.submissions.map((s) => s['text']), ['draft', 'draft']);
+        expect(api.previewReads, 1);
+        expect(workspace.generation.previewRevision, workspace.editRevision);
+      },
+    );
+  }
+
+  for (final importFirst in [true, false]) {
+    testWidgets(
+      'same-frame import and export honor the first operation ($importFirst)',
+      (tester) async {
+        final workspace = await openWorkbench(
+          tester,
+          size: const Size(1440, 900),
+        );
+        final picker = _HeldImportPicker();
+        FilePicker.platform = picker;
+        addTearDown(() {
+          if (!picker.gate.isCompleted) picker.gate.complete(null);
+        });
+        final api = workspace.api as MobileTestApi;
+        api.terminal.complete({'task_status': 'completed'});
+        api.exportGate = Completer<http.Response>();
+        final editor = find.byKey(const ValueKey('text-editor'));
+        final import = find.widgetWithText(
+          TextButton,
+          labels(tester).importText,
+        );
+        final pdf = find.byKey(const ValueKey('export-pdf'));
+        var saves = 0;
+        const saveChannel =
+            'dev.flutter.pigeon.file_saver.FileSaverHostApi.saveAs';
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMessageHandler(saveChannel, (_) async {
+          saves++;
+          return const StandardMessageCodec().encodeMessage(['fixture.pdf']);
+        });
+        addTearDown(() => messenger.setMockMessageHandler(saveChannel, null));
+
+        await tester.enterText(editor, 'draft');
+        await tester.pumpAndSettle();
+        if (importFirst) {
+          await tester.tap(import);
+          expect(picker.calls, 1);
+          expect(picker.gate.isCompleted, isFalse);
+          // These controls still have the callbacks from the last rendered frame.
+          await tester.tap(pdf);
+          await tester.tap(find.byKey(const ValueKey('generate-preview')));
+          await tester.tap(find.byKey(const ValueKey('export-zip')));
+          await tester.pump();
+          expect(api.submissions, isEmpty);
+          expect(workspace.exportBytes, isNull);
+          expect(saves, 0);
+          picker.gate.complete(null);
+          await tester.pumpAndSettle();
+          await tester.tap(pdf);
+        } else {
+          await tester.tap(pdf);
+          await tester.tap(import);
+          expect(picker.calls, 0);
+        }
+        await tester.pump();
+        expect(api.submissions, hasLength(1));
+        expect(api.submissions.single['pdf_save'], 'true');
+        expect(api.submissions.single['text'], 'draft');
+        api.exportGate!.complete(http.Response.bytes([37, 80, 68, 70], 200));
+        await tester.pumpAndSettle();
+        expect(saves, 1);
+        expect(api.submissions, hasLength(1));
+        expect(workspace.text, 'draft');
+        expect(workspace.error, isEmpty);
+      },
+    );
+  }
 
   testWidgets('generation completion respects navigation and newer edits', (
     tester,

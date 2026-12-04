@@ -45,8 +45,8 @@ class WorkbenchEditor extends StatelessWidget {
     this.onOpenTexPackages,
     this.onOpenTexGuide,
     this.guideUnread = false,
-    this.onUndo,
-    this.onRedo,
+    this.onUndoPreparation,
+    this.onRedoPreparation,
     this.preparing = false,
     this.preparationStopping = false,
     this.onStopPreparation,
@@ -61,7 +61,8 @@ class WorkbenchEditor extends StatelessWidget {
   final Map<String, String> images;
   final ValueChanged<String> onChanged;
   final ValueChanged<IllustrationMarker>? onEditImage;
-  final VoidCallback? onUndo, onRedo, onOpenGuide;
+  final bool Function()? onUndoPreparation, onRedoPreparation;
+  final VoidCallback? onOpenGuide;
   final bool guideUnread;
   final int activeTexPackageCount;
   final bool texPackagesLocked;
@@ -127,12 +128,20 @@ class WorkbenchEditor extends StatelessWidget {
       ),
       TextButton.icon(
         label: Text(l.undo),
-        onPressed: locked ? null : (onUndo ?? undo.undo),
+        onPressed: locked
+            ? null
+            : () {
+                if (onUndoPreparation?.call() != true) undo.undo();
+              },
         icon: const Icon(Icons.undo),
       ),
       TextButton.icon(
         label: Text(l.redo),
-        onPressed: locked ? null : (onRedo ?? undo.redo),
+        onPressed: locked
+            ? null
+            : () {
+                if (onRedoPreparation?.call() != true) undo.redo();
+              },
         icon: const Icon(Icons.redo),
       ),
     ],
@@ -194,12 +203,26 @@ class WorkbenchEditor extends StatelessWidget {
                       (markers.isEmpty ? 168 : 248) -
                       (showTexPackages ? 44 : 0),
                 ),
-                child: ManuscriptTextField(
-                  controller: controller,
-                  focusNode: focusNode,
-                  undo: undo,
-                  enabled: !locked,
-                  onChanged: onChanged,
+                child: Actions(
+                  actions: {
+                    if (onUndoPreparation case final callback?)
+                      UndoTextIntent: _HistoryAction<UndoTextIntent>(
+                        locked,
+                        callback,
+                      ),
+                    if (onRedoPreparation case final callback?)
+                      RedoTextIntent: _HistoryAction<RedoTextIntent>(
+                        locked,
+                        callback,
+                      ),
+                  },
+                  child: ManuscriptTextField(
+                    controller: controller,
+                    focusNode: focusNode,
+                    undo: undo,
+                    enabled: !locked,
+                    onChanged: onChanged,
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -238,5 +261,20 @@ class WorkbenchEditor extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+// Keep Flutter's native history timing for ordinary typing, while sharing the
+// document's formatting step between the focused keyboard and toolbar.
+class _HistoryAction<T extends Intent> extends Action<T> {
+  _HistoryAction(this.locked, this.applyPreparation);
+
+  final bool locked;
+  final bool Function() applyPreparation;
+
+  @override
+  Object? invoke(T intent) {
+    if (locked || applyPreparation()) return null;
+    return callingAction?.invoke(intent);
   }
 }
