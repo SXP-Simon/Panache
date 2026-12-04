@@ -94,7 +94,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(samples, 3);
     scheduler.setDragging(false);
-    await tester.pump();
+    await tester.pump(Duration.zero);
     expect(settled, 1);
   });
 
