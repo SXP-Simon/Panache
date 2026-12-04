@@ -56,14 +56,28 @@ void main() {
     final singleDelimiters = source
         .replaceAll(r'\\[', r'\[')
         .replaceAll(r'\\]', r'\]');
-    final singleEscapes = singleDelimiters
-        .replaceAll(r'\\\ ', r'\\ ')
-        .replaceAll(r'\\,', r'\,');
     final expected = prepare(standard);
     expect(expected, contains('lim_(n→∞)'));
-    for (final pasted in [source, singleDelimiters, singleEscapes]) {
+    for (final pasted in [source, singleDelimiters]) {
       expect(prepare(pasted), expected, reason: pasted);
     }
+  });
+
+  test('聊天原文的两道极限题完整转换，与标准 TeX 逐行一致', () {
+    final source = File('test/fixtures/pasted_limits.md').readAsStringSync();
+    final standard = File('test/fixtures/pasted_limits_standard.md')
+        .readAsStringSync();
+    final report = prepareHandwritingTextDetailed(
+      source,
+      packages: builtInTexPackages(),
+    );
+    expect(report.formulasConverted, 2);
+    expect(report.formulasFallback, 0);
+    expect(report.output, prepare(standard));
+    expect('lim_(n→∞)'.allMatches(report.output), hasLength(6));
+    expect(report.output, contains('∑ₖ₌₁ⁿ'));
+    expect(report.output, contains('∫₀¹'));
+    expect(report.output, contains('(arctan x|)₀¹'));
   });
 
   test('聊天下标修复保留 TeX 字面下划线', () {
@@ -73,6 +87,16 @@ void main() {
     expect(
       prepare(r'\[\begin{aligned}\text{a\_b}&=x\_y\end{aligned}\]'),
       'a_b=x_y',
+    );
+    expect(
+      prepare(r'\[\begin{aligned}\lim\_{x}&=1\\ y&=2\end{aligned}\]'),
+      'lim _x=1\n'
+      'y=2',
+    );
+    expect(
+      prepare(r'\[\begin{aligned}\lim\_{x}&=1\\,y&=2\end{aligned}\]'),
+      'lim _x=1\n'
+      ',y=2',
     );
   });
 

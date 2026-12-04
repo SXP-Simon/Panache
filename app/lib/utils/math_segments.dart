@@ -87,9 +87,10 @@ final _controlLetter = RegExp(r'[a-zA-Z]');
 final _rowEnvironment = RegExp(
   r'\\begin\{(?:aligned|cases|[pbBvV]?matrix|array)\}',
 );
+final _copiedAlignedRow = RegExp(r'(?<!\\)\\{3}[ \t]+&');
 final _copiedSubscript = RegExp(
   r'\\\\|(\\(?:lim|liminf|limsup|sum|prod|int|right(?:\||\\(?:[|]|rvert|rVert))))'
-  r'\\_(?=[{a-zA-Z0-9]|\\[a-zA-Z])',
+  r'(?:\\|\\{3})_(?=[{a-zA-Z0-9]|\\[a-zA-Z])',
 );
 
 // Consume row breaks before looking for the next command.
@@ -552,11 +553,14 @@ MathSegment _delimitedMath(
     }
   }
   final valid = closed && withinMathBudget(body);
-  // A copied display may keep its original delimiters while still escaping
-  // punctuation inside the derivation.
-  if (valid && delimiter.display && _rowEnvironment.hasMatch(body)) {
-    final restored = _restoreCopiedSubscripts(body);
-    if (restored != body) body = _copiedBody(restored, 2);
+  // A single-delimited display needs separate evidence of copying: \_ alone
+  // is a valid literal underscore, including inside a standard aligned block.
+  if (valid &&
+      delimiter.display &&
+      _rowEnvironment.hasMatch(body) &&
+      _copiedAlignedRow.hasMatch(body) &&
+      _restoreCopiedSubscripts(body) != body) {
+    body = _copiedBody(body, 2);
   }
   return MathSegment(
     start,
