@@ -1,11 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/services/desktop_backend.dart';
 import 'package:handwriting_app/services/workspace.dart';
+import 'package:handwriting_app/tex_packages/tex_package_builtins.dart';
 import 'package:handwriting_app/utils/latex.dart';
+import 'package:handwriting_app/utils/prepare_text.dart';
 import 'package:handwriting_app/utils/text_tools.dart';
 
 import 'support/desktop_backend_executable.dart';
@@ -127,6 +130,24 @@ void main() {
             pdf ? '%PDF-' : 'PK',
           );
         }
+
+        w.settings.values.addAll({
+          'width': '1800',
+          'height': '1250',
+          'line_spacing': '89',
+          'grid_layout': 'false',
+        });
+        final previews = <Uint8List>[];
+        final packages = builtInTexPackages();
+        for (final fixture in ['pasted_limits', 'pasted_limits_standard']) {
+          final source = await File('test/fixtures/$fixture.md').readAsString();
+          w.text = prepareHandwritingText(source, packages: packages);
+          expect(await w.generate(), isTrue, reason: '$fixture: ${w.error}');
+          expect(w.pages, hasLength(1), reason: fixture);
+          w.page = 0;
+          previews.add(await w.currentPreviewImage());
+        }
+        expect(previews.first, orderedEquals(previews.last));
       } finally {
         workspace?.dispose();
         await backend.stop();
