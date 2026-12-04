@@ -52,6 +52,23 @@ int bareDelimiterEnd(String text, int start) {
 final _linearSum = RegExp(r'∑\\?_\(([^(){}\\\r\n]+)\)\^\(([^(){}\\\r\n]+)\)');
 String _sumTex(Match m) => '\\sum_{${m[1]}}^{${m[2]}}';
 
+final _copiedLimit = RegExp(
+  r'lim(?:[ \t]*_[ \t]*|[ \t]+)([a-zA-Zα-ω])[ \t]*→[ \t]*([+−-]?∞)',
+);
+final _copiedSum = RegExp(
+  r'∑\(([a-zA-Z][ \t]*=[ \t]*\d+)\)([⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ]+)',
+);
+
+String _copiedSumTex(Match match) {
+  const superscripts = '⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ';
+  const ordinary = '0123456789n';
+  final upper = match[2]!
+      .split('')
+      .map((c) => ordinary[superscripts.indexOf(c)])
+      .join();
+  return '\\sum_{${match[1]}}^{$upper}';
+}
+
 // Leave TeX commands (including literal text arguments) to the TeX parser.
 String _delimitedBody(String body) =>
     body.contains('∑') && !RegExp(r'\\(?!_)').hasMatch(body)
@@ -215,6 +232,23 @@ MathSegment? _segmentAt(
     final sum = _linearSum.matchAsPrefix(text, start);
     if (sum != null) {
       return MathSegment(start, sum.end, _sumTex(sum), math: true);
+    }
+    final copied = _copiedSum.matchAsPrefix(text, start);
+    if (copied != null) {
+      return MathSegment(start, copied.end, _copiedSumTex(copied), math: true);
+    }
+  }
+  if (c == 'l' &&
+      braceDepth == 0 &&
+      (start == 0 || RegExp(r'[ \t\r\n=]').hasMatch(text[start - 1]))) {
+    final limit = _copiedLimit.matchAsPrefix(text, start);
+    if (limit != null) {
+      return MathSegment(
+        start,
+        limit.end,
+        '\\lim_{${limit[1]}\\to${limit[2]}}',
+        math: true,
+      );
     }
   }
   if (braceDepth == 0 && text.startsWith(r'\\', start)) {
