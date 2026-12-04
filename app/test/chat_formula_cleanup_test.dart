@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/tex_packages/tex_package_builtins.dart';
 import 'package:handwriting_app/utils/prepare_text.dart';
@@ -61,5 +63,108 @@ void main() {
       prepare(r'\[\begin{aligned}x&=1\\[2pt]y&=2\end{aligned}\]'),
       prepare(r'\[\begin{aligned}x&=1\\y&=2\end{aligned}\]'),
     );
+  });
+
+  test(
+    'complete pasted derivation keeps its prose and converts every formula',
+    () {
+      final output = prepare(
+        File('test/fixtures/pasted_integration.md').readAsStringSync(),
+      );
+      final standard = File('test/fixtures/pasted_integration_standard.md');
+      expect(output, prepare(standard.readAsStringSync()));
+      expect(output, contains('一、降低 m 的递推公式'));
+      expect(output, contains('我们利用分部积分法'));
+      expect(output, contains('一个降低 m，一个降低 n'));
+      expect('⟦ cases:'.allMatches(output), hasLength(2));
+      expect(output, contains('∫'));
+      expect(output, isNot(contains(r'\')));
+      expect(output, isNot(contains('**')));
+    },
+  );
+
+  test('copied delimiters preserve literals and unsupported commands', () {
+    expect(prepare(r'\\(\unknown{x}\\)'), r'\\(\unknown{x}\\)');
+    expect(prepare(r'\\server\share 和 `\\(m\\)` 和 \\(n\\)'),
+      '${r'\\server\share'} 和 ${encodePreparedCode(r'\\(m\\)')} 和 n');
+  });
+
+  for (final width in [2, 4]) {
+    final slash = r'\' * width;
+    String copied(String body) =>
+        '$slash[${body.replaceAll(r'\', slash)}$slash]';
+
+    test('整段转义 $width 倍的控制词与标准 TeX 等价', () {
+      for (final body in [
+        r'\int \cos x\,dx',
+        r'\frac{1}{\sqrt{x}}',
+        r'\begin{bmatrix}a&b\\\frac12&d\end{bmatrix}',
+        r'\begin{array}{cc}1&2\\[2pt]3&4\end{array}',
+      ]) {
+        final normal = prepare(r'\[' + body + r'\]');
+        expect(normal, isNot(contains(r'\')), reason: body);
+        expect(prepare(copied(body)), normal, reason: body);
+      }
+      expect(prepare(copied(r'\frac12')), '½');
+      expect(prepare('$slash(${slash}frac12$slash)'), '½');
+    });
+
+    test('矩阵中只转义行分隔符时仍保留行列，宽度 $width', () {
+      final row = slash * 2;
+      for (final env in [
+        'matrix', 'pmatrix', 'bmatrix', 'Bmatrix', 'vmatrix', 'Vmatrix',
+      ]) {
+        final matrix = '\\begin{$env}1&2${row}3&4\\end{$env}';
+        expect(prepare('$slash[$matrix$slash]'), '⟦ $env: 1  2 ; 3  4 ⟧');
+      }
+      final array = r'\begin{array}{cc}1&2' + row + r'[2pt]3&4\end{array}';
+      expect(prepare('$slash[$array$slash]'), '⟦ matrix: 1  2 ; 3  4 ⟧');
+
+      // A standard row break can be immediately followed by a letter.
+      const unchanged = r'\begin{matrix}a&b\\c&d\end{matrix}';
+      expect(prepare('$slash[$unchanged$slash]'), '⟦ matrix: a  b ; c  d ⟧');
+    });
+
+    test('不支持的命令保留整段原文，代码和相邻可识别公式互不干扰，宽度 $width', () {
+      final unsupported = copied(r'\frac{1}{\unknown{x}}');
+      final valid = copied(r'\frac12');
+      expect(prepare('$unsupported 和 $valid'), '$unsupported 和 ½');
+      expect(prepare('`$valid`'), encodePreparedCode(valid));
+    });
+  }
+
+  test('copied integration by parts matches normalized TeX', () {
+    const integral = r'I(m,n)=\int \cos^m x\sin^n x\,dx';
+    const cases =
+        r'\begin{cases} u=\cos^{m-1}x\\ dv=\sin^n x\cos x\,dx \end{cases}';
+    const aligned = r'\begin{aligned}d(uv)-v\,du\\={}&u\,dv\end{aligned}';
+    for (final slash in [r'\\', r'\\\\']) {
+      final rows = slash * 2;
+      for (final (open, close, canonical, copied) in [
+        ('[', ']', integral, integral.replaceAll(r'\,', '$slash,')),
+        (
+          '[',
+          ']',
+          cases,
+          cases.replaceAll(r'\\ ', '$rows ').replaceAll(r'\,', '$slash,'),
+        ),
+        (
+          '(',
+          ')',
+          aligned,
+          aligned.replaceAll(r'\\=', '$rows=').replaceAll(r'\,', '$slash,'),
+        ),
+        ('(', ')', 'm', 'm'),
+      ]) {
+        final normal = prepare('\\$open$canonical\\$close');
+        expect(normal, isNot(contains(r'\begin')));
+        expect(normal, isNot(contains(r'\int')));
+        expect(
+          prepare('$slash$open$copied$slash$close'),
+          normal,
+          reason: copied,
+        );
+      }
+    }
   });
 }

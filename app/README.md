@@ -21,6 +21,10 @@ UI 采用新艺术运动风格的 Material Design 3 主题，浅色使用暖白�
 
 Web 第一次使用时读取同源旧 Vue `localStorage` 中的草稿与参数，保留原键；新数据写入独立的 `flutter.workspace`。旧版参数 JSON 的 camelCase 字段也可导入。字体与背景文件需重新选择；插图随草稿保存，浏览器存储容量仍有限。
 
+## 文本整理诊断
+
+移动端和桌面端在客户端整理文本，然后才把结果交给引擎。排查粘贴问题时，用 `--dart-define=PANACHE_TRACE_TEXT=true` 运行 Flutter，或在启动桌面进程前设置 `PANACHE_TRACE_TEXT=1`。使用「整理文本」后，应用支持目录中的 `text-preparation.jsonl` 会追加一条 UTF-8 JSON 记录。`source` 和 `prepared` 分别保存完整输入和输出，按 JSON 解码后可逐字符比较反斜杠与换行。Web 调试构建使用同一编译参数，在开发者日志中查看 `text_preparation`。MCP 后端使用进程环境变量 `PANACHE_TRACE_TEXT=1`，记录写入 stderr。默认关闭全文记录，调试结束后可删除本地日志。
+
 ## 桌面独立客户端
 
 工具链：Flutter 3.47.5 / Dart 3.13.4、Rust 1.94.1；另需当前平台的 Flutter 桌面 SDK。仓库根目录执行：

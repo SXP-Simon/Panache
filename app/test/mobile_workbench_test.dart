@@ -1514,6 +1514,37 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  Future<void> openPrepare(WidgetTester tester) async {
+    final l = labels(tester);
+    final more = find.byKey(const ValueKey('editor-tools'));
+    if (more.evaluate().isNotEmpty) {
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, l.prepareText));
+    } else {
+      await tester.tap(find.widgetWithText(TextButton, l.prepareText));
+    }
+    await tester.pumpAndSettle();
+  }
+
+  for (final width in [375.0, 1440.0]) {
+    testWidgets(
+      'pasted integral is prepared from the toolbar at $width px',
+      (tester) async {
+        final workspace = await openWorkbench(tester, size: Size(width, 900));
+        await tester.enterText(
+          find.byKey(const ValueKey('text-editor')),
+          r'\\[ I(m,n)=\int \cos^m x\sin^n x\\,dx \\]',
+        );
+        await tester.pumpAndSettle();
+        await openPrepare(tester);
+        await tester.tap(find.widgetWithText(FilledButton, labels(tester).apply));
+        await waitPreparation(tester);
+        expect(workspace.text, 'I(m,n)=∫cosᵐ xsinⁿ x dx');
+      },
+    );
+  }
+
   testWidgets('changing table mode prepares the original and preserves code', (
     tester,
   ) async {
@@ -1523,24 +1554,13 @@ void main() {
     final input = find.byKey(const ValueKey('text-editor'));
     await tester.enterText(input, original);
     await tester.pumpAndSettle();
-    Future<void> openPrepare() async {
-      final more = find.byKey(const ValueKey('editor-tools'));
-      if (more.evaluate().isNotEmpty) {
-        await tester.tap(more);
-        await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(ListTile, l.prepareText));
-      } else {
-        await tester.tap(find.widgetWithText(TextButton, l.prepareText));
-      }
-      await tester.pumpAndSettle();
-    }
 
-    await openPrepare();
+    await openPrepare(tester);
     await tester.tap(find.widgetWithText(FilledButton, l.apply));
     await waitPreparation(tester);
     expect(workspace.text, contains('⟦'));
     expect(workspace.text, startsWith('代码 ${encodePreparedCode('x^2')}'));
-    await openPrepare();
+    await openPrepare(tester);
     await tester.tap(
       find.descendant(
         of: find.byType(AlertDialog),

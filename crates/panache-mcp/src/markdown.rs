@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::{
     env,
     fs::File,
-    io::Read,
+    io::{Read, Write},
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -179,9 +179,22 @@ pub fn prepare(worker: &str, source: &str, packages: &[Value]) -> Result<String>
 
 /// Run the same Worker as the workbench in a JS runtime without file or network APIs.
 fn invoke(worker: &str, source: &str, fields: Value) -> Result<WorkerReply> {
+    // A fraction nested inside a cases row needs more JS stack than a plain
+    // formula. Reserve native headroom independently of the caller's stack.
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("markdown-worker".into())
+            .stack_size(8 * 1024 * 1024)
+            .spawn_scoped(scope, || invoke_on_worker_stack(worker, source, fields))?
+            .join()
+            .map_err(|_| anyhow::anyhow!("Markdown worker thread panicked"))?
+    })
+}
+
+fn invoke_on_worker_stack(worker: &str, source: &str, fields: Value) -> Result<WorkerReply> {
     let runtime = Runtime::new()?;
     runtime.set_memory_limit(128 * 1024 * 1024);
-    runtime.set_max_stack_size(1024 * 1024);
+    runtime.set_max_stack_size(2 * 1024 * 1024);
     let deadline = Instant::now() + Duration::from_secs(30);
     runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
     let context = Context::full(&runtime)?;
@@ -202,6 +215,10 @@ fn invoke(worker: &str, source: &str, fields: Value) -> Result<WorkerReply> {
         .context("Markdown worker failed")?;
     let reply: WorkerReply =
         serde_json::from_str(&response).context("Read Markdown worker reply")?;
+    if env::var("PANACHE_TRACE_TEXT").as_deref() == Ok("1") && reply.catalog.is_none() {
+        let record = json!({"event":"text_preparation","source":source,"prepared":reply.result,"error":reply.message});
+        let _ = writeln!(std::io::stderr().lock(), "{record}");
+    }
     if let Some(message) = reply.message {
         anyhow::bail!("{message}");
     }
@@ -225,6 +242,20 @@ mod tests {
         );
         assert_eq!(prepare(worker, "text", &[]).unwrap(), "[]");
         assert!(prepare_new(worker, "text", None).is_err());
+    }
+
+    #[test]
+    fn compiled_worker_prepares_both_integral_cases_on_the_mcp_stack() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../app/web/prepare-text-worker.js");
+        if !path.exists() {
+            return;
+        }
+        let worker = std::fs::read_to_string(path).unwrap();
+        let source = include_str!("../../../app/test/fixtures/pasted_integration.md");
+        let draft = prepare_new(&worker, source, None).unwrap();
+        assert_eq!(draft.text.matches("⟦ cases:").count(), 2);
+        assert!(!draft.text.contains('\\'));
     }
 
     #[test]

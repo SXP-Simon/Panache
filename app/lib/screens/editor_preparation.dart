@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../services/text_preparation/prepare.dart';
+import '../services/text_preparation/trace_native.dart'
+    if (dart.library.js_interop) '../services/text_preparation/trace_web.dart';
 import '../tex_packages/tex_package.dart';
 
 /// Coordinates a preparation job with the editor that requested it. The caller
@@ -72,6 +74,7 @@ class EditorPreparation extends ChangeNotifier {
     notifyListeners();
     try {
       final formatted = await job.result;
+      unawaited(tracePreparation(original, prepared: formatted));
       if (_job != job || _stopping || readText() != input) {
         return;
       }
@@ -88,7 +91,8 @@ class EditorPreparation extends ChangeNotifier {
       if (formatted != input) applyText(formatted);
     } on TextPreparationCancelled {
       // Cancellation preserves the previous formatting step and editor text.
-    } catch (_) {
+    } catch (error) {
+      unawaited(tracePreparation(original, error: error));
       if (_job == job) onFailure();
     } finally {
       if (_job == job) {
