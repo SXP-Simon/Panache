@@ -89,6 +89,50 @@ void main() {
       '${r'\\server\share'} 和 ${encodePreparedCode(r'\\(m\\)')} 和 n');
   });
 
+  for (final width in [2, 4]) {
+    final slash = r'\' * width;
+    String copied(String body) =>
+        '$slash[${body.replaceAll(r'\', slash)}$slash]';
+
+    test('整段转义 $width 倍的控制词与标准 TeX 等价', () {
+      for (final body in [
+        r'\int \cos x\,dx',
+        r'\frac{1}{\sqrt{x}}',
+        r'\begin{bmatrix}a&b\\\frac12&d\end{bmatrix}',
+        r'\begin{array}{cc}1&2\\[2pt]3&4\end{array}',
+      ]) {
+        final normal = prepare(r'\[' + body + r'\]');
+        expect(normal, isNot(contains(r'\')), reason: body);
+        expect(prepare(copied(body)), normal, reason: body);
+      }
+      expect(prepare(copied(r'\frac12')), '½');
+      expect(prepare('$slash(${slash}frac12$slash)'), '½');
+    });
+
+    test('矩阵中只转义行分隔符时仍保留行列，宽度 $width', () {
+      final row = slash * 2;
+      for (final env in [
+        'matrix', 'pmatrix', 'bmatrix', 'Bmatrix', 'vmatrix', 'Vmatrix',
+      ]) {
+        final matrix = '\\begin{$env}1&2${row}3&4\\end{$env}';
+        expect(prepare('$slash[$matrix$slash]'), '⟦ $env: 1  2 ; 3  4 ⟧');
+      }
+      final array = r'\begin{array}{cc}1&2' + row + r'[2pt]3&4\end{array}';
+      expect(prepare('$slash[$array$slash]'), '⟦ matrix: 1  2 ; 3  4 ⟧');
+
+      // A standard row break can be immediately followed by a letter.
+      const unchanged = r'\begin{matrix}a&b\\c&d\end{matrix}';
+      expect(prepare('$slash[$unchanged$slash]'), '⟦ matrix: a  b ; c  d ⟧');
+    });
+
+    test('不支持的命令保留整段原文，代码和相邻可识别公式互不干扰，宽度 $width', () {
+      final unsupported = copied(r'\frac{1}{\unknown{x}}');
+      final valid = copied(r'\frac12');
+      expect(prepare('$unsupported 和 $valid'), '$unsupported 和 ½');
+      expect(prepare('`$valid`'), encodePreparedCode(valid));
+    });
+  }
+
   test('copied integration by parts matches normalized TeX', () {
     const integral = r'I(m,n)=\int \cos^m x\sin^n x\,dx';
     const cases =

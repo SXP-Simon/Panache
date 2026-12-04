@@ -65,10 +65,31 @@ final _spacingArgument = RegExp(
   r'[ \t]*[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)[ \t]*(?:[a-zA-Z]+|\\[a-zA-Z]+)|\\[a-zA-Z]+)[ \t]*\]',
 );
 
-// A chat copy can escape punctuation more than once while leaving control
-// words such as \int untouched. Decode only the tokens used by these formulas.
+final _slashRun = RegExp(r'\\+');
+final _controlLetter = RegExp(r'[a-zA-Z]');
+final _rowEnvironment = RegExp(
+  r'\\begin\{(?:aligned|cases|[pbBvV]?matrix|array)\}',
+);
+
 String _copiedBody(String body, int width) {
-  final hasRows = RegExp(r'\\begin\{(?:aligned|cases)\}').hasMatch(body);
+  // Some exporters escape every slash, including those in command names.
+  // Require a control word and consistent widths throughout before decoding
+  // the whole body. A row directly followed by a command is one run of 3.
+  final runs = _slashRun.allMatches(body);
+  final uniform = runs.any(
+    (m) => m.end - m.start == width &&
+        _controlLetter.matchAsPrefix(body, m.end) != null,
+  ) && runs.every((m) => (m.end - m.start) % width == 0);
+  if (uniform) {
+    return _delimitedBody(body.replaceAllMapped(
+      _slashRun,
+      (m) => r'\' * ((m.end - m.start) ~/ width),
+    ));
+  }
+
+  // Other exports escape only punctuation. Preserve their ordinary commands
+  // and standard row breaks, including a break just before a letter.
+  final hasRows = _rowEnvironment.hasMatch(body);
   final decoded = body.replaceAllMapped(RegExp(r'\\{2,}'), (match) {
     final count = match.end - match.start;
     final next = match.end < body.length ? body[match.end] : '';
