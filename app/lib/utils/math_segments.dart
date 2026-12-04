@@ -75,6 +75,13 @@ final _copiedSubscript = RegExp(
   r'\\_(?=[{a-zA-Z0-9]|\\[a-zA-Z])',
 );
 
+// Consume row breaks before looking for the next command.
+String _restoreCopiedSubscripts(String body) =>
+    body.replaceAllMapped(_copiedSubscript, (m) {
+      final base = m[1];
+      return base == null ? m[0]! : '${base}_';
+    });
+
 String _copiedBody(String body, int width) {
   // Some exporters escape every slash, including those in command names.
   // Require a control word and consistent widths throughout before decoding
@@ -106,14 +113,7 @@ String _copiedBody(String body, int width) {
     }
     return match[0]!;
   });
-  // Mixed Markdown escapes also quote subscripts after operators and
-  // evaluation bars. Consume row breaks before looking for the next command.
-  return _delimitedBody(
-    decoded.replaceAllMapped(_copiedSubscript, (m) {
-      final base = m[1];
-      return base == null ? m[0]! : '${base}_';
-    }),
-  );
+  return _delimitedBody(_restoreCopiedSubscripts(decoded));
 }
 
 MathSegment? _copiedMath(String text, int start) {
@@ -510,7 +510,7 @@ MathSegment _delimitedMath(
 ) {
   final content = start + delimiter.open.length;
   final (:end, :closed) = _closingDelimiter(text, content, delimiter);
-  final body = text.substring(content, end);
+  var body = text.substring(content, end);
   if (delimiter == _Delimiter.inlineDollar) {
     final amount = _currencyEnd(text, tail, start, end, body, closed);
     if (amount != null) {
@@ -518,6 +518,12 @@ MathSegment _delimitedMath(
     }
   }
   final valid = closed && withinMathBudget(body);
+  // A copied display may keep its original delimiters while still escaping
+  // punctuation inside the derivation.
+  if (valid && delimiter.display && _rowEnvironment.hasMatch(body)) {
+    final restored = _restoreCopiedSubscripts(body);
+    if (restored != body) body = _copiedBody(restored, 2);
+  }
   return MathSegment(
     start,
     closed ? end + delimiter.close.length : end,

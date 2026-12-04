@@ -53,15 +53,27 @@ void main() {
 **（3）**
 
 \[ \begin{aligned} &\lim_{n\to\infty}\frac1n \sum_{k=1}^{n}\frac1{1+\left(\frac kn\right)^2}\\ &=\int_0^1\frac1{1+x^2}\,dx\\ &=\left.\arctan x\right|_0^1\\ &=\frac{\pi}{4} \end{aligned} \]''';
-    final output = prepare(source);
-    expect(output, contains('lim_(n→∞)'));
-    expect(output, equals(prepare(standard)));
+    final singleDelimiters = source
+        .replaceAll(r'\\[', r'\[')
+        .replaceAll(r'\\]', r'\]');
+    final singleEscapes = singleDelimiters
+        .replaceAll(r'\\\ ', r'\\ ')
+        .replaceAll(r'\\,', r'\,');
+    final expected = prepare(standard);
+    expect(expected, contains('lim_(n→∞)'));
+    for (final pasted in [source, singleDelimiters, singleEscapes]) {
+      expect(prepare(pasted), expected, reason: pasted);
+    }
   });
 
   test('聊天下标修复保留 TeX 字面下划线', () {
     expect(prepare(r'\\[\text{a\_b}+x\_y\\]'), 'a_b+x_y');
     expect(prepare(r'\[\lim\_{x}\]'), 'lim _x');
     expect(prepare(r'\\[\\lim\\_{x}\\]'), 'lim _x');
+    expect(
+      prepare(r'\[\begin{aligned}\text{a\_b}&=x\_y\end{aligned}\]'),
+      'a_b=x_y',
+    );
   });
 
   test('旧输入继续支持代码、路径、Markdown、TeX 字面量和换行间距', () {
