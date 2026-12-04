@@ -38,6 +38,32 @@ void main() {
     expect(prepare(r'\\[\unknown{x}\\]'), r'\\[\unknown{x}\\]');
   });
 
+  test('聊天粘贴的多行推导还原极限、求和与代入下标', () {
+    const source = r'''**（1）**
+
+\\[ \begin{aligned} &\lim\_{n\to\infty}\frac{n^2(n+1)^2}{4n^4}\\\ &=\frac14 \end{aligned} \\]
+
+**（3）**
+
+\\[ \begin{aligned} &\lim\_{n\to\infty}\frac1n \sum\_{k=1}^{n}\frac1{1+\left(\frac kn\right)^2}\\\ &=\int_0^1\frac1{1+x^2}\\,dx\\\ &=\left.\arctan x\right|\_0^1\\\ &=\frac{\pi}{4} \end{aligned} \\]''';
+    const standard = r'''**（1）**
+
+\[ \begin{aligned} &\lim_{n\to\infty}\frac{n^2(n+1)^2}{4n^4}\\ &=\frac14 \end{aligned} \]
+
+**（3）**
+
+\[ \begin{aligned} &\lim_{n\to\infty}\frac1n \sum_{k=1}^{n}\frac1{1+\left(\frac kn\right)^2}\\ &=\int_0^1\frac1{1+x^2}\,dx\\ &=\left.\arctan x\right|_0^1\\ &=\frac{\pi}{4} \end{aligned} \]''';
+    final output = prepare(source);
+    expect(output, contains('lim_(n→∞)'));
+    expect(output, equals(prepare(standard)));
+  });
+
+  test('聊天下标修复保留 TeX 字面下划线', () {
+    expect(prepare(r'\\[\text{a\_b}+x\_y\\]'), 'a_b+x_y');
+    expect(prepare(r'\[\lim\_{x}\]'), 'lim _x');
+    expect(prepare(r'\\[\\lim\\_{x}\\]'), 'lim _x');
+  });
+
   test('旧输入继续支持代码、路径、Markdown、TeX 字面量和换行间距', () {
     expect(
       prepare(r'代码：`\\[ ∑_(n=1)^(∞) \\]`'),

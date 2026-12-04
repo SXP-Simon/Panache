@@ -70,6 +70,10 @@ final _controlLetter = RegExp(r'[a-zA-Z]');
 final _rowEnvironment = RegExp(
   r'\\begin\{(?:aligned|cases|[pbBvV]?matrix|array)\}',
 );
+final _copiedSubscript = RegExp(
+  r'\\\\|(\\(?:lim|liminf|limsup|sum|prod|int|right(?:\||\\(?:[|]|rvert|rVert))))'
+  r'\\_(?=[{a-zA-Z0-9]|\\[a-zA-Z])',
+);
 
 String _copiedBody(String body, int width) {
   // Some exporters escape every slash, including those in command names.
@@ -102,7 +106,14 @@ String _copiedBody(String body, int width) {
     }
     return match[0]!;
   });
-  return _delimitedBody(decoded);
+  // Mixed Markdown escapes also quote subscripts after operators and
+  // evaluation bars. Consume row breaks before looking for the next command.
+  return _delimitedBody(
+    decoded.replaceAllMapped(_copiedSubscript, (m) {
+      final base = m[1];
+      return base == null ? m[0]! : '${base}_';
+    }),
+  );
 }
 
 MathSegment? _copiedMath(String text, int start) {
