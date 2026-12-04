@@ -34,7 +34,7 @@ void main() {
       canSubmit: () => available,
       readDraft: () => (revision: revision, previewRevision: 0, full: true),
       submit: (_) => submissions.add(revision),
-      sample: (stillDragging) {
+      sample: (stillDragging, _) {
         available = false;
         expectSync(stillDragging(), isTrue);
       },
@@ -50,6 +50,52 @@ void main() {
     scheduler.refresh();
     await tester.pump(Duration.zero);
     expect(submissions, [1]);
+  });
+
+  testWidgets('a rate-limited sample retries once within the same gesture', (
+    tester,
+  ) async {
+    var available = true;
+    var samples = 0;
+    var settled = 0;
+    late void Function() allowRetry;
+    final scheduler = LivePreviewScheduler(
+      canSubmit: () => available,
+      readDraft: () => (revision: 3, previewRevision: 2, full: true),
+      submit: (_) => settled++,
+      sample: (_, retry) {
+        samples++;
+        allowRetry = retry;
+      },
+    );
+    addTearDown(scheduler.dispose);
+    scheduler.setEnabled(true);
+    scheduler.setDragging(true);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(samples, 1);
+    available = false;
+    allowRetry();
+    scheduler.refresh();
+    await tester.pump(const Duration(seconds: 2));
+    expect(samples, 1);
+    available = true;
+    scheduler.refresh();
+    await tester.pump(const Duration(milliseconds: 99));
+    expect(samples, 1);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(samples, 2);
+    final oldRetry = allowRetry;
+    scheduler.setDragging(false);
+    scheduler.setDragging(true);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(samples, 3);
+    oldRetry();
+    scheduler.refresh();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(samples, 3);
+    scheduler.setDragging(false);
+    await tester.pump();
+    expect(settled, 1);
   });
 
   testWidgets('only the latest eligible revision is submitted once', (

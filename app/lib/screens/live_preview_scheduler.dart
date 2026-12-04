@@ -17,7 +17,8 @@ class LivePreviewScheduler {
   final void Function(void Function() allowRetry) submit;
   // A completed sample may lag the thumb within one gesture. It may never
   // publish after release, disable, or the start of a different gesture.
-  final void Function(bool Function() stillDragging)? sample;
+  final void Function(bool Function() stillDragging, void Function() allowRetry)?
+      sample;
   int _gesture = 0;
   int? _sampledRevision;
   bool _dragging = false;
@@ -39,9 +40,14 @@ class LivePreviewScheduler {
   }
 
   /// Manual previews and fine editing can submit this same revision.
-  void markSubmitted(int revision) {
-    _attempt = null;
+  void Function() markSubmitted(int revision) {
+    final attempt = _attempt = Object();
     _submitted = revision;
+    return () {
+      if (!identical(_attempt, attempt)) return;
+      _attempt = null;
+      _submitted = null;
+    };
   }
 
   LivePreviewDraft? _nextDraft() {
@@ -79,7 +85,12 @@ class LivePreviewScheduler {
         final latest = _nextDraft();
         if (latest == null || latest.revision == _sampledRevision) return;
         _sampledRevision = latest.revision;
-        sample!(() => _gesture == gesture && _dragging);
+        bool stillDragging() => _gesture == gesture && _dragging;
+        sample!(stillDragging, () {
+          if (stillDragging() && _sampledRevision == latest.revision) {
+            _sampledRevision = null;
+          }
+        });
       });
       return;
     }
@@ -96,13 +107,7 @@ class LivePreviewScheduler {
         return;
       }
       _settleRevision = null;
-      _submitted = draft.revision;
-      final attempt = _attempt = Object();
-      submit(() {
-        if (!identical(_attempt, attempt)) return;
-        _attempt = null;
-        _submitted = null;
-      });
+      submit(markSubmitted(draft.revision));
     });
   }
 

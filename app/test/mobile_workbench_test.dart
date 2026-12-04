@@ -29,6 +29,7 @@ class MobileTestApi extends HandwritingApi {
   Map<String, dynamic>? firstStatus;
   final submissions = <Map<String, String>>[];
   int previewReads = 0;
+  int? nextQueueWait;
   @override
   Future<String> submit(
     Map<String, String> fields,
@@ -36,6 +37,11 @@ class MobileTestApi extends HandwritingApi {
     String? taskId,
   }) async {
     submissions.add(Map.of(fields));
+    final wait = nextQueueWait;
+    nextQueueWait = null;
+    if (wait != null) {
+      throw ApiException('busy', code: 'queue_full', waitSeconds: wait);
+    }
     return 'mobile-task';
   }
 
@@ -520,9 +526,13 @@ void main() {
     expect(keyed('text-editor'), findsOneWidget);
   });
 
-  for (final narrow in [false, true]) {
+  for (final (narrow, rejectFirst) in [
+    (false, false),
+    (true, false),
+    (false, true),
+  ]) {
     testWidgets(
-      'dragging spacing samples page two and settles the last value (narrow=$narrow)',
+      'dragging spacing samples page two and settles the last value (narrow=$narrow, rejectFirst=$rejectFirst)',
       (tester) async {
         final w = await openWorkbench(
           tester,
@@ -568,6 +578,7 @@ void main() {
         await tester.pumpAndSettle();
 
         if (narrow) expect(keyed('compact-layout-preview'), findsOneWidget);
+        if (rejectFirst) api.nextQueueWait = 2;
         final initialSpacing = w.settings.values['word_spacing'];
         final drag = await tester.startGesture(tester.getCenter(slider));
         await drag.moveBy(const Offset(25, 0));
@@ -575,7 +586,18 @@ void main() {
         expect(w.settings.values['word_spacing'], isNot(initialSpacing));
         await tester.pump(const Duration(milliseconds: 110));
         await tester.pump();
-        expect(api.submissions.single['preview_page'], '2');
+        if (rejectFirst) {
+          expect(api.submissions.single['preview_page'], '2');
+          expect(w.pages[1], same(original));
+          await tester.pump(const Duration(seconds: 1));
+          expect(api.submissions, hasLength(1));
+          await tester.pump(const Duration(seconds: 1));
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.pump();
+          expect(api.submissions.last, api.submissions.first);
+        }
+        final accepted = api.submissions.skip(rejectFirst ? 1 : 0);
+        expect(accepted.single['preview_page'], '2');
         expect(w.pages, hasLength(3));
         expect(w.pages.first, same(original));
         expect(w.pages[1], isNot(same(original)));
@@ -585,24 +607,24 @@ void main() {
         await drag.moveBy(const Offset(12, 0));
         await tester.pump(const Duration(milliseconds: 110));
         await tester.pump();
-        expect(api.submissions, hasLength(2));
+        expect(accepted, hasLength(2));
         expect(
-          api.submissions.last['word_spacing'],
-          isNot(api.submissions.first['word_spacing']),
+          accepted.last['word_spacing'],
+          isNot(accepted.first['word_spacing']),
         );
         await drag.moveBy(const Offset(-8, 0));
         await tester.pump();
         await drag.up();
         await tester.pump();
-        expect(api.submissions, hasLength(2));
+        expect(accepted, hasLength(2));
         expect(w.pages[1], same(lastSample));
         api.previewGate!.complete();
         await tester.pumpAndSettle();
-        expect(api.submissions, hasLength(3));
-        expect(api.submissions.last.containsKey('preview_page'), isFalse);
-        expect(api.submissions.last['full_preview'], 'true');
+        expect(accepted, hasLength(3));
+        expect(accepted.last.containsKey('preview_page'), isFalse);
+        expect(accepted.last['full_preview'], 'true');
         expect(
-          api.submissions.last['word_spacing'],
+          accepted.last['word_spacing'],
           w.settings.values['word_spacing'],
         );
         // The fake settled document shrank to a single page.
@@ -881,6 +903,47 @@ void main() {
     api.exportGate!.completeError(StateError('export fixture closed'));
     await tester.pumpAndSettle();
   });
+
+  for (final manualFirst in [false, true]) {
+    testWidgets(
+      'live preview retries the same draft after a rejected '
+      '${manualFirst ? "manual" : "automatic"} preview and a cooldown click',
+      (tester) async {
+        final workspace = await openWorkbench(
+          tester,
+          size: const Size(1440, 900),
+        );
+        final api = workspace.api as MobileTestApi;
+        api.nextQueueWait = 2;
+        api.terminal.complete({'task_status': 'completed'});
+        final preview = find.byKey(const ValueKey('generate-preview'));
+        final editor = find.byKey(const ValueKey('text-editor'));
+        await tester.enterText(editor, 'draft');
+        await tester.tap(find.byKey(const ValueKey('live-preview')));
+        await tester.pump();
+        final staleClick = tester.widget<FilledButton>(preview).onPressed!;
+        if (manualFirst) {
+          await tester.tap(preview);
+        } else {
+          await tester.pump(const Duration(milliseconds: 350));
+        }
+        await tester.pump();
+        expect(api.submissions, hasLength(1));
+        expect(workspace.generation.errorCode, 'queue_full');
+        // A callback obtained before the cooldown can still arrive in this frame.
+        staleClick();
+        expect(tester.widget<FilledButton>(preview).onPressed, isNull);
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(milliseconds: 349));
+        expect(api.submissions, hasLength(1));
+        await tester.pump(const Duration(milliseconds: 1));
+        await tester.pumpAndSettle();
+        expect(api.submissions.map((s) => s['text']), ['draft', 'draft']);
+        expect(api.previewReads, 1);
+        expect(workspace.generation.previewRevision, workspace.editRevision);
+      },
+    );
+  }
 
   for (final importFirst in [true, false]) {
     testWidgets(

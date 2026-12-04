@@ -152,7 +152,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       },
       submit: (allowRetry) =>
           unawaited(w.generate(live: true, onRateLimited: allowRetry)),
-      sample: (stillDragging) {
+      sample: (stillDragging, allowRetry) {
         if (!w.api.supportsPreviewPage) return;
         final page = w.page;
         final text = w.text;
@@ -160,6 +160,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
           w.generate(
             live: true,
             samplePage: page,
+            onRateLimited: allowRetry,
             acceptSample: () =>
                 stillDragging() &&
                 page == w.page &&
@@ -506,8 +507,9 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   });
 
   Future<void> generate({bool preview = true, bool pdf = false}) async {
-    // A file operation can start before the buttons rebuild in this frame.
-    if (operation) return;
+    // Recheck before marking a revision. A stale button callback can run
+    // after a file picker starts or while a rejected preview is cooling down.
+    if (editingLocked || !w.generation.available) return;
     if (!(form.currentState?.validate() ?? w.settings.valid)) {
       notify(l.validation);
       return;
@@ -515,13 +517,17 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     syncEditorText();
     // PDF renders the current layout and its keyed fine edits in one request.
     if (!preview && !pdf && w.finePreviewNeedsRefresh) {
-      livePreview.markSubmitted(w.editRevision);
-      final refreshed = await w.generate();
+      final refreshed = await w.generate(
+        onRateLimited: livePreview.markSubmitted(w.editRevision),
+      );
       if (!mounted || !refreshed || w.previewStale) return;
     }
-    if (preview) livePreview.markSubmitted(w.editRevision);
     final navigation = navigationRevision;
-    final succeeded = await w.generate(preview: preview, pdf: pdf);
+    final succeeded = await w.generate(
+      preview: preview,
+      pdf: pdf,
+      onRateLimited: preview ? livePreview.markSubmitted(w.editRevision) : null,
+    );
     if (!mounted || !succeeded) return;
     if (!preview && w.exportBytes != null) {
       await action(() => saveBytes(w.exportBytes!, w.exportExtension));
@@ -652,7 +658,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     width: width,
     error: w.error,
     queueWaitSeconds: w.generation.queueWaitSeconds,
-    busy: locked,
+    busy: editingLocked || !w.generation.available,
     generating: w.busy && !w.generation.sampling,
     progress: w.progress,
     phase: w.phase,
