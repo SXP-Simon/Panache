@@ -101,6 +101,7 @@ pub fn parameters(draft: &Snapshot<'_>, section: u32, changes: &Changes) -> Resu
         bottom_margin: 55.,
         fill: style.ink_rgba()?,
         transparent_background: style.transparent_background,
+        math_writing_style: style.math_writing_style,
         illustration_uses_pen: style.illustration_uses_pen.unwrap_or(false),
         strikethrough_probability: 0.,
         perturb_x_sigma: 1.,

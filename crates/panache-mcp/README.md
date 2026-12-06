@@ -83,6 +83,8 @@ cargo build --locked --release -p panache-mcp
 
 写作业时，客户端可直接传 `{"markdown":"第一题","style":{"homework":true}}`。作业优先使用随包的李国夫手写体。新建清晰笔记作业时，`style.relaxed_handwriting` 默认是 `false`，字形较稳。想增加字形大小和倾斜的变化，可以设为 `true`，这也是其他新建作业的默认值。指定字体会优先使用。同一稿件的随机种子随稿保存。
 
+随手演算或课堂速记有公式时，建稿传 `"style":{"math_writing_style":"loose"}`，量词、运算符、希腊字母与根号会使用潦草手写笔形。讲义、誊清稿可用 `neat`（默认）。这个选择独立于正文的大小与倾斜变化，可与任意底纸和字体搭配。已有稿件可通过 `describe_controls(group="typography", draft_id=…)` 查看实际模式，再用 `tune_handwriting` 传 `"changes":{"math_writing_style":"loose"}` 修改；传 `null` 恢复该稿建稿时的选择。
+
 稿件会原样保存嵌入的图片，正文里的插图会画成手绘线稿，无法保留原彩。颜色很重要时，请先看这一页的小样，别把插图改成整页底纸。
 
 使用自己的纸张时，在第一次调用 `save_section` 时传入 `paper_path`，例如 `{"markdown":"第一题","paper_path":"C:/作业/南昌大学横线纸.jpg"}`。路径指向运行 MCP 的电脑上的图片。默认保留原照片，按识别到的横线投影字迹和插图。`paper` 返回排版尺寸、边距、行距、识线结果，投影时另有原照尺寸。可用 `preview_handwriting(view="paper")` 单独看底纸，或在导入时通过 `paper_guides` 指定参考线。需要校平底纸时传 `paper_mode="flatten"`。无可靠横线时保留底图，使用普通行距。纸张随稿件保存一次，后续追加、回查、预览和导出可在原图移动后继续使用。

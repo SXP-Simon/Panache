@@ -74,6 +74,10 @@ pub struct Style {
     /// Slightly vary letter size and tilt. Defaults on for new homework. Use false for the usual, steadier variation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relaxed_handwriting: Option<bool>,
+    /// Math symbols, operators, Greek letters and radicals. Choose loose for scratch calculations
+    /// or hurried lecture notes, neat (default) for a clean copy or handout.
+    /// Independent of relaxed_handwriting, which varies overall letter size and tilt.
+    pub math_writing_style: handwriting_core::MathWritingStyle,
     /// Use the manuscript pen color, opacity, thickness and softness for embedded illustrations.
     /// New homework enables this by default. Existing labels inside the image keep their drawn shapes.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -96,6 +100,7 @@ impl Default for Style {
             font_size: 34,
             homework: false,
             relaxed_handwriting: None,
+            math_writing_style: Default::default(),
             illustration_uses_pen: None,
             seed: u32::from_le_bytes(Uuid::new_v4().as_bytes()[..4].try_into().unwrap()),
         }
@@ -287,7 +292,8 @@ pub struct Tune {
     pub draft_id: String,
     /// Current revision returned by list_drafts or the last edit.
     pub expected_revision: u32,
-    /// Pass controls under changes, e.g. {"perturb_theta_sigma":0.07}. Group objects from describe_controls also work inside changes. Null restores a control.
+    /// For math strokes use {"math_writing_style":"loose"} (scratch work) or "neat" (clean copy).
+    /// For overall letter tilt use {"perturb_theta_sigma":0.07}. Group objects from describe_controls also work inside changes. Null restores a control.
     #[serde(default)]
     pub changes: serde_json::Map<String, serde_json::Value>,
 }
