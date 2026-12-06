@@ -1,0 +1,26 @@
+{
+  "source": "$\\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}$",
+  "binary_sha256": "2e8e4d130a8bb03df169f55b206c7360a1b6bd0b8124c3491af00c76675adf4d",
+  "cases": [
+    [
+      46,
+      23,
+      "李国夫手写体"
+    ],
+    [
+      46,
+      7,
+      "李国夫手写体"
+    ],
+    [
+      22,
+      71,
+      "青叶手写体"
+    ],
+    [
+      72,
+      29,
+      "李国夫手写体"
+    ]
+  ]
+}
