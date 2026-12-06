@@ -1,43 +1,11 @@
 //! Loose mathematical hands, expressed as pen movements around the math axis.
 //! Reuse the primary face's nib, lowercase and cap measurements at every size.
 use super::{Glyph, MathPen, Stroke, quadratic_stroke};
-use crate::Result;
+use crate::{Result, render::glyph::PenGesture};
 
-// One writer sweeps through the short middle arm on the way down the
-// spine. Another plants the spine first and adds the middle with a flick.
-const EXISTS_JOINED: Stroke = &[
-    (6, -41),
-    (30, -45),
-    (51, -43),
-    (75, -43),
-    (63, -23),
-    (56, -10),
-    (33, -3),
-    (26, 0),
-    (33, -2),
-    (54, -9),
-    (59, 2),
-    (68, 23),
-    (46, 31),
-    (27, 38),
-    (-3, 40),
-];
-const EXISTS_SPINE: Stroke = &[
-    (25, -46),
-    (45, -46),
-    (65, -42),
-    (62, -22),
-    (62, -3),
-    (63, 16),
-    (58, 33),
-    (32, 32),
-    (0, 44),
-];
-const EXISTS_TICK: Stroke = &[(31, 4), (44, 4), (62, -3)];
-const CANCEL: Stroke = &[(11, 62), (43, 7), (99, -59)];
+mod folds;
+const CANCEL: Stroke = &[(11, 62), (47, 7), (109, -59)];
 
-// The top sweep and the finish are deliberately different lengths. The
-// rounded hand rolls through the waist; the angular hand reverses there.
 const SUM_CAP: Stroke = &[(4, -43), (29, -46), (61, -51)];
 const SUM_FOLD: Stroke = &[
     (11, -37),
@@ -67,44 +35,20 @@ const SUM_ROUNDED: Stroke = &[
     (37, 38),
     (68, 25),
 ];
+// Both hands trace two open reversals. The last turn rolls into the
+// descending hook, leaving the waist as broad as the upper return.
+#[rustfmt::skip]
 const XI_KNOT: Stroke = &[
-    (15, -50),
-    (16, -37),
-    (31, -36),
-    (47, -38),
-    (38, -42),
-    (24, -43),
-    (20, -27),
-    (12, -14),
-    (27, -14),
-    (42, -17),
-    (33, -21),
-    (23, -22),
-    (18, -8),
-    (14, 0),
-    (23, 6),
-    (53, 28),
-    (36, 41),
-    (27, 49),
-    (10, 44),
+    (4, -51), (18,-42), (46,-42), (20,-35), (9,-21),
+    (0,-9), (18,-10), (30,-10), (42,-13), (21,-5), (15,6),
+    (9,15), (23,17), (43,19), (49,28), (55,40), (24,53),
 ];
-const XI_ENTRY: Stroke = &[(5, -49), (19, -39), (34, -38)];
+const XI_ENTRY: Stroke = &[(7, -51), (18, -42), (46, -42)];
+#[rustfmt::skip]
 const XI_RETURN: Stroke = &[
-    (39, -40),
-    (18, -35),
-    (13, -19),
-    (10, -8),
-    (28, -11),
-    (35, -14),
-    (26, -8),
-    (10, 2),
-    (13, 15),
-    (16, 25),
-    (34, 24),
-    (49, 24),
-    (39, 40),
-    (35, 48),
-    (24, 51),
+    (46,-42), (20,-35), (9,-20), (1,-9), (20,-9),
+    (34,-10), (41,-14), (22,-4), (15,6), (9,14), (23,17),
+    (47,23), (48,34), (49,45), (26,53),
 ];
 const SMALL_SIGMA_LOOP: Stroke = &[
     (93, -41),
@@ -155,18 +99,17 @@ impl MathPen {
         &self,
         c: char,
         size: f32,
-        variant: Option<u8>,
+        gesture: Option<PenGesture>,
     ) -> Result<Option<Glyph>> {
-        let Some(hand) = variant else { return Ok(None) };
+        let Some(gesture) = gesture else {
+            return Ok(None);
+        };
+        let hand = gesture.hand;
         let joined = hand.is_multiple_of(2);
         // Coordinates are hundredths of the pen height around the axis.
         let (height, width, strokes): (f32, f32, &[Stroke]) = match c {
-            '∃' | '∄' => match (joined, c) {
-                (true, '∃') => (self.cap * 0.91, 0.64, &[EXISTS_JOINED]),
-                (true, _) => (self.cap * 0.91, 0.85, &[EXISTS_JOINED, CANCEL]),
-                (false, '∃') => (self.cap * 0.96, 0.67, &[EXISTS_SPINE, EXISTS_TICK]),
-                (false, _) => (self.cap * 0.96, 0.85, &[EXISTS_SPINE, EXISTS_TICK, CANCEL]),
-            },
+            '∃' => (self.cap * 0.94, 0.72, &[]),
+            '∄' => (self.cap * 0.94, 0.85, &[]),
             '∀' => (
                 self.cap,
                 0.96,
@@ -183,14 +126,9 @@ impl MathPen {
                     &[(10, -14), (36, -10), (71, -7)],
                 ],
             ),
-            'Σ' | '∑' => {
-                let height = self.cap * if c == '∑' { 1.20 } else { 0.91 };
-                if joined {
-                    (height * 0.93, 0.70, &[SUM_ROUNDED])
-                } else {
-                    (height, 0.78, &[SUM_CAP, SUM_FOLD])
-                }
-            }
+            'Σ' => (self.cap * 0.91, 0.76, &[]),
+            '∑' if joined => (self.cap * 1.20 * 0.93, 0.70, &[SUM_ROUNDED]),
+            '∑' => (self.cap * 1.20, 0.78, &[SUM_CAP, SUM_FOLD]),
             'σ' if joined => (self.lower * 1.09, 0.91, &[SMALL_SIGMA_LOOP]),
             'σ' => (self.lower * 1.13, 0.84, &[SMALL_SIGMA_KNOT]),
             '∏' => (
@@ -219,8 +157,8 @@ impl MathPen {
                 ],
             ),
             '∫' | '∬' | '∭' | '∮' => (self.cap * 1.42, 0.51, &[INTEGRAL]),
-            'ξ' if joined => (self.cap * 0.99, 0.45, &[XI_KNOT]),
-            'ξ' => (self.cap * 0.88, 0.50, &[XI_ENTRY, XI_RETURN]),
+            'ξ' if joined => (self.cap * 1.05, 0.57, &[XI_KNOT]),
+            'ξ' => (self.cap, 0.57, &[XI_ENTRY, XI_RETURN]),
             'ς' => (
                 self.lower * 1.36,
                 0.79,
@@ -388,6 +326,13 @@ impl MathPen {
         // Keep comparison bars separated at script sizes, including thick nibs.
         let gap = (h * 0.32).max(self.thickness(size) + 4.5);
         match c {
+            '∃' | '∄' => {
+                paths = folds::exists(h, hand);
+                if c == '∄' {
+                    paths.push(quadratic_stroke(CANCEL, h));
+                }
+            }
+            'Σ' => paths = folds::sigma(h, gesture),
             '≤' | '≥' => {
                 let clearance = (h * 0.22).max(self.thickness(size) + 3.4);
                 let y = h * 0.23 + clearance;
@@ -463,6 +408,7 @@ impl MathPen {
             )),
             _ => {}
         }
+        gesture.shape_returns(c, h, &mut paths);
         let axis = match c {
             'Σ' => -h * 0.46,
             'σ' => -h * 0.34,

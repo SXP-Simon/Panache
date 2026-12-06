@@ -1,5 +1,5 @@
 //! 2026-10-24：根钩沿主字体的起笔/转折比例绘制，正文、根指数及顶线覆盖坐标保持不变。
-use super::{Glyph, Glyphs, PositionedGlyph};
+use super::{Glyph, Glyphs, PenGesture, PositionedGlyph};
 use crate::text::Node;
 use crate::{MathWritingStyle, Result};
 use image::{GrayImage, imageops::FilterType};
@@ -69,17 +69,20 @@ impl RootShape {
         offset: i32,
         stem: i32,
         vertical: std::ops::Range<i32>,
-        variant: u8,
+        gesture: PenGesture,
     ) -> Vec<(f32, f32)> {
-        let hand = usize::from(variant);
+        let hand = usize::from(gesture.hand);
         let width = (stem - 3) as f32;
         let height = (vertical.end - vertical.start) as f32;
-        let foot_ratio = [0.18, 0.14, 0.20, 0.16][hand] + (self.foot_x - 0.42) * 0.15;
+        let foot_ratio =
+            [0.18, 0.14, 0.20, 0.16][hand] + (self.foot_x - 0.42) * 0.15 + 0.045 * gesture.entry();
         let foot = (
             (offset + 1) as f32 + width * foot_ratio,
             (vertical.end - 1) as f32,
         );
-        let tap = (size * [0.072, 0.048, 0.10, 0.084][hand]).min(height * 0.15);
+        let tap = (size
+            * ([0.072, 0.048, 0.10, 0.084][hand] + 0.024 * gesture.exit()).clamp(0.03, 0.10))
+        .min(height * 0.15);
         let join = ((offset + stem - 2) as f32, vertical.start as f32);
         let run = join.0 - foot.0;
         let turn = (size * 0.095).min(height * 0.10);
@@ -129,7 +132,12 @@ impl Glyphs<'_> {
         }
         (size * 0.46).round().max(10.) as i32
     }
-    pub(super) fn standalone_radical(&mut self, c: char, size: f32, variant: u8) -> Result<Glyph> {
+    pub(super) fn standalone_radical(
+        &mut self,
+        c: char,
+        size: f32,
+        variant: PenGesture,
+    ) -> Result<Glyph> {
         let index: &[Node] = match c {
             '∛' => &[Node::Char('3')],
             '∜' => &[Node::Char('4')],
@@ -205,11 +213,11 @@ impl Glyphs<'_> {
         stem: i32,
         vertical: std::ops::Range<i32>,
         right: i32,
-        variant: Option<u8>,
+        variant: Option<PenGesture>,
     ) -> Result<Glyph> {
         let (top, bottom) = (vertical.start, vertical.end);
         if let Some(variant) = variant {
-            let hand = usize::from(variant);
+            let hand = usize::from(variant.hand);
             let mut path = self
                 .pen
                 .root
@@ -224,9 +232,9 @@ impl Glyphs<'_> {
             // the last allows a slight bow. All finish by lifting in motion.
             let rise = (span * 0.10).min(size * 0.22);
             let bow = (span * 0.028).min(size * 0.07);
-            let (mid_y, end_y) = match variant {
-                2 => (-rise * 0.5, -rise),
-                3 => (-bow, bow * 0.35),
+            let (mid_y, end_y) = match variant.hand {
+                2 if variant.exit() >= -0.3 => (-rise * 0.5, -rise),
+                3 if variant.exit() >= -0.3 => (-bow, bow * 0.35),
                 _ => (0., 0.),
             };
             quadratic_to(

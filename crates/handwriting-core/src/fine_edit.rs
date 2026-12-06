@@ -261,7 +261,11 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             let after = text[i + 1..].chars().next();
             before.is_some_and(|c| !c.is_whitespace()) && after.is_some_and(|c| !c.is_whitespace())
         });
-        let edition = if compact_slash
+        let edition = if text.contains(['∃', '∄', 'Σ', 'ξ', '√', '∛', '∜'])
+            || has_command(&["exists", "nexists", "Sigma", "xi", "sqrt"])
+        {
+            b"math-loose-6"
+        } else if compact_slash
             || text.contains([
                 'π', 'θ', '½', '⅓', '⅔', '¼', '¾', '⅕', '⅖', '⅗', '⅘', '⅙', '⅚', '⅛', '⅜', '⅝', '⅞',
             ])
@@ -295,7 +299,10 @@ mod layout_version_tests {
             ("单位 kg / m", "math-loose-3"),
             (r"\theta_0", "math-loose-5"),
             (r"\frac{a}{b}", "math-loose-5"),
-            ("旧稿 ∃ξ∈A, ϐϖϑΩ", "math-loose-3"),
+            ("∃ξ∈A, ϐϖϑΩ", "math-loose-6"),
+            ("Σ，∄，∛x", "math-loose-6"),
+            (r"\sqrt[3]{x}", "math-loose-6"),
+            ("旧稿 ∑ ϐϖϑΩ", "math-loose-3"),
             (r"\vartheta \picture", "math-loose-3"),
         ] {
             let mut expected = Sha256::new();

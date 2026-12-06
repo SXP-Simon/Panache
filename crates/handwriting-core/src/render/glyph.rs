@@ -4,6 +4,8 @@ use crate::{Error, Parameters, Result, text::Node};
 use image::{GrayImage, Luma};
 use std::collections::HashMap;
 mod circled;
+mod gesture;
+use gesture::PenGesture;
 mod pen;
 mod radical;
 mod stroke;
@@ -105,7 +107,8 @@ pub(super) struct Glyphs<'a> {
     latin_font: Option<&'static fontdue::Font>,
     latin_digits: bool,
     latin_scale: f32,
-    cache: HashMap<(char, u32, Option<u8>), Glyph>,
+    cache: HashMap<(char, u32, Option<PenGesture>), Glyph>,
+    unit_index: u64,
     symbol_index: u64,
     cache_bytes: usize,
     pen: pen::MathPen,
@@ -123,6 +126,7 @@ impl<'a> Glyphs<'a> {
             latin_digits: false,
             latin_scale: 1.,
             cache: HashMap::new(),
+            unit_index: 0,
             symbol_index: 0,
             cache_bytes: 0,
             pen: pen::MathPen::sample(book.primary()),
@@ -164,20 +168,21 @@ impl<'a> Glyphs<'a> {
             size
         };
         let size = size.clamp(1., 2048.).round();
-        let variant = if self.math_writing_style == crate::MathWritingStyle::Loose
+        let gesture = if self.math_writing_style == crate::MathWritingStyle::Loose
             && matches!(c, '+' | '=' | '<' | '>' | '{' | '}' | '±' | 'µ' | '×' | '÷' | '¬' |
                 '\u{0370}'..='\u{03ff}' | '\u{2100}'..='\u{22ff}' | '\u{2a00}'..='\u{2aff}')
         {
-            Some(self.next_symbol_variant())
+            Some(self.symbol_gesture(c))
         } else {
             None
         };
-        let key = (c, size as u32, variant);
+        let key = (c, size as u32, gesture);
+        let variant = gesture.map(|g| g.hand);
         if let Some(g) = self.cache.get(&key) {
             return Ok(g.clone());
         }
         use pen::greek::GlyphSource;
-        let glyph = if let Some(glyph) = self.pen.loose_operator(c, size, variant)? {
+        let glyph = if let Some(glyph) = self.pen.loose_operator(c, size, gesture)? {
             glyph
         } else if let Some(glyph) = self.pen.quick_greek(c, size, variant)? {
             glyph
@@ -190,10 +195,10 @@ impl<'a> Glyphs<'a> {
             ) {
                 GlyphSource::Pen(letter) => self.pen.draw_greek(letter, size, variant)?,
                 GlyphSource::Font(c) => {
-                    if let Some(hand) = variant
+                    if let Some(gesture) = gesture
                         && matches!(c, '√' | '∛' | '∜')
                     {
-                        self.standalone_radical(c, size, hand)?
+                        self.standalone_radical(c, size, gesture)?
                     } else if let Some(glyph) = self.circled(c, size)? {
                         glyph
                     } else if let Some(glyph) = self.pen.set_symbol(
@@ -387,6 +392,7 @@ impl<'a> Glyphs<'a> {
 
     pub(super) fn begin_unit(&mut self, index: usize) {
         self.drawing_stream = (index as u64) << 32;
+        self.unit_index = index as u64;
         self.symbol_index = index as u64;
     }
 
@@ -462,7 +468,7 @@ impl<'a> Glyphs<'a> {
                 let body_x = offset + stem + (size * 0.04).round().max(1.) as i32 - body.left;
                 let right = body_x + body.right() + gap;
                 let variant = (self.math_writing_style == crate::MathWritingStyle::Loose)
-                    .then(|| self.next_symbol_variant());
+                    .then(|| self.symbol_gesture('√'));
                 let mut stroke =
                     self.radical_stroke(size, offset, stem, top..bottom, right, variant)?;
                 if separate_roofs {

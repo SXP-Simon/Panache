@@ -28,6 +28,10 @@ fn shorthand_roots_start_with_one_low_touch_and_allow_a_level_roof() {
     let mut level = 0;
     let mut tilted = 0;
     for hand in 0..4 {
+        let hand = PenGesture {
+            hand,
+            ..Default::default()
+        };
         let hook = gs.pen.root.quick_hook(size, 0, stem, -72..0, hand);
         let foot = hook.iter().position(|p| p.1 == -1.).unwrap();
         let tap = hook[foot].1 - hook[0].1;
@@ -96,7 +100,17 @@ fn loose_hooks_stay_connected_and_the_swept_roof_covers_short_and_long_bodies() 
                     let right = stem + (size * span) as i32;
                     for variant in 0..4 {
                         let root = gs
-                            .radical_stroke(size, 0, stem, top..0, right, Some(variant))
+                            .radical_stroke(
+                                size,
+                                0,
+                                stem,
+                                top..0,
+                                right,
+                                Some(PenGesture {
+                                    hand: variant,
+                                    ..Default::default()
+                                }),
+                            )
                             .unwrap();
                         let ink =
                             GrayImage::from_fn(root.mask.width(), root.mask.height(), |x, y| {

@@ -23,7 +23,7 @@ fn is_li_guofu(font: &fontdue::Font) -> bool {
 // Coordinates are hundredths of the requested scale.
 type Stroke = &'static [(i16, i16)];
 
-fn quadratic_stroke(stroke: Stroke, height: f32) -> Vec<(f32, f32)> {
+fn quadratic_stroke(stroke: &[(i16, i16)], height: f32) -> Vec<(f32, f32)> {
     let scale = |(x, y): (i16, i16)| (f32::from(x) * height / 100., f32::from(y) * height / 100.);
     let mut start = scale(stroke[0]);
     let mut path = vec![start];
