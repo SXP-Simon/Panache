@@ -355,21 +355,27 @@ impl Glyphs<'_> {
             // quick lift may use less of it while still covering the radicand.
             let overhang = (size * 0.09).round().max(2.);
             let end = right as f32 - (overhang * [0.85, 0.25, 0.95, 0.56][hand]).floor();
-            let span = end - join.0;
-            // Two hands carry the rule level. A third writes a straight incline;
-            // the last allows a slight bow.
-            let rise = (span * 0.10).min(size * 0.22);
-            let bow = (span * 0.028).min(size * 0.07);
-            let (mid_y, end_y) = match variant.hand {
-                2 if variant.exit() >= -0.3 => (-rise * 0.5, -rise),
-                3 if variant.exit() >= -0.3 => (-bow, bow * 0.35),
-                _ => (0., 0.),
-            };
-            quadratic_to(
-                &mut path,
-                (join.0 + span * 0.5, join.1 + mid_y),
-                (end, join.1 + end_y),
-            );
+            if self.layout_version >= crate::fine_edit::LayoutVersion::Fine16 {
+                // The rising arm has already turned onto the roof. Carry the
+                // same pen through the turn without a second touchdown.
+                variant.extend_rule(&mut path, end, size);
+            } else {
+                let span = end - join.0;
+                // Two hands carry the rule level. A third writes a straight incline;
+                // the last allows a slight bow.
+                let rise = (span * 0.10).min(size * 0.22);
+                let bow = (span * 0.028).min(size * 0.07);
+                let (mid_y, end_y) = match variant.hand {
+                    2 if variant.exit() >= -0.3 => (-rise * 0.5, -rise),
+                    3 if variant.exit() >= -0.3 => (-bow, bow * 0.35),
+                    _ => (0., 0.),
+                };
+                quadratic_to(
+                    &mut path,
+                    (join.0 + span * 0.5, join.1 + mid_y),
+                    (end, join.1 + end_y),
+                );
+            }
             if current {
                 return self
                     .pen

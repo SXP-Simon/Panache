@@ -22,7 +22,9 @@ fn loose_glyphs(book: &FontBook) -> Glyphs<'_> {
 #[test]
 fn shorthand_roots_start_with_one_low_touch_and_allow_a_level_roof() {
     let book = book("李国夫手写体");
-    let gs = loose_glyphs(&book);
+    let mut gs = loose_glyphs(&book);
+    // Earlier edits retain the original four roof profiles.
+    gs.set_layout_version(crate::fine_edit::LayoutVersion::Fine15);
     let size = 48.;
     let stem = gs.radical_stem(size, 72, 144);
     let mut level = 0;
@@ -91,6 +93,87 @@ fn shorthand_roots_start_with_one_low_touch_and_allow_a_level_roof() {
     }
     for x in g.left..0 {
         assert_eq!(column_ink(x), column_ink(180 - x));
+    }
+}
+
+// Normalized alpha centroid in each column of the roof, away from the turn
+// and the round cap. A rotated straight segment also has zero chord residual.
+fn roof_residual(root: &Glyph, start: i32, end: i32) -> f32 {
+    let centers: Vec<_> = (start..=end)
+        .map(|x| {
+            let x = (x - root.left) as u32;
+            let (moment, ink) = (0..root.mask.height()).fold((0., 0.), |(m, a), y| {
+                let w = f32::from(root.mask[(x, y)][0]);
+                (m + y as f32 * w, a + w)
+            });
+            assert!(ink > 0., "gap in the roof at {x}");
+            moment / ink
+        })
+        .collect();
+    let slope = (centers.last().unwrap() - centers[0]) / (end - start) as f32;
+    centers
+        .iter()
+        .enumerate()
+        .map(|(i, y)| (y - (centers[0] + i as f32 * slope)).abs())
+        .fold(0., f32::max)
+}
+
+#[test]
+fn one_writers_long_roofs_can_settle_and_release_while_short_roofs_stay_quiet() {
+    let font = book("李国夫手写体");
+    let mut gs = Glyphs::with_parameters(
+        &font,
+        &Parameters {
+            seed: 23,
+            math_writing_style: MathWritingStyle::Loose,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let size = 46.;
+    let stem = 32;
+    let nib = gs.root_pen(&[Node::Char('x')], size);
+    let mut long = Vec::new();
+    let mut short = Vec::new();
+    for unit in 0..32 {
+        gs.begin_unit(unit);
+        let gesture = gs.symbol_gesture('√');
+        for (span, samples) in [(150, &mut long), (22, &mut short)] {
+            let right = stem + span;
+            let root = gs
+                .radical_stroke(nib, 0, stem, -48..0, right, Some(gesture))
+                .unwrap();
+            samples.push(roof_residual(&root, stem + 2, right - 6));
+        }
+    }
+    assert!(long.iter().any(|&v| v > 0.45), "{long:?}");
+    assert!(long.iter().any(|&v| v < 0.25), "{long:?}");
+    assert!(short.iter().all(|&v| v <= 0.35), "{short:?}");
+}
+
+#[test]
+fn a_sweeping_roof_clears_a_long_overline_underneath() {
+    use image::{GrayImage, Luma};
+    use imageproc::region_labelling::{Connectivity, connected_components};
+    let parts = |g: &Glyph| {
+        let mask = GrayImage::from_fn(g.mask.width(), g.mask.height(), |x, y| {
+            Luma([u8::from(g.mask[(x, y)][0] >= 96)])
+        });
+        *connected_components(&mask, Connectivity::Eight, Luma([0]))
+            .iter()
+            .max()
+            .unwrap()
+    };
+    let book = book("李国夫手写体");
+    let mut gs = loose_glyphs(&book);
+    let body = [Node::Accent(vec![Node::Char('x'); 7], '\u{0305}')];
+    let root = [Node::Radical(body.to_vec(), Vec::new())];
+    for size in [18., 46.] {
+        let n = parts(&gs.unit(&body, size, 0).unwrap());
+        for i in 0..16 {
+            let g = gs.unit(&root, size, i).unwrap();
+            assert_eq!(parts(&g), n + 1, "roof touched the overline: {size}/{i}");
+        }
     }
 }
 

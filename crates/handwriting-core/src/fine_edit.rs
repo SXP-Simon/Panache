@@ -161,6 +161,7 @@ impl Adjustments {
 // Fine13 uses a uniform round pen for loose mathematical strokes.
 // Fine14 takes the radical's pen weight from the writing around it in both modes.
 // Fine15 gives loose fraction bars a continuous pen trajectory.
+// Fine16 continues a loose radical's hook into its own swept rule.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -177,10 +178,11 @@ pub(crate) enum LayoutVersion {
     Fine13,
     Fine14,
     Fine15,
+    Fine16,
 }
 
 impl LayoutVersion {
-    pub(crate) const CURRENT: Self = Self::Fine15;
+    pub(crate) const CURRENT: Self = Self::Fine16;
 
     fn prefix(self) -> &'static [u8] {
         match self {
@@ -198,6 +200,7 @@ impl LayoutVersion {
             Self::Fine13 => b"panache-fine-13\0",
             Self::Fine14 => b"panache-fine-14\0",
             Self::Fine15 => b"panache-fine-15\0",
+            Self::Fine16 => b"panache-fine-16\0",
         }
     }
 
@@ -209,16 +212,16 @@ impl LayoutVersion {
             if p.fine_edit
                 && let Some(edits) = &p.fine_edits
             {
-                for version in [Self::Fine14, Self::Fine13, Self::Fine11] {
+                for version in [Self::Fine15, Self::Fine14, Self::Fine13, Self::Fine11] {
                     if edits.key == layout_key(text, p, version.prefix()) {
                         return version;
                     }
                 }
             }
-            return if has_fraction(text) {
+            return if has_radical {
+                Self::Fine16
+            } else if has_fraction(text) {
                 Self::Fine15
-            } else if has_radical {
-                Self::Fine14
             } else {
                 Self::Fine13
             };
@@ -312,6 +315,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine13,
             LayoutVersion::Fine14,
             LayoutVersion::Fine15,
+            LayoutVersion::Fine16,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -351,6 +355,7 @@ mod layout_version_tests {
             ("(a+b)/(c+d)", LayoutVersion::Fine13),
             ("⅝", LayoutVersion::Fine13),
             (r"\frac{x}{\sqrt{y}}", LayoutVersion::Fine14),
+            (r"\frac{x}{\sqrt{y}}", LayoutVersion::Fine15),
         ] {
             let mut p = Parameters {
                 fine_edit: true,
@@ -495,7 +500,12 @@ mod layout_version_tests {
             let text = "√(x)";
             let old = layout_key(text, &p, previous.prefix());
             let current = document_key(text, &p);
-            assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine14);
+            let expected = if style == Loose {
+                LayoutVersion::Fine16
+            } else {
+                LayoutVersion::Fine14
+            };
+            assert!(LayoutVersion::for_document(text, &p) == expected);
             assert_ne!(old, current);
             p.fine_edits = Some(Adjustments {
                 key: old.clone(),

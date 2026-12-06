@@ -466,6 +466,10 @@ impl<'a> Glyphs<'a> {
                 let separate_roofs = index.is_empty()
                     && matches!(body.as_slice(), [Node::Radical(..)])
                     && self.layout_version >= crate::fine_edit::LayoutVersion::Fine9;
+                // A handwritten roof can drift toward any part of its body,
+                // including an accent's long overline or the top of a matrix.
+                let swept_roof = self.math_writing_style == crate::MathWritingStyle::Loose
+                    && self.layout_version >= crate::fine_edit::LayoutVersion::Fine16;
                 let body = self.math_sequence_at(body, size, depth + 1)?;
                 let gap = (size * 0.09).round().max(2.) as i32;
                 let top = body.top - gap;
@@ -480,7 +484,7 @@ impl<'a> Glyphs<'a> {
                     .then(|| self.symbol_gesture('√'));
                 let mut stroke =
                     self.radical_stroke(root_pen, offset, stem, top..bottom, right, variant)?;
-                if separate_roofs {
+                if separate_roofs || swept_roof {
                     let lift = stroke.roof_lift(&body, body_x);
                     if lift > 0 {
                         stroke = self.radical_stroke(
