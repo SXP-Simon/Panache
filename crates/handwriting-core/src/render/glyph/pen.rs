@@ -264,6 +264,30 @@ impl MathPen {
         }
     }
 
+    pub(super) fn style_paths(
+        &self,
+        size: f32,
+        width: f32,
+        axis: f32,
+        paths: &mut [Vec<(f32, f32)>],
+        variant: Option<u8>,
+    ) {
+        self.slant_paths(axis, paths);
+        if let Some(hand) = variant {
+            let lean = [0.09, 0.18, 0.04, 0.13][hand as usize];
+            let lift = [0.055, 0.035, 0.075, 0.050][hand as usize] * size;
+            // A quicker wrist narrows or opens the upper part of a turn and
+            // lifts near the exit. Joined strokes undergo the same continuous
+            // transformation, so intersections and distinguishing bars survive.
+            for (x, y) in paths.iter_mut().flatten() {
+                let t = (*x / width.max(1.)).clamp(0., 1.);
+                let rise = axis - *y;
+                *x += rise * (lean + (0.5 - t) * 0.14);
+                *y -= lift * t * t;
+            }
+        }
+    }
+
     pub(super) fn draw(&self, size: f32, advance: f32, paths: &[Vec<(f32, f32)>]) -> Result<Glyph> {
         self.draw_with_bow(size, advance, paths, self.naturalness, false)
     }

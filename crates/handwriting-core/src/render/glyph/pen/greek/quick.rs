@@ -45,6 +45,9 @@ impl MathPen {
         let Some(touch) = gesture else {
             return Ok(None);
         };
+        if let Some(glyph) = self.returning_greek(c, size, touch)? {
+            return Ok(Some(glyph));
+        }
         let hand = touch.hand;
         let Some((scale, width, strokes)) = self.quick_greek_strokes(c, size, hand) else {
             return Ok(None);

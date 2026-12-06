@@ -131,37 +131,14 @@ impl PenGesture {
         }
     }
 
-    // Work in pen coordinates before the font's slant is applied. Adjacent
-    // strokes sharing a point undergo the same movement and stay joined.
-    pub(super) fn shape_returns(self, c: char, h: f32, paths: &mut [Vec<(f32, f32)>]) {
-        if !matches!(c, '∃' | '∄' | 'Σ' | 'ξ') {
-            return;
-        }
-        let entry = self.entry();
-        let exit = self.exit();
+    // Move the upper and lower turns independently in pen coordinates.
+    pub(super) fn shift_turns(self, h: f32, paths: &mut [Vec<(f32, f32)>]) {
         for (x, y) in paths.iter_mut().flatten() {
-            let u = *x / h;
             let v = *y / h;
-            let down = (v + 0.5).clamp(0., 1.);
-            match c {
-                '∃' | '∄' => {
-                    // Vary how far the hand sweeps left; the spine stays put.
-                    let free_arm = (1. - u / 0.60).clamp(0., 1.);
-                    *x += h * free_arm * 0.10 * ((1. - down) * entry + down * exit);
-                }
-                'Σ' => {
-                    let waist = (1. - v.abs() / 0.4).max(0.);
-                    // Depth of the reversal and length of the bottom stroke.
-                    *x += h * u * (0.18 * waist * entry + 0.15 * down * down * exit);
-                }
-                _ => {
-                    // Open the two reversals slightly, then vary the reach of
-                    // the lower hook without moving the top of the letter.
-                    let tail = (v / 0.50).clamp(0., 1.);
-                    *x += h * ((u - 0.21) * 0.28 * entry + 0.075 * tail * exit);
-                    *y += h * tail * 0.055 * exit;
-                }
-            }
+            let upper = ((-v - 0.16) / 0.34).clamp(0., 1.);
+            let lower = ((v - 0.08) / 0.42).clamp(0., 1.);
+            *x += h * (0.09 * upper * self.entry() - 0.105 * lower * self.exit());
+            *y += h * (0.055 * upper * self.entry() + 0.09 * lower * self.exit());
         }
     }
 }

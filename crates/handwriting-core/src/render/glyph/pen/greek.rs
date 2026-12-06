@@ -1,5 +1,6 @@
 //! Choose a primary-font glyph or a sampled pen stroke before applying the font fallback chain.
 mod quick;
+mod returning;
 
 use super::{Glyph, MathPen, Stroke, is_li_guofu, quadratic_stroke};
 use crate::{Result, fine_edit::LayoutVersion, fonts::visible_glyph};

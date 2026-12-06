@@ -65,63 +65,25 @@ pub(super) fn exists(h: f32, hand: u8, legacy: bool) -> Vec<Vec<(f32, f32)>> {
     paths
 }
 
-pub(super) fn sigma(h: f32, gesture: PenGesture) -> Vec<Vec<(f32, f32)>> {
-    let hand = gesture.hand;
-    let (cap, waist, waist_y, foot) = match hand {
-        0 => (63, 48, -4, 70),
-        1 => (59, 44, -1, 74),
-        2 => (70, 53, -7, 66),
-        _ => (66, 46, -3, 70),
-    };
-    let corner = (4, -41);
-    // The hand can touch down just below the right end of the cap, and
-    // flick up independently at release. A shallow turn lies along the bar.
-    let entry_depth = ((gesture.entry() + 1.) * 8.).round() as i16;
-    let release_lift = ((gesture.exit() + 1.) * 7.).round() as i16;
-    let cap_tip = (cap + 1, -46 + entry_depth);
-    let cap_turn = (cap - 4, -46);
-    // Reverse at the roof, carry the diagonal to the waist, then return
-    // all the way to the left before releasing the foot.
-    let lifted = hand == 1;
-    let mut cap_stroke = if lifted {
-        quadratic_stroke(&[corner, (29, -45), cap_turn, (cap, -47), cap_tip], h)
-    } else {
-        quadratic_stroke(&[cap_tip, (cap, -47), cap_turn, (28, -47), corner], h)
-    };
-    let fold = quadratic_stroke(
-        &[
-            if lifted { (9, -33) } else { corner },
-            (22, -31),
-            (waist - 3, waist_y - 4),
-            (waist + 1, waist_y),
-            (waist - 4, waist_y + 5),
-            (20, 18),
-            (3, 37),
-            (-1, 42),
-            (7, 42),
-            (38, 40),
-            (foot - 5, 38),
-            (foot, 38),
-            (foot + 1, 38 - release_lift),
-        ],
-        h,
-    );
-    if lifted {
-        vec![cap_stroke, fold]
-    } else {
-        cap_stroke.extend(fold);
-        vec![cap_stroke]
+pub(super) fn adjust_arm_reach(h: f32, gesture: PenGesture, paths: &mut [Vec<(f32, f32)>]) {
+    for (x, y) in paths.iter_mut().flatten() {
+        let u = *x / h;
+        let v = *y / h;
+        let down = (v + 0.5).clamp(0., 1.);
+        // Vary how far the hand sweeps left; the spine stays put.
+        let free_arm = (1. - u / 0.60).clamp(0., 1.);
+        *x += h * free_arm * 0.10 * ((1. - down) * gesture.entry() + down * gesture.exit());
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{PenGesture, exists, sigma};
+    use super::exists;
     use crate::{FontBook, MathWritingStyle, Parameters, render::glyph::Glyphs, text::Node};
     use std::path::PathBuf;
 
     #[test]
-    fn folded_strokes_keep_the_spine_and_cap_turns() {
+    fn folded_quantifiers_keep_the_spine_and_middle_arm() {
         for hand in 0..4 {
             let bars = exists(100., hand, false);
             let points = || bars.iter().flatten().copied();
@@ -132,58 +94,6 @@ mod tests {
                 assert!(side.len() >= 3 && side.iter().all(|p| (60. ..=70.).contains(&p.0)));
             }
             assert!(points().any(|(x, y)| x <= 26. && y.abs() <= 11.));
-
-            let sum = sigma(
-                100.,
-                PenGesture {
-                    hand,
-                    ..Default::default()
-                },
-            );
-            let span = |y0, y1| {
-                sum.iter()
-                    .flatten()
-                    .filter(|p| (y0..=y1).contains(&p.1))
-                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(l, r), p| {
-                        (l.min(p.0), r.max(p.0))
-                    })
-            };
-            for (lo, hi) in [span(-48., -39.), span(36., 44.)] {
-                assert!(hi - lo >= 53., "hand {hand} lost a horizontal return");
-            }
-            let waist = span(-8., 1.).1;
-            assert!(waist > span(-26., -21.).1 + 8. && waist > span(20., 26.).1 + 8.);
-        }
-    }
-
-    #[test]
-    fn sigma_turns_only_the_ends_of_the_two_bars() {
-        for hand in 0..4 {
-            let draw = |entry, exit| sigma(100., PenGesture { hand, entry, exit });
-            let flat = draw(-7, -7);
-            let entry = draw(7, -7);
-            let release = draw(-7, 7);
-            let top_tip = |p: &[Vec<(f32, f32)>]| {
-                if hand == 1 {
-                    *p[0].last().unwrap()
-                } else {
-                    p[0][0]
-                }
-            };
-            let foot_tip = |p: &[Vec<(f32, f32)>]| *p.last().unwrap().last().unwrap();
-            assert!(top_tip(&entry).1 - top_tip(&flat).1 >= 12.);
-            assert_eq!(foot_tip(&entry), foot_tip(&flat));
-            assert!(foot_tip(&flat).1 - foot_tip(&release).1 >= 10.);
-            assert_eq!(top_tip(&release), top_tip(&flat));
-            let middle = |p: &[Vec<(f32, f32)>]| {
-                p.iter()
-                    .flatten()
-                    .copied()
-                    .filter(|(_, y)| y.abs() < 20.)
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(middle(&flat), middle(&entry));
-            assert_eq!(middle(&flat), middle(&release));
         }
     }
 

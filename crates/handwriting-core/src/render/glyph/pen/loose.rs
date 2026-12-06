@@ -35,51 +35,6 @@ const SUM_ROUNDED: Stroke = &[
     (37, 38),
     (68, 25),
 ];
-// Both hands trace two open reversals. The last turn rolls into the
-// descending hook, leaving the waist as broad as the upper return.
-#[rustfmt::skip]
-const XI_KNOT: Stroke = &[
-    (4, -51), (18,-42), (46,-42), (20,-35), (9,-21),
-    (0,-9), (18,-10), (30,-10), (42,-13), (21,-5), (15,6),
-    (9,15), (23,17), (43,19), (49,28), (55,40), (24,53),
-];
-const XI_ENTRY: Stroke = &[(7, -51), (18, -42), (46, -42)];
-#[rustfmt::skip]
-const XI_RETURN: Stroke = &[
-    (46,-42), (20,-35), (9,-20), (1,-9), (20,-9),
-    (34,-10), (41,-14), (22,-4), (15,6), (9,14), (23,17),
-    (47,23), (48,34), (49,45), (26,53),
-];
-const SMALL_SIGMA_LOOP: Stroke = &[
-    (93, -41),
-    (71, -32),
-    (38, -33),
-    (17, -34),
-    (9, -14),
-    (-2, 13),
-    (16, 27),
-    (35, 40),
-    (52, 18),
-    (65, -4),
-    (53, -17),
-    (47, -24),
-    (35, -29),
-];
-const SMALL_SIGMA_KNOT: Stroke = &[
-    (83, -35),
-    (62, -40),
-    (38, -31),
-    (9, -23),
-    (7, 2),
-    (5, 28),
-    (25, 28),
-    (51, 30),
-    (56, 1),
-    (60, -21),
-    (42, -27),
-    (38, -29),
-    (34, -27),
-];
 const INTEGRAL: Stroke = &[
     (49, -46),
     (25, -62),
@@ -88,47 +43,6 @@ const INTEGRAL: Stroke = &[
     (16, 29),
     (13, 57),
     (0, 43),
-];
-// These paths describe changes of direction: a short upper return, an
-// open waist and a tail written on the same movement. Coordinates are
-// authored pen landmarks, in the same units as the other operator strokes.
-const WRITTEN_XI: Stroke = &[
-    (15, -54),
-    (10, -38),
-    (37, -41),
-    (49, -43),
-    (36, -40),
-    (13, -31),
-    (10, -20),
-    (6, -9),
-    (23, -7),
-    (39, -5),
-    (29, -3),
-    (6, 4),
-    (8, 14),
-    (10, 22),
-    (31, 24),
-    (55, 27),
-    (48, 41),
-    (44, 48),
-    (32, 55),
-];
-const WRITTEN_ZETA: Stroke = &[
-    (10, -49),
-    (15, -35),
-    (36, -37),
-    (50, -40),
-    (39, -44),
-    (29, -46),
-    (16, -24),
-    (-2, 3),
-    (18, 13),
-    (25, 18),
-    (40, 19),
-    (63, 23),
-    (54, 37),
-    (51, 46),
-    (35, 50),
 ];
 const WRITTEN_INTEGRAL: Stroke = &[
     (58, -42),
@@ -180,11 +94,8 @@ impl MathPen {
                     &[(10, -14), (36, -10), (71, -7)],
                 ],
             ),
-            'Σ' => (self.cap * 0.91, 0.76, &[]),
             '∑' if joined => (self.cap * 1.20 * 0.93, 0.70, &[SUM_ROUNDED]),
             '∑' => (self.cap * 1.20, 0.78, &[SUM_CAP, SUM_FOLD]),
-            'σ' if joined => (self.lower * 1.09, 0.91, &[SMALL_SIGMA_LOOP]),
-            'σ' => (self.lower * 1.13, 0.84, &[SMALL_SIGMA_KNOT]),
             '∏' => (
                 self.cap * 1.17,
                 0.83,
@@ -214,29 +125,6 @@ impl MathPen {
                 (self.cap * 1.42, 0.64, &[WRITTEN_INTEGRAL])
             }
             '∫' | '∬' | '∭' | '∮' => (self.cap * 1.42, 0.51, &[INTEGRAL]),
-            'ξ' if self.freehand_turns => (self.cap, 0.58, &[WRITTEN_XI]),
-            'ζ' if self.freehand_turns => (self.cap, 0.66, &[WRITTEN_ZETA]),
-            'ξ' if joined => (self.cap * 1.05, 0.57, &[XI_KNOT]),
-            'ξ' => (self.cap, 0.57, &[XI_ENTRY, XI_RETURN]),
-            'ς' => (
-                self.lower * 1.36,
-                0.79,
-                &[&[
-                    (76, -28),
-                    (66, -53),
-                    (41, -46),
-                    (13, -40),
-                    (6, -16),
-                    (0, 8),
-                    (18, 17),
-                    (32, 25),
-                    (52, 18),
-                    (66, 14),
-                    (62, 26),
-                    (61, 40),
-                    (45, 55),
-                ]],
-            ),
             '∧' => (
                 self.height,
                 0.86,
@@ -391,7 +279,6 @@ impl MathPen {
                     paths.push(quadratic_stroke(CANCEL, h));
                 }
             }
-            'Σ' => paths = folds::sigma(h, gesture),
             '≤' | '≥' => {
                 let clearance = (h * 0.22).max(self.thickness(size) + 3.4);
                 let y = h * 0.23 + clearance;
@@ -474,23 +361,14 @@ impl MathPen {
             )),
             _ => {}
         }
-        if self.freehand_turns && matches!(c, 'ξ' | 'ζ' | '∫' | '∬' | '∭' | '∮') {
-            // Move the upper and lower turns separately in pen coordinates.
-            // A contour integral's central ring stays attached to its stem.
-            for (x, y) in paths.iter_mut().flatten() {
-                let v = *y / h;
-                let upper = ((-v - 0.16) / 0.34).clamp(0., 1.);
-                let lower = ((v - 0.08) / 0.42).clamp(0., 1.);
-                *x += h * (0.09 * upper * gesture.entry() - 0.105 * lower * gesture.exit());
-                *y += h * (0.055 * upper * gesture.entry() + 0.09 * lower * gesture.exit());
-            }
+        if self.freehand_turns && matches!(c, '∫' | '∬' | '∭' | '∮') {
+            // The ring shares the stem's movement through the contour.
+            gesture.shift_turns(h, &mut paths);
         }
-        gesture.shape_returns(c, h, &mut paths);
-        let axis = match c {
-            'Σ' => -h * 0.46,
-            'σ' => -h * 0.34,
-            _ => size * self.axis,
-        };
+        if matches!(c, '∃' | '∄') {
+            folds::adjust_arm_reach(h, gesture, &mut paths);
+        }
+        let axis = size * self.axis;
         for (_, y) in paths.iter_mut().flatten() {
             *y += axis;
         }
@@ -501,30 +379,6 @@ impl MathPen {
                 .map(Some);
         }
         self.draw_shaped(size, w + size * 0.08, &paths).map(Some)
-    }
-
-    pub(super) fn style_paths(
-        &self,
-        size: f32,
-        width: f32,
-        axis: f32,
-        paths: &mut [Vec<(f32, f32)>],
-        variant: Option<u8>,
-    ) {
-        self.slant_paths(axis, paths);
-        if let Some(hand) = variant {
-            let lean = [0.09, 0.18, 0.04, 0.13][hand as usize];
-            let lift = [0.055, 0.035, 0.075, 0.050][hand as usize] * size;
-            // A quicker wrist narrows or opens the upper part of a turn and
-            // lifts near the exit. Joined strokes undergo the same continuous
-            // transformation, so intersections and distinguishing bars survive.
-            for (x, y) in paths.iter_mut().flatten() {
-                let t = (*x / width.max(1.)).clamp(0., 1.);
-                let rise = axis - *y;
-                *x += rise * (lean + (0.5 - t) * 0.14);
-                *y -= lift * t * t;
-            }
-        }
     }
 }
 
