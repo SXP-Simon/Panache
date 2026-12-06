@@ -51,6 +51,25 @@ impl MathPen {
                 &[(75, -83), (61, -108), (32, -91), (4, -73), (7, -35), (9, 1), (34, -8),
                   (63, -14), (84, -98), (71, -49), (79, -18), (86, 2), (98, -9)]
             ]),
+            // Rise along the spine from below the line, then reverse through the
+            // narrow upper loop into the fuller lower one. The waist touches the
+            // spine in both hands, including after the exit has been tapered.
+            // At superscript sizes a narrow upper eye can become a single dot.
+            'β' if size <= 16. => (self.cap, 0.72, &[
+                &[(1, 34), (8, -10), (11, -64), (12, -101), (38, -101),
+                  (67, -104), (62, -79), (59, -62), (8, -53),
+                  (43, -63), (65, -38), (83, -8), (46, -1), (21, 5), (4, -12)]
+            ]),
+            'β' if joined => (self.cap, 0.72, &[
+                &[(1, 34), (10, -13), (11, -66), (12, -98), (35, -100),
+                  (58, -105), (56, -82), (54, -66), (8, -57),
+                  (38, -65), (61, -40), (85, -8), (44, -1), (20, 4), (5, -13)]
+            ]),
+            'β' => (self.cap, 0.72, &[
+                &[(0, 32), (9, 8), (10, -49), (11, -86), (29, -99),
+                  (54, -119), (50, -84), (49, -62), (8, -50),
+                  (40, -61), (53, -43), (75, -14), (46, -7), (22, 1), (6, -10)]
+            ]),
             'γ' if joined => (self.lower, 0.97, &[
                 &[(0, -80), (11, -99), (21, -81), (43, -55), (49, -11), (57, 23), (42, 44),
                   (28, 58), (31, 31), (34, 8), (51, -15), (75, -51), (94, -95)]
@@ -111,11 +130,46 @@ impl MathPen {
                 &[(1, -98), (17, -106), (28, -73), (41, -31), (57, -9), (64, 2), (73, -3)],
                 &[(37, -57), (22, -26), (2, -1)]
             ]),
-            // Curl the end of the crossbar directly into the first leg.
+            // The bar leads into a shorter left leg or leaves the page in a
+            // quick flick; the right leg turns outward as the nib lifts.
+            'π' if size <= 16. => (self.lower, if joined { 1.06 } else { 1.14 }, &[
+                &[(0, -82), (29, -98), (56, -90), (79, -85), (106, -95)],
+                &[(26, -88), (26, -38), (2, -2)],
+                &[(86, -88), (78, -42), (81, -22), (85, 0), (104, -8)]
+            ]),
             'π' if joined => (self.lower, 1.06, &[
-                &[(0, -78), (14, -98), (43, -92), (67, -89), (103, -99), (69, -90), (33, -89),
-                  (33, -53), (18, -2)],
-                &[(80, -92), (67, -42), (72, -19), (77, 1), (95, -9)]
+                &[(1, -66), (6, -91), (37, -86), (80, -78), (104, -98)],
+                &[(32, -85), (34, -59), (24, -32), (19, -17), (10, -10)],
+                &[(78, -84), (63, -48), (69, -18), (75, 7), (102, -11)]
+            ]),
+            'π' => (self.lower, 1.14, &[
+                &[(0, -76), (12, -93), (39, -92), (78, -87), (110, -97)],
+                &[(33, -89), (33, -35), (10, 0)],
+                &[(79, -91), (67, -55), (70, -26), (72, -8), (95, -18)]
+            ]),
+            // Let one side of the oval carry more weight and cross it at a
+            // different level. Keep two counters so theta cannot become oval o.
+            'θ' if joined => (self.cap, 0.66, &[
+                &[(37, -98), (13, -102), (9, -65), (1, -20), (20, -5),
+                  (37, 10), (54, -29), (74, -85), (51, -98), (44, -102), (35, -98)],
+                &[(7, -44), (33, -45), (62, -56)]
+            ]),
+            'θ' => (self.cap, 0.66, &[
+                &[(27, -96), (8, -92), (7, -52), (3, -12), (20, -2),
+                  (44, 10), (58, -42), (75, -99), (42, -100), (33, -101), (26, -95)],
+                &[(7, -55), (34, -65), (64, -62)]
+            ]),
+            // A low, off-centre reversal separates the lobes. One hand lifts
+            // the narrower left lobe; the other leaves the right exit shorter.
+            'ω' if joined => (self.lower, 1.24, &[
+                &[(26, -88), (5, -66), (9, -31), (13, 5), (32, -7),
+                  (49, -19), (50, -61), (47, -19), (65, -3),
+                  (87, 14), (105, -22), (123, -53), (111, -97)]
+            ]),
+            'ω' => (self.lower, 1.24, &[
+                &[(20, -95), (0, -60), (8, -24), (16, 11), (40, -5),
+                  (65, -18), (67, -67), (59, -41), (68, -22),
+                  (85, 8), (103, -11), (123, -34), (114, -79)]
             ]),
             'ϖ' => (self.lower, 1.19, &[
                 &[(0, -85), (25, -99), (57, -94), (85, -92), (116, -100)],
@@ -180,16 +234,34 @@ mod tests {
     const CAPITALS: &str = "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ";
     const LOWERCASE: &str = "αβγδεζηθικλμνξοπρστυφχψω";
 
-    fn has_eye(mask: &GrayImage) -> bool {
-        // White border is the exterior. A second connected patch of uninked
-        // pixels can only be the eye enclosed at the script kappa's joint.
+    fn enclosed_spaces(mask: &GrayImage) -> u32 {
+        // The added white border joins all exterior pixels into one region.
         let white = GrayImage::from_fn(mask.width() + 2, mask.height() + 2, |x, y| {
             let outside = x == 0 || y == 0 || x > mask.width() || y > mask.height();
             Luma([u8::from(outside || mask[(x - 1, y - 1)][0] < 96)])
         });
         connected_components(&white, Connectivity::Four, Luma([0]))
             .iter()
-            .any(|&id| id > 1)
+            .copied()
+            .max()
+            .unwrap_or(1)
+            - 1
+    }
+
+    fn max_ink_runs(mask: &GrayImage) -> usize {
+        (mask.height() / 2..mask.height() * 3 / 4)
+            .map(|y| {
+                let mut starts = 0;
+                let mut in_ink = false;
+                for x in 0..mask.width() {
+                    let marked = mask[(x, y)][0] >= 96;
+                    starts += usize::from(marked && !in_ink);
+                    in_ink = marked;
+                }
+                starts
+            })
+            .max()
+            .unwrap_or(0)
     }
 
     #[test]
@@ -216,6 +288,25 @@ mod tests {
                 },
             )
             .unwrap();
+            // Exercise all four hands directly; neighbouring positions in a
+            // seeded document need not visit them in numerical order.
+            for size in [14., 18., 22., 36., 64.] {
+                for hand in 0..4 {
+                    let draw = |c| {
+                        loose
+                            .pen
+                            .quick_greek(c, size, Some(hand))
+                            .unwrap()
+                            .unwrap()
+                            .mask
+                    };
+                    for c in ['β', 'θ'] {
+                        assert!(enclosed_spaces(&draw(c)) >= 2, "{name} {size} {hand} {c}");
+                    }
+                    assert!(max_ink_runs(&draw('π')) >= 2, "{name} {size} {hand} π");
+                    assert!(max_ink_runs(&draw('ω')) >= 3, "{name} {size} {hand} ω");
+                }
+            }
             for size in [18., 36., 64.] {
                 for position in 0..4 {
                     let mut draw = |c| {
@@ -273,7 +364,7 @@ mod tests {
                     }
                     if size == 64. {
                         assert!(
-                            has_eye(&draw('ϰ').mask),
+                            enclosed_spaces(&draw('ϰ').mask) > 0,
                             "{name} {size} script kappa lost its eye"
                         );
                     }

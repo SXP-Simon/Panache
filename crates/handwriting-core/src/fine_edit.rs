@@ -244,7 +244,21 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
     // Existing keys end in a boolean. Preserve them for old drafts, and keep
     // adjustments anchored to the glyph bounds of their original math style.
     if p.math_writing_style == crate::MathWritingStyle::Loose {
-        hash.update(b"math-loose-3");
+        // The revised lowercase strokes move the crop edges used for local
+        // transforms. Drafts without those letters still use the same crops.
+        // Circuit labels can still contain TeX commands at this point.
+        let revised = text.contains(['β', 'π', 'ω', 'θ'])
+            || text.split('\\').skip(1).any(|command| {
+                matches!(
+                    command.split(|c: char| !c.is_ascii_alphabetic()).next(),
+                    Some("beta" | "pi" | "omega" | "theta")
+                )
+            });
+        hash.update(if revised {
+            b"math-loose-4"
+        } else {
+            b"math-loose-3"
+        });
     }
     format!("{:x}", hash.finalize())
 }
@@ -252,6 +266,32 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
 #[cfg(test)]
 mod layout_version_tests {
     use super::*;
+
+    #[test]
+    fn only_revised_loose_letters_retire_the_previous_crop_key() {
+        let p = Parameters {
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Parameters::default()
+        };
+        for (text, changed) in [
+            ("βπ", true),
+            ("ωθ", true),
+            (r"\theta_0", true),
+            ("旧稿 ∃ξ∈A, ϐϖϑΩ", false),
+            (r"\vartheta \picture", false),
+        ] {
+            let mut previous = Sha256::new();
+            previous.update(LayoutVersion::CURRENT.prefix());
+            previous.update(text.as_bytes());
+            previous.update([0, 0, 0]);
+            previous.update(b"math-loose-3");
+            assert_eq!(
+                document_key(text, &p) != format!("{:x}", previous.finalize()),
+                changed,
+                "{text}"
+            );
+        }
+    }
 
     #[test]
     fn loose_edits_have_their_own_key_and_no_legacy_layout() {
