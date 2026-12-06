@@ -111,8 +111,9 @@ impl MathPen {
         &self,
         letter: Letter,
         size: f32,
-        variant: Option<u8>,
+        gesture: Option<super::super::PenGesture>,
     ) -> Result<Glyph> {
+        let variant = gesture.map(|g| g.hand);
         let mut paths: Vec<Vec<(f32, f32)>> = Vec::new();
         let width;
         match letter {
@@ -175,6 +176,9 @@ impl MathPen {
             }
         }
         self.style_paths(size, width, self.axis * size, &mut paths, variant);
+        if self.variable_contact && gesture.is_some() {
+            return self.draw_contact(self.thickness(size), width + size * 0.08, &paths, gesture);
+        }
         self.draw_variant(size, width + size * 0.08, &paths, variant)
     }
 }

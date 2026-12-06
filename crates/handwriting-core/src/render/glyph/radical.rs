@@ -322,8 +322,16 @@ impl Glyphs<'_> {
             let mut path = vec![(start.0 + left * inset, start.1)];
             let end = end - right * inset;
             if self.layout_version >= crate::fine_edit::LayoutVersion::Fine15 {
-                self.touch_at('―', ordinal)
-                    .extend_rule(&mut path, end, size);
+                let touch = self.touch_at('―', ordinal);
+                touch.extend_rule(&mut path, end, size);
+                if self.pen.variable_contact {
+                    return self.pen.draw_contact(
+                        self.pen.thickness(size),
+                        advance,
+                        &[path],
+                        Some(touch),
+                    );
+                }
             } else {
                 path.push((end, start.1));
             }
@@ -374,6 +382,14 @@ impl Glyphs<'_> {
                     &mut path,
                     (join.0 + span * 0.5, join.1 + mid_y),
                     (end, join.1 + end_y),
+                );
+            }
+            if self.pen.variable_contact {
+                return self.pen.draw_contact(
+                    pen.diameter,
+                    right as f32 + size * 0.08,
+                    &[path],
+                    Some(variant),
                 );
             }
             if current {

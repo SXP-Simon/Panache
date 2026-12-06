@@ -40,9 +40,12 @@ impl MathPen {
         &self,
         c: char,
         size: f32,
-        variant: Option<u8>,
+        gesture: Option<crate::render::glyph::PenGesture>,
     ) -> Result<Option<Glyph>> {
-        let Some(hand) = variant else { return Ok(None) };
+        let Some(touch) = gesture else {
+            return Ok(None);
+        };
+        let hand = touch.hand;
         let Some((scale, width, strokes)) = self.quick_greek_strokes(c, size, hand) else {
             return Ok(None);
         };
@@ -53,6 +56,11 @@ impl MathPen {
             .map(|stroke| quadratic_stroke(stroke, height))
             .collect();
         self.style_paths(size, width, self.axis * size, &mut paths, Some(hand));
+        if self.variable_contact {
+            return self
+                .draw_contact(self.thickness(size), width + size * 0.08, &paths, gesture)
+                .map(Some);
+        }
         self.draw_shaped(size, width + size * 0.08, &paths)
             .map(Some)
     }
@@ -320,7 +328,14 @@ mod tests {
                     let draw = |c| {
                         loose
                             .pen
-                            .quick_greek(c, size, Some(hand))
+                            .quick_greek(
+                                c,
+                                size,
+                                Some(crate::render::glyph::PenGesture {
+                                    hand,
+                                    ..Default::default()
+                                }),
+                            )
                             .unwrap()
                             .unwrap()
                             .mask
@@ -352,10 +367,20 @@ mod tests {
                         {
                             let paper = draw(latin);
                             assert_eq!(
-                                (g.mask, g.top, g.advance),
-                                (paper.mask, paper.top, paper.advance),
+                                (g.mask.dimensions(), g.left, g.top, g.advance),
+                                (
+                                    paper.mask.dimensions(),
+                                    paper.left,
+                                    paper.top,
+                                    paper.advance
+                                ),
                                 "{name} {size} {c} lost the shape of the paper face"
                             );
+                            for (&a, &b) in g.mask.iter().zip(paper.mask.iter()) {
+                                assert_eq!(a == 0, b == 0);
+                                assert_eq!(a == 255, b == 255);
+                                assert!(a.abs_diff(b) <= 54);
+                            }
                         }
                     }
                     for (left, right) in [

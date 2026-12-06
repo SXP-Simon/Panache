@@ -54,6 +54,7 @@ pub(super) struct MathPen {
     pub(super) root: super::radical::RootShape,
     pub naturalness: f32,
     pub seed: u64,
+    pub(super) variable_contact: bool,
     pub(super) legacy_mask: bool,
     pub(super) legacy_shaped_strokes: bool,
 }
@@ -313,7 +314,20 @@ impl MathPen {
         advance: f32,
         paths: &[Vec<(f32, f32)>],
     ) -> Result<Glyph> {
-        let radius = (diameter + 1.) * 0.5;
+        self.draw_contact(diameter, advance, paths, None)
+    }
+
+    pub(super) fn draw_contact(
+        &self,
+        diameter: f32,
+        advance: f32,
+        paths: &[Vec<(f32, f32)>],
+        touch: Option<super::PenGesture>,
+    ) -> Result<Glyph> {
+        // Subpixel writing has little room for modulation. Keep the reference
+        // nib (including its font-dependent weight) as the centre of the range.
+        let depth = diameter * ((diameter - 0.7) / 0.9).clamp(0., 1.);
+        let radius = (diameter + touch.map_or(0., |_| depth * 0.14) + 1.) * 0.5;
         let mut points = paths.iter().flatten();
         let Some(first) = points.next() else {
             return Ok(Glyph::empty(advance));
@@ -327,7 +341,7 @@ impl MathPen {
         let height = (y1 + radius).ceil() as i32 - top + 1;
         Glyphs::check_size(width as u32, height as u32)?;
         let mut mask = GrayImage::new(width as u32, height as u32);
-        for path in paths {
+        for (stroke, path) in paths.iter().enumerate() {
             // A subpixel tap (the dots in ÷) can fall between four pixels.
             // Center only that isolated mark, retaining the same round nib.
             let (tx, ty) = if let [a, b] = path.as_slice()
@@ -340,6 +354,12 @@ impl MathPen {
                 (0., 0.)
             };
             let local = |(x, y): (f32, f32)| (x - left as f32 + tx, y - top as f32 + ty);
+            if let Some(touch) = touch {
+                super::stroke::draw_contact_path(
+                    &mut mask, path, local, diameter, depth, touch, stroke,
+                );
+                continue;
+            }
             for pair in path.windows(2) {
                 super::stroke::round_segment(
                     &mut mask,

@@ -331,8 +331,9 @@ fn loose_fractions_keep_one_continuous_rule_between_each_pair_of_operands() {
                                     .sum::<u32>()
                             };
                             assert!(
-                                pressure(right - 2).abs_diff(pressure((left + right) / 2)) < 40,
-                                "{name}/{size}/{index}: nonuniform pen width in {formula}"
+                                (pressure(right - 2).abs_diff(pressure((left + right) / 2)) as f32)
+                                    < 40. + 0.20 * gs.pen.thickness(size) * 255.,
+                                "{name}/{size}/{index}: excessive change in pen width in {formula}"
                             );
                         }
                     }

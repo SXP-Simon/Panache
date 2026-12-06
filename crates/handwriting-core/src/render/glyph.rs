@@ -147,6 +147,7 @@ impl<'a> Glyphs<'a> {
         }
         self.layout_version = version;
         self.pen.legacy_mask = version.legacy_mask();
+        self.pen.variable_contact = version >= crate::fine_edit::LayoutVersion::Fine17;
         self.pen.legacy_shaped_strokes = version == crate::fine_edit::LayoutVersion::Fine11
             && self.math_writing_style == crate::MathWritingStyle::Loose;
     }
@@ -192,7 +193,7 @@ impl<'a> Glyphs<'a> {
         use pen::greek::GlyphSource;
         let glyph = if let Some(glyph) = self.pen.loose_operator(c, size, gesture)? {
             glyph
-        } else if let Some(glyph) = self.pen.quick_greek(c, size, variant)? {
+        } else if let Some(glyph) = self.pen.quick_greek(c, size, gesture)? {
             glyph
         } else {
             match pen::greek::source(
@@ -201,8 +202,8 @@ impl<'a> Glyphs<'a> {
                 self.layout_version,
                 variant.is_some(),
             ) {
-                GlyphSource::Pen(letter) => self.pen.draw_greek(letter, size, variant)?,
-                GlyphSource::Font(c) => {
+                GlyphSource::Pen(letter) => self.pen.draw_greek(letter, size, gesture)?,
+                GlyphSource::Font(font_char) => {
                     if matches!(c, '√' | '∛' | '∜')
                         && (gesture.is_some()
                             || self.layout_version >= crate::fine_edit::LayoutVersion::Fine14)
@@ -221,7 +222,15 @@ impl<'a> Glyphs<'a> {
                     } else if let Some(glyph) = self.pen.symbol(c, size, variant)? {
                         glyph
                     } else {
-                        self.font_glyph(c, size, uses_latin)?
+                        let mut glyph = self.font_glyph(font_char, size, uses_latin)?;
+                        if let Some(touch) = gesture
+                            && self.pen.variable_contact
+                            && PenGesture::uses_contact(c)
+                            && self.book.for_char(font_char).lookup_glyph_index(font_char) != 0
+                        {
+                            touch.adjust_outline(&mut glyph.mask, self.pen.thickness(size));
+                        }
+                        glyph
                     }
                 }
             }

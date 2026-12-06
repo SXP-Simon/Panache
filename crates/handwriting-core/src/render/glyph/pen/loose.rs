@@ -418,6 +418,11 @@ impl MathPen {
             *y += axis;
         }
         self.style_paths(size, w, axis, &mut paths, Some(hand));
+        if self.variable_contact && PenGesture::uses_contact(c) {
+            return self
+                .draw_contact(self.thickness(size), w + size * 0.08, &paths, Some(gesture))
+                .map(Some);
+        }
         self.draw_shaped(size, w + size * 0.08, &paths).map(Some)
     }
 
