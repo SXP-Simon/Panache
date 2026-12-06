@@ -162,6 +162,27 @@ fn whitespace_disambiguates_literal_slashes_from_fractions() {
     }
 }
 #[test]
+fn prepared_nested_quotients_preserve_both_fraction_operands() {
+    let a = Node::Char('a');
+    let b = Node::Char('b');
+    let c = Node::Char('c');
+    let d = Node::Char('d');
+    let ab = Node::Fraction(vec![a.clone()], vec![b.clone()]);
+    let cd = Node::Fraction(vec![c.clone()], vec![d]);
+    assert_eq!(
+        text::parse("a/((b)/(c))"),
+        [Node::Fraction(
+            vec![a],
+            vec![Node::Fraction(vec![b], vec![c])]
+        )]
+    );
+    assert_eq!(
+        text::parse("((a)/(b))/((c)/(d))"),
+        [Node::Fraction(vec![ab.clone()], vec![cd.clone()])]
+    );
+    assert_eq!(text::parse("a/b (c)/(d)"), [ab, Node::Char(' '), cd]);
+}
+#[test]
 fn protected_urls_dates_paths_and_code_remain_literal() {
     for source in [
         "https://example.com/a/b/x_1/√(x)",

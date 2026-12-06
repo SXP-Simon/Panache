@@ -254,7 +254,14 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       end = _commandEnd(line, end, name, arity, conversion?.packages);
     }
     final raw = line.substring(start, end);
-    out.write((conversion?.formula ?? _formula)(raw) ?? raw);
+    final value = (conversion?.formula ?? _formula)(raw);
+    if (value == null) {
+      out.write(raw);
+    } else {
+      final operand = const {'frac', 'dfrac', 'tfrac', 'sqrt'}.contains(name) ||
+          (match[3] != null && (value.contains('^(') || value.contains('_(')));
+      out.write(operand ? groupDivisionOperand(line, start, end, value) : value);
+    }
     cursor = end;
   }
   out.write(line.substring(cursor));
