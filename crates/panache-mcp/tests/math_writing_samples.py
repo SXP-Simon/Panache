@@ -28,14 +28,14 @@ EXAMPLES = {
 FONTS = [("李国夫手写体.ttf", 44), ("青叶手写体.ttf", 22), ("霞鹜文楷.ttf", 36)]
 
 
-async def render(client, markdown, font, size, mode, seed=23):
+async def render(client, markdown, font, size, mode, seed=23, *, line_spacing=128):
     style = {"font": font, "font_size": size, "seed": seed, "transparent_background": True}
     if mode is not None:
         style["math_writing_style"] = mode
     saved = await call(client, "save_section", markdown=markdown, style=style)
     draft = saved.structuredContent["draft_id"]
     tuned = await call(client, "tune_handwriting", draft_id=draft, expected_revision=1, changes={
-        "width": 1200, "height": 340, "line_spacing": 128, "paper": "plain",
+        "width": 1200, "height": 340, "line_spacing": line_spacing, "paper": "plain",
         "left_margin": 24, "right_margin": 24, "top_margin": 24, "bottom_margin": 24,
         "word_spacing": 1, "word_spacing_sigma": 0, "line_spacing_sigma": 0,
         "font_size_sigma": 0, "perturb_theta_sigma": 0, "perturb_x_sigma": 0,

@@ -26,6 +26,7 @@ Rust 引擎负责分式、根式、上下标、重音、二维手写表格和纸
 
 - 量词和关系式可用 `∃ξ∈(a,c)`、`∀x∉A` 对照。速写的存在量词可以在回折时带出中横，也可以先落右脊再补短横。重复书写时会出现不同笔势，保留否定斜线和比较符的第二横。
 - 希腊字母可用 `γ ν υ`（下伸、尖底、圆底）、`θ ϑ`、`φ ϕ` 和 `ρ ϱ` 对读。`Α`、`Ρ` 等与拉丁字母同形的字沿用所选纸张字体的同形笔迹，原文仍保留希腊码位。`Σ`、`σ`、词尾 `ς` 和带上下限的求和 `∑` 分别排版。求和号可以一笔圆折，也可以先写短顶横，再落下折。常用集合符、箭头、乘积、积分和算术运算也参与笔形选择。
+- 观察连续笔迹时，可以在一行里重复写 `β π ω θ`。β 的上圈较紧，π 的两腿先后收笔，ω 的两瓣宽窄有别，θ 的横笔可高可低。上标、下标里的小 β 和 π 会多留一点空隙。
 - 潦草根号由一次轻顿接斜臂。四种笔势中，两种顶线水平，一种斜直，一种微弯；都盖到根内末字。短根式的根指数向起笔靠拢。分数线的起伏受分子和分母之间的留白约束。
 
 MCP 建稿可传 `save_section.style.math_writing_style="loose"`。改已有稿时传 `tune_handwriting.changes.math_writing_style="neat"` 或 `"loose"`。用 `describe_controls(group="typography", draft_id=…)` 可读当前有效值。该选择应用于整稿。正文和转写的公式共用字符的笔形，因此正文里的数学记号和代码里的 `+`、`=`、花括号也会随之变化。切换模式可能改变字框和换行，每种模式有独立的精调键。
@@ -36,7 +37,7 @@ MCP 建稿可传 `save_section.style.math_writing_style="loose"`。改已有稿�
 uv run --script crates/panache-mcp/tests/math_writing_samples.py /path/to/baseline-mcp /path/to/candidate-mcp app/web/prepare-text-worker.js
 ```
 
-逐字验收可用 `crates/panache-mcp/tests/greek_writing_atlas.py <候选 MCP> <worker> <输出目录> --previous-loose <上版 MCP>` 导出大小写、变体、拉丁对照及匿名识读图。根号对照使用 `crates/panache-mcp/tests/radical_hand_samples.py <上版 MCP> <候选 MCP> <worker> <输出目录>`。两个脚本均可通过 `uv run --script` 启动，图中墨迹取自真实 ZIP 导出，字号和种子标在图上。
+逐字验收可用 `crates/panache-mcp/tests/greek_writing_atlas.py <候选 MCP> <worker> <输出目录> --previous-loose <上版 MCP>` 导出大小写、变体、拉丁对照及匿名识读图。根号对照使用 `crates/panache-mcp/tests/radical_hand_samples.py <上版 MCP> <候选 MCP> <worker> <输出目录>`。课堂笔记对照用 `crates/panache-mcp/tests/greek_note_samples.py <上版 MCP> <候选 MCP> <worker> <输出目录>`，可生成整页、同字连写和匿名抄读图。以上脚本均可通过 `uv run --script` 启动，图中墨迹取自真实 ZIP 导出，字号和种子标在图上。
 
 ## 集合记号的手写字形
 
