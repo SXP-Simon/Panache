@@ -157,6 +157,14 @@ impl Adjustments {
 // primary font. Fine7 also adapts set notation. Fine8 recognizes more circuit unit labels.
 // Fine9 separates touching nested radical roofs. Fine10 preserves literal frames.
 // Fine11 distinguishes implicit delimiter spaces in upright circuit micro-units. Fine10 recognizes prepared literal code.
+// Fine12 matches the weight of a neat radical roof to its resized native hook.
+// Fine13 uses a uniform round pen for loose mathematical strokes.
+// Fine14 takes the radical's pen weight from the writing around it in both modes.
+// Fine15 gives loose fraction bars a continuous pen trajectory.
+// Fine16 continues a loose radical's hook into its own swept rule.
+// Fine17 varies round-nib contact along loose pen paths.
+// Fine18 changes loose hook, rule, integral and Greek return trajectories.
+// Fine19 keeps the drawn single strokes of loose ξ, ζ and ν together during placement.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -169,10 +177,18 @@ pub(crate) enum LayoutVersion {
     Fine9,
     Fine10,
     Fine11,
+    Fine12,
+    Fine13,
+    Fine14,
+    Fine15,
+    Fine16,
+    Fine17,
+    Fine18,
+    Fine19,
 }
 
 impl LayoutVersion {
-    pub(crate) const CURRENT: Self = Self::Fine11;
+    pub(crate) const CURRENT: Self = Self::Fine19;
 
     fn prefix(self) -> &'static [u8] {
         match self {
@@ -186,14 +202,48 @@ impl LayoutVersion {
             Self::Fine9 => b"panache-fine-9\0",
             Self::Fine10 => b"panache-fine-10\0",
             Self::Fine11 => b"panache-fine-11\0",
+            Self::Fine12 => b"panache-fine-12\0",
+            Self::Fine13 => b"panache-fine-13\0",
+            Self::Fine14 => b"panache-fine-14\0",
+            Self::Fine15 => b"panache-fine-15\0",
+            Self::Fine16 => b"panache-fine-16\0",
+            Self::Fine17 => b"panache-fine-17\0",
+            Self::Fine18 => b"panache-fine-18\0",
+            Self::Fine19 => b"panache-fine-19\0",
         }
     }
 
     pub(crate) fn for_document(text: &str, p: &Parameters) -> Self {
+        let has_radical = text.contains(['√', '∛', '∜']) || has_tex_command(text, &["sqrt"]);
+        if p.math_writing_style == crate::MathWritingStyle::Loose {
+            // Fine12 only changed neat roots. Loose edits saved before Fine13
+            // use Fine11 geometry and the stroke edition encoded in their key.
+            if p.fine_edit
+                && let Some(edits) = &p.fine_edits
+            {
+                for version in [
+                    Self::Fine19,
+                    Self::Fine18,
+                    Self::Fine17,
+                    Self::Fine16,
+                    Self::Fine15,
+                    Self::Fine14,
+                    Self::Fine13,
+                    Self::Fine11,
+                ] {
+                    if edits.key == layout_key(text, p, version.prefix()) {
+                        return version;
+                    }
+                }
+            }
+            return Self::Fine19;
+        }
         if p.fine_edit
             && let Some(edits) = &p.fine_edits
         {
             for version in [
+                Self::Fine12,
+                Self::Fine11,
                 Self::Fine10,
                 Self::Fine9,
                 Self::Fine8,
@@ -209,7 +259,11 @@ impl LayoutVersion {
                 }
             }
         }
-        Self::CURRENT
+        if has_radical {
+            Self::Fine14
+        } else {
+            Self::Fine11
+        }
     }
 
     pub(crate) fn legacy_mask(self) -> bool {
@@ -226,8 +280,35 @@ pub(crate) fn draft_keys(text: &str, p: &Parameters) -> (String, Option<String>)
     let version = LayoutVersion::for_document(text, p);
     (
         layout_key(text, p, version.prefix()),
-        (!version.legacy_mask()).then(|| layout_key(text, p, LayoutVersion::Fine3.prefix())),
+        (!version.legacy_mask() && p.math_writing_style == crate::MathWritingStyle::Neat)
+            .then(|| layout_key(text, p, LayoutVersion::Fine3.prefix())),
     )
+}
+
+fn has_tex_command(text: &str, names: &[&str]) -> bool {
+    text.split('\\').skip(1).any(|tail| {
+        let name = tail
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .next()
+            .unwrap_or_default();
+        names.contains(&name)
+    })
+}
+
+fn has_compact_slash(text: &str) -> bool {
+    text.match_indices('/').any(|(i, _)| {
+        let before = text[..i].chars().next_back();
+        let after = text[i + 1..].chars().next();
+        before.is_some_and(|c| !c.is_whitespace()) && after.is_some_and(|c| !c.is_whitespace())
+    })
+}
+
+fn has_fraction(text: &str) -> bool {
+    has_compact_slash(text)
+        || text.contains([
+            '½', '⅓', '⅔', '¼', '¾', '⅕', '⅖', '⅗', '⅘', '⅙', '⅚', '⅛', '⅜', '⅝', '⅞',
+        ])
+        || has_tex_command(text, &["frac", "dfrac", "tfrac"])
 }
 
 fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
@@ -239,12 +320,155 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
         u8::from(p.first_line_indent || p.monospaced),
         u8::from(p.layout_style == LayoutStyle::Homework),
     ]);
+    // Existing keys end in a boolean. Preserve them for old drafts, and keep
+    // adjustments anchored to the glyph bounds of their original math style.
+    if p.math_writing_style == crate::MathWritingStyle::Loose {
+        if [
+            LayoutVersion::Fine13,
+            LayoutVersion::Fine14,
+            LayoutVersion::Fine15,
+            LayoutVersion::Fine16,
+            LayoutVersion::Fine17,
+            LayoutVersion::Fine18,
+            LayoutVersion::Fine19,
+        ]
+        .iter()
+        .any(|v| version == v.prefix())
+        {
+            hash.update(b"math-loose-7");
+            return format!("{:x}", hash.finalize());
+        }
+        // A different ink crop changes the pivot for local glyph transforms.
+        // Keep the trial keys for documents outside each stroke revision.
+        // Circuit labels may contain TeX commands instead of Unicode letters.
+        let edition = if text.contains(['∃', '∄', 'Σ', 'ξ', '√', '∛', '∜'])
+            || has_tex_command(text, &["exists", "nexists", "Sigma", "xi", "sqrt"])
+        {
+            b"math-loose-6"
+        } else if has_fraction(text)
+            || text.contains(['π', 'θ'])
+            || has_tex_command(text, &["pi", "theta"])
+        {
+            b"math-loose-5"
+        } else if text.contains(['β', 'ω']) || has_tex_command(text, &["beta", "omega"]) {
+            b"math-loose-4"
+        } else {
+            b"math-loose-3"
+        };
+        hash.update(edition);
+    }
     format!("{:x}", hash.finalize())
 }
 
 #[cfg(test)]
 mod layout_version_tests {
     use super::*;
+
+    #[test]
+    fn saved_loose_fractions_replay_their_previous_rule() {
+        for (text, old) in [
+            ("(a+b)/(c+d)", LayoutVersion::Fine13),
+            ("⅝", LayoutVersion::Fine13),
+            (r"\frac{x}{\sqrt{y}}", LayoutVersion::Fine14),
+            (r"\frac{x}{\sqrt{y}}", LayoutVersion::Fine15),
+            (r"\frac{x}{\sqrt{y}}", LayoutVersion::Fine16),
+            (r"\frac{x}{\sqrt{y}}", LayoutVersion::Fine17),
+        ] {
+            let mut p = Parameters {
+                fine_edit: true,
+                math_writing_style: crate::MathWritingStyle::Loose,
+                ..Parameters::default()
+            };
+            let key = layout_key(text, &p, old.prefix());
+            assert!(LayoutVersion::for_document(text, &p) >= LayoutVersion::Fine15);
+            assert_ne!(document_key(text, &p), key);
+            p.fine_edits = Some(Adjustments {
+                key: key.clone(),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(text, &p) == old);
+            assert_eq!(document_key(text, &p), key);
+        }
+    }
+
+    #[test]
+    fn saved_loose_edits_replay_their_original_stroke_editions() {
+        let p = Parameters {
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Parameters::default()
+        };
+        for (text, edition) in [
+            ("βω", "math-loose-4"),
+            ("θπ", "math-loose-5"),
+            ("指数 ½，正文 a/b", "math-loose-5"),
+            ("单位 kg / m", "math-loose-3"),
+            (r"\theta_0", "math-loose-5"),
+            (r"\frac{a}{b}", "math-loose-5"),
+            ("∃ξ∈A, ϐϖϑΩ", "math-loose-6"),
+            ("Σ，∄，∛x", "math-loose-6"),
+            (r"\sqrt[3]{x}", "math-loose-6"),
+            ("旧稿 ∑ ϐϖϑΩ", "math-loose-3"),
+            (r"\vartheta \picture", "math-loose-3"),
+        ] {
+            let mut expected = Sha256::new();
+            expected.update(LayoutVersion::Fine11.prefix());
+            expected.update(text.as_bytes());
+            expected.update([0, 0, 0]);
+            expected.update(edition);
+            let old_key = format!("{:x}", expected.finalize());
+            let saved = Parameters {
+                fine_edit: true,
+                fine_edits: Some(Adjustments {
+                    key: old_key.clone(),
+                    glyphs: vec![],
+                }),
+                ..p.clone()
+            };
+            assert_ne!(document_key(text, &p), old_key, "{text}");
+            assert_eq!(document_key(text, &saved), old_key, "{text}");
+            assert!(LayoutVersion::for_document(text, &saved) == LayoutVersion::Fine11);
+        }
+    }
+
+    #[test]
+    fn saved_greek_edits_use_their_original_stroke_placement() {
+        let text = "ξ ζ ν";
+        let mut p = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Default::default()
+        };
+        let original = layout_key(text, &p, LayoutVersion::Fine18.prefix());
+        assert_ne!(document_key(text, &p), original);
+        p.fine_edits = Some(Adjustments {
+            key: original.clone(),
+            glyphs: vec![],
+        });
+        assert_eq!(document_key(text, &p), original);
+        assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine18);
+    }
+
+    #[test]
+    fn loose_edits_do_not_reuse_neat_layout_keys() {
+        let text = "∃ξ∈A";
+        let mut params = Parameters {
+            fine_edit: true,
+            ..Parameters::default()
+        };
+        let neat = document_key(text, &params);
+        params.fine_edits = Some(Adjustments {
+            key: layout_key(text, &params, LayoutVersion::Fine6.prefix()),
+            glyphs: vec![],
+        });
+        params.math_writing_style = crate::MathWritingStyle::Loose;
+        let loose = document_key(text, &params);
+        assert_ne!(loose, neat);
+        assert!(LayoutVersion::for_document(text, &params) == LayoutVersion::Fine19);
+        assert_eq!(draft_keys(text, &params), (loose.clone(), None));
+        params.fine_edits.as_mut().unwrap().key = loose;
+        params.math_writing_style = crate::MathWritingStyle::Neat;
+        assert_eq!(document_key(text, &params), neat);
+    }
 
     #[test]
     fn layout_stays_legacy_only_with_a_matching_saved_key() {
@@ -293,7 +517,58 @@ mod layout_version_tests {
         let fine8 = layout_key(text, &params, LayoutVersion::Fine8.prefix());
         params.fine_edits.as_mut().unwrap().key = fine8.clone();
         assert_eq!(document_key(text, &params), fine8);
-        assert!(LayoutVersion::for_document("新内容", &params) == LayoutVersion::CURRENT);
+        assert!(LayoutVersion::for_document("新内容", &params) == LayoutVersion::Fine11);
+    }
+
+    #[test]
+    fn surrounding_pen_roots_keep_saved_edits_in_both_styles() {
+        use crate::MathWritingStyle::{Loose, Neat};
+        for (style, previous) in [
+            (Neat, LayoutVersion::Fine12),
+            (Loose, LayoutVersion::Fine13),
+        ] {
+            let mut p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Parameters::default()
+            };
+            let text = "√(x)";
+            let old = layout_key(text, &p, previous.prefix());
+            let current = document_key(text, &p);
+            let expected = if style == Loose {
+                LayoutVersion::Fine19
+            } else {
+                LayoutVersion::Fine14
+            };
+            assert!(LayoutVersion::for_document(text, &p) == expected);
+            assert_ne!(old, current);
+            p.fine_edits = Some(Adjustments {
+                key: old.clone(),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(text, &p) == previous);
+            assert_eq!(document_key(text, &p), old);
+            p.fine_edits.as_mut().unwrap().key = current.clone();
+            assert_eq!(document_key(text, &p), current);
+        }
+    }
+
+    #[test]
+    fn neat_radical_edits_replay_their_original_roof() {
+        for text in ["√(x)", "∛(x)", "∜(x)", r"\sqrt[3]{x}"] {
+            let mut params = Parameters {
+                fine_edit: true,
+                ..Parameters::default()
+            };
+            let saved = layout_key(text, &params, LayoutVersion::Fine11.prefix());
+            assert_ne!(document_key(text, &params), saved);
+            params.fine_edits = Some(Adjustments {
+                key: saved.clone(),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(text, &params) == LayoutVersion::Fine11);
+            assert_eq!(document_key(text, &params), saved);
+        }
     }
 }
 

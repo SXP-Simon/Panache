@@ -6,6 +6,8 @@ export 'render_parameter.dart';
 
 enum PaperStyle { blank, ruled, grid, dots }
 
+enum MathWritingStyle { neat, loose }
+
 class Settings {
   Settings();
   PngBlur pngBlur = PngBlur();
@@ -62,6 +64,7 @@ class Settings {
   bool strikethroughEnabled = false;
   String fill = '(0, 0, 0, 255)';
   String layoutStyle = 'standard';
+  MathWritingStyle mathWritingStyle = MathWritingStyle.neat;
   String? font;
   String? latinFont;
   int latinScale = 100;
@@ -109,6 +112,7 @@ class Settings {
     'pngBlur': pngBlur.toJson(),
     'fill': fill,
     'layoutStyle': layoutStyle,
+    'math_writing_style': mathWritingStyle.name,
     'font_option': font,
     'latin_font_option': latinFont,
     'latin_font_scale': latinScale,
@@ -139,6 +143,9 @@ class Settings {
     layoutStyle = (json['layoutStyle'] ?? json['layout_style']) == 'homework'
         ? 'homework'
         : 'standard';
+    mathWritingStyle = json['math_writing_style'] == 'loose'
+        ? MathWritingStyle.loose
+        : MathWritingStyle.neat;
     _restoreInkAndFont(json);
     firstLineIndent = json['first_line_indent'] == true;
     monospaced = json['monospaced'] == true;
@@ -222,6 +229,7 @@ class Settings {
     'full_preview': '$fullPreview',
     'ink_layers': 'true',
     'layout_style': layoutStyle,
+    'math_writing_style': mathWritingStyle.name,
     'isUnderlined': '$underlined',
     'enableEnglishSpacing': '$englishSpacing',
   };

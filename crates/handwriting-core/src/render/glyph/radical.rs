@@ -1,12 +1,22 @@
 //! 2026-10-24：根钩沿主字体的起笔/转折比例绘制，正文、根指数及顶线覆盖坐标保持不变。
-use super::{Glyph, Glyphs};
-use crate::Result;
+use super::{Glyph, Glyphs, PenGesture, PositionedGlyph};
+use crate::text::Node;
+use crate::{MathWritingStyle, Result};
 use image::{GrayImage, imageops::FilterType};
+
+mod native_roof;
+
+#[derive(Clone, Copy)]
+pub(super) struct RootPen {
+    size: f32,
+    diameter: f32,
+}
 
 pub(super) struct RootShape {
     start_y: f32,
     lead_y: f32,
     foot_x: f32,
+    neat: [(f32, f32); 5],
 }
 fn mean(values: impl Iterator<Item = f32>) -> f32 {
     let (sum, count) = values.fold((0.0, 0usize), |(sum, count), value| {
@@ -21,6 +31,7 @@ impl RootShape {
             start_y: 0.66,
             lead_y: 0.57,
             foot_x: 0.40,
+            neat: [(0., 0.66), (0.15, 0.52), (0.40, 1.), (0.72, 0.50), (1., 0.)],
         };
         if font.lookup_glyph_index('√') == 0 {
             return fallback;
@@ -54,19 +65,157 @@ impl RootShape {
             .filter(|p| (p.0 - lead_x).abs() <= 1.5)
             .map(|p| p.1)
             .fold(start_y, f32::min);
+        // Take the middle of the ascending stroke below the roof. A wide
+        // horizontal cap in the source font must not push its corner right.
+        let arm_x = |fraction: f32| {
+            let y = roof_y + (max_y - roof_y) * fraction;
+            mean(
+                ink.iter()
+                    .filter(|p| (p.1 - y).abs() <= 1.)
+                    .map(|p| p.0)
+                    .filter(|&x| x > foot),
+            )
+        };
+        let upper = arm_x(0.16);
+        let middle = arm_x(0.50);
+        let corner = upper + (upper - middle) * (0.16 / 0.34);
+        let mut neat = fallback.neat;
+        if corner.is_finite() && corner > foot && middle > foot {
+            let w = corner - min_x;
+            let h = max_y - roof_y;
+            // At the left shoulder and the bottom, opposite sides of a
+            // thick stroke can share a column. Use an interior landmark.
+            let shoulder = ink
+                .iter()
+                .filter(|p| p.0 >= min_x && p.0 < foot)
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some(&(sx, sy)) = shoulder {
+                neat = [
+                    (0., (start_y - roof_y) / h),
+                    ((sx - min_x) / w, (sy - roof_y) / h),
+                    ((foot - min_x) / w, 1.),
+                    ((middle - min_x) / w, 0.50),
+                    (1., 0.),
+                ];
+            }
+        }
         Self {
             start_y: ((start_y - roof_y) / (max_y - roof_y)).clamp(0.45, 0.83),
             lead_y: ((lead_y - roof_y) / (max_y - roof_y)).clamp(0.42, 0.82),
             foot_x: ((foot - min_x) / (roof_x - min_x)).clamp(0.26, 0.60),
+            neat,
         }
+    }
+
+    fn neat_hook(&self, offset: i32, stem: i32, top: i32, bottom: i32) -> Vec<(f32, f32)> {
+        self.neat
+            .iter()
+            .map(|&(x, y)| {
+                (
+                    (offset + 1) as f32 + x * (stem - 3) as f32,
+                    top as f32 + y * (bottom - 1 - top) as f32,
+                )
+            })
+            .collect()
+    }
+    fn written_hook(
+        &self,
+        size: f32,
+        offset: i32,
+        stem: i32,
+        vertical: std::ops::Range<i32>,
+        gesture: PenGesture,
+    ) -> Vec<(f32, f32)> {
+        let hand = usize::from(gesture.hand);
+        let width = (stem - 3) as f32;
+        let height = (vertical.end - vertical.start - 1).max(1) as f32;
+        let x = (offset + 1) as f32;
+        let bottom = (vertical.end - 1) as f32;
+        let top = vertical.start as f32;
+        let corner = x + width;
+        // Place the reversal under the shoulder for an upright hand, farther
+        // left for an oblique one. Keep the leading stroke low in both cases.
+        let stance =
+            [0.62, 0.38, 0.78, 0.46][hand] + (self.foot_x - 0.42) * 0.25 + 0.07 * gesture.entry();
+        let foot = x + width * stance;
+        let drop = (size * (0.155 + 0.034 * gesture.exit())).min(height * 0.23);
+        let lead = (drop * (1.04 + 0.24 * gesture.entry())).min(foot - x + 0.5);
+        let radius = (drop * 0.18).min((corner - foot) * 0.22);
+        let mut path = vec![(foot - lead, bottom - drop)];
+        quadratic_to(
+            &mut path,
+            (foot - 0.82 * lead, bottom - 0.34 * drop),
+            (foot - radius, bottom - 0.30 * radius),
+        );
+        quadratic_to(
+            &mut path,
+            (foot, bottom + 0.35 * radius),
+            (foot + radius * 0.19, bottom - radius),
+        );
+        // After changing direction the pen accelerates up the long arm. A
+        // compact shoulder releases into the horizontal with a level tangent.
+        let shoulder = (size * (0.055 + 0.018 * gesture.entry())).min(height * 0.12);
+        let rise = corner - foot;
+        quadratic_to(
+            &mut path,
+            (
+                foot + rise * (0.35 + 0.13 * gesture.exit()),
+                bottom - height * 0.48,
+            ),
+            (corner - shoulder, top + shoulder * 0.95),
+        );
+        quadratic_to(&mut path, (corner - shoulder * 0.60, top), (corner, top));
+        path
+    }
+
+    // A single low touch turns upward almost immediately. Limit it by the
+    // size of the writing as well as by the height of a short root.
+    fn quick_hook(
+        &self,
+        size: f32,
+        offset: i32,
+        stem: i32,
+        vertical: std::ops::Range<i32>,
+        gesture: PenGesture,
+    ) -> Vec<(f32, f32)> {
+        let hand = usize::from(gesture.hand);
+        let width = (stem - 3) as f32;
+        let height = (vertical.end - vertical.start) as f32;
+        let foot_ratio =
+            [0.18, 0.14, 0.20, 0.16][hand] + (self.foot_x - 0.42) * 0.15 + 0.045 * gesture.entry();
+        let foot = (
+            (offset + 1) as f32 + width * foot_ratio,
+            (vertical.end - 1) as f32,
+        );
+        let tap = (size
+            * ([0.072, 0.048, 0.10, 0.084][hand] + 0.024 * gesture.exit()).clamp(0.03, 0.10))
+        .min(height * 0.15);
+        let join = ((offset + stem - 2) as f32, vertical.start as f32);
+        let run = join.0 - foot.0;
+        let turn = (size * 0.095).min(height * 0.10);
+        let shoulder = (run * 0.23).min(turn);
+        let mut path = vec![
+            (foot.0 - (tap * 0.52).min(width * 0.22), foot.1 - tap),
+            foot,
+            (join.0 - shoulder, join.1 + turn),
+        ];
+        quadratic_to(&mut path, (join.0 - shoulder * 0.48, join.1), join);
+        path
     }
 }
 impl Glyph {
     // The hook is outside the body. Check the roof against the body's first
     // ink row at each column, including diagonal contact with the adjacent columns.
     pub(super) fn roof_lift(&self, body: &Self, body_x: i32) -> i32 {
+        self.lift_above(body, body_x, 0)
+    }
+
+    fn lift_above(&self, body: &Self, body_x: i32, y_offset: i32) -> i32 {
         let mut lift = 0;
-        for x in 0..body.mask.width() {
+        let left = (self.left - 1 - body_x - body.left).max(0) as u32;
+        let right =
+            (self.right() + 1 - body_x - body.left).clamp(0, body.mask.width() as i32) as u32;
+        for x in left..right {
             let Some(y) = (0..body.mask.height()).find(|&y| body.mask[(x, y)][0] >= 96) else {
                 continue;
             };
@@ -76,7 +225,7 @@ impl Glyph {
                     .rev()
                     .find(|&sy| self.mask[(sx as u32, sy)][0] >= 96)
                 {
-                    lift = lift.max(self.top + sy as i32 + 2 - (body.top + y as i32));
+                    lift = lift.max(self.top + y_offset + sy as i32 + 2 - (body.top + y as i32));
                 }
             }
         }
@@ -85,15 +234,262 @@ impl Glyph {
 }
 
 impl Glyphs<'_> {
-    pub(super) fn radical_stroke(
+    pub(super) fn clear_radical_index(
+        &self,
+        root: &Glyph,
+        mut index: Option<PositionedGlyph>,
+    ) -> Option<PositionedGlyph> {
+        if self.layout_version >= crate::fine_edit::LayoutVersion::Fine14
+            && let Some((glyph, x, y)) = &mut index
+        {
+            *y -= glyph.lift_above(root, -*x, *y);
+        }
+        index
+    }
+    pub(super) fn root_pen(&self, body: &[Node], size: f32) -> RootPen {
+        if self.layout_version < crate::fine_edit::LayoutVersion::Fine14 {
+            return RootPen {
+                size,
+                diameter: self.pen.thickness(size),
+            };
+        }
+        // Use the same writing sample as the diagram pen. Sampling once at
+        // 96px avoids rounding script-sized stems to whole-pixel widths.
+        let reference = |latin: bool| {
+            let selected = if latin { self.latin_font } else { None };
+            let factor = self.root_widths[usize::from(selected.is_some())].get_or_init(|| {
+                super::circuit::text_pen_width(
+                    selected.unwrap_or(self.book.primary()),
+                    96.,
+                    self.pen.thickness(96.),
+                ) / 96.
+            });
+            let scale = if latin { self.latin_scale } else { 1. };
+            factor * (size * scale).round()
+        };
+        let mut counts = [0u32; 2];
+        if self.latin_font.is_some() || self.latin_scale != 1. {
+            count_body_faces(body, self.latin_digits, &mut counts);
+        }
+        let diameter = match counts {
+            [_, 0] => reference(false),
+            [0, _] => reference(true),
+            [paper, latin] => {
+                (reference(false) * paper as f32 + reference(true) * latin as f32)
+                    / (paper + latin) as f32
+            }
+        };
+        RootPen {
+            size,
+            diameter: diameter.max(0.75),
+        }
+    }
+
+    pub(super) fn radical_stem(&self, size: f32, height: i32, body_width: u32) -> i32 {
+        if self.math_writing_style == MathWritingStyle::Loose {
+            // A taller radicand needs sideways travel for the fast rising arm.
+            // Cap it at one em so a stack of fractions never grows unbounded.
+            return (size * 0.07 + height as f32 * 0.51 + 3.)
+                .min(size)
+                .min(size * 0.50 + body_width as f32 * 0.40)
+                .round()
+                .max(10.) as i32;
+        }
+        (size * 0.46).round().max(10.) as i32
+    }
+    fn loose_root_hook(
         &self,
         size: f32,
         offset: i32,
         stem: i32,
-        top: i32,
-        bottom: i32,
-        right: i32,
+        vertical: std::ops::Range<i32>,
+        gesture: PenGesture,
+    ) -> Vec<(f32, f32)> {
+        if self.pen.freehand_turns {
+            self.pen
+                .root
+                .written_hook(size, offset, stem, vertical, gesture)
+        } else {
+            self.pen
+                .root
+                .quick_hook(size, offset, stem, vertical, gesture)
+        }
+    }
+
+    pub(super) fn standalone_radical(
+        &mut self,
+        c: char,
+        size: f32,
+        variant: Option<PenGesture>,
     ) -> Result<Glyph> {
+        let index: &[Node] = match c {
+            '∛' => &[Node::Char('3')],
+            '∜' => &[Node::Char('4')],
+            _ => &[],
+        };
+        let height = (self.pen.cap * size).round().max(2.) as i32;
+        let stem = (size * 0.48).round().max(4.) as i32;
+        let (offset, index_glyph) = self.radical_index(index, size, -height, height, 0)?;
+        // Without a radicand the standalone sign ends at the upstroke.
+        let hook = if let Some(gesture) = variant {
+            self.loose_root_hook(size, offset, stem, -height..0, gesture)
+        } else {
+            self.pen.root.neat_hook(offset, stem, -height, 0)
+        };
+        let advance = (offset + stem) as f32 + size * 0.08;
+        let hook = if self.pen.freehand_turns && variant.is_some() {
+            self.pen
+                .draw_contact(self.root_pen(&[], size).diameter, advance, &[hook], variant)?
+        } else if self.layout_version >= crate::fine_edit::LayoutVersion::Fine14 {
+            self.pen
+                .draw_round(self.root_pen(&[], size).diameter, advance, &[hook])?
+        } else {
+            self.pen.draw_shaped(size, advance, &[hook])?
+        };
+        let Some(index_glyph) = self.clear_radical_index(&hook, index_glyph) else {
+            return Ok(hook);
+        };
+        Self::compose(hook.advance, vec![index_glyph, (hook, 0, 0)], vec![])
+    }
+
+    pub(super) fn radical_index(
+        &mut self,
+        index: &[Node],
+        size: f32,
+        top: i32,
+        height: i32,
+        depth: usize,
+    ) -> Result<(i32, Option<PositionedGlyph>)> {
+        if index.is_empty() {
+            return Ok((0, None));
+        }
+        let idx = self.math_sequence_at(index, (size * 0.46).round().max(8.).min(size), depth)?;
+        let offset = (idx.mask.width() as i32 - (size * 0.16).round() as i32).max(0);
+        let inset = if self.math_writing_style == MathWritingStyle::Loose {
+            (size * 0.12).round() as i32
+        } else {
+            0
+        };
+        let x = inset - idx.left;
+        let y = top + (height as f32 * 0.34).round() as i32 - idx.bottom();
+        Ok((offset, Some((idx, x, y))))
+    }
+
+    pub(super) fn radical(
+        &mut self,
+        body: &[Node],
+        index: &[Node],
+        size: f32,
+        depth: usize,
+    ) -> Result<Glyph> {
+        let root_pen = self.root_pen(body, size);
+        let separate_roofs = index.is_empty()
+            && matches!(body, [Node::Radical(..)])
+            && self.layout_version >= crate::fine_edit::LayoutVersion::Fine9;
+        // A handwritten roof can drift toward any part of its body,
+        // including an accent's long overline or the top of a matrix.
+        let swept_roof = self.math_writing_style == MathWritingStyle::Loose
+            && self.layout_version >= crate::fine_edit::LayoutVersion::Fine16;
+        let body = self.math_sequence_at(body, size, depth + 1)?;
+        let gap = (size * 0.09).round().max(2.) as i32;
+        let top = body.top - gap;
+        let bottom = body.bottom().max(top + (size * 0.58).round() as i32);
+        let height = bottom - top;
+        let stem = self.radical_stem(size, height, body.mask.width());
+        let (offset, index_glyph) = self.radical_index(index, size, top, height, depth + 1)?;
+        let body_x = offset + stem + (size * 0.04).round().max(1.) as i32 - body.left;
+        let right = body_x + body.right() + gap;
+        let variant =
+            (self.math_writing_style == MathWritingStyle::Loose).then(|| self.symbol_gesture('√'));
+        let mut stroke =
+            self.radical_stroke(root_pen, offset, stem, top..bottom, right, variant)?;
+        if separate_roofs || swept_roof {
+            let lift = stroke.roof_lift(&body, body_x);
+            if lift > 0 {
+                stroke = self.radical_stroke(
+                    root_pen,
+                    offset,
+                    stem,
+                    top - lift..bottom,
+                    right,
+                    variant,
+                )?;
+            }
+        }
+        let mut children: Vec<_> = self
+            .clear_radical_index(&stroke, index_glyph)
+            .into_iter()
+            .collect();
+        children.push((body, body_x, 0));
+        children.push((stroke, 0, 0));
+        Self::compose((right + gap) as f32, children, vec![])
+    }
+
+    pub(super) fn radical_stroke(
+        &self,
+        pen: RootPen,
+        offset: i32,
+        stem: i32,
+        vertical: std::ops::Range<i32>,
+        right: i32,
+        variant: Option<PenGesture>,
+    ) -> Result<Glyph> {
+        let (top, bottom) = (vertical.start, vertical.end);
+        let size = pen.size;
+        let current = self.layout_version >= crate::fine_edit::LayoutVersion::Fine14;
+        if let Some(variant) = variant {
+            let hand = usize::from(variant.hand);
+            let mut path = self.loose_root_hook(size, offset, stem, vertical, variant);
+            let join = *path.last().expect("hook has an upstroke");
+            // The caller reserves this overhang past the last body pixel. A
+            // quick lift may use less of it while still covering the radicand.
+            let overhang = (size * 0.09).round().max(2.);
+            let end = right as f32 - (overhang * [0.85, 0.25, 0.95, 0.56][hand]).floor();
+            if self.layout_version >= crate::fine_edit::LayoutVersion::Fine16 {
+                // The rising arm has already turned onto the roof. Carry the
+                // same pen through the turn without a second touchdown.
+                variant.extend_rule(&mut path, end, size, self.pen.freehand_turns);
+            } else {
+                let span = end - join.0;
+                // Two hands carry the rule level. A third writes a straight incline;
+                // the last allows a slight bow.
+                let rise = (span * 0.10).min(size * 0.22);
+                let bow = (span * 0.028).min(size * 0.07);
+                let (mid_y, end_y) = match variant.hand {
+                    2 if variant.exit() >= -0.3 => (-rise * 0.5, -rise),
+                    3 if variant.exit() >= -0.3 => (-bow, bow * 0.35),
+                    _ => (0., 0.),
+                };
+                quadratic_to(
+                    &mut path,
+                    (join.0 + span * 0.5, join.1 + mid_y),
+                    (end, join.1 + end_y),
+                );
+            }
+            if self.pen.variable_contact {
+                return self.pen.draw_contact(
+                    pen.diameter,
+                    right as f32 + size * 0.08,
+                    &[path],
+                    Some(variant),
+                );
+            }
+            if current {
+                return self
+                    .pen
+                    .draw_round(pen.diameter, right as f32 + size * 0.08, &[path]);
+            }
+            return self
+                .pen
+                .draw_shaped(size, right as f32 + size * 0.08, &[path]);
+        }
+        if current {
+            let mut hook = self.pen.root.neat_hook(offset, stem, top, bottom);
+            hook.push((right as f32, top as f32));
+            return self
+                .pen
+                .draw_round(pen.diameter, right as f32 + size * 0.08, &[hook]);
+        }
         if let Some(glyph) = self.native_radical(size, offset, stem, top, bottom, right)? {
             return Ok(glyph);
         }
@@ -151,40 +547,47 @@ impl Glyphs<'_> {
             return Ok(None);
         };
         // 2026-10-24：仅适配根钩占用区域，保留字体原始笔触与粗细变化，不能重新描成细折线。
-        let mask = image::imageops::resize(
+        let mut mask = image::imageops::resize(
             &source,
             (stem - 3).max(2) as u32,
             (bottom - top).max(2) as u32,
             FilterType::Triangle,
         );
-        let contact = mask
-            .enumerate_pixels()
-            .filter(|(_, _, p)| p[0] >= 32)
-            .min_by_key(|(x, y, _)| (*y, std::cmp::Reverse(*x)))
-            .map(|(x, y, _)| (x as i32, y as i32));
-        let Some((cx, cy)) = contact else {
-            return Ok(None);
-        };
         let origin = offset + 1;
+        let bar = if self.layout_version >= crate::fine_edit::LayoutVersion::Fine12 {
+            let Some(bar) = native_roof::extend(&mut mask, origin, top, right)? else {
+                return Ok(None);
+            };
+            bar
+        } else {
+            let contact = mask
+                .enumerate_pixels()
+                .filter(|(_, _, p)| p[0] >= 32)
+                .min_by_key(|(x, y, _)| (*y, std::cmp::Reverse(*x)))
+                .map(|(x, y, _)| (x as i32, y as i32));
+            let Some((cx, cy)) = contact else {
+                return Ok(None);
+            };
+            let join = (origin + cx, top + cy);
+            if let Some(bar) = self.native_bar(size, join, right) {
+                bar
+            } else {
+                self.pen.draw(
+                    size,
+                    right as f32,
+                    &[vec![
+                        (join.0 as f32, join.1 as f32),
+                        (right as f32, top as f32),
+                    ]],
+                )?
+            }
+        };
         let hook = Glyph {
             mask,
             advance: stem as f32,
             left: origin,
             top,
             ink: true,
-        };
-        let join = (origin + cx, top + cy);
-        let bar = if let Some(bar) = self.native_bar(size, join, right) {
-            bar
-        } else {
-            self.pen.draw(
-                size,
-                right as f32,
-                &[vec![
-                    (join.0 as f32, join.1 as f32),
-                    (right as f32, top as f32),
-                ]],
-            )?
         };
         Self::compose(
             right as f32 + size * 0.08,
@@ -230,6 +633,51 @@ impl Glyphs<'_> {
             })
             .mask,
         )
+    }
+}
+
+// Operators and indices do not select the text face of a radical. A bounded
+// sample of base letters/digits is enough to mix the two weights in a long sum.
+fn count_body_faces(nodes: &[Node], latin_digits: bool, counts: &mut [u32; 2]) {
+    for node in nodes {
+        if counts[0] + counts[1] >= 32 {
+            break;
+        }
+        match node {
+            Node::Char(c) if c.is_alphanumeric() => {
+                let latin = c.is_ascii_alphabetic() || (latin_digits && c.is_ascii_digit());
+                counts[usize::from(latin)] += 1;
+            }
+            Node::Radical(body, _)
+            | Node::Accent(body, _)
+            | Node::Boxed { body, .. }
+            | Node::Stack { base: body, .. } => count_body_faces(body, latin_digits, counts),
+            Node::Fraction(a, b) => {
+                count_body_faces(a, latin_digits, counts);
+                count_body_faces(b, latin_digits, counts);
+            }
+            Node::Table(table) => {
+                for cell in table.rows.iter().flatten() {
+                    count_body_faces(cell, latin_digits, counts);
+                    if counts[0] + counts[1] >= 32 {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn quadratic_to(path: &mut Vec<(f32, f32)>, control: (f32, f32), end: (f32, f32)) {
+    let start = *path.last().expect("stroke has a pen-down point");
+    for i in 1..=8 {
+        let t = i as f32 / 8.;
+        let u = 1. - t;
+        path.push((
+            u * u * start.0 + 2. * u * t * control.0 + t * t * end.0,
+            u * u * start.1 + 2. * u * t * control.1 + t * t * end.1,
+        ));
     }
 }
 
@@ -287,6 +735,27 @@ mod tests {
         };
 
         let current = gs.node(&formula[0], 24.).unwrap();
+        let ink = GrayImage::from_fn(current.mask.width(), current.mask.height(), |x, y| {
+            image::Luma([u8::from(current.mask[(x, y)][0] >= 96)])
+        });
+        use imageproc::region_labelling::{Connectivity, connected_components};
+        let labels = connected_components(&ink, Connectivity::Eight, image::Luma([0]));
+        let roof_labels = |x| {
+            let mut rows = (0..labels.height()).map(|y| labels[(x, y)][0]);
+            let outer = rows.find(|&id| id != 0).unwrap();
+            rows.find(|&id| id == 0).expect("white row between roofs");
+            let inner = rows.find(|&id| id != 0).unwrap();
+            assert_ne!(outer, inner, "nested roofs touch at column {x}");
+            (outer, inner)
+        };
+        let right = ink.width() - 7;
+        let roofs = roof_labels(right);
+        for x in ink.width() * 2 / 3..right {
+            assert_eq!(roof_labels(x), roofs, "discontinuous roof at column {x}");
+        }
+
+        gs.set_layout_version(crate::fine_edit::LayoutVersion::Fine11);
+        let previous = gs.node(&formula[0], 24.).unwrap();
         let control = gs.node(&formula[0], 56.).unwrap();
         gs.set_layout_version(crate::fine_edit::LayoutVersion::Fine8);
         let saved = gs.node(&formula[0], 24.).unwrap();
@@ -297,19 +766,20 @@ mod tests {
         assert_eq!(original.top, saved.top);
 
         assert_eq!(roof_profile(&saved), [true, true, true, true]);
-        assert_eq!(roof_profile(&current), [true, true, false, true]);
-        assert_eq!(current.bottom(), saved.bottom());
-        assert_eq!(current.advance, saved.advance);
+        assert_eq!(roof_profile(&previous), [true, true, false, true]);
+        assert_eq!(previous.bottom(), saved.bottom());
+        assert_eq!(previous.advance, saved.advance);
         assert_eq!(control.mask, saved_control.mask);
         assert_eq!(control.top, saved_control.top);
     }
+
     #[test]
     fn missing_native_root_keeps_a_natural_fallback_without_replacing_real_font_ink() {
         let book =
             FontBook::new(include_bytes!("../../../assets/PanacheMathScript.ttf"), &[]).unwrap();
         assert_eq!(book.primary().lookup_glyph_index('√'), 0);
-        let quiet = Glyphs::new(&book);
-        let natural = Glyphs::with_parameters(
+        let mut quiet = Glyphs::new(&book);
+        let mut natural = Glyphs::with_parameters(
             &book,
             &Parameters {
                 perturb_x_sigma: 3.,
@@ -319,9 +789,15 @@ mod tests {
             },
         )
         .unwrap();
+        quiet.set_layout_version(crate::fine_edit::LayoutVersion::Fine13);
+        natural.set_layout_version(crate::fine_edit::LayoutVersion::Fine13);
         assert!(quiet.native_stroke('√', 54.).is_none());
-        let a = quiet.radical_stroke(54., 0, 25, -50, 0, 180).unwrap();
-        let b = natural.radical_stroke(54., 0, 25, -50, 0, 180).unwrap();
+        let a = quiet
+            .radical_stroke(quiet.root_pen(&[], 54.), 0, 25, -50..0, 180, None)
+            .unwrap();
+        let b = natural
+            .radical_stroke(natural.root_pen(&[], 54.), 0, 25, -50..0, 180, None)
+            .unwrap();
         assert_ne!(a.mask, b.mask);
         assert_eq!(a.advance, b.advance);
         assert!(a.mask.height().abs_diff(b.mask.height()) <= 2);
@@ -349,7 +825,7 @@ mod tests {
                     let top = -(size * factor) as i32;
                     let stem = (size * 0.46).round().max(10.) as i32;
                     for strength in [0., 1.] {
-                        let gs = Glyphs::with_parameters(
+                        let mut gs = Glyphs::with_parameters(
                             &book,
                             &Parameters {
                                 perturb_x_sigma: strength * 3.,
@@ -359,8 +835,16 @@ mod tests {
                             },
                         )
                         .unwrap();
+                        gs.set_layout_version(crate::fine_edit::LayoutVersion::Fine13);
                         let g = gs
-                            .radical_stroke(size, 4, stem, top, 0, stem + size as i32 * 4)
+                            .radical_stroke(
+                                gs.root_pen(&[], size),
+                                4,
+                                stem,
+                                top..0,
+                                stem + size as i32 * 4,
+                                None,
+                            )
                             .unwrap();
                         let ink: HashSet<_> = g
                             .mask
@@ -428,3 +912,9 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod loose_tests;
+
+#[cfg(test)]
+mod text_pen_tests;

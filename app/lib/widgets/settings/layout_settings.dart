@@ -187,6 +187,30 @@ Widget fontSettings(
       settings.latinDigits,
       (value) => settings.latinDigits = value,
     ),
+    DropdownButtonFormField<MathWritingStyle>(
+      key: ValueKey('math-writing-style-${fields.settingsRevision}'),
+      initialValue: settings.mathWritingStyle,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: l.mathWritingStyle,
+        prefixIcon: const Icon(Icons.functions),
+        helperText: l.mathWritingStyleHint,
+        helperMaxLines: 3,
+      ),
+      items: [
+        DropdownMenuItem(
+          value: MathWritingStyle.neat,
+          child: Text(l.mathWritingNeat),
+        ),
+        DropdownMenuItem(
+          value: MathWritingStyle.loose,
+          child: Text(l.mathWritingLoose),
+        ),
+      ],
+      onChanged: fields.edited<MathWritingStyle?>((value) {
+        if (value != null) settings.mathWritingStyle = value;
+      }),
+    ),
     if (showInkColor)
       Align(
         alignment: AlignmentDirectional.centerStart,

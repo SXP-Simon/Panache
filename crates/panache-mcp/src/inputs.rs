@@ -63,6 +63,11 @@ pub struct Style {
     pub paper: Paper,
     /// RGB hex color, e.g. #302c30.
     pub ink: String,
+    /// Whole-draft stroke adjustment for text and math, in paper-space px. Positive thickens,
+    /// negative thins, and zero (default) keeps the selected pen. Use steps of 0.1 px.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -2, max = 2))]
+    pub ink_thickness: Option<f64>,
     /// Export the ink alone on a transparent canvas for PNG previews and ZIP assets. PDF includes the paper.
     pub transparent_background: bool,
     /// Pixels at the paper's native resolution (794 × 1123 for presets). Accepted range 16–72.
@@ -74,6 +79,10 @@ pub struct Style {
     /// Slightly vary letter size and tilt. Defaults on for new homework. Use false for the usual, steadier variation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relaxed_handwriting: Option<bool>,
+    /// Math symbols, operators, Greek letters and radicals. Choose loose for scratch calculations
+    /// or hurried lecture notes, neat (default) for a clean copy or handout.
+    /// Independent of relaxed_handwriting, which varies overall letter size and tilt.
+    pub math_writing_style: handwriting_core::MathWritingStyle,
     /// Use the manuscript pen color, opacity, thickness and softness for embedded illustrations.
     /// New homework enables this by default. Existing labels inside the image keep their drawn shapes.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -92,10 +101,12 @@ impl Default for Style {
             font: "霞鹜文楷.ttf".into(),
             paper: Paper::Plain,
             ink: "#302c30".into(),
+            ink_thickness: None,
             transparent_background: false,
             font_size: 34,
             homework: false,
             relaxed_handwriting: None,
+            math_writing_style: Default::default(),
             illustration_uses_pen: None,
             seed: u32::from_le_bytes(Uuid::new_v4().as_bytes()[..4].try_into().unwrap()),
         }
@@ -287,7 +298,8 @@ pub struct Tune {
     pub draft_id: String,
     /// Current revision returned by list_drafts or the last edit.
     pub expected_revision: u32,
-    /// Pass controls under changes, e.g. {"perturb_theta_sigma":0.07}. Group objects from describe_controls also work inside changes. Null restores a control.
+    /// For math strokes use {"math_writing_style":"loose"} (scratch work) or "neat" (clean copy).
+    /// For overall letter tilt use {"perturb_theta_sigma":0.07}. Group objects from describe_controls also work inside changes. Null restores a control.
     #[serde(default)]
     pub changes: serde_json::Map<String, serde_json::Value>,
 }
@@ -342,6 +354,8 @@ pub struct Read {
     /// With trajectory, return only annotations from this source.
     pub feedback_origin: Option<FeedbackOrigin>,
     /// Default excerpt omits inline image bytes; summary omits text; source reads exact Markdown.
+    /// In text views, style is the creation style and controls contains revision overrides.
+    /// For effective math_writing_style use describe_controls(group="typography", draft_id, revision).
     pub view: Option<ReadView>,
     pub draft_id: String,
     /// Omit for latest.

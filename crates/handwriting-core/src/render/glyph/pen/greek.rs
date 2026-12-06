@@ -1,4 +1,7 @@
 //! Choose a primary-font glyph or a sampled pen stroke before applying the font fallback chain.
+mod quick;
+mod returning;
+
 use super::{Glyph, MathPen, Stroke, is_li_guofu, quadratic_stroke};
 use crate::{Result, fine_edit::LayoutVersion, fonts::visible_glyph};
 use fontdue::Font;
@@ -39,8 +42,17 @@ pub(in crate::render::glyph) fn source(
     font: &Font,
     c: char,
     version: LayoutVersion,
+    loose: bool,
 ) -> GlyphSource {
     use GlyphSource::{Font, Pen};
+    // Use the paper face for capitals with the same handwritten skeleton as a
+    // Latin letter, even if its Greek cmap is missing. Source text stays Greek.
+    if loose
+        && let Some(alias) = quick::same_shape(c)
+        && visible_glyph(font, alias)
+    {
+        return Font(alias);
+    }
     let letter = match c {
         'Ω' | 'Ω' => Letter::Omega,
         'μ' | 'µ' => Letter::Mu,
@@ -74,7 +86,7 @@ pub(in crate::render::glyph) fn source(
         };
     }
 
-    if is_li_guofu(font) {
+    if loose || is_li_guofu(font) {
         return Pen(letter);
     }
     if visible_glyph(font, c) {
@@ -96,7 +108,13 @@ pub(in crate::render::glyph) fn source(
 }
 
 impl MathPen {
-    pub(in crate::render::glyph) fn draw_greek(&self, letter: Letter, size: f32) -> Result<Glyph> {
+    pub(in crate::render::glyph) fn draw_greek(
+        &self,
+        letter: Letter,
+        size: f32,
+        gesture: Option<super::super::PenGesture>,
+    ) -> Result<Glyph> {
+        let variant = gesture.map(|g| g.hand);
         let mut paths: Vec<Vec<(f32, f32)>> = Vec::new();
         let width;
         match letter {
@@ -158,8 +176,11 @@ impl MathPen {
                     .collect();
             }
         }
-        self.slant_paths(self.axis * size, &mut paths);
-        self.draw(size, width + size * 0.08, &paths)
+        self.style_paths(size, width, self.axis * size, &mut paths, variant);
+        if self.variable_contact && gesture.is_some() {
+            return self.draw_contact(self.thickness(size), width + size * 0.08, &paths, gesture);
+        }
+        self.draw_variant(size, width + size * 0.08, &paths, variant)
     }
 }
 
@@ -279,7 +300,7 @@ mod tests {
         bytes.extend_from_slice(&[0; 4]);
         let font = FontBook::load(&bytes).unwrap();
         assert_eq!(
-            source(&font, 'α', LayoutVersion::Fine6),
+            source(&font, 'α', LayoutVersion::Fine6, false),
             GlyphSource::Font('α')
         );
     }
@@ -303,7 +324,7 @@ mod tests {
             let book = FontBook::new(&bytes, &[]).unwrap();
             let mut glyphs = Glyphs::new(&book);
             for c in "ΩΩμµΔαβπθϑφϕλεϵρϱσΣωτζψΦ".chars() {
-                let choice = source(book.primary(), c, LayoutVersion::Fine6);
+                let choice = source(book.primary(), c, LayoutVersion::Fine6, false);
                 let expected_font = if native.contains(c) {
                     Some(c)
                 } else if aliases.contains(c) {
@@ -319,7 +340,8 @@ mod tests {
                     );
                     if let Some(actual_char) = expected_font {
                         assert_eq!(choice, GlyphSource::Font(actual_char), "{name} {c}");
-                        let raw = glyphs.font_glyph(actual_char, size, false).unwrap();
+                        let raw = Glyphs::rasterize_font_glyph(book.primary(), actual_char, size)
+                            .unwrap();
                         assert_eq!(
                             (g.mask, g.advance, g.top, g.left),
                             (raw.mask, raw.advance, raw.top, raw.left)
@@ -332,7 +354,10 @@ mod tests {
                     let drawn =
                         matches!(c, 'Ω' | 'Ω' | 'μ' | 'µ') && version == LayoutVersion::Fine5;
                     assert_eq!(
-                        matches!(source(book.primary(), c, version), GlyphSource::Pen(_)),
+                        matches!(
+                            source(book.primary(), c, version, false),
+                            GlyphSource::Pen(_)
+                        ),
                         drawn
                     );
                 }

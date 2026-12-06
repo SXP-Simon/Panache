@@ -153,6 +153,63 @@ async def mixed_script_sample(client):
     assert png(await call(client, "preview_handwriting", **key)) == primary
 
 
+async def math_writing_sample(client):
+    markdown = r"$\exists \xi \in A, f(\xi)=\sqrt{x+1}$"
+    style = {"font": "李国夫手写体.ttf", "seed": 31, "relaxed_handwriting": False}
+    mode = "math_writing_style"
+    def arguments(**extra):
+        return {"markdown": markdown, "style": {**style, **extra}}
+
+    saved = (await call(client, "save_section", **arguments())).structuredContent
+    default_key = {"draft_id": saved["draft_id"]}
+    described = (await call(client, "describe_controls", **default_key, group="typography")).structuredContent
+    assert described["values"][mode] == "neat"
+    assert described["controls"][mode]["values"] == ["neat", "loose"]
+    neat = png(await call(client, "preview_handwriting", **default_key))
+    invalid = await client.call_tool("save_section", arguments(**{mode: "fast"}))
+    assert invalid.isError
+
+    created = (await call(client, "save_section", **arguments(**{mode: "loose"}))).structuredContent
+    key = {"draft_id": created["draft_id"]}
+    loose = png(await call(client, "preview_handwriting", **key))
+    assert loose != neat
+    assert (await call(client, "read_section", **key, view="summary")).structuredContent["style"][mode] == "loose"
+    await call(client, "tune_handwriting", **key, expected_revision=1, changes={"typography": {mode: "neat"}})
+    assert png(await call(client, "preview_handwriting", **key)) == neat
+    await call(client, "tune_handwriting", **key, expected_revision=2, changes={mode: None})
+    assert png(await call(client, "preview_handwriting", **key)) == loose
+    rejected = await client.call_tool("tune_handwriting", {**key, "expected_revision": 3, "changes": {mode: "fast"}})
+    assert rejected.isError
+
+    for value in (-2.1, 0.25, 2.1):
+        assert (await client.call_tool("save_section", arguments(ink_thickness=value))).isError
+    weighted = (await call(client, "save_section", **arguments(
+        math_writing_style="loose", ink_thickness=0.6))).structuredContent
+    weighted_key = {"draft_id": weighted["draft_id"]}
+    async def ink_weight():
+        ink = await call(client, "describe_controls", **weighted_key, group="ink")
+        return ink.structuredContent["values"]["ink_thickness"]
+    assert await ink_weight() == 0.6
+    thick = png(await call(client, "preview_handwriting", **weighted_key))
+    assert thick != loose
+    await call(client, "tune_handwriting", **weighted_key, expected_revision=1,
+               changes={"ink_thickness": -0.4})
+    assert await ink_weight() == -0.4
+    thin = png(await call(client, "preview_handwriting", **weighted_key))
+    def darkness(png_bytes):
+        gray = Image.open(io.BytesIO(png_bytes)).convert("L")
+        return sum((255 - level) * count for level, count in enumerate(gray.histogram()))
+    assert darkness(thin) < darkness(loose) < darkness(thick)
+    await call(client, "tune_handwriting", **weighted_key, expected_revision=2,
+               changes={"ink_thickness": None})
+    assert await ink_weight() == 0.6
+    assert png(await call(client, "preview_handwriting", **weighted_key)) == thick
+    await call(client, "tune_handwriting", **weighted_key, expected_revision=3,
+               changes={mode: "neat"})
+    assert await ink_weight() == 0.6
+    return key, neat
+
+
 async def handwriting_variation_sample(client):
     markdown = "样品 A 的质量为 12.5 g。"
     saved = (await call(client, "save_section", markdown=markdown, style={"seed": 17})).structuredContent
@@ -390,6 +447,9 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
                 "export_handwriting",
             } | (RSI_TOOLS if rsi_enabled else set())
             assert ("start_rsi_task" in info.instructions) == rsi_enabled
+            assert "style.math_writing_style=loose" in info.instructions
+            save_tool = next(tool for tool in tools.tools if tool.name == "save_section")
+            assert "math_writing_style" in json.dumps(save_tool.inputSchema)
             assert any("rsi_task_id" in t.inputSchema.get("properties", {}) for t in tools.tools) == rsi_enabled
             assert any("rsi_decision_id" in t.inputSchema.get("properties", {}) for t in tools.tools) == rsi_enabled
             listed = await call(client, "list_fonts")
@@ -503,6 +563,7 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
             )
             assert failed.isError
             await mixed_script_sample(client)
+            math_key, math_neat = await math_writing_sample(client)
             await handwriting_variation_sample(client)
             await placement_pixels(client)
             await glyph_target_text(client)
@@ -720,6 +781,12 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
             groups = (await call(client, "describe_controls")).structuredContent[
                 "groups"
             ]
+            historical = (await call(client, "describe_controls", **math_key, revision=2,
+                                     group="typography")).structuredContent
+            assert historical["values"]["math_writing_style"] == "neat"
+            archived = (await call(client, "export_handwriting", **math_key, revision=2, format="zip")).structuredContent
+            with ZipFile(archived["path"]) as math_pages:
+                assert math_pages.read("0.png") == math_neat
             assert set(groups) == {"layout", "typography", "ink", "variation", "strike", "camera"}
             ink = (
                 await call(client, "describe_controls", group="ink")

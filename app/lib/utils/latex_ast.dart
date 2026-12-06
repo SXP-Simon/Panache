@@ -116,7 +116,7 @@ String renderLatexNode(
       renderLatexNode(v, depth + 1, m ?? mode);
   if (n == null) return '';
   if (n is SymbolNode) return _symbol(n.symbol);
-  if (n is EquationRowNode) return n.children.map(child).join();
+  if (n is EquationRowNode) return _rowParts(n.children, child).join();
   if (n is StyleNode) return _styled(n, child);
   if (n is FracNode) return _fraction(n, child);
   if (n is SqrtNode) return _root(n, child);
@@ -144,8 +144,74 @@ String renderLatexNode(
 
 typedef _Child = String Function(GreenNode?, [String?]);
 
+// Match the same unspaced operands as the Rust slash parser. For a bare TeX
+// command the neighboring structured operand may still be in source notation.
+const _operandChars = r'\p{L}\p{N}.%⁺⁻⁼⁽⁾₊₋₌₍₎';
+final _afterCompactSlash = RegExp('(?<=[$_operandChars)}]/)', unicode: true);
+final _beforeCompactSlash = RegExp(
+  '/(?:[$_operandChars(√∛∜]|'
+  r'\\(?:[dt]?frac|sqrt)(?![A-Za-z]))',
+  unicode: true,
+);
+final _afterDenominator = RegExp('(?<=/[$_operandChars]*)', unicode: true);
+
+String groupDivisionOperand(String source, int start, int end, String value) {
+  if (_afterCompactSlash.matchAsPrefix(source, start) != null) {
+    return '($value)';
+  }
+  final numerator = _beforeCompactSlash.matchAsPrefix(source, end) != null;
+  final operand = numerator ? '($value)' : value;
+  // Separate a/b from the following factor, so b(c) cannot become the
+  // denominator when a/b is immediately followed by (c)/(d).
+  final needsBoundary =
+      (start > 0 && source[start - 1] == '/') ||
+      value.startsWith('(') ||
+      _fractions.containsValue(value);
+  return needsBoundary && _afterDenominator.matchAsPrefix(source, start) != null
+      ? ' $operand'
+      : operand;
+}
+
+bool _structuredOperand(GreenNode? node, String value) => switch (node) {
+  FracNode() || SqrtNode() => true,
+  MultiscriptsNode() =>
+    value.contains('^(') ||
+        value.contains('_(') ||
+        _structuredOperand(node.base, value),
+  EquationRowNode() when node.children.length == 1 => _structuredOperand(
+    node.children.single,
+    value,
+  ),
+  StyleNode() when node.children.length == 1 => _structuredOperand(
+    node.children.single,
+    value,
+  ),
+  _ => false,
+};
+
+List<String> _rowParts(List<GreenNode?> items, _Child child) {
+  final parts = items.map(child).toList();
+  if (!parts.any((part) => part.contains('/'))) return parts;
+  // Alignment markers are invisible here but split independent cells.
+  final spans = [
+    for (var i = 0; i < items.length; i++)
+      if (items[i] case SpaceNode(alignerOrSpacer: true)) ' ' else parts[i],
+  ];
+  final source = spans.join();
+  var offset = 0;
+  for (var i = 0; i < parts.length; i++) {
+    final value = parts[i];
+    final end = offset + spans[i].length;
+    if (_structuredOperand(items[i], value)) {
+      parts[i] = groupDivisionOperand(source, offset, end, value);
+    }
+    offset = end;
+  }
+  return parts;
+}
+
 String _styled(StyleNode n, _Child child) {
-  final body = n.children.map(child).join();
+  final body = _rowParts(n.children, child).join();
   final family = n.optionsDiff.mathFontOptions?.fontFamily;
   if (family == 'AMS') return _blackboard(body);
   if (family == 'Caligraphic') return calligraphicCapitals(body);
@@ -352,10 +418,12 @@ String _equationArray(EquationArrayNode n, String mode, _Child child) {
 }
 
 String _casesRow(List<GreenNode?> items, _Child child) {
+  final parts = _rowParts(items, child);
   final cells = <String>[];
   var cell = StringBuffer();
   var inside = false;
-  for (final item in items) {
+  for (var i = 0; i < items.length; i++) {
+    final item = items[i];
     if (item is SpaceNode && item.alignerOrSpacer) {
       if (inside) {
         cells.add(cell.toString());
@@ -363,7 +431,7 @@ String _casesRow(List<GreenNode?> items, _Child child) {
       }
       inside = !inside;
     } else if (inside) {
-      cell.write(child(item));
+      cell.write(parts[i]);
     }
   }
   // A row without & has only its opening aligner. The engine still expects
@@ -378,6 +446,7 @@ String _casesRow(List<GreenNode?> items, _Child child) {
 }
 
 String _alignedRow(List<GreenNode?> items, _Child child) {
+  final parts = _rowParts(items, child);
   var columns = 0;
   final out = StringBuffer();
   for (var i = 0; i < items.length; i++) {
@@ -386,7 +455,7 @@ String _alignedRow(List<GreenNode?> items, _Child child) {
       columns++;
       if (columns.isEven && i + 1 < items.length) out.write('  ');
     } else {
-      out.write(child(item));
+      out.write(parts[i]);
     }
   }
   return out.toString();

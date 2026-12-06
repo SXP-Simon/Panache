@@ -210,6 +210,18 @@ void main() {
                   .top,
             ),
           );
+          final mathStyle = find.text(l.mathWritingNeat).hitTestable();
+          await tester.scrollUntilVisible(
+            mathStyle,
+            180,
+            scrollable: scrollable,
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(mathStyle);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(l.mathWritingLoose).last);
+          await tester.pumpAndSettle();
+          expect(settings.mathWritingStyle, MathWritingStyle.loose);
           final layout = find.text(l.sizeSpacing);
           await tester.scrollUntilVisible(
             layout,

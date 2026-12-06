@@ -25,6 +25,26 @@ const CONTAINS: Stroke = &[
     (53, 45),
     (90, 33),
 ];
+// A brisk membership sign is a single open bowl and a separate dash.
+// One hand clips its entrance; the other lets the bar run across the turn.
+const OPEN_MEMBER: Stroke = &[
+    (65, -44),
+    (29, -32),
+    (15, -9),
+    (-3, 22),
+    (24, 34),
+    (45, 44),
+    (77, 31),
+];
+const HOOKED_MEMBER: Stroke = &[
+    (73, -30),
+    (49, -48),
+    (23, -25),
+    (-5, 3),
+    (8, 25),
+    (21, 44),
+    (64, 28),
+];
 const SQUARE_CUP: Stroke = &[
     (6, -49),
     (4, -10),
@@ -94,6 +114,7 @@ impl MathPen {
         c: char,
         size: f32,
         version: LayoutVersion,
+        variant: Option<u8>,
     ) -> Result<Option<Glyph>> {
         if version < LayoutVersion::Fine7 {
             return Ok(None);
@@ -110,7 +131,13 @@ impl MathPen {
             '∖' => &[(10, -46), (41, -9), (77, 41)],
             _ => return Ok(None),
         };
-        if !is_li_guofu(font) && visible_glyph(font, c) {
+        let member = matches!(c, '∈' | '∋' | '∉' | '∌');
+        let stroke = match (member, variant) {
+            (true, Some(0 | 2)) => OPEN_MEMBER,
+            (true, Some(_)) => HOOKED_MEMBER,
+            _ => stroke,
+        };
+        if variant.is_none() && !is_li_guofu(font) && visible_glyph(font, c) {
             return Ok(None);
         }
 
@@ -135,7 +162,12 @@ impl MathPen {
         let mut paths = vec![quadratic_stroke(stroke, height)];
         match c {
             '∈' | '∉' | '∋' | '∌' => {
-                paths.push(quadratic_stroke(&[(5, -5), (40, -7), (78, -5)], height))
+                let bar = match variant {
+                    Some(0 | 2) => &[(-3, 7), (30, 4), (73, -2)],
+                    Some(_) => &[(4, 5), (26, 2), (48, -3)],
+                    None => &[(5, -5), (40, -7), (78, -5)],
+                };
+                paths.push(quadratic_stroke(bar, height))
             }
             '⊎' | '⨄' => {
                 paths.push(quadratic_stroke(&[(28, -8), (44, -9), (59, -8)], height));
@@ -216,7 +248,12 @@ impl MathPen {
         for (_, y) in paths.iter_mut().flatten() {
             *y += axis;
         }
-        self.slant_paths(axis, &mut paths);
-        self.draw(size, width + size * 0.08, &paths).map(Some)
+        self.style_paths(size, width, axis, &mut paths, variant);
+        let advance = width + size * 0.08;
+        if variant.is_some() {
+            self.draw_shaped(size, advance, &paths).map(Some)
+        } else {
+            self.draw(size, advance, &paths).map(Some)
+        }
     }
 }

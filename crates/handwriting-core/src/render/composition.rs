@@ -49,7 +49,8 @@ impl<'a> UnitComposer<'a> {
             && unit.len() > 1
             && unit.iter().all(|node| matches!(node, Node::Char(_)))
         {
-            let (advance, children) = glyphs.sequence_parts(unit, size, 0)?;
+            glyphs.begin_unit(index);
+            let (advance, children) = glyphs.sequence_parts(unit, size, 0, false)?;
             let glyph = Glyphs::compose(advance, children.clone(), vec![])?;
             let parts = fine::Parts::new(&glyph, children, node_index, self.source);
             (glyph, Some(parts))

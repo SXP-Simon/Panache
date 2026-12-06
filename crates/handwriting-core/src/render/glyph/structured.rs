@@ -12,13 +12,15 @@ impl Glyphs<'_> {
         depth: usize,
     ) -> Result<Glyph> {
         let label_size = (size * 0.62).round().max(8.).min(size);
-        let above = self.sequence_at(&arrow.above, label_size, depth + 1)?;
-        let below = self.sequence_at(&arrow.below, label_size, depth + 1)?;
+        let above = self.math_sequence_at(&arrow.above, label_size, depth + 1)?;
+        let below = self.math_sequence_at(&arrow.below, label_size, depth + 1)?;
         let pad = (size * 0.24).max(4.);
         let width = (size * 1.15)
             .max(16.)
             .max(above.mask.width().max(below.mask.width()) as f32 + 2. * pad);
-        let shaft = self.pen.arrow(arrow.kind, size, width)?;
+        let variant = (self.math_writing_style == crate::MathWritingStyle::Loose)
+            .then(|| self.next_symbol_variant());
+        let shaft = self.pen.arrow(arrow.kind, size, width, variant)?;
         Self::annotate(shaft, above, below, size)
     }
 
@@ -31,9 +33,9 @@ impl Glyphs<'_> {
         depth: usize,
     ) -> Result<Glyph> {
         let label_size = (size * 0.60).round().max(8.).min(size);
-        let base = self.sequence_at(base, size, depth + 1)?;
-        let above = self.sequence_at(above, label_size, depth + 1)?;
-        let below = self.sequence_at(below, label_size, depth + 1)?;
+        let base = self.math_sequence_at(base, size, depth + 1)?;
+        let above = self.math_sequence_at(above, label_size, depth + 1)?;
+        let below = self.math_sequence_at(below, label_size, depth + 1)?;
         Self::annotate(base, above, below, size)
     }
 

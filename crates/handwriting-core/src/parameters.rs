@@ -29,6 +29,15 @@ pub enum LayoutStyle {
     Standard,
     Homework,
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "local-fonts", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum MathWritingStyle {
+    #[default]
+    Neat,
+    Loose,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PaperPattern {
@@ -51,6 +60,8 @@ pub struct Parameters {
     pub camera: crate::export::CameraInput,
     #[serde(default)]
     pub layout_style: LayoutStyle,
+    #[serde(default)]
+    pub math_writing_style: MathWritingStyle,
     #[serde(default)]
     pub paper_pattern: Option<PaperPattern>,
     #[serde(default)]
@@ -124,6 +135,7 @@ impl Default for Parameters {
             png_finish: None,
             camera: Default::default(),
             layout_style: LayoutStyle::Standard,
+            math_writing_style: MathWritingStyle::Neat,
             paper_pattern: None,
             latin_font: None,
             latin_digits: false,
@@ -228,6 +240,11 @@ impl Parameters {
             None | Some("standard") => LayoutStyle::Standard,
             Some("homework") => LayoutStyle::Homework,
             _ => return Err(Error::new("invalid_parameter", "layout_style")),
+        };
+        p.math_writing_style = match f.get("math_writing_style").map(String::as_str) {
+            None | Some("neat") => MathWritingStyle::Neat,
+            Some("loose") => MathWritingStyle::Loose,
+            _ => return Err(Error::new("invalid_parameter", "math_writing_style")),
         };
         p.underlined = boolean(f, "isUnderlined", false)?;
         p.paper_pattern = match f.get("paper_pattern").map(String::as_str) {
@@ -384,5 +401,51 @@ impl Parameters {
     // 2026-10-12：保留 Python 入口对右边距的字距补偿。
     pub fn effective_right_margin(&self) -> f32 {
         self.right_margin - self.word_spacing * 2.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn math_style_agrees_across_forms_and_saved_parameters() {
+        let mut saved = serde_json::to_value(Parameters::default()).unwrap();
+        assert_eq!(
+            saved
+                .as_object_mut()
+                .unwrap()
+                .remove("math_writing_style")
+                .unwrap(),
+            "neat"
+        );
+        assert_eq!(
+            serde_json::from_value::<Parameters>(saved)
+                .unwrap()
+                .math_writing_style,
+            MathWritingStyle::Neat
+        );
+        let mut form = HashMap::new();
+        assert_eq!(
+            Parameters::from_form(&form).unwrap().math_writing_style,
+            MathWritingStyle::Neat
+        );
+        for (name, style) in [
+            ("neat", MathWritingStyle::Neat),
+            ("loose", MathWritingStyle::Loose),
+        ] {
+            form.insert("math_writing_style".into(), name.into());
+            let params = Parameters::from_form(&form).unwrap();
+            assert_eq!(params.math_writing_style, style);
+            assert_eq!(
+                serde_json::to_value(params).unwrap()["math_writing_style"],
+                name
+            );
+        }
+        form.insert("math_writing_style".into(), "unknown".into());
+        assert_eq!(
+            Parameters::from_form(&form).unwrap_err().code,
+            "invalid_parameter"
+        );
     }
 }

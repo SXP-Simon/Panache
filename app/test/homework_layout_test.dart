@@ -43,9 +43,11 @@ void main() {
         ..background = Upload('paper.png', Uint8List(0));
       addTearDown(workspace.dispose);
       workspace.settings.font = '云烟体.ttf';
+      workspace.settings.values['ink_thickness'] = '-0.4';
       final before = Map<String, String>.of(workspace.settings.values);
       final background = workspace.background;
       workspace.settings.layoutStyle = 'homework';
+      workspace.settings.mathWritingStyle = MathWritingStyle.loose;
       workspace.edit();
       await workspace.persistDraft();
       expect(workspace.settings.values, before);
@@ -57,6 +59,7 @@ void main() {
       final restored = Settings()
         ..restore(saved['settings'] as Map<String, dynamic>);
       expect(restored.layoutStyle, 'homework');
+      expect(restored.mathWritingStyle, MathWritingStyle.loose);
       expect(restored.font, '云烟体.ttf');
       expect(
         restored.form(
@@ -69,9 +72,38 @@ void main() {
       final documents = WorkspaceDocuments(workspace);
       final exported = documents.exportPreset();
       workspace.settings.layoutStyle = 'standard';
+      workspace.settings.mathWritingStyle = MathWritingStyle.neat;
+      workspace.settings.values['ink_thickness'] = '0.7';
       documents.importPreset(Upload('preset.json', exported));
       expect(workspace.settings.layoutStyle, 'homework');
+      expect(workspace.settings.mathWritingStyle, MathWritingStyle.loose);
       expect(workspace.settings.values, before);
+    },
+  );
+  test(
+    'math writing mode reaches preview and export and restores old presets',
+    () {
+      final settings = Settings()
+        ..mathWritingStyle = MathWritingStyle.loose
+        ..values['ink_thickness'] = '-0.4'
+        ..smallPreset();
+      for (final (preview, pdf) in [
+        (true, false),
+        (false, true),
+        (false, false),
+      ]) {
+        final form = settings.form('∃ξ∈Σ', preview: preview, pdf: pdf);
+        expect(form['math_writing_style'], 'loose');
+        expect(form['ink_thickness'], '-0.4');
+      }
+      for (final preset in [
+        <String, dynamic>{},
+        {'math_writing_style': 'invalid'},
+      ]) {
+        settings.mathWritingStyle = MathWritingStyle.loose;
+        settings.restore(preset);
+        expect(settings.mathWritingStyle, MathWritingStyle.neat);
+      }
     },
   );
 }

@@ -675,7 +675,13 @@ fn render_planes(
                     is_native_diagram: matches!(node, Node::Circuit(_)),
                     is_text: unit.iter().all(|node| matches!(node, Node::Char(_))),
                     glyph: g,
-                    rigid: compound || cell.is_some(),
+                    // The loose forms of these letters are drawn in one stroke.
+                    // At small sizes the coverage mask may split that stroke
+                    // into separate cores. Move the whole letter like a script.
+                    rigid: compound || cell.is_some()
+                        || (fine_layout >= fine_edit::LayoutVersion::Fine19
+                            && p.math_writing_style == crate::MathWritingStyle::Loose
+                            && matches!(unit, [Node::Char('ξ' | 'ζ' | 'ν')])) ,
                     align_to_rulings: matches!(node, Node::Circuit(_) | Node::Table(_))
                         && (p.background_ruled || p.underlined || p.paper_pattern.is_some()),
                     x: x.round() as i32,

@@ -3,7 +3,7 @@ use super::{Circuit, Drawing, Glyphs, Point, PositionedGlyph, Result, TAU};
 use crate::{Error, text::circuit::Segment};
 
 // 取字形前景像素所在的最短横截面；在转折、交叉处用中位数抑制局部膨大。
-pub(super) fn pen_width(font: &fontdue::Font, size: f32, fallback: f32) -> f32 {
+pub(in crate::render::glyph) fn pen_width(font: &fontdue::Font, size: f32, fallback: f32) -> f32 {
     let sample_size = size.round().clamp(1., 96.);
     let mut widths = Vec::new();
     for c in ['B', 'n', '1', '十', '口'] {

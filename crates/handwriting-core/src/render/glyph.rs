@@ -4,8 +4,12 @@ use crate::{Error, Parameters, Result, text::Node};
 use image::{GrayImage, Luma};
 use std::collections::HashMap;
 mod circled;
+mod fraction;
+mod gesture;
+use gesture::PenGesture;
 mod pen;
 mod radical;
+mod source;
 mod stroke;
 pub(super) fn is_circled(c: char) -> bool {
     circled::number(c).is_some()
@@ -105,9 +109,13 @@ pub(super) struct Glyphs<'a> {
     latin_font: Option<&'static fontdue::Font>,
     latin_digits: bool,
     latin_scale: f32,
-    cache: HashMap<(char, u32), Glyph>,
+    root_widths: [std::cell::OnceCell<f32>; 2],
+    cache: HashMap<(char, u32, Option<PenGesture>), Glyph>,
+    unit_index: u64,
+    symbol_index: u64,
     cache_bytes: usize,
     pen: pen::MathPen,
+    math_writing_style: crate::MathWritingStyle,
     layout_version: crate::fine_edit::LayoutVersion,
     drawing_stream: u64,
 }
@@ -120,9 +128,13 @@ impl<'a> Glyphs<'a> {
             latin_font: None,
             latin_digits: false,
             latin_scale: 1.,
+            root_widths: Default::default(),
             cache: HashMap::new(),
+            unit_index: 0,
+            symbol_index: 0,
             cache_bytes: 0,
             pen: pen::MathPen::sample(book.primary()),
+            math_writing_style: crate::MathWritingStyle::Neat,
             layout_version: crate::fine_edit::LayoutVersion::CURRENT,
             drawing_stream: 0,
         }
@@ -131,11 +143,20 @@ impl<'a> Glyphs<'a> {
         self.pen.legacy_mask
     }
     pub(super) fn set_layout_version(&mut self, version: crate::fine_edit::LayoutVersion) {
+        if self.layout_version != version {
+            self.cache.clear();
+            self.cache_bytes = 0;
+        }
         self.layout_version = version;
         self.pen.legacy_mask = version.legacy_mask();
+        self.pen.freehand_turns = version >= crate::fine_edit::LayoutVersion::Fine18;
+        self.pen.variable_contact = version >= crate::fine_edit::LayoutVersion::Fine17;
+        self.pen.legacy_shaped_strokes = version == crate::fine_edit::LayoutVersion::Fine11
+            && self.math_writing_style == crate::MathWritingStyle::Loose;
     }
     pub fn with_parameters(book: &'a FontBook, p: &Parameters) -> Result<Self> {
         let mut glyphs = Self::new(book);
+        glyphs.math_writing_style = p.math_writing_style;
         glyphs.latin_font = p
             .latin_font
             .map(crate::fonts::LatinFont::load)
@@ -159,28 +180,12 @@ impl<'a> Glyphs<'a> {
             size
         };
         let size = size.clamp(1., 2048.).round();
-        let key = (c, size as u32);
+        let gesture = self.character_gesture(c);
+        let key = (c, size as u32, gesture);
         if let Some(g) = self.cache.get(&key) {
             return Ok(g.clone());
         }
-        use pen::greek::GlyphSource;
-        let glyph = match pen::greek::source(self.book.primary(), c, self.layout_version) {
-            GlyphSource::Pen(letter) => self.pen.draw_greek(letter, size)?,
-            GlyphSource::Font(c) => {
-                if let Some(glyph) = self.circled(c, size)? {
-                    glyph
-                } else if let Some(glyph) =
-                    self.pen
-                        .set_symbol(self.book.primary(), c, size, self.layout_version)?
-                {
-                    glyph
-                } else if let Some(glyph) = self.pen.symbol(c, size)? {
-                    glyph
-                } else {
-                    self.font_glyph(c, size, uses_latin)?
-                }
-            }
-        };
+        let glyph = self.draw_character(c, size, uses_latin, gesture)?;
         if self.cache.len() >= 1024 || self.cache_bytes + glyph.mask.len() > 8 * 1024 * 1024 {
             self.cache.clear();
             self.cache_bytes = 0;
@@ -189,29 +194,6 @@ impl<'a> Glyphs<'a> {
         self.cache.insert(key, glyph.clone());
         Ok(glyph)
     }
-    fn font_glyph(&self, c: char, size: f32, uses_latin: bool) -> Result<Glyph> {
-        let selected = match self.latin_font {
-            Some(font) if uses_latin && crate::fonts::visible_glyph(font, c) => font,
-            _ => self.book.for_char(c),
-        };
-        let (m, data) = selected.rasterize(c, size);
-        let advance = m.advance_width.max((m.xmin + m.width as i32) as f32);
-        let glyph = if m.width == 0 || m.height == 0 {
-            Glyph::empty(advance)
-        } else {
-            Self::check_size(m.width as u32, m.height as u32)?;
-            Glyph {
-                mask: GrayImage::from_raw(m.width as u32, m.height as u32, data).unwrap(),
-                advance,
-                left: m.xmin,
-                top: -(m.height as i32) - m.ymin,
-                ink: true,
-            }
-        };
-        // 2026-10-15：裁去栅格化器的空白外缘，避免间距由透明 padding 决定。
-        Ok(if glyph.ink { Self::trim(glyph) } else { glyph })
-    }
-
     fn trim(mut g: Glyph) -> Glyph {
         let mut bounds = (g.mask.width(), g.mask.height(), 0, 0);
         for (x, y, p) in g.mask.enumerate_pixels() {
@@ -342,9 +324,26 @@ impl<'a> Glyphs<'a> {
         rng
     }
 
-    pub fn unit(&mut self, nodes: &[Node], size: f32, index: usize) -> Result<Glyph> {
-        // 高位定位排版单元，低位区分其内嵌图表。预量宽和实际绘制从同一位置开始。
+    fn next_symbol_variant(&mut self) -> u8 {
+        // Use four cached hands. Re-measuring a unit replays the same strokes
+        // independently of cache hits, layout retries and page boundaries.
+        let hash = self
+            .pen
+            .seed
+            .wrapping_add(self.symbol_index)
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.symbol_index = self.symbol_index.wrapping_add(1);
+        (hash >> 62) as u8
+    }
+
+    pub(super) fn begin_unit(&mut self, index: usize) {
         self.drawing_stream = (index as u64) << 32;
+        self.unit_index = index as u64;
+        self.symbol_index = index as u64;
+    }
+
+    pub fn unit(&mut self, nodes: &[Node], size: f32, index: usize) -> Result<Glyph> {
+        self.begin_unit(index);
         if nodes.len() == 1 {
             let mut glyph = self.node(&nodes[0], size)?;
             if matches!(nodes[0], Node::Char(_)) && !super::units::keeps_grid_cell(nodes) {
@@ -362,8 +361,6 @@ impl<'a> Glyphs<'a> {
         if depth > 64 {
             return Err(Error::new("invalid_layout", "数学结构嵌套过深"));
         }
-        let small = (size * 0.76).round().max(10.).min(size);
-        let gap = (size * 0.08).round().max(2.) as i32;
         let thickness = (size * 0.035).round().max(1.) as i32;
         match n {
             Node::Char(c) => self.glyph(*c, size),
@@ -372,68 +369,14 @@ impl<'a> Glyphs<'a> {
             Node::Stack { base, above, below } => self.stack(base, above, below, size, depth),
             Node::Table(table) => self.table(table, size, depth + 1),
             Node::Circuit(circuit) => self.circuit(circuit, size, depth + 1),
-            Node::Fraction(num, den) => {
-                let thickness = self.pen.thickness(size).ceil() as i32;
-                let a = self.sequence_at(num, small, depth + 1)?;
-                let b = self.sequence_at(den, small, depth + 1)?;
-                let x = self.glyph('x', size)?;
-                let axis = (x.top + x.bottom()) / 2;
-                let padding = (size * 0.12).round().max(3.) as i32;
-                let width = a.mask.width().max(b.mask.width()) as i32 + padding * 2;
-                let ax = (width - a.mask.width() as i32) / 2 - a.left;
-                let bx = (width - b.mask.width() as i32) / 2 - b.left;
-                let ay = axis - (thickness + 1) / 2 - gap - a.bottom();
-                let by = axis + (thickness + 1) / 2 + gap + 1 - b.top;
-                self.math_compose(
-                    size,
-                    (width + padding) as f32,
-                    vec![(a, ax, ay), (b, bx, by)],
-                    vec![(vec![(1, axis), (width - 1, axis)], thickness)],
-                )
-            }
-            Node::Radical(body, index) => {
-                let separate_roofs = index.is_empty()
-                    && matches!(body.as_slice(), [Node::Radical(..)])
-                    && self.layout_version >= crate::fine_edit::LayoutVersion::Fine9;
-                let body = self.sequence_at(body, size, depth + 1)?;
-                let gap = (size * 0.09).round().max(2.) as i32;
-                let top = body.top - gap;
-                let bottom = body.bottom().max(top + (size * 0.58).round() as i32);
-                let height = bottom - top;
-                let stem = (size * 0.46).round().max(10.) as i32;
-                let mut children = Vec::new();
-                let mut offset = 0;
-                if !index.is_empty() {
-                    let idx = self.sequence_at(
-                        index,
-                        (size * 0.46).round().max(8.).min(size),
-                        depth + 1,
-                    )?;
-                    let idx_y = top + (height as f32 * 0.34).round() as i32 - idx.bottom();
-                    offset = (idx.mask.width() as i32 - (size * 0.16).round() as i32).max(0);
-                    let idx_x = -idx.left;
-                    children.push((idx, idx_x, idx_y));
-                }
-                let body_x = offset + stem + (size * 0.04).round().max(1.) as i32 - body.left;
-                let right = body_x + body.right() + gap;
-                let mut stroke = self.radical_stroke(size, offset, stem, top, bottom, right)?;
-                if separate_roofs {
-                    let lift = stroke.roof_lift(&body, body_x);
-                    if lift > 0 {
-                        stroke =
-                            self.radical_stroke(size, offset, stem, top - lift, bottom, right)?;
-                    }
-                }
-                children.push((body, body_x, 0));
-                children.push((stroke, 0, 0));
-                Self::compose((right + gap) as f32, children, vec![])
-            }
+            Node::Fraction(num, den) => self.fraction(num, den, size, depth),
+            Node::Radical(body, index) => self.radical(body, index, size, depth),
             Node::Scripts { upper, lower } => {
                 let base = self.glyph('x', size)?;
                 self.scripts(upper, lower, size, &base, depth)
             }
             Node::Accent(nodes, mark) => {
-                let body = self.sequence_at(nodes, size, depth + 1)?;
+                let body = self.math_sequence_at(nodes, size, depth + 1)?;
                 let mut left = body.left;
                 let mut right = body.right() - 1;
                 let gap = (size * 0.10).round().max(2.) as i32;

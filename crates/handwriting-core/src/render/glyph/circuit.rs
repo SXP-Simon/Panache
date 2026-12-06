@@ -7,6 +7,7 @@ use std::f32::consts::{PI, TAU};
 
 mod branch;
 mod flowchart;
+pub(super) use flowchart::pen_width as text_pen_width;
 
 #[derive(Clone, Copy)]
 enum Stroke {

@@ -1,10 +1,11 @@
 //! 2026-10-24：数学连接笔画采样所选主字体；轻微曲线固定端点，不改变公式拓扑。
-use super::{Glyph, Glyphs, Path};
+use super::{Glyph, Glyphs};
 use crate::Result;
 use crate::text::ArrowKind;
 use image::GrayImage;
 
 pub(super) mod greek;
+mod loose;
 mod sample;
 mod sets;
 
@@ -22,7 +23,7 @@ fn is_li_guofu(font: &fontdue::Font) -> bool {
 // Coordinates are hundredths of the requested scale.
 type Stroke = &'static [(i16, i16)];
 
-fn quadratic_stroke(stroke: Stroke, height: f32) -> Vec<(f32, f32)> {
+fn quadratic_stroke(stroke: &[(i16, i16)], height: f32) -> Vec<(f32, f32)> {
     let scale = |(x, y): (i16, i16)| (f32::from(x) * height / 100., f32::from(y) * height / 100.);
     let mut start = scale(stroke[0]);
     let mut path = vec![start];
@@ -47,13 +48,16 @@ pub(super) struct MathPen {
     axis: f32,
     height: f32,
     lower: f32,
-    cap: f32,
+    pub(super) cap: f32,
     slant: f32,
     chevrons: [Option<GrayImage>; 2],
     pub(super) root: super::radical::RootShape,
     pub naturalness: f32,
     pub seed: u64,
+    pub(super) variable_contact: bool,
+    pub(super) freehand_turns: bool,
     pub(super) legacy_mask: bool,
+    pub(super) legacy_shaped_strokes: bool,
 }
 
 impl MathPen {
@@ -107,11 +111,12 @@ impl MathPen {
         )?))
     }
 
-    pub fn symbol(&self, c: char, size: f32) -> Result<Option<Glyph>> {
+    pub fn symbol(&self, c: char, size: f32, variant: Option<u8>) -> Result<Option<Glyph>> {
         if !"¬→←↔⇒⇐⇔≤≥≠".contains(c) {
             return Ok(None);
         }
-        if matches!(c, '≤' | '≥')
+        if variant.is_none()
+            && matches!(c, '≤' | '≥')
             && let Some(glyph) = self.inequality(c, size)?
         {
             return Ok(Some(glyph));
@@ -126,12 +131,24 @@ impl MathPen {
                 width = w * 0.76;
                 paths.push(vec![(0., axis), (width, axis), (width, axis + h * 0.8)]);
             }
-            '→' => return self.arrow(ArrowKind::Right, size, w).map(Some),
-            '←' => return self.arrow(ArrowKind::Left, size, w).map(Some),
-            '↔' => return self.arrow(ArrowKind::Both, size, w).map(Some),
-            '⇒' => return self.arrow(ArrowKind::DoubleRight, size, w).map(Some),
-            '⇐' => return self.arrow(ArrowKind::DoubleLeft, size, w).map(Some),
-            '⇔' => return self.arrow(ArrowKind::DoubleBoth, size, w).map(Some),
+            '→' => return self.arrow(ArrowKind::Right, size, w, variant).map(Some),
+            '←' => return self.arrow(ArrowKind::Left, size, w, variant).map(Some),
+            '↔' => return self.arrow(ArrowKind::Both, size, w, variant).map(Some),
+            '⇒' => {
+                return self
+                    .arrow(ArrowKind::DoubleRight, size, w, variant)
+                    .map(Some);
+            }
+            '⇐' => {
+                return self
+                    .arrow(ArrowKind::DoubleLeft, size, w, variant)
+                    .map(Some);
+            }
+            '⇔' => {
+                return self
+                    .arrow(ArrowKind::DoubleBoth, size, w, variant)
+                    .map(Some);
+            }
             '≤' | '≥' => {
                 width = w * 0.74;
                 let center = axis - h * 0.35;
@@ -158,18 +175,51 @@ impl MathPen {
             }
             _ => unreachable!(),
         }
-        self.slant_paths(axis, &mut paths);
-        Ok(Some(self.draw(size, width + size * 0.08, &paths)?))
+        self.style_paths(size, width, axis, &mut paths, variant);
+        Ok(Some(self.draw_variant(
+            size,
+            width + size * 0.08,
+            &paths,
+            variant,
+        )?))
     }
 
-    pub(super) fn arrow(&self, kind: ArrowKind, size: f32, w: f32) -> Result<Glyph> {
+    pub(super) fn arrow(
+        &self,
+        kind: ArrowKind,
+        size: f32,
+        w: f32,
+        variant: Option<u8>,
+    ) -> Result<Glyph> {
         use ArrowKind::*;
         let axis = self.axis * size;
         let h = (self.height * size * 0.33).max(2.5);
         let head = (size * (self.height + 0.18)).max(6.) * 0.28;
         let sep = (h * 0.42).max(self.thickness(size) + 1.2);
         let mut paths = Vec::new();
-        if kind == Equilibrium {
+        if let Some(hand) = variant
+            && matches!(kind, DoubleRight | DoubleLeft)
+        {
+            // One wrist movement follows the upper dash into the arrowhead
+            // and back down. The second dash enters earlier and stops at
+            // the lower wing; the two exposed tails need not line up.
+            let wing = h.max(sep + self.thickness(size));
+            let inset = head * sep / wing;
+            let tail = w.min(size) * if hand.is_multiple_of(2) { 0.24 } else { 0.15 };
+            paths.push(vec![
+                (tail, axis - sep * 0.87),
+                (w - inset, axis - sep),
+                (w - head * 0.78, axis - wing * 0.78),
+                (w, axis),
+                (w - head, axis + wing),
+            ]);
+            paths.push(vec![(0., axis + sep * 1.18), (w - inset, axis + sep)]);
+            if kind == DoubleLeft {
+                for (x, _) in paths.iter_mut().flatten() {
+                    *x = w - *x;
+                }
+            }
+        } else if kind == Equilibrium {
             paths.push(vec![
                 (0., axis - sep),
                 (w, axis - sep),
@@ -202,8 +252,8 @@ impl MathPen {
                 paths.push(vec![(w - head, axis - h), (w, axis), (w - head, axis + h)]);
             }
         }
-        self.slant_paths(axis, &mut paths);
-        self.draw(size, w + size * 0.08, &paths)
+        self.style_paths(size, w, axis, &mut paths, variant);
+        self.draw_variant(size, w + size * 0.08, &paths, variant)
     }
 
     fn slant_paths(&self, axis: f32, paths: &mut [Vec<(f32, f32)>]) {
@@ -214,7 +264,184 @@ impl MathPen {
         }
     }
 
+    pub(super) fn style_paths(
+        &self,
+        size: f32,
+        width: f32,
+        axis: f32,
+        paths: &mut [Vec<(f32, f32)>],
+        variant: Option<u8>,
+    ) {
+        self.slant_paths(axis, paths);
+        if let Some(hand) = variant {
+            let lean = [0.09, 0.18, 0.04, 0.13][hand as usize];
+            let lift = [0.055, 0.035, 0.075, 0.050][hand as usize] * size;
+            // A quicker wrist narrows or opens the upper part of a turn and
+            // lifts near the exit. Joined strokes undergo the same continuous
+            // transformation, so intersections and distinguishing bars survive.
+            for (x, y) in paths.iter_mut().flatten() {
+                let t = (*x / width.max(1.)).clamp(0., 1.);
+                let rise = axis - *y;
+                *x += rise * (lean + (0.5 - t) * 0.14);
+                *y -= lift * t * t;
+            }
+        }
+    }
+
     pub(super) fn draw(&self, size: f32, advance: f32, paths: &[Vec<(f32, f32)>]) -> Result<Glyph> {
+        self.draw_with_bow(size, advance, paths, self.naturalness, false)
+    }
+
+    fn draw_variant(
+        &self,
+        size: f32,
+        advance: f32,
+        paths: &[Vec<(f32, f32)>],
+        variant: Option<u8>,
+    ) -> Result<Glyph> {
+        if variant.is_none() || self.legacy_shaped_strokes {
+            return self.draw(size, advance, paths);
+        }
+        if self.naturalness == 0. {
+            return self.draw_shaped(size, advance, paths);
+        }
+        let bowed: Vec<_> = paths
+            .iter()
+            .enumerate()
+            .map(|(index, path)| {
+                path.windows(2)
+                    .flat_map(|pair| {
+                        self.bowed_segment(size, self.naturalness, index, pair[0], pair[1])
+                    })
+                    .collect()
+            })
+            .collect();
+        self.draw_shaped(size, advance, &bowed)
+    }
+
+    // Already-sampled curves carry their own shape. Bending each sample segment
+    // separately would add a row of ripples to long radical roofs and fractions.
+    pub(super) fn draw_shaped(
+        &self,
+        size: f32,
+        advance: f32,
+        paths: &[Vec<(f32, f32)>],
+    ) -> Result<Glyph> {
+        if self.legacy_shaped_strokes {
+            return self.draw_with_bow(size, advance, paths, 0., true);
+        }
+        self.draw_round(self.thickness(size), advance, paths)
+    }
+
+    pub(super) fn draw_round(
+        &self,
+        diameter: f32,
+        advance: f32,
+        paths: &[Vec<(f32, f32)>],
+    ) -> Result<Glyph> {
+        self.draw_contact(diameter, advance, paths, None)
+    }
+
+    pub(super) fn draw_contact(
+        &self,
+        diameter: f32,
+        advance: f32,
+        paths: &[Vec<(f32, f32)>],
+        touch: Option<super::PenGesture>,
+    ) -> Result<Glyph> {
+        // Subpixel writing has little room for modulation. Keep the reference
+        // nib (including its font-dependent weight) as the centre of the range.
+        let depth = diameter * ((diameter - 0.7) / 0.9).clamp(0., 1.);
+        let radius = (diameter + touch.map_or(0., |_| depth * 0.14) + 1.) * 0.5;
+        let mut points = paths.iter().flatten();
+        let Some(first) = points.next() else {
+            return Ok(Glyph::empty(advance));
+        };
+        let (x0, y0, x1, y1) = points.fold((first.0, first.1, first.0, first.1), |b, p| {
+            (b.0.min(p.0), b.1.min(p.1), b.2.max(p.0), b.3.max(p.1))
+        });
+        let left = (x0 - radius).floor() as i32;
+        let top = (y0 - radius).floor() as i32;
+        let width = (x1 + radius).ceil() as i32 - left + 1;
+        let height = (y1 + radius).ceil() as i32 - top + 1;
+        Glyphs::check_size(width as u32, height as u32)?;
+        let mut mask = GrayImage::new(width as u32, height as u32);
+        for (stroke, path) in paths.iter().enumerate() {
+            // A subpixel tap (the dots in ÷) can fall between four pixels.
+            // Center only that isolated mark, retaining the same round nib.
+            let (tx, ty) = if let [a, b] = path.as_slice()
+                && diameter < 1.5
+                && (b.0 - a.0).hypot(b.1 - a.1) < 1.
+            {
+                let (x, y) = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
+                (x.round() - x, y.round() - y)
+            } else {
+                (0., 0.)
+            };
+            let local = |(x, y): (f32, f32)| (x - left as f32 + tx, y - top as f32 + ty);
+            if let Some(touch) = touch {
+                super::stroke::draw_contact_path(
+                    &mut mask, path, local, diameter, depth, touch, stroke,
+                );
+                continue;
+            }
+            for pair in path.windows(2) {
+                super::stroke::round_segment(
+                    &mut mask,
+                    local(pair[0]),
+                    local(pair[1]),
+                    diameter,
+                    0.,
+                    false,
+                );
+            }
+        }
+        let mut glyph = Glyphs::trim(Glyph {
+            mask,
+            advance,
+            left,
+            top,
+            ink: true,
+        });
+        glyph.advance = advance.max(glyph.right() as f32);
+        Ok(glyph)
+    }
+
+    fn bowed_segment(
+        &self,
+        size: f32,
+        naturalness: f32,
+        index: usize,
+        a: (f32, f32),
+        b: (f32, f32),
+    ) -> impl Iterator<Item = (f32, f32)> {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let length = dx.hypot(dy).max(1.);
+        let steps = (length * 2.).ceil() as usize;
+        let polarity = if (self.seed.wrapping_add(index as u64)) & 1 == 0 {
+            1.
+        } else {
+            -1.
+        };
+        let bow = (size * 0.018).min(1.4).min(length * 0.035) * naturalness * polarity;
+        (0..=steps).map(move |i| {
+            let t = i as f32 / steps as f32;
+            let bend = (std::f32::consts::PI * t).sin() * bow;
+            (
+                a.0 + dx * t - dy / length * bend,
+                a.1 + dy * t + dx / length * bend,
+            )
+        })
+    }
+
+    fn draw_with_bow(
+        &self,
+        size: f32,
+        advance: f32,
+        paths: &[Vec<(f32, f32)>],
+        naturalness: f32,
+        taper_exit: bool,
+    ) -> Result<Glyph> {
         // 2026-10-24：超长公式仍遵守原栅格预算，不因抗锯齿四倍采样提前拒绝。
         let bounds = paths
             .iter()
@@ -239,26 +466,35 @@ impl MathPen {
         for (index, path) in paths.iter().enumerate() {
             let mut points = Vec::new();
             for pair in path.windows(2) {
-                let (a, b) = (pair[0], pair[1]);
-                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-                let length = dx.hypot(dy).max(1.);
-                let steps = (length * 2.).ceil() as usize;
-                let polarity = if (self.seed.wrapping_add(index as u64)) & 1 == 0 {
-                    1.
-                } else {
-                    -1.
-                };
-                let bow = (size * 0.018).min(1.4).min(length * 0.035) * self.naturalness * polarity;
-                for i in 0..=steps {
-                    let t = i as f32 / steps as f32;
-                    let bend = (std::f32::consts::PI * t).sin() * bow;
+                for (x, y) in self.bowed_segment(size, naturalness, index, pair[0], pair[1]) {
                     points.push((
-                        ((a.0 + dx * t - dy / length * bend) * scale as f32).round() as i32,
-                        ((a.1 + dy * t + dx / length * bend) * scale as f32).round() as i32,
+                        (x * scale as f32).round() as i32,
+                        (y * scale as f32).round() as i32,
                     ));
                 }
             }
-            dense.push((points, (stroke * scale as f32).round().max(1.) as i32));
+            let nib = stroke * scale as f32;
+            if taper_exit && points.len() >= 8 {
+                // Samples are half a pixel apart. Lift gradually over at most
+                // a quarter em, including on very long roofs and rules.
+                let lift = ((size * 0.50).round() as usize).clamp(2, points.len() / 3);
+                let start = points.len() - 1 - lift;
+                let tail = points.split_off(start);
+                points.push(tail[0]);
+                dense.push((points, nib.round().max(1.) as i32));
+                for (i, pressure) in [0.76_f32, 0.48, 0.29].into_iter().enumerate() {
+                    let from = lift * i / 3;
+                    let to = lift * (i + 1) / 3;
+                    if from < to {
+                        dense.push((
+                            tail[from..=to].to_vec(),
+                            (nib * pressure).round().max(1.) as i32,
+                        ));
+                    }
+                }
+            } else {
+                dense.push((points, nib.round().max(1.) as i32));
+            }
         }
         let centers: Vec<Vec<_>> = dense
             .iter()
@@ -315,28 +551,6 @@ impl MathPen {
     }
 }
 
-impl Glyphs<'_> {
-    pub(super) fn math_compose(
-        &self,
-        size: f32,
-        advance: f32,
-        mut children: Vec<(Glyph, i32, i32)>,
-        paths: Vec<Path>,
-    ) -> Result<Glyph> {
-        let paths: Vec<_> = paths
-            .into_iter()
-            .map(|(points, _)| {
-                points
-                    .into_iter()
-                    .map(|(x, y)| (x as f32, y as f32))
-                    .collect()
-            })
-            .collect();
-        children.push((self.pen.draw(size, advance, &paths)?, 0, 0));
-        Self::compose(advance, children, vec![])
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,6 +583,93 @@ mod tests {
         count
     }
     #[test]
+    fn round_nib_keeps_its_normal_width_in_every_direction() {
+        let font = FontBook::load(include_bytes!(
+            "../../../../../assets/font_assets/李国夫手写体.ttf"
+        ))
+        .unwrap();
+        let mut pen = MathPen::sample(&font);
+        for diameter in [1.25, 3.5, 7.] {
+            let size = 100.;
+            pen.width = diameter / size;
+            for (dx, dy) in [(80., 0.), (0., 80.), (64., 48.), (-48., 64.)] {
+                let a = (2.25, 3.375);
+                let b = (a.0 + dx, a.1 + dy);
+                let g = pen.draw_shaped(size, 120., &[vec![a, b]]).unwrap();
+                let length = dx.hypot(dy);
+                let expected = length * diameter + std::f32::consts::PI * diameter.powi(2) / 4.;
+                let area: f32 = g.mask.iter().map(|&p| f32::from(p) / 255.).sum();
+                assert!(
+                    (area - expected).abs() / length < 0.09,
+                    "{diameter}/{dx}/{dy}: {area} covered pixels, expected {expected}"
+                );
+                let reverse = pen.draw_shaped(size, 120., &[vec![b, a]]).unwrap();
+                assert_eq!((g.left, g.top), (reverse.left, reverse.top));
+                assert!(
+                    g.mask
+                        .iter()
+                        .zip(reverse.mask.iter())
+                        .all(|(a, b)| a.abs_diff(*b) <= 1)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn loose_exists_draws_its_three_arms_and_spine_with_the_same_nib() {
+        let font = FontBook::load(include_bytes!(
+            "../../../../../assets/font_assets/李国夫手写体.ttf"
+        ))
+        .unwrap();
+        let pen = MathPen::sample(&font);
+        for size in [46., 96.] {
+            for hand in 0..4 {
+                let g = pen
+                    .loose_operator(
+                        '∃',
+                        size,
+                        Some(super::super::PenGesture {
+                            hand,
+                            ..Default::default()
+                        }),
+                    )
+                    .unwrap()
+                    .unwrap();
+                // At the center of the sign, this column crosses each left
+                // arm once. A row between arms measures the isolated spine.
+                let x = g.mask.width() * 3 / 5;
+                let rows: Vec<_> = (0..g.mask.height())
+                    .filter(|&y| g.mask[(x, y)][0] > 0)
+                    .collect();
+                let bars: Vec<_> = rows
+                    .chunk_by(|a, b| *b == *a + 1)
+                    .map(|rows| {
+                        rows.iter()
+                            .map(|&y| f32::from(g.mask[(x, y)][0]) / 255.)
+                            .sum::<f32>()
+                    })
+                    .collect();
+                assert_eq!(bars.len(), 3, "{size} {hand}");
+                let y = g.mask.height() / 3;
+                let spine = g
+                    .mask
+                    .rows()
+                    .nth(y as usize)
+                    .unwrap()
+                    .map(|p| f32::from(p[0]) / 255.)
+                    .sum::<f32>();
+                for width in bars.into_iter().chain([spine]) {
+                    assert!(
+                        (width - pen.thickness(size)).abs() < 0.2 + pen.thickness(size) * 0.10,
+                        "{size} hand {hand}: width {width}, nib {}",
+                        pen.thickness(size)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn font_sampled_math_keeps_connectivity_and_separate_inequality_bars() {
         let mut widths = Vec::new();
         for name in ["云烟体", "华阳手写体", "李国夫手写体", "霞鹜文楷"] {
@@ -384,7 +685,7 @@ mod tests {
                 pen.naturalness = naturalness;
                 for size in [18., 36., 72., 124.] {
                     for c in "¬→←↔⇒⇐⇔≤≥≠".chars() {
-                        let g = pen.symbol(c, size).unwrap().unwrap();
+                        let g = pen.symbol(c, size, None).unwrap().unwrap();
                         assert_eq!(
                             components(&g),
                             if "≤≥".contains(c) { 2 } else { 1 },
@@ -393,7 +694,7 @@ mod tests {
                         assert!(g.advance >= g.right() as f32);
                         assert!((g.mask.width() as f32) < size * 1.2);
                         assert!((g.mask.height() as f32) < size);
-                        assert_eq!(g.mask, pen.symbol(c, size).unwrap().unwrap().mask);
+                        assert_eq!(g.mask, pen.symbol(c, size, None).unwrap().unwrap().mask);
                         if "→←↔⇒⇐⇔".contains(c) {
                             let x = g.mask.width() / 2;
                             let mut runs = 0;
@@ -437,13 +738,13 @@ mod tests {
             pen.naturalness = 1.;
             for size in [18., 36., 72.] {
                 for c in [greek::Letter::Omega, greek::Letter::Mu] {
-                    let g = pen.draw_greek(c, size).unwrap();
+                    let g = pen.draw_greek(c, size, None).unwrap();
                     assert_eq!(components(&g), 1, "{name} {c:?} {size}");
                     assert!(g.advance >= g.right() as f32);
                     assert!((g.mask.height() as f32) < size);
                 }
-                let omega = pen.draw_greek(greek::Letter::Omega, size).unwrap();
-                let mu = pen.draw_greek(greek::Letter::Mu, size).unwrap();
+                let omega = pen.draw_greek(greek::Letter::Omega, size, None).unwrap();
+                let mu = pen.draw_greek(greek::Letter::Mu, size, None).unwrap();
                 assert!(omega.top < mu.top, "{name}: Ω reaches cap height");
                 assert!(mu.bottom() > omega.bottom(), "{name}: μ descends");
             }
@@ -456,11 +757,14 @@ mod tests {
         ))
         .unwrap();
         let mut pen = MathPen::sample(&font);
-        let straight = pen.symbol('→', 72.).unwrap().unwrap();
+        let straight = pen.symbol('→', 72., None).unwrap().unwrap();
         pen.seed = 5;
-        assert_eq!(straight.mask, pen.symbol('→', 72.).unwrap().unwrap().mask);
+        assert_eq!(
+            straight.mask,
+            pen.symbol('→', 72., None).unwrap().unwrap().mask
+        );
         pen.naturalness = 1.;
-        let curved = pen.symbol('→', 72.).unwrap().unwrap();
+        let curved = pen.symbol('→', 72., None).unwrap().unwrap();
         assert_ne!(straight.mask, curved.mask);
         assert_eq!(components(&curved), 1);
         assert!((straight.left - curved.left).abs() <= 2);
@@ -483,9 +787,9 @@ mod tests {
                     pen.chevrons[usize::from(c == '≥')].is_some(),
                     "{name} {c} must reuse its native chevron"
                 );
-                let straight = pen.symbol(c, 72.).unwrap().unwrap();
+                let straight = pen.symbol(c, 72., None).unwrap().unwrap();
                 pen.naturalness = 1.;
-                let curved = pen.symbol(c, 72.).unwrap().unwrap();
+                let curved = pen.symbol(c, 72., None).unwrap().unwrap();
                 // 上部字体原笔画保持逐像素相同；仅下方独立横线接受有界自然度。
                 let source = pen.chevrons[usize::from(c == '≥')].as_ref().unwrap();
                 let height = (source.height() as f32 * 72. / 96.).round() as i32;
