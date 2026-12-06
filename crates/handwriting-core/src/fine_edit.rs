@@ -157,6 +157,7 @@ impl Adjustments {
 // primary font. Fine7 also adapts set notation. Fine8 recognizes more circuit unit labels.
 // Fine9 separates touching nested radical roofs. Fine10 preserves literal frames.
 // Fine11 distinguishes implicit delimiter spaces in upright circuit micro-units. Fine10 recognizes prepared literal code.
+// Fine12 matches the weight of a neat radical roof to its resized native hook.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -169,10 +170,11 @@ pub(crate) enum LayoutVersion {
     Fine9,
     Fine10,
     Fine11,
+    Fine12,
 }
 
 impl LayoutVersion {
-    pub(crate) const CURRENT: Self = Self::Fine11;
+    pub(crate) const CURRENT: Self = Self::Fine12;
 
     fn prefix(self) -> &'static [u8] {
         match self {
@@ -186,6 +188,7 @@ impl LayoutVersion {
             Self::Fine9 => b"panache-fine-9\0",
             Self::Fine10 => b"panache-fine-10\0",
             Self::Fine11 => b"panache-fine-11\0",
+            Self::Fine12 => b"panache-fine-12\0",
         }
     }
 
@@ -195,6 +198,7 @@ impl LayoutVersion {
             && let Some(edits) = &p.fine_edits
         {
             for version in [
+                Self::Fine11,
                 Self::Fine10,
                 Self::Fine9,
                 Self::Fine8,
@@ -210,7 +214,13 @@ impl LayoutVersion {
                 }
             }
         }
-        Self::CURRENT
+        if p.math_writing_style == crate::MathWritingStyle::Neat
+            && (text.contains(['√', '∛', '∜']) || has_tex_command(text, &["sqrt"]))
+        {
+            Self::CURRENT
+        } else {
+            Self::Fine11
+        }
     }
 
     pub(crate) fn legacy_mask(self) -> bool {
@@ -232,6 +242,16 @@ pub(crate) fn draft_keys(text: &str, p: &Parameters) -> (String, Option<String>)
     )
 }
 
+fn has_tex_command(text: &str, names: &[&str]) -> bool {
+    text.split('\\').skip(1).any(|tail| {
+        let name = tail
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .next()
+            .unwrap_or_default();
+        names.contains(&name)
+    })
+}
+
 fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
     let mut hash = Sha256::new();
     hash.update(version);
@@ -247,32 +267,23 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
         // A different ink crop changes the pivot for local glyph transforms.
         // Keep the trial keys for documents outside each stroke revision.
         // Circuit labels may contain TeX commands instead of Unicode letters.
-        let has_command = |names: &[&str]| {
-            text.split('\\').skip(1).any(|tail| {
-                let name = tail
-                    .split(|c: char| !c.is_ascii_alphabetic())
-                    .next()
-                    .unwrap_or_default();
-                names.contains(&name)
-            })
-        };
         let compact_slash = text.match_indices('/').any(|(i, _)| {
             let before = text[..i].chars().next_back();
             let after = text[i + 1..].chars().next();
             before.is_some_and(|c| !c.is_whitespace()) && after.is_some_and(|c| !c.is_whitespace())
         });
         let edition = if text.contains(['∃', '∄', 'Σ', 'ξ', '√', '∛', '∜'])
-            || has_command(&["exists", "nexists", "Sigma", "xi", "sqrt"])
+            || has_tex_command(text, &["exists", "nexists", "Sigma", "xi", "sqrt"])
         {
             b"math-loose-6"
         } else if compact_slash
             || text.contains([
                 'π', 'θ', '½', '⅓', '⅔', '¼', '¾', '⅕', '⅖', '⅗', '⅘', '⅙', '⅚', '⅛', '⅜', '⅝', '⅞',
             ])
-            || has_command(&["pi", "theta", "frac", "dfrac", "tfrac"])
+            || has_tex_command(text, &["pi", "theta", "frac", "dfrac", "tfrac"])
         {
             b"math-loose-5"
-        } else if text.contains(['β', 'ω']) || has_command(&["beta", "omega"]) {
+        } else if text.contains(['β', 'ω']) || has_tex_command(text, &["beta", "omega"]) {
             b"math-loose-4"
         } else {
             b"math-loose-3"
@@ -306,7 +317,7 @@ mod layout_version_tests {
             (r"\vartheta \picture", "math-loose-3"),
         ] {
             let mut expected = Sha256::new();
-            expected.update(LayoutVersion::CURRENT.prefix());
+            expected.update(LayoutVersion::Fine11.prefix());
             expected.update(text.as_bytes());
             expected.update([0, 0, 0]);
             expected.update(edition);
@@ -333,7 +344,7 @@ mod layout_version_tests {
         params.math_writing_style = crate::MathWritingStyle::Loose;
         let loose = document_key(text, &params);
         assert_ne!(loose, neat);
-        assert!(LayoutVersion::for_document(text, &params) == LayoutVersion::CURRENT);
+        assert!(LayoutVersion::for_document(text, &params) == LayoutVersion::Fine11);
         assert_eq!(draft_keys(text, &params), (loose.clone(), None));
         params.fine_edits.as_mut().unwrap().key = loose;
         params.math_writing_style = crate::MathWritingStyle::Neat;
@@ -387,7 +398,25 @@ mod layout_version_tests {
         let fine8 = layout_key(text, &params, LayoutVersion::Fine8.prefix());
         params.fine_edits.as_mut().unwrap().key = fine8.clone();
         assert_eq!(document_key(text, &params), fine8);
-        assert!(LayoutVersion::for_document("新内容", &params) == LayoutVersion::CURRENT);
+        assert!(LayoutVersion::for_document("新内容", &params) == LayoutVersion::Fine11);
+    }
+
+    #[test]
+    fn neat_radical_edits_replay_their_original_roof() {
+        for text in ["√(x)", "∛(x)", "∜(x)", r"\sqrt[3]{x}"] {
+            let mut params = Parameters {
+                fine_edit: true,
+                ..Parameters::default()
+            };
+            let saved = layout_key(text, &params, LayoutVersion::Fine11.prefix());
+            assert_ne!(document_key(text, &params), saved);
+            params.fine_edits = Some(Adjustments {
+                key: saved.clone(),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(text, &params) == LayoutVersion::Fine11);
+            assert_eq!(document_key(text, &params), saved);
+        }
     }
 }
 

@@ -4,6 +4,8 @@ use crate::text::Node;
 use crate::{MathWritingStyle, Result};
 use image::{GrayImage, imageops::FilterType};
 
+mod native_roof;
+
 pub(super) struct RootShape {
     start_y: f32,
     lead_y: f32,
@@ -303,40 +305,47 @@ impl Glyphs<'_> {
             return Ok(None);
         };
         // 2026-10-24：仅适配根钩占用区域，保留字体原始笔触与粗细变化，不能重新描成细折线。
-        let mask = image::imageops::resize(
+        let mut mask = image::imageops::resize(
             &source,
             (stem - 3).max(2) as u32,
             (bottom - top).max(2) as u32,
             FilterType::Triangle,
         );
-        let contact = mask
-            .enumerate_pixels()
-            .filter(|(_, _, p)| p[0] >= 32)
-            .min_by_key(|(x, y, _)| (*y, std::cmp::Reverse(*x)))
-            .map(|(x, y, _)| (x as i32, y as i32));
-        let Some((cx, cy)) = contact else {
-            return Ok(None);
-        };
         let origin = offset + 1;
+        let bar = if self.layout_version >= crate::fine_edit::LayoutVersion::Fine12 {
+            let Some(bar) = native_roof::extend(&mut mask, origin, top, right)? else {
+                return Ok(None);
+            };
+            bar
+        } else {
+            let contact = mask
+                .enumerate_pixels()
+                .filter(|(_, _, p)| p[0] >= 32)
+                .min_by_key(|(x, y, _)| (*y, std::cmp::Reverse(*x)))
+                .map(|(x, y, _)| (x as i32, y as i32));
+            let Some((cx, cy)) = contact else {
+                return Ok(None);
+            };
+            let join = (origin + cx, top + cy);
+            if let Some(bar) = self.native_bar(size, join, right) {
+                bar
+            } else {
+                self.pen.draw(
+                    size,
+                    right as f32,
+                    &[vec![
+                        (join.0 as f32, join.1 as f32),
+                        (right as f32, top as f32),
+                    ]],
+                )?
+            }
+        };
         let hook = Glyph {
             mask,
             advance: stem as f32,
             left: origin,
             top,
             ink: true,
-        };
-        let join = (origin + cx, top + cy);
-        let bar = if let Some(bar) = self.native_bar(size, join, right) {
-            bar
-        } else {
-            self.pen.draw(
-                size,
-                right as f32,
-                &[vec![
-                    (join.0 as f32, join.1 as f32),
-                    (right as f32, top as f32),
-                ]],
-            )?
         };
         Self::compose(
             right as f32 + size * 0.08,
@@ -451,6 +460,27 @@ mod tests {
         };
 
         let current = gs.node(&formula[0], 24.).unwrap();
+        let ink = GrayImage::from_fn(current.mask.width(), current.mask.height(), |x, y| {
+            image::Luma([u8::from(current.mask[(x, y)][0] >= 96)])
+        });
+        use imageproc::region_labelling::{Connectivity, connected_components};
+        let labels = connected_components(&ink, Connectivity::Eight, image::Luma([0]));
+        let roof_labels = |x| {
+            let mut rows = (0..labels.height()).map(|y| labels[(x, y)][0]);
+            let outer = rows.find(|&id| id != 0).unwrap();
+            rows.find(|&id| id == 0).expect("white row between roofs");
+            let inner = rows.find(|&id| id != 0).unwrap();
+            assert_ne!(outer, inner, "nested roofs touch at column {x}");
+            (outer, inner)
+        };
+        let right = ink.width() - 7;
+        let roofs = roof_labels(right);
+        for x in ink.width() * 2 / 3..right {
+            assert_eq!(roof_labels(x), roofs, "discontinuous roof at column {x}");
+        }
+
+        gs.set_layout_version(crate::fine_edit::LayoutVersion::Fine11);
+        let previous = gs.node(&formula[0], 24.).unwrap();
         let control = gs.node(&formula[0], 56.).unwrap();
         gs.set_layout_version(crate::fine_edit::LayoutVersion::Fine8);
         let saved = gs.node(&formula[0], 24.).unwrap();
@@ -461,9 +491,9 @@ mod tests {
         assert_eq!(original.top, saved.top);
 
         assert_eq!(roof_profile(&saved), [true, true, true, true]);
-        assert_eq!(roof_profile(&current), [true, true, false, true]);
-        assert_eq!(current.bottom(), saved.bottom());
-        assert_eq!(current.advance, saved.advance);
+        assert_eq!(roof_profile(&previous), [true, true, false, true]);
+        assert_eq!(previous.bottom(), saved.bottom());
+        assert_eq!(previous.advance, saved.advance);
         assert_eq!(control.mask, saved_control.mask);
         assert_eq!(control.top, saved_control.top);
     }
