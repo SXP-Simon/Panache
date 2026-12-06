@@ -1,0 +1,113 @@
+{
+  "李国夫手写体.ttf": {
+    "zip_exports": 12,
+    "size": 44,
+    "blind_order": [
+      [
+        "neat",
+        "loose"
+      ],
+      [
+        "loose",
+        "neat"
+      ],
+      [
+        "loose",
+        "neat"
+      ],
+      [
+        "neat",
+        "loose"
+      ]
+    ],
+    "blind_letters": "υξλψϱγϕϰρνδφκζμηθϑ",
+    "formula_sources": [
+      "$x(t)=A e^{-\\zeta\\omega t}\\cos(\\omega t+\\varphi)$",
+      "$\\sin^2\\theta+\\cos^2\\theta=1$",
+      "$f(x)=\\frac{1}{\\sigma\\sqrt{2\\pi}}e^{-\\frac{(x-\\mu)^2}{2\\sigma^2}}$",
+      "ν v υ u   ρ p ϱ   φ ϕ θ ϑ   ζ ξ ς   Σ ε"
+    ],
+    "glyphs_with_ink": "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψωςϑϕϵϱϖϰϐϴ",
+    "latin_controls": "ABEZHIKMNOPTYXvpuo",
+    "neat_identical_greek_masks": [],
+    "previous_identical_greek_masks": [],
+    "loose_identical_greek_masks": [],
+    "changed_from_neat": "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψωςϑϕϵϱϖϰϐϴ",
+    "changed_from_previous": "βθπω",
+    "previous_neat_page_matches": true
+  },
+  "青叶手写体.ttf": {
+    "zip_exports": 12,
+    "size": 22,
+    "blind_order": [
+      [
+        "neat",
+        "loose"
+      ],
+      [
+        "neat",
+        "loose"
+      ],
+      [
+        "loose",
+        "neat"
+      ],
+      [
+        "loose",
+        "neat"
+      ]
+    ],
+    "blind_letters": "ϕφλρμζψδϱξηγνθυϑϰκ",
+    "formula_sources": [
+      "$x(t)=A e^{-\\zeta\\omega t}\\cos(\\omega t+\\varphi)$",
+      "$\\sin^2\\theta+\\cos^2\\theta=1$",
+      "$f(x)=\\frac{1}{\\sigma\\sqrt{2\\pi}}e^{-\\frac{(x-\\mu)^2}{2\\sigma^2}}$",
+      "ν v υ u   ρ p ϱ   φ ϕ θ ϑ   ζ ξ ς   Σ ε"
+    ],
+    "glyphs_with_ink": "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψωςϑϕϵϱϖϰϐϴ",
+    "latin_controls": "ABEZHIKMNOPTYXvpuo",
+    "neat_identical_greek_masks": [],
+    "previous_identical_greek_masks": [],
+    "loose_identical_greek_masks": [],
+    "changed_from_neat": "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψωςϑϕϵϱϖϰϐϴ",
+    "changed_from_previous": "βθπω",
+    "previous_neat_page_matches": true
+  },
+  "霞鹜文楷.ttf": {
+    "zip_exports": 12,
+    "size": 36,
+    "blind_order": [
+      [
+        "loose",
+        "neat"
+      ],
+      [
+        "loose",
+        "neat"
+      ],
+      [
+        "neat",
+        "loose"
+      ],
+      [
+        "neat",
+        "loose"
+      ]
+    ],
+    "blind_letters": "ξϑϰρυηψμϕκνθφλγζϱδ",
+    "formula_sources": [
+      "$x(t)=A e^{-\\zeta\\omega t}\\cos(\\omega t+\\varphi)$",
+      "$\\sin^2\\theta+\\cos^2\\theta=1$",
+      "$f(x)=\\frac{1}{\\sigma\\sqrt{2\\pi}}e^{-\\frac{(x-\\mu)^2}{2\\sigma^2}}$",
+      "ν v υ u   ρ p ϱ   φ ϕ θ ϑ   ζ ξ ς   Σ ε"
+    ],
+    "glyphs_with_ink": "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψωςϑϕϵϱϖϰϐϴ",
+    "latin_controls": "ABEZHIKMNOPTYXvpuo",
+    "neat_identical_greek_masks": [],
+    "previous_identical_greek_masks": [],
+    "loose_identical_greek_masks": [],
+    "changed_from_neat": "ΑΒΓΔΗΘΛΝΞΠΣΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψωςϑϕϵϱϖϰϐϴ",
+    "changed_from_previous": "βθπω",
+    "previous_neat_page_matches": true
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "44": {
+    "font": "李国夫手写体.ttf",
+    "changed_rows": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "new_side": [
+      "B",
+      "B",
+      "A",
+      "A"
+    ],
+    "letters": "ϖϑπβψφϐμυωδθ",
+    "source": [
+      "$x(t)=A e^{-\\beta t}\\cos(\\omega t+\\theta_0)$",
+      "$\\omega=2\\pi f,\\quad T=\\frac{2\\pi}{\\omega}$",
+      "$\\theta(t+\\frac{\\pi}{\\omega})=\\theta(t)+\\pi$",
+      "β β β β    π π π π    ω ω ω ω    θ θ θ θ"
+    ],
+    "seed": 23
+  },
+  "22": {
+    "font": "青叶手写体.ttf",
+    "changed_rows": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "new_side": [
+      "B",
+      "A",
+      "B",
+      "A"
+    ],
+    "letters": "ωυδϐθϖφπϑβψμ",
+    "source": [
+      "$x(t)=A e^{-\\beta t}\\cos(\\omega t+\\theta_0)$",
+      "$\\omega=2\\pi f,\\quad T=\\frac{2\\pi}{\\omega}$",
+      "$\\theta(t+\\frac{\\pi}{\\omega})=\\theta(t)+\\pi$",
+      "β β β β    π π π π    ω ω ω ω    θ θ θ θ"
+    ],
+    "seed": 23
+  }
+}
