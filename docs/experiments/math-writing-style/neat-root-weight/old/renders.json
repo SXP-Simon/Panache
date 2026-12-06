@@ -1,0 +1,88 @@
+{
+  "binary_sha256": "4774e5155fc790b7b71d712f6f44385581c0081609a1cc8384377db63b09b5d2",
+  "seed": 23,
+  "paper": {
+    "width": 1450,
+    "height": 600,
+    "left_margin": 46,
+    "right_margin": 32,
+    "top_margin": 35,
+    "bottom_margin": 30,
+    "line_spacing": 95,
+    "paper": "plain"
+  },
+  "formulas": {
+    "fraction": "$\\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}$",
+    "short": "$\\sqrt{x}$",
+    "squares": "$\\sqrt{x^2+y^2}$"
+  },
+  "writing_style": "neat",
+  "fonts": [
+    [
+      "liguofu46",
+      "李国夫手写体",
+      46
+    ],
+    [
+      "qingye22",
+      "青叶手写体",
+      22
+    ]
+  ],
+  "renders": {
+    "liguofu46-fraction": {
+      "png_sha256": "a7e709db68f93e338a6f70bf8bde8694147cb58867a5050aa4a52111657bff1d",
+      "bounds": [
+        48,
+        89,
+        199,
+        171
+      ]
+    },
+    "liguofu46-short": {
+      "png_sha256": "01a69a1b19a978add7a1202526da39c6272532e6fb9c827fd4200703ffcc69a2",
+      "bounds": [
+        47,
+        99,
+        91,
+        130
+      ]
+    },
+    "liguofu46-squares": {
+      "png_sha256": "3d1bf38b998b0784562f51eb08fdb61d537e5a01f4c7aa679ef452ba251e21ac",
+      "bounds": [
+        47,
+        92,
+        171,
+        139
+      ]
+    },
+    "qingye22-fraction": {
+      "png_sha256": "402ba3bf4dbd226b3d971ff83cf9fc4bea3fde4e0b78f783429a5e0ffb86f924",
+      "bounds": [
+        47,
+        111,
+        133,
+        151
+      ]
+    },
+    "qingye22-short": {
+      "png_sha256": "4280851319f537a7258f83152f50f06274f6092f3526420b8f6d3c00af70fb48",
+      "bounds": [
+        46,
+        114,
+        69,
+        130
+      ]
+    },
+    "qingye22-squares": {
+      "png_sha256": "92bae080d0a084d2c5266dadc1ef1b1833b055039e3d32c3f5b407bd5206b10a",
+      "bounds": [
+        46,
+        111,
+        106,
+        136
+      ]
+    }
+  }
+}
