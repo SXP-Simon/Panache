@@ -1,0 +1,161 @@
+{
+  "font": "李国夫手写体.ttf",
+  "size": 44,
+  "seed": 23,
+  "controls": {
+    "width": 1350,
+    "height": 465,
+    "left_margin": 40,
+    "right_margin": 40,
+    "top_margin": 34,
+    "bottom_margin": 34,
+    "line_spacing": 108,
+    "paper": "plain"
+  },
+  "cases": {
+    "quantifiers": {
+      "markdown": "$\\exists x\\in A,\\quad \\nexists y\\in B,\\quad \\forall z\\in C$",
+      "caption": "存在、否定存在与全称",
+      "neat": {
+        "bbox": [
+          38,
+          103,
+          382,
+          152
+        ],
+        "sha256": "3f9f53c4b2c0436e62bec94a2895c9049e888aaece1f6221578d7d296059bb4e",
+        "prepared": "∃x∈A, ∄y∈B, ∀z∈C"
+      },
+      "loose": {
+        "bbox": [
+          38,
+          112,
+          375,
+          152
+        ],
+        "sha256": "7483c1d0c0dcdcda473414d5be76c5841e439375b23b586d7835ac831ed204d6",
+        "prepared": "∃x∈A, ∄y∈B, ∀z∈C"
+      }
+    },
+    "sigma": {
+      "markdown": "$\\Sigma,\\quad\\sigma,\\quad\\varsigma,\\quad\\sum_{i=1}^{n}x_i$",
+      "caption": "大写 Σ、小写 σ、词尾 ς 与带上下限的求和",
+      "neat": {
+        "bbox": [
+          36,
+          109,
+          267,
+          161
+        ],
+        "sha256": "196a5339d395dcc0015cd2c9fdba4b9486b6e50bd43443f6e372fc841ce5cffc",
+        "prepared": "Σ, σ, ς, ∑ᵢ₌₁ⁿxᵢ"
+      },
+      "loose": {
+        "bbox": [
+          36,
+          113,
+          266,
+          162
+        ],
+        "sha256": "e0c37a2d7f6251d521dce4e367cec47669d334016a61e65555bb20fd6d165883",
+        "prepared": "Σ, σ, ς, ∑ᵢ₌₁ⁿxᵢ"
+      }
+    },
+    "relations": {
+      "markdown": "$A\\subseteq B\\Rightarrow A\\cap B=A,\\quad x\\notin A$",
+      "caption": "集合的归属、包含和交集",
+      "neat": {
+        "bbox": [
+          41,
+          112,
+          349,
+          149
+        ],
+        "sha256": "a85c70c893917f083c41b4ed5e1fc04d1d7211522dc540ba021e02640c8ff9a4",
+        "prepared": "A⊆B⇒A∩B=A, x∉A"
+      },
+      "loose": {
+        "bbox": [
+          41,
+          112,
+          350,
+          149
+        ],
+        "sha256": "dacbff2dde9a58c86ea4d8bb1fb0d318b027ba05d13e07192a65fc4e26005488",
+        "prepared": "A⊆B⇒A∩B=A, x∉A"
+      }
+    },
+    "equivalence": {
+      "markdown": "$P\\Rightarrow Q,\\quad P\\Leftarrow Q,\\quad P\\Leftrightarrow Q$",
+      "caption": "两个方向的蕴含与等价",
+      "neat": {
+        "bbox": [
+          39,
+          111,
+          315,
+          149
+        ],
+        "sha256": "71bd4f256b463fe57d6ed8418e4fcbce2a6cc19ed31641203ec58bc4cc150a2b",
+        "prepared": "P⇒Q, P⇐Q, P⇔Q"
+      },
+      "loose": {
+        "bbox": [
+          39,
+          111,
+          316,
+          149
+        ],
+        "sha256": "8d14f9dc51aa924bbdb43d79d2efef6962a7f0c27b9de2d45a29c0da1bb48282",
+        "prepared": "P⇒Q, P⇐Q, P⇔Q"
+      }
+    },
+    "compare": {
+      "markdown": "$a\\leq b,\\quad b\\geq a,\\quad a\\neq b$",
+      "caption": "不等号的附横和否定斜笔",
+      "neat": {
+        "bbox": [
+          40,
+          119,
+          252,
+          149
+        ],
+        "sha256": "f35e6533255a77750b3e2abb021dc5c4cea3719ab4de592c1955203b7e9e6824",
+        "prepared": "a≤b, b≥a, a≠b"
+      },
+      "loose": {
+        "bbox": [
+          40,
+          120,
+          256,
+          149
+        ],
+        "sha256": "c498ab172cb4acf6df7cd6e258d526cf1f725e5619c036f1eb87daf73d8e8f74",
+        "prepared": "a≤b, b≥a, a≠b"
+      }
+    },
+    "arithmetic": {
+      "markdown": "$(a+b)(a-b)=a^2-b^2,\\quad\\pm,\\quad\\times,\\quad\\div$",
+      "caption": "加减、正负、乘与除",
+      "neat": {
+        "bbox": [
+          39,
+          109,
+          445,
+          148
+        ],
+        "sha256": "67ce9477723fd133d6f04931a7ae1ccf782cec5c09f718cc6a8684badeab9a0d",
+        "prepared": "(a+b)(a-b)=a²-b², ±, ×, ÷"
+      },
+      "loose": {
+        "bbox": [
+          41,
+          109,
+          447,
+          148
+        ],
+        "sha256": "6b8da6b8a381be7dc0e94e0af7ef8879516f872474feb588403c565f24967e35",
+        "prepared": "(a+b)(a-b)=a²-b², ±, ×, ÷"
+      }
+    }
+  }
+}

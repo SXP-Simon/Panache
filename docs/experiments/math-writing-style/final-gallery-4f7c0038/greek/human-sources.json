@@ -1,0 +1,153 @@
+{
+  "source_archive": "https://storage.googleapis.com/mathwriting_data/mathwriting-2024-excerpt.tgz",
+  "readme": "https://github.com/google-research/google-research/blob/master/mathwriting/archive_readme.md",
+  "license": "CC BY-NC-SA 4.0",
+  "license_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+  "derivative": "The handwritten images on human-symbols.png retain XY trace shape and independently normalize height. One fixed round pen is used for all human records. The dataset does not identify the writers.",
+  "records": [
+    {
+      "letter": "ν",
+      "label": "\\nu",
+      "id": "002548066bdfb58d",
+      "ink_creation_method": "human",
+      "source_member": "mathwriting-2024-excerpt/symbols/002548066bdfb58d.inkml",
+      "sha256": "62dbd761d62b0f5b21ec5629c9e55e1a88df17769566262819ca01e5540c746e"
+    },
+    {
+      "letter": "ν",
+      "label": "\\nu",
+      "id": "0088230a29c95c4c",
+      "ink_creation_method": "human",
+      "source_member": "mathwriting-2024-excerpt/symbols/0088230a29c95c4c.inkml",
+      "sha256": "2efca36e77adae884b326626229dc1fb1aa28903faaaccd0b461d2569d7046dd"
+    },
+    {
+      "letter": "ν",
+      "label": "\\nu",
+      "id": "02d228d27e479f00",
+      "ink_creation_method": "human",
+      "source_member": "mathwriting-2024-excerpt/symbols/02d228d27e479f00.inkml",
+      "sha256": "4be2e9795fc688c2c1484462205e54d870168498fb072a530d8f3db06b804a6a"
+    },
+    {
+      "letter": "σ",
+      "label": "\\sigma",
+      "id": "0069933b924e534e",
+      "ink_creation_method": "human",
+      "source_member": "mathwriting-2024-excerpt/symbols/0069933b924e534e.inkml",
+      "sha256": "e751c4db56d9ad2ecd4425ca7752b965b5b9ac7752c676eb90d7f52217c19f82"
+    },
+    {
+      "letter": "υ",
+      "label": "\\upsilon",
+      "id": "00ec3d5c791e6a43",
+      "ink_creation_method": "human",
+      "source_member": "mathwriting-2024-excerpt/symbols/00ec3d5c791e6a43.inkml",
+      "sha256": "d20d7c2384ee7c6d1b41fb981c090f5e6c1d62904cfd522fb5842fc95b88ec7d"
+    },
+    {
+      "letter": "Θ",
+      "label": "\\Theta",
+      "id": "0109da9e9566d74a",
+      "ink_creation_method": "human",
+      "source_member": "mathwriting-2024-excerpt/symbols/0109da9e9566d74a.inkml",
+      "sha256": "b39689973952ff0d6d89547cdef7d172d1d1327ab00bbc211707fda00920733b"
+    },
+    {
+      "letter": "Θ",
+      "label": "\\Theta",
+      "id": "02f5f2ffd38ac01d",
+      "ink_creation_method": "human",
+      "source_member": "mathwriting-2024-excerpt/symbols/02f5f2ffd38ac01d.inkml",
+      "sha256": "1141e0639f4213fd033d54964abda34f8b39e5c9c2d0ee858899bb0eb3e088c9"
+    },
+    {
+      "letter": "ζ",
+      "label": "\\zeta",
+      "id": "01559e8afc4137d0",
+      "ink_creation_method": "human",
+      "source_member": "mathwriting-2024-excerpt/symbols/01559e8afc4137d0.inkml",
+      "sha256": "07ef4d670677672eb3e47cbef9939e446422e6dd57d214d731ea50e348eb9ac0"
+    },
+    {
+      "letter": "ζ",
+      "label": "\\zeta",
+      "id": "02e93c6fc6b99473",
+      "ink_creation_method": "human",
+      "source_member": "mathwriting-2024-excerpt/symbols/02e93c6fc6b99473.inkml",
+      "sha256": "86c2cc23b3736a877b6f89f55da28d444f06e473573095722bbcdea0e25b5810"
+    },
+    {
+      "letter": "ζ",
+      "label": "\\zeta",
+      "id": "0333ad86fc75e190",
+      "ink_creation_method": "human",
+      "source_member": "mathwriting-2024-excerpt/symbols/0333ad86fc75e190.inkml",
+      "sha256": "33dd944ed8853e71f4f7706e894c21664b2b9bdaff5191d2bd69bbb4de6a163c"
+    },
+    {
+      "letter": "θ",
+      "label": "\\theta",
+      "id": "016eceed5d406c2b",
+      "ink_creation_method": "human",
+      "source_member": "mathwriting-2024-excerpt/symbols/016eceed5d406c2b.inkml",
+      "sha256": "eee5edb9dbbe111522c59f3213cc29678badc2e993ff1acaf58297754817e7be"
+    },
+    {
+      "letter": "γ",
+      "label": "\\gamma",
+      "id": "02a62549ac865354",
+      "ink_creation_method": "human",
+      "source_member": "mathwriting-2024-excerpt/symbols/02a62549ac865354.inkml",
+      "sha256": "59d5fee3019a5aa34f7f3b5d52f61ee3a7f8851eb004814c5075a631fe77f4d3"
+    },
+    {
+      "letter": "φ",
+      "label": "\\phi",
+      "id": "02b0157033af59bf",
+      "ink_creation_method": "human",
+      "source_member": "mathwriting-2024-excerpt/symbols/02b0157033af59bf.inkml",
+      "sha256": "2d702205efe45757ad2d7e8760ea9c989f1862312bfe05798620a62c5f2c6901"
+    },
+    {
+      "letter": "ξ",
+      "label": "\\xi",
+      "id": "02b471f766d965a1",
+      "ink_creation_method": "human",
+      "source_member": "mathwriting-2024-excerpt/symbols/02b471f766d965a1.inkml",
+      "sha256": "461eb062151b0fe36af1a33df5a716cfbf5d5ef24e62075798d97c0a0c6b5d93"
+    },
+    {
+      "letter": "ξ",
+      "label": "\\xi",
+      "id": "045aa5c68f18b3a0",
+      "ink_creation_method": "human",
+      "source_member": "mathwriting-2024-excerpt/symbols/045aa5c68f18b3a0.inkml",
+      "sha256": "14a85bf627b237095c15b74144e1f774e9ed8a6d80b22b6b13c32e39451ceb95"
+    },
+    {
+      "letter": "Ψ",
+      "label": "\\Psi",
+      "id": "02b7e36f1cb40312",
+      "ink_creation_method": "human",
+      "source_member": "mathwriting-2024-excerpt/symbols/02b7e36f1cb40312.inkml",
+      "sha256": "2cf710cb8604d46c35c9e635f51225615e3337c508541cbe7149a006589d9cef"
+    },
+    {
+      "letter": "ε",
+      "label": "\\epsilon",
+      "id": "03c090aebf755ef3",
+      "ink_creation_method": "human",
+      "source_member": "mathwriting-2024-excerpt/symbols/03c090aebf755ef3.inkml",
+      "sha256": "77c88f770cd7a0eee358f997baa8c6a156be4634a2ba4b961a432500621c006b"
+    },
+    {
+      "letter": "ψ",
+      "label": "\\psi",
+      "id": "04006e204d1fb109",
+      "ink_creation_method": "human",
+      "source_member": "mathwriting-2024-excerpt/symbols/04006e204d1fb109.inkml",
+      "sha256": "eeaf492bed8b0b9af16e2cdd1a9f2504e1bc92a32e3a613d1263d0b602432590"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "li46": {
+    "compared": 57,
+    "different": "αβγδεζηθικλμνξοπρστυφχψωΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩςϑϕϵϱϖϰϐϴ",
+    "identical_neat_loose": "",
+    "within_mode_identical": {
+      "neat": [],
+      "loose": []
+    }
+  },
+  "li22": {
+    "compared": 57,
+    "different": "αβγδεζηθικλμνξοπρστυφχψωΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩςϑϕϵϱϖϰϐϴ",
+    "identical_neat_loose": "",
+    "within_mode_identical": {
+      "neat": [],
+      "loose": []
+    }
+  },
+  "qing22": {
+    "compared": 57,
+    "different": "αβγδεζηθικλμνξοπρστυφχψωΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩςϑϕϵϱϖϰϐϴ",
+    "identical_neat_loose": "",
+    "within_mode_identical": {
+      "neat": [],
+      "loose": []
+    }
+  },
+  "wen36": {
+    "compared": 57,
+    "different": "αβγδεζηθικλμνξοπρστυφχψωΑΒΓΔΗΘΛΝΞΠΣΥΦΧΨΩςϑϕϵϱϖϰϐϴ",
+    "identical_neat_loose": "ΕΖΙΚΜΟΡΤ",
+    "within_mode_identical": {
+      "neat": [],
+      "loose": []
+    }
+  }
+}
