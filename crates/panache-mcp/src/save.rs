@@ -53,6 +53,12 @@ fn validate(input: &Save, bundled: &[String]) -> Result<Option<Style>> {
             .map(|s| s.resolve(bundled))
             .unwrap_or_default();
         style.ink_rgba()?;
+        if let Some(thickness) = style.ink_thickness {
+            ensure!(
+                (-2.0..=2.0).contains(&thickness) && (thickness * 10.).fract() == 0.,
+                "ink_thickness must be -2..2 paper-space px in steps of 0.1"
+            );
+        }
         ensure!(
             (16..=72).contains(&style.font_size),
             "font_size must be 16..72"

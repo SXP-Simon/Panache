@@ -63,6 +63,11 @@ pub struct Style {
     pub paper: Paper,
     /// RGB hex color, e.g. #302c30.
     pub ink: String,
+    /// Whole-draft stroke adjustment for text and math, in paper-space px. Positive thickens,
+    /// negative thins, and zero (default) keeps the selected pen. Use steps of 0.1 px.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -2, max = 2))]
+    pub ink_thickness: Option<f64>,
     /// Export the ink alone on a transparent canvas for PNG previews and ZIP assets. PDF includes the paper.
     pub transparent_background: bool,
     /// Pixels at the paper's native resolution (794 × 1123 for presets). Accepted range 16–72.
@@ -96,6 +101,7 @@ impl Default for Style {
             font: "霞鹜文楷.ttf".into(),
             paper: Paper::Plain,
             ink: "#302c30".into(),
+            ink_thickness: None,
             transparent_background: false,
             font_size: 34,
             homework: false,

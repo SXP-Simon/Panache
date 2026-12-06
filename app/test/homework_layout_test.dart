@@ -43,6 +43,7 @@ void main() {
         ..background = Upload('paper.png', Uint8List(0));
       addTearDown(workspace.dispose);
       workspace.settings.font = '云烟体.ttf';
+      workspace.settings.values['ink_thickness'] = '-0.4';
       final before = Map<String, String>.of(workspace.settings.values);
       final background = workspace.background;
       workspace.settings.layoutStyle = 'homework';
@@ -72,6 +73,7 @@ void main() {
       final exported = documents.exportPreset();
       workspace.settings.layoutStyle = 'standard';
       workspace.settings.mathWritingStyle = MathWritingStyle.neat;
+      workspace.settings.values['ink_thickness'] = '0.7';
       documents.importPreset(Upload('preset.json', exported));
       expect(workspace.settings.layoutStyle, 'homework');
       expect(workspace.settings.mathWritingStyle, MathWritingStyle.loose);
@@ -81,20 +83,18 @@ void main() {
   test(
     'math writing mode reaches preview and export and restores old presets',
     () {
-      final settings = Settings()..mathWritingStyle = MathWritingStyle.loose;
+      final settings = Settings()
+        ..mathWritingStyle = MathWritingStyle.loose
+        ..values['ink_thickness'] = '-0.4'
+        ..smallPreset();
       for (final (preview, pdf) in [
         (true, false),
         (false, true),
         (false, false),
       ]) {
-        expect(
-          settings.form(
-            '∃ξ∈Σ',
-            preview: preview,
-            pdf: pdf,
-          )['math_writing_style'],
-          'loose',
-        );
+        final form = settings.form('∃ξ∈Σ', preview: preview, pdf: pdf);
+        expect(form['math_writing_style'], 'loose');
+        expect(form['ink_thickness'], '-0.4');
       }
       for (final preset in [
         <String, dynamic>{},

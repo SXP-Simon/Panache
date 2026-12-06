@@ -180,6 +180,33 @@ async def math_writing_sample(client):
     assert png(await call(client, "preview_handwriting", **key)) == loose
     rejected = await client.call_tool("tune_handwriting", {**key, "expected_revision": 3, "changes": {mode: "fast"}})
     assert rejected.isError
+
+    for value in (-2.1, 0.25, 2.1):
+        assert (await client.call_tool("save_section", arguments(ink_thickness=value))).isError
+    weighted = (await call(client, "save_section", **arguments(
+        math_writing_style="loose", ink_thickness=0.6))).structuredContent
+    weighted_key = {"draft_id": weighted["draft_id"]}
+    async def ink_weight():
+        ink = await call(client, "describe_controls", **weighted_key, group="ink")
+        return ink.structuredContent["values"]["ink_thickness"]
+    assert await ink_weight() == 0.6
+    thick = png(await call(client, "preview_handwriting", **weighted_key))
+    assert thick != loose
+    await call(client, "tune_handwriting", **weighted_key, expected_revision=1,
+               changes={"ink_thickness": -0.4})
+    assert await ink_weight() == -0.4
+    thin = png(await call(client, "preview_handwriting", **weighted_key))
+    def darkness(png_bytes):
+        gray = Image.open(io.BytesIO(png_bytes)).convert("L")
+        return sum((255 - level) * count for level, count in enumerate(gray.histogram()))
+    assert darkness(thin) < darkness(loose) < darkness(thick)
+    await call(client, "tune_handwriting", **weighted_key, expected_revision=2,
+               changes={"ink_thickness": None})
+    assert await ink_weight() == 0.6
+    assert png(await call(client, "preview_handwriting", **weighted_key)) == thick
+    await call(client, "tune_handwriting", **weighted_key, expected_revision=3,
+               changes={mode: "neat"})
+    assert await ink_weight() == 0.6
     return key, neat
 
 

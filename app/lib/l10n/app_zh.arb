@@ -554,7 +554,7 @@
   "mathWritingStyle": "数学符号笔形",
   "mathWritingNeat": "工整",
   "mathWritingLoose": "潦草手写",
-  "mathWritingStyleHint": "讲义誊写可选工整，随手演算可选潦草。控制运算符、希腊字母和根号的写法。",
+  "mathWritingStyleHint": "讲义誊写可选工整，随手演算可选潦草。要统一调整正文和公式的笔画粗细，请打开「字迹滤镜」。",
   "parametersShort": "参数",
   "livePreview": "即时预览",
   "longLivePreview": "多页内容更新较慢，可关闭全部页面预览。",
