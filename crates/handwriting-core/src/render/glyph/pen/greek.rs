@@ -1,4 +1,6 @@
 //! Choose a primary-font glyph or a sampled pen stroke before applying the font fallback chain.
+mod quick;
+
 use super::{Glyph, MathPen, Stroke, is_li_guofu, quadratic_stroke};
 use crate::{Result, fine_edit::LayoutVersion, fonts::visible_glyph};
 use fontdue::Font;
@@ -42,6 +44,14 @@ pub(in crate::render::glyph) fn source(
     loose: bool,
 ) -> GlyphSource {
     use GlyphSource::{Font, Pen};
+    // Use the paper face for capitals with the same handwritten skeleton as a
+    // Latin letter, even if its Greek cmap is missing. Source text stays Greek.
+    if loose
+        && let Some(alias) = quick::same_shape(c)
+        && visible_glyph(font, alias)
+    {
+        return Font(alias);
+    }
     let letter = match c {
         'Ω' | 'Ω' => Letter::Omega,
         'μ' | 'µ' => Letter::Mu,

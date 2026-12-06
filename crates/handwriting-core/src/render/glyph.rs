@@ -179,6 +179,8 @@ impl<'a> Glyphs<'a> {
         use pen::greek::GlyphSource;
         let glyph = if let Some(glyph) = self.pen.loose_operator(c, size, variant)? {
             glyph
+        } else if let Some(glyph) = self.pen.quick_greek(c, size, variant)? {
+            glyph
         } else {
             match pen::greek::source(
                 self.book.primary(),
