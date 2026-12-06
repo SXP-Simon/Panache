@@ -36,7 +36,6 @@ pub(super) fn same_shape(c: char) -> Option<char> {
 }
 
 impl MathPen {
-    #[rustfmt::skip]
     pub(in crate::render::glyph) fn quick_greek(
         &self,
         c: char,
@@ -44,8 +43,24 @@ impl MathPen {
         variant: Option<u8>,
     ) -> Result<Option<Glyph>> {
         let Some(hand) = variant else { return Ok(None) };
+        let Some((scale, width, strokes)) = self.quick_greek_strokes(c, size, hand) else {
+            return Ok(None);
+        };
+        let height = scale * size;
+        let width = width * height;
+        let mut paths: Vec<_> = strokes
+            .iter()
+            .map(|stroke| quadratic_stroke(stroke, height))
+            .collect();
+        self.style_paths(size, width, self.axis * size, &mut paths, Some(hand));
+        self.draw_shaped(size, width + size * 0.08, &paths)
+            .map(Some)
+    }
+
+    #[rustfmt::skip]
+    fn quick_greek_strokes(&self, c: char, size: f32, hand: u8) -> Option<(f32, f32, &'static [Stroke])> {
         let joined = hand.is_multiple_of(2);
-        let (scale, width, strokes): (f32, f32, &[Stroke]) = match c {
+        Some(match c {
             // Cross the tight eye on the way out instead of lifting the pen.
             'α' if joined => (self.lower, 0.96, &[
                 &[(75, -83), (61, -108), (32, -91), (4, -73), (7, -35), (9, 1), (34, -8),
@@ -130,29 +145,29 @@ impl MathPen {
                 &[(1, -98), (17, -106), (28, -73), (41, -31), (57, -9), (64, 2), (73, -3)],
                 &[(37, -57), (22, -26), (2, -1)]
             ]),
-            // The bar leads into a shorter left leg or leaves the page in a
-            // quick flick; the right leg turns outward as the nib lifts.
-            'π' if size <= 16. => (self.lower, if joined { 1.06 } else { 1.14 }, &[
-                &[(0, -82), (29, -98), (56, -90), (79, -85), (106, -95)],
-                &[(26, -88), (26, -38), (2, -2)],
-                &[(86, -88), (78, -42), (81, -22), (85, 0), (104, -8)]
+            // Sweep the overhanging bar straight into the right downstroke.
+            // Return to the bar once for the left leg. Widen the gap in scripts.
+            'π' if joined && size <= 16. => (self.lower, 1.06, &[
+                &[(0, -82), (12, -96), (29, -91), (61, -85), (91, -94),
+                  (79, -45), (82, -19), (84, 0), (104, -8)],
+                &[(29, -91), (26, -38), (2, -2)]
             ]),
             'π' if joined => (self.lower, 1.06, &[
-                &[(1, -66), (6, -91), (37, -86), (80, -78), (104, -98)],
-                &[(32, -85), (34, -59), (24, -32), (19, -17), (10, -10)],
-                &[(78, -84), (63, -48), (69, -18), (75, 7), (102, -11)]
+                &[(1, -66), (6, -91), (32, -86), (60, -80), (86, -91),
+                  (65, -45), (70, -19), (74, 5), (102, -11)],
+                &[(32, -86), (34, -59), (24, -32), (19, -17), (10, -10)]
             ]),
+            // Write the two legs first, then sweep a single bar across their tops.
             'π' => (self.lower, 1.14, &[
-                &[(0, -76), (12, -93), (39, -92), (78, -87), (110, -97)],
-                &[(33, -89), (33, -35), (10, 0)],
-                &[(79, -91), (67, -55), (70, -26), (72, -8), (95, -18)]
+                &[(29, -91), (28, -39), (6, -2)],
+                &[(86, -90), (74, -45), (78, -23), (82, -3), (101, -12)],
+                &[(0, -79), (12, -94), (29, -91), (59, -86), (86, -90), (98, -92), (110, -97)]
             ]),
-            // Let one side of the oval carry more weight and cross it at a
-            // different level. Keep two counters so theta cannot become oval o.
+            // Start at the right waist. One circuit of the oval returns to the
+            // starting point, where the nib turns inward for the crossbar.
             'θ' if joined => (self.cap, 0.66, &[
-                &[(37, -98), (13, -102), (9, -65), (1, -20), (20, -5),
-                  (37, 10), (54, -29), (74, -85), (51, -98), (44, -102), (35, -98)],
-                &[(7, -44), (33, -45), (62, -56)]
+                &[(60, -53), (50, -9), (31, -4), (6, 4), (8, -43),
+                  (9, -87), (31, -97), (72, -112), (60, -53), (32, -46), (8, -43)]
             ]),
             'θ' => (self.cap, 0.66, &[
                 &[(27, -96), (8, -92), (7, -52), (3, -12), (20, -2),
@@ -213,13 +228,8 @@ impl MathPen {
                   (77, -79), (87, -88)],
                 &[(50, -101), (45, -49), (40, 0)]
             ]),
-            _ => return Ok(None)
-        };
-        let height = scale * size;
-        let width = width * height;
-        let mut paths: Vec<_> = strokes.iter().map(|stroke| quadratic_stroke(stroke, height)).collect();
-        self.style_paths(size, width, self.axis * size, &mut paths, Some(hand));
-        self.draw_shaped(size, width + size * 0.08, &paths).map(Some)
+            _ => return None
+        })
     }
 }
 
@@ -290,8 +300,23 @@ mod tests {
             .unwrap();
             // Exercise all four hands directly; neighbouring positions in a
             // seeded document need not visit them in numerical order.
-            for size in [14., 18., 22., 36., 64.] {
+            for size in [14., 16., 18., 22., 36., 64.] {
                 for hand in 0..4 {
+                    let joined = hand % 2 == 0;
+                    let (_, _, pi) = loose.pen.quick_greek_strokes('π', size, hand).unwrap();
+                    let (_, _, theta) = loose.pen.quick_greek_strokes('θ', size, hand).unwrap();
+                    assert_eq!(pi.len(), if joined { 2 } else { 3 }, "{size} {hand} π");
+                    assert_eq!(theta.len(), if joined { 1 } else { 2 }, "{size} {hand} θ");
+                    if !joined {
+                        let [left, right, bar] = pi else {
+                            unreachable!()
+                        };
+                        assert!(left[0].0 < right[0].0);
+                        for leg in [left, right] {
+                            assert!(leg.last().unwrap().1 > leg[0].1);
+                            assert!(bar.iter().step_by(2).any(|point| point == &leg[0]));
+                        }
+                    }
                     let draw = |c| {
                         loose
                             .pen

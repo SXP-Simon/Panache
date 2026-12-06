@@ -244,21 +244,36 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
     // Existing keys end in a boolean. Preserve them for old drafts, and keep
     // adjustments anchored to the glyph bounds of their original math style.
     if p.math_writing_style == crate::MathWritingStyle::Loose {
-        // The revised lowercase strokes move the crop edges used for local
-        // transforms. Drafts without those letters still use the same crops.
-        // Circuit labels can still contain TeX commands at this point.
-        let revised = text.contains(['β', 'π', 'ω', 'θ'])
-            || text.split('\\').skip(1).any(|command| {
-                matches!(
-                    command.split(|c: char| !c.is_ascii_alphabetic()).next(),
-                    Some("beta" | "pi" | "omega" | "theta")
-                )
-            });
-        hash.update(if revised {
+        // A different ink crop changes the pivot for local glyph transforms.
+        // Keep the trial keys for documents outside each stroke revision.
+        // Circuit labels may contain TeX commands instead of Unicode letters.
+        let has_command = |names: &[&str]| {
+            text.split('\\').skip(1).any(|tail| {
+                let name = tail
+                    .split(|c: char| !c.is_ascii_alphabetic())
+                    .next()
+                    .unwrap_or_default();
+                names.contains(&name)
+            })
+        };
+        let compact_slash = text.match_indices('/').any(|(i, _)| {
+            let before = text[..i].chars().next_back();
+            let after = text[i + 1..].chars().next();
+            before.is_some_and(|c| !c.is_whitespace()) && after.is_some_and(|c| !c.is_whitespace())
+        });
+        let edition = if compact_slash
+            || text.contains([
+                'π', 'θ', '½', '⅓', '⅔', '¼', '¾', '⅕', '⅖', '⅗', '⅘', '⅙', '⅚', '⅛', '⅜', '⅝', '⅞',
+            ])
+            || has_command(&["pi", "theta", "frac", "dfrac", "tfrac"])
+        {
+            b"math-loose-5"
+        } else if text.contains(['β', 'ω']) || has_command(&["beta", "omega"]) {
             b"math-loose-4"
         } else {
             b"math-loose-3"
-        });
+        };
+        hash.update(edition);
     }
     format!("{:x}", hash.finalize())
 }
@@ -268,26 +283,29 @@ mod layout_version_tests {
     use super::*;
 
     #[test]
-    fn only_revised_loose_letters_retire_the_previous_crop_key() {
+    fn loose_stroke_editions_keep_earlier_crop_keys_for_unaffected_text() {
         let p = Parameters {
             math_writing_style: crate::MathWritingStyle::Loose,
             ..Parameters::default()
         };
-        for (text, changed) in [
-            ("βπ", true),
-            ("ωθ", true),
-            (r"\theta_0", true),
-            ("旧稿 ∃ξ∈A, ϐϖϑΩ", false),
-            (r"\vartheta \picture", false),
+        for (text, edition) in [
+            ("βω", "math-loose-4"),
+            ("θπ", "math-loose-5"),
+            ("指数 ½，正文 a/b", "math-loose-5"),
+            ("单位 kg / m", "math-loose-3"),
+            (r"\theta_0", "math-loose-5"),
+            (r"\frac{a}{b}", "math-loose-5"),
+            ("旧稿 ∃ξ∈A, ϐϖϑΩ", "math-loose-3"),
+            (r"\vartheta \picture", "math-loose-3"),
         ] {
-            let mut previous = Sha256::new();
-            previous.update(LayoutVersion::CURRENT.prefix());
-            previous.update(text.as_bytes());
-            previous.update([0, 0, 0]);
-            previous.update(b"math-loose-3");
+            let mut expected = Sha256::new();
+            expected.update(LayoutVersion::CURRENT.prefix());
+            expected.update(text.as_bytes());
+            expected.update([0, 0, 0]);
+            expected.update(edition);
             assert_eq!(
-                document_key(text, &p) != format!("{:x}", previous.finalize()),
-                changed,
+                document_key(text, &p),
+                format!("{:x}", expected.finalize()),
                 "{text}"
             );
         }

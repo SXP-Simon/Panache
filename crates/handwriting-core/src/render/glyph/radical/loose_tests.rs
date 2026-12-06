@@ -157,32 +157,78 @@ fn loose_standalone_root_signs_keep_their_degrees_and_match_after_remeasurement(
 }
 
 #[test]
-fn loose_fraction_sweep_leaves_clear_rows_on_both_sides() {
-    let book = book("霞鹜文楷");
-    let mut gs = loose_glyphs(&book);
-    for size in [18., 37., 64.] {
-        let x = gs.glyph('x', size).unwrap();
-        let axis = (x.top + x.bottom()) / 2;
-        for formula in ["(1)/(x)", "(abcde1234)/(1234abcde)"] {
-            for index in 0..4 {
-                let g = gs.unit(&crate::text::parse(formula), size, index).unwrap();
-                let row_clear = |world_y: i32| {
-                    let y = (world_y - g.top) as u32;
-                    (0..g.mask.width()).all(|x| g.mask[(x, y)][0] < 96)
-                };
-                let pen_and_gap = (gs.pen.thickness(size) / 2.).ceil() as i32
-                    + (size * 0.08).round().max(2.) as i32;
-                assert!(
-                    (axis - pen_and_gap..axis).any(row_clear),
-                    "{formula}/{size}: numerator touched"
-                );
-                assert!(
-                    (axis + 1..=axis + pen_and_gap).any(row_clear),
-                    "{formula}/{size}: denominator touched"
-                );
+fn loose_fractions_have_one_level_stroke_between_each_pair_of_operands() {
+    for name in ["霞鹜文楷", "李国夫手写体"] {
+        let book = book(name);
+        let mut gs = loose_glyphs(&book);
+        for size in [18., 37., 64.] {
+            for (formula, bars) in [
+                ("(1)/(x)", 1),
+                ("(xxxxxxxx)/(x)", 1),
+                ("(1)/((x)/(x))", 2),
+                ("((x)/(x))/((x)/(x))", 3),
+            ] {
+                let nodes = crate::text::parse(formula);
+                for index in 0..8 {
+                    let g = gs.unit(&nodes, size, index).unwrap();
+                    // Every operand here occupies one band of ink. Blank rows
+                    // must separate it from each neighboring fraction rule.
+                    let rows: Vec<_> = (0..g.mask.height())
+                        .filter(|&y| (0..g.mask.width()).any(|x| g.mask[(x, y)][0] >= 96))
+                        .collect();
+                    let bands: Vec<_> = rows.chunk_by(|a, b| *b == *a + 1).collect();
+                    assert_eq!(bands.len(), bars * 2 + 1, "{name}/{size}: {formula}");
+                    for band in bands.iter().skip(1).step_by(2) {
+                        let mut columns = (0..g.mask.width())
+                            .filter(|&x| band.iter().any(|&y| g.mask[(x, y)][0] >= 96));
+                        let left = columns.next().unwrap();
+                        let right = columns.next_back().unwrap();
+                        // A level pen stroke has a common ink row across its
+                        // entire width, even where pressure falls at the tip.
+                        assert!(
+                            band.iter()
+                                .any(|&y| (left..=right).all(|x| g.mask[(x, y)][0] >= 96)),
+                            "{name}/{size}/{index}: tilted or broken bar in {formula}"
+                        );
+                        assert!(
+                            band.len() <= gs.pen.thickness(size).ceil() as usize + 1,
+                            "{name}/{size}/{index}: extra ink around bar in {formula}"
+                        );
+                        if size == 64. && right - left > 2 * size as u32 {
+                            let pressure = |x| {
+                                band.iter()
+                                    .map(|&y| u32::from(g.mask[(x, y)][0]))
+                                    .sum::<u32>()
+                            };
+                            assert!(
+                                pressure(right - 2) < pressure((left + right) / 2),
+                                "{name}/{size}/{index}: missing pen lift in {formula}"
+                            );
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+#[test]
+fn spaced_inline_division_retains_its_slash_in_loose_math() {
+    let book = book("霞鹜文楷");
+    let mut gs = loose_glyphs(&book);
+    let g = gs.unit(&crate::text::parse("x / y"), 48., 0).unwrap();
+    let columns: Vec<_> = (0..g.mask.width())
+        .filter(|&x| (0..g.mask.height()).any(|y| g.mask[(x, y)][0] >= 96))
+        .collect();
+    let symbols: Vec<_> = columns.chunk_by(|a, b| *b == *a + 1).collect();
+    assert_eq!(symbols.len(), 3);
+    let slash = symbols[1];
+    let top = |x| {
+        (0..g.mask.height())
+            .find(|&y| g.mask[(x, y)][0] >= 96)
+            .unwrap()
+    };
+    assert!(top(slash[slash.len() / 3]) > top(slash[slash.len() * 2 / 3]) + 1);
 }
 
 #[test]

@@ -185,29 +185,14 @@ impl Glyphs<'_> {
         let end = (width - 1) as f32;
         if self.math_writing_style == MathWritingStyle::Loose {
             let hand = usize::from(self.next_symbol_variant());
-            // Sweep through the fraction axis. Both extremes stay inside the
-            // existing ink gap above and below, including at small sizes.
-            let span = end - start.0;
-            let swing = ((size * 0.08).round().max(2.) - 0.85).min(span * 0.095);
-            let inset = (size * 0.07).min(span * 0.07);
-            let (left, control, right) = [
-                (-0.86, 0.25, 0.92),
-                (-0.64, 1.0, 0.45),
-                (0.85, -0.92, -0.48),
-                (-0.35, 0.95, 0.72),
-            ][hand];
-            let mut path = vec![(
-                start.0 + [0., 0.92, 0.25, 0.65][hand] * inset,
-                start.1 + left * swing,
-            )];
-            quadratic_to(
-                &mut path,
-                (start.0 + span * 0.53, start.1 + control * swing),
-                (
-                    end - [0.86, 0., 0.50, 0.25][hand] * inset,
-                    start.1 + right * swing,
-                ),
-            );
+            // Vary only the overhang. Each level in a stack shares one
+            // horizontal pen direction, with a pressure lift at the right.
+            let inset = size.min(end - start.0) * 0.07;
+            let (left, right) = [(0., 0.86), (0.92, 0.), (0.25, 0.50), (0.65, 0.25)][hand];
+            let path = vec![
+                (start.0 + left * inset, start.1),
+                (end - right * inset, start.1),
+            ];
             return self.pen.draw_shaped(size, advance, &[path]);
         }
         self.pen.draw(size, advance, &[vec![start, (end, start.1)]])
