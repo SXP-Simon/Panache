@@ -1,0 +1,210 @@
+{
+  "font": "李国夫手写体.ttf",
+  "size": 46,
+  "seed": 23,
+  "source": {
+    "rolle": "$f(a)=f(b)\\Rightarrow\\exists c\\in(a,b)$\n\n$\\exists\\xi\\in(a,c),\\quad f'(\\xi)$\n\n$\\exists\\xi\\in(c,b),\\quad f'(\\xi)$",
+    "radical": "$\\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}$",
+    "sigma": "$\\Sigma(x)=1-\\frac{1}{2}\\sin^2{x},\\quad \\frac{dx}{\\sqrt{\\Sigma(x)}}$",
+    "sum-check": "$\\Sigma\\quad\\sum_{k=1}^{n}k$",
+    "exists-five": "∃　∃　∃　∃　∃",
+    "sigma-five": "Σ　Σ　Σ　Σ　Σ",
+    "xi-five": "ξ　ξ　ξ　ξ　ξ",
+    "root-five": "$\\sqrt{x}\\quad \\sqrt{x}\\quad \\sqrt{x}\\quad \\sqrt{x}\\quad \\sqrt{x}$",
+    "pair-five": "$\\exists\\xi\\quad \\exists\\xi\\quad \\exists\\xi\\quad \\exists\\xi\\quad \\exists\\xi$",
+    "fraction-five": "$\\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}$"
+  },
+  "paper": {
+    "width": 1450,
+    "height": 600,
+    "left_margin": 46,
+    "right_margin": 32,
+    "top_margin": 35,
+    "bottom_margin": 30,
+    "line_spacing": 95,
+    "paper": "plain"
+  },
+  "natural_variation": "all product defaults",
+  "masks": {
+    "rolle-neat.png": {
+      "bbox": [
+        46,
+        94,
+        414,
+        330
+      ],
+      "sha256": "cf5560dfbf2863da5d0009737648e5f4b7bec2b16e1109f70f35debc44bd9855"
+    },
+    "radical-neat.png": {
+      "bbox": [
+        48,
+        89,
+        201,
+        169
+      ],
+      "sha256": "3ada4b03470801805d490e6bc529a9ef6513e4483f27b3b44148b2122ff2c74e"
+    },
+    "sigma-neat.png": {
+      "bbox": [
+        45,
+        90,
+        424,
+        156
+      ],
+      "sha256": "0ac2b90850f9052c305469f4621b33e4b42d67409eb1a9382a570461414f3dd0"
+    },
+    "sum-check-neat.png": {
+      "bbox": [
+        44,
+        91,
+        173,
+        148
+      ],
+      "sha256": "f377e47da1a44df19018ea334365de1974eb72973e483a00496e61827fa445aa"
+    },
+    "exists-five-neat.png": {
+      "bbox": [
+        45,
+        95,
+        293,
+        131
+      ],
+      "sha256": "ac2cb913ef305638f2971ceb85ad02fec01a7fff275231fb4d25fed44d12f892"
+    },
+    "sigma-five-neat.png": {
+      "bbox": [
+        45,
+        99,
+        298,
+        133
+      ],
+      "sha256": "6b35468b4af60d7555e269d57e8047fbb33f055cfbae1adcf727a7def17481af"
+    },
+    "xi-five-neat.png": {
+      "bbox": [
+        45,
+        95,
+        252,
+        141
+      ],
+      "sha256": "707a9c518cd0abe828d02e945508f91ab15e8dc64d141124959d1789f90c4476"
+    },
+    "root-five-neat.png": {
+      "bbox": [
+        47,
+        102,
+        330,
+        134
+      ],
+      "sha256": "2153a7c596edf9fa1c3dd394edb87e86c35d67b0d7b616ffd4bdd4a73c7a80e9"
+    },
+    "pair-five-neat.png": {
+      "bbox": [
+        46,
+        93,
+        346,
+        139
+      ],
+      "sha256": "6cb579ae53fc2871fa4f0325b4e015cd314f30c819a130fafc5a888e8f908aed"
+    },
+    "fraction-five-neat.png": {
+      "bbox": [
+        47,
+        89,
+        874,
+        172
+      ],
+      "sha256": "04c7a3a416c998cf2af07fbef28a1d6e1ab5b6bc3ea67bbe934c5b815a8c1807"
+    },
+    "rolle-loose.png": {
+      "bbox": [
+        44,
+        94,
+        404,
+        330
+      ],
+      "sha256": "5dc865d11b50eceb9267d0098775fba1fea90d55200768d765038c063caf69ee"
+    },
+    "radical-loose.png": {
+      "bbox": [
+        48,
+        89,
+        196,
+        169
+      ],
+      "sha256": "e28d38e79614b3fca7c6b11dc4989eb77f301467a58170079a0def9f14697068"
+    },
+    "sigma-loose.png": {
+      "bbox": [
+        44,
+        90,
+        411,
+        158
+      ],
+      "sha256": "617bcab06addcea3a7f2c39f96f5f1fce135fefc93b3b4d0a4e4003fb69b0b33"
+    },
+    "sum-check-loose.png": {
+      "bbox": [
+        44,
+        97,
+        168,
+        148
+      ],
+      "sha256": "7169bed8f1fba9bb30ba83d40392e9cb2e99b70d2179870c766a605b434b2803"
+    },
+    "exists-five-loose.png": {
+      "bbox": [
+        45,
+        102,
+        274,
+        133
+      ],
+      "sha256": "00a27a8223d224781e3d72cfb7ee09055041b38d04e9b95e97d66756387f75e9"
+    },
+    "sigma-five-loose.png": {
+      "bbox": [
+        45,
+        100,
+        283,
+        133
+      ],
+      "sha256": "a0b93eb099ea0caa1840ecb1f7da6da53846fc45c8f80ab0252c6b760b48856a"
+    },
+    "xi-five-loose.png": {
+      "bbox": [
+        45,
+        100,
+        246,
+        137
+      ],
+      "sha256": "c38f819817f82a63fb45089cbfd8b320385e4aa0f72e480eca3160a0f04b07a9"
+    },
+    "root-five-loose.png": {
+      "bbox": [
+        51,
+        102,
+        320,
+        134
+      ],
+      "sha256": "4ce92438577c027eeb4a648fff1a21bc91e5d6c6b9446c6982b36ac9052d5100"
+    },
+    "pair-five-loose.png": {
+      "bbox": [
+        47,
+        100,
+        321,
+        137
+      ],
+      "sha256": "b83367745569aa9aaa567e59f4f82760d56cc98b88e5fa258dfb7f0566e0a07e"
+    },
+    "fraction-five-loose.png": {
+      "bbox": [
+        47,
+        89,
+        861,
+        175
+      ],
+      "sha256": "f4dc1a7b8574084ea7adccb37bc285ab1813d5019ce3ee7bb64005b74eac4c2e"
+    }
+  }
+}
