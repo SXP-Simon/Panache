@@ -4,12 +4,15 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:handwriting_app/models/settings.dart';
 import 'package:handwriting_app/services/desktop_backend.dart';
 import 'package:handwriting_app/services/workspace.dart';
 import 'package:handwriting_app/tex_packages/tex_package_builtins.dart';
 import 'package:handwriting_app/utils/latex.dart';
 import 'package:handwriting_app/utils/prepare_text.dart';
 import 'package:handwriting_app/utils/text_tools.dart';
+import 'package:handwriting_app/view_models/fine_selection.dart';
+import 'package:image/image.dart' as img;
 
 import 'support/desktop_backend_executable.dart';
 
@@ -148,6 +151,35 @@ void main() {
           previews.add(await w.currentPreviewImage());
         }
         expect(previews.first, orderedEquals(previews.last));
+        w.text = convertLatex(r'$\exists \xi\in A,\quad \Sigma=\sqrt{x+1}$');
+        w.settings.values.addAll({'width': '620', 'height': '280'});
+        w.settings.underlined = false;
+        w.edit();
+        expect(await w.enterFineEdit(), isTrue, reason: w.error);
+        final neatPage = w.inkPages.single!.fine!;
+        Future<Uint8List> pixels() async => img
+            .decodePng(await w.currentPreviewImage())!
+            .getBytes(order: img.ChannelOrder.rgba);
+        final neat = await pixels();
+        final selected = FineSelection()..select([neatPage.glyphs.first.id]);
+        w.applyFineEdits(
+          neatPage,
+          selected.transform(neatPage, {}, angle: 20)!,
+        );
+        final adjusted = await pixels();
+        expect(adjusted, isNot(orderedEquals(neat)));
+        w.settings.mathWritingStyle = MathWritingStyle.loose;
+        w.edit();
+        expect(await w.generate(), isTrue, reason: w.error);
+        final loosePage = w.inkPages.single!.fine!;
+        expect(loosePage.key, isNot(neatPage.key));
+        expect(w.fineAdjustments(loosePage), isEmpty);
+        expect(await pixels(), isNot(orderedEquals(neat)));
+        w.settings.mathWritingStyle = MathWritingStyle.neat;
+        w.edit();
+        expect(await w.generate(), isTrue, reason: w.error);
+        expect(w.inkPages.single!.fine!.key, neatPage.key);
+        expect(await pixels(), orderedEquals(adjusted));
       } finally {
         workspace?.dispose();
         await backend.stop();
