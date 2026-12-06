@@ -426,7 +426,18 @@ impl<'a> Glyphs<'a> {
                 let x = self.glyph('x', size)?;
                 let axis = (x.top + x.bottom()) / 2;
                 let padding = (size * 0.12).round().max(3.) as i32;
-                let width = a.mask.width().max(b.mask.width()) as i32 + padding * 2;
+                // In a stack of fractions, the longer rule identifies the
+                // outer division regardless of which operand contains a fraction.
+                let rule_padding = if self.math_writing_style == crate::MathWritingStyle::Loose
+                    && [num, den]
+                        .iter()
+                        .any(|part| matches!(part.as_slice(), [Node::Fraction(..)]))
+                {
+                    (size * 0.23).round().max(3.) as i32
+                } else {
+                    padding
+                };
+                let width = a.mask.width().max(b.mask.width()) as i32 + rule_padding * 2;
                 let ax = (width - a.mask.width() as i32) / 2 - a.left;
                 let bx = (width - b.mask.width() as i32) / 2 - b.left;
                 let ay = axis - (thickness + 1) / 2 - gap - a.bottom();

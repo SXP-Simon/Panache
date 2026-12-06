@@ -161,12 +161,13 @@ fn loose_fractions_have_one_level_stroke_between_each_pair_of_operands() {
     for name in ["霞鹜文楷", "李国夫手写体"] {
         let book = book(name);
         let mut gs = loose_glyphs(&book);
-        for size in [18., 37., 64.] {
-            for (formula, bars) in [
-                ("(1)/(x)", 1),
-                ("(xxxxxxxx)/(x)", 1),
-                ("(1)/((x)/(x))", 2),
-                ("((x)/(x))/((x)/(x))", 3),
+        for size in [18., 22., 37., 44., 64.] {
+            for (formula, bars, outer_index) in [
+                ("(1)/(x)", 1, 0),
+                ("(xxxxxxxx)/(x)", 1, 0),
+                ("a/(b/c)", 2, 0),
+                ("(a/b)/c", 2, 1),
+                ("((x)/(x))/((x)/(x))", 3, 1),
             ] {
                 let nodes = crate::text::parse(formula);
                 for index in 0..8 {
@@ -178,11 +179,13 @@ fn loose_fractions_have_one_level_stroke_between_each_pair_of_operands() {
                         .collect();
                     let bands: Vec<_> = rows.chunk_by(|a, b| *b == *a + 1).collect();
                     assert_eq!(bands.len(), bars * 2 + 1, "{name}/{size}: {formula}");
+                    let mut spans = Vec::new();
                     for band in bands.iter().skip(1).step_by(2) {
                         let mut columns = (0..g.mask.width())
                             .filter(|&x| band.iter().any(|&y| g.mask[(x, y)][0] >= 96));
                         let left = columns.next().unwrap();
                         let right = columns.next_back().unwrap();
+                        spans.push((left, right));
                         // A level pen stroke has a common ink row across its
                         // entire width, even where pressure falls at the tip.
                         assert!(
@@ -203,6 +206,16 @@ fn loose_fractions_have_one_level_stroke_between_each_pair_of_operands() {
                             assert!(
                                 pressure(right - 2) < pressure((left + right) / 2),
                                 "{name}/{size}/{index}: missing pen lift in {formula}"
+                            );
+                        }
+                    }
+                    let (outer_left, outer_right) = spans[outer_index];
+                    let overhang = (size * 0.16).floor() as u32;
+                    for (i, &(left, right)) in spans.iter().enumerate() {
+                        if i != outer_index {
+                            assert!(
+                                outer_left + overhang <= left && right + overhang <= outer_right,
+                                "{name}/{size}/{index}: {formula} has rule spans {spans:?}"
                             );
                         }
                     }
