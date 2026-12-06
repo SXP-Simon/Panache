@@ -1,0 +1,79 @@
+{
+  "binary_sha256": "61dba3a701e570a60dae36e5952916f825b5e8d5c03d1ba3d92b8cac878f22d5",
+  "font": "李国夫手写体.ttf",
+  "seed": 23,
+  "math_writing_style": "loose",
+  "sizes": [
+    46,
+    72
+  ],
+  "formulas": {
+    "exists": "∃　∃　∃　∃　∃",
+    "roots": "$\\sqrt{x}\\quad \\sqrt{x}\\quad \\sqrt{x}\\quad \\sqrt{x}\\quad \\sqrt{x}$",
+    "fraction": "$\\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}$"
+  },
+  "paper": {
+    "width": 1450,
+    "height": 600,
+    "left_margin": 46,
+    "right_margin": 32,
+    "top_margin": 35,
+    "bottom_margin": 30,
+    "line_spacing": 95,
+    "paper": "plain"
+  },
+  "exists-46.png": {
+    "sha256": "275cc327827e24ad0ad5ff7a410c3e595e937a03452cb286a1849a2be583d0a7",
+    "crop": [
+      45,
+      101,
+      271,
+      133
+    ]
+  },
+  "roots-46.png": {
+    "sha256": "1504f55fe78ecca79cfeb6f2e1f08da160c26467af3d2566374308ecf1475d3f",
+    "crop": [
+      47,
+      102,
+      319,
+      133
+    ]
+  },
+  "fraction-46.png": {
+    "sha256": "619aa4650525b619b8a829ea74c27bdcabb1619436acced2768feb2418374791",
+    "crop": [
+      48,
+      89,
+      200,
+      169
+    ]
+  },
+  "exists-72.png": {
+    "sha256": "a3c6e5e42bfc6b89e4c22c000e235e7463eb7b6e7b727c1a05dddde2e0bb3d0e",
+    "crop": [
+      45,
+      88,
+      388,
+      133
+    ]
+  },
+  "roots-72.png": {
+    "sha256": "69273c4f6ee6507df71bb6c6e2d3aad6131d1af502be1aa94a56d086d6858657",
+    "crop": [
+      47,
+      86,
+      457,
+      134
+    ]
+  },
+  "fraction-72.png": {
+    "sha256": "46064c57334523978e2fd03a556bcbfedb638188413c54591e85ef17649591ad",
+    "crop": [
+      49,
+      69,
+      278,
+      189
+    ]
+  }
+}
