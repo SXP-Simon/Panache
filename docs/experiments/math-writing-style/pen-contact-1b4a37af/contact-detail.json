@@ -1,0 +1,38 @@
+{
+  "int5": [
+    {
+      "occurrence": 1,
+      "added_coverage_px2": 3.776,
+      "removed_coverage_px2": 0.573
+    },
+    {
+      "occurrence": 3,
+      "added_coverage_px2": 0.0,
+      "removed_coverage_px2": 3.129
+    }
+  ],
+  "xi5": [
+    {
+      "occurrence": 1,
+      "added_coverage_px2": 0.749,
+      "removed_coverage_px2": 0.878
+    },
+    {
+      "occurrence": 3,
+      "added_coverage_px2": 1.8,
+      "removed_coverage_px2": 0.0
+    }
+  ],
+  "omega5": [
+    {
+      "occurrence": 1,
+      "added_coverage_px2": 1.965,
+      "removed_coverage_px2": 0.0
+    },
+    {
+      "occurrence": 3,
+      "added_coverage_px2": 6.682,
+      "removed_coverage_px2": 0.0
+    }
+  ]
+}

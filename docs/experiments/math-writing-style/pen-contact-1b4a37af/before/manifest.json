@@ -1,0 +1,610 @@
+{
+  "version": "before",
+  "mcp_sha256": "cccc22b31ae0516f38cc20352d22f80f29c0d41fcc15d6618c3beb66337d61bf",
+  "worker_sha256": "0fdd8da25f420eca3e4f95934648a1c8d93eba3ec5d76e86d830db7df5ac94e0",
+  "style_defaults": "untouched except font, font_size, seed, math_writing_style, transparent_background",
+  "controls": {
+    "width": 1350,
+    "height": 465,
+    "left_margin": 40,
+    "right_margin": 40,
+    "top_margin": 34,
+    "bottom_margin": 34,
+    "line_spacing": 108,
+    "paper": "plain"
+  },
+  "exports": {
+    "li44": {
+      "font": "李国夫手写体.ttf",
+      "font_sha256": "990667a527a9a725607ce965e529199464e47236664137e653c96301039d05f3",
+      "size": 44,
+      "seed": 23,
+      "rows": {
+        "roots": {
+          "title": "短根、根指数与嵌套长根",
+          "markdown": "$\\sqrt{9}=3,\\quad\\sqrt[3]{1+\\sqrt{x^2+y^2}}$",
+          "neat": {
+            "bbox": [
+              40,
+              99,
+              337,
+              156
+            ],
+            "sha256": "1ddca69432fa038e6ded83e581bc3a8f8778c5a5aa2587d92cbd849e8d74ae02",
+            "prepared": "√(9)=3, ³√(1+√(x²+y²))"
+          },
+          "loose": {
+            "bbox": [
+              41,
+              98,
+              336,
+              156
+            ],
+            "sha256": "2f1ea8bef9d0936a61c3f1d2e555906f152febb8db8e9abfe32e5122f63c18a8",
+            "prepared": "√(9)=3, ³√(1+√(x²+y²))"
+          }
+        },
+        "continued": {
+          "title": "连分数的内外两层",
+          "markdown": "$1+\\frac{1}{2+\\frac{1}{3}}=\\frac{10}{7}$",
+          "neat": {
+            "bbox": [
+              39,
+              108,
+              204,
+              176
+            ],
+            "sha256": "9b0cf408166bed8a3090d44d6a0943b1d91584e1fcbea9827aec9f9766ac705f",
+            "prepared": "1+(1)/(2+⅓)=(10)/(7)"
+          },
+          "loose": {
+            "bbox": [
+              39,
+              108,
+              188,
+              176
+            ],
+            "sha256": "eeec274200513dfd67c37b2d7199b2530fd75d4e80c18c0cdd88c8ad900a3a7f",
+            "prepared": "1+(1)/(2+⅓)=(10)/(7)"
+          }
+        },
+        "geometric": {
+          "title": "极限与带上下界的求和",
+          "markdown": "$\\lim_{n\\to\\infty}\\sum_{k=0}^{n}2^{-k}=2$",
+          "neat": {
+            "bbox": [
+              40,
+              110,
+              308,
+              161
+            ],
+            "sha256": "8feff4ab574213a91fc4ab57efe896606703166fcb1febd047d7c6ca48c578e9",
+            "prepared": "lim_(n→∞) ∑ₖ₌₀ⁿ2⁻ᵏ=2"
+          },
+          "loose": {
+            "bbox": [
+              38,
+              111,
+              299,
+              159
+            ],
+            "sha256": "02a4dcb35e174620be0fb268dfa4fc7f62dd9694a9f332b57157f2d5a5d4cd21",
+            "prepared": "lim_(n→∞) ∑ₖ₌₀ⁿ2⁻ᵏ=2"
+          }
+        },
+        "laplace": {
+          "title": "二阶偏导与拉普拉斯算子",
+          "markdown": "$\\nabla^2 u=\\frac{\\partial^2 u}{\\partial x^2}+\\frac{\\partial^2 u}{\\partial y^2}$",
+          "neat": {
+            "bbox": [
+              40,
+              99,
+              277,
+              170
+            ],
+            "sha256": "7a6a92345880d7b78d7254b0deeaede8c3e4e5d8cf0ed74afde97013b54f4141",
+            "prepared": "∇²u=(∂²u)/(∂x²)+(∂²u)/(∂y²)"
+          },
+          "loose": {
+            "bbox": [
+              40,
+              99,
+              263,
+              170
+            ],
+            "sha256": "af4345e2ee9f3ce559c925518e312d473c35272ff200c6eeb88cb824aab7a280",
+            "prepared": "∇²u=(∂²u)/(∂x²)+(∂²u)/(∂y²)"
+          }
+        },
+        "fourier": {
+          "title": "傅里叶积分与复指数",
+          "markdown": "$G(\\omega)=\\int_{-\\infty}^{\\infty}g(t)e^{-i\\omega t}\\,dt$",
+          "neat": {
+            "bbox": [
+              39,
+              110,
+              394,
+              156
+            ],
+            "sha256": "4866d4c96cbbde997c9fbc44aec5176b625cca666756330d1c072ff4617e272a",
+            "prepared": "G(ω)=∫_(-∞)^(∞)g(t)e^(-iωt) dt"
+          },
+          "loose": {
+            "bbox": [
+              38,
+              110,
+              412,
+              159
+            ],
+            "sha256": "a744c90ad83ad3dc0343697bffc9b0f123a253d7c71190a2ae8d409c42ffcccd",
+            "prepared": "G(ω)=∫_(-∞)^(∞)g(t)e^(-iωt) dt"
+          }
+        },
+        "product": {
+          "title": "连乘的上下界与分母",
+          "markdown": "$\\prod_{k=1}^{n}\\frac{k+1}{k}=n+1$",
+          "neat": {
+            "bbox": [
+              40,
+              105,
+              259,
+              159
+            ],
+            "sha256": "6e0be456695f7ac81f438d4530e0e9d17e0d3971262636557eac85b6fa723185",
+            "prepared": "∏ₖ₌₁ⁿ(k+1)/(k)=n+1"
+          },
+          "loose": {
+            "bbox": [
+              41,
+              108,
+              234,
+              162
+            ],
+            "sha256": "6f613bf9c18f8382dcbe05bd03efcbc758c85315c150ff08979d036ca22921a2",
+            "prepared": "∏ₖ₌₁ⁿ(k+1)/(k)=n+1"
+          }
+        },
+        "original": {
+          "title": "原题分式 · 上方是分数线，下方是根号封顶",
+          "markdown": "$\\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}$",
+          "neat": {
+            "bbox": [
+              42,
+              103,
+              190,
+              179
+            ],
+            "sha256": "3f52f73fecafa8b6606f51b32d0dac4544f8ece4817ee5ccc876b00c54cc197e",
+            "prepared": "(dx)/(√(1-½sin² x))"
+          },
+          "loose": {
+            "bbox": [
+              42,
+              103,
+              192,
+              179
+            ],
+            "sha256": "dad6a7c094beeb5eb9f5b0832e384ef160dce3883e92310347093ea787a5d362",
+            "prepared": "(dx)/(√(1-½sin² x))"
+          }
+        },
+        "integral": {
+          "title": "定积分里的回钩与主干",
+          "markdown": "$\\int_0^1 f(x)\\,dx$",
+          "neat": {
+            "bbox": [
+              40,
+              107,
+              190,
+              164
+            ],
+            "sha256": "c7be7a8fec5d497c6f69d453000523d6184b857558e5918e47bec33409ac9cb5",
+            "prepared": "∫₀¹f(x) dx"
+          },
+          "loose": {
+            "bbox": [
+              40,
+              107,
+              207,
+              165
+            ],
+            "sha256": "d4534eec3b0ec0c84a28f775412385f3cd63612194abf369c86dc5ca32ca662e",
+            "prepared": "∫₀¹f(x) dx"
+          }
+        },
+        "greek": {
+          "title": "希腊字母的开放笔画与封闭小圈",
+          "markdown": "$\\xi,\\ \\sigma,\\ \\gamma,\\ \\theta,\\ \\omega$",
+          "neat": {
+            "bbox": [
+              39,
+              112,
+              251,
+              152
+            ],
+            "sha256": "d0274bfea3abdbd24998c377472dd5941a987c4fccf2dcfde72ca77e513e456d",
+            "prepared": "ξ, σ, γ, θ, ω"
+          },
+          "loose": {
+            "bbox": [
+              39,
+              114,
+              245,
+              151
+            ],
+            "sha256": "6be4d936f39f8a46fdef1f3ba88ac1aeb09dc083d8a361f92cd91ea78c1971de",
+            "prepared": "ξ, σ, γ, θ, ω"
+          }
+        },
+        "root5": {
+          "title": "√x · 同一行五次",
+          "markdown": "$\\sqrt{x}\\quad \\sqrt{x}\\quad \\sqrt{x}\\quad \\sqrt{x}\\quad \\sqrt{x}$",
+          "neat": {
+            "bbox": [
+              41,
+              115,
+              315,
+              146
+            ],
+            "sha256": "86f121255b5f63b648d07a0b6bb0398fa2b575526316fc08c3b8d2640d553902",
+            "prepared": "√(x) √(x) √(x) √(x) √(x)"
+          },
+          "loose": {
+            "bbox": [
+              41,
+              115,
+              306,
+              145
+            ],
+            "sha256": "719b1845ef43c59d826e63443ad004f43b451c48a68c42c62fd7d2f117d13401",
+            "prepared": "√(x) √(x) √(x) √(x) √(x)"
+          }
+        },
+        "frac5": {
+          "title": "含长横的分式 · 同一行五次",
+          "markdown": "$\\frac{x+y}{2}\\quad \\frac{x+y}{2}\\quad \\frac{x+y}{2}\\quad \\frac{x+y}{2}\\quad \\frac{x+y}{2}$",
+          "neat": {
+            "bbox": [
+              41,
+              96,
+              418,
+              157
+            ],
+            "sha256": "91d86766b914224f7465c8cb4074f783815661df450e100d639b308a86d19425",
+            "prepared": "(x+y)/(2) (x+y)/(2) (x+y)/(2) (x+y)/(2) (x+y)/(2)"
+          },
+          "loose": {
+            "bbox": [
+              43,
+              96,
+              390,
+              157
+            ],
+            "sha256": "eca2c91f1ee63d97e425484c8bad8b034180b4a54f745d98ddf611f2cf38ff33",
+            "prepared": "(x+y)/(2) (x+y)/(2) (x+y)/(2) (x+y)/(2) (x+y)/(2)"
+          }
+        },
+        "int5": {
+          "title": "∫ · 同一行五次",
+          "markdown": "$\\int\\quad \\int\\quad \\int\\quad \\int\\quad \\int$",
+          "neat": {
+            "bbox": [
+              39,
+              109,
+              162,
+              154
+            ],
+            "sha256": "1994f7301040ec8425fcf4ea33a842ca765c30eec1b0f05961e2a892b9dad4e7",
+            "prepared": "∫ ∫ ∫ ∫ ∫"
+          },
+          "loose": {
+            "bbox": [
+              40,
+              108,
+              248,
+              153
+            ],
+            "sha256": "feb4e122e22d31a0ad008f78ae5905289975c1aa13781bb95a2da1cdb601680e",
+            "prepared": "∫ ∫ ∫ ∫ ∫"
+          }
+        },
+        "xi5": {
+          "title": "ξ · 同一行五次",
+          "markdown": "$\\xi\\quad \\xi\\quad \\xi\\quad \\xi\\quad \\xi$",
+          "neat": {
+            "bbox": [
+              39,
+              108,
+              190,
+              153
+            ],
+            "sha256": "ffe578558bdd4749ac15a63b627a29c7ef724c7cc0484eb8c38a2da783741299",
+            "prepared": "ξ ξ ξ ξ ξ"
+          },
+          "loose": {
+            "bbox": [
+              39,
+              113,
+              181,
+              150
+            ],
+            "sha256": "2959688c07b674ac9c244f485c7ec92fab45d4379ffd1c98eb4960d9a59a7a5b",
+            "prepared": "ξ ξ ξ ξ ξ"
+          }
+        },
+        "sigma5": {
+          "title": "Σ · 同一行五次",
+          "markdown": "$\\Sigma\\quad \\Sigma\\quad \\Sigma\\quad \\Sigma\\quad \\Sigma$",
+          "neat": {
+            "bbox": [
+              40,
+              111,
+              234,
+              145
+            ],
+            "sha256": "e46767f765e0857b6b2c3d07d053f6241831c6f7dae7f7909edfc740c28d9bfd",
+            "prepared": "Σ Σ Σ Σ Σ"
+          },
+          "loose": {
+            "bbox": [
+              40,
+              113,
+              220,
+              144
+            ],
+            "sha256": "11af7b6a0a61f032661cdea90a72c607987aa4fd8682f372be0ef9637d92d066",
+            "prepared": "Σ Σ Σ Σ Σ"
+          }
+        },
+        "omega5": {
+          "title": "ω · 同一行五次",
+          "markdown": "$\\omega\\quad \\omega\\quad \\omega\\quad \\omega\\quad \\omega$",
+          "neat": {
+            "bbox": [
+              39,
+              122,
+              214,
+              146
+            ],
+            "sha256": "2e60544944ae7bb547ce281f6a926e7f2959ea7b1227412b75f42377d4b65052",
+            "prepared": "ω ω ω ω ω"
+          },
+          "loose": {
+            "bbox": [
+              39,
+              121,
+              219,
+              146
+            ],
+            "sha256": "28bf795ca33dd989d6860ff6935d677e9b10a82b62782a19c8e2c393ab31326f",
+            "prepared": "ω ω ω ω ω"
+          }
+        }
+      }
+    },
+    "qing22": {
+      "font": "青叶手写体.ttf",
+      "font_sha256": "f58d3ad88e108d70e9083490e32aad1284143f2c9fc1548407bfc8ac56c2383d",
+      "size": 22,
+      "seed": 71,
+      "rows": {
+        "original": {
+          "title": "原题分式 · 上方是分数线，下方是根号封顶",
+          "markdown": "$\\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}$",
+          "neat": {
+            "bbox": [
+              40,
+              126,
+              119,
+              162
+            ],
+            "sha256": "4d0739f6630221551b79e8f1ee312d09bfd9de2b5c769ebfdc3bb299a9fda0f3",
+            "prepared": "(dx)/(√(1-½sin² x))"
+          },
+          "loose": {
+            "bbox": [
+              40,
+              126,
+              121,
+              162
+            ],
+            "sha256": "3101355e73faea001fe6a062cdada3875c43a2718f8e4bb804a4668502192795",
+            "prepared": "(dx)/(√(1-½sin² x))"
+          }
+        },
+        "integral": {
+          "title": "定积分里的回钩与主干",
+          "markdown": "$\\int_0^1 f(x)\\,dx$",
+          "neat": {
+            "bbox": [
+              40,
+              124,
+              120,
+              149
+            ],
+            "sha256": "8d81bb8e4daee990acec0e9f749b4f034d2d2764a18ff86619f6100506f2f85a",
+            "prepared": "∫₀¹f(x) dx"
+          },
+          "loose": {
+            "bbox": [
+              40,
+              123,
+              131,
+              152
+            ],
+            "sha256": "183b98a1cbbb6d8950b9f52baf25592437ba38b7f9c2fc42a3380b5a640a96d2",
+            "prepared": "∫₀¹f(x) dx"
+          }
+        },
+        "greek": {
+          "title": "希腊字母的开放笔画与封闭小圈",
+          "markdown": "$\\xi,\\ \\sigma,\\ \\gamma,\\ \\theta,\\ \\omega$",
+          "neat": {
+            "bbox": [
+              40,
+              121,
+              151,
+              148
+            ],
+            "sha256": "5cf1197e153ff11cf020fafbc2640b9555789c68b736f39699d7c5ccec2771c1",
+            "prepared": "ξ, σ, γ, θ, ω"
+          },
+          "loose": {
+            "bbox": [
+              39,
+              121,
+              154,
+              149
+            ],
+            "sha256": "6225dacf79ac0a15ceecbffef7555f2f854511345411cf20d3e7eeeb2fa746a2",
+            "prepared": "ξ, σ, γ, θ, ω"
+          }
+        },
+        "root5": {
+          "title": "√x · 同一行五次",
+          "markdown": "$\\sqrt{x}\\quad \\sqrt{x}\\quad \\sqrt{x}\\quad \\sqrt{x}\\quad \\sqrt{x}$",
+          "neat": {
+            "bbox": [
+              40,
+              126,
+              187,
+              144
+            ],
+            "sha256": "282a9b7947e05112649f8b53b0266c37f3f94a475d19a0fdd0fe9924f37480cf",
+            "prepared": "√(x) √(x) √(x) √(x) √(x)"
+          },
+          "loose": {
+            "bbox": [
+              40,
+              126,
+              189,
+              144
+            ],
+            "sha256": "0997a6d33e4802c789147c73a321b448487ef9875bc7a2115d7590a67e4eeff4",
+            "prepared": "√(x) √(x) √(x) √(x) √(x)"
+          }
+        },
+        "frac5": {
+          "title": "含长横的分式 · 同一行五次",
+          "markdown": "$\\frac{x+y}{2}\\quad \\frac{x+y}{2}\\quad \\frac{x+y}{2}\\quad \\frac{x+y}{2}\\quad \\frac{x+y}{2}$",
+          "neat": {
+            "bbox": [
+              40,
+              117,
+              222,
+              151
+            ],
+            "sha256": "ceaf0b998ef4a362124ff1ffdc575b309ceb2dbc180996b65fcf3aee678b3858",
+            "prepared": "(x+y)/(2) (x+y)/(2) (x+y)/(2) (x+y)/(2) (x+y)/(2)"
+          },
+          "loose": {
+            "bbox": [
+              40,
+              118,
+              215,
+              151
+            ],
+            "sha256": "c9d36629387442f608784260778d7c3b0b6344473c9f817c34304b3cf482249a",
+            "prepared": "(x+y)/(2) (x+y)/(2) (x+y)/(2) (x+y)/(2) (x+y)/(2)"
+          }
+        },
+        "int5": {
+          "title": "∫ · 同一行五次",
+          "markdown": "$\\int\\quad \\int\\quad \\int\\quad \\int\\quad \\int$",
+          "neat": {
+            "bbox": [
+              41,
+              122,
+              118,
+              145
+            ],
+            "sha256": "6d18b31cc1f18eb110037eeae2f293aa15fd0b916dffbcc174292bf978b11b86",
+            "prepared": "∫ ∫ ∫ ∫ ∫"
+          },
+          "loose": {
+            "bbox": [
+              41,
+              119,
+              174,
+              152
+            ],
+            "sha256": "8c8f324d4d6925c0b48d74d683effaa9857e74a44ff926a0fff33c3666e729ed",
+            "prepared": "∫ ∫ ∫ ∫ ∫"
+          }
+        },
+        "xi5": {
+          "title": "ξ · 同一行五次",
+          "markdown": "$\\xi\\quad \\xi\\quad \\xi\\quad \\xi\\quad \\xi$",
+          "neat": {
+            "bbox": [
+              37,
+              121,
+              125,
+              148
+            ],
+            "sha256": "6c7239fc381a0156706e5fad45f179349d5e2b0047e725164cb2ecde9b9c33e0",
+            "prepared": "ξ ξ ξ ξ ξ"
+          },
+          "loose": {
+            "bbox": [
+              39,
+              125,
+              127,
+              150
+            ],
+            "sha256": "173fa6dc3d5a0091230a76159bcfbfcb93b26ff575e65c6ba7fc36f59281d552",
+            "prepared": "ξ ξ ξ ξ ξ"
+          }
+        },
+        "sigma5": {
+          "title": "Σ · 同一行五次",
+          "markdown": "$\\Sigma\\quad \\Sigma\\quad \\Sigma\\quad \\Sigma\\quad \\Sigma$",
+          "neat": {
+            "bbox": [
+              39,
+              120,
+              158,
+              144
+            ],
+            "sha256": "cc74aa88723901463950c2ec9b77c99c8c4afcd5917e7a8498797d109cc68f14",
+            "prepared": "Σ Σ Σ Σ Σ"
+          },
+          "loose": {
+            "bbox": [
+              39,
+              123,
+              154,
+              145
+            ],
+            "sha256": "e8f7b28b69671890d12368ff108dc81ed7d07fc4be7cf4e757874e307817fb48",
+            "prepared": "Σ Σ Σ Σ Σ"
+          }
+        },
+        "omega5": {
+          "title": "ω · 同一行五次",
+          "markdown": "$\\omega\\quad \\omega\\quad \\omega\\quad \\omega\\quad \\omega$",
+          "neat": {
+            "bbox": [
+              41,
+              131,
+              131,
+              144
+            ],
+            "sha256": "9c93655aa400814e0709d9eb7574afe0a2f2ec540ff90845325f603d07c820ef",
+            "prepared": "ω ω ω ω ω"
+          },
+          "loose": {
+            "bbox": [
+              38,
+              129,
+              135,
+              145
+            ],
+            "sha256": "a584c13edf37f5eb363d82052ef80690ba8d3a6624fd276f072525bc6f75fc24",
+            "prepared": "ω ω ω ω ω"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "li44": {
+    "roots": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 1642
+    },
+    "continued": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 353
+    },
+    "geometric": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 299
+    },
+    "laplace": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 403
+    },
+    "fourier": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 572
+    },
+    "product": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 468
+    },
+    "original": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 1146
+    },
+    "integral": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 220
+    },
+    "greek": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 1121
+    },
+    "root5": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 1055
+    },
+    "frac5": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 1003
+    },
+    "int5": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 1146
+    },
+    "xi5": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 1218
+    },
+    "sigma5": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 1369
+    },
+    "omega5": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 1166
+    }
+  },
+  "qing22": {
+    "original": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 177
+    },
+    "integral": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 4
+    },
+    "greek": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 260
+    },
+    "root5": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 420
+    },
+    "frac5": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 136
+    },
+    "int5": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 255
+    },
+    "xi5": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 189
+    },
+    "sigma5": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 663
+    },
+    "omega5": {
+      "neat_png_identical": true,
+      "loose_changed_pixels": 328
+    }
+  }
+}
