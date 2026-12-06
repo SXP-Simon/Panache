@@ -1,0 +1,206 @@
+{
+  "commits": {
+    "main": "05c3a957e93864c72fe1674b468b1f3508c1622e",
+    "pr": "058bcc9eb1d7a7fa3bcc34967244b7d27032deff"
+  },
+  "binaries_sha256": {
+    "main": "3bae95d2524319eec66bce67e7e8d646800ee1f0da519d58a4f6d41c85bbe2ce",
+    "neat": "066bf30d4139ed0230fc3b793e3a4a0d6845af140706b5c87b088a42a1805ca5",
+    "loose": "066bf30d4139ed0230fc3b793e3a4a0d6845af140706b5c87b088a42a1805ca5"
+  },
+  "font": "李国夫手写体.ttf",
+  "font_sha256": "990667a527a9a725607ce965e529199464e47236664137e653c96301039d05f3",
+  "worker_sha256": "0fdd8da25f420eca3e4f95934648a1c8d93eba3ec5d76e86d830db7df5ac94e0",
+  "seed": 23,
+  "cases": {
+    "rolle": {
+      "markdown": "$f(a)=f(b)\\Rightarrow\\exists c\\in(a,b)$\n\n$\\exists\\xi\\in(a,c),\\quad f'(\\xi)$\n\n$\\exists\\xi\\in(c,b),\\quad f'(\\xi)$",
+      "size": 46,
+      "paper": {
+        "width": 1450,
+        "height": 600,
+        "left_margin": 46,
+        "right_margin": 32,
+        "top_margin": 35,
+        "bottom_margin": 30,
+        "line_spacing": 95,
+        "paper": "plain"
+      },
+      "outputs": {
+        "main": {
+          "path": "pages/rolle-main.png",
+          "sha256": "ec39b54a8f49e9cea70f4649d8754a9723af128e959f57ede7c756a5e4d537b5",
+          "prepared": "f(a)=f(b)⇒∃c∈(a,b)\n∃ξ∈(a,c), f′(ξ)\n∃ξ∈(c,b), f′(ξ)",
+          "bbox": [
+            46,
+            94,
+            414,
+            330
+          ],
+          "canvas": [
+            1450,
+            600
+          ]
+        },
+        "neat": {
+          "path": "pages/rolle-neat.png",
+          "sha256": "ec39b54a8f49e9cea70f4649d8754a9723af128e959f57ede7c756a5e4d537b5",
+          "prepared": "f(a)=f(b)⇒∃c∈(a,b)\n∃ξ∈(a,c), f′(ξ)\n∃ξ∈(c,b), f′(ξ)",
+          "bbox": [
+            46,
+            94,
+            414,
+            330
+          ],
+          "canvas": [
+            1450,
+            600
+          ]
+        },
+        "loose": {
+          "path": "pages/rolle-loose.png",
+          "sha256": "1d75b73ebd5a93228cf0bcb19d2d56883e5eba7239df60c03db192db0c990226",
+          "prepared": "f(a)=f(b)⇒∃c∈(a,b)\n∃ξ∈(a,c), f′(ξ)\n∃ξ∈(c,b), f′(ξ)",
+          "bbox": [
+            44,
+            94,
+            404,
+            330
+          ],
+          "canvas": [
+            1450,
+            600
+          ]
+        }
+      },
+      "main_vs_neat_identical_rgba": true,
+      "main_vs_loose_identical_rgba": false
+    },
+    "radical": {
+      "markdown": "$\\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}$",
+      "size": 46,
+      "paper": {
+        "width": 1450,
+        "height": 600,
+        "left_margin": 46,
+        "right_margin": 32,
+        "top_margin": 35,
+        "bottom_margin": 30,
+        "line_spacing": 95,
+        "paper": "plain"
+      },
+      "outputs": {
+        "main": {
+          "path": "pages/radical-main.png",
+          "sha256": "48eb218843d9844a80bd51896c863ebae629307599f76f3e528e39b4dd4b3649",
+          "prepared": "(dx)/(√(1-½sin² x))",
+          "bbox": [
+            48,
+            89,
+            199,
+            171
+          ],
+          "canvas": [
+            1450,
+            600
+          ]
+        },
+        "neat": {
+          "path": "pages/radical-neat.png",
+          "sha256": "14a0799a6771298c4c13bd24c60c162d9ebaed0b63ffca5ab3ecab183cfac9de",
+          "prepared": "(dx)/(√(1-½sin² x))",
+          "bbox": [
+            48,
+            89,
+            201,
+            169
+          ],
+          "canvas": [
+            1450,
+            600
+          ]
+        },
+        "loose": {
+          "path": "pages/radical-loose.png",
+          "sha256": "53690eb164507c9f2f960c2d7e93accb9d88387ba00078c73728e1dd5b33902f",
+          "prepared": "(dx)/(√(1-½sin² x))",
+          "bbox": [
+            48,
+            89,
+            196,
+            169
+          ],
+          "canvas": [
+            1450,
+            600
+          ]
+        }
+      },
+      "main_vs_neat_identical_rgba": false,
+      "main_vs_loose_identical_rgba": false
+    },
+    "notebook": {
+      "markdown": "统计课　样本的波动\n\n四次读数　$2,\\ 4,\\ 4,\\ 6$\n\n样本均值　$\\bar{x}=\\frac{2+4+4+6}{4}=4$\n\n离均差平方和　$\\sum_{i=1}^{4}(x_i-\\bar{x})^2=8$\n\n样本方差　$s^2=\\frac{8}{4-1}=\\frac{8}{3}$\n\n均值标准误的估计　$\\frac{s}{\\sqrt{4}}=\\sqrt{\\frac{2}{3}}$",
+      "size": 36,
+      "paper": {
+        "width": 730,
+        "height": 920,
+        "left_margin": 35,
+        "right_margin": 35,
+        "top_margin": 42,
+        "bottom_margin": 40,
+        "line_spacing": 96,
+        "paper": "plain"
+      },
+      "outputs": {
+        "main": {
+          "path": "pages/notebook-main.png",
+          "sha256": "5ab101e9f1163b9aa10390577e502fb9accd3c043cc5ca83a53286a5075ea5f5",
+          "prepared": "统计课　样本的波动\n四次读数　2, 4, 4, 6\n样本均值　x̄=(2+4+4+6)/(4)=4\n离均差平方和　∑ᵢ₌₁⁴(xᵢ-x̄)²=8\n样本方差　s²=(8)/(4-1)=(8)/(3)\n均值标准误的估计　(s)/(√(4))=√(⅔)",
+          "bbox": [
+            37,
+            107,
+            465,
+            639
+          ],
+          "canvas": [
+            730,
+            920
+          ]
+        },
+        "neat": {
+          "path": "pages/notebook-neat.png",
+          "sha256": "2406dc3d84972a8fb560f6c11dd12b373d662f15b344f40107ea87bd949de959",
+          "prepared": "统计课　样本的波动\n四次读数　2, 4, 4, 6\n样本均值　x̄=(2+4+4+6)/(4)=4\n离均差平方和　∑ᵢ₌₁⁴(xᵢ-x̄)²=8\n样本方差　s²=(8)/(4-1)=(8)/(3)\n均值标准误的估计　(s)/(√(4))=√(⅔)",
+          "bbox": [
+            37,
+            107,
+            465,
+            639
+          ],
+          "canvas": [
+            730,
+            920
+          ]
+        },
+        "loose": {
+          "path": "pages/notebook-loose.png",
+          "sha256": "035ee9ef474742be266be4d1d4235799204682ad0eba8def02b98a1fc7c58993",
+          "prepared": "统计课　样本的波动\n四次读数　2, 4, 4, 6\n样本均值　x̄=(2+4+4+6)/(4)=4\n离均差平方和　∑ᵢ₌₁⁴(xᵢ-x̄)²=8\n样本方差　s²=(8)/(4-1)=(8)/(3)\n均值标准误的估计　(s)/(√(4))=√(⅔)",
+          "bbox": [
+            37,
+            107,
+            465,
+            639
+          ],
+          "canvas": [
+            730,
+            920
+          ]
+        }
+      },
+      "main_vs_neat_identical_rgba": false,
+      "main_vs_loose_identical_rgba": false
+    }
+  }
+}
