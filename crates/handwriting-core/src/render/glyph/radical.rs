@@ -61,9 +61,8 @@ impl RootShape {
             foot_x: ((foot - min_x) / (roof_x - min_x)).clamp(0.26, 0.60),
         }
     }
-    // The downstroke is a short tap even when the radicand is several lines
-    // high. Two hands omit the shoulder completely, the others pick up a
-    // small tick before the fast rising arm.
+    // A single low touch turns upward almost immediately. Limit it by the
+    // size of the writing as well as by the height of a short root.
     fn quick_hook(
         &self,
         size: f32,
@@ -73,31 +72,24 @@ impl RootShape {
         variant: u8,
     ) -> Vec<(f32, f32)> {
         let hand = usize::from(variant);
-        let origin = (offset + 1) as f32;
         let width = (stem - 3) as f32;
         let height = (vertical.end - vertical.start) as f32;
-        let foot_x = [0.54, 0.31, 0.42, 0.30][hand] + (self.foot_x - 0.42) * 0.30;
-        let foot = (origin + width * foot_x, (vertical.end - 1) as f32);
-        let tap = (size * [0.20, 0.24, 0.16, 0.22][hand]).min(height * 0.29);
-        let entry = (
-            foot.0
-                - (width * [0.065, 0.30, 0.12, 0.26][hand]).max((size * 0.095).min(width * 0.35)),
-            foot.1 - tap,
+        let foot_ratio = [0.18, 0.14, 0.20, 0.16][hand] + (self.foot_x - 0.42) * 0.15;
+        let foot = (
+            (offset + 1) as f32 + width * foot_ratio,
+            (vertical.end - 1) as f32,
         );
-        let mut path = vec![entry];
-        if matches!(variant, 1 | 3) {
-            path.push((entry.0 + width * 0.13, entry.1 - tap * 0.24));
-        }
-        path.push(foot);
-        let tip = (origin + width, vertical.start as f32);
-        quadratic_to(
-            &mut path,
-            (
-                foot.0 + width * [-0.10, 0.29, 0.11, 0.04][hand],
-                foot.1 - height * [0.42, 0.64, 0.32, 0.55][hand],
-            ),
-            tip,
-        );
+        let tap = (size * [0.072, 0.048, 0.10, 0.084][hand]).min(height * 0.15);
+        let join = ((offset + stem - 2) as f32, vertical.start as f32);
+        let run = join.0 - foot.0;
+        let turn = (size * 0.095).min(height * 0.10);
+        let shoulder = (run * 0.23).min(turn);
+        let mut path = vec![
+            (foot.0 - (tap * 0.52).min(width * 0.22), foot.1 - tap),
+            foot,
+            (join.0 - shoulder, join.1 + turn),
+        ];
+        quadratic_to(&mut path, (join.0 - shoulder * 0.48, join.1), join);
         path
     }
 }
@@ -129,7 +121,7 @@ impl Glyphs<'_> {
         if self.math_writing_style == MathWritingStyle::Loose {
             // A taller radicand needs sideways travel for the fast rising arm.
             // Cap it at one em so a stack of fractions never grows unbounded.
-            return (size * 0.44 + height as f32 * 0.36)
+            return (size * 0.07 + height as f32 * 0.51 + 3.)
                 .min(size)
                 .min(size * 0.50 + body_width as f32 * 0.40)
                 .round()
@@ -243,33 +235,19 @@ impl Glyphs<'_> {
             let overhang = (size * 0.09).round().max(2.);
             let end = right as f32 - (overhang * [0.85, 0.25, 0.95, 0.56][hand]).floor();
             let span = end - join.0;
-            let lift = (size * 0.24).min(span * 0.21);
-            // The arm runs into a rising shoulder near the left. Carry it
-            // forward over the body, then lift with a short downward turn.
-            // The third hand instead flicks upward as the rule leaves the page.
-            let shoulder = span.min(size * 1.8) * [0.35, 0.46, 0.28, 0.42][hand];
+            // Two hands carry the rule level. A third writes a straight incline;
+            // the last allows a slight bow. All finish by lifting in motion.
+            let rise = (span * 0.10).min(size * 0.22);
+            let bow = (span * 0.028).min(size * 0.07);
+            let (mid_y, end_y) = match variant {
+                2 => (-rise * 0.5, -rise),
+                3 => (-bow, bow * 0.35),
+                _ => (0., 0.),
+            };
             quadratic_to(
                 &mut path,
-                (join.0 + shoulder * 0.16, join.1 - lift * 0.40),
-                (
-                    join.0 + shoulder,
-                    join.1 - lift * [0.70, 0.85, 0.52, 0.68][hand],
-                ),
-            );
-            let tail = (span * 0.14).min(size * [0.26, 0.18, 0.36, 0.12][hand]);
-            let crest = join.1 - lift * [1.02, 0.82, 1.12, 0.90][hand];
-            quadratic_to(
-                &mut path,
-                (
-                    join.0 + span * 0.59,
-                    join.1 - lift * [1.55, 1.38, 0.87, 1.13][hand],
-                ),
-                (end - tail, crest),
-            );
-            quadratic_to(
-                &mut path,
-                (end - tail * 0.12, crest),
-                (end, join.1 - lift * [0.36, 0.14, 1.34, 0.08][hand]),
+                (join.0 + span * 0.5, join.1 + mid_y),
+                (end, join.1 + end_y),
             );
             return self
                 .pen

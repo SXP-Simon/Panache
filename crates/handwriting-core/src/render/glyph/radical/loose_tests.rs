@@ -20,40 +20,53 @@ fn loose_glyphs(book: &FontBook) -> Glyphs<'_> {
 }
 
 #[test]
-fn fast_hooks_use_a_short_tap_and_distinct_pen_lifts_on_a_long_roof() {
+fn shorthand_roots_start_with_one_low_touch_and_allow_a_level_roof() {
     let book = book("李国夫手写体");
     let gs = loose_glyphs(&book);
     let size = 48.;
     let stem = gs.radical_stem(size, 72, 144);
-    let mut shoulders = 0;
-    let mut downward_lifts = 0;
+    let mut level = 0;
+    let mut tilted = 0;
     for hand in 0..4 {
         let hook = gs.pen.root.quick_hook(size, 0, stem, -72..0, hand);
         let foot = hook.iter().position(|p| p.1 == -1.).unwrap();
-        let pickup = &hook[..=foot];
-        let highest = pickup.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
-        assert!(hook[foot].1 - highest <= size * 0.31);
+        let tap = hook[foot].1 - hook[0].1;
+        assert_eq!(
+            foot, 1,
+            "a low pen touch has no preliminary rising shoulder"
+        );
+        assert!(tap <= size * 0.10 + 0.001);
+        assert!(hook[foot].0 - hook[0].0 <= tap * 0.55);
+        assert!(
+            hook[foot..]
+                .windows(2)
+                .all(|p| p[1].0 >= p[0].0 && p[1].1 <= p[0].1)
+        );
         assert!(hook.last().unwrap().0 - hook[foot].0 >= size * 0.27);
-        shoulders += usize::from(pickup.windows(2).any(|p| p[0].1 > p[1].1));
 
         let g = gs
             .radical_stroke(size, 0, stem, -72..0, 200, Some(hand))
             .unwrap();
-        let center_y = |x| {
+        let center_y = |x: i32| {
+            let x = (x - g.left) as u32;
             let ys: Vec<_> = (0..g.mask.height())
                 .filter(|&y| g.mask[(x, y)][0] >= 96)
                 .collect();
-            Some((*ys.first()? + *ys.last()?) / 2)
+            (*ys.first().unwrap() + *ys.last().unwrap()) as f32 * 0.5
         };
-        let trail: Vec<_> = (g.mask.width() * 2 / 3..g.mask.width())
-            .filter_map(center_y)
-            .collect();
-        if trail.last().unwrap() - trail.iter().min().unwrap() >= 3 {
-            downward_lifts += 1;
-        }
+        // Ignore the joining turn, tip taper and antialiasing fringe.
+        let line: Vec<_> = (stem + 3..190).map(center_y).collect();
+        let high = line.iter().copied().fold(f32::INFINITY, f32::min);
+        let low = line.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        level += usize::from(low - high <= 0.5);
+        tilted += usize::from(line[0] - line.last().unwrap() >= size * 0.12);
+        // The end can drift gently, but should never curl back into a hook.
+        let tail = &line[line.len() * 3 / 4..];
+        let tail_high = tail.iter().copied().fold(f32::INFINITY, f32::min);
+        assert!(tail.last().unwrap() - tail_high <= size * 0.045 + 0.5);
     }
-    assert_eq!(shoulders, 2);
-    assert_eq!(downward_lifts, 3);
+    assert!(level >= 2);
+    assert!(tilted >= 1);
 
     // When lifted, the nib leaves less ink toward the end of a long stroke.
     let g = gs
@@ -109,10 +122,10 @@ fn loose_hooks_stay_connected_and_the_swept_roof_covers_short_and_long_bodies() 
                             })
                             .collect();
                         let highest = midline.iter().copied().fold(f32::INFINITY, f32::min);
-                        let swing = midline[0] - highest;
-                        assert!(swing >= 0.5, "{name}/{size}/{span}: flat roof");
+                        let lowest = midline.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                        let swing = lowest - highest;
                         assert!(
-                            swing <= size * 0.34 + 2.,
+                            swing <= size * 0.22 + 2.,
                             "{name}/{size}/{span}: excessive sweep {swing}"
                         );
                     }
