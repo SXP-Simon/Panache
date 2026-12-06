@@ -163,6 +163,7 @@ impl Adjustments {
 // Fine15 gives loose fraction bars a continuous pen trajectory.
 // Fine16 continues a loose radical's hook into its own swept rule.
 // Fine17 varies round-nib contact along loose pen paths.
+// Fine18 changes loose hook, rule, integral and Greek return trajectories.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -181,10 +182,11 @@ pub(crate) enum LayoutVersion {
     Fine15,
     Fine16,
     Fine17,
+    Fine18,
 }
 
 impl LayoutVersion {
-    pub(crate) const CURRENT: Self = Self::Fine17;
+    pub(crate) const CURRENT: Self = Self::Fine18;
 
     fn prefix(self) -> &'static [u8] {
         match self {
@@ -204,6 +206,7 @@ impl LayoutVersion {
             Self::Fine15 => b"panache-fine-15\0",
             Self::Fine16 => b"panache-fine-16\0",
             Self::Fine17 => b"panache-fine-17\0",
+            Self::Fine18 => b"panache-fine-18\0",
         }
     }
 
@@ -216,6 +219,7 @@ impl LayoutVersion {
                 && let Some(edits) = &p.fine_edits
             {
                 for version in [
+                    Self::Fine18,
                     Self::Fine17,
                     Self::Fine16,
                     Self::Fine15,
@@ -228,7 +232,7 @@ impl LayoutVersion {
                     }
                 }
             }
-            return Self::Fine17;
+            return Self::Fine18;
         }
         if p.fine_edit
             && let Some(edits) = &p.fine_edits
@@ -321,6 +325,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine15,
             LayoutVersion::Fine16,
             LayoutVersion::Fine17,
+            LayoutVersion::Fine18,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -362,6 +367,7 @@ mod layout_version_tests {
             (r"\frac{x}{\sqrt{y}}", LayoutVersion::Fine14),
             (r"\frac{x}{\sqrt{y}}", LayoutVersion::Fine15),
             (r"\frac{x}{\sqrt{y}}", LayoutVersion::Fine16),
+            (r"\frac{x}{\sqrt{y}}", LayoutVersion::Fine17),
         ] {
             let mut p = Parameters {
                 fine_edit: true,
@@ -434,7 +440,7 @@ mod layout_version_tests {
         params.math_writing_style = crate::MathWritingStyle::Loose;
         let loose = document_key(text, &params);
         assert_ne!(loose, neat);
-        assert!(LayoutVersion::for_document(text, &params) == LayoutVersion::Fine17);
+        assert!(LayoutVersion::for_document(text, &params) == LayoutVersion::Fine18);
         assert_eq!(draft_keys(text, &params), (loose.clone(), None));
         params.fine_edits.as_mut().unwrap().key = loose;
         params.math_writing_style = crate::MathWritingStyle::Neat;
@@ -507,7 +513,7 @@ mod layout_version_tests {
             let old = layout_key(text, &p, previous.prefix());
             let current = document_key(text, &p);
             let expected = if style == Loose {
-                LayoutVersion::Fine17
+                LayoutVersion::Fine18
             } else {
                 LayoutVersion::Fine14
             };

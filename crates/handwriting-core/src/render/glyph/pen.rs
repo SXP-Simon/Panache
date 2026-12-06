@@ -55,6 +55,7 @@ pub(super) struct MathPen {
     pub naturalness: f32,
     pub seed: u64,
     pub(super) variable_contact: bool,
+    pub(super) freehand_turns: bool,
     pub(super) legacy_mask: bool,
     pub(super) legacy_shaped_strokes: bool,
 }

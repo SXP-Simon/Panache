@@ -89,6 +89,60 @@ const INTEGRAL: Stroke = &[
     (13, 57),
     (0, 43),
 ];
+// These paths describe changes of direction: a short upper return, an
+// open waist and a tail written on the same movement. Coordinates are
+// authored pen landmarks, in the same units as the other operator strokes.
+const WRITTEN_XI: Stroke = &[
+    (15, -54),
+    (10, -38),
+    (37, -41),
+    (49, -43),
+    (36, -40),
+    (13, -31),
+    (10, -20),
+    (6, -9),
+    (23, -7),
+    (39, -5),
+    (29, -3),
+    (6, 4),
+    (8, 14),
+    (10, 22),
+    (31, 24),
+    (55, 27),
+    (48, 41),
+    (44, 48),
+    (32, 55),
+];
+const WRITTEN_ZETA: Stroke = &[
+    (10, -49),
+    (15, -35),
+    (36, -37),
+    (50, -40),
+    (39, -44),
+    (29, -46),
+    (16, -24),
+    (-2, 3),
+    (18, 13),
+    (25, 18),
+    (40, 19),
+    (63, 23),
+    (54, 37),
+    (51, 46),
+    (35, 50),
+];
+const WRITTEN_INTEGRAL: Stroke = &[
+    (58, -42),
+    (52, -57),
+    (42, -52),
+    (30, -49),
+    (28, -30),
+    (25, -9),
+    (20, 15),
+    (15, 41),
+    (6, 46),
+    (-5, 52),
+    (-10, 36),
+];
 const MINUS: Stroke = &[(-1, 4), (25, 2), (74, -6)];
 const SHORT_BAR: Stroke = &[(14, 1), (29, 5), (58, -1)];
 const PLUS_STEM: Stroke = &[(47, -37), (40, -2), (39, 35)];
@@ -156,7 +210,12 @@ impl MathPen {
                     &[(81, -49), (73, -4), (71, 40)],
                 ],
             ),
+            '∫' | '∬' | '∭' | '∮' if self.freehand_turns => {
+                (self.cap * 1.42, 0.64, &[WRITTEN_INTEGRAL])
+            }
             '∫' | '∬' | '∭' | '∮' => (self.cap * 1.42, 0.51, &[INTEGRAL]),
+            'ξ' if self.freehand_turns => (self.cap, 0.58, &[WRITTEN_XI]),
+            'ζ' if self.freehand_turns => (self.cap, 0.66, &[WRITTEN_ZETA]),
             'ξ' if joined => (self.cap * 1.05, 0.57, &[XI_KNOT]),
             'ξ' => (self.cap, 0.57, &[XI_ENTRY, XI_RETURN]),
             'ς' => (
@@ -382,10 +441,17 @@ impl MathPen {
                 }
             }
             '∬' | '∭' => {
-                let pitch = h * 0.29 + (self.thickness(size) + 2.4).max(h * 0.055);
+                // The wider upper and lower hooks of the written integral need
+                // room between neighboring strokes, including in heavy faces.
+                let spacing = if self.freehand_turns { 0.43 } else { 0.29 };
+                let pitch = h * spacing + (self.thickness(size) + 2.4).max(h * 0.055);
                 for i in 1..(if c == '∬' { 2 } else { 3 }) {
                     paths.push(translated(
-                        INTEGRAL,
+                        if self.freehand_turns {
+                            WRITTEN_INTEGRAL
+                        } else {
+                            INTEGRAL
+                        },
                         pitch * i as f32,
                         -h * 0.024 * i as f32,
                     ));
@@ -407,6 +473,17 @@ impl MathPen {
                 h,
             )),
             _ => {}
+        }
+        if self.freehand_turns && matches!(c, 'ξ' | 'ζ' | '∫' | '∬' | '∭' | '∮') {
+            // Move the upper and lower turns separately in pen coordinates.
+            // A contour integral's central ring stays attached to its stem.
+            for (x, y) in paths.iter_mut().flatten() {
+                let v = *y / h;
+                let upper = ((-v - 0.16) / 0.34).clamp(0., 1.);
+                let lower = ((v - 0.08) / 0.42).clamp(0., 1.);
+                *x += h * (0.09 * upper * gesture.entry() - 0.105 * lower * gesture.exit());
+                *y += h * (0.055 * upper * gesture.entry() + 0.09 * lower * gesture.exit());
+            }
         }
         gesture.shape_returns(c, h, &mut paths);
         let axis = match c {

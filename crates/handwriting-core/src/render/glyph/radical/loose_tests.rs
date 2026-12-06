@@ -20,6 +20,47 @@ fn loose_glyphs(book: &FontBook) -> Glyphs<'_> {
 }
 
 #[test]
+fn written_root_enters_low_and_turns_back_into_a_single_rising_arm() {
+    let book = book("李国夫手写体");
+    let gs = loose_glyphs(&book);
+    for size in [22., 44., 64.] {
+        let height = (size * 1.1) as i32;
+        let stem = gs.radical_stem(size, height, 100);
+        let mut min_run = f32::INFINITY;
+        let mut max_run = 0_f32;
+        for hand in 0..4 {
+            for entry in [-7, 1, 7] {
+                let touch = PenGesture {
+                    hand,
+                    entry,
+                    exit: -entry,
+                };
+                let old = gs.pen.root.quick_hook(size, 0, stem, -height..0, touch);
+                let new = gs.loose_root_hook(size, 0, stem, -height..0, touch);
+                let bottom = new
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.1.total_cmp(&b.1.1))
+                    .unwrap()
+                    .0;
+                let (x, y) = new[bottom];
+                assert!(new[..=bottom].windows(2).all(|p| p[0].1 <= p[1].1));
+                assert!(new[bottom..].windows(2).all(|p| p[0].1 >= p[1].1));
+                let lead = (x - new[0].0).hypot(y - new[0].1);
+                let tap = (old[1].0 - old[0].0).hypot(old[1].1 - old[0].1);
+                assert!(lead > tap * 1.35 && y - new[0].1 < height as f32 * 0.25);
+                let last = new.last().unwrap();
+                assert_eq!(last.1, -(height as f32));
+                let run = (last.0 - x) / height as f32;
+                min_run = min_run.min(run);
+                max_run = max_run.max(run);
+            }
+        }
+        assert!(min_run < 0.14 && max_run > 0.28);
+    }
+}
+
+#[test]
 fn shorthand_roots_start_with_one_low_touch_and_allow_a_level_roof() {
     let book = book("李国夫手写体");
     let mut gs = loose_glyphs(&book);

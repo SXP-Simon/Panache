@@ -147,6 +147,7 @@ impl<'a> Glyphs<'a> {
         }
         self.layout_version = version;
         self.pen.legacy_mask = version.legacy_mask();
+        self.pen.freehand_turns = version >= crate::fine_edit::LayoutVersion::Fine18;
         self.pen.variable_contact = version >= crate::fine_edit::LayoutVersion::Fine17;
         self.pen.legacy_shaped_strokes = version == crate::fine_edit::LayoutVersion::Fine11
             && self.math_writing_style == crate::MathWritingStyle::Loose;

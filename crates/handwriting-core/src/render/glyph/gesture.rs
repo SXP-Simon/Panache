@@ -63,7 +63,13 @@ impl PenGesture {
 
     /// Carry one round nib across a fraction or radicand. The points describe
     /// the nib's centre independently of the contact width.
-    pub(super) fn extend_rule(self, path: &mut Vec<(f32, f32)>, end_x: f32, size: f32) {
+    pub(super) fn extend_rule(
+        self,
+        path: &mut Vec<(f32, f32)>,
+        end_x: f32,
+        size: f32,
+        freehand: bool,
+    ) {
         let &(x, y) = path.last().expect("a rule has a pen-down point");
         let span = end_x - x;
         let entry = self.entry();
@@ -77,7 +83,11 @@ impl PenGesture {
             return;
         }
         // Keep the centreline inside the existing clearance around the axis.
-        let amplitude = (span * 0.033).min(size * 0.058) * reach;
+        let amplitude = if freehand {
+            (span * 0.056).min(size * 0.108)
+        } else {
+            (span * 0.033).min(size * 0.058)
+        } * reach;
         let sweep = [0.85, -0.85, 0.45, -0.45][usize::from(self.hand)] * effort;
         let joined = path.len() > 1;
         let begin = path.len();
@@ -92,7 +102,17 @@ impl PenGesture {
             let travel = 0.62 * entry * settle + 2.65 * sweep * t * u;
             // A root already turned onto the horizontal. Match its tangent
             // at the junction instead of adding a second touchdown.
-            let offset = travel * if joined { settle } else { 1. } + 0.72 * exit * t.powi(6);
+            let offset = if freehand {
+                // A short settling arc, a longer nearly straight carriage,
+                // then a separate wrist release. Roofs enter from an upstroke.
+                let landing = if joined { settle * settle } else { settle };
+                let release = ((t - (0.76 + 0.06 * entry)) / (0.24 - 0.06 * entry)).clamp(0., 1.);
+                0.72 * entry * landing
+                    + 3.8 * sweep * t * u * landing
+                    + exit * release * release * (2. - release)
+            } else {
+                travel * if joined { settle } else { 1. } + 0.72 * exit * t.powi(6)
+            };
             path.push((x + span * t, y + amplitude * offset));
         }
         if !joined {

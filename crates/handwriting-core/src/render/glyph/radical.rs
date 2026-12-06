@@ -118,6 +118,56 @@ impl RootShape {
             })
             .collect()
     }
+    fn written_hook(
+        &self,
+        size: f32,
+        offset: i32,
+        stem: i32,
+        vertical: std::ops::Range<i32>,
+        gesture: PenGesture,
+    ) -> Vec<(f32, f32)> {
+        let hand = usize::from(gesture.hand);
+        let width = (stem - 3) as f32;
+        let height = (vertical.end - vertical.start - 1).max(1) as f32;
+        let x = (offset + 1) as f32;
+        let bottom = (vertical.end - 1) as f32;
+        let top = vertical.start as f32;
+        let corner = x + width;
+        // Place the reversal under the shoulder for an upright hand, farther
+        // left for an oblique one. Keep the leading stroke low in both cases.
+        let stance =
+            [0.62, 0.38, 0.78, 0.46][hand] + (self.foot_x - 0.42) * 0.25 + 0.07 * gesture.entry();
+        let foot = x + width * stance;
+        let drop = (size * (0.155 + 0.034 * gesture.exit())).min(height * 0.23);
+        let lead = (drop * (1.04 + 0.24 * gesture.entry())).min(foot - x + 0.5);
+        let radius = (drop * 0.18).min((corner - foot) * 0.22);
+        let mut path = vec![(foot - lead, bottom - drop)];
+        quadratic_to(
+            &mut path,
+            (foot - 0.82 * lead, bottom - 0.34 * drop),
+            (foot - radius, bottom - 0.30 * radius),
+        );
+        quadratic_to(
+            &mut path,
+            (foot, bottom + 0.35 * radius),
+            (foot + radius * 0.19, bottom - radius),
+        );
+        // After changing direction the pen accelerates up the long arm. A
+        // compact shoulder releases into the horizontal with a level tangent.
+        let shoulder = (size * (0.055 + 0.018 * gesture.entry())).min(height * 0.12);
+        let rise = corner - foot;
+        quadratic_to(
+            &mut path,
+            (
+                foot + rise * (0.35 + 0.13 * gesture.exit()),
+                bottom - height * 0.48,
+            ),
+            (corner - shoulder, top + shoulder * 0.95),
+        );
+        quadratic_to(&mut path, (corner - shoulder * 0.60, top), (corner, top));
+        path
+    }
+
     // A single low touch turns upward almost immediately. Limit it by the
     // size of the writing as well as by the height of a short root.
     fn quick_hook(
@@ -247,6 +297,25 @@ impl Glyphs<'_> {
         }
         (size * 0.46).round().max(10.) as i32
     }
+    fn loose_root_hook(
+        &self,
+        size: f32,
+        offset: i32,
+        stem: i32,
+        vertical: std::ops::Range<i32>,
+        gesture: PenGesture,
+    ) -> Vec<(f32, f32)> {
+        if self.pen.freehand_turns {
+            self.pen
+                .root
+                .written_hook(size, offset, stem, vertical, gesture)
+        } else {
+            self.pen
+                .root
+                .quick_hook(size, offset, stem, vertical, gesture)
+        }
+    }
+
     pub(super) fn standalone_radical(
         &mut self,
         c: char,
@@ -263,14 +332,15 @@ impl Glyphs<'_> {
         let (offset, index_glyph) = self.radical_index(index, size, -height, height, 0)?;
         // Without a radicand the standalone sign ends at the upstroke.
         let hook = if let Some(gesture) = variant {
-            self.pen
-                .root
-                .quick_hook(size, offset, stem, -height..0, gesture)
+            self.loose_root_hook(size, offset, stem, -height..0, gesture)
         } else {
             self.pen.root.neat_hook(offset, stem, -height, 0)
         };
         let advance = (offset + stem) as f32 + size * 0.08;
-        let hook = if self.layout_version >= crate::fine_edit::LayoutVersion::Fine14 {
+        let hook = if self.pen.freehand_turns && variant.is_some() {
+            self.pen
+                .draw_contact(self.root_pen(&[], size).diameter, advance, &[hook], variant)?
+        } else if self.layout_version >= crate::fine_edit::LayoutVersion::Fine14 {
             self.pen
                 .draw_round(self.root_pen(&[], size).diameter, advance, &[hook])?
         } else {
@@ -323,7 +393,7 @@ impl Glyphs<'_> {
             let end = end - right * inset;
             if self.layout_version >= crate::fine_edit::LayoutVersion::Fine15 {
                 let touch = self.touch_at('―', ordinal);
-                touch.extend_rule(&mut path, end, size);
+                touch.extend_rule(&mut path, end, size, self.pen.freehand_turns);
                 if self.pen.variable_contact {
                     return self.pen.draw_contact(
                         self.pen.thickness(size),
@@ -354,10 +424,7 @@ impl Glyphs<'_> {
         let current = self.layout_version >= crate::fine_edit::LayoutVersion::Fine14;
         if let Some(variant) = variant {
             let hand = usize::from(variant.hand);
-            let mut path = self
-                .pen
-                .root
-                .quick_hook(size, offset, stem, vertical, variant);
+            let mut path = self.loose_root_hook(size, offset, stem, vertical, variant);
             let join = *path.last().expect("hook has an upstroke");
             // The caller reserves this overhang past the last body pixel. A
             // quick lift may use less of it while still covering the radicand.
@@ -366,7 +433,7 @@ impl Glyphs<'_> {
             if self.layout_version >= crate::fine_edit::LayoutVersion::Fine16 {
                 // The rising arm has already turned onto the roof. Carry the
                 // same pen through the turn without a second touchdown.
-                variant.extend_rule(&mut path, end, size);
+                variant.extend_rule(&mut path, end, size, self.pen.freehand_turns);
             } else {
                 let span = end - join.0;
                 // Two hands carry the rule level. A third writes a straight incline;
