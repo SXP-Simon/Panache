@@ -1,23 +1,9 @@
 use super::*;
-use crate::{FontBook, Parameters};
-use std::{collections::HashSet, path::PathBuf};
-
-fn book(name: &str) -> FontBook {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("../../assets/font_assets/{name}.ttf"));
-    FontBook::new(&std::fs::read(path).unwrap(), &[]).unwrap()
-}
-
-fn loose_glyphs(book: &FontBook) -> Glyphs<'_> {
-    Glyphs::with_parameters(
-        book,
-        &Parameters {
-            math_writing_style: MathWritingStyle::Loose,
-            ..Default::default()
-        },
-    )
-    .unwrap()
-}
+use crate::{
+    Parameters,
+    render::glyph::tests::{book, loose_glyphs},
+};
+use std::collections::HashSet;
 
 #[test]
 fn written_root_enters_low_and_turns_back_into_a_single_rising_arm() {
@@ -319,98 +305,6 @@ fn loose_standalone_root_signs_keep_their_degrees_and_match_after_remeasurement(
             );
         }
     }
-}
-
-#[test]
-fn loose_fractions_keep_one_continuous_rule_between_each_pair_of_operands() {
-    for name in ["霞鹜文楷", "李国夫手写体"] {
-        let book = book(name);
-        let mut gs = loose_glyphs(&book);
-        for size in [18., 22., 37., 44., 64.] {
-            for (formula, bars, outer_index) in [
-                ("(1)/(x)", 1, 0),
-                ("(xxxxxxxx)/(x)", 1, 0),
-                ("a/(b/c)", 2, 0),
-                ("(a/b)/c", 2, 1),
-                ("((x)/(x))/((x)/(x))", 3, 1),
-            ] {
-                let nodes = crate::text::parse(formula);
-                for index in 0..8 {
-                    let g = gs.unit(&nodes, size, index).unwrap();
-                    // Every operand here occupies one band of ink. Blank rows
-                    // must separate it from each neighboring fraction rule.
-                    let rows: Vec<_> = (0..g.mask.height())
-                        .filter(|&y| (0..g.mask.width()).any(|x| g.mask[(x, y)][0] >= 96))
-                        .collect();
-                    let bands: Vec<_> = rows.chunk_by(|a, b| *b == *a + 1).collect();
-                    assert_eq!(bands.len(), bars * 2 + 1, "{name}/{size}: {formula}");
-                    let mut spans = Vec::new();
-                    for band in bands.iter().skip(1).step_by(2) {
-                        let mut columns = (0..g.mask.width())
-                            .filter(|&x| band.iter().any(|&y| g.mask[(x, y)][0] >= 96));
-                        let left = columns.next().unwrap();
-                        let right = columns.next_back().unwrap();
-                        spans.push((left, right));
-                        // Follow the ink across columns, including when the
-                        // centreline moves into a neighboring raster row.
-                        let mut previous: Option<(u32, u32)> = None;
-                        for x in left..=right {
-                            let mut ys = band.iter().copied().filter(|&y| g.mask[(x, y)][0] >= 96);
-                            let first = ys.next().unwrap();
-                            let last = ys.next_back().unwrap_or(first);
-                            assert!((first..=last).all(|y| g.mask[(x, y)][0] >= 96));
-                            if let Some((a, b)) = previous {
-                                assert!(first <= b + 1 && a <= last + 1, "broken bar in {formula}");
-                            }
-                            previous = Some((first, last));
-                        }
-                        if size == 64. && right - left > 2 * size as u32 {
-                            let pressure = |x| {
-                                (band[0].saturating_sub(1)
-                                    ..=(band[band.len() - 1] + 1).min(g.mask.height() - 1))
-                                    .map(|y| u32::from(g.mask[(x, y)][0]))
-                                    .sum::<u32>()
-                            };
-                            assert!(
-                                (pressure(right - 2).abs_diff(pressure((left + right) / 2)) as f32)
-                                    < 40. + 0.20 * gs.pen.thickness(size) * 255.,
-                                "{name}/{size}/{index}: excessive change in pen width in {formula}"
-                            );
-                        }
-                    }
-                    let (outer_left, outer_right) = spans[outer_index];
-                    let overhang = (size * 0.16).floor() as u32;
-                    for (i, &(left, right)) in spans.iter().enumerate() {
-                        if i != outer_index {
-                            assert!(
-                                outer_left + overhang <= left && right + overhang <= outer_right,
-                                "{name}/{size}/{index}: {formula} has rule spans {spans:?}"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn spaced_inline_division_retains_its_slash_in_loose_math() {
-    let book = book("霞鹜文楷");
-    let mut gs = loose_glyphs(&book);
-    let g = gs.unit(&crate::text::parse("x / y"), 48., 0).unwrap();
-    let columns: Vec<_> = (0..g.mask.width())
-        .filter(|&x| (0..g.mask.height()).any(|y| g.mask[(x, y)][0] >= 96))
-        .collect();
-    let symbols: Vec<_> = columns.chunk_by(|a, b| *b == *a + 1).collect();
-    assert_eq!(symbols.len(), 3);
-    let slash = symbols[1];
-    let top = |x| {
-        (0..g.mask.height())
-            .find(|&y| g.mask[(x, y)][0] >= 96)
-            .unwrap()
-    };
-    assert!(top(slash[slash.len() / 3]) > top(slash[slash.len() * 2 / 3]) + 1);
 }
 
 #[test]

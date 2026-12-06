@@ -4,6 +4,7 @@ use crate::{Error, Parameters, Result, text::Node};
 use image::{GrayImage, Luma};
 use std::collections::HashMap;
 mod circled;
+mod fraction;
 mod gesture;
 use gesture::PenGesture;
 mod pen;
@@ -360,8 +361,6 @@ impl<'a> Glyphs<'a> {
         if depth > 64 {
             return Err(Error::new("invalid_layout", "数学结构嵌套过深"));
         }
-        let small = (size * 0.76).round().max(10.).min(size);
-        let gap = (size * 0.08).round().max(2.) as i32;
         let thickness = (size * 0.035).round().max(1.) as i32;
         match n {
             Node::Char(c) => self.glyph(*c, size),
@@ -370,77 +369,8 @@ impl<'a> Glyphs<'a> {
             Node::Stack { base, above, below } => self.stack(base, above, below, size, depth),
             Node::Table(table) => self.table(table, size, depth + 1),
             Node::Circuit(circuit) => self.circuit(circuit, size, depth + 1),
-            Node::Fraction(num, den) => {
-                let thickness = self.pen.thickness(size).ceil() as i32;
-                let a = self.math_sequence_at(num, small, depth + 1)?;
-                let b = self.math_sequence_at(den, small, depth + 1)?;
-                let x = self.glyph('x', size)?;
-                let axis = (x.top + x.bottom()) / 2;
-                let padding = (size * 0.12).round().max(3.) as i32;
-                // In a stack of fractions, the longer rule identifies the
-                // outer division regardless of which operand contains a fraction.
-                let rule_padding = if self.math_writing_style == crate::MathWritingStyle::Loose
-                    && [num, den]
-                        .iter()
-                        .any(|part| matches!(part.as_slice(), [Node::Fraction(..)]))
-                {
-                    (size * 0.23).round().max(3.) as i32
-                } else {
-                    padding
-                };
-                let width = a.mask.width().max(b.mask.width()) as i32 + rule_padding * 2;
-                let ax = (width - a.mask.width() as i32) / 2 - a.left;
-                let bx = (width - b.mask.width() as i32) / 2 - b.left;
-                let ay = axis - (thickness + 1) / 2 - gap - a.bottom();
-                let by = axis + (thickness + 1) / 2 + gap + 1 - b.top;
-                let advance = (width + padding) as f32;
-                let bar = self.fraction_bar(size, axis, width, advance)?;
-                Self::compose(advance, vec![(a, ax, ay), (b, bx, by), (bar, 0, 0)], vec![])
-            }
-            Node::Radical(body, index) => {
-                let root_pen = self.root_pen(body, size);
-                let separate_roofs = index.is_empty()
-                    && matches!(body.as_slice(), [Node::Radical(..)])
-                    && self.layout_version >= crate::fine_edit::LayoutVersion::Fine9;
-                // A handwritten roof can drift toward any part of its body,
-                // including an accent's long overline or the top of a matrix.
-                let swept_roof = self.math_writing_style == crate::MathWritingStyle::Loose
-                    && self.layout_version >= crate::fine_edit::LayoutVersion::Fine16;
-                let body = self.math_sequence_at(body, size, depth + 1)?;
-                let gap = (size * 0.09).round().max(2.) as i32;
-                let top = body.top - gap;
-                let bottom = body.bottom().max(top + (size * 0.58).round() as i32);
-                let height = bottom - top;
-                let stem = self.radical_stem(size, height, body.mask.width());
-                let (offset, index_glyph) =
-                    self.radical_index(index, size, top, height, depth + 1)?;
-                let body_x = offset + stem + (size * 0.04).round().max(1.) as i32 - body.left;
-                let right = body_x + body.right() + gap;
-                let variant = (self.math_writing_style == crate::MathWritingStyle::Loose)
-                    .then(|| self.symbol_gesture('√'));
-                let mut stroke =
-                    self.radical_stroke(root_pen, offset, stem, top..bottom, right, variant)?;
-                if separate_roofs || swept_roof {
-                    let lift = stroke.roof_lift(&body, body_x);
-                    if lift > 0 {
-                        stroke = self.radical_stroke(
-                            root_pen,
-                            offset,
-                            stem,
-                            top - lift..bottom,
-                            right,
-                            variant,
-                        )?;
-                    }
-                }
-                let mut children: Vec<_> = self
-                    .clear_radical_index(&stroke, index_glyph)
-                    .into_iter()
-                    .collect();
-                children.push((body, body_x, 0));
-                children.push((stroke, 0, 0));
-                Self::compose((right + gap) as f32, children, vec![])
-            }
+            Node::Fraction(num, den) => self.fraction(num, den, size, depth),
+            Node::Radical(body, index) => self.radical(body, index, size, depth),
             Node::Scripts { upper, lower } => {
                 let base = self.glyph('x', size)?;
                 self.scripts(upper, lower, size, &base, depth)

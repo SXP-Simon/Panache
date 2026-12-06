@@ -4,16 +4,29 @@ use std::{collections::VecDeque, path::PathBuf, sync::OnceLock};
 
 mod set_symbols;
 
+pub(super) fn book(name: &str) -> FontBook {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../assets/font_assets/{name}.ttf"));
+    FontBook::new(&std::fs::read(path).unwrap(), &[]).unwrap()
+}
+
+pub(super) fn loose_glyphs(book: &FontBook) -> Glyphs<'_> {
+    Glyphs::with_parameters(
+        book,
+        &Parameters {
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+}
+
 fn books() -> &'static [FontBook] {
     static BOOKS: OnceLock<Vec<FontBook>> = OnceLock::new();
     BOOKS.get_or_init(|| {
         ["云烟体", "李国夫手写体"]
             .iter()
-            .map(|name| {
-                let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join(format!("../../assets/font_assets/{name}.ttf"));
-                FontBook::new(&std::fs::read(path).unwrap(), &[]).unwrap()
-            })
+            .map(|name| book(name))
             .collect()
     })
 }

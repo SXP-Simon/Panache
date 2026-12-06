@@ -375,39 +375,54 @@ impl Glyphs<'_> {
         Ok((offset, Some((idx, x, y))))
     }
 
-    pub(super) fn fraction_bar(
+    pub(super) fn radical(
         &mut self,
+        body: &[Node],
+        index: &[Node],
         size: f32,
-        axis: i32,
-        width: i32,
-        advance: f32,
+        depth: usize,
     ) -> Result<Glyph> {
-        let start = (1., axis as f32);
-        let end = (width - 1) as f32;
-        if self.math_writing_style == MathWritingStyle::Loose {
-            let ordinal = self.symbol_index - self.unit_index;
-            let hand = usize::from(self.next_symbol_variant());
-            let inset = size.min(end - start.0) * 0.07;
-            let (left, right) = [(0., 0.86), (0.92, 0.), (0.25, 0.50), (0.65, 0.25)][hand];
-            let mut path = vec![(start.0 + left * inset, start.1)];
-            let end = end - right * inset;
-            if self.layout_version >= crate::fine_edit::LayoutVersion::Fine15 {
-                let touch = self.touch_at('―', ordinal);
-                touch.extend_rule(&mut path, end, size, self.pen.freehand_turns);
-                if self.pen.variable_contact {
-                    return self.pen.draw_contact(
-                        self.pen.thickness(size),
-                        advance,
-                        &[path],
-                        Some(touch),
-                    );
-                }
-            } else {
-                path.push((end, start.1));
+        let root_pen = self.root_pen(body, size);
+        let separate_roofs = index.is_empty()
+            && matches!(body, [Node::Radical(..)])
+            && self.layout_version >= crate::fine_edit::LayoutVersion::Fine9;
+        // A handwritten roof can drift toward any part of its body,
+        // including an accent's long overline or the top of a matrix.
+        let swept_roof = self.math_writing_style == MathWritingStyle::Loose
+            && self.layout_version >= crate::fine_edit::LayoutVersion::Fine16;
+        let body = self.math_sequence_at(body, size, depth + 1)?;
+        let gap = (size * 0.09).round().max(2.) as i32;
+        let top = body.top - gap;
+        let bottom = body.bottom().max(top + (size * 0.58).round() as i32);
+        let height = bottom - top;
+        let stem = self.radical_stem(size, height, body.mask.width());
+        let (offset, index_glyph) = self.radical_index(index, size, top, height, depth + 1)?;
+        let body_x = offset + stem + (size * 0.04).round().max(1.) as i32 - body.left;
+        let right = body_x + body.right() + gap;
+        let variant =
+            (self.math_writing_style == MathWritingStyle::Loose).then(|| self.symbol_gesture('√'));
+        let mut stroke =
+            self.radical_stroke(root_pen, offset, stem, top..bottom, right, variant)?;
+        if separate_roofs || swept_roof {
+            let lift = stroke.roof_lift(&body, body_x);
+            if lift > 0 {
+                stroke = self.radical_stroke(
+                    root_pen,
+                    offset,
+                    stem,
+                    top - lift..bottom,
+                    right,
+                    variant,
+                )?;
             }
-            return self.pen.draw_shaped(size, advance, &[path]);
         }
-        self.pen.draw(size, advance, &[vec![start, (end, start.1)]])
+        let mut children: Vec<_> = self
+            .clear_radical_index(&stroke, index_glyph)
+            .into_iter()
+            .collect();
+        children.push((body, body_x, 0));
+        children.push((stroke, 0, 0));
+        Self::compose((right + gap) as f32, children, vec![])
     }
 
     pub(super) fn radical_stroke(
