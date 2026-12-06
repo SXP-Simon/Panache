@@ -1,0 +1,348 @@
+{
+  "mcp_sha256": "cccc22b31ae0516f38cc20352d22f80f29c0d41fcc15d6618c3beb66337d61bf",
+  "worker_sha256": "0fdd8da25f420eca3e4f95934648a1c8d93eba3ec5d76e86d830db7df5ac94e0",
+  "font": "李国夫手写体.ttf",
+  "font_sha256": "990667a527a9a725607ce965e529199464e47236664137e653c96301039d05f3",
+  "size": 44,
+  "note_size": 36,
+  "seed": 23,
+  "mode_pair": [
+    "neat",
+    "loose"
+  ],
+  "other_style_fields": "defaults",
+  "formula_page_controls": {
+    "width": 1350,
+    "height": 465,
+    "left_margin": 40,
+    "right_margin": 40,
+    "top_margin": 34,
+    "bottom_margin": 34,
+    "line_spacing": 108,
+    "paper": "plain"
+  },
+  "notebook_page_controls": {
+    "width": 730,
+    "height": 920,
+    "left_margin": 35,
+    "right_margin": 35,
+    "top_margin": 42,
+    "bottom_margin": 40,
+    "line_spacing": 96,
+    "paper": "plain"
+  },
+  "cases": {
+    "roots": {
+      "label": "短根、根指数与嵌套长根",
+      "markdown": "$\\sqrt{9}=3,\\quad\\sqrt[3]{1+\\sqrt{x^2+y^2}}$",
+      "neat": {
+        "bbox": [
+          40,
+          99,
+          337,
+          156
+        ],
+        "sha256": "1ddca69432fa038e6ded83e581bc3a8f8778c5a5aa2587d92cbd849e8d74ae02",
+        "prepared": "√(9)=3, ³√(1+√(x²+y²))"
+      },
+      "loose": {
+        "bbox": [
+          41,
+          98,
+          336,
+          156
+        ],
+        "sha256": "2f1ea8bef9d0936a61c3f1d2e555906f152febb8db8e9abfe32e5122f63c18a8",
+        "prepared": "√(9)=3, ³√(1+√(x²+y²))"
+      }
+    },
+    "continued": {
+      "label": "连分数的内外两层",
+      "markdown": "$1+\\frac{1}{2+\\frac{1}{3}}=\\frac{10}{7}$",
+      "neat": {
+        "bbox": [
+          39,
+          108,
+          204,
+          176
+        ],
+        "sha256": "9b0cf408166bed8a3090d44d6a0943b1d91584e1fcbea9827aec9f9766ac705f",
+        "prepared": "1+(1)/(2+⅓)=(10)/(7)"
+      },
+      "loose": {
+        "bbox": [
+          39,
+          108,
+          188,
+          176
+        ],
+        "sha256": "eeec274200513dfd67c37b2d7199b2530fd75d4e80c18c0cdd88c8ad900a3a7f",
+        "prepared": "1+(1)/(2+⅓)=(10)/(7)"
+      }
+    },
+    "geometric": {
+      "label": "极限与带上下界的求和",
+      "markdown": "$\\lim_{n\\to\\infty}\\sum_{k=0}^{n}2^{-k}=2$",
+      "neat": {
+        "bbox": [
+          40,
+          110,
+          308,
+          161
+        ],
+        "sha256": "8feff4ab574213a91fc4ab57efe896606703166fcb1febd047d7c6ca48c578e9",
+        "prepared": "lim_(n→∞) ∑ₖ₌₀ⁿ2⁻ᵏ=2"
+      },
+      "loose": {
+        "bbox": [
+          38,
+          111,
+          299,
+          159
+        ],
+        "sha256": "02a4dcb35e174620be0fb268dfa4fc7f62dd9694a9f332b57157f2d5a5d4cd21",
+        "prepared": "lim_(n→∞) ∑ₖ₌₀ⁿ2⁻ᵏ=2"
+      }
+    },
+    "laplace": {
+      "label": "二阶偏导与拉普拉斯算子",
+      "markdown": "$\\nabla^2 u=\\frac{\\partial^2 u}{\\partial x^2}+\\frac{\\partial^2 u}{\\partial y^2}$",
+      "neat": {
+        "bbox": [
+          40,
+          99,
+          277,
+          170
+        ],
+        "sha256": "7a6a92345880d7b78d7254b0deeaede8c3e4e5d8cf0ed74afde97013b54f4141",
+        "prepared": "∇²u=(∂²u)/(∂x²)+(∂²u)/(∂y²)"
+      },
+      "loose": {
+        "bbox": [
+          40,
+          99,
+          263,
+          170
+        ],
+        "sha256": "af4345e2ee9f3ce559c925518e312d473c35272ff200c6eeb88cb824aab7a280",
+        "prepared": "∇²u=(∂²u)/(∂x²)+(∂²u)/(∂y²)"
+      }
+    },
+    "fourier": {
+      "label": "傅里叶积分与复指数",
+      "markdown": "$G(\\omega)=\\int_{-\\infty}^{\\infty}g(t)e^{-i\\omega t}\\,dt$",
+      "neat": {
+        "bbox": [
+          39,
+          110,
+          394,
+          156
+        ],
+        "sha256": "4866d4c96cbbde997c9fbc44aec5176b625cca666756330d1c072ff4617e272a",
+        "prepared": "G(ω)=∫_(-∞)^(∞)g(t)e^(-iωt) dt"
+      },
+      "loose": {
+        "bbox": [
+          38,
+          110,
+          412,
+          159
+        ],
+        "sha256": "a744c90ad83ad3dc0343697bffc9b0f123a253d7c71190a2ae8d409c42ffcccd",
+        "prepared": "G(ω)=∫_(-∞)^(∞)g(t)e^(-iωt) dt"
+      }
+    },
+    "product": {
+      "label": "连乘的上下界与分母",
+      "markdown": "$\\prod_{k=1}^{n}\\frac{k+1}{k}=n+1$",
+      "neat": {
+        "bbox": [
+          40,
+          105,
+          259,
+          159
+        ],
+        "sha256": "6e0be456695f7ac81f438d4530e0e9d17e0d3971262636557eac85b6fa723185",
+        "prepared": "∏ₖ₌₁ⁿ(k+1)/(k)=n+1"
+      },
+      "loose": {
+        "bbox": [
+          41,
+          108,
+          234,
+          162
+        ],
+        "sha256": "6f613bf9c18f8382dcbe05bd03efcbc758c85315c150ff08979d036ca22921a2",
+        "prepared": "∏ₖ₌₁ⁿ(k+1)/(k)=n+1"
+      }
+    },
+    "rotation": {
+      "label": "二维旋转矩阵",
+      "markdown": "$R(\\theta)=\\begin{pmatrix}\\cos\\theta&-\\sin\\theta\\\\\\sin\\theta&\\cos\\theta\\end{pmatrix}$",
+      "neat": {
+        "bbox": [
+          38,
+          69,
+          387,
+          196
+        ],
+        "sha256": "83625adb803ad1dc7f50a805e2ae5e081caee1c7a6fa60200fb34b28eea18862",
+        "prepared": "R(θ)=⟦ pmatrix: cos θ  -sin θ ; sin θ  cos θ ⟧"
+      },
+      "loose": {
+        "bbox": [
+          38,
+          69,
+          393,
+          196
+        ],
+        "sha256": "5a8d84ca0d712a5e66e34a509313bb4c1003e98fdc6ab959ff535031e46619ca",
+        "prepared": "R(θ)=⟦ pmatrix: cos θ  -sin θ ; sin θ  cos θ ⟧"
+      }
+    },
+    "cases": {
+      "label": "绝对值的分段定义",
+      "markdown": "$|x|=\\begin{cases}-x&x<0\\\\x&x\\geq0\\end{cases}$",
+      "neat": {
+        "bbox": [
+          39,
+          77,
+          235,
+          189
+        ],
+        "sha256": "7252bcd09c420ee2879d53cbc29fa1599918b18d3fbb804edf1f29b2037a452e",
+        "prepared": "|x|=⟦ cases: -x  x<0 ; x  x≥0 ⟧"
+      },
+      "loose": {
+        "bbox": [
+          39,
+          77,
+          236,
+          189
+        ],
+        "sha256": "ab36fbeaeda91358e5030db1be7e301a4342b0343fe2219f000d3107ca96da50",
+        "prepared": "|x|=⟦ cases: -x  x<0 ; x  x≥0 ⟧"
+      }
+    },
+    "sets": {
+      "label": "量词、蕴含与差集",
+      "markdown": "$\\forall x\\in A,\\quad x\\notin B\\Rightarrow x\\in A\\setminus B$",
+      "neat": {
+        "bbox": [
+          38,
+          109,
+          368,
+          148
+        ],
+        "sha256": "5b1678c253070d2c9e63623649bf3fa04e6e67e3d1e3a68860f2a178a827fe54",
+        "prepared": "∀x∈A, x∉B⇒x∈A∖B"
+      },
+      "loose": {
+        "bbox": [
+          38,
+          113,
+          356,
+          148
+        ],
+        "sha256": "4f7813c6292dcb73df3d31191cb515336d68f26cdf070097dff378ab2c450439",
+        "prepared": "∀x∈A, x∉B⇒x∈A∖B"
+      }
+    },
+    "lorentz": {
+      "label": "向量箭头、叉乘与加法",
+      "markdown": "$\\vec{F}=q\\big(\\vec{E}+\\vec{v}\\times\\vec{B}\\big)$",
+      "neat": {
+        "bbox": [
+          40,
+          95,
+          243,
+          146
+        ],
+        "sha256": "2bf25c458596066924c49bd8c875ab5f134a25a6ea6f08dec2109a9a50a3b4f4",
+        "prepared": "F⃗=q(E⃗+v⃗×B⃗)"
+      },
+      "loose": {
+        "bbox": [
+          40,
+          95,
+          236,
+          146
+        ],
+        "sha256": "ef64c39154dc18cf74b68f1f9f78190a95e6777da4bcd7af38b8bc8fe86066ee",
+        "prepared": "F⃗=q(E⃗+v⃗×B⃗)"
+      }
+    },
+    "conditional": {
+      "label": "条件概率与交集",
+      "markdown": "$P(A\\mid B)=\\frac{P(A\\cap B)}{P(B)},\\quad P(B)>0$",
+      "neat": {
+        "bbox": [
+          38,
+          101,
+          399,
+          162
+        ],
+        "sha256": "e5615bbfe82d690b0dd2a4f4b96aaf6443a54380f624e1028e2166e80522075e",
+        "prepared": "P(A|B)=(P(A∩B))/(P(B)), P(B)>0"
+      },
+      "loose": {
+        "bbox": [
+          38,
+          101,
+          405,
+          162
+        ],
+        "sha256": "303daf784e2e2b662ec654678721238a632b08eecc7f691c780a38c806decb09",
+        "prepared": "P(A|B)=(P(A∩B))/(P(B)), P(B)>0"
+      }
+    },
+    "normal": {
+      "label": "正态密度的分母根式与分数指数",
+      "markdown": "$f(x)=\\frac{1}{\\sigma\\sqrt{2\\pi}}e^{-\\frac{(x-\\mu)^2}{2\\sigma^2}},\\quad\\sigma>0$",
+      "neat": {
+        "bbox": [
+          38,
+          85,
+          407,
+          163
+        ],
+        "sha256": "91c7e9a0383939153fce945c87f3d332f5c79f2c5bd8f6b4ab6d3704aa8e60a5",
+        "prepared": "f(x)=(1)/(σ√(2π))e^(-((x-μ)²)/(2σ²)), σ>0"
+      },
+      "loose": {
+        "bbox": [
+          38,
+          85,
+          411,
+          163
+        ],
+        "sha256": "5733e90b9061ad1831e20e4a367b7f6214d6fbe411c496588f16dcdddfd72b58",
+        "prepared": "f(x)=(1)/(σ√(2π))e^(-((x-μ)²)/(2σ²)), σ>0"
+      }
+    },
+    "notebook": {
+      "label": "统计课上的一页演算",
+      "markdown": "统计课　样本的波动\n\n四次读数　$2,\\ 4,\\ 4,\\ 6$\n\n样本均值　$\\bar{x}=\\frac{2+4+4+6}{4}=4$\n\n离均差平方和　$\\sum_{i=1}^{4}(x_i-\\bar{x})^2=8$\n\n样本方差　$s^2=\\frac{8}{4-1}=\\frac{8}{3}$\n\n均值标准误的估计　$\\frac{s}{\\sqrt{4}}=\\sqrt{\\frac{2}{3}}$",
+      "neat": {
+        "bbox": [
+          37,
+          107,
+          465,
+          639
+        ],
+        "sha256": "2406dc3d84972a8fb560f6c11dd12b373d662f15b344f40107ea87bd949de959",
+        "prepared": "统计课　样本的波动\n四次读数　2, 4, 4, 6\n样本均值　x̄=(2+4+4+6)/(4)=4\n离均差平方和　∑ᵢ₌₁⁴(xᵢ-x̄)²=8\n样本方差　s²=(8)/(4-1)=(8)/(3)\n均值标准误的估计　(s)/(√(4))=√(⅔)"
+      },
+      "loose": {
+        "bbox": [
+          37,
+          107,
+          468,
+          639
+        ],
+        "sha256": "f7764a462a624b0ad7607ac8feb6020e848e17da0114720dcce80227d26f8f4f",
+        "prepared": "统计课　样本的波动\n四次读数　2, 4, 4, 6\n样本均值　x̄=(2+4+4+6)/(4)=4\n离均差平方和　∑ᵢ₌₁⁴(xᵢ-x̄)²=8\n样本方差　s²=(8)/(4-1)=(8)/(3)\n均值标准误的估计　(s)/(√(4))=√(⅔)"
+      }
+    }
+  }
+}
