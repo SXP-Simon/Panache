@@ -5,13 +5,15 @@
 """Export identical radical exercises from two MCP versions using their loose hand."""
 import argparse
 import asyncio
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PIL import Image, ImageDraw, ImageFont
 
-from math_writing_samples import EXAMPLES, FONTS, isolated_session, render
+from math_writing_samples import EXAMPLES, FONTS, render
+from mcp_client import isolated_session
 
 SIMPLE = r"$\sqrt{x^2+y^2}$"
 CASES = [
@@ -56,6 +58,30 @@ def write_comparison(path, title, rows, before, after, zoom):
     sheet.save(path)
 
 
+def measure_simple_root(image):
+    mask = image.getchannel("A").point(lambda a: 255 if a >= 96 else 0)
+    top = mask.getbbox()[1]
+    start = next(x for x in range(mask.width) if mask.getpixel((x, top)))
+    # In this exercise the first ink row belongs to the roof. Keep only the
+    # root so the plus, superscripts and letters cannot change the measurement.
+    ink = {(start, top)}
+    pending = list(ink)
+    while pending:
+        x, y = pending.pop()
+        for nx in range(max(0, x - 1), min(mask.width, x + 2)):
+            for ny in range(max(0, y - 1), min(mask.height, y + 2)):
+                if (nx, ny) not in ink and mask.getpixel((nx, ny)):
+                    ink.add((nx, ny))
+                    pending.append((nx, ny))
+    left, right = min(x for x, _ in ink), max(x for x, _ in ink)
+    def center(column):
+        ys = [y for x, y in ink if x == column]
+        return (min(ys) + max(ys)) / 2
+    roof = [center(x) for x in range(left + int(0.38 * (right - left)), right - 2)]
+    return {"foot_drop_px": max(y for _, y in ink) - center(left),
+            "roof_range_px": max(roof) - min(roof), "roof_rise_px": roof[0] - roof[-1]}
+
+
 async def run(args):
     os.environ["PANACHE_FONT_DIR"] = str(LABEL_FONT.parent)
     os.environ["PANACHE_MARKDOWN_WORKER"] = str(args.worker.resolve(strict=True))
@@ -70,6 +96,14 @@ async def run(args):
                                                 for bin_path in (args.previous, args.candidate)))
     for row, left, right in zip(rows, previous, candidate):
         assert left.size != right.size or left.tobytes() != right.tobytes(), row
+    measurements = {row[-1]: {"previous": measure_simple_root(old), "current": measure_simple_root(new)}
+                    for row, old, new in zip(hands, previous, candidate)}
+    roofs = [v["current"] for v in measurements.values()]
+    assert sum(v["roof_range_px"] <= 1 for v in roofs) == 2, measurements
+    assert any(v["roof_rise_px"] >= 3 for v in roofs), measurements
+    assert any(1 < v["roof_range_px"] < 3 for v in roofs), measurements
+    (args.output / "radical-measurements.json").write_text(
+        json.dumps(measurements, indent=2) + "\n", encoding="utf-8")
     write_comparison(args.output / "radical-hands.png", "同一个根号，四次落笔（放大两倍）",
                      hands, previous[:len(hands)], candidate[:len(hands)], 2)
     write_comparison(args.output / "radical-contexts.png", "不同长度、根指数和嵌套（原尺寸）",

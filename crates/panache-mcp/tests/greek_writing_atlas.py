@@ -262,4 +262,3 @@ if __name__ == "__main__":
     parser.add_argument("--previous-loose", type=Path, help="Include an earlier build's loose glyphs.")
     parser.add_argument("--save-tiles", action="store_true", help="Keep the original alpha mask of each exported glyph.")
     asyncio.run(run(parser.parse_args()))
-
