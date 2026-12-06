@@ -1,6 +1,7 @@
 //! 2026-10-24：根钩沿主字体的起笔/转折比例绘制，正文、根指数及顶线覆盖坐标保持不变。
-use super::{Glyph, Glyphs};
-use crate::Result;
+use super::{Glyph, Glyphs, PositionedGlyph};
+use crate::text::Node;
+use crate::{MathWritingStyle, Result};
 use image::{GrayImage, imageops::FilterType};
 
 pub(super) struct RootShape {
@@ -85,15 +86,116 @@ impl Glyph {
 }
 
 impl Glyphs<'_> {
+    pub(super) fn standalone_radical(&mut self, c: char, size: f32, variant: u8) -> Result<Glyph> {
+        let index: &[Node] = match c {
+            '∛' => &[Node::Char('3')],
+            '∜' => &[Node::Char('4')],
+            _ => &[],
+        };
+        let height = (self.pen.cap * size).round().max(2.) as i32;
+        let stem = (size * 0.48).round().max(4.) as i32;
+        let (offset, index_glyph) = self.radical_index(index, size, -height, height, 0)?;
+        let right = offset + stem + (0.17 * size).round() as i32;
+        let hook = self.radical_stroke(size, offset, stem, -height..0, right, Some(variant))?;
+        let Some(index_glyph) = index_glyph else {
+            return Ok(hook);
+        };
+        Self::compose(hook.advance, vec![index_glyph, (hook, 0, 0)], vec![])
+    }
+
+    pub(super) fn radical_index(
+        &mut self,
+        index: &[Node],
+        size: f32,
+        top: i32,
+        height: i32,
+        depth: usize,
+    ) -> Result<(i32, Option<PositionedGlyph>)> {
+        if index.is_empty() {
+            return Ok((0, None));
+        }
+        let idx = self.math_sequence_at(index, (size * 0.46).round().max(8.).min(size), depth)?;
+        let offset = (idx.mask.width() as i32 - (size * 0.16).round() as i32).max(0);
+        let x = -idx.left;
+        let y = top + (height as f32 * 0.34).round() as i32 - idx.bottom();
+        Ok((offset, Some((idx, x, y))))
+    }
+
+    pub(super) fn fraction_bar(
+        &mut self,
+        size: f32,
+        axis: i32,
+        width: i32,
+        advance: f32,
+    ) -> Result<Glyph> {
+        let start = (1., axis as f32);
+        let end = (width - 1) as f32;
+        if self.math_writing_style == MathWritingStyle::Loose {
+            // Keep the bow inside the clearance already reserved for the fraction bar.
+            let rise = (size * 0.052).min((end - start.0) * 0.06);
+            let variant = self.next_symbol_variant();
+            return self
+                .pen
+                .draw_shaped(size, advance, &[swept_rule(start, end, rise, variant)]);
+        }
+        self.pen.draw(size, advance, &[vec![start, (end, start.1)]])
+    }
+
     pub(super) fn radical_stroke(
         &self,
         size: f32,
         offset: i32,
         stem: i32,
-        top: i32,
-        bottom: i32,
+        vertical: std::ops::Range<i32>,
         right: i32,
+        variant: Option<u8>,
     ) -> Result<Glyph> {
+        let (top, bottom) = (vertical.start, vertical.end);
+        if let Some(variant) = variant {
+            let origin = (offset + 1) as f32;
+            let width = (stem - 3) as f32;
+            let height = (bottom - top) as f32;
+            let shape = &self.pen.root;
+            let foot = (origin + width * shape.foot_x, bottom as f32 - 1.);
+            let join = (origin + width, top as f32);
+            // A short pickup, a narrow descending stroke and a rising arm which
+            // turns into the roof before the radicand begins.
+            let mut path = vec![(origin, top as f32 + height * shape.start_y)];
+            let shoulder = (
+                origin + width * 0.20,
+                top as f32 + height * (shape.lead_y - 0.12 + f32::from(variant) * 0.025),
+            );
+            quadratic_to(
+                &mut path,
+                (origin + width * 0.13, shoulder.1 - size * 0.03),
+                shoulder,
+            );
+            quadratic_to(
+                &mut path,
+                (shoulder.0 + width * 0.10, shoulder.1 + height * 0.035),
+                foot,
+            );
+            let knee = (join.0 - width * 0.22, join.1 + height * 0.13);
+            quadratic_to(
+                &mut path,
+                (foot.0 + width * 0.07, foot.1 - height * 0.34),
+                knee,
+            );
+            quadratic_to(
+                &mut path,
+                (join.0 - width * 0.14, join.1 + size * 0.012),
+                join,
+            );
+            let rise = (size * 0.11).min((right as f32 - join.0) * 0.075);
+            path.extend(
+                swept_rule(join, right as f32, rise, variant)
+                    .into_iter()
+                    .skip(1),
+            );
+            return self
+                .pen
+                .draw_shaped(size, right as f32 + size * 0.08, &[path]);
+        }
         if let Some(glyph) = self.native_radical(size, offset, stem, top, bottom, right)? {
             return Ok(glyph);
         }
@@ -233,6 +335,34 @@ impl Glyphs<'_> {
     }
 }
 
+fn quadratic_to(path: &mut Vec<(f32, f32)>, control: (f32, f32), end: (f32, f32)) {
+    let start = *path.last().expect("stroke has a pen-down point");
+    for i in 1..=8 {
+        let t = i as f32 / 8.;
+        let u = 1. - t;
+        path.push((
+            u * u * start.0 + 2. * u * t * control.0 + t * t * end.0,
+            u * u * start.1 + 2. * u * t * control.1 + t * t * end.1,
+        ));
+    }
+}
+
+// A single shallow sweep from the wrist. Its height is bounded by the caller's
+// font size even for very long expressions. The varying exit stays above the body.
+fn swept_rule(start: (f32, f32), end_x: f32, rise: f32, variant: u8) -> Vec<(f32, f32)> {
+    let span = end_x - start.0;
+    let exit = 0.10 + f32::from(variant) * 0.18;
+    let middle = (start.0 + span * 0.45, start.1 - rise);
+    let mut path = vec![start];
+    quadratic_to(&mut path, (start.0 + span * 0.18, start.1 - rise), middle);
+    quadratic_to(
+        &mut path,
+        (start.0 + span * 0.77, middle.1),
+        (end_x, start.1 - rise * exit),
+    );
+    path
+}
+
 // 2026-10-24：横画仅拉长中段，收笔尖端保持原宽，不能把透明边缘拉长成缺失的顶线。
 fn stretch_bar(source: &GrayImage, width: u32) -> GrayImage {
     if width <= source.width() || source.width() < 4 {
@@ -303,6 +433,7 @@ mod tests {
         assert_eq!(control.mask, saved_control.mask);
         assert_eq!(control.top, saved_control.top);
     }
+
     #[test]
     fn missing_native_root_keeps_a_natural_fallback_without_replacing_real_font_ink() {
         let book =
@@ -320,8 +451,10 @@ mod tests {
         )
         .unwrap();
         assert!(quiet.native_stroke('√', 54.).is_none());
-        let a = quiet.radical_stroke(54., 0, 25, -50, 0, 180).unwrap();
-        let b = natural.radical_stroke(54., 0, 25, -50, 0, 180).unwrap();
+        let a = quiet.radical_stroke(54., 0, 25, -50..0, 180, None).unwrap();
+        let b = natural
+            .radical_stroke(54., 0, 25, -50..0, 180, None)
+            .unwrap();
         assert_ne!(a.mask, b.mask);
         assert_eq!(a.advance, b.advance);
         assert!(a.mask.height().abs_diff(b.mask.height()) <= 2);
@@ -360,7 +493,7 @@ mod tests {
                         )
                         .unwrap();
                         let g = gs
-                            .radical_stroke(size, 4, stem, top, 0, stem + size as i32 * 4)
+                            .radical_stroke(size, 4, stem, top..0, stem + size as i32 * 4, None)
                             .unwrap();
                         let ink: HashSet<_> = g
                             .mask
@@ -428,3 +561,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod loose_tests;

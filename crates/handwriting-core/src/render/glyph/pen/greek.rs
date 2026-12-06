@@ -39,6 +39,7 @@ pub(in crate::render::glyph) fn source(
     font: &Font,
     c: char,
     version: LayoutVersion,
+    loose: bool,
 ) -> GlyphSource {
     use GlyphSource::{Font, Pen};
     let letter = match c {
@@ -74,7 +75,7 @@ pub(in crate::render::glyph) fn source(
         };
     }
 
-    if is_li_guofu(font) {
+    if loose || is_li_guofu(font) {
         return Pen(letter);
     }
     if visible_glyph(font, c) {
@@ -96,7 +97,12 @@ pub(in crate::render::glyph) fn source(
 }
 
 impl MathPen {
-    pub(in crate::render::glyph) fn draw_greek(&self, letter: Letter, size: f32) -> Result<Glyph> {
+    pub(in crate::render::glyph) fn draw_greek(
+        &self,
+        letter: Letter,
+        size: f32,
+        variant: Option<u8>,
+    ) -> Result<Glyph> {
         let mut paths: Vec<Vec<(f32, f32)>> = Vec::new();
         let width;
         match letter {
@@ -158,7 +164,7 @@ impl MathPen {
                     .collect();
             }
         }
-        self.slant_paths(self.axis * size, &mut paths);
+        self.style_paths(size, width, self.axis * size, &mut paths, variant);
         self.draw(size, width + size * 0.08, &paths)
     }
 }
@@ -279,7 +285,7 @@ mod tests {
         bytes.extend_from_slice(&[0; 4]);
         let font = FontBook::load(&bytes).unwrap();
         assert_eq!(
-            source(&font, 'α', LayoutVersion::Fine6),
+            source(&font, 'α', LayoutVersion::Fine6, false),
             GlyphSource::Font('α')
         );
     }
@@ -303,7 +309,7 @@ mod tests {
             let book = FontBook::new(&bytes, &[]).unwrap();
             let mut glyphs = Glyphs::new(&book);
             for c in "ΩΩμµΔαβπθϑφϕλεϵρϱσΣωτζψΦ".chars() {
-                let choice = source(book.primary(), c, LayoutVersion::Fine6);
+                let choice = source(book.primary(), c, LayoutVersion::Fine6, false);
                 let expected_font = if native.contains(c) {
                     Some(c)
                 } else if aliases.contains(c) {
@@ -332,7 +338,10 @@ mod tests {
                     let drawn =
                         matches!(c, 'Ω' | 'Ω' | 'μ' | 'µ') && version == LayoutVersion::Fine5;
                     assert_eq!(
-                        matches!(source(book.primary(), c, version), GlyphSource::Pen(_)),
+                        matches!(
+                            source(book.primary(), c, version, false),
+                            GlyphSource::Pen(_)
+                        ),
                         drawn
                     );
                 }

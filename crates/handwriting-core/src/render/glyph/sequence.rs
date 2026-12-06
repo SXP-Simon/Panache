@@ -5,7 +5,16 @@ impl Glyphs<'_> {
         self.sequence_at(nodes, size, 0)
     }
     pub(super) fn sequence_at(&mut self, nodes: &[Node], size: f32, depth: usize) -> Result<Glyph> {
-        let (advance, children) = self.sequence_parts(nodes, size, depth)?;
+        let (advance, children) = self.sequence_parts(nodes, size, depth, false)?;
+        Self::compose(advance, children, vec![])
+    }
+    pub(super) fn math_sequence_at(
+        &mut self,
+        nodes: &[Node],
+        size: f32,
+        depth: usize,
+    ) -> Result<Glyph> {
+        let (advance, children) = self.sequence_parts(nodes, size, depth, true)?;
         Self::compose(advance, children, vec![])
     }
     pub(in crate::render) fn sequence_parts(
@@ -13,6 +22,7 @@ impl Glyphs<'_> {
         nodes: &[Node],
         size: f32,
         depth: usize,
+        math: bool,
     ) -> Result<(f32, Vec<PositionedGlyph>)> {
         let mut x: f32 = 0.;
         let mut children: Vec<PositionedGlyph> = Vec::new();
@@ -25,7 +35,16 @@ impl Glyphs<'_> {
                 let at = base_x + base.right() + (size * 0.035).round().max(1.) as i32 - glyph.left;
                 (glyph, at)
             } else {
-                let mut glyph = self.node_at(node, size, depth + 1)?;
+                // Both preparers use ASCII '-' for subtraction. Its meaning is
+                // explicit in a radical, fraction or script. Prose keeps its hyphen.
+                let mut glyph = if math
+                    && self.math_writing_style == crate::MathWritingStyle::Loose
+                    && matches!(node, Node::Char('-'))
+                {
+                    self.glyph('−', size)?
+                } else {
+                    self.node_at(node, size, depth + 1)?
+                };
                 if matches!(node, Node::Char(_))
                     && !super::super::units::keeps_grid_cell(std::slice::from_ref(node))
                 {
@@ -60,7 +79,7 @@ impl Glyphs<'_> {
                 continue;
             }
             let glyph =
-                self.sequence_at(nodes, (size * 0.65).round().max(8.).min(size), depth + 1)?;
+                self.math_sequence_at(nodes, (size * 0.65).round().max(8.).min(size), depth + 1)?;
             let dy = if is_upper {
                 base.top + (base.mask.height() as f32 * 0.40).round() as i32 - glyph.bottom()
             } else {

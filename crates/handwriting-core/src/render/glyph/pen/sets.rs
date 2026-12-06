@@ -94,6 +94,7 @@ impl MathPen {
         c: char,
         size: f32,
         version: LayoutVersion,
+        variant: Option<u8>,
     ) -> Result<Option<Glyph>> {
         if version < LayoutVersion::Fine7 {
             return Ok(None);
@@ -110,7 +111,7 @@ impl MathPen {
             '∖' => &[(10, -46), (41, -9), (77, 41)],
             _ => return Ok(None),
         };
-        if !is_li_guofu(font) && visible_glyph(font, c) {
+        if variant.is_none() && !is_li_guofu(font) && visible_glyph(font, c) {
             return Ok(None);
         }
 
@@ -216,7 +217,7 @@ impl MathPen {
         for (_, y) in paths.iter_mut().flatten() {
             *y += axis;
         }
-        self.slant_paths(axis, &mut paths);
+        self.style_paths(size, width, axis, &mut paths, variant);
         self.draw(size, width + size * 0.08, &paths).map(Some)
     }
 }

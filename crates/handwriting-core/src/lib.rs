@@ -16,7 +16,7 @@ pub mod pdf_page;
 pub mod photo;
 pub mod render;
 pub mod text;
-pub use parameters::{LayoutStyle, Limits, PaperPattern, Parameters};
+pub use parameters::{LayoutStyle, Limits, MathWritingStyle, PaperPattern, Parameters};
 pub use render::{Cancellation, FontBook, RenderRequest, render};
 use thiserror::Error;
 pub const ENGINE_NAME: &str = "handwriting-core";

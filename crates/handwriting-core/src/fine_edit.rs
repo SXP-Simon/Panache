@@ -190,7 +190,8 @@ impl LayoutVersion {
     }
 
     pub(crate) fn for_document(text: &str, p: &Parameters) -> Self {
-        if p.fine_edit
+        if p.math_writing_style == crate::MathWritingStyle::Neat
+            && p.fine_edit
             && let Some(edits) = &p.fine_edits
         {
             for version in [
@@ -226,7 +227,8 @@ pub(crate) fn draft_keys(text: &str, p: &Parameters) -> (String, Option<String>)
     let version = LayoutVersion::for_document(text, p);
     (
         layout_key(text, p, version.prefix()),
-        (!version.legacy_mask()).then(|| layout_key(text, p, LayoutVersion::Fine3.prefix())),
+        (!version.legacy_mask() && p.math_writing_style == crate::MathWritingStyle::Neat)
+            .then(|| layout_key(text, p, LayoutVersion::Fine3.prefix())),
     )
 }
 
@@ -239,12 +241,39 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
         u8::from(p.first_line_indent || p.monospaced),
         u8::from(p.layout_style == LayoutStyle::Homework),
     ]);
+    // Existing keys end in a boolean. Preserve them for old drafts, and keep
+    // adjustments anchored to the glyph bounds of their original math style.
+    if p.math_writing_style == crate::MathWritingStyle::Loose {
+        hash.update([2]);
+    }
     format!("{:x}", hash.finalize())
 }
 
 #[cfg(test)]
 mod layout_version_tests {
     use super::*;
+
+    #[test]
+    fn loose_edits_have_their_own_key_and_no_legacy_layout() {
+        let text = "∃ξ∈A";
+        let mut params = Parameters {
+            fine_edit: true,
+            ..Parameters::default()
+        };
+        let neat = document_key(text, &params);
+        params.fine_edits = Some(Adjustments {
+            key: layout_key(text, &params, LayoutVersion::Fine6.prefix()),
+            glyphs: vec![],
+        });
+        params.math_writing_style = crate::MathWritingStyle::Loose;
+        let loose = document_key(text, &params);
+        assert_ne!(loose, neat);
+        assert!(LayoutVersion::for_document(text, &params) == LayoutVersion::CURRENT);
+        assert_eq!(draft_keys(text, &params), (loose.clone(), None));
+        params.fine_edits.as_mut().unwrap().key = loose;
+        params.math_writing_style = crate::MathWritingStyle::Neat;
+        assert_eq!(document_key(text, &params), neat);
+    }
 
     #[test]
     fn layout_stays_legacy_only_with_a_matching_saved_key() {
