@@ -1,0 +1,94 @@
+{
+  "li44": {
+    "short": {
+      "neat": 0,
+      "loose": 2020
+    },
+    "five": {
+      "neat": 0,
+      "loose": 2189
+    },
+    "original": {
+      "neat": 0,
+      "loose": 3387
+    },
+    "nested": {
+      "neat": 0,
+      "loose": 2807
+    },
+    "fourier": {
+      "neat": 0,
+      "loose": 3949
+    },
+    "bars": {
+      "neat": 0,
+      "loose": 1184
+    },
+    "int5": {
+      "neat": 0,
+      "loose": 2239
+    },
+    "xi": {
+      "neat": 0,
+      "loose": 1756
+    },
+    "zeta": {
+      "neat": 0,
+      "loose": 2331
+    },
+    "nu": {
+      "neat": 0,
+      "loose": 0
+    },
+    "sigma": {
+      "neat": 0,
+      "loose": 0
+    }
+  },
+  "qing22": {
+    "short": {
+      "neat": 0,
+      "loose": 685
+    },
+    "five": {
+      "neat": 0,
+      "loose": 684
+    },
+    "original": {
+      "neat": 0,
+      "loose": 1032
+    },
+    "nested": {
+      "neat": 0,
+      "loose": 1011
+    },
+    "fourier": {
+      "neat": 0,
+      "loose": 1278
+    },
+    "bars": {
+      "neat": 0,
+      "loose": 447
+    },
+    "int5": {
+      "neat": 0,
+      "loose": 1186
+    },
+    "xi": {
+      "neat": 0,
+      "loose": 828
+    },
+    "zeta": {
+      "neat": 0,
+      "loose": 1135
+    },
+    "nu": {
+      "neat": 0,
+      "loose": 0
+    },
+    "sigma": {
+      "neat": 0,
+      "loose": 0
+    }
+  }
+}

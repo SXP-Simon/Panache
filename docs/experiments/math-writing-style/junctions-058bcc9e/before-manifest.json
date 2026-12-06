@@ -1,0 +1,560 @@
+{
+  "mcp_sha256": "e8056fafd7fc1322497cce2f480228467bd2f5fecd82032a383280c9de7d5c29",
+  "worker_sha256": "0fdd8da25f420eca3e4f95934648a1c8d93eba3ec5d76e86d830db7df5ac94e0",
+  "controls": {
+    "width": 1350,
+    "height": 465,
+    "left_margin": 40,
+    "right_margin": 40,
+    "top_margin": 34,
+    "bottom_margin": 34,
+    "line_spacing": 108,
+    "paper": "plain"
+  },
+  "settings": {
+    "li44": {
+      "font": "李国夫手写体.ttf",
+      "font_size": 44,
+      "seed": 23,
+      "font_sha256": "990667a527a9a725607ce965e529199464e47236664137e653c96301039d05f3",
+      "cases": {
+        "short": {
+          "label": "参考图一 · 两个不同高度的根号",
+          "markdown": "$\\frac{s}{\\sqrt{4}}=\\sqrt{\\frac{2}{3}}$",
+          "neat": {
+            "bbox": [
+              41,
+              107,
+              174,
+              167
+            ],
+            "sha256": "c94b8842154cb9340692f793a9fd5f4a38cedfb3a5d10ae599e2a60a89ed7956",
+            "prepared": "(s)/(√(4))=√(⅔)"
+          },
+          "loose": {
+            "bbox": [
+              41,
+              107,
+              175,
+              166
+            ],
+            "sha256": "902daf904b7fdd9f55b44f8ea4b9e194a2184383530cf73078c77e5f140b917b",
+            "prepared": "(s)/(√(4))=√(⅔)"
+          }
+        },
+        "five": {
+          "label": "√x · 同一行连续写五个根号",
+          "markdown": "$\\sqrt{x}\\quad \\sqrt{x}\\quad \\sqrt{x}\\quad \\sqrt{x}\\quad \\sqrt{x}$",
+          "neat": {
+            "bbox": [
+              41,
+              115,
+              315,
+              146
+            ],
+            "sha256": "86f121255b5f63b648d07a0b6bb0398fa2b575526316fc08c3b8d2640d553902",
+            "prepared": "√(x) √(x) √(x) √(x) √(x)"
+          },
+          "loose": {
+            "bbox": [
+              41,
+              115,
+              306,
+              145
+            ],
+            "sha256": "016c8307757083181643921ed3d439cc9085abb8d8373b813f2bdc2eaba4d5aa",
+            "prepared": "√(x) √(x) √(x) √(x) √(x)"
+          }
+        },
+        "original": {
+          "label": "原分式 · 外分数线、长根顶和内分数",
+          "markdown": "$\\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}$",
+          "neat": {
+            "bbox": [
+              42,
+              103,
+              190,
+              179
+            ],
+            "sha256": "3f52f73fecafa8b6606f51b32d0dac4544f8ece4817ee5ccc876b00c54cc197e",
+            "prepared": "(dx)/(√(1-½sin² x))"
+          },
+          "loose": {
+            "bbox": [
+              42,
+              103,
+              192,
+              179
+            ],
+            "sha256": "616aeecf459a060a8f390b08825397ef3c75a6445a26f940f0f4bf9c8f421620",
+            "prepared": "(dx)/(√(1-½sin² x))"
+          }
+        },
+        "nested": {
+          "label": "带指数的嵌套根式",
+          "markdown": "$\\sqrt[3]{1+\\sqrt{x^2+y^2}}$",
+          "neat": {
+            "bbox": [
+              41,
+              98,
+              228,
+              152
+            ],
+            "sha256": "9b8193b0307351a6fcc5ccb75165c1a70a58605892a18fe58531ee09c417610e",
+            "prepared": "³√(1+√(x²+y²))"
+          },
+          "loose": {
+            "bbox": [
+              42,
+              99,
+              228,
+              153
+            ],
+            "sha256": "7f56f9151dc48fb4f372bd30f66ceb11a05d9e29aa581734f2ffd35a09bba073",
+            "prepared": "³√(1+√(x²+y²))"
+          }
+        },
+        "fourier": {
+          "label": "傅里叶积分",
+          "markdown": "$G(\\omega)=\\int_{-\\infty}^{\\infty}g(t)e^{-i\\omega t}\\,dt$",
+          "neat": {
+            "bbox": [
+              39,
+              110,
+              394,
+              156
+            ],
+            "sha256": "4866d4c96cbbde997c9fbc44aec5176b625cca666756330d1c072ff4617e272a",
+            "prepared": "G(ω)=∫_(-∞)^(∞)g(t)e^(-iωt) dt"
+          },
+          "loose": {
+            "bbox": [
+              38,
+              110,
+              412,
+              159
+            ],
+            "sha256": "c61773696feedff1c7494c6e966d4db7820dad21d501fcb8f2e878070a51d1ee",
+            "prepared": "G(ω)=∫_(-∞)^(∞)g(t)e^(-iωt) dt"
+          }
+        },
+        "bars": {
+          "label": "长分数线 · 同一行三次独立落笔",
+          "markdown": "$\\frac{x_1+x_2+x_3+x_4}{n}\\quad \\frac{x_1+x_2+x_3+x_4}{n}\\quad \\frac{x_1+x_2+x_3+x_4}{n}$",
+          "neat": {
+            "bbox": [
+              43,
+              91,
+              549,
+              149
+            ],
+            "sha256": "2ebf4d40bf4b174daad94243bda005a417c4f5c727b16cf37f485a6b56e596f8",
+            "prepared": "(x₁+x₂+x₃+x₄)/(n) (x₁+x₂+x₃+x₄)/(n) (x₁+x₂+x₃+x₄)/(n)"
+          },
+          "loose": {
+            "bbox": [
+              43,
+              97,
+              497,
+              149
+            ],
+            "sha256": "f9198e68f01e049535471bfb6008e150e4ad6a77b43e0a07b39801ef4af016d4",
+            "prepared": "(x₁+x₂+x₃+x₄)/(n) (x₁+x₂+x₃+x₄)/(n) (x₁+x₂+x₃+x₄)/(n)"
+          }
+        },
+        "int5": {
+          "label": "∫ · 同一行连续写五次",
+          "markdown": "$\\int\\quad \\int\\quad \\int\\quad \\int\\quad \\int$",
+          "neat": {
+            "bbox": [
+              39,
+              109,
+              162,
+              154
+            ],
+            "sha256": "1994f7301040ec8425fcf4ea33a842ca765c30eec1b0f05961e2a892b9dad4e7",
+            "prepared": "∫ ∫ ∫ ∫ ∫"
+          },
+          "loose": {
+            "bbox": [
+              40,
+              108,
+              249,
+              153
+            ],
+            "sha256": "7717fb351863c3b3e8d44d81f32d5fb4758a4f91fe10f84fd9d7279198071607",
+            "prepared": "∫ ∫ ∫ ∫ ∫"
+          }
+        },
+        "xi": {
+          "label": "ξ · 同一行连续写五次",
+          "markdown": "$\\xi\\quad \\xi\\quad \\xi\\quad \\xi\\quad \\xi$",
+          "neat": {
+            "bbox": [
+              39,
+              108,
+              190,
+              153
+            ],
+            "sha256": "ffe578558bdd4749ac15a63b627a29c7ef724c7cc0484eb8c38a2da783741299",
+            "prepared": "ξ ξ ξ ξ ξ"
+          },
+          "loose": {
+            "bbox": [
+              39,
+              113,
+              181,
+              150
+            ],
+            "sha256": "8e11625f82eba1fcf6fe0906b6a4ddf2df82fc347480bd68a4e741d5afa943ae",
+            "prepared": "ξ ξ ξ ξ ξ"
+          }
+        },
+        "zeta": {
+          "label": "ζ · 同一行连续写五次",
+          "markdown": "$\\zeta\\quad \\zeta\\quad \\zeta\\quad \\zeta\\quad \\zeta$",
+          "neat": {
+            "bbox": [
+              39,
+              110,
+              207,
+              154
+            ],
+            "sha256": "02757e23820cfa53e49a5e833b84e60890c66c87d678d04860a13a3e79b734e0",
+            "prepared": "ζ ζ ζ ζ ζ"
+          },
+          "loose": {
+            "bbox": [
+              39,
+              110,
+              212,
+              153
+            ],
+            "sha256": "a42b9b035b1820d02ff7a1d115cb5bb4fc179f73e64df5bad6d1f40637c69d3e",
+            "prepared": "ζ ζ ζ ζ ζ"
+          }
+        },
+        "nu": {
+          "label": "ν · 同一行连续写五次",
+          "markdown": "$\\nu\\quad \\nu\\quad \\nu\\quad \\nu\\quad \\nu$",
+          "neat": {
+            "bbox": [
+              39,
+              119,
+              204,
+              145
+            ],
+            "sha256": "77517b8094059146e6e6a8500a924ad636fbe257da0fb5cf531bd11ed2f9bfce",
+            "prepared": "ν ν ν ν ν"
+          },
+          "loose": {
+            "bbox": [
+              39,
+              120,
+              184,
+              144
+            ],
+            "sha256": "c4619b9b24bfa12b6d48648986efb15209645ec3561537c9114a7c47a3802918",
+            "prepared": "ν ν ν ν ν"
+          }
+        },
+        "sigma": {
+          "label": "σ · 同一行连续写五次",
+          "markdown": "$\\sigma\\quad \\sigma\\quad \\sigma\\quad \\sigma\\quad \\sigma$",
+          "neat": {
+            "bbox": [
+              39,
+              122,
+              201,
+              146
+            ],
+            "sha256": "d92bf166b106faed2da6b9a08e2b3e9e62a856836330e78eb23ce8b3783068b6",
+            "prepared": "σ σ σ σ σ"
+          },
+          "loose": {
+            "bbox": [
+              39,
+              123,
+              203,
+              145
+            ],
+            "sha256": "6da0dd00b8dada104c18376011f4e20220efdcc9edb179ccde194b891d97a691",
+            "prepared": "σ σ σ σ σ"
+          }
+        }
+      }
+    },
+    "qing22": {
+      "font": "青叶手写体.ttf",
+      "font_size": 22,
+      "seed": 71,
+      "font_sha256": "f58d3ad88e108d70e9083490e32aad1284143f2c9fc1548407bfc8ac56c2383d",
+      "cases": {
+        "short": {
+          "label": "参考图一 · 两个不同高度的根号",
+          "markdown": "$\\frac{s}{\\sqrt{4}}=\\sqrt{\\frac{2}{3}}$",
+          "neat": {
+            "bbox": [
+              42,
+              121,
+              109,
+              154
+            ],
+            "sha256": "dbb4360e89cf186fa3f50b86006ee861f552eaabe4a9bf99469a82f25e44c5d6",
+            "prepared": "(s)/(√(4))=√(⅔)"
+          },
+          "loose": {
+            "bbox": [
+              44,
+              121,
+              113,
+              154
+            ],
+            "sha256": "f9e89701ab90340a6cbe4651fcd2d8d9d661e6736b2c8510ce5e2373666fbe39",
+            "prepared": "(s)/(√(4))=√(⅔)"
+          }
+        },
+        "five": {
+          "label": "√x · 同一行连续写五个根号",
+          "markdown": "$\\sqrt{x}\\quad \\sqrt{x}\\quad \\sqrt{x}\\quad \\sqrt{x}\\quad \\sqrt{x}$",
+          "neat": {
+            "bbox": [
+              40,
+              126,
+              187,
+              144
+            ],
+            "sha256": "282a9b7947e05112649f8b53b0266c37f3f94a475d19a0fdd0fe9924f37480cf",
+            "prepared": "√(x) √(x) √(x) √(x) √(x)"
+          },
+          "loose": {
+            "bbox": [
+              40,
+              126,
+              189,
+              144
+            ],
+            "sha256": "9d37f94c25d746e303a28da6e880475e2ae25fd32cccf992ad33b1858679e584",
+            "prepared": "√(x) √(x) √(x) √(x) √(x)"
+          }
+        },
+        "original": {
+          "label": "原分式 · 外分数线、长根顶和内分数",
+          "markdown": "$\\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}$",
+          "neat": {
+            "bbox": [
+              40,
+              126,
+              119,
+              162
+            ],
+            "sha256": "4d0739f6630221551b79e8f1ee312d09bfd9de2b5c769ebfdc3bb299a9fda0f3",
+            "prepared": "(dx)/(√(1-½sin² x))"
+          },
+          "loose": {
+            "bbox": [
+              40,
+              126,
+              121,
+              162
+            ],
+            "sha256": "665e09bee355bdaa5eef529c3695cfc82c734fa9632490b4ebcf955874e5e76a",
+            "prepared": "(dx)/(√(1-½sin² x))"
+          }
+        },
+        "nested": {
+          "label": "带指数的嵌套根式",
+          "markdown": "$\\sqrt[3]{1+\\sqrt{x^2+y^2}}$",
+          "neat": {
+            "bbox": [
+              40,
+              122,
+              128,
+              149
+            ],
+            "sha256": "7a8ff3b0ed1a6080a7e3af37d92c701e57bd0b703aea456abd51e3e8d8422d2e",
+            "prepared": "³√(1+√(x²+y²))"
+          },
+          "loose": {
+            "bbox": [
+              41,
+              122,
+              131,
+              151
+            ],
+            "sha256": "8d33315844c4bfdb7b9eaca86e2529a35a1b6e4f8dbdfc3775038ffe495d0d70",
+            "prepared": "³√(1+√(x²+y²))"
+          }
+        },
+        "fourier": {
+          "label": "傅里叶积分",
+          "markdown": "$G(\\omega)=\\int_{-\\infty}^{\\infty}g(t)e^{-i\\omega t}\\,dt$",
+          "neat": {
+            "bbox": [
+              38,
+              125,
+              227,
+              151
+            ],
+            "sha256": "1432f55fb3fbad6fa8f77b644ccefcdd46bd7849c657a7162e1f932521df4903",
+            "prepared": "G(ω)=∫_(-∞)^(∞)g(t)e^(-iωt) dt"
+          },
+          "loose": {
+            "bbox": [
+              39,
+              124,
+              242,
+              156
+            ],
+            "sha256": "fe0e80e27c5428fec02b8036d1d8671f617fe37e6cadb60b02bf7caa66111ceb",
+            "prepared": "G(ω)=∫_(-∞)^(∞)g(t)e^(-iωt) dt"
+          }
+        },
+        "bars": {
+          "label": "长分数线 · 同一行三次独立落笔",
+          "markdown": "$\\frac{x_1+x_2+x_3+x_4}{n}\\quad \\frac{x_1+x_2+x_3+x_4}{n}\\quad \\frac{x_1+x_2+x_3+x_4}{n}$",
+          "neat": {
+            "bbox": [
+              40,
+              114,
+              303,
+              149
+            ],
+            "sha256": "ffa971101875eb959f79b5a1a0bf6d143c9d46e61ed56df36e0ab6b8ba03f666",
+            "prepared": "(x₁+x₂+x₃+x₄)/(n) (x₁+x₂+x₃+x₄)/(n) (x₁+x₂+x₃+x₄)/(n)"
+          },
+          "loose": {
+            "bbox": [
+              40,
+              116,
+              290,
+              149
+            ],
+            "sha256": "666e6d70635adba5f9acc716d98c0654381db8c29cb8d50300c1e8bc1c8d21c0",
+            "prepared": "(x₁+x₂+x₃+x₄)/(n) (x₁+x₂+x₃+x₄)/(n) (x₁+x₂+x₃+x₄)/(n)"
+          }
+        },
+        "int5": {
+          "label": "∫ · 同一行连续写五次",
+          "markdown": "$\\int\\quad \\int\\quad \\int\\quad \\int\\quad \\int$",
+          "neat": {
+            "bbox": [
+              41,
+              122,
+              118,
+              145
+            ],
+            "sha256": "6d18b31cc1f18eb110037eeae2f293aa15fd0b916dffbcc174292bf978b11b86",
+            "prepared": "∫ ∫ ∫ ∫ ∫"
+          },
+          "loose": {
+            "bbox": [
+              41,
+              119,
+              174,
+              152
+            ],
+            "sha256": "280ada9db571a669e18c34bda5b2bfa7b47ce62815bd947eb6c1dbfb96878210",
+            "prepared": "∫ ∫ ∫ ∫ ∫"
+          }
+        },
+        "xi": {
+          "label": "ξ · 同一行连续写五次",
+          "markdown": "$\\xi\\quad \\xi\\quad \\xi\\quad \\xi\\quad \\xi$",
+          "neat": {
+            "bbox": [
+              37,
+              121,
+              125,
+              148
+            ],
+            "sha256": "6c7239fc381a0156706e5fad45f179349d5e2b0047e725164cb2ecde9b9c33e0",
+            "prepared": "ξ ξ ξ ξ ξ"
+          },
+          "loose": {
+            "bbox": [
+              39,
+              125,
+              127,
+              150
+            ],
+            "sha256": "73152c41633ff8c403c0834f0e33a93b051345b9467821645558ac1957bb7828",
+            "prepared": "ξ ξ ξ ξ ξ"
+          }
+        },
+        "zeta": {
+          "label": "ζ · 同一行连续写五次",
+          "markdown": "$\\zeta\\quad \\zeta\\quad \\zeta\\quad \\zeta\\quad \\zeta$",
+          "neat": {
+            "bbox": [
+              39,
+              120,
+              141,
+              150
+            ],
+            "sha256": "490b4bc9d4cc424f33a2d6aaf30a3f2b650e6e5f30a2483d36f17110d3a0acb6",
+            "prepared": "ζ ζ ζ ζ ζ"
+          },
+          "loose": {
+            "bbox": [
+              40,
+              120,
+              146,
+              152
+            ],
+            "sha256": "a5222c53773ae13d5979f3bb41ea18a4c3bfd177ba915c52ad5dc364e563fcd6",
+            "prepared": "ζ ζ ζ ζ ζ"
+          }
+        },
+        "nu": {
+          "label": "ν · 同一行连续写五次",
+          "markdown": "$\\nu\\quad \\nu\\quad \\nu\\quad \\nu\\quad \\nu$",
+          "neat": {
+            "bbox": [
+              41,
+              129,
+              132,
+              144
+            ],
+            "sha256": "274f943a0fb2dfba40c1f8437feab4d59f5c43cd41601fcb04d893f9f4b6f684",
+            "prepared": "ν ν ν ν ν"
+          },
+          "loose": {
+            "bbox": [
+              39,
+              129,
+              120,
+              146
+            ],
+            "sha256": "7903b918c83dbbbf65780c75761d0f7b755a8bdb8099aaafd6563dd04af31691",
+            "prepared": "ν ν ν ν ν"
+          }
+        },
+        "sigma": {
+          "label": "σ · 同一行连续写五次",
+          "markdown": "$\\sigma\\quad \\sigma\\quad \\sigma\\quad \\sigma\\quad \\sigma$",
+          "neat": {
+            "bbox": [
+              41,
+              131,
+              126,
+              144
+            ],
+            "sha256": "62314bc34e015bdbb042a85f3441e4587c82d4238bffb132e7b6e19d0f6dc7ba",
+            "prepared": "σ σ σ σ σ"
+          },
+          "loose": {
+            "bbox": [
+              38,
+              130,
+              127,
+              144
+            ],
+            "sha256": "9bc973bbdec481770f911d3001511a5d98897d6e4516576b7c0629b1e07352b4",
+            "prepared": "σ σ σ σ σ"
+          }
+        }
+      }
+    }
+  }
+}

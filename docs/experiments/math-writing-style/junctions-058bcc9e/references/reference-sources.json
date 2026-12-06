@@ -1,0 +1,47 @@
+[
+  {
+    "name": "short",
+    "source": "PR discussion reference supplied by user",
+    "size": [
+      80,
+      68
+    ],
+    "bbox": [
+      3,
+      14,
+      74,
+      52
+    ],
+    "original_sha256": "9d329a511c09d54bdbd228e1662a39287039bf43feedd5283271b4d0c276ed54"
+  },
+  {
+    "name": "vertical",
+    "source": "PR discussion reference supplied by user",
+    "size": [
+      591,
+      337
+    ],
+    "bbox": [
+      368,
+      38,
+      485,
+      192
+    ],
+    "original_sha256": "bb3bd61606d5dfc42d2be8934513bbe31798ff3aa4319002fe3536f678fb81fd"
+  },
+  {
+    "name": "slanted",
+    "source": "PR discussion reference supplied by user",
+    "size": [
+      486,
+      648
+    ],
+    "bbox": [
+      149,
+      185,
+      354,
+      369
+    ],
+    "original_sha256": "f88e9202adf61c765f7ddef745db5eaebae766e36abbd0161bb09ef09e6e739e"
+  }
+]
