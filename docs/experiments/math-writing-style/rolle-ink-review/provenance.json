@@ -1,0 +1,129 @@
+{
+  "attribution": "Google LLC; MathWriting dataset, MathWriting authors and contributors.",
+  "license": "CC BY-NC-SA 4.0",
+  "license_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+  "label_rights": "The upstream archive credits Wikipedia-derived LaTeX under CC BY-SA 4.0.",
+  "source_readme": "https://github.com/google-research/google-research/blob/master/mathwriting/archive_readme.md",
+  "render_changes": "Full expressions are uniformly fitted and fixed-width rasterized. On the repeat plate, only the indexed original traces are shown, in order with new horizontal spacing. Relative sizes and vertical offsets within each source expression are preserved.",
+  "samples": [
+    {
+      "id": "1e5e33fe83cccf09",
+      "split": "train",
+      "original_file": "train/1e5e33fe83cccf09.inkml",
+      "normalized_label": "=\\pm\\frac{1}{\\sqrt{1-sin^{2}(\\theta)}}",
+      "ink_creation_method": "human",
+      "source_archive": "https://storage.googleapis.com/mathwriting_data/mathwriting-2024.tgz",
+      "source_member": "mathwriting-2024/train/1e5e33fe83cccf09.inkml",
+      "sha256": "5c00da529e5a4f06a51db6218782a772fd6e710daeafd9dd6793018bfb38ef3e",
+      "user_note": "Each row is one complete recorded expression; writer identity is unknown across rows.",
+      "target_counts": {
+        "exists": 0,
+        "Sigma": 0,
+        "xi": 0,
+        "sqrt": 1
+      }
+    },
+    {
+      "id": "35717b5b3fa2011e",
+      "split": "train",
+      "original_file": "train/35717b5b3fa2011e.inkml",
+      "normalized_label": "(b,a)\\in R,\\exists c\\in E",
+      "ink_creation_method": "human",
+      "source_archive": "https://storage.googleapis.com/mathwriting_data/mathwriting-2024.tgz",
+      "source_member": "mathwriting-2024/train/35717b5b3fa2011e.inkml",
+      "sha256": "b4390e92a056155a4339d099de0e899c0e059c7d4f301b6693ca8ded3e7afeef",
+      "user_note": "Each row is one complete recorded expression; writer identity is unknown across rows.",
+      "target_counts": {
+        "exists": 1,
+        "Sigma": 0,
+        "xi": 0,
+        "sqrt": 0
+      }
+    },
+    {
+      "id": "38a8c19769531c0b",
+      "split": "train",
+      "original_file": "train/38a8c19769531c0b.inkml",
+      "normalized_label": "\\exists X_{1}\\forall X_{2}\\exists X_{3}...f",
+      "ink_creation_method": "human",
+      "source_archive": "https://storage.googleapis.com/mathwriting_data/mathwriting-2024.tgz",
+      "source_member": "mathwriting-2024/train/38a8c19769531c0b.inkml",
+      "sha256": "9bd4ed57da04908aac74e408f1958191ffe3e08f73198d08ea41e89ddc5a1ceb",
+      "user_note": "Each row is one complete recorded expression; writer identity is unknown across rows.",
+      "target_counts": {
+        "exists": 2,
+        "Sigma": 0,
+        "xi": 0,
+        "sqrt": 0
+      }
+    },
+    {
+      "id": "75921ec2dc24dea1",
+      "split": "train",
+      "original_file": "train/75921ec2dc24dea1.inkml",
+      "normalized_label": "r=\\sqrt{x^{2}+y^{2}}",
+      "ink_creation_method": "human",
+      "source_archive": "https://storage.googleapis.com/mathwriting_data/mathwriting-2024.tgz",
+      "source_member": "mathwriting-2024/train/75921ec2dc24dea1.inkml",
+      "sha256": "821003b99273960636d3c0c6bcaa8a0cfcc19534957be17f19183da429359baf",
+      "user_note": "Each row is one complete recorded expression; writer identity is unknown across rows.",
+      "target_counts": {
+        "exists": 0,
+        "Sigma": 0,
+        "xi": 0,
+        "sqrt": 1
+      }
+    },
+    {
+      "id": "e9c7fbe441eaeea4",
+      "split": "train",
+      "original_file": "train/e9c7fbe441eaeea4.inkml",
+      "normalized_label": "\\Sigma_{1}^{T}\\Sigma_{1}+\\Sigma_{2}^{T}\\Sigma_{2}=I_{r}",
+      "ink_creation_method": "human",
+      "source_archive": "https://storage.googleapis.com/mathwriting_data/mathwriting-2024.tgz",
+      "source_member": "mathwriting-2024/train/e9c7fbe441eaeea4.inkml",
+      "sha256": "81e885c74b753d2acb17011ed6e4e856eb6f5f3d33ec02a33a5453c8c9456e14",
+      "user_note": "Each row is one complete recorded expression; writer identity is unknown across rows.",
+      "target_counts": {
+        "exists": 0,
+        "Sigma": 4,
+        "xi": 0,
+        "sqrt": 0
+      }
+    },
+    {
+      "id": "01058e873802b3d2",
+      "split": "valid",
+      "original_file": "valid/01058e873802b3d2.inkml",
+      "normalized_label": "\\xi_{[t]}=(\\xi_{1},...,\\xi_{t})",
+      "ink_creation_method": "human",
+      "source_archive": "https://storage.googleapis.com/mathwriting_data/mathwriting-2024-excerpt.tgz",
+      "source_member": "mathwriting-2024-excerpt/valid/01058e873802b3d2.inkml",
+      "sha256": "58c5fb5693c77087a2cb07f1480f59fd8afe77db0d196dfb8800d644fb957938",
+      "user_note": "Each row is one complete recorded expression; writer identity is unknown across rows.",
+      "target_counts": {
+        "exists": 0,
+        "Sigma": 0,
+        "xi": 3,
+        "sqrt": 0
+      }
+    },
+    {
+      "id": "017c4e5970880570",
+      "split": "valid",
+      "original_file": "valid/017c4e5970880570.inkml",
+      "normalized_label": "2,\\sqrt{5},\\sqrt{6},3",
+      "ink_creation_method": "human",
+      "source_archive": "https://storage.googleapis.com/mathwriting_data/mathwriting-2024-excerpt.tgz",
+      "source_member": "mathwriting-2024-excerpt/valid/017c4e5970880570.inkml",
+      "sha256": "88005fd04e7255abe16e4a2a47bffaa40e966902d27f0b4348489f76addcf0c5",
+      "user_note": "Each row is one complete recorded expression; writer identity is unknown across rows.",
+      "target_counts": {
+        "exists": 0,
+        "Sigma": 0,
+        "xi": 0,
+        "sqrt": 2
+      }
+    }
+  ]
+}
