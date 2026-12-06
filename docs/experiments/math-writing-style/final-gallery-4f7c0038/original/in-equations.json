@@ -1,0 +1,326 @@
+{
+  "46/rolle-five-context-neat.png": {
+    "source": "$\\exists\\xi\\in(a,c),\\ f'(\\xi)\\quad \\exists\\xi\\in(a,c),\\ f'(\\xi)\\quad \\exists\\xi\\in(a,c),\\ f'(\\xi)\\quad \\exists\\xi\\in(a,c),\\ f'(\\xi)\\quad \\exists\\xi\\in(a,c),\\ f'(\\xi)$",
+    "paper": {
+      "width": 2200,
+      "height": 650,
+      "top_margin": 35,
+      "bottom_margin": 30,
+      "left_margin": 46,
+      "right_margin": 32,
+      "line_spacing": 95,
+      "paper": "plain"
+    },
+    "style": {
+      "font": "李国夫手写体.ttf",
+      "font_size": 46,
+      "seed": 23,
+      "math_writing_style": "neat",
+      "transparent_background": true
+    },
+    "bbox": [
+      47,
+      93,
+      1457,
+      143
+    ],
+    "sha256": "e1eaf39657110c4e6b764f93243768caf379ea266bbb9fac943e2c489605a9a2"
+  },
+  "46/rolle-five-context-loose.png": {
+    "source": "$\\exists\\xi\\in(a,c),\\ f'(\\xi)\\quad \\exists\\xi\\in(a,c),\\ f'(\\xi)\\quad \\exists\\xi\\in(a,c),\\ f'(\\xi)\\quad \\exists\\xi\\in(a,c),\\ f'(\\xi)\\quad \\exists\\xi\\in(a,c),\\ f'(\\xi)$",
+    "paper": {
+      "width": 2200,
+      "height": 650,
+      "top_margin": 35,
+      "bottom_margin": 30,
+      "left_margin": 46,
+      "right_margin": 32,
+      "line_spacing": 95,
+      "paper": "plain"
+    },
+    "style": {
+      "font": "李国夫手写体.ttf",
+      "font_size": 46,
+      "seed": 23,
+      "math_writing_style": "loose",
+      "transparent_background": true
+    },
+    "bbox": [
+      44,
+      93,
+      1403,
+      139
+    ],
+    "sha256": "e780a76ed286d004316969d8af81a3cd72c486a839350543896d32fab3084c51"
+  },
+  "46/sigma-in-root-five-context-neat.png": {
+    "source": "$\\frac{dx}{\\sqrt{\\Sigma(x)}}\\quad \\frac{dx}{\\sqrt{\\Sigma(x)}}\\quad \\frac{dx}{\\sqrt{\\Sigma(x)}}\\quad \\frac{dx}{\\sqrt{\\Sigma(x)}}\\quad \\frac{dx}{\\sqrt{\\Sigma(x)}}$",
+    "paper": {
+      "width": 2200,
+      "height": 650,
+      "top_margin": 35,
+      "bottom_margin": 30,
+      "left_margin": 46,
+      "right_margin": 32,
+      "line_spacing": 95,
+      "paper": "plain"
+    },
+    "style": {
+      "font": "李国夫手写体.ttf",
+      "font_size": 46,
+      "seed": 23,
+      "math_writing_style": "neat",
+      "transparent_background": true
+    },
+    "bbox": [
+      47,
+      89,
+      590,
+      158
+    ],
+    "sha256": "d1d1432b518921f8ff5ee8e09eedb1d1fb5925e60dd47eb1b35f4d34d7e01c8c"
+  },
+  "46/sigma-in-root-five-context-loose.png": {
+    "source": "$\\frac{dx}{\\sqrt{\\Sigma(x)}}\\quad \\frac{dx}{\\sqrt{\\Sigma(x)}}\\quad \\frac{dx}{\\sqrt{\\Sigma(x)}}\\quad \\frac{dx}{\\sqrt{\\Sigma(x)}}\\quad \\frac{dx}{\\sqrt{\\Sigma(x)}}$",
+    "paper": {
+      "width": 2200,
+      "height": 650,
+      "top_margin": 35,
+      "bottom_margin": 30,
+      "left_margin": 46,
+      "right_margin": 32,
+      "line_spacing": 95,
+      "paper": "plain"
+    },
+    "style": {
+      "font": "李国夫手写体.ttf",
+      "font_size": 46,
+      "seed": 23,
+      "math_writing_style": "loose",
+      "transparent_background": true
+    },
+    "bbox": [
+      50,
+      89,
+      577,
+      159
+    ],
+    "sha256": "947f2f58b4d723280145902ca40b7cade8e856fdde385b95d74b936cd4f08f8b"
+  },
+  "46/fraction-five-context-neat.png": {
+    "source": "$\\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}$",
+    "paper": {
+      "width": 2200,
+      "height": 650,
+      "top_margin": 35,
+      "bottom_margin": 30,
+      "left_margin": 46,
+      "right_margin": 32,
+      "line_spacing": 95,
+      "paper": "plain"
+    },
+    "style": {
+      "font": "李国夫手写体.ttf",
+      "font_size": 46,
+      "seed": 23,
+      "math_writing_style": "neat",
+      "transparent_background": true
+    },
+    "bbox": [
+      47,
+      89,
+      874,
+      172
+    ],
+    "sha256": "04c7a3a416c998cf2af07fbef28a1d6e1ab5b6bc3ea67bbe934c5b815a8c1807"
+  },
+  "46/fraction-five-context-loose.png": {
+    "source": "$\\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}$",
+    "paper": {
+      "width": 2200,
+      "height": 650,
+      "top_margin": 35,
+      "bottom_margin": 30,
+      "left_margin": 46,
+      "right_margin": 32,
+      "line_spacing": 95,
+      "paper": "plain"
+    },
+    "style": {
+      "font": "李国夫手写体.ttf",
+      "font_size": 46,
+      "seed": 23,
+      "math_writing_style": "loose",
+      "transparent_background": true
+    },
+    "bbox": [
+      47,
+      89,
+      894,
+      173
+    ],
+    "sha256": "84f285cf73bef9a0b51bfbd39083c52a0337653d330d5f6d3d52451ad555fd66"
+  },
+  "22/rolle-five-context-neat.png": {
+    "source": "$\\exists\\xi\\in(a,c),\\ f'(\\xi)\\quad \\exists\\xi\\in(a,c),\\ f'(\\xi)\\quad \\exists\\xi\\in(a,c),\\ f'(\\xi)\\quad \\exists\\xi\\in(a,c),\\ f'(\\xi)\\quad \\exists\\xi\\in(a,c),\\ f'(\\xi)$",
+    "paper": {
+      "width": 2200,
+      "height": 650,
+      "top_margin": 35,
+      "bottom_margin": 30,
+      "left_margin": 46,
+      "right_margin": 32,
+      "line_spacing": 95,
+      "paper": "plain"
+    },
+    "style": {
+      "font": "青叶手写体.ttf",
+      "font_size": 22,
+      "seed": 71,
+      "math_writing_style": "neat",
+      "transparent_background": true
+    },
+    "bbox": [
+      45,
+      109,
+      738,
+      137
+    ],
+    "sha256": "dad55ec264da6980401e911f75141c77a29a991c6234a075ca712ea7501ac219"
+  },
+  "22/rolle-five-context-loose.png": {
+    "source": "$\\exists\\xi\\in(a,c),\\ f'(\\xi)\\quad \\exists\\xi\\in(a,c),\\ f'(\\xi)\\quad \\exists\\xi\\in(a,c),\\ f'(\\xi)\\quad \\exists\\xi\\in(a,c),\\ f'(\\xi)\\quad \\exists\\xi\\in(a,c),\\ f'(\\xi)$",
+    "paper": {
+      "width": 2200,
+      "height": 650,
+      "top_margin": 35,
+      "bottom_margin": 30,
+      "left_margin": 46,
+      "right_margin": 32,
+      "line_spacing": 95,
+      "paper": "plain"
+    },
+    "style": {
+      "font": "青叶手写体.ttf",
+      "font_size": 22,
+      "seed": 71,
+      "math_writing_style": "loose",
+      "transparent_background": true
+    },
+    "bbox": [
+      46,
+      113,
+      741,
+      139
+    ],
+    "sha256": "d5526b94efab0b7c69da8985c6dc690118287c49103d7130ae822258e1f28e77"
+  },
+  "22/sigma-in-root-five-context-neat.png": {
+    "source": "$\\frac{dx}{\\sqrt{\\Sigma(x)}}\\quad \\frac{dx}{\\sqrt{\\Sigma(x)}}\\quad \\frac{dx}{\\sqrt{\\Sigma(x)}}\\quad \\frac{dx}{\\sqrt{\\Sigma(x)}}\\quad \\frac{dx}{\\sqrt{\\Sigma(x)}}$",
+    "paper": {
+      "width": 2200,
+      "height": 650,
+      "top_margin": 35,
+      "bottom_margin": 30,
+      "left_margin": 46,
+      "right_margin": 32,
+      "line_spacing": 95,
+      "paper": "plain"
+    },
+    "style": {
+      "font": "青叶手写体.ttf",
+      "font_size": 22,
+      "seed": 71,
+      "math_writing_style": "neat",
+      "transparent_background": true
+    },
+    "bbox": [
+      46,
+      111,
+      335,
+      147
+    ],
+    "sha256": "f0ef5249b92f24bc08f9554110ea900a645b39d6a1d1dfa7aa0d58435af9783f"
+  },
+  "22/sigma-in-root-five-context-loose.png": {
+    "source": "$\\frac{dx}{\\sqrt{\\Sigma(x)}}\\quad \\frac{dx}{\\sqrt{\\Sigma(x)}}\\quad \\frac{dx}{\\sqrt{\\Sigma(x)}}\\quad \\frac{dx}{\\sqrt{\\Sigma(x)}}\\quad \\frac{dx}{\\sqrt{\\Sigma(x)}}$",
+    "paper": {
+      "width": 2200,
+      "height": 650,
+      "top_margin": 35,
+      "bottom_margin": 30,
+      "left_margin": 46,
+      "right_margin": 32,
+      "line_spacing": 95,
+      "paper": "plain"
+    },
+    "style": {
+      "font": "青叶手写体.ttf",
+      "font_size": 22,
+      "seed": 71,
+      "math_writing_style": "loose",
+      "transparent_background": true
+    },
+    "bbox": [
+      46,
+      111,
+      336,
+      147
+    ],
+    "sha256": "125dcee5fef878437bec20217cd0897e2135e47f8f86a4f9d509f1ea5493a0db"
+  },
+  "22/fraction-five-context-neat.png": {
+    "source": "$\\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}$",
+    "paper": {
+      "width": 2200,
+      "height": 650,
+      "top_margin": 35,
+      "bottom_margin": 30,
+      "left_margin": 46,
+      "right_margin": 32,
+      "line_spacing": 95,
+      "paper": "plain"
+    },
+    "style": {
+      "font": "青叶手写体.ttf",
+      "font_size": 22,
+      "seed": 71,
+      "math_writing_style": "neat",
+      "transparent_background": true
+    },
+    "bbox": [
+      46,
+      111,
+      492,
+      154
+    ],
+    "sha256": "ab1710b5a854b3b90b3b93c054a83b6e6d259268a5597e4421e3600b0bcca361"
+  },
+  "22/fraction-five-context-loose.png": {
+    "source": "$\\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}\\quad \\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}$",
+    "paper": {
+      "width": 2200,
+      "height": 650,
+      "top_margin": 35,
+      "bottom_margin": 30,
+      "left_margin": 46,
+      "right_margin": 32,
+      "line_spacing": 95,
+      "paper": "plain"
+    },
+    "style": {
+      "font": "青叶手写体.ttf",
+      "font_size": 22,
+      "seed": 71,
+      "math_writing_style": "loose",
+      "transparent_background": true
+    },
+    "bbox": [
+      46,
+      111,
+      504,
+      155
+    ],
+    "sha256": "9c1748e260a465bb759e096419d676a86123da5d44c5aebb6ed7658e1588a317"
+  }
+}

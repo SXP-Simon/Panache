@@ -1,0 +1,295 @@
+{
+  "source_archive": "https://storage.googleapis.com/mathwriting_data/mathwriting-2024-excerpt.tgz",
+  "source_license": "CC BY-NC-SA 4.0",
+  "binary_sha256": "cccc22b31ae0516f38cc20352d22f80f29c0d41fcc15d6618c3beb66337d61bf",
+  "style": {
+    "font": "李国夫手写体.ttf",
+    "font_size": 46,
+    "seed": 23,
+    "transparent_background": true
+  },
+  "paper": {
+    "width": 1600,
+    "height": 720,
+    "left_margin": 50,
+    "right_margin": 45,
+    "top_margin": 44,
+    "bottom_margin": 40,
+    "line_spacing": 110,
+    "paper": "plain"
+  },
+  "records": [
+    {
+      "id": "017b290258802288",
+      "caption": "三个 μ 放在下标里",
+      "metadata": {
+        "label": "A_{\\mu}\\rightarrow A_{\\mu}+\\partial_{\\mu}\\phi(x)",
+        "splitTagOriginal": "valid",
+        "inkCreationMethod": "human",
+        "sampleId": "017b290258802288",
+        "normalizedLabel": "A_{\\mu}\\rightarrow A_{\\mu}+\\partial_{\\mu}\\phi(x)"
+      },
+      "inkml_sha256": "a5d6fae480ab66d0fb6b014a6a1632fa72e8660a4ee19297f9d0397687db35a2",
+      "exports": {
+        "neat": {
+          "bounds": [
+            51,
+            118,
+            305,
+            173
+          ],
+          "image": "exports/017b290258802288-neat.png",
+          "sha256": "53d83fe49195452a4c1f9e9e7ea7711989e099cc86c44bee4acbde158f00e0ad"
+        },
+        "loose": {
+          "bounds": [
+            51,
+            118,
+            311,
+            174
+          ],
+          "image": "exports/017b290258802288-loose.png",
+          "sha256": "9e3d54d1c172d2636fff04b44745ebbf62759586c0ef711a8f049f6fd49514f1"
+        }
+      }
+    },
+    {
+      "id": "01a0415f932322d3",
+      "caption": "ρ 和重复的 ν，分子与分母里的大小变化",
+      "metadata": {
+        "label": "\\rho(\\nu)d\\nu=\\frac{u(\\nu)d\\nu}{V}",
+        "splitTagOriginal": "valid",
+        "inkCreationMethod": "human",
+        "sampleId": "01a0415f932322d3",
+        "normalizedLabel": "\\rho(\\nu)d\\nu=\\frac{u(\\nu)d\\nu}{V}"
+      },
+      "inkml_sha256": "6242f5fdf6561a6371655e8b35405f48aa8a0c8b87ab8cc2ed091814c43880f0",
+      "exports": {
+        "neat": {
+          "bounds": [
+            48,
+            113,
+            302,
+            177
+          ],
+          "image": "exports/01a0415f932322d3-neat.png",
+          "sha256": "b8fe0cf9785bfded36338ceac4f2c33a5b4d4da78dd80c2e77232c1e0b819d75"
+        },
+        "loose": {
+          "bounds": [
+            47,
+            113,
+            286,
+            177
+          ],
+          "image": "exports/01a0415f932322d3-loose.png",
+          "sha256": "a188878dc1b495da4be7aa34ddf6aad9d11990bbc11c1f367082ac04a8d1a857"
+        }
+      }
+    },
+    {
+      "id": "002b6a98000765fb",
+      "caption": "φ 的变体分别出现在偏导数与函数里",
+      "metadata": {
+        "label": "\\frac{\\partial\\varphi}{\\partial t}(x,t)=F(\\varphi).",
+        "splitTagOriginal": "valid",
+        "inkCreationMethod": "human",
+        "sampleId": "002b6a98000765fb",
+        "normalizedLabel": "\\frac{\\partial\\varphi}{\\partial t}(x,t)=F(\\varphi)."
+      },
+      "inkml_sha256": "be0b58170e822adcdec8f2d8b25e4b5a620c43925e9abb0429a7e5a8aedc150a",
+      "exports": {
+        "neat": {
+          "bounds": [
+            51,
+            105,
+            311,
+            177
+          ],
+          "image": "exports/002b6a98000765fb-neat.png",
+          "sha256": "3f0fc237c365faeb7cabce57fe0f82c0a11bb9e76fdb6d8cf2e936f7085e3a15"
+        },
+        "loose": {
+          "bounds": [
+            51,
+            105,
+            308,
+            177
+          ],
+          "image": "exports/002b6a98000765fb-loose.png",
+          "sha256": "409f561386085bc44d2405a0f6edf92840b1f98a9441cb85c6a39c9d068798d2"
+        }
+      }
+    },
+    {
+      "id": "02c82a919e114b86",
+      "caption": "大写 Ψ 与小写 ρ、φ 并列",
+      "metadata": {
+        "label": "\\Psi(\\rho,\\phi,z)",
+        "splitTagOriginal": "train",
+        "inkCreationMethod": "human",
+        "sampleId": "02c82a919e114b86",
+        "normalizedLabel": "\\Psi(\\rho,\\phi,z)"
+      },
+      "inkml_sha256": "53a8966be114a785bec668abb0f8bd82fca6319afebdf21784c2e7723ba8d365",
+      "exports": {
+        "neat": {
+          "bounds": [
+            49,
+            120,
+            203,
+            164
+          ],
+          "image": "exports/02c82a919e114b86-neat.png",
+          "sha256": "64295ea231c399cadee4981b2147d5c7d108e964f3bdfd613ced6811d993e688"
+        },
+        "loose": {
+          "bounds": [
+            50,
+            121,
+            196,
+            164
+          ],
+          "image": "exports/02c82a919e114b86-loose.png",
+          "sha256": "e6cff5693e3d669383bd1a297e835318f2deb1777dc755c8ad7b589a4202e762"
+        }
+      }
+    },
+    {
+      "id": "05fa73b7807336c8",
+      "caption": "偏导数中的 ζ、上方一点与下标 j",
+      "metadata": {
+        "label": "\\frac{d}{dt}\\frac{\\partial R}{\\partial \\dot{\\zeta}_{j}}=\\frac{\\partial R}{\\partial \\zeta_{j}}",
+        "splitTagOriginal": "train",
+        "inkCreationMethod": "human",
+        "sampleId": "05fa73b7807336c8",
+        "normalizedLabel": "\\frac{d}{dt}\\frac{\\partial R}{\\partial\\dot{\\zeta}_{j}}=\\frac{\\partial R}{\\partial\\zeta_{j}}"
+      },
+      "inkml_sha256": "46d421c67cecb8f59b2082bab6b152152168ffaa06ab6634a95e0e4696ba71d6",
+      "exports": {
+        "neat": {
+          "bounds": [
+            52,
+            110,
+            274,
+            201
+          ],
+          "image": "exports/05fa73b7807336c8-neat.png",
+          "sha256": "d91037e0308ecf4fce0eec903d724105141436df3ad4e637ab86e131008afee2"
+        },
+        "loose": {
+          "bounds": [
+            52,
+            110,
+            273,
+            201
+          ],
+          "image": "exports/05fa73b7807336c8-loose.png",
+          "sha256": "655bb213c017a44ed8e2f2c849ac4ab5e907a40259d2dfda923043a50ae99e95"
+        }
+      }
+    },
+    {
+      "id": "0667cabda0ae2b81",
+      "caption": "大写 Ξ、指数分式与分母根号",
+      "metadata": {
+        "label": "\\Xi(p)=\\frac{e^{-\\frac{p^{3}}{3}}}{\\sqrt{3\\pi}}",
+        "splitTagOriginal": "train",
+        "inkCreationMethod": "human",
+        "sampleId": "0667cabda0ae2b81",
+        "normalizedLabel": "\\Xi(p)=\\frac{e^{-\\frac{p^{3}}{3}}}{\\sqrt{3\\pi}}"
+      },
+      "inkml_sha256": "f09e9ca616eb76004fb72d6f67d10dddb75bfdb7429c800faf4b889cfef049dd",
+      "exports": {
+        "neat": {
+          "bounds": [
+            49,
+            97,
+            221,
+            178
+          ],
+          "image": "exports/0667cabda0ae2b81-neat.png",
+          "sha256": "196053916bc7b821e7207058baf6bd693b26afedeff791935b2848fc8511f6be"
+        },
+        "loose": {
+          "bounds": [
+            49,
+            97,
+            213,
+            177
+          ],
+          "image": "exports/0667cabda0ae2b81-loose.png",
+          "sha256": "beb22880e06d40eac179bbf5f7cab8f3a31ecc57f94e754bc942117f18dc6924"
+        }
+      }
+    },
+    {
+      "id": "022be26e0a8ab535",
+      "caption": "态矢与求和上下限，第二个 ψ 带下标 n",
+      "metadata": {
+        "label": "|\\psi\\rangle=\\sum_{n=0}^{\\infty}a_{n}|\\psi_{n}\\rangle",
+        "splitTagOriginal": "test",
+        "inkCreationMethod": "human",
+        "sampleId": "022be26e0a8ab535",
+        "normalizedLabel": "|\\psi\\rangle=\\sum_{n=0}^{\\infty}a_{n}|\\psi_{n}\\rangle"
+      },
+      "inkml_sha256": "eda99de898ae2ca1407f14eb09eaf0ca2ce7dbf0c3b9c3e0ae5cd5e0c386f97a",
+      "exports": {
+        "neat": {
+          "bounds": [
+            49,
+            114,
+            304,
+            171
+          ],
+          "image": "exports/022be26e0a8ab535-neat.png",
+          "sha256": "db70b0ddbcdb9c6dc9fda5564ce0d3bd58561131d7142733ed67dfbb601faebd"
+        },
+        "loose": {
+          "bounds": [
+            49,
+            114,
+            291,
+            170
+          ],
+          "image": "exports/022be26e0a8ab535-loose.png",
+          "sha256": "042666d4f6e0c7d9dc5bc7e6886e697a29b4846dd154cb7f97c19df947489799"
+        }
+      }
+    },
+    {
+      "id": "00d4fc6636cbf2d9",
+      "caption": "双行列向量、方括号与行内下标",
+      "metadata": {
+        "label": "\\tilde{g}_{n}=\\begin{bmatrix}g_{n}\\\\ \\gamma_{n}\\end{bmatrix}",
+        "splitTagOriginal": "test",
+        "inkCreationMethod": "human",
+        "sampleId": "00d4fc6636cbf2d9",
+        "normalizedLabel": "\\tilde{g}_{n}=[\\begin{matrix}g_{n}\\\\ \\gamma_{n}\\end{matrix}]"
+      },
+      "inkml_sha256": "d99a7fb76a2a5f0b3982fec9cd153232489097e22579d11fe0e8ab7c9840cea2",
+      "exports": {
+        "neat": {
+          "bounds": [
+            50,
+            94,
+            245,
+            191
+          ],
+          "image": "exports/00d4fc6636cbf2d9-neat.png",
+          "sha256": "2cdc125d79cc7593c4f705de4fd0a768b8d6e3eed0fc507505cbd77e04ca2e2c"
+        },
+        "loose": {
+          "bounds": [
+            50,
+            95,
+            236,
+            191
+          ],
+          "image": "exports/00d4fc6636cbf2d9-loose.png",
+          "sha256": "7d93785fa3972c8fa5b796a2412b6d5ffa77cfb34cbd0394cb5895bd770e86df"
+        }
+      }
+    }
+  ]
+}
