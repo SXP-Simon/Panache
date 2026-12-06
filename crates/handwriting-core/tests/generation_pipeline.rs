@@ -952,6 +952,92 @@ fn fine6_replays_adjusted_set_notation_pixel_for_pixel() {
 }
 
 #[test]
+fn saved_math_drafts_replay_fraction_radical_and_greek_together() {
+    use sha2::{Digest, Sha256};
+
+    let mut req = request("∃ξ ∈ A, ζ=(1)/(∛(ξ+√(ν²+1)))\nxₙ=Σ");
+    req.fonts = FontBook::new(
+        &std::fs::read(root().join("assets/font_assets/李国夫手写体.ttf")).unwrap(),
+        &[std::fs::read(root().join("assets/font_assets/霞鹜文楷.ttf")).unwrap()],
+    )
+    .unwrap();
+    req.params.width = Some(430);
+    req.params.height = Some(250);
+    req.params.line_spacing = 70.;
+    req.params.fine_edit = true;
+    let cancel = Cancellation::default();
+
+    // Captured on 4d7a0691 when replaying neat Fine11 and loose Fine18 keys.
+    // Check the edited quantifier, the adjacent xi, the nested fraction, and
+    // sigma on the following line. The hash covers the full page after edits.
+    for (style, key, expected_bounds, expected_rgba) in [
+        (
+            MathWritingStyle::Neat,
+            "5562ad74c2da7ebf0a27f04433aaaf962932f12ed30b7dde62948b80955ef2cc",
+            [
+                (0, [6, 59, 22, 25], 80),
+                (1, [22, 59, 18, 30], 80),
+                (10, [118, 56, 96, 46], 80),
+                (15, [41, 131, 23, 24], 150),
+            ],
+            "3325bce82e0bdfb5f2e66d9e88fd8f5d96f2666a79da81ff5b1cd7852418be6c",
+        ),
+        (
+            MathWritingStyle::Loose,
+            "800b9c44d1ec28b9fca9ae6cdf3c7bfc16232c4fa2208371ac968e345adb4d61",
+            [
+                (0, [6, 63, 20, 22], 80),
+                (1, [20, 62, 17, 27], 80),
+                (10, [112, 56, 88, 48], 80),
+                (15, [40, 133, 22, 22], 150),
+            ],
+            "6c2a8b0ce54312bb175b16c64013bd84ca38d000c99d86cc33e8fb11a36920a6",
+        ),
+    ] {
+        req.params.math_writing_style = style;
+        req.params.fine_edits = Some(fine_edit::Adjustments {
+            key: key.into(),
+            glyphs: vec![fine_edit::Adjustment {
+                id: 0,
+                dx: 5,
+                dy: -2,
+                scale: 110,
+                angle: 4,
+                opacity: 100,
+                opacity_ramp: None,
+                color: None,
+                thickness: 0,
+                softness: 0,
+                warp: None,
+            }],
+        });
+        let (saved_key, items) = fine_edit::inspect_page(&req, 1, &cancel).unwrap();
+        assert_eq!(saved_key, key, "{style:?}");
+        assert_eq!(
+            items
+                .into_iter()
+                .filter(|g| matches!(g.id, 0 | 1 | 10 | 15))
+                .map(|g| (g.id, g.bounds, g.baseline))
+                .collect::<Vec<_>>(),
+            expected_bounds,
+            "{style:?}"
+        );
+        assert_eq!(
+            render(&req, &cancel, |_, page| {
+                assert_eq!(
+                    format!("{:x}", Sha256::digest(page.as_raw())),
+                    expected_rgba,
+                    "{style:?}"
+                );
+                Ok(())
+            })
+            .unwrap(),
+            1
+        );
+    }
+}
+
+#[test]
 fn fine4_drafts_keep_font_greek_geometry() {
     use fine_edit::Adjustments;
     use sha2::{Digest, Sha256};
