@@ -348,6 +348,8 @@ pub struct Read {
     /// With trajectory, return only annotations from this source.
     pub feedback_origin: Option<FeedbackOrigin>,
     /// Default excerpt omits inline image bytes; summary omits text; source reads exact Markdown.
+    /// In text views, style is the creation style and controls contains revision overrides.
+    /// For effective math_writing_style use describe_controls(group="typography", draft_id, revision).
     pub view: Option<ReadView>,
     pub draft_id: String,
     /// Omit for latest.

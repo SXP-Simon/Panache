@@ -83,7 +83,7 @@ cargo build --locked --release -p panache-mcp
 
 写作业时，客户端可直接传 `{"markdown":"第一题","style":{"homework":true}}`。作业优先使用随包的李国夫手写体。新建清晰笔记作业时，`style.relaxed_handwriting` 默认是 `false`，字形较稳。想增加字形大小和倾斜的变化，可以设为 `true`，这也是其他新建作业的默认值。指定字体会优先使用。同一稿件的随机种子随稿保存。
 
-随手演算或课堂速记有公式时，建稿传 `"style":{"math_writing_style":"loose"}`，量词、运算符、希腊字母与根号会使用潦草手写笔形。讲义、誊清稿可用 `neat`（默认）。这个选择独立于正文的大小与倾斜变化，可与任意底纸和字体搭配。已有稿件可通过 `describe_controls(group="typography", draft_id=…)` 查看实际模式，再用 `tune_handwriting` 传 `"changes":{"math_writing_style":"loose"}` 修改；传 `null` 恢复该稿建稿时的选择。
+随手演算或课堂速记有公式时，建稿传 `"style":{"math_writing_style":"loose"}`，量词、运算符、希腊字母与根号会使用潦草手写笔形。讲义、誊清稿可用 `neat`（默认）。这个选择独立于正文的大小与倾斜变化，可与任意底纸和字体搭配。已有稿件可通过 `describe_controls(group="typography", draft_id=…)` 查看实际模式，再用 `tune_handwriting` 传 `"changes":{"math_writing_style":"loose"}` 修改；传 `null` 恢复该稿建稿时的选择。回读修订时，文本视图中的 `style` 记录建稿值，`controls` 记录该版覆盖值，`describe_controls` 的 `values` 给出两者合成后的有效设置。
 
 稿件会原样保存嵌入的图片，正文里的插图会画成手绘线稿，无法保留原彩。颜色很重要时，请先看这一页的小样，别把插图改成整页底纸。
 
