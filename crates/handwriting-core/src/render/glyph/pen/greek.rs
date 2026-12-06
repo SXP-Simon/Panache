@@ -340,7 +340,8 @@ mod tests {
                     );
                     if let Some(actual_char) = expected_font {
                         assert_eq!(choice, GlyphSource::Font(actual_char), "{name} {c}");
-                        let raw = glyphs.font_glyph(actual_char, size, false).unwrap();
+                        let raw = Glyphs::rasterize_font_glyph(book.primary(), actual_char, size)
+                            .unwrap();
                         assert_eq!(
                             (g.mask, g.advance, g.top, g.left),
                             (raw.mask, raw.advance, raw.top, raw.left)

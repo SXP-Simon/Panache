@@ -2,6 +2,7 @@
 //! same dispatch for both standalone characters and characters in math nodes.
 use super::{Glyph, Glyphs, PenGesture, pen::greek};
 use crate::{MathWritingStyle, Result, fine_edit::LayoutVersion};
+use fontdue::Font;
 use image::GrayImage;
 
 impl Glyphs<'_> {
@@ -61,23 +62,25 @@ impl Glyphs<'_> {
             return Ok(glyph);
         }
 
-        let mut glyph = self.font_glyph(font_char, size, uses_latin)?;
+        // uses_latin comes from the original character. A Greek character
+        // borrowing the paper font's Latin outline keeps its Greek sizing.
+        let font = match self.latin_font {
+            Some(font) if uses_latin && crate::fonts::visible_glyph(font, font_char) => font,
+            _ => self.book.for_char(font_char),
+        };
+        let mut glyph = Self::rasterize_font_glyph(font, font_char, size)?;
         if let Some(touch) = gesture
             && self.pen.variable_contact
             && PenGesture::uses_contact(c)
-            && self.book.for_char(font_char).lookup_glyph_index(font_char) != 0
+            && font.lookup_glyph_index(font_char) != 0
         {
             touch.adjust_outline(&mut glyph.mask, self.pen.thickness(size));
         }
         Ok(glyph)
     }
 
-    pub(super) fn font_glyph(&self, c: char, size: f32, uses_latin: bool) -> Result<Glyph> {
-        let selected = match self.latin_font {
-            Some(font) if uses_latin && crate::fonts::visible_glyph(font, c) => font,
-            _ => self.book.for_char(c),
-        };
-        let (m, data) = selected.rasterize(c, size);
+    pub(super) fn rasterize_font_glyph(font: &Font, c: char, size: f32) -> Result<Glyph> {
+        let (m, data) = font.rasterize(c, size);
         let advance = m.advance_width.max((m.xmin + m.width as i32) as f32);
         let glyph = if m.width == 0 || m.height == 0 {
             Glyph::empty(advance)
@@ -93,5 +96,37 @@ impl Glyphs<'_> {
         };
         // 2026-10-15：裁去栅格化器的空白外缘，避免间距由透明 padding 决定。
         Ok(if glyph.ink { Self::trim(glyph) } else { glyph })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Parameters, fonts::LatinFont, render::glyph::tests::book};
+
+    #[test]
+    fn greek_font_alias_keeps_the_paper_face_and_size_with_a_latin_override() {
+        let book = book("李国夫手写体");
+        let mut p = Parameters {
+            math_writing_style: MathWritingStyle::Loose,
+            seed: 23,
+            ..Parameters::default()
+        };
+        let mut paper = Glyphs::with_parameters(&book, &p).unwrap();
+        p.latin_font = Some(LatinFont::ShadowsIntoLight);
+        p.latin_font_scale = 135;
+        let mut override_latin = Glyphs::with_parameters(&book, &p).unwrap();
+        let expected = paper.unit(&[crate::text::Node::Char('Α')], 36., 0).unwrap();
+        let actual = override_latin
+            .unit(&[crate::text::Node::Char('Α')], 36., 0)
+            .unwrap();
+        assert_eq!(
+            (actual.mask, actual.top, actual.left, actual.advance),
+            (expected.mask, expected.top, expected.left, expected.advance)
+        );
+        assert_ne!(
+            override_latin.glyph('A', 36.).unwrap().mask,
+            paper.glyph('A', 36.).unwrap().mask
+        );
     }
 }
