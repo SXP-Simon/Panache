@@ -16,6 +16,7 @@ const symbols = <String, Map<String, String>>{
     'vartheta': 'ϑ',
     'iota': 'ι',
     'kappa': 'κ',
+    'varkappa': 'ϰ',
     'lambda': 'λ',
     'mu': 'μ',
     'nu': 'ν',

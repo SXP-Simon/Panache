@@ -28,8 +28,8 @@ EXAMPLES = {
 FONTS = [("李国夫手写体.ttf", 44), ("青叶手写体.ttf", 22), ("霞鹜文楷.ttf", 36)]
 
 
-async def render(client, markdown, font, size, mode):
-    style = {"font": font, "font_size": size, "seed": 23, "transparent_background": True}
+async def render(client, markdown, font, size, mode, seed=23):
+    style = {"font": font, "font_size": size, "seed": seed, "transparent_background": True}
     if mode is not None:
         style["math_writing_style"] = mode
     saved = await call(client, "save_section", markdown=markdown, style=style)
