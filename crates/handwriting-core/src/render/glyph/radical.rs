@@ -315,15 +315,18 @@ impl Glyphs<'_> {
         let start = (1., axis as f32);
         let end = (width - 1) as f32;
         if self.math_writing_style == MathWritingStyle::Loose {
+            let ordinal = self.symbol_index - self.unit_index;
             let hand = usize::from(self.next_symbol_variant());
-            // Vary only the overhang. Each level in a stack shares one
-            // horizontal pen direction.
             let inset = size.min(end - start.0) * 0.07;
             let (left, right) = [(0., 0.86), (0.92, 0.), (0.25, 0.50), (0.65, 0.25)][hand];
-            let path = vec![
-                (start.0 + left * inset, start.1),
-                (end - right * inset, start.1),
-            ];
+            let mut path = vec![(start.0 + left * inset, start.1)];
+            let end = end - right * inset;
+            if self.layout_version >= crate::fine_edit::LayoutVersion::Fine15 {
+                self.touch_at('―', ordinal)
+                    .extend_rule(&mut path, end, size);
+            } else {
+                path.push((end, start.1));
+            }
             return self.pen.draw_shaped(size, advance, &[path]);
         }
         self.pen.draw(size, advance, &[vec![start, (end, start.1)]])

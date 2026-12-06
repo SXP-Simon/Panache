@@ -160,6 +160,7 @@ impl Adjustments {
 // Fine12 matches the weight of a neat radical roof to its resized native hook.
 // Fine13 uses a uniform round pen for loose mathematical strokes.
 // Fine14 takes the radical's pen weight from the writing around it in both modes.
+// Fine15 gives loose fraction bars a continuous pen trajectory.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -175,10 +176,11 @@ pub(crate) enum LayoutVersion {
     Fine12,
     Fine13,
     Fine14,
+    Fine15,
 }
 
 impl LayoutVersion {
-    pub(crate) const CURRENT: Self = Self::Fine14;
+    pub(crate) const CURRENT: Self = Self::Fine15;
 
     fn prefix(self) -> &'static [u8] {
         match self {
@@ -195,6 +197,7 @@ impl LayoutVersion {
             Self::Fine12 => b"panache-fine-12\0",
             Self::Fine13 => b"panache-fine-13\0",
             Self::Fine14 => b"panache-fine-14\0",
+            Self::Fine15 => b"panache-fine-15\0",
         }
     }
 
@@ -206,13 +209,15 @@ impl LayoutVersion {
             if p.fine_edit
                 && let Some(edits) = &p.fine_edits
             {
-                for version in [Self::Fine13, Self::Fine11] {
+                for version in [Self::Fine14, Self::Fine13, Self::Fine11] {
                     if edits.key == layout_key(text, p, version.prefix()) {
                         return version;
                     }
                 }
             }
-            return if has_radical {
+            return if has_fraction(text) {
+                Self::Fine15
+            } else if has_radical {
                 Self::Fine14
             } else {
                 Self::Fine13
@@ -275,6 +280,22 @@ fn has_tex_command(text: &str, names: &[&str]) -> bool {
     })
 }
 
+fn has_compact_slash(text: &str) -> bool {
+    text.match_indices('/').any(|(i, _)| {
+        let before = text[..i].chars().next_back();
+        let after = text[i + 1..].chars().next();
+        before.is_some_and(|c| !c.is_whitespace()) && after.is_some_and(|c| !c.is_whitespace())
+    })
+}
+
+fn has_fraction(text: &str) -> bool {
+    has_compact_slash(text)
+        || text.contains([
+            '½', '⅓', '⅔', '¼', '¾', '⅕', '⅖', '⅗', '⅘', '⅙', '⅚', '⅛', '⅜', '⅝', '⅞',
+        ])
+        || has_tex_command(text, &["frac", "dfrac", "tfrac"])
+}
+
 fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
     let mut hash = Sha256::new();
     hash.update(version);
@@ -287,27 +308,27 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
     // Existing keys end in a boolean. Preserve them for old drafts, and keep
     // adjustments anchored to the glyph bounds of their original math style.
     if p.math_writing_style == crate::MathWritingStyle::Loose {
-        if version == LayoutVersion::Fine13.prefix() || version == LayoutVersion::Fine14.prefix() {
+        if [
+            LayoutVersion::Fine13,
+            LayoutVersion::Fine14,
+            LayoutVersion::Fine15,
+        ]
+        .iter()
+        .any(|v| version == v.prefix())
+        {
             hash.update(b"math-loose-7");
             return format!("{:x}", hash.finalize());
         }
         // A different ink crop changes the pivot for local glyph transforms.
         // Keep the trial keys for documents outside each stroke revision.
         // Circuit labels may contain TeX commands instead of Unicode letters.
-        let compact_slash = text.match_indices('/').any(|(i, _)| {
-            let before = text[..i].chars().next_back();
-            let after = text[i + 1..].chars().next();
-            before.is_some_and(|c| !c.is_whitespace()) && after.is_some_and(|c| !c.is_whitespace())
-        });
         let edition = if text.contains(['∃', '∄', 'Σ', 'ξ', '√', '∛', '∜'])
             || has_tex_command(text, &["exists", "nexists", "Sigma", "xi", "sqrt"])
         {
             b"math-loose-6"
-        } else if compact_slash
-            || text.contains([
-                'π', 'θ', '½', '⅓', '⅔', '¼', '¾', '⅕', '⅖', '⅗', '⅘', '⅙', '⅚', '⅛', '⅜', '⅝', '⅞',
-            ])
-            || has_tex_command(text, &["pi", "theta", "frac", "dfrac", "tfrac"])
+        } else if has_fraction(text)
+            || text.contains(['π', 'θ'])
+            || has_tex_command(text, &["pi", "theta"])
         {
             b"math-loose-5"
         } else if text.contains(['β', 'ω']) || has_tex_command(text, &["beta", "omega"]) {
@@ -323,6 +344,30 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
 #[cfg(test)]
 mod layout_version_tests {
     use super::*;
+
+    #[test]
+    fn saved_loose_fractions_replay_their_previous_rule() {
+        for (text, old) in [
+            ("(a+b)/(c+d)", LayoutVersion::Fine13),
+            ("⅝", LayoutVersion::Fine13),
+            (r"\frac{x}{\sqrt{y}}", LayoutVersion::Fine14),
+        ] {
+            let mut p = Parameters {
+                fine_edit: true,
+                math_writing_style: crate::MathWritingStyle::Loose,
+                ..Parameters::default()
+            };
+            let key = layout_key(text, &p, old.prefix());
+            assert!(LayoutVersion::for_document(text, &p) >= LayoutVersion::Fine15);
+            assert_ne!(document_key(text, &p), key);
+            p.fine_edits = Some(Adjustments {
+                key: key.clone(),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(text, &p) == old);
+            assert_eq!(document_key(text, &p), key);
+        }
+    }
 
     #[test]
     fn saved_loose_edits_replay_their_original_stroke_editions() {
