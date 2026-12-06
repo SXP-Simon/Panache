@@ -61,6 +61,45 @@ impl RootShape {
             foot_x: ((foot - min_x) / (roof_x - min_x)).clamp(0.26, 0.60),
         }
     }
+    // The downstroke is a short tap even when the radicand is several lines
+    // high. Two hands omit the shoulder completely, the others pick up a
+    // small tick before the fast rising arm.
+    fn quick_hook(
+        &self,
+        size: f32,
+        offset: i32,
+        stem: i32,
+        vertical: std::ops::Range<i32>,
+        variant: u8,
+    ) -> Vec<(f32, f32)> {
+        let hand = usize::from(variant);
+        let origin = (offset + 1) as f32;
+        let width = (stem - 3) as f32;
+        let height = (vertical.end - vertical.start) as f32;
+        let foot_x = [0.54, 0.31, 0.42, 0.30][hand] + (self.foot_x - 0.42) * 0.30;
+        let foot = (origin + width * foot_x, (vertical.end - 1) as f32);
+        let tap = (size * [0.20, 0.24, 0.16, 0.22][hand]).min(height * 0.29);
+        let entry = (
+            foot.0
+                - (width * [0.065, 0.30, 0.12, 0.26][hand]).max((size * 0.095).min(width * 0.35)),
+            foot.1 - tap,
+        );
+        let mut path = vec![entry];
+        if matches!(variant, 1 | 3) {
+            path.push((entry.0 + width * 0.13, entry.1 - tap * 0.24));
+        }
+        path.push(foot);
+        let tip = (origin + width, vertical.start as f32);
+        quadratic_to(
+            &mut path,
+            (
+                foot.0 + width * [-0.10, 0.29, 0.11, 0.04][hand],
+                foot.1 - height * [0.42, 0.64, 0.32, 0.55][hand],
+            ),
+            tip,
+        );
+        path
+    }
 }
 impl Glyph {
     // The hook is outside the body. Check the roof against the body's first
@@ -86,6 +125,18 @@ impl Glyph {
 }
 
 impl Glyphs<'_> {
+    pub(super) fn radical_stem(&self, size: f32, height: i32, body_width: u32) -> i32 {
+        if self.math_writing_style == MathWritingStyle::Loose {
+            // A taller radicand needs sideways travel for the fast rising arm.
+            // Cap it at one em so a stack of fractions never grows unbounded.
+            return (size * 0.44 + height as f32 * 0.36)
+                .min(size)
+                .min(size * 0.50 + body_width as f32 * 0.40)
+                .round()
+                .max(10.) as i32;
+        }
+        (size * 0.46).round().max(10.) as i32
+    }
     pub(super) fn standalone_radical(&mut self, c: char, size: f32, variant: u8) -> Result<Glyph> {
         let index: &[Node] = match c {
             '∛' => &[Node::Char('3')],
@@ -95,8 +146,13 @@ impl Glyphs<'_> {
         let height = (self.pen.cap * size).round().max(2.) as i32;
         let stem = (size * 0.48).round().max(4.) as i32;
         let (offset, index_glyph) = self.radical_index(index, size, -height, height, 0)?;
-        let right = offset + stem + (0.17 * size).round() as i32;
-        let hook = self.radical_stroke(size, offset, stem, -height..0, right, Some(variant))?;
+        // Without a radicand the standalone sign ends at the upstroke.
+        let hook = self
+            .pen
+            .root
+            .quick_hook(size, offset, stem, -height..0, variant);
+        let advance = (offset + stem) as f32 + size * 0.08;
+        let hook = self.pen.draw_shaped(size, advance, &[hook])?;
         let Some(index_glyph) = index_glyph else {
             return Ok(hook);
         };
@@ -116,7 +172,12 @@ impl Glyphs<'_> {
         }
         let idx = self.math_sequence_at(index, (size * 0.46).round().max(8.).min(size), depth)?;
         let offset = (idx.mask.width() as i32 - (size * 0.16).round() as i32).max(0);
-        let x = -idx.left;
+        let inset = if self.math_writing_style == MathWritingStyle::Loose {
+            (size * 0.12).round() as i32
+        } else {
+            0
+        };
+        let x = inset - idx.left;
         let y = top + (height as f32 * 0.34).round() as i32 - idx.bottom();
         Ok((offset, Some((idx, x, y))))
     }
@@ -131,12 +192,31 @@ impl Glyphs<'_> {
         let start = (1., axis as f32);
         let end = (width - 1) as f32;
         if self.math_writing_style == MathWritingStyle::Loose {
-            // Keep the bow inside the clearance already reserved for the fraction bar.
-            let rise = (size * 0.052).min((end - start.0) * 0.06);
-            let variant = self.next_symbol_variant();
-            return self
-                .pen
-                .draw_shaped(size, advance, &[swept_rule(start, end, rise, variant)]);
+            let hand = usize::from(self.next_symbol_variant());
+            // Sweep through the fraction axis. Both extremes stay inside the
+            // existing ink gap above and below, including at small sizes.
+            let span = end - start.0;
+            let swing = ((size * 0.08).round().max(2.) - 0.85).min(span * 0.095);
+            let inset = (size * 0.07).min(span * 0.07);
+            let (left, control, right) = [
+                (-0.86, 0.25, 0.92),
+                (-0.64, 1.0, 0.45),
+                (0.85, -0.92, -0.48),
+                (-0.35, 0.95, 0.72),
+            ][hand];
+            let mut path = vec![(
+                start.0 + [0., 0.92, 0.25, 0.65][hand] * inset,
+                start.1 + left * swing,
+            )];
+            quadratic_to(
+                &mut path,
+                (start.0 + span * 0.53, start.1 + control * swing),
+                (
+                    end - [0.86, 0., 0.50, 0.25][hand] * inset,
+                    start.1 + right * swing,
+                ),
+            );
+            return self.pen.draw_shaped(size, advance, &[path]);
         }
         self.pen.draw(size, advance, &[vec![start, (end, start.1)]])
     }
@@ -152,45 +232,44 @@ impl Glyphs<'_> {
     ) -> Result<Glyph> {
         let (top, bottom) = (vertical.start, vertical.end);
         if let Some(variant) = variant {
-            let origin = (offset + 1) as f32;
-            let width = (stem - 3) as f32;
-            let height = (bottom - top) as f32;
-            let shape = &self.pen.root;
-            let foot = (origin + width * shape.foot_x, bottom as f32 - 1.);
-            let join = (origin + width, top as f32);
-            // A short pickup, a narrow descending stroke and a rising arm which
-            // turns into the roof before the radicand begins.
-            let mut path = vec![(origin, top as f32 + height * shape.start_y)];
-            let shoulder = (
-                origin + width * 0.20,
-                top as f32 + height * (shape.lead_y - 0.12 + f32::from(variant) * 0.025),
+            let hand = usize::from(variant);
+            let mut path = self
+                .pen
+                .root
+                .quick_hook(size, offset, stem, vertical, variant);
+            let join = *path.last().expect("hook has an upstroke");
+            // The caller reserves this overhang past the last body pixel. A
+            // quick lift may use less of it while still covering the radicand.
+            let overhang = (size * 0.09).round().max(2.);
+            let end = right as f32 - (overhang * [0.85, 0.25, 0.95, 0.56][hand]).floor();
+            let span = end - join.0;
+            let lift = (size * 0.24).min(span * 0.21);
+            // The arm runs into a rising shoulder near the left. Carry it
+            // forward over the body, then lift with a short downward turn.
+            // The third hand instead flicks upward as the rule leaves the page.
+            let shoulder = span.min(size * 1.8) * [0.35, 0.46, 0.28, 0.42][hand];
+            quadratic_to(
+                &mut path,
+                (join.0 + shoulder * 0.16, join.1 - lift * 0.40),
+                (
+                    join.0 + shoulder,
+                    join.1 - lift * [0.70, 0.85, 0.52, 0.68][hand],
+                ),
+            );
+            let tail = (span * 0.14).min(size * [0.26, 0.18, 0.36, 0.12][hand]);
+            let crest = join.1 - lift * [1.02, 0.82, 1.12, 0.90][hand];
+            quadratic_to(
+                &mut path,
+                (
+                    join.0 + span * 0.59,
+                    join.1 - lift * [1.55, 1.38, 0.87, 1.13][hand],
+                ),
+                (end - tail, crest),
             );
             quadratic_to(
                 &mut path,
-                (origin + width * 0.13, shoulder.1 - size * 0.03),
-                shoulder,
-            );
-            quadratic_to(
-                &mut path,
-                (shoulder.0 + width * 0.10, shoulder.1 + height * 0.035),
-                foot,
-            );
-            let knee = (join.0 - width * 0.22, join.1 + height * 0.13);
-            quadratic_to(
-                &mut path,
-                (foot.0 + width * 0.07, foot.1 - height * 0.34),
-                knee,
-            );
-            quadratic_to(
-                &mut path,
-                (join.0 - width * 0.14, join.1 + size * 0.012),
-                join,
-            );
-            let rise = (size * 0.11).min((right as f32 - join.0) * 0.075);
-            path.extend(
-                swept_rule(join, right as f32, rise, variant)
-                    .into_iter()
-                    .skip(1),
+                (end - tail * 0.12, crest),
+                (end, join.1 - lift * [0.36, 0.14, 1.34, 0.08][hand]),
             );
             return self
                 .pen
@@ -345,22 +424,6 @@ fn quadratic_to(path: &mut Vec<(f32, f32)>, control: (f32, f32), end: (f32, f32)
             u * u * start.1 + 2. * u * t * control.1 + t * t * end.1,
         ));
     }
-}
-
-// A single shallow sweep from the wrist. Its height is bounded by the caller's
-// font size even for very long expressions. The varying exit stays above the body.
-fn swept_rule(start: (f32, f32), end_x: f32, rise: f32, variant: u8) -> Vec<(f32, f32)> {
-    let span = end_x - start.0;
-    let exit = 0.10 + f32::from(variant) * 0.18;
-    let middle = (start.0 + span * 0.45, start.1 - rise);
-    let mut path = vec![start];
-    quadratic_to(&mut path, (start.0 + span * 0.18, start.1 - rise), middle);
-    quadratic_to(
-        &mut path,
-        (start.0 + span * 0.77, middle.1),
-        (end_x, start.1 - rise * exit),
-    );
-    path
 }
 
 // 2026-10-24：横画仅拉长中段，收笔尖端保持原宽，不能把透明边缘拉长成缺失的顶线。

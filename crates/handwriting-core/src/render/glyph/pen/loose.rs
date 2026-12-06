@@ -3,34 +3,138 @@
 use super::{Glyph, MathPen, Stroke, quadratic_stroke};
 use crate::Result;
 
-const EXISTS: Stroke = &[
-    (2, -46),
-    (30, -43),
-    (67, -52),
-    (75, -54),
-    (74, -41),
-    (69, -5),
-    (66, 36),
-    (66, 44),
-    (56, 43),
-    (29, 40),
-    (0, 47),
+// One writer sweeps through the short middle arm on the way down the
+// spine. Another plants the spine first and adds the middle with a flick.
+const EXISTS_JOINED: Stroke = &[
+    (6, -41),
+    (30, -45),
+    (51, -43),
+    (75, -43),
+    (63, -23),
+    (56, -10),
+    (33, -3),
+    (26, 0),
+    (33, -2),
+    (54, -9),
+    (59, 2),
+    (68, 23),
+    (46, 31),
+    (27, 38),
+    (-3, 40),
 ];
-const EXISTS_BAR: Stroke = &[(12, -2), (33, 1), (70, -7)];
-// Cross the spine well below its top corner and exit beyond the top bar.
-const CANCEL: Stroke = &[(0, 60), (46, 9), (107, -61)];
-const SIGMA: Stroke = &[
-    (79, -46),
-    (50, -48),
-    (9, -42),
-    (22, -25),
-    (50, -4),
-    (36, 13),
-    (3, 44),
-    (29, 40),
-    (55, 39),
-    (71, 39),
-    (85, 31),
+const EXISTS_SPINE: Stroke = &[
+    (25, -46),
+    (45, -46),
+    (65, -42),
+    (62, -22),
+    (62, -3),
+    (63, 16),
+    (58, 33),
+    (32, 32),
+    (0, 44),
+];
+const EXISTS_TICK: Stroke = &[(31, 4), (44, 4), (62, -3)];
+const CANCEL: Stroke = &[(11, 62), (43, 7), (99, -59)];
+
+// The top sweep and the finish are deliberately different lengths. The
+// rounded hand rolls through the waist; the angular hand reverses there.
+const SUM_CAP: Stroke = &[(4, -43), (29, -46), (61, -51)];
+const SUM_FOLD: Stroke = &[
+    (11, -37),
+    (22, -24),
+    (43, -6),
+    (49, -2),
+    (41, 4),
+    (21, 18),
+    (2, 37),
+    (-2, 42),
+    (13, 41),
+    (45, 39),
+    (76, 28),
+];
+const SUM_ROUNDED: Stroke = &[
+    (57, -46),
+    (43, -36),
+    (19, -31),
+    (-6, -24),
+    (16, -16),
+    (62, -3),
+    (39, 9),
+    (24, 15),
+    (7, 24),
+    (-11, 38),
+    (13, 38),
+    (37, 38),
+    (68, 25),
+];
+const XI_KNOT: Stroke = &[
+    (15, -50),
+    (16, -37),
+    (31, -36),
+    (47, -38),
+    (38, -42),
+    (24, -43),
+    (20, -27),
+    (12, -14),
+    (27, -14),
+    (42, -17),
+    (33, -21),
+    (23, -22),
+    (18, -8),
+    (14, 0),
+    (23, 6),
+    (53, 28),
+    (36, 41),
+    (27, 49),
+    (10, 44),
+];
+const XI_ENTRY: Stroke = &[(5, -49), (19, -39), (34, -38)];
+const XI_RETURN: Stroke = &[
+    (39, -40),
+    (18, -35),
+    (13, -19),
+    (10, -8),
+    (28, -11),
+    (35, -14),
+    (26, -8),
+    (10, 2),
+    (13, 15),
+    (16, 25),
+    (34, 24),
+    (49, 24),
+    (39, 40),
+    (35, 48),
+    (24, 51),
+];
+const SMALL_SIGMA_LOOP: Stroke = &[
+    (93, -41),
+    (71, -32),
+    (38, -33),
+    (17, -34),
+    (9, -14),
+    (-2, 13),
+    (16, 27),
+    (35, 40),
+    (52, 18),
+    (65, -4),
+    (53, -17),
+    (47, -24),
+    (35, -29),
+];
+const SMALL_SIGMA_KNOT: Stroke = &[
+    (83, -35),
+    (62, -40),
+    (38, -31),
+    (9, -23),
+    (7, 2),
+    (5, 28),
+    (25, 28),
+    (51, 30),
+    (56, 1),
+    (60, -21),
+    (42, -27),
+    (38, -29),
+    (34, -27),
 ];
 const INTEGRAL: Stroke = &[
     (49, -46),
@@ -41,7 +145,8 @@ const INTEGRAL: Stroke = &[
     (13, 57),
     (0, 43),
 ];
-const MINUS: Stroke = &[(2, 2), (38, 4), (80, -5)];
+const MINUS: Stroke = &[(-1, 4), (25, 2), (74, -6)];
+const SHORT_BAR: Stroke = &[(14, 1), (29, 5), (58, -1)];
 const PLUS_STEM: Stroke = &[(47, -37), (40, -2), (39, 35)];
 const WAVE: Stroke = &[(0, 2), (16, -12), (35, -2), (55, 9), (80, -5)];
 
@@ -53,10 +158,15 @@ impl MathPen {
         variant: Option<u8>,
     ) -> Result<Option<Glyph>> {
         let Some(hand) = variant else { return Ok(None) };
+        let joined = hand.is_multiple_of(2);
         // Coordinates are hundredths of the pen height around the axis.
         let (height, width, strokes): (f32, f32, &[Stroke]) = match c {
-            '∃' => (self.cap, 0.77, &[EXISTS, EXISTS_BAR]),
-            '∄' => (self.cap, 0.77, &[EXISTS, EXISTS_BAR, CANCEL]),
+            '∃' | '∄' => match (joined, c) {
+                (true, '∃') => (self.cap * 0.91, 0.64, &[EXISTS_JOINED]),
+                (true, _) => (self.cap * 0.91, 0.85, &[EXISTS_JOINED, CANCEL]),
+                (false, '∃') => (self.cap * 0.96, 0.67, &[EXISTS_SPINE, EXISTS_TICK]),
+                (false, _) => (self.cap * 0.96, 0.85, &[EXISTS_SPINE, EXISTS_TICK, CANCEL]),
+            },
             '∀' => (
                 self.cap,
                 0.96,
@@ -73,14 +183,30 @@ impl MathPen {
                     &[(10, -14), (36, -10), (71, -7)],
                 ],
             ),
-            '∑' => (self.cap * 1.25, 0.88, &[SIGMA]),
+            'Σ' | '∑' => {
+                let height = self.cap * if c == '∑' { 1.20 } else { 0.91 };
+                if joined {
+                    (height * 0.93, 0.70, &[SUM_ROUNDED])
+                } else {
+                    (height, 0.78, &[SUM_CAP, SUM_FOLD])
+                }
+            }
+            'σ' if joined => (self.lower * 1.09, 0.91, &[SMALL_SIGMA_LOOP]),
+            'σ' => (self.lower * 1.13, 0.84, &[SMALL_SIGMA_KNOT]),
             '∏' => (
-                self.cap * 1.23,
-                0.97,
+                self.cap * 1.17,
+                0.83,
                 &[
-                    &[(0, -38), (39, -41), (96, -49)],
-                    &[(19, -41), (19, -1), (12, 46)],
-                    &[(77, -46), (71, -4), (71, 46)],
+                    &[
+                        (-2, -33),
+                        (30, -35),
+                        (75, -45),
+                        (83, -48),
+                        (79, -37),
+                        (71, 0),
+                        (73, 34),
+                    ],
+                    &[(18, -39), (21, -8), (9, 46)],
                 ],
             ),
             '∐' => (
@@ -93,29 +219,8 @@ impl MathPen {
                 ],
             ),
             '∫' | '∬' | '∭' | '∮' => (self.cap * 1.42, 0.51, &[INTEGRAL]),
-            'ξ' => (
-                self.cap,
-                0.55,
-                &[&[
-                    (21, -49),
-                    (32, -37),
-                    (50, -41),
-                    (22, -42),
-                    (11, -28),
-                    (1, -14),
-                    (30, -12),
-                    (41, -12),
-                    (42, -15),
-                    (13, -14),
-                    (5, 4),
-                    (-3, 23),
-                    (24, 27),
-                    (49, 28),
-                    (45, 42),
-                    (41, 53),
-                    (27, 54),
-                ]],
-            ),
+            'ξ' if joined => (self.cap * 0.99, 0.45, &[XI_KNOT]),
+            'ξ' => (self.cap * 0.88, 0.50, &[XI_ENTRY, XI_RETURN]),
             'ς' => (
                 self.lower * 1.36,
                 0.79,
@@ -179,16 +284,52 @@ impl MathPen {
                     (66, 0),
                 ]],
             ),
-            '+' => (self.height, 0.82, &[MINUS, PLUS_STEM]),
+            '+' if joined => (
+                self.height,
+                0.71,
+                &[
+                    &[(3, 6), (37, 3), (70, -6)],
+                    &[(45, -30), (37, -4), (33, 19)],
+                ],
+            ),
+            '+' => (
+                self.height,
+                0.70,
+                &[
+                    &[(2, 1), (29, 6), (68, -2)],
+                    &[(39, -21), (39, 4), (33, 32)],
+                ],
+            ),
             '−' => (self.height, 0.82, &[MINUS]),
             '=' | '≡' | '≈' | '≠' | '±' | '∓' | '÷' => (self.height, 0.82, &[]),
+            '×' if joined => (
+                self.height,
+                0.67,
+                &[
+                    &[(16, -23), (36, -6), (60, 26)],
+                    &[(70, -32), (40, -9), (0, 31)],
+                ],
+            ),
             '×' => (
                 self.height,
-                0.77,
+                0.71,
                 &[
-                    &[(5, -34), (32, -6), (72, 32)],
-                    &[(73, -40), (40, -1), (2, 34)],
+                    &[(5, -29), (27, -7), (63, 24)],
+                    &[(58, -28), (42, -6), (12, 27)],
                 ],
+            ),
+            '≤' | '≥' => (
+                self.height * 0.97,
+                0.87,
+                &[&[
+                    (8, -36),
+                    (37, -23),
+                    (72, -8),
+                    (82, -3),
+                    (71, 1),
+                    (40, 11),
+                    (17, 23),
+                ]],
             ),
             '<' => (
                 self.height,
@@ -247,18 +388,39 @@ impl MathPen {
         // Keep comparison bars separated at script sizes, including thick nibs.
         let gap = (h * 0.32).max(self.thickness(size) + 4.5);
         match c {
+            '≤' | '≥' => {
+                let clearance = (h * 0.22).max(self.thickness(size) + 3.4);
+                let y = h * 0.23 + clearance;
+                let (start, end) = if joined { (0.13, 0.66) } else { (0.24, 0.76) };
+                paths.push(vec![(start * h, y), (end * h, y - h * 0.16)]);
+                if c == '≤' {
+                    for (x, _) in paths.iter_mut().flatten() {
+                        *x = w - *x;
+                    }
+                }
+            }
             '=' | '≈' | '≠' => {
                 let stroke = if c == '≈' { WAVE } else { MINUS };
-                paths.push(translated(stroke, h * 0.04, -gap / 2.));
+                let mut top = translated(stroke, 0., -gap / 2.);
+                // The faster stroke is shorter and starts farther in. Its bow
+                // still runs in the same direction at small sizes (≈/≠).
+                let (length, inset) = if joined { (0.53, 0.18) } else { (0.70, 0.03) };
+                for (x, y) in &mut top {
+                    *y += *x * if joined { 0.05 } else { -0.04 };
+                    *x = *x * length + inset * h;
+                }
+                paths.push(top);
                 paths.push(translated(stroke, 0., gap / 2.));
                 if c == '≠' {
                     let reach = gap / 2. + (h * 0.20).max(1.5);
-                    paths.push(vec![(h * 0.19, reach), (h * 0.66, -reach)]);
+                    let (toe, tip) = if joined { (0.24, 0.57) } else { (0.13, 0.70) };
+                    paths.push(vec![(h * toe, reach * 1.25), (h * tip, -reach * 1.21)]);
                 }
             }
             '≡' => {
                 for (i, inset) in [0.05, 0., -0.02].into_iter().enumerate() {
-                    paths.push(translated(MINUS, inset * h, (i as f32 - 1.) * gap));
+                    let stroke = if i == 1 { SHORT_BAR } else { MINUS };
+                    paths.push(translated(stroke, inset * h, (i as f32 - 1.) * gap));
                 }
             }
             '±' | '∓' => {
@@ -301,12 +463,16 @@ impl MathPen {
             )),
             _ => {}
         }
-        let axis = size * self.axis;
+        let axis = match c {
+            'Σ' => -h * 0.46,
+            'σ' => -h * 0.34,
+            _ => size * self.axis,
+        };
         for (_, y) in paths.iter_mut().flatten() {
             *y += axis;
         }
         self.style_paths(size, w, axis, &mut paths, Some(hand));
-        self.draw(size, w + size * 0.08, &paths).map(Some)
+        self.draw_shaped(size, w + size * 0.08, &paths).map(Some)
     }
 
     pub(super) fn style_paths(
@@ -366,6 +532,7 @@ mod tests {
             "霞鹜漫黑",
         ];
         let mut problems = std::collections::BTreeSet::new();
+        let mut distinct_cap_fonts = 0;
         for name in filenames {
             let font = std::fs::read(root.join(format!("{name}.ttf"))).unwrap();
             let book = FontBook::new(&font, &[]).unwrap();
@@ -387,13 +554,22 @@ mod tests {
                     let unit = [Node::Char(c)];
                     let regular = neat.unit(&unit, size, 0).unwrap();
                     let mut samples = HashSet::new();
+                    let mut sum_lifts = HashSet::new();
                     for i in 0..8 {
                         let glyph = loose.unit(&unit, size, i).unwrap();
                         assert!(glyph.mask.iter().any(|&p| p >= 128), "{name} {size} {c}");
                         let expected = match c {
                             '=' | '±' | '∓' | '≈' | '∬' | '≤' | '≥' => Some(2),
                             '≡' | '÷' | '∭' => Some(3),
-                            '∃' | '∀' | '∑' | '∏' | '∐' | '∫' | '∮' | 'ξ' => Some(1),
+                            '∃' | '∀' | '∏' | '∐' | '∫' | '∮' => Some(1),
+                            '∑' | 'ξ' => {
+                                // A writer may lift after the entry stroke.
+                                assert!(
+                                    matches!(components(&glyph.mask), 1 | 2),
+                                    "{name} {size} {c}"
+                                );
+                                None
+                            }
                             _ => None,
                         };
                         if let Some(n) = expected {
@@ -401,6 +577,31 @@ mod tests {
                             if observed != n {
                                 problems.insert(format!("{name} {size} {c} {observed}/{n}"));
                             }
+                        }
+                        if c == '∑' && size == 72. {
+                            sum_lifts.insert(components(&glyph.mask));
+                        }
+                        if c == '⇒' {
+                            let mask = &glyph.mask;
+                            let runs_at = |x| {
+                                let mut count = 0;
+                                let mut previous = false;
+                                for y in 0..mask.height() {
+                                    let ink = mask[(x, y)][0] >= 96;
+                                    count += u32::from(ink && !previous);
+                                    previous = ink;
+                                }
+                                count
+                            };
+                            let w = mask.width();
+                            assert!(
+                                (0..w / 4).any(|x| runs_at(x) == 1),
+                                "{name} {size} hand {i}: both shaft tails start together"
+                            );
+                            assert!(
+                                (w / 3..2 * w / 3).any(|x| runs_at(x) == 2),
+                                "{name} {size} hand {i}: double arrow lost a shaft"
+                            );
                         }
                         if c == '∀' && size >= 37. {
                             // Across the upper half, the horizontal crossbar remains long
@@ -429,7 +630,7 @@ mod tests {
                         }
                         if c == '∃' {
                             let mask = &glyph.mask;
-                            let three_bars = (mask.width() / 5..mask.width() * 3 / 5).any(|x| {
+                            let three_bars = (mask.width() / 4..mask.width() * 9 / 10).any(|x| {
                                 let mut prev = false;
                                 let mut runs = 0;
                                 for y in 0..mask.height() {
@@ -444,6 +645,12 @@ mod tests {
                         assert_ne!(regular.mask, glyph.mask, "{name} {size} {c} matches neat");
                         assert_eq!(loose.unit(&unit, size, i).unwrap().mask, glyph.mask);
                         samples.insert((glyph.mask.dimensions(), glyph.mask.into_raw()));
+                    }
+                    if c == '∑' && size == 72. {
+                        // A broad nib may cover a short pen lift, especially
+                        // in a low-cap-height face.
+                        assert!(sum_lifts.contains(&1), "{name} has no continuous sum");
+                        distinct_cap_fonts += usize::from(sum_lifts.contains(&2));
                     }
                     if size >= 37. {
                         assert!(
@@ -486,5 +693,9 @@ mod tests {
             }
         }
         assert!(problems.is_empty(), "{problems:?}");
+        assert!(
+            distinct_cap_fonts > 0,
+            "the lifted cap should remain visibly separate on thin-nib faces"
+        );
     }
 }

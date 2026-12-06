@@ -20,19 +20,68 @@ fn loose_glyphs(book: &FontBook) -> Glyphs<'_> {
 }
 
 #[test]
+fn fast_hooks_use_a_short_tap_and_distinct_pen_lifts_on_a_long_roof() {
+    let book = book("李国夫手写体");
+    let gs = loose_glyphs(&book);
+    let size = 48.;
+    let stem = gs.radical_stem(size, 72, 144);
+    let mut shoulders = 0;
+    let mut downward_lifts = 0;
+    for hand in 0..4 {
+        let hook = gs.pen.root.quick_hook(size, 0, stem, -72..0, hand);
+        let foot = hook.iter().position(|p| p.1 == -1.).unwrap();
+        let pickup = &hook[..=foot];
+        let highest = pickup.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
+        assert!(hook[foot].1 - highest <= size * 0.31);
+        assert!(hook.last().unwrap().0 - hook[foot].0 >= size * 0.27);
+        shoulders += usize::from(pickup.windows(2).any(|p| p[0].1 > p[1].1));
+
+        let g = gs
+            .radical_stroke(size, 0, stem, -72..0, 200, Some(hand))
+            .unwrap();
+        let center_y = |x| {
+            let ys: Vec<_> = (0..g.mask.height())
+                .filter(|&y| g.mask[(x, y)][0] >= 96)
+                .collect();
+            Some((*ys.first()? + *ys.last()?) / 2)
+        };
+        let trail: Vec<_> = (g.mask.width() * 2 / 3..g.mask.width())
+            .filter_map(center_y)
+            .collect();
+        if trail.last().unwrap() - trail.iter().min().unwrap() >= 3 {
+            downward_lifts += 1;
+        }
+    }
+    assert_eq!(shoulders, 2);
+    assert_eq!(downward_lifts, 3);
+
+    // When lifted, the nib leaves less ink toward the end of a long stroke.
+    let g = gs
+        .pen
+        .draw_shaped(96., 181., &[vec![(0., 0.), (180., 0.)]])
+        .unwrap();
+    let column_ink = |x: i32| -> u32 {
+        (0..g.mask.height())
+            .map(|y| u32::from(g.mask[((x - g.left) as u32, y)][0]))
+            .sum()
+    };
+    assert!(column_ink(178) * 2 < column_ink(100));
+}
+
+#[test]
 fn loose_hooks_stay_connected_and_the_swept_roof_covers_short_and_long_bodies() {
     use image::Luma;
     use imageproc::region_labelling::{Connectivity, connected_components};
     for name in ["霞鹜文楷", "李国夫手写体", "青叶手写体"] {
         let book = book(name);
-        let gs = Glyphs::new(&book);
+        let gs = loose_glyphs(&book);
         for size in [18_f32, 37., 64.] {
-            let stem = (size * 0.46).round().max(10.) as i32;
             for span in [0.75, 3., 8.] {
-                let right = stem + (size * span) as i32;
                 for height in [0.8, 2.5] {
                     let top = -(size * height) as i32;
-                    for variant in [0, 3] {
+                    let stem = gs.radical_stem(size, -top, (size * span) as u32);
+                    let right = stem + (size * span) as i32;
+                    for variant in 0..4 {
                         let root = gs
                             .radical_stroke(size, 0, stem, top..0, right, Some(variant))
                             .unwrap();
@@ -46,8 +95,10 @@ fn loose_hooks_stay_connected_and_the_swept_roof_covers_short_and_long_bodies() 
                             Some(&1),
                             "{name}/{size}/{span}/{height}/{variant}"
                         );
-                        // Check the full width, including the turn and the pen lift.
-                        let midline: Vec<_> = (stem - 2..=right)
+                        // The root must span the radicand; its outgoing flick
+                        // can lift within the reserved overhang at the right.
+                        let body_end = right - (size * 0.09).round().max(2.) as i32;
+                        let midline: Vec<_> = (stem..=body_end)
                             .map(|x| {
                                 let x = (x - root.left) as u32;
                                 let first =
@@ -57,14 +108,12 @@ fn loose_hooks_stay_connected_and_the_swept_roof_covers_short_and_long_bodies() 
                                 (first + last) as f32 * 0.5
                             })
                             .collect();
-                        let middle = midline[midline.len() / 2];
+                        let highest = midline.iter().copied().fold(f32::INFINITY, f32::min);
+                        let swing = midline[0] - highest;
+                        assert!(swing >= 0.5, "{name}/{size}/{span}: flat roof");
                         assert!(
-                            midline[0] - middle >= 0.5,
-                            "{name}/{size}/{span}: flat roof"
-                        );
-                        assert!(
-                            midline[0] - middle <= size * 0.11 + 2.,
-                            "{name}/{size}/{span}: excessive bow"
+                            swing <= size * 0.34 + 2.,
+                            "{name}/{size}/{span}: excessive sweep {swing}"
                         );
                     }
                 }
@@ -144,8 +193,10 @@ fn loose_nested_and_indexed_roots_keep_the_body_ink_below_the_outer_roof() {
                 (idx.mask.width() as i32 - (size * 0.16).round() as i32).max(0)
             };
             let root = gs.unit(&formula, size, 4).unwrap();
+            let top = body.top - (size * 0.09).round().max(2.) as i32;
+            let height = (body.bottom() - top).max((size * 0.58).round() as i32);
             let body_x = offset
-                + (size * 0.46).round().max(10.) as i32
+                + gs.radical_stem(size, height, body.mask.width())
                 + (size * 0.04).round().max(1.) as i32
                 - root.left;
             for x in 0..body.mask.width() {

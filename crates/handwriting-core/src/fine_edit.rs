@@ -244,7 +244,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
     // Existing keys end in a boolean. Preserve them for old drafts, and keep
     // adjustments anchored to the glyph bounds of their original math style.
     if p.math_writing_style == crate::MathWritingStyle::Loose {
-        hash.update([2]);
+        hash.update(b"math-loose-2");
     }
     format!("{:x}", hash.finalize())
 }

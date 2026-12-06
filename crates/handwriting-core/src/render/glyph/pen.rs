@@ -189,7 +189,29 @@ impl MathPen {
         let head = (size * (self.height + 0.18)).max(6.) * 0.28;
         let sep = (h * 0.42).max(self.thickness(size) + 1.2);
         let mut paths = Vec::new();
-        if kind == Equilibrium {
+        if let Some(hand) = variant
+            && matches!(kind, DoubleRight | DoubleLeft)
+        {
+            // One wrist movement follows the upper dash into the arrowhead
+            // and back down. The second dash enters earlier and stops at
+            // the lower wing; the two exposed tails need not line up.
+            let wing = h.max(sep + self.thickness(size));
+            let inset = head * sep / wing;
+            let tail = w.min(size) * if hand.is_multiple_of(2) { 0.24 } else { 0.15 };
+            paths.push(vec![
+                (tail, axis - sep * 0.87),
+                (w - inset, axis - sep),
+                (w - head * 0.78, axis - wing * 0.78),
+                (w, axis),
+                (w - head, axis + wing),
+            ]);
+            paths.push(vec![(0., axis + sep * 1.18), (w - inset, axis + sep)]);
+            if kind == DoubleLeft {
+                for (x, _) in paths.iter_mut().flatten() {
+                    *x = w - *x;
+                }
+            }
+        } else if kind == Equilibrium {
             paths.push(vec![
                 (0., axis - sep),
                 (w, axis - sep),
@@ -235,7 +257,7 @@ impl MathPen {
     }
 
     pub(super) fn draw(&self, size: f32, advance: f32, paths: &[Vec<(f32, f32)>]) -> Result<Glyph> {
-        self.draw_with_bow(size, advance, paths, self.naturalness)
+        self.draw_with_bow(size, advance, paths, self.naturalness, false)
     }
 
     // Already-sampled curves carry their own shape. Bending each sample segment
@@ -246,7 +268,7 @@ impl MathPen {
         advance: f32,
         paths: &[Vec<(f32, f32)>],
     ) -> Result<Glyph> {
-        self.draw_with_bow(size, advance, paths, 0.)
+        self.draw_with_bow(size, advance, paths, 0., true)
     }
 
     fn draw_with_bow(
@@ -255,6 +277,7 @@ impl MathPen {
         advance: f32,
         paths: &[Vec<(f32, f32)>],
         naturalness: f32,
+        taper_exit: bool,
     ) -> Result<Glyph> {
         // 2026-10-24：超长公式仍遵守原栅格预算，不因抗锯齿四倍采样提前拒绝。
         let bounds = paths
@@ -299,7 +322,28 @@ impl MathPen {
                     ));
                 }
             }
-            dense.push((points, (stroke * scale as f32).round().max(1.) as i32));
+            let nib = stroke * scale as f32;
+            if taper_exit && points.len() >= 8 {
+                // Samples are half a pixel apart. Lift gradually over at most
+                // a quarter em, including on very long roofs and rules.
+                let lift = ((size * 0.50).round() as usize).clamp(2, points.len() / 3);
+                let start = points.len() - 1 - lift;
+                let tail = points.split_off(start);
+                points.push(tail[0]);
+                dense.push((points, nib.round().max(1.) as i32));
+                for (i, pressure) in [0.76_f32, 0.48, 0.29].into_iter().enumerate() {
+                    let from = lift * i / 3;
+                    let to = lift * (i + 1) / 3;
+                    if from < to {
+                        dense.push((
+                            tail[from..=to].to_vec(),
+                            (nib * pressure).round().max(1.) as i32,
+                        ));
+                    }
+                }
+            } else {
+                dense.push((points, nib.round().max(1.) as i32));
+            }
         }
         let centers: Vec<Vec<_>> = dense
             .iter()

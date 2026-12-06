@@ -177,34 +177,36 @@ impl<'a> Glyphs<'a> {
             return Ok(g.clone());
         }
         use pen::greek::GlyphSource;
-        let glyph = match pen::greek::source(
-            self.book.primary(),
-            c,
-            self.layout_version,
-            variant.is_some(),
-        ) {
-            GlyphSource::Pen(letter) => self.pen.draw_greek(letter, size, variant)?,
-            GlyphSource::Font(c) => {
-                if let Some(hand) = variant
-                    && matches!(c, '√' | '∛' | '∜')
-                {
-                    self.standalone_radical(c, size, hand)?
-                } else if let Some(glyph) = self.pen.loose_operator(c, size, variant)? {
-                    glyph
-                } else if let Some(glyph) = self.circled(c, size)? {
-                    glyph
-                } else if let Some(glyph) = self.pen.set_symbol(
-                    self.book.primary(),
-                    c,
-                    size,
-                    self.layout_version,
-                    variant,
-                )? {
-                    glyph
-                } else if let Some(glyph) = self.pen.symbol(c, size, variant)? {
-                    glyph
-                } else {
-                    self.font_glyph(c, size, uses_latin)?
+        let glyph = if let Some(glyph) = self.pen.loose_operator(c, size, variant)? {
+            glyph
+        } else {
+            match pen::greek::source(
+                self.book.primary(),
+                c,
+                self.layout_version,
+                variant.is_some(),
+            ) {
+                GlyphSource::Pen(letter) => self.pen.draw_greek(letter, size, variant)?,
+                GlyphSource::Font(c) => {
+                    if let Some(hand) = variant
+                        && matches!(c, '√' | '∛' | '∜')
+                    {
+                        self.standalone_radical(c, size, hand)?
+                    } else if let Some(glyph) = self.circled(c, size)? {
+                        glyph
+                    } else if let Some(glyph) = self.pen.set_symbol(
+                        self.book.primary(),
+                        c,
+                        size,
+                        self.layout_version,
+                        variant,
+                    )? {
+                        glyph
+                    } else if let Some(glyph) = self.pen.symbol(c, size, variant)? {
+                        glyph
+                    } else {
+                        self.font_glyph(c, size, uses_latin)?
+                    }
                 }
             }
         };
@@ -440,7 +442,7 @@ impl<'a> Glyphs<'a> {
                 let top = body.top - gap;
                 let bottom = body.bottom().max(top + (size * 0.58).round() as i32);
                 let height = bottom - top;
-                let stem = (size * 0.46).round().max(10.) as i32;
+                let stem = self.radical_stem(size, height, body.mask.width());
                 let (offset, index_glyph) =
                     self.radical_index(index, size, top, height, depth + 1)?;
                 let mut children: Vec<_> = index_glyph.into_iter().collect();
