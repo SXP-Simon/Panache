@@ -1,0 +1,262 @@
+{
+  "commit": "058bcc9eb1d7a7fa3bcc34967244b7d27032deff",
+  "sha256": "066bf30d4139ed0230fc3b793e3a4a0d6845af140706b5c87b088a42a1805ca5",
+  "paper": {
+    "width": 890,
+    "height": 485,
+    "left_margin": 38,
+    "right_margin": 38,
+    "top_margin": 30,
+    "bottom_margin": 30,
+    "line_spacing": 108,
+    "paper": "plain"
+  },
+  "groups": {
+    "li38": {
+      "font": "李国夫手写体.ttf",
+      "size": 38,
+      "seed": 23,
+      "cases": {
+        "xi": {
+          "source": "$\\xi\\quad \\xi\\quad \\xi\\quad \\xi\\quad \\xi$\n\n$\\frac{1}{\\xi}\\quad \\frac{1}{\\xi}\\quad \\frac{1}{\\xi}\\quad \\frac{1}{\\xi}\\quad \\frac{1}{\\xi}$\n\n$x_{\\xi}\\quad x_{\\xi}\\quad x_{\\xi}\\quad x_{\\xi}\\quad x_{\\xi}$",
+          "neat": {
+            "prepared": "ξ ξ ξ ξ ξ\n(1)/(ξ) (1)/(ξ) (1)/(ξ) (1)/(ξ) (1)/(ξ)\nx_(ξ) x_(ξ) x_(ξ) x_(ξ) x_(ξ)",
+            "page": "li38/xi-neat.png",
+            "bbox": [
+              36,
+              109,
+              207,
+              376
+            ],
+            "sha256": "03e0aa2c83aa1fc9f35974cf3956048b4fb5dfb0bf6122cd919d6570f606a01d"
+          },
+          "loose": {
+            "prepared": "ξ ξ ξ ξ ξ\n(1)/(ξ) (1)/(ξ) (1)/(ξ) (1)/(ξ) (1)/(ξ)\nx_(ξ) x_(ξ) x_(ξ) x_(ξ) x_(ξ)",
+            "page": "li38/xi-loose.png",
+            "bbox": [
+              38,
+              114,
+              208,
+              373
+            ],
+            "sha256": "8e5490c97dd231236b1eac4b6790bf5fa8de761d1d44a9cc9e94bc3327fe975c"
+          }
+        },
+        "zeta": {
+          "source": "$\\zeta\\quad \\zeta\\quad \\zeta\\quad \\zeta\\quad \\zeta$\n\n$\\frac{1}{\\zeta}\\quad \\frac{1}{\\zeta}\\quad \\frac{1}{\\zeta}\\quad \\frac{1}{\\zeta}\\quad \\frac{1}{\\zeta}$\n\n$x_{\\zeta}\\quad x_{\\zeta}\\quad x_{\\zeta}\\quad x_{\\zeta}\\quad x_{\\zeta}$",
+          "neat": {
+            "prepared": "ζ ζ ζ ζ ζ\n(1)/(ζ) (1)/(ζ) (1)/(ζ) (1)/(ζ) (1)/(ζ)\nx_(ζ) x_(ζ) x_(ζ) x_(ζ) x_(ζ)",
+            "page": "li38/zeta-neat.png",
+            "bbox": [
+              38,
+              112,
+              215,
+              375
+            ],
+            "sha256": "9637af91b999bf61d2673c1d1da24f2c21683e877911a72aaeb5922c49c64049"
+          },
+          "loose": {
+            "prepared": "ζ ζ ζ ζ ζ\n(1)/(ζ) (1)/(ζ) (1)/(ζ) (1)/(ζ) (1)/(ζ)\nx_(ζ) x_(ζ) x_(ζ) x_(ζ) x_(ζ)",
+            "page": "li38/zeta-loose.png",
+            "bbox": [
+              36,
+              115,
+              199,
+              370
+            ],
+            "sha256": "7e3cbcef5532a11382fbd0a5720a52b2efc9760f132d64234af6dfdf0fe46863"
+          }
+        },
+        "nu": {
+          "source": "$\\nu\\quad \\nu\\quad \\nu\\quad \\nu\\quad \\nu$\n\n$\\frac{1}{\\nu}\\quad \\frac{1}{\\nu}\\quad \\frac{1}{\\nu}\\quad \\frac{1}{\\nu}\\quad \\frac{1}{\\nu}$\n\n$x_{\\nu}\\quad x_{\\nu}\\quad x_{\\nu}\\quad x_{\\nu}\\quad x_{\\nu}$",
+          "neat": {
+            "prepared": "ν ν ν ν ν\n(1)/(ν) (1)/(ν) (1)/(ν) (1)/(ν) (1)/(ν)\nx_(ν) x_(ν) x_(ν) x_(ν) x_(ν)",
+            "page": "li38/nu-neat.png",
+            "bbox": [
+              37,
+              119,
+              214,
+              365
+            ],
+            "sha256": "08359d4c4413d42b8b3d1301cb2188af52870dc200bc212f965b4dd83294edf3"
+          },
+          "loose": {
+            "prepared": "ν ν ν ν ν\n(1)/(ν) (1)/(ν) (1)/(ν) (1)/(ν) (1)/(ν)\nx_(ν) x_(ν) x_(ν) x_(ν) x_(ν)",
+            "page": "li38/nu-loose.png",
+            "bbox": [
+              38,
+              120,
+              205,
+              365
+            ],
+            "sha256": "355a8ac85acdfa0c965c7a77c31efea38adf1b1f4b955407f8a8204806c12f7b"
+          }
+        }
+      }
+    },
+    "li22": {
+      "font": "李国夫手写体.ttf",
+      "size": 22,
+      "seed": 23,
+      "cases": {
+        "xi": {
+          "source": "$\\xi\\quad \\xi\\quad \\xi\\quad \\xi\\quad \\xi$\n\n$\\frac{1}{\\xi}\\quad \\frac{1}{\\xi}\\quad \\frac{1}{\\xi}\\quad \\frac{1}{\\xi}\\quad \\frac{1}{\\xi}$\n\n$x_{\\xi}\\quad x_{\\xi}\\quad x_{\\xi}\\quad x_{\\xi}\\quad x_{\\xi}$",
+          "neat": {
+            "prepared": "ξ ξ ξ ξ ξ\n(1)/(ξ) (1)/(ξ) (1)/(ξ) (1)/(ξ) (1)/(ξ)\nx_(ξ) x_(ξ) x_(ξ) x_(ξ) x_(ξ)",
+            "page": "li22/xi-neat.png",
+            "bbox": [
+              36,
+              121,
+              148,
+              367
+            ],
+            "sha256": "cf90b44c71c23561b2d009de29bb3b36804807cb8ab07ab5ef0060fee39746e5"
+          },
+          "loose": {
+            "prepared": "ξ ξ ξ ξ ξ\n(1)/(ξ) (1)/(ξ) (1)/(ξ) (1)/(ξ) (1)/(ξ)\nx_(ξ) x_(ξ) x_(ξ) x_(ξ) x_(ξ)",
+            "page": "li22/xi-loose.png",
+            "bbox": [
+              36,
+              123,
+              148,
+              366
+            ],
+            "sha256": "ad47cd0838f47eacbc9ddbfd553d2c985f5287e7535c2ae978b485e8215b867b"
+          }
+        },
+        "zeta": {
+          "source": "$\\zeta\\quad \\zeta\\quad \\zeta\\quad \\zeta\\quad \\zeta$\n\n$\\frac{1}{\\zeta}\\quad \\frac{1}{\\zeta}\\quad \\frac{1}{\\zeta}\\quad \\frac{1}{\\zeta}\\quad \\frac{1}{\\zeta}$\n\n$x_{\\zeta}\\quad x_{\\zeta}\\quad x_{\\zeta}\\quad x_{\\zeta}\\quad x_{\\zeta}$",
+          "neat": {
+            "prepared": "ζ ζ ζ ζ ζ\n(1)/(ζ) (1)/(ζ) (1)/(ζ) (1)/(ζ) (1)/(ζ)\nx_(ζ) x_(ζ) x_(ζ) x_(ζ) x_(ζ)",
+            "page": "li22/zeta-neat.png",
+            "bbox": [
+              38,
+              122,
+              151,
+              367
+            ],
+            "sha256": "ca25990b5981d815d82ddff833c6da4f5e1737408266f5a4106db9150f7c390b"
+          },
+          "loose": {
+            "prepared": "ζ ζ ζ ζ ζ\n(1)/(ζ) (1)/(ζ) (1)/(ζ) (1)/(ζ) (1)/(ζ)\nx_(ζ) x_(ζ) x_(ζ) x_(ζ) x_(ζ)",
+            "page": "li22/zeta-loose.png",
+            "bbox": [
+              37,
+              124,
+              145,
+              364
+            ],
+            "sha256": "9811422393ea449125c099efcdb9e1c1799634febeaf5fe190bd6cdb26d04eae"
+          }
+        },
+        "nu": {
+          "source": "$\\nu\\quad \\nu\\quad \\nu\\quad \\nu\\quad \\nu$\n\n$\\frac{1}{\\nu}\\quad \\frac{1}{\\nu}\\quad \\frac{1}{\\nu}\\quad \\frac{1}{\\nu}\\quad \\frac{1}{\\nu}$\n\n$x_{\\nu}\\quad x_{\\nu}\\quad x_{\\nu}\\quad x_{\\nu}\\quad x_{\\nu}$",
+          "neat": {
+            "prepared": "ν ν ν ν ν\n(1)/(ν) (1)/(ν) (1)/(ν) (1)/(ν) (1)/(ν)\nx_(ν) x_(ν) x_(ν) x_(ν) x_(ν)",
+            "page": "li22/nu-neat.png",
+            "bbox": [
+              36,
+              127,
+              155,
+              361
+            ],
+            "sha256": "9cf516f4e5fd721e4ca764c823fb67d7a3ca5911a4a449c2eea961866201dc96"
+          },
+          "loose": {
+            "prepared": "ν ν ν ν ν\n(1)/(ν) (1)/(ν) (1)/(ν) (1)/(ν) (1)/(ν)\nx_(ν) x_(ν) x_(ν) x_(ν) x_(ν)",
+            "page": "li22/nu-loose.png",
+            "bbox": [
+              38,
+              127,
+              146,
+              362
+            ],
+            "sha256": "0386912ed44f94b1f59f550e44aeaba08393b7f72e1c713be4bd5d12d05255a2"
+          }
+        }
+      }
+    },
+    "qing22": {
+      "font": "青叶手写体.ttf",
+      "size": 22,
+      "seed": 71,
+      "cases": {
+        "xi": {
+          "source": "$\\xi\\quad \\xi\\quad \\xi\\quad \\xi\\quad \\xi$\n\n$\\frac{1}{\\xi}\\quad \\frac{1}{\\xi}\\quad \\frac{1}{\\xi}\\quad \\frac{1}{\\xi}\\quad \\frac{1}{\\xi}$\n\n$x_{\\xi}\\quad x_{\\xi}\\quad x_{\\xi}\\quad x_{\\xi}\\quad x_{\\xi}$",
+          "neat": {
+            "prepared": "ξ ξ ξ ξ ξ\n(1)/(ξ) (1)/(ξ) (1)/(ξ) (1)/(ξ) (1)/(ξ)\nx_(ξ) x_(ξ) x_(ξ) x_(ξ) x_(ξ)",
+            "page": "qing22/xi-neat.png",
+            "bbox": [
+              36,
+              118,
+              166,
+              369
+            ],
+            "sha256": "e44f47d59f858f7d7cf545ba57e7aa4d05a4bf00e5330f1192a76628c5e77522"
+          },
+          "loose": {
+            "prepared": "ξ ξ ξ ξ ξ\n(1)/(ξ) (1)/(ξ) (1)/(ξ) (1)/(ξ) (1)/(ξ)\nx_(ξ) x_(ξ) x_(ξ) x_(ξ) x_(ξ)",
+            "page": "qing22/xi-loose.png",
+            "bbox": [
+              37,
+              120,
+              170,
+              369
+            ],
+            "sha256": "1aac44248b4d830779b108034adcfa89dfee7741d5265e960466366f8cf2d9be"
+          }
+        },
+        "zeta": {
+          "source": "$\\zeta\\quad \\zeta\\quad \\zeta\\quad \\zeta\\quad \\zeta$\n\n$\\frac{1}{\\zeta}\\quad \\frac{1}{\\zeta}\\quad \\frac{1}{\\zeta}\\quad \\frac{1}{\\zeta}\\quad \\frac{1}{\\zeta}$\n\n$x_{\\zeta}\\quad x_{\\zeta}\\quad x_{\\zeta}\\quad x_{\\zeta}\\quad x_{\\zeta}$",
+          "neat": {
+            "prepared": "ζ ζ ζ ζ ζ\n(1)/(ζ) (1)/(ζ) (1)/(ζ) (1)/(ζ) (1)/(ζ)\nx_(ζ) x_(ζ) x_(ζ) x_(ζ) x_(ζ)",
+            "page": "qing22/zeta-neat.png",
+            "bbox": [
+              38,
+              117,
+              175,
+              372
+            ],
+            "sha256": "dd78d14f34740db66ae500afc3ecc1ff406f492931e8cefcf70119b5e838345f"
+          },
+          "loose": {
+            "prepared": "ζ ζ ζ ζ ζ\n(1)/(ζ) (1)/(ζ) (1)/(ζ) (1)/(ζ) (1)/(ζ)\nx_(ζ) x_(ζ) x_(ζ) x_(ζ) x_(ζ)",
+            "page": "qing22/zeta-loose.png",
+            "bbox": [
+              37,
+              121,
+              164,
+              368
+            ],
+            "sha256": "e94f4d68aabe6a61a2cba8907c56b88532a99a53d710608538268c58a583e4d7"
+          }
+        },
+        "nu": {
+          "source": "$\\nu\\quad \\nu\\quad \\nu\\quad \\nu\\quad \\nu$\n\n$\\frac{1}{\\nu}\\quad \\frac{1}{\\nu}\\quad \\frac{1}{\\nu}\\quad \\frac{1}{\\nu}\\quad \\frac{1}{\\nu}$\n\n$x_{\\nu}\\quad x_{\\nu}\\quad x_{\\nu}\\quad x_{\\nu}\\quad x_{\\nu}$",
+          "neat": {
+            "prepared": "ν ν ν ν ν\n(1)/(ν) (1)/(ν) (1)/(ν) (1)/(ν) (1)/(ν)\nx_(ν) x_(ν) x_(ν) x_(ν) x_(ν)",
+            "page": "qing22/nu-neat.png",
+            "bbox": [
+              38,
+              125,
+              170,
+              363
+            ],
+            "sha256": "3e30582561b0f08a1ecf55a2d528f0c085066df40e4f660bcc210cb87c89fc60"
+          },
+          "loose": {
+            "prepared": "ν ν ν ν ν\n(1)/(ν) (1)/(ν) (1)/(ν) (1)/(ν) (1)/(ν)\nx_(ν) x_(ν) x_(ν) x_(ν) x_(ν)",
+            "page": "qing22/nu-loose.png",
+            "bbox": [
+              38,
+              126,
+              160,
+              362
+            ],
+            "sha256": "b3d2457425d98166b38ba9f56bf6737bce077e94007e3e5638354f74c4b4d999"
+          }
+        }
+      }
+    }
+  }
+}
