@@ -55,6 +55,7 @@ pub(super) struct MathPen {
     pub naturalness: f32,
     pub seed: u64,
     pub(super) legacy_mask: bool,
+    pub(super) legacy_shaped_strokes: bool,
 }
 
 impl MathPen {
@@ -173,7 +174,12 @@ impl MathPen {
             _ => unreachable!(),
         }
         self.style_paths(size, width, axis, &mut paths, variant);
-        Ok(Some(self.draw(size, width + size * 0.08, &paths)?))
+        Ok(Some(self.draw_variant(
+            size,
+            width + size * 0.08,
+            &paths,
+            variant,
+        )?))
     }
 
     pub(super) fn arrow(
@@ -245,7 +251,7 @@ impl MathPen {
             }
         }
         self.style_paths(size, w, axis, &mut paths, variant);
-        self.draw(size, w + size * 0.08, &paths)
+        self.draw_variant(size, w + size * 0.08, &paths, variant)
     }
 
     fn slant_paths(&self, axis: f32, paths: &mut [Vec<(f32, f32)>]) {
@@ -260,6 +266,33 @@ impl MathPen {
         self.draw_with_bow(size, advance, paths, self.naturalness, false)
     }
 
+    fn draw_variant(
+        &self,
+        size: f32,
+        advance: f32,
+        paths: &[Vec<(f32, f32)>],
+        variant: Option<u8>,
+    ) -> Result<Glyph> {
+        if variant.is_none() || self.legacy_shaped_strokes {
+            return self.draw(size, advance, paths);
+        }
+        if self.naturalness == 0. {
+            return self.draw_shaped(size, advance, paths);
+        }
+        let bowed: Vec<_> = paths
+            .iter()
+            .enumerate()
+            .map(|(index, path)| {
+                path.windows(2)
+                    .flat_map(|pair| {
+                        self.bowed_segment(size, self.naturalness, index, pair[0], pair[1])
+                    })
+                    .collect()
+            })
+            .collect();
+        self.draw_shaped(size, advance, &bowed)
+    }
+
     // Already-sampled curves carry their own shape. Bending each sample segment
     // separately would add a row of ripples to long radical roofs and fractions.
     pub(super) fn draw_shaped(
@@ -268,7 +301,84 @@ impl MathPen {
         advance: f32,
         paths: &[Vec<(f32, f32)>],
     ) -> Result<Glyph> {
-        self.draw_with_bow(size, advance, paths, 0., true)
+        if self.legacy_shaped_strokes {
+            return self.draw_with_bow(size, advance, paths, 0., true);
+        }
+        let diameter = self.thickness(size);
+        let radius = (diameter + 1.) * 0.5;
+        let mut points = paths.iter().flatten();
+        let Some(first) = points.next() else {
+            return Ok(Glyph::empty(advance));
+        };
+        let (x0, y0, x1, y1) = points.fold((first.0, first.1, first.0, first.1), |b, p| {
+            (b.0.min(p.0), b.1.min(p.1), b.2.max(p.0), b.3.max(p.1))
+        });
+        let left = (x0 - radius).floor() as i32;
+        let top = (y0 - radius).floor() as i32;
+        let width = (x1 + radius).ceil() as i32 - left + 1;
+        let height = (y1 + radius).ceil() as i32 - top + 1;
+        Glyphs::check_size(width as u32, height as u32)?;
+        let mut mask = GrayImage::new(width as u32, height as u32);
+        for path in paths {
+            // A subpixel tap (the dots in ÷) can fall between four pixels.
+            // Center only that isolated mark, retaining the same round nib.
+            let (tx, ty) = if let [a, b] = path.as_slice()
+                && diameter < 1.5
+                && (b.0 - a.0).hypot(b.1 - a.1) < 1.
+            {
+                let (x, y) = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
+                (x.round() - x, y.round() - y)
+            } else {
+                (0., 0.)
+            };
+            let local = |(x, y): (f32, f32)| (x - left as f32 + tx, y - top as f32 + ty);
+            for pair in path.windows(2) {
+                super::stroke::round_segment(
+                    &mut mask,
+                    local(pair[0]),
+                    local(pair[1]),
+                    diameter,
+                    0.,
+                    false,
+                );
+            }
+        }
+        let mut glyph = Glyphs::trim(Glyph {
+            mask,
+            advance,
+            left,
+            top,
+            ink: true,
+        });
+        glyph.advance = advance.max(glyph.right() as f32);
+        Ok(glyph)
+    }
+
+    fn bowed_segment(
+        &self,
+        size: f32,
+        naturalness: f32,
+        index: usize,
+        a: (f32, f32),
+        b: (f32, f32),
+    ) -> impl Iterator<Item = (f32, f32)> {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let length = dx.hypot(dy).max(1.);
+        let steps = (length * 2.).ceil() as usize;
+        let polarity = if (self.seed.wrapping_add(index as u64)) & 1 == 0 {
+            1.
+        } else {
+            -1.
+        };
+        let bow = (size * 0.018).min(1.4).min(length * 0.035) * naturalness * polarity;
+        (0..=steps).map(move |i| {
+            let t = i as f32 / steps as f32;
+            let bend = (std::f32::consts::PI * t).sin() * bow;
+            (
+                a.0 + dx * t - dy / length * bend,
+                a.1 + dy * t + dx / length * bend,
+            )
+        })
     }
 
     fn draw_with_bow(
@@ -303,22 +413,10 @@ impl MathPen {
         for (index, path) in paths.iter().enumerate() {
             let mut points = Vec::new();
             for pair in path.windows(2) {
-                let (a, b) = (pair[0], pair[1]);
-                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-                let length = dx.hypot(dy).max(1.);
-                let steps = (length * 2.).ceil() as usize;
-                let polarity = if (self.seed.wrapping_add(index as u64)) & 1 == 0 {
-                    1.
-                } else {
-                    -1.
-                };
-                let bow = (size * 0.018).min(1.4).min(length * 0.035) * naturalness * polarity;
-                for i in 0..=steps {
-                    let t = i as f32 / steps as f32;
-                    let bend = (std::f32::consts::PI * t).sin() * bow;
+                for (x, y) in self.bowed_segment(size, naturalness, index, pair[0], pair[1]) {
                     points.push((
-                        ((a.0 + dx * t - dy / length * bend) * scale as f32).round() as i32,
-                        ((a.1 + dy * t + dx / length * bend) * scale as f32).round() as i32,
+                        (x * scale as f32).round() as i32,
+                        (y * scale as f32).round() as i32,
                     ));
                 }
             }
@@ -431,6 +529,93 @@ mod tests {
         }
         count
     }
+    #[test]
+    fn round_nib_keeps_its_normal_width_in_every_direction() {
+        let font = FontBook::load(include_bytes!(
+            "../../../../../assets/font_assets/李国夫手写体.ttf"
+        ))
+        .unwrap();
+        let mut pen = MathPen::sample(&font);
+        for diameter in [1.25, 3.5, 7.] {
+            let size = 100.;
+            pen.width = diameter / size;
+            for (dx, dy) in [(80., 0.), (0., 80.), (64., 48.), (-48., 64.)] {
+                let a = (2.25, 3.375);
+                let b = (a.0 + dx, a.1 + dy);
+                let g = pen.draw_shaped(size, 120., &[vec![a, b]]).unwrap();
+                let length = dx.hypot(dy);
+                let expected = length * diameter + std::f32::consts::PI * diameter.powi(2) / 4.;
+                let area: f32 = g.mask.iter().map(|&p| f32::from(p) / 255.).sum();
+                assert!(
+                    (area - expected).abs() / length < 0.09,
+                    "{diameter}/{dx}/{dy}: {area} covered pixels, expected {expected}"
+                );
+                let reverse = pen.draw_shaped(size, 120., &[vec![b, a]]).unwrap();
+                assert_eq!((g.left, g.top), (reverse.left, reverse.top));
+                assert!(
+                    g.mask
+                        .iter()
+                        .zip(reverse.mask.iter())
+                        .all(|(a, b)| a.abs_diff(*b) <= 1)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn loose_exists_draws_its_three_arms_and_spine_with_the_same_nib() {
+        let font = FontBook::load(include_bytes!(
+            "../../../../../assets/font_assets/李国夫手写体.ttf"
+        ))
+        .unwrap();
+        let pen = MathPen::sample(&font);
+        for size in [46., 96.] {
+            for hand in 0..4 {
+                let g = pen
+                    .loose_operator(
+                        '∃',
+                        size,
+                        Some(super::super::PenGesture {
+                            hand,
+                            ..Default::default()
+                        }),
+                    )
+                    .unwrap()
+                    .unwrap();
+                // At the center of the sign, this column crosses each left
+                // arm once. A row between arms measures the isolated spine.
+                let x = g.mask.width() * 3 / 5;
+                let rows: Vec<_> = (0..g.mask.height())
+                    .filter(|&y| g.mask[(x, y)][0] > 0)
+                    .collect();
+                let bars: Vec<_> = rows
+                    .chunk_by(|a, b| *b == *a + 1)
+                    .map(|rows| {
+                        rows.iter()
+                            .map(|&y| f32::from(g.mask[(x, y)][0]) / 255.)
+                            .sum::<f32>()
+                    })
+                    .collect();
+                assert_eq!(bars.len(), 3, "{size} {hand}");
+                let y = g.mask.height() / 3;
+                let spine = g
+                    .mask
+                    .rows()
+                    .nth(y as usize)
+                    .unwrap()
+                    .map(|p| f32::from(p[0]) / 255.)
+                    .sum::<f32>();
+                for width in bars.into_iter().chain([spine]) {
+                    assert!(
+                        (width - pen.thickness(size)).abs() < 0.2 + pen.thickness(size) * 0.10,
+                        "{size} hand {hand}: width {width}, nib {}",
+                        pen.thickness(size)
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn font_sampled_math_keeps_connectivity_and_separate_inequality_bars() {
         let mut widths = Vec::new();

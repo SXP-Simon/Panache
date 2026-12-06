@@ -139,8 +139,14 @@ impl<'a> Glyphs<'a> {
         self.pen.legacy_mask
     }
     pub(super) fn set_layout_version(&mut self, version: crate::fine_edit::LayoutVersion) {
+        if self.layout_version != version {
+            self.cache.clear();
+            self.cache_bytes = 0;
+        }
         self.layout_version = version;
         self.pen.legacy_mask = version.legacy_mask();
+        self.pen.legacy_shaped_strokes = version == crate::fine_edit::LayoutVersion::Fine11
+            && self.math_writing_style == crate::MathWritingStyle::Loose;
     }
     pub fn with_parameters(book: &'a FontBook, p: &Parameters) -> Result<Self> {
         let mut glyphs = Self::new(book);

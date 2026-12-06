@@ -196,7 +196,7 @@ impl Glyphs<'_> {
         if self.math_writing_style == MathWritingStyle::Loose {
             let hand = usize::from(self.next_symbol_variant());
             // Vary only the overhang. Each level in a stack shares one
-            // horizontal pen direction, with a pressure lift at the right.
+            // horizontal pen direction.
             let inset = size.min(end - start.0) * 0.07;
             let (left, right) = [(0., 0.86), (0.92, 0.), (0.25, 0.50), (0.65, 0.25)][hand];
             let path = vec![
@@ -231,7 +231,7 @@ impl Glyphs<'_> {
             let end = right as f32 - (overhang * [0.85, 0.25, 0.95, 0.56][hand]).floor();
             let span = end - join.0;
             // Two hands carry the rule level. A third writes a straight incline;
-            // the last allows a slight bow. All finish by lifting in motion.
+            // the last allows a slight bow.
             let rise = (span * 0.10).min(size * 0.22);
             let bow = (span * 0.028).min(size * 0.07);
             let (mid_y, end_y) = match variant.hand {

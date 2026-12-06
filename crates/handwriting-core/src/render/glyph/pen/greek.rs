@@ -175,7 +175,7 @@ impl MathPen {
             }
         }
         self.style_paths(size, width, self.axis * size, &mut paths, variant);
-        self.draw(size, width + size * 0.08, &paths)
+        self.draw_variant(size, width + size * 0.08, &paths, variant)
     }
 }
 

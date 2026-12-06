@@ -41,25 +41,47 @@ pub(super) fn draw(
     offset: f32,
     thin_wire: bool,
 ) {
+    round_segment(
+        mask,
+        (a.0 as f32, a.1 as f32),
+        (b.0 as f32, b.1 as f32),
+        diameter,
+        offset,
+        thin_wire,
+    );
+}
+
+pub(super) fn round_segment(
+    mask: &mut GrayImage,
+    a: (f32, f32),
+    b: (f32, f32),
+    diameter: f32,
+    offset: f32,
+    thin_wire: bool,
+) {
     let steep = (b.1 - a.1).abs() > (b.0 - a.0).abs();
     let axes = |(x, y)| if steep { (y, x) } else { (x, y) };
     let (ax, ay) = axes(a);
     let (bx, by) = axes(b);
-    let (dx, dy) = ((bx - ax) as f32, (by - ay) as f32);
-    let length_sq = (dx * dx + dy * dy).max(1.);
+    let (dx, dy) = (bx - ax, by - ay);
+    let length_sq = (dx * dx + dy * dy).max(f32::MIN_POSITIVE);
     let reach = (diameter + 1.) * 0.5;
     let slope = if dx == 0. { 0. } else { dy / dx };
     let band = reach * (1. + slope * slope).sqrt();
-    let (w, h) = axes((mask.width() as i32, mask.height() as i32));
-    let first = (ax.min(bx) as f32 + offset - reach).ceil() as i32;
-    let last = (ax.max(bx) as f32 + offset + reach).floor() as i32;
-    for x in first.max(0)..=last.min(w - 1) {
-        let px = (x - ax) as f32 - offset;
-        let center = ay as f32 + offset + (px * slope).clamp(0f32.min(dy), 0f32.max(dy));
+    let (w, h) = if steep {
+        (mask.height(), mask.width())
+    } else {
+        (mask.width(), mask.height())
+    };
+    let first = (ax.min(bx) + offset - reach).ceil() as i32;
+    let last = (ax.max(bx) + offset + reach).floor() as i32;
+    for x in first.max(0)..=last.min(w as i32 - 1) {
+        let px = x as f32 - ax - offset;
+        let center = ay + offset + (px * slope).clamp(0f32.min(dy), 0f32.max(dy));
         let low = ((center - band).floor() as i32).max(0);
-        let high = ((center + band).ceil() as i32).min(h - 1);
+        let high = ((center + band).ceil() as i32).min(h as i32 - 1);
         for y in low..=high {
-            let py = (y - ay) as f32 - offset;
+            let py = y as f32 - ay - offset;
             let t = ((px * dx + py * dy) / length_sq).clamp(0., 1.);
             let distance = (px - t * dx).hypot(py - t * dy);
             let alpha = ((reach - distance).clamp(0., diameter.min(1.)) * 255.).round() as u8;
@@ -68,7 +90,7 @@ pub(super) fn draw(
             } else {
                 alpha
             };
-            let (mx, my) = axes((x, y));
+            let (mx, my) = if steep { (y, x) } else { (x, y) };
             let dest = &mut mask[(mx as u32, my as u32)][0];
             *dest = (*dest).max(alpha);
         }

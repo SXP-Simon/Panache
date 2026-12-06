@@ -58,7 +58,7 @@ fn shorthand_roots_start_with_one_low_touch_and_allow_a_level_roof() {
                 .collect();
             (*ys.first().unwrap() + *ys.last().unwrap()) as f32 * 0.5
         };
-        // Ignore the joining turn, tip taper and antialiasing fringe.
+        // Sample the centerline between the joining turn and the round cap.
         let line: Vec<_> = (stem + 3..190).map(center_y).collect();
         let high = line.iter().copied().fold(f32::INFINITY, f32::min);
         let low = line.iter().copied().fold(f32::NEG_INFINITY, f32::max);
@@ -72,7 +72,7 @@ fn shorthand_roots_start_with_one_low_touch_and_allow_a_level_roof() {
     assert!(level >= 2);
     assert!(tilted >= 1);
 
-    // When lifted, the nib leaves less ink toward the end of a long stroke.
+    // The round caps mirror each other. Ink weight holds from start to end.
     let g = gs
         .pen
         .draw_shaped(96., 181., &[vec![(0., 0.), (180., 0.)]])
@@ -82,7 +82,16 @@ fn shorthand_roots_start_with_one_low_touch_and_allow_a_level_roof() {
             .map(|y| u32::from(g.mask[((x - g.left) as u32, y)][0]))
             .sum()
     };
-    assert!(column_ink(178) * 2 < column_ink(100));
+    for x in 0..=180 {
+        assert_eq!(
+            column_ink(x),
+            column_ink(100),
+            "uneven straight stroke at {x}"
+        );
+    }
+    for x in g.left..0 {
+        assert_eq!(column_ink(x), column_ink(180 - x));
+    }
 }
 
 #[test]
@@ -141,6 +150,24 @@ fn loose_hooks_stay_connected_and_the_swept_roof_covers_short_and_long_bodies() 
                         assert!(
                             swing <= size * 0.22 + 2.,
                             "{name}/{size}/{span}: excessive sweep {swing}"
+                        );
+                        // Measure real alpha coverage on the roof, including
+                        // the last part of the stroke inside the radicand.
+                        let from = stem + (size * span * 0.35) as i32;
+                        let to = body_end - 1;
+                        let mut roof_area = 0.;
+                        for x in from..=to {
+                            let x = (x - root.left) as u32;
+                            roof_area += (0..root.mask.height())
+                                .map(|y| f32::from(root.mask[(x, y)][0]) / 255.)
+                                .sum::<f32>();
+                        }
+                        let dx = (to - from).max(1) as f32;
+                        let dy = midline[(to - stem) as usize] - midline[(from - stem) as usize];
+                        let width = roof_area / (to - from + 1) as f32 * dx / dx.hypot(dy);
+                        assert!(
+                            (width - gs.pen.thickness(size)).abs() < 0.18,
+                            "{name}/{size}/{span}/{height}/{variant}: roof {width}"
                         );
                     }
                 }
@@ -201,7 +228,7 @@ fn loose_fractions_have_one_level_stroke_between_each_pair_of_operands() {
                         let right = columns.next_back().unwrap();
                         spans.push((left, right));
                         // A level pen stroke has a common ink row across its
-                        // entire width, even where pressure falls at the tip.
+                        // entire width.
                         assert!(
                             band.iter()
                                 .any(|&y| (left..=right).all(|x| g.mask[(x, y)][0] >= 96)),
@@ -218,8 +245,8 @@ fn loose_fractions_have_one_level_stroke_between_each_pair_of_operands() {
                                     .sum::<u32>()
                             };
                             assert!(
-                                pressure(right - 2) < pressure((left + right) / 2),
-                                "{name}/{size}/{index}: missing pen lift in {formula}"
+                                pressure(right - 2) == pressure((left + right) / 2),
+                                "{name}/{size}/{index}: nonuniform pen width in {formula}"
                             );
                         }
                     }

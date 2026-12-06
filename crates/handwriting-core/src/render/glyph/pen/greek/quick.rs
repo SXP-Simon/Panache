@@ -68,7 +68,7 @@ impl MathPen {
             ]),
             // Rise along the spine from below the line, then reverse through the
             // narrow upper loop into the fuller lower one. The waist touches the
-            // spine in both hands, including after the exit has been tapered.
+            // spine in both hands.
             // At superscript sizes a narrow upper eye can become a single dot.
             'β' if size <= 16. => (self.cap, 0.72, &[
                 &[(1, 34), (8, -10), (11, -64), (12, -101), (38, -101),

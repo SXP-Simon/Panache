@@ -44,6 +44,7 @@ impl MathPen {
             naturalness: 0.,
             seed: 0,
             legacy_mask: false,
+            legacy_shaped_strokes: false,
         }
     }
 }

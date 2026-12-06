@@ -1,6 +1,6 @@
 use super::{PenGesture, quadratic_stroke};
 
-pub(super) fn exists(h: f32, hand: u8) -> Vec<Vec<(f32, f32)>> {
+pub(super) fn exists(h: f32, hand: u8, legacy: bool) -> Vec<Vec<(f32, f32)>> {
     let (entry, middle, reach, rise, heel) = match hand {
         0 => (3, 3, 26, 3, 4),
         1 => (7, -1, 17, 9, 12),
@@ -28,7 +28,11 @@ pub(super) fn exists(h: f32, hand: u8) -> Vec<Vec<(f32, f32)>> {
                 joint,
                 (42, middle + 1),
                 (reach, middle + rise),
-                (45, middle + 3),
+                if legacy {
+                    (45, middle + 3)
+                } else {
+                    (42, middle + 1)
+                },
                 joint,
             ],
             h,
@@ -119,7 +123,7 @@ mod tests {
     #[test]
     fn folded_strokes_keep_the_spine_and_cap_turns() {
         for hand in 0..4 {
-            let bars = exists(100., hand);
+            let bars = exists(100., hand, false);
             let points = || bars.iter().flatten().copied();
             // A 3 swings out and back between the arms. The quantifier's
             // downstroke stays close to one line on both sides of its bar.

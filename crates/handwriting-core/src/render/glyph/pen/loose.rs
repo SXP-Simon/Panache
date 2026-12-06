@@ -327,7 +327,7 @@ impl MathPen {
         let gap = (h * 0.32).max(self.thickness(size) + 4.5);
         match c {
             '∃' | '∄' => {
-                paths = folds::exists(h, hand);
+                paths = folds::exists(h, hand, self.legacy_shaped_strokes);
                 if c == '∄' {
                     paths.push(quadratic_stroke(CANCEL, h));
                 }
