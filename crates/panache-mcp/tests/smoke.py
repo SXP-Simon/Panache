@@ -758,8 +758,8 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
                                      group="typography")).structuredContent
             assert historical["values"]["math_writing_style"] == "neat"
             archived = (await call(client, "export_handwriting", **math_key, revision=2, format="zip")).structuredContent
-            with ZipFile(archived["path"]) as archive:
-                assert archive.read("0.png") == math_neat
+            with ZipFile(archived["path"]) as math_pages:
+                assert math_pages.read("0.png") == math_neat
             assert set(groups) == {"layout", "typography", "ink", "variation", "strike", "camera"}
             ink = (
                 await call(client, "describe_controls", group="ink")

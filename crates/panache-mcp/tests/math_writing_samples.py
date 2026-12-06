@@ -82,10 +82,13 @@ async def run(args):
     if args.output:
         args.output.mkdir(parents=True, exist_ok=True)
     await replay_saved_edits(args.baseline.resolve(strict=True), args.candidate.resolve(strict=True))
-    hashes = {}
-    for label, executable, modes in [
-        ("base", args.baseline, [None]), ("head", args.candidate, [None, "neat", "loose"]),
-    ]:
+    baseline_hashes = {}
+    previous_hashes = {}
+    builds = [("base", args.baseline, [None])]
+    if args.previous_loose:
+        builds.append(("previous", args.previous_loose, ["loose"]))
+    builds.append(("head", args.candidate, [None, "neat", "loose"]))
+    for label, executable, modes in builds:
         with TemporaryDirectory() as directory:
             async with isolated_session(executable.resolve(strict=True), Path(directory)) as (client, _):
                 for font, size in FONTS:
@@ -95,10 +98,16 @@ async def run(args):
                             digest = hashlib.sha256(image.tobytes()).hexdigest()
                             key = (font, name)
                             if label == "base":
-                                hashes[key] = digest
+                                baseline_hashes[key] = digest
+                            elif label == "previous":
+                                previous_hashes[key] = digest
+                                if args.output:
+                                    image.save(args.output / f"{size}-{name}-previous.png")
                             else:
-                                same = digest == hashes[key]
+                                same = digest == baseline_hashes[key]
                                 assert same == (mode != "loose" or name == "prose"), (key, mode, digest)
+                                if previous_hashes and mode == "loose":
+                                    assert (digest == previous_hashes[key]) == (name == "prose"), key
                                 if args.output and mode:
                                     image.save(args.output / f"{size}-{name}-{mode}.png")
                     print(f"{label} {font} {size}px: {len(EXAMPLES) * len(modes)} exports", flush=True)
@@ -109,4 +118,5 @@ if __name__ == "__main__":
     for argument in ("baseline", "candidate", "worker"):
         parser.add_argument(argument, type=Path)
     parser.add_argument("--output", type=Path, help="Keep original candidate PNGs for inspection.")
+    parser.add_argument("--previous-loose", type=Path, help="Also compare the previous implementation of loose.")
     asyncio.run(run(parser.parse_args()))
