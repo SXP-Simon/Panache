@@ -164,6 +164,7 @@ impl Adjustments {
 // Fine16 continues a loose radical's hook into its own swept rule.
 // Fine17 varies round-nib contact along loose pen paths.
 // Fine18 changes loose hook, rule, integral and Greek return trajectories.
+// Fine19 keeps the drawn single strokes of loose ξ, ζ and ν together during placement.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -183,10 +184,11 @@ pub(crate) enum LayoutVersion {
     Fine16,
     Fine17,
     Fine18,
+    Fine19,
 }
 
 impl LayoutVersion {
-    pub(crate) const CURRENT: Self = Self::Fine18;
+    pub(crate) const CURRENT: Self = Self::Fine19;
 
     fn prefix(self) -> &'static [u8] {
         match self {
@@ -207,6 +209,7 @@ impl LayoutVersion {
             Self::Fine16 => b"panache-fine-16\0",
             Self::Fine17 => b"panache-fine-17\0",
             Self::Fine18 => b"panache-fine-18\0",
+            Self::Fine19 => b"panache-fine-19\0",
         }
     }
 
@@ -219,6 +222,7 @@ impl LayoutVersion {
                 && let Some(edits) = &p.fine_edits
             {
                 for version in [
+                    Self::Fine19,
                     Self::Fine18,
                     Self::Fine17,
                     Self::Fine16,
@@ -232,7 +236,7 @@ impl LayoutVersion {
                     }
                 }
             }
-            return Self::Fine18;
+            return Self::Fine19;
         }
         if p.fine_edit
             && let Some(edits) = &p.fine_edits
@@ -326,6 +330,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine16,
             LayoutVersion::Fine17,
             LayoutVersion::Fine18,
+            LayoutVersion::Fine19,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -426,6 +431,24 @@ mod layout_version_tests {
     }
 
     #[test]
+    fn saved_greek_edits_use_their_original_stroke_placement() {
+        let text = "ξ ζ ν";
+        let mut p = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Default::default()
+        };
+        let original = layout_key(text, &p, LayoutVersion::Fine18.prefix());
+        assert_ne!(document_key(text, &p), original);
+        p.fine_edits = Some(Adjustments {
+            key: original.clone(),
+            glyphs: vec![],
+        });
+        assert_eq!(document_key(text, &p), original);
+        assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine18);
+    }
+
+    #[test]
     fn loose_edits_do_not_reuse_neat_layout_keys() {
         let text = "∃ξ∈A";
         let mut params = Parameters {
@@ -440,7 +463,7 @@ mod layout_version_tests {
         params.math_writing_style = crate::MathWritingStyle::Loose;
         let loose = document_key(text, &params);
         assert_ne!(loose, neat);
-        assert!(LayoutVersion::for_document(text, &params) == LayoutVersion::Fine18);
+        assert!(LayoutVersion::for_document(text, &params) == LayoutVersion::Fine19);
         assert_eq!(draft_keys(text, &params), (loose.clone(), None));
         params.fine_edits.as_mut().unwrap().key = loose;
         params.math_writing_style = crate::MathWritingStyle::Neat;
@@ -513,7 +536,7 @@ mod layout_version_tests {
             let old = layout_key(text, &p, previous.prefix());
             let current = document_key(text, &p);
             let expected = if style == Loose {
-                LayoutVersion::Fine18
+                LayoutVersion::Fine19
             } else {
                 LayoutVersion::Fine14
             };
