@@ -1,0 +1,202 @@
+{
+  "sha256": "d94780c906c218f0a8f49d7b84113c2671fe84d5c368a99fce3e1472dce6acd0",
+  "seed": 23,
+  "formulas": {
+    "fraction": "$\\frac{dx}{\\sqrt{1-\\frac{1}{2}\\sin^2{x}}}$",
+    "short": "$\\sqrt{x}$",
+    "squares": "$\\sqrt{x^2+y^2}$",
+    "letter": "x"
+  },
+  "paper": {
+    "width": 1450,
+    "height": 600,
+    "left_margin": 46,
+    "right_margin": 32,
+    "top_margin": 35,
+    "bottom_margin": 30,
+    "line_spacing": 95,
+    "paper": "plain"
+  },
+  "samples": {
+    "li46-neat-fraction-normal": {
+      "crop_xyxy": [
+        48,
+        89,
+        201,
+        169
+      ],
+      "sha256": "3ada4b03470801805d490e6bc529a9ef6513e4483f27b3b44148b2122ff2c74e"
+    },
+    "li46-neat-short-thin": {
+      "crop_xyxy": [
+        46,
+        101,
+        92,
+        131
+      ],
+      "sha256": "3116e60fef4491dfbc2f65077973283eb725ab097c7f489a6f22a81bf8b0665d"
+    },
+    "li46-neat-short-normal": {
+      "crop_xyxy": [
+        46,
+        101,
+        92,
+        131
+      ],
+      "sha256": "908b0a29fd4ca52f4e661a68befcb6ec0219a154f7fd3b487c4597ada1ea8c1b"
+    },
+    "li46-neat-short-bold": {
+      "crop_xyxy": [
+        45,
+        100,
+        93,
+        132
+      ],
+      "sha256": "fc9604a7c1271afe48646f882510e2d973ea864191b1ccc3db9293ec75020db8"
+    },
+    "li46-neat-squares-normal": {
+      "crop_xyxy": [
+        47,
+        92,
+        172,
+        139
+      ],
+      "sha256": "28732e9cb2e21098d6f50d185a6238ee6c3b0d676441440fab4ac01c16852fe6"
+    },
+    "li46-neat-letter-thin": {
+      "crop_xyxy": [
+        45,
+        108,
+        61,
+        131
+      ],
+      "sha256": "1cf6f8551ed3491b87da52620a2643f804fde522c7475ecaa1de07d750d94667"
+    },
+    "li46-neat-letter-normal": {
+      "crop_xyxy": [
+        45,
+        108,
+        61,
+        131
+      ],
+      "sha256": "e2ad78ebaed1e7e1f9c175b3ada299ad99475c53c34605a34b0e1190b36c9acd"
+    },
+    "li46-neat-letter-bold": {
+      "crop_xyxy": [
+        44,
+        107,
+        62,
+        132
+      ],
+      "sha256": "463f0875326bf18b6c6fb0ffc1520e231be15f2ca5c5fefc1ac981f4ca95228e"
+    },
+    "li46-loose-fraction-normal": {
+      "crop_xyxy": [
+        48,
+        89,
+        203,
+        169
+      ],
+      "sha256": "c9600b1ed1906fd699fb7654e95a57d2020fc53b84fe12dd40513569955a244d"
+    },
+    "li46-loose-short-thin": {
+      "crop_xyxy": [
+        47,
+        101,
+        88,
+        131
+      ],
+      "sha256": "6f00b25cce3fd1f97b38b6f83a5486d38247d104c79ae473500ad40f44416286"
+    },
+    "li46-loose-short-normal": {
+      "crop_xyxy": [
+        47,
+        101,
+        88,
+        131
+      ],
+      "sha256": "cf68e0aad30b6aff9dcda4faf536b24f73ca6777ea20732955154e80b16f99a6"
+    },
+    "li46-loose-short-bold": {
+      "crop_xyxy": [
+        46,
+        100,
+        89,
+        132
+      ],
+      "sha256": "5609434483e9c1a73419fac0d48c30f8416b791659fe369dd7f723f28522ccd7"
+    },
+    "li46-loose-squares-normal": {
+      "crop_xyxy": [
+        49,
+        92,
+        169,
+        139
+      ],
+      "sha256": "86daefc70d8b96801c5d94aafeb1be6d76b037ec204ff39e8be71a08f28c4305"
+    },
+    "qing22-neat-fraction-normal": {
+      "crop_xyxy": [
+        47,
+        111,
+        132,
+        150
+      ],
+      "sha256": "46f7b7d5c932b617ab83792cf1c4b2f38ad02f13887b3e64dc3f09b47062dd55"
+    },
+    "qing22-neat-short-normal": {
+      "crop_xyxy": [
+        46,
+        114,
+        70,
+        130
+      ],
+      "sha256": "4e9783b6ae57a19ace7ff4236903ff3da6a005e40fcb9eb17a512bfad96b0937"
+    },
+    "qing22-neat-squares-normal": {
+      "crop_xyxy": [
+        46,
+        111,
+        106,
+        136
+      ],
+      "sha256": "a406370eb8894d14ca8bd2ccf5867380e5e5d19bc6cd43c2b0a82ef2f1eab1e8"
+    },
+    "qing22-neat-letter-normal": {
+      "crop_xyxy": [
+        45,
+        119,
+        54,
+        132
+      ],
+      "sha256": "241c1c1b33db0b5dac4e9ec63557ae98d14759cd07bf87dff584e7eaed401950"
+    },
+    "qing22-loose-fraction-normal": {
+      "crop_xyxy": [
+        47,
+        111,
+        132,
+        150
+      ],
+      "sha256": "5bf7956f4510f6b469138aa86162d99ad74fc865ce12432da9bc821316f1ada6"
+    },
+    "qing22-loose-short-normal": {
+      "crop_xyxy": [
+        47,
+        114,
+        70,
+        130
+      ],
+      "sha256": "b880d712f37882bae3c7641349a4fd9de590ec16b65ba9ac98044786e4b8635b"
+    },
+    "qing22-loose-squares-normal": {
+      "crop_xyxy": [
+        49,
+        111,
+        109,
+        136
+      ],
+      "sha256": "ea8bd4ffffa321a4a74137d8e0a10aa1f85e11479abeae07e4014f9d2b7bdd0d"
+    }
+  }
+}
