@@ -49,7 +49,7 @@ fn shorthand_roots_start_with_one_low_touch_and_allow_a_level_roof() {
         assert!(hook.last().unwrap().0 - hook[foot].0 >= size * 0.27);
 
         let g = gs
-            .radical_stroke(size, 0, stem, -72..0, 200, Some(hand))
+            .radical_stroke(gs.root_pen(&[], size), 0, stem, -72..0, 200, Some(hand))
             .unwrap();
         let center_y = |x: i32| {
             let x = (x - g.left) as u32;
@@ -110,7 +110,7 @@ fn loose_hooks_stay_connected_and_the_swept_roof_covers_short_and_long_bodies() 
                     for variant in 0..4 {
                         let root = gs
                             .radical_stroke(
-                                size,
+                                gs.root_pen(&[], size),
                                 0,
                                 stem,
                                 top..0,
@@ -166,7 +166,7 @@ fn loose_hooks_stay_connected_and_the_swept_roof_covers_short_and_long_bodies() 
                         let dy = midline[(to - stem) as usize] - midline[(from - stem) as usize];
                         let width = roof_area / (to - from + 1) as f32 * dx / dx.hypot(dy);
                         assert!(
-                            (width - gs.pen.thickness(size)).abs() < 0.18,
+                            (width - gs.root_pen(&[], size).diameter).abs() < 0.18,
                             "{name}/{size}/{span}/{height}/{variant}: roof {width}"
                         );
                     }

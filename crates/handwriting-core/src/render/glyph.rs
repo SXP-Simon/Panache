@@ -107,6 +107,7 @@ pub(super) struct Glyphs<'a> {
     latin_font: Option<&'static fontdue::Font>,
     latin_digits: bool,
     latin_scale: f32,
+    root_widths: [std::cell::OnceCell<f32>; 2],
     cache: HashMap<(char, u32, Option<PenGesture>), Glyph>,
     unit_index: u64,
     symbol_index: u64,
@@ -125,6 +126,7 @@ impl<'a> Glyphs<'a> {
             latin_font: None,
             latin_digits: false,
             latin_scale: 1.,
+            root_widths: Default::default(),
             cache: HashMap::new(),
             unit_index: 0,
             symbol_index: 0,
@@ -201,8 +203,9 @@ impl<'a> Glyphs<'a> {
             ) {
                 GlyphSource::Pen(letter) => self.pen.draw_greek(letter, size, variant)?,
                 GlyphSource::Font(c) => {
-                    if let Some(gesture) = gesture
-                        && matches!(c, '√' | '∛' | '∜')
+                    if matches!(c, '√' | '∛' | '∜')
+                        && (gesture.is_some()
+                            || self.layout_version >= crate::fine_edit::LayoutVersion::Fine14)
                     {
                         self.standalone_radical(c, size, gesture)?
                     } else if let Some(glyph) = self.circled(c, size)? {
@@ -459,6 +462,7 @@ impl<'a> Glyphs<'a> {
                 Self::compose(advance, vec![(a, ax, ay), (b, bx, by), (bar, 0, 0)], vec![])
             }
             Node::Radical(body, index) => {
+                let root_pen = self.root_pen(body, size);
                 let separate_roofs = index.is_empty()
                     && matches!(body.as_slice(), [Node::Radical(..)])
                     && self.layout_version >= crate::fine_edit::LayoutVersion::Fine9;
@@ -470,18 +474,17 @@ impl<'a> Glyphs<'a> {
                 let stem = self.radical_stem(size, height, body.mask.width());
                 let (offset, index_glyph) =
                     self.radical_index(index, size, top, height, depth + 1)?;
-                let mut children: Vec<_> = index_glyph.into_iter().collect();
                 let body_x = offset + stem + (size * 0.04).round().max(1.) as i32 - body.left;
                 let right = body_x + body.right() + gap;
                 let variant = (self.math_writing_style == crate::MathWritingStyle::Loose)
                     .then(|| self.symbol_gesture('√'));
                 let mut stroke =
-                    self.radical_stroke(size, offset, stem, top..bottom, right, variant)?;
+                    self.radical_stroke(root_pen, offset, stem, top..bottom, right, variant)?;
                 if separate_roofs {
                     let lift = stroke.roof_lift(&body, body_x);
                     if lift > 0 {
                         stroke = self.radical_stroke(
-                            size,
+                            root_pen,
                             offset,
                             stem,
                             top - lift..bottom,
@@ -490,6 +493,10 @@ impl<'a> Glyphs<'a> {
                         )?;
                     }
                 }
+                let mut children: Vec<_> = self
+                    .clear_radical_index(&stroke, index_glyph)
+                    .into_iter()
+                    .collect();
                 children.push((body, body_x, 0));
                 children.push((stroke, 0, 0));
                 Self::compose((right + gap) as f32, children, vec![])

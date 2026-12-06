@@ -304,7 +304,15 @@ impl MathPen {
         if self.legacy_shaped_strokes {
             return self.draw_with_bow(size, advance, paths, 0., true);
         }
-        let diameter = self.thickness(size);
+        self.draw_round(self.thickness(size), advance, paths)
+    }
+
+    pub(super) fn draw_round(
+        &self,
+        diameter: f32,
+        advance: f32,
+        paths: &[Vec<(f32, f32)>],
+    ) -> Result<Glyph> {
         let radius = (diameter + 1.) * 0.5;
         let mut points = paths.iter().flatten();
         let Some(first) = points.next() else {

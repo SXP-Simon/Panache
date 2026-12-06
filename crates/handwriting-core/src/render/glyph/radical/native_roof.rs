@@ -157,7 +157,8 @@ mod tests {
         ] {
             let data = std::fs::read(root.join(format!("{name}.ttf"))).unwrap();
             let font = FontBook::new(&data, &[]).unwrap();
-            let glyphs = Glyphs::new(&font);
+            let mut glyphs = Glyphs::new(&font);
+            glyphs.set_layout_version(crate::fine_edit::LayoutVersion::Fine12);
             for size in [18., 22., 46., 72.] {
                 let source = glyphs.native_stroke('√', size).unwrap();
                 for factor in [0.9, 2.3] {
@@ -191,7 +192,14 @@ mod tests {
                     let dx = centers.last().unwrap() - centers[0];
                     let expected = (area / centers.len() as f32 * dy / dy.hypot(dx)).max(0.5);
                     let result = glyphs
-                        .radical_stroke(size, 0, stem, -(h as i32)..0, stem + 130, None)
+                        .radical_stroke(
+                            glyphs.root_pen(&[], size),
+                            0,
+                            stem,
+                            -(h as i32)..0,
+                            stem + 130,
+                            None,
+                        )
                         .unwrap();
                     let actual = column_width(&result.mask, (stem + 60 - result.left) as u32);
                     assert!(

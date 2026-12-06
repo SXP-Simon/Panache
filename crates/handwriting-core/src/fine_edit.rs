@@ -159,6 +159,7 @@ impl Adjustments {
 // Fine11 distinguishes implicit delimiter spaces in upright circuit micro-units. Fine10 recognizes prepared literal code.
 // Fine12 matches the weight of a neat radical roof to its resized native hook.
 // Fine13 uses a uniform round pen for loose mathematical strokes.
+// Fine14 takes the radical's pen weight from the writing around it in both modes.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -173,10 +174,11 @@ pub(crate) enum LayoutVersion {
     Fine11,
     Fine12,
     Fine13,
+    Fine14,
 }
 
 impl LayoutVersion {
-    pub(crate) const CURRENT: Self = Self::Fine13;
+    pub(crate) const CURRENT: Self = Self::Fine14;
 
     fn prefix(self) -> &'static [u8] {
         match self {
@@ -192,25 +194,35 @@ impl LayoutVersion {
             Self::Fine11 => b"panache-fine-11\0",
             Self::Fine12 => b"panache-fine-12\0",
             Self::Fine13 => b"panache-fine-13\0",
+            Self::Fine14 => b"panache-fine-14\0",
         }
     }
 
     pub(crate) fn for_document(text: &str, p: &Parameters) -> Self {
+        let has_radical = text.contains(['√', '∛', '∜']) || has_tex_command(text, &["sqrt"]);
         if p.math_writing_style == crate::MathWritingStyle::Loose {
             // Fine12 only changed neat roots. Loose edits saved before Fine13
             // use Fine11 geometry and the stroke edition encoded in their key.
             if p.fine_edit
                 && let Some(edits) = &p.fine_edits
-                && edits.key == layout_key(text, p, Self::Fine11.prefix())
             {
-                return Self::Fine11;
+                for version in [Self::Fine13, Self::Fine11] {
+                    if edits.key == layout_key(text, p, version.prefix()) {
+                        return version;
+                    }
+                }
             }
-            return Self::CURRENT;
+            return if has_radical {
+                Self::Fine14
+            } else {
+                Self::Fine13
+            };
         }
         if p.fine_edit
             && let Some(edits) = &p.fine_edits
         {
             for version in [
+                Self::Fine12,
                 Self::Fine11,
                 Self::Fine10,
                 Self::Fine9,
@@ -227,8 +239,8 @@ impl LayoutVersion {
                 }
             }
         }
-        if text.contains(['√', '∛', '∜']) || has_tex_command(text, &["sqrt"]) {
-            Self::Fine12
+        if has_radical {
+            Self::Fine14
         } else {
             Self::Fine11
         }
@@ -275,7 +287,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
     // Existing keys end in a boolean. Preserve them for old drafts, and keep
     // adjustments anchored to the glyph bounds of their original math style.
     if p.math_writing_style == crate::MathWritingStyle::Loose {
-        if version == LayoutVersion::Fine13.prefix() {
+        if version == LayoutVersion::Fine13.prefix() || version == LayoutVersion::Fine14.prefix() {
             hash.update(b"math-loose-7");
             return format!("{:x}", hash.finalize());
         }
@@ -421,6 +433,34 @@ mod layout_version_tests {
         params.fine_edits.as_mut().unwrap().key = fine8.clone();
         assert_eq!(document_key(text, &params), fine8);
         assert!(LayoutVersion::for_document("新内容", &params) == LayoutVersion::Fine11);
+    }
+
+    #[test]
+    fn surrounding_pen_roots_keep_saved_edits_in_both_styles() {
+        use crate::MathWritingStyle::{Loose, Neat};
+        for (style, previous) in [
+            (Neat, LayoutVersion::Fine12),
+            (Loose, LayoutVersion::Fine13),
+        ] {
+            let mut p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Parameters::default()
+            };
+            let text = "√(x)";
+            let old = layout_key(text, &p, previous.prefix());
+            let current = document_key(text, &p);
+            assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine14);
+            assert_ne!(old, current);
+            p.fine_edits = Some(Adjustments {
+                key: old.clone(),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(text, &p) == previous);
+            assert_eq!(document_key(text, &p), old);
+            p.fine_edits.as_mut().unwrap().key = current.clone();
+            assert_eq!(document_key(text, &p), current);
+        }
     }
 
     #[test]
