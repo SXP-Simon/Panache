@@ -122,6 +122,22 @@ async def verify(client, home):
             assert len([p for p in local.content if p.type == "image"]) == 2
             result[name + "_crop_size"] = meta["crop_image_size"]
         result[name] = bool(check)
+    # Page one has only text, even though this same section ends in a drawing.
+    saved = (await call(
+        client, "save_section", markdown="\n\n".join(["春夏秋冬"] * 12 + [diagram]),
+        paper_path=str(paper), paper_scene="photographed", paper_guides=guides,
+        style={"seed": 27, "font_size": 20},
+    )).structuredContent
+    key = {"draft_id": saved["draft_id"], "revision": saved["revision"]}
+    exported = (await call(client, "export_handwriting", **key, format="zip")).structuredContent
+    assert exported["pages"] > 1
+    first = (await call(client, "preview_handwriting", **key, view="image", page=1)).structuredContent
+    last = (await call(
+        client, "preview_handwriting", **key, view="image", page=exported["pages"],
+    )).structuredContent
+    assert "illustration_inspection" not in first, sorted(first)
+    assert "illustration_inspection" in last, sorted(last)
+    result["drawing_page"] = exported["pages"]
     result["moved_row_ratio"], result["uniform_scale_ratio"] = await moved_rows(client, paper, guides)
     with open_db(home) as db:
         assert db.execute("SELECT count(*) FROM review_observations").fetchone()[0] == initial + len(cases) + 2

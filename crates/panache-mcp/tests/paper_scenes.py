@@ -21,8 +21,9 @@ from zipfile import ZipFile
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from coursework_form import ink_mask
-from mcp_client import call, isolated_session
+from mcp_client import call, isolated_session, open_db
 from ruled_row_alignment import line_y
+from rsi_opt_in import session
 
 ROWS = ["春风入窗", "夏雨初晴", "秋叶满庭", "冬雪映月"]
 PHOTO_HINTS = {"photo_ink_preview_arguments", "paper_focus_check", "ruled_layout_guidance"}
@@ -176,6 +177,61 @@ async def run_case(client, home, name, kind, scene, expected, baseline):
             "save_photo_hints": hints, "calls": calls, **metrics}
 
 
+async def continued_photo(binary, home, preserve):
+    path = home / "faint-ruled.png"
+    paper, lines = paper_fixture("flat", path)
+    paper.point(lambda channel: 235 + channel * 20 // 255).save(path)
+    guides = [
+        {"row": row, "left": left, "right": right}
+        for row, (left, right) in enumerate(lines[1:])
+    ]
+    view = "image" if preserve else "review"
+    async with session(binary, home, preserve=preserve) as (client, _):
+        saved = (await call(
+            client, "save_section", markdown=ROWS[0], paper_path=str(path),
+            paper_scene="photographed", paper_guides=guides,
+            style={"font": "李国夫手写体.ttf", "font_size": 19, "seed": 35, "homework": True},
+        )).structuredContent
+        assert saved["paper"]["ruled"]
+        if focus := saved.get("paper_focus_check"):
+            assert focus["status"] == "insufficient_edge_support", focus
+        assert saved["photo_ink_preview_arguments"]["view"] == view
+        assert "ruled_row_check" in saved["ruled_layout_guidance"]
+
+        draft_id = saved["draft_id"]
+        continued = (await call(
+            client, "save_section", draft_id=draft_id, expected_revision=1, markdown=ROWS[1],
+        )).structuredContent
+        assert "paper_focus_check" not in continued
+        assert "ruled_row_check" in continued.get("ruled_layout_guidance", ""), continued
+        args = {"draft_id": draft_id, "revision": 2, "section": 2, "page": 1, "view": view}
+        assert continued["photo_ink_preview_arguments"] == args
+        preview = (await call(client, "preview_handwriting", **args)).structuredContent
+        assert "ruled_row_check" in preview
+        assert ("review_id" in preview) == (not preserve)
+
+        tuned = (await call(
+            client, "tune_handwriting", draft_id=draft_id, expected_revision=2,
+            paper_guides=[], changes={"font_size": 20},
+        )).structuredContent
+        assert tuned["fine_layout"] == "inspect_again"
+        assert tuned["fine_layout_guidance"]["arguments"] == {
+            "draft_id": draft_id, "revision": 3, "view": "layout",
+        }
+        assert f"view={view}" in tuned["ruled_layout_guidance"]
+        equal = (await call(
+            client, "tune_handwriting", draft_id=draft_id, expected_revision=3,
+            changes={"font_size": 20},
+        )).structuredContent
+        assert (equal["revision"], equal["changed"], equal["fine_layout"]) == (3, False, "preserved")
+        assert {"fine_layout_guidance", "ruled_layout_guidance"}.isdisjoint(equal)
+
+        with open_db(home) as db:
+            count = db.execute("SELECT count(*) FROM review_observations").fetchone()[0]
+        assert count == int(not preserve)
+        print(json.dumps({"case": "continued-photo", "mode": view, "checks": count}))
+
+
 async def main(binary, baseline, selected):
     # The explicit complex intent on a perfectly straight sheet tests intent
     # precedence independently of the heuristic and the guided photo scenario.
@@ -192,6 +248,15 @@ async def main(binary, baseline, selected):
         ("photo-guided", "photo", "photographed", "photographed"),
         ("blank-uncertain", "blank", None, "photographed"),
     ]
+    if not baseline and selected in {None, "continued-photo"}:
+        with TemporaryDirectory() as directory:
+            for preserve in (False, True):
+                home = Path(directory) / ("preserved" if preserve else "ordinary")
+                home.mkdir()
+                await continued_photo(binary, home, preserve)
+        if selected:
+            return
+
     if selected:
         cases = [case for case in cases if case[0] == selected]
         if not cases:
