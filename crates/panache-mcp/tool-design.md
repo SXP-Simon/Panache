@@ -97,7 +97,11 @@
 
 ## 怎样控制上下文和测量开销？
 
-Panache 通过 `tools/list` 提供 13 个工具。模型可以直接建稿、预览、导出。需要调参时再用 `describe_controls` 查排版、字体、墨迹、扰动、删除线或拍摄信息中的一组。客户端决定把哪些工具说明、图片和历史消息交给模型；支持分页或延迟加载的客户端可以按需取用。[MCP 工具规范](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) · [工具发现的设计背景](https://blog.modelcontextprotocol.io/posts/mcp-roadmap/) · [Claude Tool Search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool)
+Panache 的 `tools/list` 默认一次返回 20 个工具的名称、说明和输入 Schema。普通建稿、照片排版和旧稿查询共用这份清单。启动时设置 `PANACHE_MCP_RSI=1` 会额外公开 6 个实验工具及相关参数。
+
+支持延迟加载的宿主可以先读取清单，再按需把匹配工具的定义交给模型。加载以整项工具为单位，例如加载 `save_section` 就会取得它的全部说明和参数，包括照片底纸选项。初始化响应另附工作流程指令。宿主决定把哪些定义、指令、图片和历史消息交给模型。 [MCP 工具规范](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) · [工具发现的设计背景](https://blog.modelcontextprotocol.io/posts/mcp-roadmap/) · [Codex Tool Search](https://github.com/openai/codex/pull/29486) · [Claude Tool Search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool)
+
+需要调参时，用 `describe_controls` 按组查排版、字体、墨迹、扰动、删除线或拍摄信息。部分调用会按场景给出下一步，例如建稿时识别出有焦差信息的拍摄底纸，会返回建议的墨迹复查参数。
 
 - **找位置**用 `preview_handwriting(view="layout")`。默认一次取 12 个字形，最多 32 个，返回坐标和编号，不传图片。指定第 N 页时，引擎仍需从该节起点排到第 N 页。
 - **接着写**先用 `list_drafts` 找回稿件，再用 `read_section(view="summary")` 读版本和长度。普通 `read_section` 默认返回摘录，用 `attachment` 替换识别到的内嵌图片数据。要改原文，分页读 `view="source"`，以该视图的偏移量续读，避免把摘录里的占位符写回正文。
