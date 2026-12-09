@@ -346,7 +346,8 @@ pub struct Read {
     /// For a page review just before an addition: an exact, distinctive fragment of the added Markdown.
     /// Uses the revision immediately before its unique introduction; repeated introductions are ambiguous. Omit revision.
     pub before_text: Option<String>,
-    /// With view=review, retrieve one immutable measurement and its attributed feedback by ID instead of page.
+    /// Use with view=review and draft_id to retrieve a saved check and its attributed feedback.
+    /// Omit page, section and before_text.
     pub review_id: Option<String>,
     /// With trajectory, pass next_cursor to continue the same snapshot, including its filters. Omit offset.
     pub cursor: Option<String>,
