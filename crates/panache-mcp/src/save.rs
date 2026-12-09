@@ -112,7 +112,7 @@ fn prepare_and_save(state: &State, input: &Save, mut style: Option<Style>) -> Re
         "Markdown produced no printable text"
     );
     handwriting_core::validate_document(prepared, &Limits::default())?;
-    let paper = match (&input.paper_path, &style) {
+    let mut paper = match (&input.paper_path, &style) {
         (Some(path), Some(style)) => {
             ensure!(
                 matches!(style.paper, Paper::Plain),
@@ -199,16 +199,39 @@ fn prepare_and_save(state: &State, input: &Save, mut style: Option<Style>) -> Re
         saved["tex_package_warnings"] = json!(preparation.warnings);
         saved["tex_package_warning_count"] = json!(preparation.warning_count);
     }
-    if let Some(paper) = paper
-        && paper.layout.scene == PaperScene::Photographed
-        && let Some(focus) = paper.focus
-    {
-        let id = saved["draft_id"].as_str().expect("new draft ID");
-        let report = focus.report(id, 1, 1, 1, false);
-        state.paper_focus.remember(id, focus);
-        saved["photo_ink_preview_arguments"] = json!({"draft_id":id,"revision":1,"section":1,"page":1,
-            "view":if state.preserve_reviews {"image"} else {"review"}});
-        saved["paper_focus_check"] = report;
+    let focus = paper.as_mut().and_then(|p| p.focus.take());
+    let layout = paper
+        .as_ref()
+        .map(|p| &p.layout)
+        .or_else(|| previous.as_ref().and_then(|draft| draft.paper.as_ref()));
+    if let Some(layout) = layout.filter(|p| p.scene == PaperScene::Photographed) {
+        if layout.ruled || focus.is_some() {
+            saved["photo_ink_preview_arguments"] = json!({
+                "draft_id":saved["draft_id"],"revision":saved["revision"],
+                "section":saved["section"],"page":1,
+                "view":if state.preserve_reviews { "image" } else { "review" }
+            });
+        }
+        if let Some(focus) = focus {
+            let id = saved["draft_id"].as_str().expect("new draft ID");
+            let report = focus.report(id, 1, 1, 1, false);
+            state.paper_focus.remember(id, focus);
+            saved["paper_focus_check"] = report;
+        }
+        if layout.ruled {
+            let inspection = if state.preserve_reviews {
+                "用 view=image 检查成图"
+            } else {
+                "用 view=review 检查成图并记录检查单"
+            };
+            saved["ruled_layout_guidance"] = json!(format!(
+                "按最终版逐页{inspection}，再看 ruled_row_check 的原尺寸裁区。核对本行首笔、分项缩进、上下印线净空、当地格高和图形占格。线或端点缺少证据时对照原纸。确有贴线偏差且能量取原线时，用 tune_handwriting 的 paper_guides 传原线的真实左右端点，纸弯处按需加 via；重排后复查受影响页。"
+            ));
+        } else {
+            saved["placement_guidance"] = json!(
+                "未识别到可靠横线。若落字位置不明确，先确认想写在哪一侧、原纸方向及哪些区域要留白。已有落字区或用户已委托选位时，先用 view=image 核对成图。只有落字确实偏离目标且能量出书写基线时，才用 tune_handwriting 的 paper_guides 定位并复查。"
+            );
+        }
     }
     if let Some(search) = search {
         saved["experience_search"] = search;
@@ -308,7 +331,7 @@ pub(super) fn experience_topics(
     tags
 }
 
-fn saved_reply(mut saved: Value) -> CallToolResult {
+fn saved_reply(saved: Value) -> CallToolResult {
     let mut message = format!(
         "已保存稿件 `{}` 的第 {} 节，当前版本 **{}**。",
         saved["draft_id"].as_str().unwrap_or_default(),
@@ -339,18 +362,22 @@ fn saved_reply(mut saved: Value) -> CallToolResult {
     } else if saved["paper"]["scene"] == "artwork" {
         message.push_str("\n按创作用途排版。查看配色、笔画和留白时用 view=image。");
     }
-    if saved["paper"]["alignment"] == "unverified" && saved["paper"]["scene"] == "photographed" {
-        let hint = "未识别到可靠横线。无横线纸和画作均可继续使用。若落字位置不明确，先问用户想写在哪一侧、是否方便圈出区域，或哪些图案要留白。已有指定区域或用户已委托选位时，先核对成图。只有落字确实偏离目标且能量出书写基线时，才用 tune_handwriting 的 paper_guides 定位并复查。";
-        saved["placement_guidance"] = json!(hint);
+    if let Some(hint) = saved["placement_guidance"].as_str() {
         message.push('\n');
         message.push_str(hint);
     }
     if let Some(focus) = saved.get("paper_focus_check") {
-        message.push_str(&format!("\n底纸边缘原尺寸检查 {focus}。核对新增笔迹与原有印迹的反差时，调用 preview_handwriting {}，按 local_paper_ink_check 查看页首、过渡行与下方正文。", saved["photo_ink_preview_arguments"]));
+        message.push_str(&format!("\n底纸边缘原尺寸检查 {focus}。"));
     }
-    if saved["paper"]["ruled"] == true && saved.get("photo_ink_preview_arguments").is_some() {
-        let hint = "横线纸交付前按最终版本逐页复查。先看整页，再按 ruled_row_check 的行号看原尺寸裁图。检查正文是否逐行写在上下横线之间，首笔是否跟随本行左端，分项缩进是否一致。用当地格高比较上下字号，图前图后都要看。横线或端点缺少测量依据时，回看原纸。";
-        saved["ruled_layout_guidance"] = json!(hint);
+    if let Some(arguments) = saved.get("photo_ink_preview_arguments") {
+        let action = if saved.get("ruled_layout_guidance").is_some() {
+            "从此页开始检查"
+        } else {
+            "需要核对墨迹反差时"
+        };
+        message.push_str(&format!("\n{action}可用 preview_handwriting {arguments}；有 local_paper_ink_check 时按其裁区比较新笔迹与原有印迹。"));
+    }
+    if let Some(hint) = saved["ruled_layout_guidance"].as_str() {
         message.push('\n');
         message.push_str(hint);
     }

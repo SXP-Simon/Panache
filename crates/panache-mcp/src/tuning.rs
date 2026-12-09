@@ -1,4 +1,4 @@
-use crate::{Limits, State, Tune, controls, paper, reply};
+use crate::{Limits, PaperScene, State, Tune, controls, paper, reply};
 use anyhow::{Context, Result, ensure};
 use rmcp::model::CallToolResult;
 use serde_json::json;
@@ -88,6 +88,10 @@ pub fn apply(state: &State, mut input: Tune) -> Result<CallToolResult> {
             &draft.controls,
         )?)?)
     };
+    let was_ruled_photo = draft
+        .paper
+        .as_ref()
+        .is_some_and(|p| p.scene == PaperScene::Photographed && p.ruled);
     if let Some(guides) = &input.paper_guides {
         let paper = draft
             .paper
@@ -170,5 +174,33 @@ pub fn apply(state: &State, mut input: Tune) -> Result<CallToolResult> {
     if !keys.is_empty() {
         receipt["effective_changes"] = json!(delta);
     }
-    Ok(reply(format!("Saved revision {next}."), receipt))
+    let mut message = format!("Saved revision {next}.");
+    if !preserve_layout {
+        let guidance = "Open view=layout at the new revision for each affected section and page before selecting glyphs again.";
+        let arguments = json!({"draft_id":draft.id,"revision":next,"view":"layout"});
+        receipt["fine_layout_guidance"] = json!({
+            "guidance": guidance, "tool": "preview_handwriting", "arguments": arguments
+        });
+        message.push_str(&format!("\n{guidance} preview_handwriting {arguments}"));
+    }
+    if let Some(paper) =
+        paper.filter(|p| p.scene == PaperScene::Photographed && (p.ruled || was_ruled_photo))
+    {
+        let detail = if paper.ruled {
+            "Use ruled_row_check to inspect each affected page at native size."
+        } else {
+            "Check the restored placement against the original paper."
+        };
+        let view = if state.preserve_reviews {
+            "image"
+        } else {
+            "review"
+        };
+        let guidance = format!(
+            "After this calibration change, check every affected page of revision {next} with preview_handwriting(view={view}). {detail}"
+        );
+        message.push_str(&format!("\n{guidance}"));
+        receipt["ruled_layout_guidance"] = json!(guidance);
+    }
+    Ok(reply(message, receipt))
 }

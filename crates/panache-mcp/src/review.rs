@@ -191,25 +191,44 @@ pub fn photo_checks_preview(
     let Some(layout) = &draft.paper else {
         return Ok(data);
     };
-    let params = controls::parameters(draft, section, &draft.controls)?;
+    if !include_local_ink && !layout.ruled && sample.drawings.is_empty() {
+        return Ok(data);
+    }
     let mut finished = decode_page(png)?;
-    let paper = reference_paper(draft, finished.dimensions(), &params)?;
-    if params.transparent_background {
-        composite_on_paper(&mut finished, &paper, cancel)?;
+    let size = finished.dimensions();
+    if include_local_ink || layout.ruled {
+        let params = controls::parameters(draft, section, &draft.controls)?;
+        let paper = reference_paper(draft, size, &params)?;
+        if params.transparent_background {
+            composite_on_paper(&mut finished, &paper, cancel)?;
+        }
+        if include_local_ink
+            && let Some(e) = paper_ink::measure(sample, &paper, &finished, None, cancel)?
+        {
+            data.insert(
+                "local_paper_ink_check".into(),
+                paper_ink::report(&e, draft.id, draft.revision, section, page),
+            );
+        }
+        if layout.ruled {
+            let evidence = ruled_rows::measure(layout, sample, &paper, &finished, cancel)?;
+            let mut rows = ruled_rows::report(&evidence, draft.id, draft.revision, section, page);
+            rows["rows"] = evidence["rows"].clone();
+            data.insert("ruled_row_check".into(), rows);
+        }
     }
-    if include_local_ink
-        && let Some(e) = paper_ink::measure(sample, &paper, &finished, None, cancel)?
-    {
-        data.insert(
-            "local_paper_ink_check".into(),
-            paper_ink::report(&e, draft.id, draft.revision, section, page),
-        );
-    }
-    if layout.ruled {
-        let evidence = ruled_rows::measure(layout, sample, &paper, &finished, cancel)?;
-        let mut rows = ruled_rows::report(&evidence, draft.id, draft.revision, section, page);
-        rows["rows"] = evidence["rows"].clone();
-        data.insert("ruled_row_check".into(), rows);
+    let mut drawing_checks = json!({});
+    drawing::add_check(
+        &mut drawing_checks,
+        draft,
+        section,
+        page,
+        sample,
+        size,
+        None,
+    );
+    if let Some(check) = drawing_checks.get_mut("diagram_perspective_check") {
+        data.insert("diagram_perspective_check".into(), check.take());
     }
     Ok(data)
 }
