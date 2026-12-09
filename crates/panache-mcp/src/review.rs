@@ -6,7 +6,7 @@ mod paper_ink;
 mod ruled_rows;
 pub(crate) use consistency::{Bounds, TextSample};
 
-use crate::{controls, drafts::Snapshot, reply};
+use crate::{PaperScene, controls, drafts::Snapshot, reply};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use handwriting_core::{Cancellation, Limits, Parameters, export, imaging};
@@ -34,6 +34,18 @@ pub fn contains(poly: &[[i32; 2]], [x, y]: [f32; 2]) -> bool {
         .count()
         % 2
         == 1
+}
+
+pub(crate) fn add_photo_inspection_guidance(draft: &Snapshot<'_>, metadata: &mut Value) {
+    if draft
+        .paper
+        .as_ref()
+        .is_some_and(|p| p.scene == PaperScene::Photographed)
+    {
+        metadata["photo_inspection_guidance"] = json!(
+            "若无法查看返回的图片，请报告可用测量及其局限，例如净空、偏移或像素差。贴线观感、可读性、墨色和清晰度需要看图确认，请用户打开对应的预览或导出成品核对。"
+        );
+    }
 }
 
 const REVIEW_MAX_EDGE: u32 = 900;
@@ -497,6 +509,7 @@ pub fn page(
         metadata["photo_size"] = json!([w, h]);
         metadata["thumbnail_size"] = json!([result.width(), result.height()]);
         metadata["next_step"] = json!(next);
+        add_photo_inspection_guidance(draft, &mut metadata);
         if let Some(rows) = evidence.get("ruled_rows") {
             metadata["ruled_row_check"] =
                 ruled_rows::report(rows, draft.id, draft.revision, section, page);

@@ -183,10 +183,13 @@ pub fn apply(state: &State, mut input: Tune) -> Result<CallToolResult> {
         });
         message.push_str(&format!("\n{guidance} preview_handwriting {arguments}"));
     }
-    if let Some(paper) =
-        paper.filter(|p| p.scene == PaperScene::Photographed && (p.ruled || was_ruled_photo))
+    if !preserve_layout
+        && let Some(layout) = draft
+            .paper
+            .as_ref()
+            .filter(|p| p.scene == PaperScene::Photographed && (p.ruled || was_ruled_photo))
     {
-        let detail = if paper.ruled {
+        let detail = if layout.ruled {
             "Use ruled_row_check to inspect each affected page at native size."
         } else {
             "Check the restored placement against the original paper."
@@ -196,8 +199,13 @@ pub fn apply(state: &State, mut input: Tune) -> Result<CallToolResult> {
         } else {
             "review"
         };
+        let reason = if paper.is_some() {
+            "After this calibration change"
+        } else {
+            "After reflowing the draft"
+        };
         let guidance = format!(
-            "After this calibration change, check every affected page of revision {next} with preview_handwriting(view={view}). {detail}"
+            "{reason}, check every affected page of revision {next} with preview_handwriting(view={view}). {detail}"
         );
         message.push_str(&format!("\n{guidance}"));
         receipt["ruled_layout_guidance"] = json!(guidance);

@@ -202,6 +202,7 @@ fn render(
         let mut metadata = json!({"draft_id":draft.id,"revision":draft.revision,"section":number,"page_in_section":page,"cached":cached,
             "photo_size":size,"crop_bounds":bounds,"image_size":finished.dimensions()});
         finish.write_metadata(&mut metadata);
+        review::add_photo_inspection_guidance(&draft, &mut metadata);
         let mut result = reply(format!("PNG 导出效果，原图像素。{metadata}"), metadata);
         result.content.push(ContentBlock::image(
             STANDARD.encode(export::png(&finished)?),
@@ -336,6 +337,11 @@ fn image(
             message.push_str(&format!("\n{key} {value}"));
             data[key] = value;
         }
+    }
+    review::add_photo_inspection_guidance(draft, &mut data);
+    if let Some(guidance) = data["photo_inspection_guidance"].as_str() {
+        message.push('\n');
+        message.push_str(guidance);
     }
     let mut result = reply(message, data);
     result
