@@ -202,21 +202,20 @@ impl CreationStyle {
 pub struct Save {
     /// Bind this edit to the pending revise decision returned by advance_rsi_task.
     pub rsi_decision_id: Option<String>,
-    /// Optional absolute path to an image file readable on the computer running Panache. Imports and aligns the paper once.
-    /// A chat attachment or URL alone is not a file path. If the client cannot transfer the photo to that computer, explain this instead of guessing a path.
-    /// Use with the default plain preset. All revisions share the saved image.
+    /// Creation only. Absolute image path on the Panache server. Transfer chat attachments there first.
+    /// Use with the plain paper preset. The imported image is shared by all revisions.
     pub paper_path: Option<std::path::PathBuf>,
     /// When asked to write on the supplied sheet, pass its original file as paper_path and use photo (default).
     /// Keep the header, rulings and perspective even for PDF export. Use flatten for a requested straightened sheet;
     /// recreate a blank template only when requested.
     pub paper_mode: Option<PaperMode>,
-    /// Workflow for an imported background. Choose artwork for a designed composition,
-    /// clean_notes for an ordinary flat note, or photographed to match the original
-    /// perspective, light and focus. Omit to use the measured paper. Independent of paper_mode.
+    /// Requires paper_path at creation. Choose artwork for composition, clean_notes for a flat note
+    /// or clear scan, or photographed to match perspective, light and focus. Omit for automatic selection.
+    /// Independent of paper_mode.
     pub paper_scene: Option<PaperScene>,
-    /// Optional photo-space baselines overriding auto detection. Cover the writing area with 2..32 guides, first writable baseline row 0. On photographed ruled paper measure each visible writable line when possible. Keep the actual row numbers for skipped lines; their positions are interpolated.
+    /// Requires paper_path at creation. Override auto detection with 2..32 photo-space baselines from first to last writable row. Start at row 0; preserve the actual row numbers across gaps for interpolation.
     pub paper_guides: Option<Vec<Guide>>,
-    /// Original Markdown of just this section. A new section starts on a fresh page.
+    /// Nonempty Markdown for one section. Each section starts on a fresh page. Put literal TeX commands in backticks.
     /// In prose, put a space on both sides of `/` when it separates terms, as in `输入 / 输出` or `input / output`.
     /// For a stacked fraction, write `1/2` or `a/b` with no spaces around `/`.
     /// For a new labeled diagram use native source, for example:
@@ -228,9 +227,9 @@ pub struct Save {
     pub markdown: String,
     /// Omit to create a draft. Supply the returned ID to append or edit.
     pub draft_id: Option<String>,
-    /// Required when updating an existing draft.
+    /// Required current revision for an existing draft. Omit or pass 0 on creation.
     pub expected_revision: Option<u32>,
-    /// One-based. Omit to append.
+    /// One-based. Omit to append; a new draft starts at section 1.
     pub section: Option<u32>,
     /// Set only on creation.
     pub title: Option<String>,
@@ -242,7 +241,7 @@ pub struct Save {
     pub tex_packages: Option<Vec<crate::markdown::TexPackageChoice>>,
     /// For homework, including text alone, set homework=true. Omit font to use the bundled 李国夫手写体.ttf
     /// when available. Honor a named font, and use relaxed_handwriting=false for steadier letters if requested.
-    /// Set only on creation.
+    /// Creation only. Set transparent_background=true for a transparent ZIP PNG export.
     #[schemars(with = "Option<Style>")]
     pub style: Option<CreationStyle>,
 }
@@ -258,7 +257,8 @@ pub struct ReplaceText {
     pub old_text: String,
     /// Different whole line. Normally use 1–160 letters (including Han characters), digits or interior ASCII spaces.
     pub new_text: String,
-    /// Set true on a suggested retry for a long line or ordinary punctuation. Uses stored source and preserves image data.
+    /// Set true only when the result requests a retry for long lines or ordinary punctuation. Preserves embedded images.
+    /// The section must consist of blank-line-separated single plain-text lines or standalone embedded images.
     #[serde(default)]
     pub retry_plain: bool,
 }
@@ -288,8 +288,7 @@ pub struct Tune {
     #[serde(default)]
     pub preserve_local_adjustments: bool,
     /// Replace the writing area with 2..32 photo-space baselines from first to last writable row. On ruled paper trace both actual ends per row; on unruled paper choose the intended field. Pass [] to restore the original import calibration. Existing text is reflowed.
-    /// Setting guides (including []) clears saved top_margin, bottom_margin, left_margin, right_margin, and text line_spacing unless those keys are included in changes in the same call.
-    /// To keep specific overrides, resend only their approved saved values in changes; omit them to inherit from the paper. Restoring those numbers still reflows hand-placed text. If its placement must stay, also set preserve_local_adjustments=true. If refused, leave the draft as it is.
+    /// Including [] clears saved top_margin, bottom_margin, left_margin, right_margin and line_spacing unless resent in changes. Resending them still reflows text. Set preserve_local_adjustments=true to reject a change that would drop manual placement.
     pub paper_guides: Option<Vec<Guide>>,
     /// Import an absolute local TTF/OTF file into this draft. Its bytes are retained across restarts.
     pub font_path: Option<std::path::PathBuf>,
@@ -341,7 +340,7 @@ pub enum LastPage {
 #[serde(deny_unknown_fields)]
 pub struct Read {
     /// With view=review, retrieve the most recently recorded full-page measurement at this one-based
-    /// page, or "last" to paginate the selected section at the same revision. With "last" or before_text,
+    /// page, or "last" to repaginate the selected section with the current environment. This cannot identify its historical last page. With "last" or before_text,
     /// specify the section containing the requested body in a multi-section draft. Omit review_id.
     pub page: Option<ReviewPage>,
     /// For a page review just before an addition: an exact, distinctive fragment of the added Markdown.
@@ -356,6 +355,7 @@ pub struct Read {
     /// Default excerpt omits inline image bytes; summary omits text; source reads exact Markdown.
     /// In text views, style is the creation style and controls contains revision overrides.
     /// For effective math_writing_style use describe_controls(group="typography", draft_id, revision).
+    /// For paged source, pass the returned revision with next_offset.
     pub view: Option<ReadView>,
     pub draft_id: String,
     /// Omit for latest.
@@ -417,14 +417,15 @@ pub struct Nudge {
     pub whole_drawing: bool,
     /// For a named text target, send its intended glyph text in ids order (one exact string per ID). A mismatch rejects the whole edit. For repeated text, use nearby words or position to select the occurrence.
     pub expected_texts: Option<Vec<String>>,
-    /// Move this selection as a group so its mean glyph center lands at [x,y] on the preview. Use separately from dx, dy and shape.
+    /// Move this selection as a group so its mean glyph center lands at [x,y] in native output image pixels. Use separately from dx, dy and shape.
     pub place_center: Option<[u32; 2]>,
-    /// Place one source line along a worksheet baseline, preserving letter proportions, spacing, and baseline offsets in paper space. Use separately from other geometry changes.
+    /// Place one source line along a baseline measured in native image pixels, preserving proportions and spacing in paper space. Replaces prior warps. Use separately from other geometry changes.
     pub natural_line: Option<NaturalLine>,
-    /// Exact stretch to the original block's TL,TR,BR,BL image destinations (for a 90° counterclockwise sidebar: BL,TL,TR,BR of the field). Use only for intentional four-corner warping. Replaces prior geometry.
+    /// Stretch to TL,TR,BR,BL destinations in native image pixels (90° counterclockwise field: BL,TL,TR,BR). Use only for intentional four-corner warping. Replaces prior geometry.
     pub target_quad: Option<[[u32; 2]; 4]>,
-    /// Absolute offsets in pixels from the original glyph position. Omitted fields retain their values.
+    /// Absolute horizontal offset from the original position in paper-space pixels. Omission retains the saved offset.
     pub dx: Option<i32>,
+    /// Absolute vertical offset from the original position in paper-space pixels. Omission retains the saved offset.
     pub dy: Option<i32>,
     /// Percent of original size, 50..200.
     pub scale: Option<u8>,
@@ -463,7 +464,7 @@ pub struct Preview {
     pub compare_revision: Option<u32>,
     /// Pin the earlier stored full-page check by ID. Requires view=review and compare_revision, without a region. The check must belong to that earlier revision, draft, section and page.
     pub before_review_id: Option<String>,
-    /// 3..32 vertices in native output image pixels, origin top left. Layout selects glyph centers. Review measures the polygon and shows its bounding crop.
+    /// 3..32 vertices in native output image pixels, origin top left. Layout selects glyph centers; review measures the polygon and shows its bounding crop. Image crops require export_blur_px=0 (clear) or the finish being compared.
     pub region: Option<Vec<[i32; 2]>>,
     /// With review, region and compare_revision, mark the original position of moved content. The crop covers both polygons; differences outside their union cover the rest of the page.
     pub previous_region: Option<Vec<[i32; 2]>>,
@@ -471,17 +472,18 @@ pub struct Preview {
     pub illustrations_only: Option<bool>,
     /// Layout: whole drawings only, including native diagrams and raster illustration roots.
     pub drawings_only: Option<bool>,
-    /// "image" (default), "paper" for saved stationery, "layout" for glyph geometry, or "review" for appearance evidence.
-    /// For a hand-drawn diagram, compare its lines with nearby writing in a small review region at the same zoom.
+    /// image (default) renders without filing a check. paper returns saved stationery. layout returns glyph IDs and geometry. review returns appearance evidence and files a check only for a full page without compare_revision, when permitted.
     pub view: Option<PreviewView>,
     /// For image (the default): render the page again instead of reusing its cached PNG,
     /// e.g. after replacing a configured font file. Does not change the draft or file a review.
     #[serde(default)]
     pub fresh: bool,
-    /// Layout mode: start index and number of glyphs (default 12, max 32).
+    /// Zero-based start index for layout glyphs or cross-version review edits.
     pub offset: Option<usize>,
+    /// Layout: 1..32 glyphs (default 12). Stored review comparison: 1..50 edit actions (default 20).
     pub limit: Option<usize>,
     pub draft_id: String,
+    /// Omit to use the current revision.
     pub revision: Option<u32>,
     /// Section number (one-based). Defaults to the first section.
     pub section: Option<u32>,
@@ -495,8 +497,9 @@ pub struct Export {
     /// For an RSI delivery, use the task ID from export_arguments. The task must have a selection.
     /// Omit revision to use that selection automatically. A supplied revision must match it.
     pub rsi_task_id: Option<String>,
+    /// Revision to deliver. Omit for the latest saved revision, or the task selection for RSI.
     pub revision: Option<u32>,
-    /// PDF includes the paper. ZIP contains page PNGs and respects the transparent_background ink control.
+    /// PDF (default) includes the paper. For transparent ZIP page PNGs, set style.transparent_background at creation or changes.transparent_background in tune_handwriting.
     pub format: Option<Format>,
     /// ZIP only. Gaussian blur sigma in original image pixels, 0..2 (default 0). Softens the whole finished page, including photographed paper, for this export only.
     #[schemars(range(min = 0, max = 2))]

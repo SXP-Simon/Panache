@@ -343,35 +343,20 @@ impl ServerHandler for Panache {
 
     fn get_info(&self) -> rmcp::model::ServerConfig {
         use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
-        let instructions = concat!(
-            "When someone only asks for handwriting help, use the text or photo already supplied. If the outcome is unclear, offer only relevant examples: a printable page, writing on their own sheet, or just the ink to paste elsewhere. Ask one short question, inviting them to paste missing text in the same turn. Skip this choice for a clear request. ",
-            "For an undecided layout show one page with view=image. Invite a concrete change such as larger writing or lighter ink. After feedback show the revised page and export the version the user chose. ",
-            "If a required area of a photo is outside the frame, or blur, occlusion or perspective prevents locating it, identify that area before drafting. ",
-            "Ask for a photo clearly showing it or permission to fill only visible areas; wait before saving or trial placement. If partial work was requested, proceed there. ",
-            "When the user identifies the purpose of an uploaded sheet, pass paper_scene: artwork for composition, clean_notes for a flat note or clear scan, photographed for matching a physical photo. Otherwise omit it and follow paper.scene from save_section. conservative_fallback means the evidence was inconclusive. ",
-            "For clean_notes, save and export; preview if requested or placement is uncertain. Keep the first result when it fits. For artwork or social copy, choose the requested ink, font and composition. For ink alone set style.transparent_background=true on creation and export format=zip. A style comparison is optional. ",
-            "Use search_homework_experience with the user's original words when the selected homework workflow offers experience_search. Apply validated rules within their scope. Recheck the affected location after an edit. When export returns experience_reflection, consider only lessons supported by existing evidence. ",
-            "When a published homework export offers experience_validation and its matched_tags concern the work you just checked, call its read_candidate tool to check scope. If work you already observed directly tests the rule, call validate_homework_experience with the offered delivery and review references, kind, passed and a concrete observation. This check is optional for delivery and separate from deciding whether to record a new lesson. Skip unrelated or inconclusive cases and deliver the published file. Never apply a candidate to this assignment or change, re-review, or re-export the draft for validation. \x20",
-            "For a school assignment, even text alone, set style.homework=true on creation; omit font unless the user specifies one. For math, set style.math_writing_style=loose for scratch calculations or hurried lecture notes, neat for a clean copy or handout. Use style.ink_thickness for a heavier or lighter pen across text and math. On an existing draft set either field under tune_handwriting.changes. For general letter variation (字稍微草一点), inspect describe_controls(group=variation). For requested crossed-out mistakes (涂改痕迹), inspect group=strike. ",
-            "Standard TeX needs no package selection. For unfamiliar disciplinary notation, use list_tex_packages by topic or command before saving. New drafts enable default built-ins; [] disables extensions. Only query configured custom packages when the user asks to use them. Keep literal commands in Markdown backticks. Existing drafts keep their saved definitions. ",
-            "English letters and digits follow the main font by default. Leave Latin controls unset unless the user requests a different look for them or dislikes how they appear. For a font comparison, show the labeled images from list_fonts(sample=...) on the actual draft paper and mixed text. A paper_path must be readable on the server computer. For a chat photo, use client transfer or run Panache on the computer with the photo. Ask for the missing file only if needed. ",
-            "For print-and-report, export once and report review.unreviewed_pages. Look up existing receipts with read_section(view=review); full-page preview_handwriting(view=review) files a check. Last-page lookups use current pagination and cannot confirm the historical last page. Follow photo_appearance.preview_arguments for a native detail crop. ",
-            "For photographed ruled paper, check the final revision page by page against the original. Use ruled_row_check for each row's start, indent, ink clearance, local letter height and diagram reservations. If placement drifts, measure the real line endpoints for paper_guides, reflow and recheck affected pages. ",
-            "For new labeled diagrams use the native [flowchart] example in save_section.markdown. On photos use diagram_perspective_check to compare the entire drawing and its labels with the local paper plane. Adjust only when the difference is visible and the correction can be measured. ",
-            "For realistic ink, use the relevant paper_focus_check and local_paper_ink_check crops to compare added strokes and printed marks across light and focus changes. Follow png_finish_comparison if returned. Plain PNGs need no blur. For requested light uniform softness start at export_blur_px=0.6; preview directional export_blur_gradient at both anchors and between them before exporting the same finish. If the host cannot see the image, report the measurements and ask the user to inspect it before judging its appearance. ",
-            "On forms and artwork, honor the specified or delegated placement, including field orientation and printed labels. ",
-            "If the intended writing area is ambiguous, ask which field to fill or leave clear. ",
-            "Photo coordinates use native output pixels; local dx/dy use paper-space pixels. ",
-            "Inspect appearance with view=image; revisit actions with read_section(view=trajectory)."
-        );
-        let draft_intent = "First identify the source of the work. When the user supplies text or a problem to write out and asks to see page one, they mean the first page of the new output. Call save_section first (style.homework=true for a new assignment), then preview the returned draft_id. Look up a saved draft only when the user refers to one, even if an existing draft resembles the supplied text. ";
         let mode = if self.0.preserve_reviews {
-            "This connection preserves stored reviews. Use view=image to inspect and export_handwriting to print. "
+            "This connection preserves stored reviews and feedback. You can still edit drafts. Inspect with preview_handwriting(view=image), look up checks with read_section(view=review), and deliver with export_handwriting. "
         } else {
-            "When correcting ordinary homework, obtain the original revision's full-page review (preview_handwriting view=review) before editing; keep its review_id and any relevant region so you can inspect the same place afterward. "
+            ""
         };
+        let instructions = concat!(
+            "If a required area is outside the frame or blur, occlusion or perspective prevents locating it, ask for a clearer photo or permission to fill only visible areas and wait before saving. If partial work was requested, proceed. For a form or artwork with ambiguous placement, ask which field to fill or leave clear. To write on a chat photo, transfer the original to the computer running Panache before passing its paper_path. If transfer is unavailable, ask for a file Panache can read. ",
+            "For new text or a problem the user wants to see on page one, call save_section(style.homework=true for an assignment), then preview the returned draft. For a request about existing work, locate it with list_drafts and read_section. ",
+            "If the intended result is unclear, offer only relevant choices such as a printable page, writing on their own sheet or ink to paste elsewhere. Ask one short question for missing information. Skip this choice for a clear request. ",
+            "If the layout is undecided, show one page with view=image, invite a change such as larger writing or lighter ink, and export the version the user chose. ",
+            "Before using unfamiliar notation, check list_tex_packages. Pass [] to disable TeX extensions. Use style.math_writing_style=loose for math scratch work or neat for a clean copy. For casual lettering use describe_controls(group=variation); for occasional crossed-out mistakes use group=strike."
+        );
         let rsi = if self.0.rsi_enabled {
-            " For a requested iterative policy experiment, use start_rsi_task after creating the initial draft. The host model chooses and explains each bounded action using the pinned policy and actual preview evidence."
+            " For a requested iterative policy experiment, use start_rsi_task after saving the initial draft."
         } else {
             ""
         };
@@ -380,7 +365,7 @@ impl ServerHandler for Panache {
                 "panache-mcp",
                 handwriting_core::app_version(),
             ))
-            .with_instructions(format!("{mode}{draft_intent}{instructions}{rsi}"))
+            .with_instructions(format!("{mode}{instructions}{rsi}"))
     }
 }
 
@@ -514,7 +499,7 @@ impl Panache {
 
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
-        description = "List groups with {}. Pass group for fields, units, ranges and choices; add draft_id for effective values (optional revision). Use layout for text spacing and geometry, tune_handwriting.paper_guides for measured stationery lines, variation for loose writing, strike for occasional crossed-out mistakes, ink for whole-draft stroke thickness and typography for math_writing_style, Latin font, scale and digits."
+        description = "Discover handwriting control groups with {}. Select a group for fields, units, ranges and choices, or add draft_id and optional revision for effective values. Groups include layout (spacing and geometry), variation (casual handwriting), strike (crossed-out mistakes), ink and typography (math strokes and Latin fonts)."
     )]
     fn describe_controls(&self, Parameters(input): Parameters<Describe>) -> CallToolResult {
         tool_result((|| {
@@ -572,7 +557,7 @@ impl Panache {
     }
 
     #[tool(
-        description = "Revise a draft's controls, font_path or paper_guides. For hurried math strokes pass changes.math_writing_style=loose; for a clean copy use neat. If the user wants earlier hand-placed text kept in place, pass preserve_local_adjustments=true on this call. Ink-only changes keep placement. Map the writing area onto the first/last writable baselines even on artwork or unruled paper. After a font, size or guide change, inspect the new layout and ruled_row_check on lined paper. Use view=image to inspect without filing a check."
+        description = "Revise whole-draft handwriting controls, font or paper guide calibration. Use adjust_glyphs for a selection on one page. Font, size and guide changes can reflow text; inspect the new layout before using glyph IDs. An obsolete expected_revision rejects the edit. Before editing ordinary homework, keep the original review_id: call preview_handwriting(view=review) on the full page if this connection allows filing checks."
     )]
     async fn tune_handwriting(&self, Parameters(input): Parameters<Tune>) -> CallToolResult {
         let state = self.0.clone();
@@ -591,7 +576,7 @@ impl Panache {
 
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
-        description = "Search bundled, personal and system fonts. Set include_sample_guidance=false when only looking up an already approved font. To compare fonts on the saved paper, pass sample with draft_id, one or two candidate IDs and an optional native-pixel crop. The current image retains local edits. Candidates reflow, so check which words occupy the same region. Samples show the paper even for transparent PNG drafts. Returns labeled images and tune_handwriting arguments without editing the draft."
+        description = "Search bundled, personal and system fonts. Compare candidate typefaces on a saved draft with sample to get labeled images and tune_handwriting arguments. Samples include the paper and do not edit the draft."
     )]
     async fn list_fonts(
         &self,
@@ -652,7 +637,7 @@ impl Panache {
     }
 
     #[tool(
-        description = "Create a draft from text or a problem supplied in chat. To show its first page, save first, then preview. Saves Markdown without rendering. Use standard TeX without selecting packages. For unfamiliar subject-specific notation, call list_tex_packages by topic or command before saving and check its example and default_enabled flag. Omit tex_packages to use defaults. Select a custom ID at creation only when the user asks for their configured package. Keep commands meant to be copied verbatim in backticks. If a command is unavailable, do not guess a package or change settings. For schoolwork with or without a photo, set style.homework=true. For a math scratchpad, set style.math_writing_style=loose. Choose neat for a clean copy. Use replace_section_text for a local change in a wholly plain section. For a section with formulas, code or other markup, read the exact source before updating. For new flowcharts use \\begin{circuitikz}[flowchart] with node[rectangle], node[diamond] or node[circle] and \\draw[->] connections. The labels and outlines use the manuscript pen. Keep the diagram at natural scale. On a photo inspect diagram_perspective_check: compare its whole frame and labels with the local paper plane, both across and down the sheet, as well as their pen weight. On creation, optionally import a local stationery image with paper_path. Use paper_scene for a stated intent, or omit for automatic routing. For a transparent lettering asset set style.transparent_background=true. Append or revise a section with expected_revision. Each section starts a new page. Keep the returned draft_id and revision. Returns detected paper.alignment."
+        description = "Create a handwriting draft from Markdown, append a section or replace a section at expected_revision. On creation use paper_path for a local stationery image and paper_scene to select its workflow. Returns the draft ID and revision without rendering. Use replace_section_text for a local change in a plain section; read exact source before editing markup. Before replacing a section in ordinary homework, keep the original review_id: call preview_handwriting(view=review) on the full page if this connection allows filing checks."
     )]
     async fn save_section(&self, Parameters(input): Parameters<Save>) -> CallToolResult {
         tool_result(save::run(self, input).await)
@@ -660,7 +645,7 @@ impl Panache {
 
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
-        description = "Discover TeX capabilities before saving unfamiliar notation. With no query, list built-in package IDs, short purposes and default flags. Search by a topic fragment, ID or command for a usage example. Leave tex_packages omitted for default built-ins and ordinary TeX. Use include_custom=true only when the user asks for their configured custom packages. A matching custom command returns its spelling and argument syntax. An unconfigured file or an empty match is a reason to ask the user or use an already approved standard equivalent. This tool accepts no file paths and changes no settings."
+        description = "Discover TeX package IDs, default flags and syntax examples before saving unfamiliar notation. Search by topic, ID or command. Omit the query to list built-ins. Enable include_custom only when asked for configured custom packages. Accepts no file paths and changes no settings."
     )]
     async fn list_tex_packages(
         &self,
@@ -681,7 +666,7 @@ impl Panache {
     }
 
     #[tool(
-        description = "Replace one whole line in an existing section at its current revision without resending Markdown or inline images. The entire section must consist of blank-line-separated blocks: single lines of letters (including Han characters), digits and interior ASCII spaces, or validated standalone embedded images. Skip this shortcut for sections containing formulas, code, headings or other formatting. On refusal follow the recovery instructions. Retry only when the result requests retry_plain=true."
+        description = "Replace one whole line in a plain section at expected_revision without resending source or embedded images. For formulas, code, headings or other markup use save_section with exact source. Retry only when the result requests retry_plain=true. Before editing ordinary homework, keep the original review_id: call preview_handwriting(view=review) on the full page if this connection allows filing checks."
     )]
     async fn replace_section_text(
         &self,
@@ -692,7 +677,7 @@ impl Panache {
 
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
-        description = "Look up saved drafts across sessions when the user wants to find, list, or resume earlier work. When the user supplies a problem to write out and wants to see page one, call save_section directly even if other drafts exist. Returns up to 20 summaries, newest creations first. Continue with before_draft_id=next_before_draft_id when returned."
+        description = "Find or resume existing drafts across sessions. Returns up to 20 summaries, newest creations first, with a cursor for the next page."
     )]
     fn list_drafts(&self, Parameters(input): Parameters<List>) -> CallToolResult {
         tool_result(self.0.drafts.list(&input).map(|result| {
@@ -718,7 +703,7 @@ impl Panache {
 
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
-        description = "Read saved checks without filing one: view=review with review_id (检查单号), or section and page at a revision (default: current). For a check before added text, pass its literal before_text and section; page=\"last\" repaginates the old revision with the current environment. It cannot confirm the original last page. On a miss use IDs in other_recorded_reviews to read known checks. Cite review_id and receipt_summary or report no_recorded_review. Stored measurements and feedback belong to that version. Use view=trajectory for edits and evidence across versions; filter section and feedback_origin=user_quote for events[].details.text. Text views: excerpt (default, omits image data), summary (includes saved TeX package IDs), source (exact Markdown). When paging through one source revision, pass the revision returned by the first source page on every subsequent page together with its next_offset."
+        description = "Read saved checks and feedback by review_id or page without filing a check. Use page=\"last\" to repaginate with the current environment; use review_id to pin a historical check. Use trajectory for edits, annotations and evidence across versions. Text views include excerpt, summary and exact Markdown source."
     )]
     async fn read_section(
         &self,
@@ -781,7 +766,7 @@ impl Panache {
 
     #[tool(
         annotations(open_world_hint = false),
-        description = "Use view=image to see the page without filing a check. On the photographed workflow, ruled_row_check compares visible ink with the rulings when available. A full-page view=review without compare_revision renders and records a check. To look up an existing check without rendering use read_section(view=review, section, page). view=review returns paper, finished appearance, overlay and full-page evidence. For a diagram on photographed paper, open diagram_perspective_check in review to compare the current four corners with the local paper axes. Its layout_arguments identify the whole drawing. To adjust only new ink on a photo, use full-page view=review; if photo_ink_adjustment is returned, pass its describe_arguments unchanged to describe_controls (group=ink), compare native crops, and preserve the print. Only when the requested PNG finish can soften both paper and ink, set export_blur_px for uniform softness or export_blur_gradient for two full-page focus anchors in image view. Use the same finish for ZIP. Add region for a 1:1 crop. Open the supplied crop arguments at native size before adjusting softness. With compare_revision and no region it reads stored data, review IDs, intervening edits and limitations. Add before_review_id to pin the earlier stored check for that draft, revision, section and page. With region it rerenders labeled crops in the current environment using native image coordinates and measures visible changes. The crops do not contain archived pixels. Add compare_revision for paired before/after and previous_region for the old location of moved content. Use a separate region to inspect protected content. view=layout returns glyph IDs and base boxes [x,y,width,height], paginated by offset/limit. Use region to select current glyph centers. drawings_only selects native diagrams and whole raster drawings. illustrations_only selects raster units including independently editable details. Edit its Markdown to change a label. Projected layouts include base photo_quad (TL,TR,BR,BL) and photo_baseline. view=paper returns the saved background."
+        description = "Inspect a page: image shows the finished page without filing a check; paper shows the saved background; layout returns glyph IDs and geometry; review returns appearance evidence. An eligible full-page review files a check; crops and comparisons do not file a check. To adjust only new ink on a photo, use full-page view=review and pass returned describe_arguments unchanged to describe_controls (group=ink). If the PNG finish can soften both paper and ink, compare the finish in image view and use the same version and settings for ZIP."
     )]
     async fn preview_handwriting(
         &self,
@@ -809,7 +794,7 @@ impl Panache {
     }
 
     #[tool(
-        description = "Adjust selected glyphs by IDs from this section/page's layout at the same revision. For worksheet lettering use natural_line with two image points on the writing baseline. It preserves original letter proportions and spacing in paper space, replaces prior warps, and leaves unused row width blank. Use one uniform size across related rows. For an entire diagram on a photo, inspect diagram_perspective_check first. Use whole_drawing=true with its single root ID and place_center to translate all parts, or target_quad when four measured corners require a correction. Use target_quad only for an intentional exact four-corner warp. Offsets and per-glyph shape are in paper space. After an intervening edit, read the latest layout and locate the intended glyph again; do not reuse old IDs by changing only expected_revision."
+        description = "Revise selected glyphs or one whole drawing on a page using its layout IDs and revision. Use tune_handwriting for whole-draft changes. A revision conflict rejects the edit; read the latest layout and locate the glyphs again after edits. Before editing ordinary homework, keep the original review_id: call preview_handwriting(view=review) on the full page if this connection allows filing checks."
     )]
     async fn adjust_glyphs(
         &self,
@@ -876,7 +861,7 @@ impl Panache {
     }
 
     #[tool(
-        description = "Export a revision in section order as PDF (default, includes paper) or ZIP of PNGs. For print-and-report, return the path, page count, review.unreviewed_pages and any pixel mismatch or comparison limitation in the receipt. To look up a listed page use read_section(view=review); only a requested new check needs preview_handwriting(view=review) at the exported revision. ZIP supports uniform export_blur_px or directional export_blur_gradient as shown in preview_handwriting. For transparent PNGs set style.transparent_background=true on creation (or tune transparent_background on an existing draft), then export ZIP. For clients that can receive embedded files, request include_file. An embedded resource URI is not a user-visible download URL. The returned path is local to the computer running Panache. With only this path, tell the user in their language: 'On the computer running Panache, open this file: <path>'. Put the path in inline code, never in a download link. If the chat host confirms a visible attachment, point to that attachment instead; if its receipt gives a download URL, include that exact URL in the final reply."
+        description = "Deliver a saved revision as PDF for printing or ZIP of PNGs, including transparent ink assets. For print-and-report, report page count, unreviewed pages and pixel or comparison limitations. Use read_section to look up checks; request new ones only when needed. Pass include_file for supported host attachments. Return a host-confirmed attachment or its exact download URL when available. Otherwise give the server-local path in inline code and tell the user to open it on the computer running Panache."
     )]
     async fn export_handwriting(
         &self,
