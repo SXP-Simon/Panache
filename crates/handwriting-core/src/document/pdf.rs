@@ -34,7 +34,12 @@ struct Line {
     bounds: Rect,
     height: f64,
     angle: i32,
+    row: usize,
 }
+
+// Keep plausible gutters separate until repeated prose and table rules have
+// decided whether they are columns. Ordinary word gaps are rejoined below.
+const COLUMN_GAP: f64 = 1.5;
 
 struct Collector {
     letters: Vec<Letter>,
@@ -389,7 +394,7 @@ fn lines(mut letters: Vec<Letter>) -> Vec<Line> {
     }
     attach_scripts(&mut rows);
     let mut result = Vec::new();
-    for mut row in rows {
+    for (row_index, mut row) in rows.into_iter().enumerate() {
         row.sort_by(|a, b| a.u.total_cmp(&b.u));
         let mut line: Option<Line> = None;
         for letter in row {
@@ -400,7 +405,7 @@ fn lines(mut letters: Vec<Letter>) -> Vec<Line> {
                 letter.v + letter.height * 0.2,
             );
             if let Some(current) = line.as_mut()
-                && letter.u - current.bounds.x1 <= letter.height * 2.5
+                && letter.u - current.bounds.x1 <= letter.height * COLUMN_GAP
             {
                 let gap = letter.u - current.bounds.x1;
                 if gap > letter.height * 0.15
@@ -422,6 +427,7 @@ fn lines(mut letters: Vec<Letter>) -> Vec<Line> {
                     bounds,
                     height: letter.height,
                     angle: letter.angle,
+                    row: row_index,
                 });
             }
         }
@@ -536,7 +542,9 @@ fn reading_order(mut lines: Vec<Line>, grid_rules: &[Rect], depth: usize) -> Str
     lines.sort_by(|a, b| {
         a.angle
             .cmp(&b.angle)
-            .then(a.bounds.y0.total_cmp(&b.bounds.y0))
+            // Glyph tops vary with font size. The baseline grouping from lines()
+            // preserves each row's left-to-right order across candidate gutters.
+            .then(a.row.cmp(&b.row))
             .then(a.bounds.x0.total_cmp(&b.bounds.x0))
     });
     // Separate a full-width heading/footer only when the body has repeated paired
@@ -547,8 +555,9 @@ fn reading_order(mut lines: Vec<Line>, grid_rules: &[Rect], depth: usize) -> Str
             .enumerate()
             .filter_map(|(index, pair)| {
                 let [left, right] = pair else { return None };
-                ((left.bounds.y0 - right.bounds.y0).abs() < left.height.min(right.height) * 0.3
-                    && right.bounds.x0 - left.bounds.x1 > left.height.max(right.height) * 4.0
+                (left.row == right.row
+                    && right.bounds.x0 - left.bounds.x1
+                        > left.height.max(right.height) * COLUMN_GAP
                     && substantial(&left.text)
                     && substantial(&right.text))
                 .then_some(index)
@@ -632,15 +641,29 @@ fn reading_order(mut lines: Vec<Line>, grid_rules: &[Rect], depth: usize) -> Str
             reading_order(right, grid_rules, depth + 1)
         );
     }
-    lines
-        .iter()
-        .map(|line| line.text.trim())
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut text = String::new();
+    for (index, line) in lines.iter().enumerate() {
+        if index > 0 {
+            let previous = &lines[index - 1];
+            // A gap considered as a possible gutter may still be ordinary
+            // spacing when there is insufficient evidence for prose columns.
+            let same_row = previous.row == line.row
+                && line.bounds.x0 - previous.bounds.x1 <= line.height * 2.5;
+            if !same_row {
+                text.push('\n');
+            } else if !(text.chars().next_back().is_some_and(cjk)
+                && line.text.trim().chars().next().is_some_and(cjk))
+            {
+                text.push(' ');
+            }
+        }
+        text.push_str(line.text.trim());
+    }
+    text
 }
 
 fn column_split(lines: &[Line], grid_rules: &[Rect]) -> Option<f64> {
-    // A wide empty gutter and several substantial lines on each side distinguish prose
+    // An empty gutter and several substantial lines on each side distinguish prose
     // columns from most short table cells. Ambiguous layouts retain row order.
     if lines.iter().all(|line| line.angle == lines[0].angle) && lines.len() >= 6 {
         let mut intervals: Vec<_> = lines
@@ -667,7 +690,7 @@ fn column_split(lines: &[Line], grid_rules: &[Rect]) -> Option<f64> {
         let total: usize = intervals.iter().map(|interval| interval.2).sum();
         let mut before = intervals[0].2;
         for &(left, end, substantial) in &intervals[1..] {
-            if left - right > height * 4.0 && before >= 3 && total - before >= 3 {
+            if left - right > height * COLUMN_GAP && before >= 3 && total - before >= 3 {
                 let split = (left + right) * 0.5;
                 // A ruled table blocks only a gutter that crosses that table. A
                 // small table in the right column must not disable the whole page.

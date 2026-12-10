@@ -106,6 +106,77 @@ fn well_separated_prose_columns_are_read_down_each_column() {
 }
 
 #[test]
+fn narrow_prose_gutters_preserve_columns_even_when_painted_column_by_column() {
+    for gutter in [20, 40] {
+        for heading in [false, true] {
+            let mut stream = String::new();
+            if heading {
+                stream.push_str("BT /F1 16 Tf 30 750 Td (A heading spanning both columns of this article) Tj ET\n");
+            }
+            for (side, x) in [("Left", 30), ("Right", 270 + gutter)] {
+                for row in 0..3 {
+                    let y = 700 - row * 16;
+                    stream.push_str(&format!(
+                        "BT /F1 10 Tf {x} {y} Td ({side} column sentence number {row} ends here.) Tj ET\n"
+                    ));
+                }
+            }
+            let mut doc = fixture(&[stream.as_bytes()]);
+            for object in doc.objects.values_mut() {
+                if let Ok(dict) = object.as_dict_mut()
+                    && dict.get(b"Type").ok().and_then(|o| o.as_name().ok()) == Some(b"Font")
+                {
+                    dict.set("BaseFont", "Courier");
+                }
+            }
+            let body = ["Left", "Right"]
+                .map(|side| {
+                    (0..3)
+                        .map(|row| format!("{side} column sentence number {row} ends here."))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .join("\n\n");
+            let expected = if heading {
+                format!("A heading spanning both columns of this article\n\n{body}")
+            } else {
+                body
+            };
+            assert_eq!(
+                document::extract("narrow-columns.pdf", &bytes(doc), &Limits::default()).unwrap(),
+                expected,
+                "gutter={gutter}, heading={heading}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_wide_word_space_without_repeated_columns_stays_on_one_line() {
+    assert_eq!(
+        extract(&[b"BT /F1 10 Tf 30 700 Td [(Hello) -2000 (world)] TJ ET"]),
+        "Hello world"
+    );
+}
+
+#[test]
+fn mixed_font_sizes_and_small_baseline_offsets_keep_word_order() {
+    for (left_size, right_size, right_x) in [(10, 12, 80), (20, 10, 95), (10, 20, 85)] {
+        for right_y in [698.5, 700.0, 701.5] {
+            let stream = format!(
+                "BT /F1 {left_size} Tf 30 700 Td (Hello) Tj ET \
+                 BT /F1 {right_size} Tf {right_x} {right_y} Td (world) Tj ET"
+            );
+            assert_eq!(
+                extract(&[stream.as_bytes()]),
+                "Hello world",
+                "sizes={left_size}/{right_size}, right_y={right_y}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_spanning_heading_and_footer_do_not_merge_columns() {
     let stream = b"BT /F1 20 Tf 30 750 Td (A heading spanning the entire two-column article) Tj ET
         BT /F1 12 Tf 30 700 Td (Left first sentence) Tj ET
