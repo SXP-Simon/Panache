@@ -1,0 +1,410 @@
+[
+  {
+    "profile": "liguofu-loose-small",
+    "scene": "derivation",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      184,
+      747,
+      1296
+    ],
+    "after_bounds": [
+      148,
+      184,
+      747,
+      1296
+    ]
+  },
+  {
+    "profile": "liguofu-loose-small",
+    "scene": "matrices",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      184,
+      882,
+      1250
+    ],
+    "after_bounds": [
+      148,
+      184,
+      882,
+      1271
+    ]
+  },
+  {
+    "profile": "liguofu-loose-small",
+    "scene": "radicals",
+    "identical_png": true,
+    "before_bounds": [
+      147,
+      184,
+      715,
+      1212
+    ],
+    "after_bounds": [
+      147,
+      184,
+      715,
+      1212
+    ]
+  },
+  {
+    "profile": "liguofu-neat-medium",
+    "scene": "derivation",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      254,
+      1040,
+      1922
+    ],
+    "after_bounds": [
+      148,
+      254,
+      1040,
+      1922
+    ]
+  },
+  {
+    "profile": "liguofu-neat-medium",
+    "scene": "matrices",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      255,
+      1239,
+      1841
+    ],
+    "after_bounds": [
+      148,
+      255,
+      1239,
+      1862
+    ]
+  },
+  {
+    "profile": "liguofu-neat-medium",
+    "scene": "radicals",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      254,
+      992,
+      1796
+    ],
+    "after_bounds": [
+      148,
+      254,
+      992,
+      1796
+    ]
+  },
+  {
+    "profile": "wenkai-loose-medium",
+    "scene": "derivation",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      255,
+      1041,
+      1921
+    ],
+    "after_bounds": [
+      148,
+      255,
+      1041,
+      1921
+    ]
+  },
+  {
+    "profile": "wenkai-loose-medium",
+    "scene": "matrices",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      256,
+      1238,
+      1906
+    ],
+    "after_bounds": [
+      148,
+      256,
+      1238,
+      1939
+    ]
+  },
+  {
+    "profile": "wenkai-loose-medium",
+    "scene": "radicals",
+    "identical_png": true,
+    "before_bounds": [
+      148,
+      256,
+      993,
+      1814
+    ],
+    "after_bounds": [
+      148,
+      256,
+      993,
+      1814
+    ]
+  },
+  {
+    "profile": "wenkai-neat-small",
+    "scene": "derivation",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      185,
+      747,
+      1295
+    ],
+    "after_bounds": [
+      148,
+      185,
+      747,
+      1295
+    ]
+  },
+  {
+    "profile": "wenkai-neat-small",
+    "scene": "matrices",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      185,
+      880,
+      1300
+    ],
+    "after_bounds": [
+      148,
+      185,
+      880,
+      1321
+    ]
+  },
+  {
+    "profile": "wenkai-neat-small",
+    "scene": "radicals",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      185,
+      715,
+      1227
+    ],
+    "after_bounds": [
+      148,
+      185,
+      715,
+      1227
+    ]
+  },
+  {
+    "profile": "yunyan-loose-medium",
+    "scene": "derivation",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      257,
+      1036,
+      1921
+    ],
+    "after_bounds": [
+      148,
+      257,
+      1036,
+      1921
+    ]
+  },
+  {
+    "profile": "yunyan-loose-medium",
+    "scene": "matrices",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      260,
+      1233,
+      1823
+    ],
+    "after_bounds": [
+      148,
+      260,
+      1233,
+      1844
+    ]
+  },
+  {
+    "profile": "yunyan-loose-medium",
+    "scene": "radicals",
+    "identical_png": true,
+    "before_bounds": [
+      148,
+      257,
+      988,
+      1797
+    ],
+    "after_bounds": [
+      148,
+      257,
+      988,
+      1797
+    ]
+  },
+  {
+    "profile": "yunyan-loose-small",
+    "scene": "derivation",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      185,
+      744,
+      1295
+    ],
+    "after_bounds": [
+      148,
+      185,
+      744,
+      1295
+    ]
+  },
+  {
+    "profile": "yunyan-loose-small",
+    "scene": "matrices",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      188,
+      877,
+      1246
+    ],
+    "after_bounds": [
+      148,
+      188,
+      877,
+      1267
+    ]
+  },
+  {
+    "profile": "yunyan-loose-small",
+    "scene": "radicals",
+    "identical_png": true,
+    "before_bounds": [
+      148,
+      186,
+      712,
+      1218
+    ],
+    "after_bounds": [
+      148,
+      186,
+      712,
+      1218
+    ]
+  },
+  {
+    "profile": "yunyan-neat-medium",
+    "scene": "derivation",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      257,
+      1036,
+      1921
+    ],
+    "after_bounds": [
+      148,
+      257,
+      1036,
+      1921
+    ]
+  },
+  {
+    "profile": "yunyan-neat-medium",
+    "scene": "matrices",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      260,
+      1233,
+      1827
+    ],
+    "after_bounds": [
+      148,
+      260,
+      1233,
+      1848
+    ]
+  },
+  {
+    "profile": "yunyan-neat-medium",
+    "scene": "radicals",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      257,
+      988,
+      1797
+    ],
+    "after_bounds": [
+      148,
+      257,
+      988,
+      1797
+    ]
+  },
+  {
+    "profile": "yunyan-neat-small",
+    "scene": "derivation",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      185,
+      744,
+      1295
+    ],
+    "after_bounds": [
+      148,
+      185,
+      744,
+      1295
+    ]
+  },
+  {
+    "profile": "yunyan-neat-small",
+    "scene": "matrices",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      188,
+      877,
+      1246
+    ],
+    "after_bounds": [
+      148,
+      188,
+      877,
+      1267
+    ]
+  },
+  {
+    "profile": "yunyan-neat-small",
+    "scene": "radicals",
+    "identical_png": false,
+    "before_bounds": [
+      148,
+      186,
+      712,
+      1218
+    ],
+    "after_bounds": [
+      148,
+      186,
+      712,
+      1218
+    ]
+  }
+]

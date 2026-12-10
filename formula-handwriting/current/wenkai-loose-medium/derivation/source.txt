@@ -1,0 +1,14 @@
+理工科笔记：振动、概率与极限
+1. 振子方程：ẍ+2ζω₀ẋ+ω₀²x=0
+ω₀=√((k)/(m))，T=(2π)/(ω₀)，v=(dx)/(dt)
+2. 能量守恒：E=(1)/(2)mv²+(1)/(2)kx²
+⟦ box: v=√((2E-kx²)/(m)) ⟧
+3. 向量关系：(AB)⃗+(BC)⃗=(AC)⃗，(xy)̂，x̄
+4. 均值：x̄=(1)/(n) ⟦ stack: ∑ ; above=n ; below=i=1 ⟧ xᵢ
+5. 定积分：⟦ stack: ∫ ; above=1 ; below=0 ⟧ x² dx=(1)/(3)
+6. 极限：⟦ stack: lim ; below=x→0 ⟧ (sin x)/(x)=1
+7. 条件转化：A ⟦ arrow: <=> ; above=可逆 ; below=同解 ⟧ B
+8. 概率：P(X=k)=⟦ pmatrix: n ; k ⟧ pᵏ(1-p)^{n-k}
+⟦ box[dashed]: 0≤P(X=k)≤1 ⟧
+⟦ box[double]: ⟦ stack: ∑ ; above=n ; below=k=0 ⟧ P(X=k)=1 ⟧
+检查：脚标、标注、边框与正文互不遮盖。
