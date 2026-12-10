@@ -9,10 +9,41 @@ Future<PdfImportMode?> choosePdfImport(BuildContext context, String engine) {
   final local =
       engine.startsWith('local://') ||
       ['localhost', '127.0.0.1', '::1'].contains(host);
+  return _choose(
+    context,
+    title: l.pdfImport,
+    choices: [
+      (PdfImportMode.text, Icons.subject, l.pdfText),
+      (PdfImportMode.layout, Icons.space_dashboard_outlined, l.pdfLayout),
+      (PdfImportMode.fill, Icons.edit_note, l.pdfFill),
+    ],
+    remoteNotice: local ? null : l.pdfRemote(engine),
+  );
+}
+
+Future<PdfImportMode?> choosePartialPdfImport(BuildContext context) {
+  final l = AppLocalizations.of(context)!;
+  return _choose(
+    context,
+    title: l.documentPartialPdfText,
+    choices: [
+      (PdfImportMode.fill, Icons.edit_note, l.pdfFill),
+      (PdfImportMode.text, Icons.subject, l.documentImportAvailable),
+    ],
+  );
+}
+
+Future<PdfImportMode?> _choose(
+  BuildContext context, {
+  required String title,
+  required List<(PdfImportMode, IconData, String)> choices,
+  String? remoteNotice,
+}) {
+  final l = AppLocalizations.of(context)!;
   return showDialog<PdfImportMode>(
     context: context,
     builder: (context) => AlertDialog(
-      title: Text(l.pdfImport),
+      title: Text(title),
       content: SizedBox(
         width: 480,
         child: SingleChildScrollView(
@@ -20,15 +51,7 @@ Future<PdfImportMode?> choosePdfImport(BuildContext context, String engine) {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              for (final choice in [
-                (PdfImportMode.text, Icons.subject, l.pdfText),
-                (
-                  PdfImportMode.layout,
-                  Icons.space_dashboard_outlined,
-                  l.pdfLayout,
-                ),
-                (PdfImportMode.fill, Icons.edit_note, l.pdfFill),
-              ])
+              for (final choice in choices)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(choice.$2),
@@ -36,7 +59,10 @@ Future<PdfImportMode?> choosePdfImport(BuildContext context, String engine) {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.pop(context, choice.$1),
                 ),
-              if (!local) ...[const Divider(), Text(l.pdfRemote(engine))],
+              if (remoteNotice != null) ...[
+                const Divider(),
+                Text(remoteNotice),
+              ],
             ],
           ),
         ),

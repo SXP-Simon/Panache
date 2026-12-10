@@ -450,6 +450,15 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
         file,
         confirmWarnings: (warnings) async {
           if (!mounted) return false;
+          if (warnings.contains('pdf_partial_text') &&
+              file.name.toLowerCase().endsWith('.pdf')) {
+            final choice = await choosePartialPdfImport(context);
+            if (!mounted) return false;
+            if (choice == PdfImportMode.fill) {
+              await openPdf(file, PdfImportMode.fill);
+            }
+            return choice == PdfImportMode.text;
+          }
           return confirmDocumentImport(
             context,
             title:

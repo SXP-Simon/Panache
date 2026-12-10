@@ -171,6 +171,7 @@
   "documentIncomplete": "Some content could not be imported",
   "documentImportAvailable": "Import available content",
   "documentNoPdfText": "This PDF has no extractable text",
+  "documentPartialPdfText": "Some PDF content may be missing from the extracted text",
   "pdfTextHint": "Open selectable text in the workbench editor and reflow it on the current paper.",
   "pdfLayout": "Rewrite in the original layout",
   "pdfLayoutHint": "Replace readable lines with handwriting in place, keeping pages, columns and artwork. Scans retain their original appearance.",

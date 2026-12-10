@@ -41,13 +41,15 @@ class _Picker extends FilePicker {
 }
 
 class _TextApi extends HandwritingApi {
-  _TextApi({this.noText = false}) : super('local://handwriting');
+  _TextApi({this.noText = false, this.warnings = const []})
+    : super('local://handwriting');
   final bool noText;
+  final List<String> warnings;
   int fillRequests = 0;
   @override
   Future<Map<String, dynamic>> importFile(String path, Upload file) async {
     if (noText) throw ApiException('No text', code: 'no_document_text');
-    return {'text': 'Imported as text'};
+    return {'text': 'Imported as text', 'warnings': warnings};
   }
 
   @override
@@ -272,10 +274,100 @@ void main() {
   );
 
   final gallery = Platform.environment['PANACHE_PDF_GALLERY'];
+  Future<AppLocalizations> startDocumentImport(
+    WidgetTester tester,
+    Workspace workspace,
+    FilePicker picker,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(470, 870);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    FilePicker.platform = picker;
+    addTearDown(() => FilePicker.platform = _Picker(null));
+    await tester.pumpWidget(
+      host(
+        Workbench(
+          workspace: workspace,
+          toggleLocale: () {},
+          toggleTheme: () {},
+        ),
+        locale: const Locale('zh'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final l = AppLocalizations.of(tester.element(find.byType(Workbench)))!;
+    await tester.tap(find.byKey(const ValueKey('editor-tools')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, l.importText));
+    await tester.pumpAndSettle();
+    return l;
+  }
+
+  for (final choice in [null, PdfImportMode.fill, PdfImportMode.text]) {
+    testWidgets('partial PDF asks before replacing the draft: $choice', (
+      tester,
+    ) async {
+      if (choice == PdfImportMode.fill) {
+        await tester.runAsync(() => loadPdfHandwritingFont(null, null));
+      }
+      final api = _TextApi(warnings: ['pdf_partial_text']);
+      final workspace = Workspace(api: api)
+        ..connected = true
+        ..initialized = true
+        ..text = 'Keep the draft';
+      addTearDown(workspace.dispose);
+      final l = await startDocumentImport(
+        tester,
+        workspace,
+        _Picker(
+          FilePickerResult([
+            PlatformFile(name: 'mixed.pdf', size: 4, bytes: Uint8List(4)),
+          ]),
+        ),
+      );
+      await tester.tap(find.text(l.pdfText));
+      await tester.pumpAndSettle();
+      expect(find.text(l.documentPartialPdfText), findsOneWidget);
+      expect(workspace.text, 'Keep the draft');
+      await tester.tap(
+        find.text(switch (choice) {
+          PdfImportMode.text => l.documentImportAvailable,
+          PdfImportMode.fill => l.pdfFill,
+          _ => l.cancel,
+        }),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      if (choice == PdfImportMode.fill) {
+        // Flutter's font and image codecs finish outside the fake test clock.
+        await tester.runAsync(
+          () => loadPdfHandwritingFont(
+            workspace.fontFile,
+            workspace.settings.font,
+          ),
+        );
+        await tester.pump();
+      }
+      expect(
+        find.byType(PdfWorkbench),
+        choice == PdfImportMode.fill ? findsOneWidget : findsNothing,
+      );
+      expect(api.fillRequests, choice == PdfImportMode.fill ? 1 : 0);
+      expect(
+        workspace.text,
+        choice == PdfImportMode.text ? 'Imported as text' : 'Keep the draft',
+      );
+    });
+  }
+
   for (final fill in [false, true]) {
     testWidgets('a scanned import preserves the draft and offers fill: $fill', (
       tester,
     ) async {
+      if (fill) {
+        await tester.runAsync(() => loadPdfHandwritingFont(null, null));
+      }
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(470, 870);
       addTearDown(tester.view.resetPhysicalSize);
@@ -317,7 +409,17 @@ void main() {
       expect(find.text(l.documentNoPdfText), findsOneWidget);
       expect(workspace.text, 'Keep the draft');
       await tester.tap(find.text(fill ? l.pdfFill : l.cancel));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      if (fill) {
+        await tester.runAsync(
+          () => loadPdfHandwritingFont(
+            workspace.fontFile,
+            workspace.settings.font,
+          ),
+        );
+        await tester.pump();
+      }
       expect(find.byType(PdfWorkbench), fill ? findsOneWidget : findsNothing);
       expect(api.fillRequests, fill ? 1 : 0);
       expect(workspace.text, 'Keep the draft');

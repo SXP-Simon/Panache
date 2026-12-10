@@ -45,6 +45,8 @@ struct Collector {
     limit: usize,
     horizontal_rules: Vec<Rect>,
     vertical_rules: HashSet<i64>,
+    page_area: f64,
+    significant_image: bool,
 }
 
 struct ContentBudget {
@@ -122,7 +124,7 @@ impl ContentBudget {
     }
 }
 
-pub(super) fn extract(bytes: &[u8], limits: &Limits) -> Result<String> {
+pub(super) fn extract(bytes: &[u8], limits: &Limits) -> Result<super::ImportResult> {
     let pdf = Pdf::new(bytes.to_vec()).map_err(|error| match error {
         LoadPdfError::Decryption(_) => Error::new("encrypted_pdf", "PDF 需要解密后再导入"),
         LoadPdfError::Invalid => Error::new("invalid_document", "无法读取 PDF"),
@@ -132,6 +134,7 @@ pub(super) fn extract(bytes: &[u8], limits: &Limits) -> Result<String> {
     }
     let mut result = String::new();
     let mut characters = 0usize;
+    let mut partial = false;
     let mut budget = ContentBudget {
         bytes: 0,
         max_bytes: limits.max_archive_bytes,
@@ -166,6 +169,8 @@ pub(super) fn extract(bytes: &[u8], limits: &Limits) -> Result<String> {
             limit: limits.max_text_chars.saturating_sub(characters),
             horizontal_rules: Vec::new(),
             vertical_rules: HashSet::new(),
+            page_area: target.area(),
+            significant_image: false,
         };
         interpret(
             page.typed_operations(),
@@ -176,6 +181,7 @@ pub(super) fn extract(bytes: &[u8], limits: &Limits) -> Result<String> {
         if collector.characters > collector.limit {
             return Err(Error::new("text_limit", "提取文本过长"));
         }
+        partial |= collector.significant_image;
         let grid_rules = if collector.vertical_rules.len() >= 3 {
             collector.horizontal_rules.as_slice()
         } else {
@@ -199,7 +205,14 @@ pub(super) fn extract(bytes: &[u8], limits: &Limits) -> Result<String> {
             "PDF 没有可提取的文字，请使用保留版式或填写模式；扫描件需先 OCR",
         ));
     }
-    Ok(result)
+    Ok(super::ImportResult {
+        text: result,
+        warnings: if partial {
+            vec!["pdf_partial_text".to_owned()]
+        } else {
+            vec![]
+        },
+    })
 }
 
 impl Device<'_> for Collector {
@@ -305,7 +318,28 @@ impl Device<'_> for Collector {
             }
         }
     }
-    fn draw_image(&mut self, _: Image<'_, '_>, _: ImageDrawProps<'_>) {}
+    fn draw_image(&mut self, image: Image<'_, '_>, props: ImageDrawProps<'_>) {
+        if self.significant_image || self.visible.last() == Some(&false) {
+            return;
+        }
+        // Hayro has already scaled the CTM into image-pixel coordinates.
+        // Use metadata dimensions, not the PDF image's original unit square.
+        let bounds = props.transform.transform_rect_bbox(Rect::new(
+            0.0,
+            0.0,
+            f64::from(image.width()),
+            f64::from(image.height()),
+        ));
+        let visible = self
+            .clips
+            .last()
+            .map_or(bounds, |clip| clip.intersect(bounds));
+        // Text import cannot recover raster-only paragraphs. Flag substantial
+        // visible image regions without decoding pixels or warning for small logos.
+        // This is a partial-import warning, not a claim that OCR is absent.
+        self.significant_image =
+            visible.area().is_finite() && visible.area() >= self.page_area * 0.05;
+    }
     fn push_clip_path(&mut self, path: &ClipPath) {
         self.push_clip_rect(&path.path.bounding_box());
     }
@@ -520,6 +554,55 @@ fn reading_order(mut lines: Vec<Line>, grid_rules: &[Rect], depth: usize) -> Str
                 .then_some(index)
             })
             .collect();
+        // A section heading can span the gutter between two column blocks.
+        // Split at that heading before asking for a gutter across the whole page.
+        // Both neighboring blocks must independently pass the existing column
+        // and ruled-table checks; isolated paired options are not enough.
+        let mut heading_candidates = 0;
+        for (position, pair) in paired.windows(2).enumerate() {
+            if position < 2 || position + 3 >= paired.len() {
+                continue;
+            }
+            let start = pair[0] + 2;
+            let end = pair[1];
+            if start >= end {
+                continue;
+            }
+            let gutter_left = lines[pair[0]].bounds.x1.max(lines[pair[1]].bounds.x1);
+            let gutter_right = lines[pair[0] + 1]
+                .bounds
+                .x0
+                .min(lines[pair[1] + 1].bounds.x0);
+            let split = (gutter_left + gutter_right) * 0.5;
+            if gutter_left >= gutter_right
+                || !lines[start..end]
+                    .iter()
+                    .any(|line| line.bounds.x0 < split && line.bounds.x1 > split)
+            {
+                continue;
+            }
+            // Keep repeated ambiguous blocks from causing unbounded rescans.
+            heading_candidates += 1;
+            if heading_candidates > 16 {
+                break;
+            }
+            if column_split(&lines[paired[0]..start], grid_rules).is_none()
+                || column_split(&lines[end..paired[position + 3] + 2], grid_rules).is_none()
+            {
+                continue;
+            }
+            let after = lines.split_off(end);
+            let heading = lines.split_off(start);
+            return [
+                reading_order(lines, grid_rules, depth + 1),
+                reading_order(heading, grid_rules, depth + 1),
+                reading_order(after, grid_rules, depth + 1),
+            ]
+            .into_iter()
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        }
         if paired.len() >= 3 {
             let start = paired[0];
             let end = paired[paired.len() - 1] + 2;

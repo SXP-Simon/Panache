@@ -1,4 +1,4 @@
-"""Rebuild independent document fixtures (requires python-docx and reportlab).
+"""Rebuild independent document fixtures (requires python-docx, reportlab and Pillow).
 
 The application and Rust tests do not need Python or Word. The fixture deliberately
 mixes native Word structures rather than constructing only the XML the importer expects.
@@ -10,9 +10,34 @@ from docx.enum.section import WD_SECTION_START
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Inches, Pt
+from PIL import Image, ImageDraw, ImageFont
+from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
+
+
+def build_mixed_scanned_pdf(target):
+    image = Image.new("RGB", (1000, 400), "white")
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default(size=38)
+    for index, text in enumerate([
+        "SCAN PAGE 2 - REQUIRED BODY",
+        "Question 2: scanned paragraph must remain.",
+        "Answer B: only available in this image.",
+    ]):
+        draw.text((25, 30 + index * 100), text, font=font, fill="black")
+    canvas = Canvas(str(target), pagesize=(595, 842), invariant=1)
+    canvas.setTitle("Mixed selectable and scanned PDF import fixture")
+    canvas.drawString(40, 780, "TEXT PAGE 1: required first paragraph.")
+    canvas.showPage()
+    # ReportLab embeds RGB pixels using ASCII85Decode + FlateDecode by default.
+    canvas.drawImage(ImageReader(image), 40, 420, width=515, height=206)
+    canvas.showPage()
+    canvas.drawString(40, 780, "TEXT PAGE 3: required final paragraph.")
+    canvas.showPage()
+    canvas.save()
+    print(target)
 
 
 def main():
@@ -121,6 +146,7 @@ def main():
     canvas.restoreState()
     canvas.save()
     print(pdf_target)
+    build_mixed_scanned_pdf(target.with_name("pdf-mixed-scanned-pages.pdf"))
 
 
 if __name__ == "__main__":

@@ -122,6 +122,122 @@ fn a_spanning_heading_and_footer_do_not_merge_columns() {
 }
 
 #[test]
+fn spanning_section_headings_keep_each_column_block_in_reading_order() {
+    let mut stream = String::new();
+    let mut expected = Vec::new();
+    for section in 0..3 {
+        let y = 750 - section * 210;
+        let title = format!("Section {section} heading across both prose columns");
+        stream.push_str(&format!("BT /F1 20 Tf 30 {y} Td ({title}) Tj ET\n"));
+        expected.push(title);
+        for row in 0..3 {
+            let y = y - 50 - row * 25;
+            stream.push_str(&format!(
+                "BT /F1 12 Tf 30 {y} Td (Left section {section} sentence {row}) Tj ET\n\
+                 BT /F1 12 Tf 350 {y} Td (Right section {section} sentence {row}) Tj ET\n"
+            ));
+        }
+        for side in ["Left", "Right"] {
+            expected.push(
+                (0..3)
+                    .map(|row| format!("{side} section {section} sentence {row}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        }
+    }
+    assert_eq!(extract(&[stream.as_bytes()]), expected.join("\n\n"));
+}
+
+fn with_raster_image(mut doc: Document) -> Document {
+    let image = doc.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "Width" => 1000, "Height" => 400,
+            "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+        },
+        vec![0; 1000 * 400],
+    ));
+    let parent = doc
+        .get_object(doc.get_pages()[&1])
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"Parent")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    doc.get_object_mut(parent)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .get_mut(b"Resources")
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("XObject", dictionary! {"Scan" => image});
+    doc.compress();
+    doc
+}
+
+#[test]
+fn reportlab_mixed_scan_warns_for_the_rendered_image_size() {
+    // ReportLab embeds this 1000x400 RGB image using ASCII85Decode + FlateDecode.
+    // Its pixel size must not shrink the visible-page coverage calculation.
+    let result = document::extract_with_warnings(
+        "mixed.pdf",
+        include_bytes!("fixtures/documents/pdf-mixed-scanned-pages.pdf"),
+        &Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        result.text,
+        "TEXT PAGE 1: required first paragraph.\n\nTEXT PAGE 3: required final paragraph."
+    );
+    assert_eq!(result.warnings, ["pdf_partial_text"]);
+}
+
+#[test]
+fn mixed_scanned_pages_and_paragraphs_warn_once_without_losing_available_text() {
+    let data = bytes(with_raster_image(fixture(&[
+        b"BT /F1 12 Tf 30 700 Td (First page) Tj ET",
+        b"q 500 0 0 600 50 100 cm /Scan Do Q",
+        b"",
+        b"BT /F1 12 Tf 30 700 Td (Selectable title) Tj ET q 500 0 0 200 50 300 cm /Scan Do Q",
+        b"BT /F1 12 Tf 30 700 Td (Last page) Tj ET",
+    ])));
+    let result = document::extract_with_warnings("mixed.pdf", &data, &Limits::default()).unwrap();
+    assert_eq!(result.text, "First page\n\nSelectable title\n\nLast page");
+    assert_eq!(result.warnings, ["pdf_partial_text"]);
+}
+
+#[test]
+fn blank_pages_small_logos_hidden_and_clipped_images_do_not_warn() {
+    let data = bytes(with_raster_image(fixture(&[
+        b"BT /F1 12 Tf 30 700 Td (Visible text) Tj ET q 20 0 0 20 30 30 cm /Scan Do Q",
+        b"",
+        b"q /Hidden gs 500 0 0 600 50 100 cm /Scan Do Q",
+        b"q 500 0 0 600 -1000 -1000 cm /Scan Do Q",
+        b"q 0 0 20 20 re W n 500 0 0 600 0 0 cm /Scan Do Q",
+    ])));
+    let result = document::extract_with_warnings("text.pdf", &data, &Limits::default()).unwrap();
+    assert_eq!(result.text, "Visible text");
+    assert!(result.warnings.is_empty());
+}
+
+#[test]
+fn entirely_scanned_documents_still_return_no_document_text() {
+    let data = bytes(with_raster_image(fixture(&[
+        b"q 500 0 0 600 50 100 cm /Scan Do Q",
+    ])));
+    assert_eq!(
+        document::extract_with_warnings("scan.pdf", &data, &Limits::default())
+            .unwrap_err()
+            .code,
+        "no_document_text"
+    );
+}
+
+#[test]
 fn password_protected_documents_report_encryption() {
     use lopdf::{EncryptionState, EncryptionVersion, Object, Permissions};
     let mut doc = fixture(&[b"BT /F1 12 Tf 30 700 Td (Secret) Tj ET"]);

@@ -24,11 +24,13 @@ pub fn extract_with_warnings(name: &str, bytes: &[u8], limits: &Limits) -> Resul
     if ext == "docx" {
         return docx(bytes, limits);
     }
+    if ext == "pdf" {
+        return pdf::extract(bytes, limits);
+    }
     let text = match ext.as_str() {
         "txt" | "rtf" => String::from_utf8_lossy(bytes)
             .trim_start_matches('\u{feff}')
             .to_owned(),
-        "pdf" => pdf::extract(bytes, limits)?,
         "doc" => {
             return Err(Error::new(
                 "unsupported_document",
