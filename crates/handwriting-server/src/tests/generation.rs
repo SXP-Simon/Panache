@@ -131,6 +131,38 @@ async fn imports_selected_pdf_page() {
 }
 
 #[tokio::test]
+async fn imports_complex_word_through_the_http_document_endpoint() {
+    let (_dir, s) = setup();
+    let bytes =
+        include_bytes!("../../../handwriting-core/tests/fixtures/documents/complex-word.docx");
+    let (status, data) = send(
+        &s,
+        "/api/textfileprocess",
+        &[],
+        Some(("file", "复杂文档.DOCX", bytes)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    let text = data["text"].as_str().unwrap();
+    assert!(text.contains("(a+b)/(c)"), "{text}");
+    assert!(text.find("表格之前").unwrap() < text.find("合并表头").unwrap());
+    assert!(text.find("合并表头").unwrap() < text.find("表格之后").unwrap());
+    assert!(!text.contains("已删除内容"));
+
+    let mut scan = export::PdfExport::new();
+    scan.add(&image_for_test()).unwrap();
+    let (status, data) = send(
+        &s,
+        "/api/textfileprocess",
+        &[],
+        Some(("file", "scan.pdf", &scan.finish())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{data}");
+    assert_eq!(data["error_code"], "invalid_document");
+}
+
+#[tokio::test]
 async fn uploads_text_and_background_identification() {
     let (_dir, s) = setup();
     let (status, data) = send(

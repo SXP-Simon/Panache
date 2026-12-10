@@ -13,6 +13,34 @@ use std::{
     time::Duration,
 };
 
+fn imports_complex_word_through_the_mobile_document_command() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("复杂文档.docx");
+    let bytes = include_bytes!("../../handwriting-core/tests/fixtures/documents/complex-word.docx");
+    std::fs::write(&path, bytes).unwrap();
+    let response = execute(Request {
+        command: "import".into(),
+        data_dir: root.path().into(),
+        font_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets"),
+        fields: HashMap::new(),
+        files: HashMap::from([(
+            "file".into(),
+            Upload {
+                name: "复杂文档.docx".into(),
+                path,
+            },
+        )]),
+        task_id: String::new(),
+    })
+    .unwrap();
+    let text = response["text"].as_str().unwrap();
+    assert!(text.contains("(a+b)/(c)"), "{text}");
+    assert!(text.contains("嵌套左"), "{text}");
+    assert!(text.find("表格之前").unwrap() < text.find("合并表头").unwrap());
+    assert!(text.find("合并表头").unwrap() < text.find("表格之后").unwrap());
+    assert!(!text.contains("已删除内容"));
+}
+
 #[test]
 fn local_engine_lifecycle_and_abi() {
     let root = tempfile::tempdir().unwrap();
@@ -32,6 +60,7 @@ fn local_engine_lifecycle_and_abi() {
     };
     let simple = |cmd: &str, id: &str| call(cmd, HashMap::new(), HashMap::new(), id);
     simple("reset", "").unwrap();
+    imports_complex_word_through_the_mobile_document_command();
     assert_eq!(simple("fonts", "").unwrap()[0], "神韵英子楷书.ttf");
     assert_eq!(
         simple("status", "missing").unwrap_err().code,
