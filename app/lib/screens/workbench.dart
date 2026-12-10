@@ -28,6 +28,7 @@ import 'dialogs/tex_packages/guide_dialog.dart';
 import 'dialogs/text_preview_dialog.dart';
 import '../models/upload.dart';
 import '../services/illustration_import.dart';
+import '../services/document_picker.dart';
 import '../services/workspace.dart';
 import '../models/fine_edit.dart';
 import '../services/desktop_exit.dart';
@@ -419,7 +420,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   }
 
   Future<void> importText() => action(() async {
-    final file = await pick(['txt', 'docx', 'doc', 'pdf', 'rtf']);
+    final file = await pickImportDocument();
     if (file == null || !mounted) return;
     if (file.name.toLowerCase().endsWith('.doc')) {
       await showDialog<void>(
@@ -481,6 +482,38 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       if (mounted && fill) await openPdf(file, PdfImportMode.fill);
     }
   });
+
+  Future<Upload?> pickImportDocument() async {
+    try {
+      return await pickDocument();
+    } on DocumentPickerException catch (error) {
+      if (!mounted) return null;
+      if (error.code != 'document_picker_recoverable') {
+        notify(documentPickerMessage(error));
+        return null;
+      }
+      final retry = await confirmDocumentImport(
+        context,
+        title: l.documentReadFailed,
+        action: l.documentChooseAgain,
+        icon: Icons.folder_open_outlined,
+      );
+      if (!mounted || !retry) return null;
+    }
+    try {
+      return await recoverAndroidDocument();
+    } on DocumentPickerException catch (error) {
+      if (mounted) notify(documentPickerMessage(error));
+      return null;
+    }
+  }
+
+  String documentPickerMessage(DocumentPickerException error) =>
+      switch (error.code) {
+        'document_too_large' => l.documentTooLarge,
+        'document_type_unsupported' => l.documentUnsupportedType,
+        _ => l.documentReadFailed,
+      };
 
   Future<void> openPdf(Upload file, PdfImportMode mode) async {
     final api = w.api;

@@ -19,8 +19,9 @@ import 'package:handwriting_app/theme/handwriting_theme.dart';
 import 'package:handwriting_app/widgets/pdf_writing_surface.dart';
 
 class _Picker extends FilePicker {
-  _Picker(this.result);
+  _Picker(this.result, {this.error});
   final FilePickerResult? result;
+  final PlatformException? error;
   @override
   Future<FilePickerResult?> pickFiles({
     String? dialogTitle,
@@ -36,6 +37,7 @@ class _Picker extends FilePicker {
     bool lockParentWindow = false,
     bool readSequential = false,
   }) async {
+    if (error case final failure?) throw failure;
     return result;
   }
 }
@@ -45,9 +47,11 @@ class _TextApi extends HandwritingApi {
     : super('local://handwriting');
   final bool noText;
   final List<String> warnings;
+  int importRequests = 0;
   int fillRequests = 0;
   @override
   Future<Map<String, dynamic>> importFile(String path, Upload file) async {
+    importRequests++;
     if (noText) throw ApiException('No text', code: 'no_document_text');
     return {'text': 'Imported as text', 'warnings': warnings};
   }
@@ -359,6 +363,55 @@ void main() {
         choice == PdfImportMode.text ? 'Imported as text' : 'Keep the draft',
       );
     });
+  }
+
+  for (final retry in [false, true]) {
+    testWidgets('Android unknown_path offers system file recovery: $retry', (
+      tester,
+    ) async {
+      const channel = MethodChannel('io.github.sxpsimon.panache/documents');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var requests = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'pick');
+        requests++;
+        return {'name': 'reselected.pdf', 'bytes': Uint8List(4)};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final api = _TextApi();
+      final workspace = Workspace(api: api)
+        ..connected = true
+        ..initialized = true
+        ..text = 'Keep the draft';
+      addTearDown(workspace.dispose);
+      final l = await startDocumentImport(
+        tester,
+        workspace,
+        _Picker(
+          null,
+          error: PlatformException(
+            code: 'unknown_path',
+            message: 'Failed to retrieve path.',
+          ),
+        ),
+      );
+      expect(find.text(l.documentReadFailed), findsOneWidget);
+      expect(find.text(l.pdfImport), findsNothing);
+      expect(api.importRequests, 0);
+      expect(requests, 0);
+      expect(workspace.text, 'Keep the draft');
+      await tester.tap(find.text(retry ? l.documentChooseAgain : l.cancel));
+      await tester.pumpAndSettle();
+      expect(requests, retry ? 1 : 0);
+      if (retry) {
+        expect(find.text(l.pdfImport), findsOneWidget);
+        await tester.tap(find.text(l.pdfText));
+        await tester.pumpAndSettle();
+      }
+      expect(api.importRequests, retry ? 1 : 0);
+      expect(workspace.text, retry ? 'Imported as text' : 'Keep the draft');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
 
   for (final fill in [false, true]) {

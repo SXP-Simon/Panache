@@ -2,6 +2,8 @@
 
 工作台的「导入文档」读取正文，使用当前纸张、字体和排版设置生成手写稿。桌面 HTTP 引擎与移动端 FFI 使用同一套 Rust 文档提取逻辑。
 
+Android 选档后若应用无法读取该文件，可选择「从系统文件中重选」。重选会通过系统文件提供者读取文档，取消或读取失败不会替换当前草稿。
+
 ## Word
 
 支持 `.docx`，旧版二进制 `.doc` 请先在 Word、WPS 或 LibreOffice 中另存为 `.docx`。
@@ -53,3 +55,5 @@ cargo test --locked -p handwriting-core --test formula_handwriting_regression --
 `python scripts/tests/build-stem-import-fixtures.py` 重建理工科作业与实验笔记输入。`stem_import_evidence` 示例接收输入文件、输出目录、字体目录和版本标记，使用固定参数生成真实引擎 PNG、提取正文与输入散列清单；`scripts/tests/compose-stem-import-evidence.py` 在输入及参数相同的前提下拼接版本对照。
 
 `formula_handwriting_evidence` 示例覆盖根式、分式、矩阵及混合推导，按字体、笔形和字号生成整页输出，并记录源码、参数、公式节点计数和图像散列。运行方式为 `cargo run --locked -p handwriting-core --example formula_handwriting_evidence -- assets/font_assets <输出目录> <版本标记>`；可追加配置名称和场景名称以限定输出。将两版输出分别放入同一目录下的 `baseline/` 和 `current/` 后，运行 `python scripts/tests/compose-formula-handwriting-evidence.py <目录>` 生成全页缩略图和近景对照，脚本要求两版输入和配置一致。图像整理需要 Pillow，不改变引擎笔画。
+
+工作台的部分导入与重选流程由 `app/test/pdf_workbench_test.dart` 验证。Android 文件流大小边界可在 `app/android/` 用 `./gradlew :app:testDebugUnitTest --tests '*DocumentBytesTest'` 验证。系统选档还应在 Android 上用本地文件和第三方文件提供者检查。
