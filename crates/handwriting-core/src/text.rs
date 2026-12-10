@@ -155,6 +155,33 @@ pub fn parse(text: &str) -> Vec<Node> {
     parse_with_literal_frames(text, circuit::LabelSyntax::UprightUnits)
 }
 
+pub(crate) fn contains_box(nodes: &[Node]) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::Boxed { .. } => true,
+        Node::Accent(body, _) => contains_box(body),
+        Node::Fraction(a, b) | Node::Radical(a, b) => contains_box(a) || contains_box(b),
+        Node::Scripts { upper, lower } => contains_box(upper) || contains_box(lower),
+        Node::Arrow(arrow) => contains_box(&arrow.above) || contains_box(&arrow.below),
+        Node::Stack { base, above, below } => {
+            contains_box(base) || contains_box(above) || contains_box(below)
+        }
+        Node::Table(table) => table.rows.iter().flatten().any(|cell| contains_box(cell)),
+        Node::Circuit(circuit) => circuit
+            .decorations
+            .iter()
+            .map(|node| &node.text)
+            .chain(
+                circuit
+                    .segments
+                    .iter()
+                    .flat_map(|segment| &segment.labels)
+                    .map(|label| &label.text),
+            )
+            .any(|label| label.contains('⟦') && contains_box(&parse(label))),
+        _ => false,
+    })
+}
+
 pub(crate) fn parse_with_literal_frames(text: &str, syntax: circuit::LabelSyntax) -> Vec<Node> {
     literal::parse(text, |masked| parse_with_circuit_labels(masked, syntax))
 }

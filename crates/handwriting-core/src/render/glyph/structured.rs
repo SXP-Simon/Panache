@@ -1,4 +1,4 @@
-use super::{Glyph, Glyphs, PositionedGlyph};
+use super::{Glyph, Glyphs, PenGesture, PositionedGlyph};
 use crate::{
     Error, Result,
     text::{Arrow, BoxStyle, Node},
@@ -79,36 +79,34 @@ impl Glyphs<'_> {
         let right = side + body.mask.width() as f32 + 2. * (px + gap);
         let top = body.top as f32 - py - gap;
         let bottom = body.bottom() as f32 + py + gap;
-        let mut paths = Vec::new();
-        let mut border = |inset: f32| {
-            let (l, r, t, b) = (side + inset, right - inset, top + inset, bottom - inset);
-            for (a, z) in [
-                ((l, t), (r, t)),
-                ((r, t), (r, b)),
-                ((r, b), (l, b)),
-                ((l, b), (l, t)),
-            ] {
-                if style == BoxStyle::Dashed {
-                    let length = (z.0 - a.0).hypot(z.1 - a.1);
-                    let n = (length / (size * 0.30).max(5.)).round().max(2.) as usize;
-                    let point = |t: f32| (a.0 + (z.0 - a.0) * t, a.1 + (z.1 - a.1) * t);
-                    for i in 0..n {
-                        paths.push(vec![
-                            point(i as f32 / n as f32),
-                            point((i as f32 + 0.60) / n as f32),
-                        ]);
-                    }
-                } else {
-                    paths.push(vec![a, z]);
-                }
-            }
-        };
-        border(0.);
-        if style == BoxStyle::Double {
-            border(gap);
-        }
         let advance = right + side;
-        let frame = self.pen.draw(size, advance, &paths)?;
+        let bounds = [side, top, right, bottom];
+        let loose = self.math_writing_style == crate::MathWritingStyle::Loose;
+        let travel = size * if loose { 0.13 } else { 0.10 };
+        // Leave room for the whole pen and its antialiased edge inside the padding.
+        let clearance = px.min(py) - (stroke + 1.) * 0.5 - 1.;
+        let reach = (travel * self.pen.naturalness).min(0.75 * clearance);
+        let frame = if self.written_boxes && reach > 0. {
+            let touch = self.touch_at('□', self.box_index);
+            self.box_index += 1;
+            let mut paths = written_border(bounds, size, stroke, reach, touch, style);
+            if style == BoxStyle::Double {
+                // The two strokes follow the same turns, preserving the space in between.
+                paths.extend(written_border(
+                    [side + gap, top + gap, right - gap, bottom - gap],
+                    size,
+                    stroke,
+                    reach,
+                    touch,
+                    style,
+                ));
+            }
+            self.pen
+                .draw_contact(stroke, advance, &paths, loose.then_some(touch))?
+        } else {
+            self.pen
+                .draw(size, advance, &legacy_borders(bounds, size, gap, style))?
+        };
         let x = (side + gap + px).round() as i32 - body.left;
         Self::compose_structure(advance, vec![(body, x, 0), (frame, 0, 0)])
     }
@@ -119,4 +117,120 @@ impl Glyphs<'_> {
         }
         Self::compose(advance, children, vec![])
     }
+}
+
+fn corners([left, top, right, bottom]: [f32; 4]) -> [(f32, f32); 4] {
+    [(left, top), (right, top), (right, bottom), (left, bottom)]
+}
+
+fn legacy_borders(
+    [left, top, right, bottom]: [f32; 4],
+    size: f32,
+    gap: f32,
+    style: BoxStyle,
+) -> Vec<Vec<(f32, f32)>> {
+    let mut paths = Vec::new();
+    let mut border = |inset: f32| {
+        let points = corners([left + inset, top + inset, right - inset, bottom - inset]);
+        for (a, z) in points.into_iter().zip(points.into_iter().cycle().skip(1)) {
+            if style == BoxStyle::Dashed {
+                let length = (z.0 - a.0).hypot(z.1 - a.1);
+                let n = (length / (size * 0.30).max(5.)).round().max(2.) as usize;
+                let point = |t: f32| (a.0 + (z.0 - a.0) * t, a.1 + (z.1 - a.1) * t);
+                for i in 0..n {
+                    paths.push(vec![
+                        point(i as f32 / n as f32),
+                        point((i as f32 + 0.60) / n as f32),
+                    ]);
+                }
+            } else {
+                paths.push(vec![a, z]);
+            }
+        }
+    };
+    border(0.);
+    if style == BoxStyle::Double {
+        border(gap);
+    }
+    paths
+}
+
+fn written_border(
+    bounds: [f32; 4],
+    size: f32,
+    stroke: f32,
+    reach: f32,
+    touch: PenGesture,
+    style: BoxStyle,
+) -> Vec<Vec<(f32, f32)>> {
+    let [mut a, mut b, mut c, mut d] = corners(bounds);
+    let entry = touch.entry();
+    let exit = touch.exit();
+    let direction = if touch.hand.is_multiple_of(2) {
+        1.
+    } else {
+        -1.
+    };
+    let tilt = reach * (0.35 + 0.23 * entry) * direction;
+    let swing = reach * 0.35 * exit;
+    a.1 += tilt;
+    b.0 += swing;
+    b.1 -= 0.72 * tilt;
+    c.0 -= 0.35 * swing;
+    c.1 += 0.42 * tilt;
+    d.0 += 0.50 * swing;
+    d.1 -= 0.18 * tilt;
+    let edges = [
+        (a, b, 0.57 + 0.20 * entry),
+        (b, c, -0.36 + 0.20 * exit),
+        (c, d, -0.48 + 0.22 * exit),
+        (d, a, 0.32 - 0.18 * entry),
+    ];
+    let mut paths = Vec::new();
+    let mut outline = Vec::new();
+    for (side, (a, b, bend)) in edges.into_iter().enumerate() {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let length = dx.hypot(dy);
+        let bow = reach.min(length * 0.16) * bend;
+        let skew = (0.34 + 0.16 * exit)
+            * if side.is_multiple_of(2) {
+                direction
+            } else {
+                -direction
+            };
+        let point = |t: f32| {
+            let offset = bow * 4. * t * (1. - t) * (1. + skew * (2. * t - 1.));
+            (
+                a.0 + dx * t - dy / length * offset,
+                a.1 + dy * t + dx / length * offset,
+            )
+        };
+        if style == BoxStyle::Dashed {
+            // Center each dash in its interval. The blank ends leave room for both
+            // round caps at a corner, even where two strokes meet at an angle.
+            let period = (size * 0.30).max(5.).max(4.25 * (stroke + 1.));
+            let count = (length / period).floor().max(1.) as usize;
+            for dash in 0..count {
+                let accent = if (dash + side).is_multiple_of(2) {
+                    entry
+                } else {
+                    exit
+                };
+                let half = 0.275 + 0.035 * accent;
+                let center = dash as f32 + 0.5;
+                paths.push(
+                    (0..=4)
+                        .map(|i| point((center - half + 2. * half * i as f32 / 4.) / count as f32))
+                        .collect(),
+                );
+            }
+        } else {
+            outline.extend((0..12).map(|i| point(i as f32 / 12.)));
+        }
+    }
+    if !outline.is_empty() {
+        outline.push(outline[0]);
+        paths.push(outline);
+    }
+    paths
 }
