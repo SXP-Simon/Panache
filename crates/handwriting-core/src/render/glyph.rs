@@ -114,12 +114,14 @@ pub(super) struct Glyphs<'a> {
     unit_index: u64,
     symbol_index: u64,
     box_index: u64,
+    delimiter_index: u64,
     cache_bytes: usize,
     pen: pen::MathPen,
     math_writing_style: crate::MathWritingStyle,
     layout_version: crate::fine_edit::LayoutVersion,
     drawing_stream: u64,
     pub(super) written_boxes: bool,
+    pub(super) written_math: bool,
 }
 type Path = (Vec<(i32, i32)>, i32);
 pub(super) type PositionedGlyph = (Glyph, i32, i32);
@@ -135,12 +137,14 @@ impl<'a> Glyphs<'a> {
             unit_index: 0,
             symbol_index: 0,
             box_index: 0,
+            delimiter_index: 0,
             cache_bytes: 0,
             pen: pen::MathPen::sample(book.primary()),
             math_writing_style: crate::MathWritingStyle::Neat,
             layout_version: crate::fine_edit::LayoutVersion::CURRENT,
             drawing_stream: 0,
             written_boxes: false,
+            written_math: false,
         }
     }
     pub(super) fn legacy_mask(&self) -> bool {
@@ -345,6 +349,7 @@ impl<'a> Glyphs<'a> {
         self.unit_index = index as u64;
         self.symbol_index = index as u64;
         self.box_index = 0;
+        self.delimiter_index = 0;
     }
 
     pub fn unit(&mut self, nodes: &[Node], size: f32, index: usize) -> Result<Glyph> {

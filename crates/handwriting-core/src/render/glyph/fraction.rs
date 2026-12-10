@@ -43,6 +43,13 @@ impl Glyphs<'_> {
     fn fraction_bar(&mut self, size: f32, axis: i32, width: i32, advance: f32) -> Result<Glyph> {
         let start = (1., axis as f32);
         let end = (width - 1) as f32;
+        if self.written_math && self.math_writing_style == MathWritingStyle::Neat {
+            let mut path = vec![start];
+            let touch = self.neat_rule(&mut path, end, size, '―');
+            return self
+                .pen
+                .draw_contact(self.pen.thickness(size), advance, &[path], Some(touch));
+        }
         if self.math_writing_style == MathWritingStyle::Loose {
             let ordinal = self.symbol_index - self.unit_index;
             let hand = usize::from(self.next_symbol_variant());
@@ -77,6 +84,60 @@ mod tests {
         Parameters,
         render::glyph::tests::{book, loose_glyphs},
     };
+
+    #[test]
+    fn neat_fraction_rules_keep_continuous_ink_clearance_and_quiet_contact() {
+        let font = book("云烟体");
+        let mut glyphs = Glyphs::new(&font);
+        glyphs.written_math = true;
+        let mut changed = false;
+        for size in [12_f32, 18., 24., 46., 72.] {
+            let nib = glyphs.pen.thickness(size);
+            let gap = (size * 0.08).round().max(2.);
+            for span in [0.5, 1., 4.] {
+                let width = (size * span).round().max(6.) as i32;
+                let rule = glyphs
+                    .fraction_bar(size, 0, width, width as f32 + 8.)
+                    .unwrap();
+                let mut previous = None;
+                for x in 2..width - 2 {
+                    let x = (x - rule.left) as u32;
+                    let rows: Vec<_> = (0..rule.mask.height())
+                        .filter(|&y| rule.mask[(x, y)][0] >= 32)
+                        .collect();
+                    let first = *rows.first().expect("continuous fraction rule");
+                    let last = *rows.last().unwrap();
+                    if let Some((a, b)) = previous {
+                        assert!(first <= b + 1 && a <= last + 1);
+                    }
+                    previous = Some((first, last));
+                    let area: f32 = (0..rule.mask.height())
+                        .map(|y| f32::from(rule.mask[(x, y)][0]) / 255.)
+                        .sum();
+                    assert!(
+                        (area - nib).abs() < nib * 0.2 + 0.1,
+                        "{size}/{span}: contact changed nib weight"
+                    );
+                    for y in rows {
+                        assert!(
+                            ((rule.top + y as i32) as f32).abs() < gap + nib.ceil() * 0.5 + 0.5
+                        );
+                    }
+                }
+                glyphs.written_math = false;
+                let old = glyphs
+                    .fraction_bar(size, 0, width, width as f32 + 8.)
+                    .unwrap();
+                changed |= rule.mask != old.mask;
+                assert_eq!(rule.advance, old.advance);
+                glyphs.written_math = true;
+            }
+        }
+        assert!(
+            changed,
+            "quiet fractions must not collapse to the old ruler line"
+        );
+    }
 
     #[test]
     fn loose_fraction_sweeps_hold_the_nib_and_clear_the_operands() {

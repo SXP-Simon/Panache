@@ -129,7 +129,13 @@ impl Glyphs<'_> {
             let x = self.glyph('x', size)?;
             (x.top + x.bottom()) / 2 - height / 2
         };
-        let (inset, delimiters) = matrix::delimiters(table.kind, width, height, size);
+        let (inset, delimiters, written_delimiters) = if self.written_math {
+            let (inset, glyph) = self.handwritten_delimiters(table.kind, width, height, size)?;
+            (inset, vec![], Some(glyph))
+        } else {
+            let (inset, paths) = matrix::delimiters(table.kind, width, height, size);
+            (inset, paths, None)
+        };
         let thickness = (size * 0.025).round().max(1.) as i32;
         let mut paths = cells.rules(table, inset, offset, size, thickness);
         let reach = (size * 0.105).min(5.) * self.pen.naturalness;
@@ -175,12 +181,11 @@ impl Glyphs<'_> {
             inset
         };
         let advance = (width + inset + right + cells.pad) as f32;
-        let mut result = Self::compose_paths(
-            advance,
-            cells.positioned(table.kind, inset, offset),
-            paths,
-            self.pen.legacy_mask,
-        )?;
+        let mut children = cells.positioned(table.kind, inset, offset);
+        if let Some(delimiters) = written_delimiters {
+            children.push((delimiters, 0, offset));
+        }
+        let mut result = Self::compose_paths(advance, children, paths, self.pen.legacy_mask)?;
         if table.kind == TableKind::Matrix {
             let axis = self.glyph('x', size)?;
             result.top += (axis.top + axis.bottom() - result.top - result.bottom()) / 2;
