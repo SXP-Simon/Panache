@@ -60,6 +60,12 @@ mod structured;
 mod table;
 pub use structured::{Arrow, ArrowKind, BoxStyle};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SlashScripts {
+    Legacy,
+    Denominator,
+}
+
 pub fn normalize(text: &str, english_spacing: bool) -> String {
     normalize_prepared(text, english_spacing, false)
 }
@@ -131,7 +137,9 @@ pub(crate) fn normalize_for_layout(
                         start = index;
                         continue;
                     }
-                    if end < chars.len() && table::parse(content, 0).is_some() {
+                    if end < chars.len()
+                        && table::parse(content, 0, SlashScripts::Denominator).is_some()
+                    {
                         return line.to_owned();
                     }
                     if end < chars.len() {
@@ -152,7 +160,11 @@ pub(crate) fn normalize_for_layout(
 }
 
 pub fn parse(text: &str) -> Vec<Node> {
-    parse_with_literal_frames(text, circuit::LabelSyntax::UprightUnits)
+    parse_with_slash_scripts(text, SlashScripts::Denominator)
+}
+
+pub(crate) fn parse_with_slash_scripts(text: &str, slash_scripts: SlashScripts) -> Vec<Node> {
+    parse_with_literal_frames(text, circuit::LabelSyntax::UprightUnits, slash_scripts)
 }
 
 pub(crate) fn contains_box(nodes: &[Node]) -> bool {
@@ -182,17 +194,27 @@ pub(crate) fn contains_box(nodes: &[Node]) -> bool {
     })
 }
 
-pub(crate) fn parse_with_literal_frames(text: &str, syntax: circuit::LabelSyntax) -> Vec<Node> {
-    literal::parse(text, |masked| parse_with_circuit_labels(masked, syntax))
+pub(crate) fn parse_with_literal_frames(
+    text: &str,
+    syntax: circuit::LabelSyntax,
+    slash_scripts: SlashScripts,
+) -> Vec<Node> {
+    literal::parse(text, |masked| {
+        parse_with_circuit_labels(masked, syntax, slash_scripts)
+    })
 }
 
-pub(crate) fn parse_with_circuit_labels(text: &str, syntax: circuit::LabelSyntax) -> Vec<Node> {
-    if let Some(nodes) = circuit::document(text, syntax) {
+pub(crate) fn parse_with_circuit_labels(
+    text: &str,
+    syntax: circuit::LabelSyntax,
+    slash_scripts: SlashScripts,
+) -> Vec<Node> {
+    if let Some(nodes) = circuit::document(text, syntax, slash_scripts) {
         return nodes;
     }
     let spans = crate::inline_document::image_payloads_legacy(text);
     if spans.is_empty() {
-        return parse_document(text);
+        return parse_document(text, slash_scripts);
     }
     // 2026-10-16：先用短标记替换图片，避免 base64 进入公式字符和括号索引数组。
     let mut compact = String::new();
@@ -247,11 +269,11 @@ pub(crate) fn parse_with_circuit_labels(text: &str, syntax: circuit::LabelSyntax
             }
         }
     }
-    let mut nodes = parse_document(&compact);
+    let mut nodes = parse_document(&compact, slash_scripts);
     restore(&mut nodes, &images);
     nodes
 }
-fn parse_document(text: &str) -> Vec<Node> {
+fn parse_document(text: &str, slash_scripts: SlashScripts) -> Vec<Node> {
     let mut out = Vec::new();
     let mut fenced: Option<(char, usize)> = None;
     for (i, line) in text.split('\n').enumerate() {
@@ -292,9 +314,10 @@ fn parse_document(text: &str) -> Vec<Node> {
             out.extend(parse_inline(
                 rest.strip_prefix([' ', '\t']).unwrap_or(rest),
                 0,
+                slash_scripts,
             ));
         } else {
-            out.extend(parse_inline(line, 0));
+            out.extend(parse_inline(line, 0, slash_scripts));
         }
     }
     // 边界分页标记不产生空白页。
@@ -419,10 +442,10 @@ fn protected_end(cs: &[char], pairs: &[Option<usize>], start: usize) -> Option<u
                 || word.rsplit('/').next().is_some_and(|s| s.contains('.'))));
     (date || path || word.contains("://") || word.starts_with("www.")).then_some(end)
 }
-fn nodes(cs: &[char], depth: usize) -> Vec<Node> {
-    parse_inline(&cs.iter().collect::<String>(), depth + 1)
+fn nodes(cs: &[char], depth: usize, slash_scripts: SlashScripts) -> Vec<Node> {
+    parse_inline(&cs.iter().collect::<String>(), depth + 1, slash_scripts)
 }
-fn parse_inline(s: &str, depth: usize) -> Vec<Node> {
+fn parse_inline(s: &str, depth: usize, slash_scripts: SlashScripts) -> Vec<Node> {
     let cs: Vec<_> = s.chars().collect();
     if depth > 24 {
         return cs.into_iter().map(Node::Char).collect();
@@ -454,8 +477,10 @@ fn parse_inline(s: &str, depth: usize) -> Vec<Node> {
             if let Some(end) = pairs[i] {
                 let content = &cs[i + 1..end];
                 let node = match structured::header(content) {
-                    Some((header, fields)) => structured::parse(header, fields, depth),
-                    None => table::parse(content, depth).map(Node::Table),
+                    Some((header, fields)) => {
+                        structured::parse(header, fields, depth, slash_scripts)
+                    }
+                    None => table::parse(content, depth, slash_scripts).map(Node::Table),
                 };
                 if let Some(node) = node {
                     out.push(node);
@@ -490,7 +515,7 @@ fn parse_inline(s: &str, depth: usize) -> Vec<Node> {
                 continue;
             }
         }
-        if let Some((radical, end)) = math::radical(&cs, &pairs, i, depth) {
+        if let Some((radical, end)) = math::radical(&cs, &pairs, i, depth, slash_scripts) {
             out.push(radical);
             i = end;
             continue;
@@ -504,7 +529,10 @@ fn parse_inline(s: &str, depth: usize) -> Vec<Node> {
             && let Some(end) = pairs[i]
             && cs.get(end + 1).is_some_and(|&c| accent(c))
         {
-            out.push(Node::Accent(nodes(&cs[i + 1..end], depth), cs[end + 1]));
+            out.push(Node::Accent(
+                nodes(&cs[i + 1..end], depth, slash_scripts),
+                cs[end + 1],
+            ));
             i = end + 2;
             continue;
         }
@@ -521,7 +549,11 @@ fn parse_inline(s: &str, depth: usize) -> Vec<Node> {
         if script_char(cs[i]).is_some() || explicit {
             let (part, upper, end) = if explicit {
                 let end = pairs[i + 1].unwrap();
-                (nodes(&cs[i + 2..end], depth), cs[i] == '^', end + 1)
+                (
+                    nodes(&cs[i + 2..end], depth, slash_scripts),
+                    cs[i] == '^',
+                    end + 1,
+                )
             } else {
                 let upper = script_char(cs[i]).unwrap().1;
                 let mut end = i;
@@ -561,7 +593,7 @@ fn parse_inline(s: &str, depth: usize) -> Vec<Node> {
             i = end;
             continue;
         }
-        if let Some((fraction, end)) = math::slash_fraction(&cs, &pairs, i, depth) {
+        if let Some((fraction, end)) = math::slash_fraction(&cs, &pairs, i, depth, slash_scripts) {
             out.push(fraction);
             i = end;
             continue;

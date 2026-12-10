@@ -1,0 +1,38 @@
+[
+  {
+    "geometry_sha256": "8113a35c62cf7cf5961a5f689d6ca531b17d18c1deb709d843250a0b1cab9160",
+    "key": "7f84a438c7456602dd2438b2b8a2bab9e9a405870067364123b4e3bae0e9e811",
+    "pages": [
+      "455ba3ae314e062f9a1e5ac32561deb2c7cc32d6a4f9c9ee11d906ba97a58e6a"
+    ],
+    "source": "a = 3 m/s^{2}",
+    "style": "neat"
+  },
+  {
+    "geometry_sha256": "d6827fb9910ffba54bc541552e14a5330784cbfe998c8b69defd4d791406a993",
+    "key": "5471cfcd3abb92c4b5880cb84c1aaae341d1839fd6890bb44175f3c1180d6f63",
+    "pages": [
+      "5649d9854619edac31aa5859d4e8b82f4defc32d21bbe2b01af4b911d9c2ecd0"
+    ],
+    "source": "v = d/(t+1)_{i}",
+    "style": "loose"
+  },
+  {
+    "geometry_sha256": "a9f2ce93e2b1e017029a3fa1a6e991260939a418e7309c265512105d8732594c",
+    "key": "03dab1df4fe4d11cef9ef579f97fec9d0a105bb235c0ead70f0a5da3120c7372",
+    "pages": [
+      "96f5d94da40121af87a01241bd18f66a7803be876f37fbcb7cafa15bb4719262"
+    ],
+    "source": "⟦ stack: \"√(m/s^{2})\" ; above=\"rate\" ⟧",
+    "style": "loose"
+  },
+  {
+    "geometry_sha256": "bfa66ec07c15d6b3357845366c20f5beeb9e5cf3c2cea38c126b2db9cc6c1f5e",
+    "key": "07f42caf153c87b0e8a847876c3ec1a5bc79eef33ccc1939134ca2f7a1230657",
+    "pages": [
+      "d7304fe175a0ee8abf9a58d11ffa9b4d0d018d25a72a2dd9da199512358e32c0"
+    ],
+    "source": "\\begin{circuitikz}[flowchart]\\draw (0,0) node[rectangle]{$m/(s+t)^{2}$};\\end{circuitikz}",
+    "style": "loose"
+  }
+]

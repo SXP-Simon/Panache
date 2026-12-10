@@ -398,7 +398,11 @@ fn environment_end(source: &str, start: usize) -> usize {
     }
     source.len()
 }
-pub(super) fn document(source: &str, label_syntax: LabelSyntax) -> Option<Vec<super::Node>> {
+pub(super) fn document(
+    source: &str,
+    label_syntax: LabelSyntax,
+    slash_scripts: super::SlashScripts,
+) -> Option<Vec<super::Node>> {
     if !source.contains(BEGIN) {
         return None;
     }
@@ -451,6 +455,7 @@ pub(super) fn document(source: &str, label_syntax: LabelSyntax) -> Option<Vec<su
         nodes.extend(super::parse_with_circuit_labels(
             &source[previous..start],
             recursive_syntax,
+            slash_scripts,
         ));
         if let Some(circuit) = parse_with_label_syntax(&source[start..end], label_syntax) {
             nodes.push(super::Node::Circuit(circuit));
@@ -468,6 +473,7 @@ pub(super) fn document(source: &str, label_syntax: LabelSyntax) -> Option<Vec<su
     nodes.extend(super::parse_with_circuit_labels(
         &source[previous..],
         recursive_syntax,
+        slash_scripts,
     ));
     Some(nodes)
 }

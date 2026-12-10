@@ -273,7 +273,8 @@ impl LayoutVersion {
             if contains_written_math(
                 &nodes,
                 p.math_writing_style == crate::MathWritingStyle::Neat,
-            ) {
+            ) || slash_scripts_change(&prepared, &nodes)
+            {
                 return Self::Fine21;
             }
             if crate::text::contains_box(&nodes) {
@@ -304,10 +305,53 @@ impl LayoutVersion {
     pub(crate) fn legacy_mask(self) -> bool {
         self < Self::Fine4
     }
+
+    pub(crate) fn slash_scripts(self) -> crate::text::SlashScripts {
+        if self >= Self::Fine21 {
+            crate::text::SlashScripts::Denominator
+        } else {
+            crate::text::SlashScripts::Legacy
+        }
+    }
 }
 
 pub(crate) fn document_key(text: &str, p: &Parameters) -> String {
     layout_key(text, p, LayoutVersion::for_document(text, p).prefix())
+}
+
+fn circuit_labels(circuit: &crate::text::circuit::Circuit) -> impl Iterator<Item = &str> {
+    circuit
+        .decorations
+        .iter()
+        .map(|node| node.text.as_str())
+        .chain(
+            circuit
+                .segments
+                .iter()
+                .flat_map(|segment| &segment.labels)
+                .map(|label| label.text.as_str()),
+        )
+}
+
+fn slash_scripts_change(text: &str, nodes: &[crate::text::Node]) -> bool {
+    use crate::text::{self as parser, Node, SlashScripts};
+    // A quoted table or stack field can encode the formula characters as JSON escapes.
+    let escaped = text.contains('⟦') && text.contains(r"\u");
+    let candidate = escaped
+        || has_compact_slash(text)
+            && (text.contains(['^', '_'])
+                || text
+                    .chars()
+                    .any(|c| !c.is_ascii() && parser::script_char(c).is_some()));
+    (candidate && nodes != parser::parse_with_slash_scripts(text, SlashScripts::Legacy))
+        || nodes.iter().any(|node| match node {
+            Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
+                has_compact_slash(label)
+                    && parser::parse(label)
+                        != parser::parse_with_slash_scripts(label, SlashScripts::Legacy)
+            }),
+            _ => false,
+        })
 }
 
 fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
@@ -336,17 +380,7 @@ fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
                 || contains_written_math(above, neat)
                 || contains_written_math(below, neat)
         }
-        Node::Circuit(circuit) => circuit
-            .decorations
-            .iter()
-            .map(|node| &node.text)
-            .chain(
-                circuit
-                    .segments
-                    .iter()
-                    .flat_map(|segment| &segment.labels)
-                    .map(|label| &label.text),
-            )
+        Node::Circuit(circuit) => circuit_labels(circuit)
             .any(|label| contains_written_math(&crate::text::parse(label), neat)),
         _ => false,
     })
@@ -442,6 +476,46 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
 #[cfg(test)]
 mod layout_version_tests {
     use super::*;
+
+    #[test]
+    fn changed_slash_scripts_select_fine21_for_loose_drafts() {
+        let mut p = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Default::default()
+        };
+        for source in [
+            "m/s^{2}",
+            "⟦ stack: \"√(m/s^{2})\" ; above=\"rate\" ⟧",
+            r#"⟦ matrix: "m\u002fs^{2}" ; "7" ⟧"#,
+            r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{$m/(s+t)^{2}$};\end{circuitikz}",
+        ] {
+            assert!(
+                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine21,
+                "{source}"
+            );
+            p.fine_edits = Some(Adjustments {
+                key: layout_key(source, &p, LayoutVersion::Fine19.prefix()),
+                glyphs: vec![],
+            });
+            assert!(
+                LayoutVersion::for_document(source, &p).slash_scripts()
+                    == crate::text::SlashScripts::Legacy
+            );
+            p.fine_edits = None;
+        }
+        for source in [
+            "m/s²",
+            "(m/s)^{2}",
+            "`m/s^{2}`",
+            "https://example.invalid/m/s^{2}",
+        ] {
+            assert!(
+                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine19,
+                "{source}"
+            );
+        }
+    }
 
     #[test]
     fn written_math_changes_only_rendered_structures_and_replays_saved_editions() {

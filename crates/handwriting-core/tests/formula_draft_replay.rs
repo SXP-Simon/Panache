@@ -1,4 +1,4 @@
-//! Captured from ac98831 before written formula paths, including an actual glyph edit.
+//! Baseline renderings with real glyph adjustments, captured before parser or pen changes.
 use handwriting_core::{
     Cancellation, FontBook, Limits, MathWritingStyle, Parameters, RenderRequest,
     fine_edit::{self, Adjustment, Adjustments},
@@ -9,8 +9,22 @@ use std::{fs, path::PathBuf};
 
 #[test]
 fn saved_formula_drafts_keep_their_original_edited_pixels_and_bounds() {
-    let records: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("fixtures/formula-draft-ac98831.json")).unwrap();
+    replay(
+        include_str!("fixtures/formula-draft-ac98831.json"),
+        |source, style| style == MathWritingStyle::Neat || source.contains("bmatrix"),
+    );
+}
+
+#[test]
+fn saved_slash_scripts_keep_their_original_edited_pixels_and_bounds() {
+    replay(
+        include_str!("fixtures/formula-slash-scripts-e8b58234.json"),
+        |_, _| true,
+    );
+}
+
+fn replay(fixture: &str, expects_new_key: impl Fn(&str, MathWritingStyle) -> bool) {
+    let records: Vec<serde_json::Value> = serde_json::from_str(fixture).unwrap();
     let font_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets");
     let primary = FontBook::load(&fs::read(font_dir.join("云烟体.ttf")).unwrap()).unwrap();
     for record in records {
@@ -45,10 +59,10 @@ fn saved_formula_drafts_keep_their_original_edited_pixels_and_bounds() {
         let cancel = Cancellation::default();
         let key = record["key"].as_str().unwrap();
         let fresh = fine_edit::inspect_page(&request, 1, &cancel).unwrap().0;
-        if style == MathWritingStyle::Neat || source.contains("bmatrix") {
+        if expects_new_key(source, style) {
             assert_ne!(
                 fresh, key,
-                "new formula ink requires a new adjustment key: {source}"
+                "new formula rendering requires a new adjustment key: {source}"
             );
         } else {
             assert_eq!(fresh, key, "unaffected loose roots keep their key");

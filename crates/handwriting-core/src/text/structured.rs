@@ -1,4 +1,4 @@
-use super::{Node, parse_inline, table::split_top};
+use super::{Node, SlashScripts, parse_inline, table::split_top};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arrow {
@@ -51,7 +51,7 @@ pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
     None
 }
 
-fn expression(value: &str, depth: usize) -> Option<Vec<Node>> {
+fn expression(value: &str, depth: usize, slash_scripts: SlashScripts) -> Option<Vec<Node>> {
     let value = value.trim();
     let decoded;
     let value = if value.starts_with('"') {
@@ -63,10 +63,15 @@ fn expression(value: &str, depth: usize) -> Option<Vec<Node>> {
     if value.chars().any(char::is_control) {
         return None;
     }
-    Some(parse_inline(value, depth + 1))
+    Some(parse_inline(value, depth + 1, slash_scripts))
 }
 
-pub(super) fn parse(header: Header, fields: &[char], depth: usize) -> Option<Node> {
+pub(super) fn parse(
+    header: Header,
+    fields: &[char],
+    depth: usize,
+    slash_scripts: SlashScripts,
+) -> Option<Node> {
     if fields.len() > 16_000 || depth > 24 || fields.iter().any(|c| c.is_control()) {
         return None;
     }
@@ -81,7 +86,7 @@ pub(super) fn parse(header: Header, fields: &[char], depth: usize) -> Option<Nod
             "below" if below.is_none() => &mut below,
             _ => return None,
         };
-        *slot = Some(expression(value, depth)?);
+        *slot = Some(expression(value, depth, slash_scripts)?);
     }
     let above = above.unwrap_or_default();
     let below = below.unwrap_or_default();
@@ -101,11 +106,11 @@ pub(super) fn parse(header: Header, fields: &[char], depth: usize) -> Option<Nod
             below,
         })),
         Header::Box(style) if labels.is_empty() => {
-            let body = expression(first, depth)?;
+            let body = expression(first, depth, slash_scripts)?;
             nonblank(&body).then_some(Node::Boxed { body, style })
         }
         Header::Stack if nonblank(&above) || nonblank(&below) => {
-            let base = expression(first, depth)?;
+            let base = expression(first, depth, slash_scripts)?;
             nonblank(&base).then_some(Node::Stack { base, above, below })
         }
         _ => None,

@@ -1,19 +1,20 @@
 //! 行内根式与分式。识别失败时由调用方按原位置继续匹配。
-use super::{Node, nodes, script_char, token};
+use super::{Node, SlashScripts, nodes, script_char, token};
 
 pub(super) fn radical(
     chars: &[char],
     pairs: &[Option<usize>],
     start: usize,
     depth: usize,
+    slash_scripts: SlashScripts,
 ) -> Option<(Node, usize)> {
-    let (index, after_sign) = radical_prefix(chars, pairs, start, depth)?;
+    let (index, after_sign) = radical_prefix(chars, pairs, start, depth, slash_scripts)?;
     let body = skip_spaces(chars, after_sign);
     if matches!(chars.get(body), Some('(' | '{'))
         && let Some(close) = pairs[body]
     {
         return Some((
-            Node::Radical(nodes(&chars[body + 1..close], depth), index),
+            Node::Radical(nodes(&chars[body + 1..close], depth, slash_scripts), index),
             close + 1,
         ));
     }
@@ -25,7 +26,10 @@ pub(super) fn radical(
         return None;
     }
     let end = body + count;
-    Some((Node::Radical(nodes(&chars[body..end], depth), index), end))
+    Some((
+        Node::Radical(nodes(&chars[body..end], depth, slash_scripts), index),
+        end,
+    ))
 }
 
 fn radical_prefix(
@@ -33,6 +37,7 @@ fn radical_prefix(
     pairs: &[Option<usize>],
     start: usize,
     depth: usize,
+    slash_scripts: SlashScripts,
 ) -> Option<(Vec<Node>, usize)> {
     const ROOT_DIGITS: &str = "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ";
     match chars[start] {
@@ -48,7 +53,10 @@ fn radical_prefix(
             if chars.get(index_start) == Some(&'[')
                 && let Some(close) = pairs[index_start]
             {
-                return Some((nodes(&chars[index_start + 1..close], depth), close + 1));
+                return Some((
+                    nodes(&chars[index_start + 1..close], depth, slash_scripts),
+                    close + 1,
+                ));
             }
             Some((vec![], index_start))
         }
@@ -106,6 +114,7 @@ pub(super) fn slash_fraction(
     pairs: &[Option<usize>],
     start: usize,
     depth: usize,
+    slash_scripts: SlashScripts,
 ) -> Option<(Node, usize)> {
     if token(chars[start]) && start > 0 && token(chars[start - 1]) {
         return None;
@@ -123,26 +132,30 @@ pub(super) fn slash_fraction(
         end = close + 1;
         denominator = &chars[denominator_start..end];
     }
-    let operand_end = end;
-    loop {
-        if chars.get(end).is_some_and(|&c| script_char(c).is_some()) {
-            end += 1;
-        } else if matches!(chars.get(end), Some('^' | '_'))
-            && matches!(chars.get(end + 1), Some('(' | '{'))
-            && let Some(close) = pairs.get(end + 1).copied().flatten()
-        {
-            end = close + 1;
-        } else {
-            break;
+    if slash_scripts == SlashScripts::Denominator {
+        let operand_end = end;
+        loop {
+            if chars.get(end).is_some_and(|&c| script_char(c).is_some()) {
+                end += 1;
+            } else if matches!(chars.get(end), Some('^' | '_'))
+                && matches!(chars.get(end + 1), Some('(' | '{'))
+                && let Some(close) = pairs.get(end + 1).copied().flatten()
+            {
+                end = close + 1;
+            } else {
+                break;
+            }
+        }
+        if end != operand_end {
+            // Keep the parentheses so (b+c)^{2} applies to the whole denominator.
+            denominator = &chars[denominator_start..end];
         }
     }
-    if end != operand_end {
-        // A neighboring script belongs to the denominator. Retain any explicit
-        // denominator parentheses so (b+c)^{2} still applies to the whole group.
-        denominator = &chars[denominator_start..end];
-    }
     Some((
-        Node::Fraction(nodes(numerator, depth), nodes(denominator, depth)),
+        Node::Fraction(
+            nodes(numerator, depth, slash_scripts),
+            nodes(denominator, depth, slash_scripts),
+        ),
         end,
     ))
 }

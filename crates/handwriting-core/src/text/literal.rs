@@ -190,7 +190,9 @@ fn restore(nodes: Vec<Node>, chunks: &HashMap<char, &str>) -> Vec<Node> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::{circuit, normalize_prepared, parse, parse_with_circuit_labels};
+    use crate::text::{
+        SlashScripts, circuit, normalize_prepared, parse, parse_with_circuit_labels,
+    };
 
     fn frame(body: &str) -> String {
         format!("{OPEN}{}{CLOSE}", body.replace(SEPARATOR, ESCAPE))
@@ -260,10 +262,17 @@ mod tests {
             );
             // Old layout modes must retain the original circuit grammar even in fragments
             // visited by circuit::document, where the old recursive pass enabled modern units.
-            assert!(parse_with_circuit_labels(&source, circuit::LabelSyntax::Legacy) != nodes);
+            assert!(
+                parse_with_circuit_labels(
+                    &source,
+                    circuit::LabelSyntax::Legacy,
+                    SlashScripts::Legacy
+                ) != nodes
+            );
         }
         let old = format!("{circuit}\n```tex\n{circuit}\n```\n{circuit}");
-        let legacy = parse_with_circuit_labels(&old, circuit::LabelSyntax::Legacy);
+        let legacy =
+            parse_with_circuit_labels(&old, circuit::LabelSyntax::Legacy, SlashScripts::Legacy);
         assert!(!legacy.iter().any(|n| matches!(n, Node::Circuit(_))));
     }
 
@@ -277,7 +286,11 @@ mod tests {
             format!("{active}\n{literal}"),
             format!("{literal}\n{active}"),
         ] {
-            let old = parse_with_literal_frames(&source, circuit::LabelSyntax::ExtendedUnits);
+            let old = parse_with_literal_frames(
+                &source,
+                circuit::LabelSyntax::ExtendedUnits,
+                SlashScripts::Legacy,
+            );
             let mut new = parse(&source);
             let mut diagrams = new.iter_mut().filter_map(|node| match node {
                 Node::Circuit(diagram) => Some(diagram),
@@ -300,7 +313,11 @@ mod tests {
         );
         let code = frame(r"\sqrt{5}");
         for source in [format!("{actual}\n{code}"), format!("{code}\n{actual}")] {
-            let old = parse_with_circuit_labels(&source, circuit::LabelSyntax::Legacy);
+            let old = parse_with_circuit_labels(
+                &source,
+                circuit::LabelSyntax::Legacy,
+                SlashScripts::Legacy,
+            );
             let new = parse(&source);
             assert!(old.iter().any(|node| matches!(node, Node::Radical(..))));
             assert!(!new.iter().any(|node| matches!(node, Node::Radical(..))));
