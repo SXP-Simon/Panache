@@ -217,6 +217,8 @@ pub struct Save {
     /// Optional photo-space baselines overriding auto detection. Cover the writing area with 2..32 guides, first writable baseline row 0. On photographed ruled paper measure each visible writable line when possible. Keep the actual row numbers for skipped lines; their positions are interpolated.
     pub paper_guides: Option<Vec<Guide>>,
     /// Original Markdown of just this section. A new section starts on a fresh page.
+    /// When editing an imported section with source_format=engine, pass its complete engine source
+    /// from read_section(view=source), keeping native notation and image payloads intact. Its saved format is retained.
     /// In prose, put a space on both sides of `/` when it separates terms, as in `输入 / 输出` or `input / output`.
     /// For a stacked fraction, write `1/2` or `a/b` with no spaces around `/`.
     /// For a new labeled diagram use native source, for example:

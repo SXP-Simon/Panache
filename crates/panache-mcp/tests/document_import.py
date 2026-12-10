@@ -21,6 +21,7 @@ from mcp.client.stdio import stdio_client
 from PIL import Image
 
 from mcp_client import call, open_db
+from document_edit import verify_title_edit
 
 
 FIXTURES = Path(__file__).resolve().parents[2] / "handwriting-core/tests/fixtures/documents"
@@ -90,6 +91,7 @@ async def verify(client, home):
     schema = tools["import_document"].inputSchema
     assert "document_path" in schema["required"]
     assert {"document_path", "title", "style", "allow_partial"} <= schema["properties"].keys()
+    await verify_title_edit(client, home)
 
     # A copied file with a non-ASCII, spaced path exercises desktop path handling.
     local_word = home / "数学 作业.DOCX"
@@ -165,20 +167,42 @@ async def verify(client, home):
     excerpt = (await call(client, "read_section", draft_id=large["draft_id"],
                           view="excerpt", limit=4000)).structuredContent["markdown"]
     assert "作业结束" in excerpt and "(attachment)" in excerpt and "base64," not in excerpt
-    appended = (await call(client, "save_section", draft_id=large["draft_id"], expected_revision=1,
+    assert await source(client, large["draft_id"]) == stored_source
+    revised = stored_source.replace("数学与物理作业", "修订后的数学与物理作业", 1)
+    assert revised != stored_source and encoded in revised
+    edited = (await call(client, "save_section", draft_id=large["draft_id"], expected_revision=1,
+                         section=1, markdown=revised)).structuredContent
+    assert edited["revision"] == 2 and edited["source_format"] == "engine"
+    with open_db(home) as db:
+        current = db.execute(
+            "SELECT source,prepared FROM sections WHERE draft=? AND revision=2 AND number=1",
+            (large["draft_id"],),
+        ).fetchone()
+    assert current == (revised, revised)
+
+    appended = (await call(client, "save_section", draft_id=large["draft_id"], expected_revision=2,
                            markdown="导入后的补充说明。")).structuredContent
-    assert appended["revision"] == 2 and appended["sections"] == 2
+    assert appended["revision"] == 3 and appended["sections"] == 2
     # Count current text, excluding image payloads and replaced historical sections.
-    for revision, text in [(2, "甲" * 55_000), (3, "乙" * 55_000)]:
+    for revision, text in [(3, "甲" * 55_000), (4, "乙" * 55_000)]:
         changed = (await call(client, "save_section", draft_id=large["draft_id"],
                               expected_revision=revision, section=2, markdown=text)).structuredContent
         assert changed["revision"] == revision + 1 and changed["sections"] == 2
     before_limit = snapshot(home)
     over_limit = await client.call_tool("save_section", {
-        "draft_id": large["draft_id"], "expected_revision": 4, "markdown": "丙" * 50_000,
+        "draft_id": large["draft_id"], "expected_revision": 5, "markdown": "丙" * 50_000,
     })
     assert over_limit.isError, "Combined visible text exceeded the draft limit"
     assert snapshot(home) == before_limit, "Rejected append changed the imported draft"
+    over_limit = await client.call_tool("save_section", {
+        "draft_id": large["draft_id"], "section": 1, "expected_revision": 5,
+        "markdown": revised.replace("修订后的数学与物理作业", "甲" * 100_001, 1),
+    })
+    assert over_limit.isError and "text_limit" in over_limit.content[0].text
+    assert snapshot(home) == before_limit, "Rejected engine-source edit changed the draft"
+    over_limit = await client.call_tool("save_section", {"markdown": "甲" * 100_001})
+    assert over_limit.isError, "New Markdown source still uses the input character limit"
+    assert snapshot(home) == before_limit, "Rejected Markdown created a draft"
 
     directory = home / "directory.docx"
     directory.mkdir()

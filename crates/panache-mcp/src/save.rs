@@ -1,4 +1,4 @@
-use crate::drafts::NewDraft;
+use crate::drafts::{NewDraft, SourceFormat};
 use crate::{
     Panache, Paper, PaperScene, Save, State, Style, experience::topic, markdown, paper, reply,
 };
@@ -25,11 +25,7 @@ pub(super) async fn run(server: &Panache, input: Save) -> Result<CallToolResult>
 fn validate(input: &Save, bundled: &[String]) -> Result<Option<Style>> {
     ensure!(
         !input.markdown.trim().is_empty() && !input.markdown.contains('\0'),
-        "Supply nonempty Markdown without NUL characters"
-    );
-    ensure!(
-        input.markdown.chars().count() <= Limits::default().max_text_chars,
-        "Section too long"
+        "Supply nonempty section source without NUL characters"
     );
     validate_options(input, bundled)
 }
@@ -103,6 +99,22 @@ fn prepare_and_save(
         .as_deref()
         .map(|id| state.drafts.snapshot(id, None))
         .transpose()?;
+    let format = if imported_document {
+        SourceFormat::Engine
+    } else if let (Some(draft), Some(section)) = (&previous, input.section) {
+        state
+            .drafts
+            .source_format(draft.id, section, draft.revision)?
+    } else {
+        SourceFormat::Markdown
+    };
+    let limits = Limits::default();
+    if format == SourceFormat::Markdown {
+        ensure!(
+            input.markdown.chars().count() <= limits.max_text_chars,
+            "Section too long"
+        );
+    }
     let preparation = if let Some(draft) = &previous {
         ensure!(
             Some(draft.revision) == input.expected_revision,
@@ -111,7 +123,12 @@ fn prepare_and_save(
         );
         let packages = state.drafts.tex_packages(draft.id)?;
         markdown::PreparedDraft {
-            text: markdown::prepare(&state.worker, &input.markdown, &packages)?,
+            text: match format {
+                SourceFormat::Markdown => {
+                    markdown::prepare(&state.worker, &input.markdown, &packages)?
+                }
+                SourceFormat::Engine => String::new(),
+            },
             packages,
             warnings: Vec::new(),
             warning_count: 0,
@@ -126,7 +143,7 @@ fn prepare_and_save(
         };
         markdown::prepare_new(&state.worker, markdown, input.tex_packages.as_deref())?
     };
-    let prepared = if imported_document {
+    let prepared = if format == SourceFormat::Engine {
         &input.markdown
     } else {
         &preparation.text
@@ -135,7 +152,9 @@ fn prepare_and_save(
         !prepared.trim().is_empty(),
         "Markdown produced no printable text"
     );
-    handwriting_core::validate_document(prepared, &Limits::default())?;
+    // Engine-native sections already contain validated inline image notation.
+    // Keep the same independent text and image limits on creation and edits.
+    handwriting_core::validate_document(prepared, &limits)?;
     let paper = match (&input.paper_path, &style) {
         (Some(path), Some(style)) => {
             ensure!(
@@ -203,7 +222,7 @@ fn prepare_and_save(
     };
     let bytes = paper.as_ref().map_or(0, |p| p.bytes.len())
         + font.as_ref().map_or(0, |(_, data)| data.len())
-        + if imported_document {
+        + if format == SourceFormat::Engine {
             prepared.len() * 2
         } else {
             0
@@ -222,7 +241,9 @@ fn prepare_and_save(
         font: font.as_ref().map(|(_, bytes)| bytes.as_slice()),
         tex_packages: snapshot.as_deref(),
     });
-    let mut saved = state.drafts.save(input, prepared, creation)?;
+    let mut saved = state
+        .drafts
+        .save_with_format(input, prepared, creation, format)?;
     saved["tex_package_ids"] = json!(markdown::package_ids(&preparation.packages));
     if preparation.warning_count > 0 {
         saved["tex_package_warnings"] = json!(preparation.warnings);

@@ -80,7 +80,9 @@ cargo build --locked --release -p panache-mcp
 - `status: "confirmation_required"` 附带 `warnings` 和 `warning_messages`。此时未创建稿件。向用户说明可能遗漏的内容，得到同意后用同一文件请求重试，加上 `allow_partial: true`。
 - 工具从 PDF 读取文字层，从 `.docx` 导入可读取的正文、标题编号、公式和内嵌位图。无文字层的扫描 PDF 需先做 OCR。旧 `.doc` 需先另存为 `.docx`。导入上限为 32 MiB、200 页 PDF 和 100,000 个提取字符。具体格式行为见[文档导入说明](../../docs/document-import.md)。
 
-含大图的 Word 稿可以预览、导出和追加新节。用 `save_section` 或 `replace_section_text` 修改原节时，仍应用原有的编辑额度和格式限制。
+每个节版本保存自己的 `source_format`，保存回执和 `read_section` 均返回该字段。文档导入的节为 `engine`；修改时先用 `view="source"` 分页读全原文，再通过 `save_section.markdown` 提交修改后的完整引擎原文。服务沿用该节格式，不重新执行 Markdown 转换，因此未修改的字面符号、公式和内嵌图片数据保持原样。新建或追加的节仍为 `markdown`，即使同稿其他节来自文档导入。预览和导出直接读取指定版本的已准备文本。
+
+旧数据库中没有格式记录的节继续按 `markdown` 处理；原文与已准备文本相同不足以证明来自文档导入。升级前导入的稿件若需要编辑，应从原文档重新导入并核对后修改。整节保存 `engine` 源时分别检查正文和图片额度，`markdown` 源仍检查完整输入字符数。`replace_section_text` 同样沿用已存格式，适用于编辑额度内的独立单行正文与图片结构。含公式、复杂标记或大图的节可用整节保存。
 
 ## 写稿、预览和复查
 
@@ -343,6 +345,8 @@ uv run --script crates/panache-mcp/tests/smoke.py target/release/panache-mcp --o
 PANACHE_MARKDOWN_WORKER="$PWD/app/web/prepare-text-worker.js" PANACHE_FONT_DIR="$PWD/assets/font_assets" \
   uv run --script crates/panache-mcp/tests/document_import.py target/release/panache-mcp
 ```
+
+导入后的整节编辑、局部替换、跨会话回查及历史预览可用 `tests/document_edit.py` 验证，使用同样的 worker 和字体环境变量。
 
 TeX 扩展包回归需要 Poppler 的 `pdfimages`。脚本通过 stdio 验证包选择、续写与重连，并对照预览、PDF 和 ZIP 页面像素。可另传 `--baseline` 和 `--baseline-worker` 指定升级前的可执行文件和 Worker，验证旧稿。
 
