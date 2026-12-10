@@ -97,11 +97,11 @@
 
 ## 怎样控制上下文和测量开销？
 
-Panache 的 `tools/list` 默认一次返回 20 个工具的名称、说明和输入 Schema。普通建稿、照片排版和旧稿查询共用这份清单。启动时设置 `PANACHE_MCP_RSI=1` 会额外公开 6 个实验工具及相关参数。
+连接时，`initialize.instructions` 说明新稿和旧稿的入口、建稿前的照片可写性检查、怎样确认成品用途和选版，以及当前连接模式。`tools/list` 默认返回 20 个工具。设置 `PANACHE_MCP_RSI=1` 会额外公开 6 个实验工具及相关参数。
 
-支持延迟加载的宿主可以先读取清单，再按需把匹配工具的定义交给模型。加载以整项工具为单位，例如加载 `save_section` 就会取得它的全部说明和参数，包括照片底纸选项。初始化响应另附工作流程指令。宿主决定把哪些定义、指令、图片和历史消息交给模型。 [MCP 工具规范](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) · [工具发现的设计背景](https://blog.modelcontextprotocol.io/posts/mcp-roadmap/) · [Codex Tool Search](https://github.com/openai/codex/pull/29486) · [Claude Tool Search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool)
+工具定义说明何时调用、是否写入记录，以及参数的取值、坐标、版本和组合约束。支持延迟加载的宿主可以按需把匹配工具的完整定义交给模型。例如加载 `save_section` 时也会看到它的照片底纸参数。宿主决定向模型提供哪些定义、指令、图片和会话历史。 [MCP 工具规范](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) · [工具发现的设计背景](https://blog.modelcontextprotocol.io/posts/mcp-roadmap/) · [Codex Tool Search](https://github.com/openai/codex/pull/29486) · [Claude Tool Search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool)
 
-需要调参时，用 `describe_controls` 按组查排版、字体、墨迹、扰动、删除线或拍摄信息。部分调用会按场景给出下一步，例如建稿时识别出有焦差信息的拍摄底纸，会返回建议的墨迹复查参数。
+场景提示随稿件和测量结果返回。清晰笔记可按需看一页成图。拍摄横线纸的建稿回执给出逐行复查入口，焦差证据由单独的检查提供。调参发生重排时，回执引导从新版重新找字形。预览按该页的纸张、墨迹和图形给出检查建议，导出后可按回执交付，符合条件的作业还可能收到经验提示。需要查排版、墨色、扰动等控制项时，调用 `describe_controls` 查询对应组。
 
 - **找位置**用 `preview_handwriting(view="layout")`。默认一次取 12 个字形，最多 32 个，返回坐标和编号，不传图片。指定第 N 页时，引擎仍需从该节起点排到第 N 页。
 - **接着写**先用 `list_drafts` 找回稿件，再用 `read_section(view="summary")` 读版本和长度。普通 `read_section` 默认返回摘录，用 `attachment` 替换识别到的内嵌图片数据。要改原文，分页读 `view="source"`，以该视图的偏移量续读，避免把摘录里的占位符写回正文。
@@ -129,13 +129,17 @@ async def call_history_tool(session, name, arguments):
 
 ### 怎样在本地复测？
 
-从仓库根目录运行下面两条命令，均使用独立的临时稿库。比较两个构建时，应使用相同脚本、字体和测试图片。
+先构建 Markdown Worker 和 MCP 服务，再从仓库根目录运行测试。两个脚本均使用独立的临时稿库。比较基线与候选时，对两个可执行文件分别运行同一个测量脚本，并使用同一份 Worker、字体和测试图片。
 
 ```sh
+python scripts/build-text-worker.py
+cargo build --locked --release -p panache-mcp
+export PANACHE_MARKDOWN_WORKER="$PWD/app/web/prepare-text-worker.js"
+export PANACHE_FONT_DIR="$PWD/assets/font_assets"
 uv run --script crates/panache-mcp/tests/context_metrics.py target/release/panache-mcp
 uv run --script crates/panache-mcp/tests/smoke.py target/release/panache-mcp
 ```
 
-`context_metrics.py` 将 Python SDK 返回的工具清单、文本、结构化结果和图片响应重新编码成紧凑 UTF-8 JSON，报告字节数。`smoke.py` 通过真实 stdio 客户端验证改稿、版本冲突、重启恢复和导出等行为。
+`context_metrics.py` 报告初始化指令、工具清单、各项工具定义和不同场景下的建稿回执字节数，并列出触发的提示字段。协议结果使用紧凑 UTF-8 JSON 计算，初始化指令单独按文本计算。`smoke.py` 通过真实 stdio 客户端验证改稿、版本冲突、重启恢复和导出等行为。
 
 要查一次任务实际花了多少 token，应读模型客户端的用量记录，分开看未缓存输入、缓存输入和输出。一次 MCP 响应有多少字节、一次模型请求读入多少上下文、整份作业累计花多少 token，是三个不同的问题。长任务中，同一段会话历史可能随多次模型请求重复计入。

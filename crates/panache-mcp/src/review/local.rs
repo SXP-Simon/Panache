@@ -161,6 +161,7 @@ pub fn page(
             &mut metadata,
         )?;
     }
+    super::add_photo_inspection_guidance(draft, &mut metadata);
     let mut response = reply(metadata.to_string(), metadata);
     let mut append = |label: &str, img: RgbaImage| -> Result<()> {
         response.content.push(ContentBlock::text(label));

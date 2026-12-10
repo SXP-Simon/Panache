@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use handwriting_core::{Cancellation, Limits, export};
+use handwriting_core::{Cancellation, Limits, export, text::circuit};
 use rmcp::{
     RoleServer,
     model::{CallToolResult, ContentBlock},
@@ -202,6 +202,7 @@ fn render(
         let mut metadata = json!({"draft_id":draft.id,"revision":draft.revision,"section":number,"page_in_section":page,"cached":cached,
             "photo_size":size,"crop_bounds":bounds,"image_size":finished.dimensions()});
         finish.write_metadata(&mut metadata);
+        review::add_photo_inspection_guidance(&draft, &mut metadata);
         let mut result = reply(format!("PNG 导出效果，原图像素。{metadata}"), metadata);
         result.content.push(ContentBlock::image(
             STANDARD.encode(export::png(&finished)?),
@@ -273,13 +274,18 @@ fn image(
     cancel: &Cancellation,
 ) -> Result<CallToolResult> {
     let number = section.number;
-    let contains_drawing =
-        section.text.contains("](data:image/") || section.text.contains("\\begin{circuitikz}");
     let photo = draft
         .paper
         .as_ref()
         .filter(|p| p.scene == PaperScene::Photographed);
-    let paper_sample = if photo.is_some_and(|p| p.ruled || !review_allowed) {
+    let check_photo = photo.is_some_and(|p| p.ruled || !review_allowed);
+    // These parser prefixes only skip an unnecessary layout pass. Receipt hints
+    // require drawing units confirmed on the requested page.
+    let check_drawing = || {
+        (draft.paper.is_none() || photo.is_some())
+            && (section.text.contains(circuit::BEGIN) || section.text.contains("!["))
+    };
+    let page_sample = if check_photo || check_drawing() {
         Some(engine.review_baselines(draft, section.clone(), page, cancel)?)
     } else {
         None
@@ -290,27 +296,34 @@ fn image(
     if let Some(paper) = &draft.paper {
         data["paper_scene"] = json!(paper.scene);
     }
-    if contains_drawing
-        && draft
-            .paper
-            .as_ref()
-            .is_none_or(|p| p.scene == PaperScene::Photographed)
+    if let Some(sample) = page_sample
+        .as_ref()
+        .filter(|sample| !sample.drawings.is_empty())
     {
-        let hint = "如果当前页既有手绘图又有文字，在判断笔迹一致前，用 view=review 加 region 框住一段图线和旁边的字，同倍率比较粗细和墨色。先对照节点和分支标签与正文的字形、字号，再看箭杆和框线是否接近文字的主笔画。在横线纸上沿箭杆追到箭头。图线与纸线重合时，优先平移整图或调整节点间距，缩放整图会连同标签一起缩放。同页看图与字只传当前版，省略 compare_revision。看不清时说明还不能判断。";
+        let mut hint = if sample.text.is_empty() {
+            "用当前版的原尺寸裁图查看图线和可见的细节。".to_owned()
+        } else {
+            "用 view=review 加 region 框住一段图线和旁边的字，同倍率比较粗细和墨色；只传当前版。对照可见标签与正文的字形、字号，再比图线与文字主笔画。".to_owned()
+        };
+        if let Some(photo) = photo {
+            hint.push_str("有 diagram_perspective_check 时核对整图和标签是否跟随纸面轴线。原纸参考不足时保留不确定性；只有可见偏差且能量取位置时才调整。");
+            if photo.ruled {
+                hint.push_str("有箭头时沿箭杆追到箭头，核对图线和印线能否区分。");
+            }
+        }
         message.push('\n');
-        message.push_str(hint);
+        message.push_str(&hint);
         data["illustration_inspection"] = json!(hint);
     }
     if photo.is_some() && review_allowed {
-        let hint = "用 view=review 的 local_paper_ink_check 在原尺寸查看页首和正文，把新笔迹和附近原纸印迹放在一起看。页首纸线淡而字重时，先局部调 opacity，再查看过渡行。整页缩略图会掩盖反差。按 adjacent_row_check 检查邻行字形，有流程图或图标时按 diagram_perspective_check 对照四角、图线方向及近远宽窄。";
+        let hint = "需要记录纸面检查时用 view=review。有 local_paper_ink_check 或 adjacent_row_check 时按裁区核对新笔迹与邻近印迹，确认有偏差时再调整。";
         message.push('\n');
         message.push_str(hint);
         data["photo_review_arguments"] = json!({"draft_id":draft.id,"revision":draft.revision,"section":number,"page":page,"view":"review"});
-        if draft.paper.as_ref().is_some_and(|p| p.ruled) {
-            message.push_str("\n先看 ruled_row_check 中接近横线和缺少依据的行，核对首笔、当地格高和图形占格，按 preview_arguments 复看同版原尺寸裁图。");
-        }
     }
-    if let Some(sample) = paper_sample {
+    if photo.is_some()
+        && let Some(sample) = page_sample
+    {
         let checks = review::photo_checks_preview(
             draft,
             number,
@@ -324,6 +337,11 @@ fn image(
             message.push_str(&format!("\n{key} {value}"));
             data[key] = value;
         }
+    }
+    review::add_photo_inspection_guidance(draft, &mut data);
+    if let Some(guidance) = data["photo_inspection_guidance"].as_str() {
+        message.push('\n');
+        message.push_str(guidance);
     }
     let mut result = reply(message, data);
     result

@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from mcp_client import call, isolated_session
+from mcp_client import call, isolated_session, open_db
 
 
 async def result(client, tool, **arguments):
@@ -56,11 +56,23 @@ async def delivered(client, title, markdown, before=None):
     assert export["experience_reflection"]["page_reviews"] == [
         {"section": 1, "page": 1, "reference": review, "earlier_reference": earlier}
     ]
+    offer = export.get("experience_validation")
+    if offer:
+        validation, = (
+            block.text for block in response.content
+            if block.type == "text" and "read_candidate" in block.text
+        )
+        guidance, payload = validation.rsplit("\n", 1)
+        assert "照常交付已生成的文件" in guidance
+        assert "候选验证可跳过" in guidance
+        assert "已经观察到直接相关的证据" in guidance
+        assert "请勿为验证候选修改、重审或重新导出" in guidance
+        assert json.loads(payload) == offer
     return {
         **draft,
         "export_id": export["export_id"],
         "reviews": [review],
-    }, export.get("experience_validation"), earlier
+    }, offer, earlier
 
 
 async def exercise(binary, home):
@@ -149,6 +161,22 @@ async def exercise(binary, home):
             "page": 1,
             "reviews": positive["reviews"] + [earlier],
         }
+        # Offering a candidate must leave the delivered revision, file and checks intact.
+        draft_key = (positive["draft_id"],)
+        with open_db(home) as db:
+            assert db.execute("SELECT revision FROM drafts WHERE id = ?", draft_key).fetchall() == [
+                (positive["revision"],)
+            ]
+            assert db.execute(
+                "SELECT id, revision FROM export_files WHERE draft = ?", draft_key
+            ).fetchall() == [(positive["export_id"], positive["revision"])]
+            assert db.execute(
+                "SELECT review_id, revision FROM review_observations WHERE draft = ? ORDER BY seq",
+                draft_key,
+            ).fetchall() == [
+                (reference["review_id"], reference["revision"])
+                for reference in [earlier, *positive["reviews"]]
+            ]
         candidate = await result(reader, "read_homework_experience", rule_id=rule_id)
         assert candidate["status"] == "pending"
         negative, unrelated, _ = await delivered(

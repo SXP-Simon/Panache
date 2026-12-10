@@ -6,7 +6,7 @@ mod paper_ink;
 mod ruled_rows;
 pub(crate) use consistency::{Bounds, TextSample};
 
-use crate::{controls, drafts::Snapshot, reply};
+use crate::{PaperScene, controls, drafts::Snapshot, reply};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use handwriting_core::{Cancellation, Limits, Parameters, export, imaging};
@@ -34,6 +34,18 @@ pub fn contains(poly: &[[i32; 2]], [x, y]: [f32; 2]) -> bool {
         .count()
         % 2
         == 1
+}
+
+pub(crate) fn add_photo_inspection_guidance(draft: &Snapshot<'_>, metadata: &mut Value) {
+    if draft
+        .paper
+        .as_ref()
+        .is_some_and(|p| p.scene == PaperScene::Photographed)
+    {
+        metadata["photo_inspection_guidance"] = json!(
+            "若无法查看返回的图片，请报告可用测量及其局限，例如净空、偏移或像素差。贴线观感、可读性、墨色和清晰度需要看图确认，请用户打开对应的预览或导出成品核对。"
+        );
+    }
 }
 
 const REVIEW_MAX_EDGE: u32 = 900;
@@ -191,25 +203,44 @@ pub fn photo_checks_preview(
     let Some(layout) = &draft.paper else {
         return Ok(data);
     };
-    let params = controls::parameters(draft, section, &draft.controls)?;
+    if !include_local_ink && !layout.ruled && sample.drawings.is_empty() {
+        return Ok(data);
+    }
     let mut finished = decode_page(png)?;
-    let paper = reference_paper(draft, finished.dimensions(), &params)?;
-    if params.transparent_background {
-        composite_on_paper(&mut finished, &paper, cancel)?;
+    let size = finished.dimensions();
+    if include_local_ink || layout.ruled {
+        let params = controls::parameters(draft, section, &draft.controls)?;
+        let paper = reference_paper(draft, size, &params)?;
+        if params.transparent_background {
+            composite_on_paper(&mut finished, &paper, cancel)?;
+        }
+        if include_local_ink
+            && let Some(e) = paper_ink::measure(sample, &paper, &finished, None, cancel)?
+        {
+            data.insert(
+                "local_paper_ink_check".into(),
+                paper_ink::report(&e, draft.id, draft.revision, section, page),
+            );
+        }
+        if layout.ruled {
+            let evidence = ruled_rows::measure(layout, sample, &paper, &finished, cancel)?;
+            let mut rows = ruled_rows::report(&evidence, draft.id, draft.revision, section, page);
+            rows["rows"] = evidence["rows"].clone();
+            data.insert("ruled_row_check".into(), rows);
+        }
     }
-    if include_local_ink
-        && let Some(e) = paper_ink::measure(sample, &paper, &finished, None, cancel)?
-    {
-        data.insert(
-            "local_paper_ink_check".into(),
-            paper_ink::report(&e, draft.id, draft.revision, section, page),
-        );
-    }
-    if layout.ruled {
-        let evidence = ruled_rows::measure(layout, sample, &paper, &finished, cancel)?;
-        let mut rows = ruled_rows::report(&evidence, draft.id, draft.revision, section, page);
-        rows["rows"] = evidence["rows"].clone();
-        data.insert("ruled_row_check".into(), rows);
+    let mut drawing_checks = json!({});
+    drawing::add_check(
+        &mut drawing_checks,
+        draft,
+        section,
+        page,
+        sample,
+        size,
+        None,
+    );
+    if let Some(check) = drawing_checks.get_mut("diagram_perspective_check") {
+        data.insert("diagram_perspective_check".into(), check.take());
     }
     Ok(data)
 }
@@ -478,6 +509,7 @@ pub fn page(
         metadata["photo_size"] = json!([w, h]);
         metadata["thumbnail_size"] = json!([result.width(), result.height()]);
         metadata["next_step"] = json!(next);
+        add_photo_inspection_guidance(draft, &mut metadata);
         if let Some(rows) = evidence.get("ruled_rows") {
             metadata["ruled_row_check"] =
                 ruled_rows::report(rows, draft.id, draft.revision, section, page);

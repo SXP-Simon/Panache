@@ -21,11 +21,20 @@ from zipfile import ZipFile
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from coursework_form import ink_mask
-from mcp_client import call, isolated_session
+from mcp_client import call, isolated_session, open_db
 from ruled_row_alignment import line_y
+from rsi_opt_in import session
 
 ROWS = ["春风入窗", "夏雨初晴", "秋叶满庭", "冬雪映月"]
 PHOTO_HINTS = {"photo_ink_preview_arguments", "paper_focus_check", "ruled_layout_guidance"}
+INSPECTION_GUIDANCE = "photo_inspection_guidance"
+
+
+def assert_photo_inspection(response):
+    guidance = response.structuredContent[INSPECTION_GUIDANCE]
+    assert all(part in guidance for part in ("无法查看", "可用测量", "请用户", "可读性"))
+    assert any(item.type == "text" and guidance in item.text for item in response.content)
+    assert any(item.type == "image" for item in response.content)
 
 
 def paper_fixture(kind, path):
@@ -137,6 +146,8 @@ async def run_case(client, home, name, kind, scene, expected, baseline):
         response = await invoke("preview_handwriting", **preview_args)
         photo_review = response.structuredContent
         review_images = sum(item.type == "image" for item in response.content)
+        if not baseline:
+            assert_photo_inspection(response)
     delivery = await invoke("export_handwriting", format="zip", **key)
     exported = delivery.structuredContent
     if not baseline and expected in {"artwork", "clean_notes"}:
@@ -164,16 +175,119 @@ async def run_case(client, home, name, kind, scene, expected, baseline):
         # the measured path to the first export.
         summary = (await call(client, "read_section", view="summary", **key)).structuredContent
         assert summary["paper"]["scene"] == observed, name
-        if name == "tablet-declared":
+        if name in {"tablet-declared", "tablet-as-art"}:
             look = await call(client, "preview_handwriting", view="image", **key)
-            assert "ruled_row_check" not in look.structuredContent
+            assert {"ruled_row_check", INSPECTION_GUIDANCE}.isdisjoint(look.structuredContent)
             assert sum(item.type == "image" for item in look.content) == 1
+        if name == "tablet-declared":
             check = await call(client, "preview_handwriting", view="review", **key)
             assert check.structuredContent["review_id"]
             assert "ruled_row_check" in check.structuredContent
+            assert INSPECTION_GUIDANCE not in check.structuredContent
+        if name in {"tablet-declared", "tablet-as-art", "blank-uncertain"}:
+            tuned = (await call(
+                client, "tune_handwriting", draft_id=key["draft_id"], expected_revision=1,
+                changes={"font_size": 20},
+            )).structuredContent
+            assert tuned["fine_layout"] == "inspect_again"
+            assert "ruled_layout_guidance" not in tuned
     return {"case": name, "scene": observed, "alignment": saved["paper"]["alignment"],
             "review_images": review_images,
             "save_photo_hints": hints, "calls": calls, **metrics}
+
+
+async def continued_photo(binary, home, preserve):
+    path = home / "faint-ruled.png"
+    paper, lines = paper_fixture("flat", path)
+    paper.point(lambda channel: 235 + channel * 20 // 255).save(path)
+    guides = [
+        {"row": row, "left": left, "right": right}
+        for row, (left, right) in enumerate(lines[1:])
+    ]
+    view = "image" if preserve else "review"
+    async with session(binary, home, preserve=preserve) as (client, _):
+        saved = (await call(
+            client, "save_section", markdown=ROWS[0], paper_path=str(path),
+            paper_scene="photographed", paper_guides=guides,
+            style={"font": "李国夫手写体.ttf", "font_size": 19, "seed": 35, "homework": True},
+        )).structuredContent
+        assert saved["paper"]["ruled"]
+        if focus := saved.get("paper_focus_check"):
+            assert focus["status"] == "insufficient_edge_support", focus
+        assert saved["photo_ink_preview_arguments"]["view"] == view
+        assert "ruled_row_check" in saved["ruled_layout_guidance"]
+
+        draft_id = saved["draft_id"]
+        continued = (await call(
+            client, "save_section", draft_id=draft_id, expected_revision=1, markdown=ROWS[1],
+        )).structuredContent
+        assert "paper_focus_check" not in continued
+        assert "ruled_row_check" in continued.get("ruled_layout_guidance", ""), continued
+        args = {"draft_id": draft_id, "revision": 2, "section": 2, "page": 1, "view": view}
+        assert continued["photo_ink_preview_arguments"] == args
+        async def check_page(revision):
+            response = await call(client, "preview_handwriting", **{**args, "revision": revision})
+            assert_photo_inspection(response)
+            assert response.structuredContent["revision"] == revision
+            assert "ruled_row_check" in response.structuredContent
+            assert ("review_id" in response.structuredContent) == (not preserve)
+
+        async def tune(expected_revision, **options):
+            return await call(
+                client, "tune_handwriting", draft_id=draft_id, expected_revision=expected_revision,
+                **options,
+            )
+
+        def assert_recheck(response, revision, calibration=False):
+            receipt = response.structuredContent
+            assert receipt["revision"] == revision
+            assert receipt["fine_layout"] == "inspect_again"
+            assert receipt["fine_layout_guidance"]["arguments"] == {
+                "draft_id": draft_id, "revision": revision, "view": "layout",
+            }
+            guidance = receipt["ruled_layout_guidance"]
+            assert f"revision {revision}" in guidance and f"view={view}" in guidance
+            assert "affected page" in guidance and "ruled_row_check" in guidance
+            assert ("calibration change" in guidance) == calibration
+            assert any(item.type == "text" and guidance in item.text for item in response.content)
+
+        await check_page(2)
+        reflow = await tune(2, changes={"font_size": 20})
+        assert_recheck(reflow, 3)
+        assert reflow.structuredContent["paper"] is None
+        await check_page(3)
+
+        region = [[0, 0], [240, 0], [240, 200], [0, 200]]
+        crop_args = {**args, "revision": 3, "region": region}
+        local = await call(client, "preview_handwriting", **{**crop_args, "view": "review"})
+        assert_photo_inspection(local)
+        assert local.structuredContent["after"]["region"]["ink_pixels"] > 0
+        finished = await call(
+            client, "preview_handwriting", **{**crop_args, "view": "image"}, export_blur_px=0.6,
+        )
+        assert_photo_inspection(finished)
+
+        equal = (await tune(3, changes={"font_size": 20})).structuredContent
+        assert (equal["revision"], equal["changed"], equal["fine_layout"]) == (3, False, "preserved")
+        assert {"fine_layout_guidance", "ruled_layout_guidance"}.isdisjoint(equal)
+        ink = (await tune(3, changes={"ink_opacity": 92})).structuredContent
+        assert (ink["revision"], ink["changed"], ink["fine_layout"]) == (4, True, "preserved")
+        assert {"fine_layout_guidance", "ruled_layout_guidance"}.isdisjoint(ink)
+        font = Path(__file__).resolve().parents[3] / "assets/font_assets/霞鹜文楷.ttf"
+        assert_recheck(await tune(4, font_path=str(font)), 5)
+        assert_recheck(await tune(5, paper_guides=[]), 6, calibration=True)
+
+        if not preserve:
+            plain = (await call(client, "save_section", markdown=ROWS[0])).structuredContent
+            look = await call(
+                client, "preview_handwriting", draft_id=plain["draft_id"], revision=1, view="image",
+            )
+            assert INSPECTION_GUIDANCE not in look.structuredContent
+
+        with open_db(home) as db:
+            count = db.execute("SELECT count(*) FROM review_observations").fetchone()[0]
+        assert count == 2 * int(not preserve)
+        print(json.dumps({"case": "continued-photo", "mode": view, "checks": count}))
 
 
 async def main(binary, baseline, selected):
@@ -192,6 +306,15 @@ async def main(binary, baseline, selected):
         ("photo-guided", "photo", "photographed", "photographed"),
         ("blank-uncertain", "blank", None, "photographed"),
     ]
+    if not baseline and selected in {None, "continued-photo"}:
+        with TemporaryDirectory() as directory:
+            for preserve in (False, True):
+                home = Path(directory) / ("preserved" if preserve else "ordinary")
+                home.mkdir()
+                await continued_photo(binary, home, preserve)
+        if selected:
+            return
+
     if selected:
         cases = [case for case in cases if case[0] == selected]
         if not cases:

@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["mcp>=1.12,<2"]
+# dependencies = ["mcp>=1.12,<2", "Pillow"]
 # ///
 """Measure compact JSON result bytes with the same fixture against any local MCP build."""
 
@@ -15,6 +15,12 @@ from tempfile import TemporaryDirectory
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp_client import call
+from paper_scenes import PHOTO_HINTS, ROWS, paper_fixture
+
+SAVE_HINTS = PHOTO_HINTS | {
+    "diagram_perspective_check", "experience_search", "formula_review",
+    "illustration_inspection", "placement_guidance",
+}
 
 
 def json_size(value):
@@ -25,19 +31,80 @@ def size(result):
     return json_size(result.model_dump(mode="json", by_alias=True, exclude_unset=True))
 
 
-async def run(command):
-    with TemporaryDirectory() as directory:
-        params = StdioServerParameters(
-            command=str(Path(command).resolve()),
-            args=sys.argv[2:],
-            cwd=directory,
-            env={**os.environ, "PANACHE_MCP_HOME": directory},
-        )
+def server_params(command, directory):
+    return StdioServerParameters(
+        command=str(Path(command).resolve()),
+        args=sys.argv[2:],
+        cwd=str(directory),
+        env={**os.environ, "PANACHE_MCP_HOME": str(directory)},
+    )
+
+
+async def scenario_samples(command, root):
+    samples = {}
+    cases = [
+        ("plain", None, None, False),
+        ("clean_notes", "flat", "clean_notes", True),
+        ("photographed", "photo", "photographed", True),
+        ("plain_homework", None, None, True),
+        ("photographed_low_focus_evidence", "flat", "photographed", True),
+    ]
+    for name, fixture, scene, homework in cases:
+        home = root / name
+        home.mkdir()
+        options = {}
+        if fixture:
+            path = home / "paper.png"
+            paper, lines = paper_fixture(fixture, path)
+            options.update(paper_path=str(path), paper_scene=scene)
+            if name == "photographed_low_focus_evidence":
+                # Preserve geometry but keep edges below the focus threshold.
+                paper.point(lambda channel: 235 + channel * 20 // 255).save(path)
+            # Use the drawn endpoints to hold layout constant across builds.
+            options["paper_guides"] = [
+                {"row": row, "left": left, "right": right}
+                for row, (left, right) in enumerate(lines[1:])
+            ]
+        params = server_params(command, home)
         async with stdio_client(params) as streams, ClientSession(*streams) as c:
             await c.initialize()
+            result = await call(
+                c, "save_section", markdown="\n\n".join(ROWS),
+                style={"font": "李国夫手写体.ttf", "font_size": 19, "seed": 35, "homework": homework},
+                **options,
+            )
+            fields = result.structuredContent.keys()
+            if name in {"plain", "clean_notes"}:
+                assert not PHOTO_HINTS.intersection(fields), (name, sorted(fields))
+            paper_info = result.structuredContent.get("paper") or {}
+            focus_info = result.structuredContent.get("paper_focus_check") or {}
+            samples[name] = {
+                "bytes": size(result),
+                "hint_fields": sorted(SAVE_HINTS.intersection(fields)),
+                "scene": paper_info.get("scene"),
+                "alignment": paper_info.get("alignment"),
+                "ruled": paper_info.get("ruled"),
+                "focus_status": focus_info.get("status"),
+            }
+    return samples
+
+
+async def run(command):
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        home = root / "existing_metrics"
+        home.mkdir()
+        params = server_params(command, home)
+        async with stdio_client(params) as streams, ClientSession(*streams) as c:
+            info = await c.initialize()
             tools = await c.list_tools()
             names = {t.name for t in tools.tools}
-            metrics = {"tools": len(names), "tools_list_bytes": size(tools)}
+            metrics = {
+                "instructions_bytes": len((info.instructions or "").encode("utf-8")),
+                "tools": len(names),
+                "tools_list_bytes": size(tools),
+                "tool_schema_bytes": {tool.name: size(tool) for tool in tools.tools},
+            }
             font_tool = next((tool for tool in tools.tools if tool.name == "list_fonts"), None)
             if font_tool and "include_sample_guidance" in font_tool.inputSchema["properties"]:
                 query = {"query": "李国夫", "source": "bundled", "limit": 1}
@@ -118,7 +185,8 @@ async def run(command):
                     review_id=review.structuredContent["review_id"],
                 )
                 metrics["archived_photo_review_bytes"] = size(archive)
-            print(json.dumps(metrics, ensure_ascii=False))
+        metrics["scenario_save_bytes"] = await scenario_samples(command, root)
+        print(json.dumps(metrics, ensure_ascii=False))
 
 
 if __name__ == "__main__":
