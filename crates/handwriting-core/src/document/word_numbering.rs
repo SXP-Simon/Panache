@@ -9,6 +9,7 @@ struct Level {
     style: Arc<str>,
     suffix: String,
     restart: Option<usize>,
+    legal: bool,
 }
 impl Level {
     fn parse(node: &Element) -> Self {
@@ -24,6 +25,7 @@ impl Level {
             }
             .into(),
             restart: node.value("lvlRestart").parse().ok(),
+            legal: node.child("isLgl").is_some_and(Element::enabled),
         }
     }
 }
@@ -265,7 +267,10 @@ impl Numbering {
             if let Some(l) = levels.get(&i) {
                 prefix = prefix.replace(
                     &format!("%{}", i + 1),
-                    &format_number(values[i].unwrap_or(l.start), &l.format),
+                    &format_number(
+                        values[i].unwrap_or(l.start),
+                        if spec.legal { "decimal" } else { &l.format },
+                    ),
                 );
             }
         }
@@ -331,6 +336,34 @@ fn format_number(value: i64, format: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legal_numbering_uses_decimal_for_every_placeholder_at_that_level() {
+        for (flag, expected) in [
+            ("<w:isLgl/>", "2.3.4 "),
+            ("<w:isLgl w:val=\"true\"/>", "2.3.4 "),
+            ("<w:isLgl w:val=\"0\"/>", "II.c.04 "),
+            ("<w:isLgl w:val=\"false\"/>", "II.c.04 "),
+            ("", "II.c.04 "),
+        ] {
+            let root = xml(
+                "numbering",
+                &format!(
+                    r#"
+                <w:abstractNum w:abstractNumId="1">
+                    <w:lvl w:ilvl="0"><w:start w:val="2"/><w:numFmt w:val="upperRoman"/><w:lvlText w:val="%1"/><w:suff w:val="space"/></w:lvl>
+                    <w:lvl w:ilvl="1"><w:start w:val="3"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%1.%2"/><w:suff w:val="space"/></w:lvl>
+                    <w:lvl w:ilvl="2"><w:start w:val="4"/><w:numFmt w:val="decimalZero"/><w:lvlText w:val="%1.%2.%3"/><w:suff w:val="space"/>{flag}</w:lvl>
+                </w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
+            "#
+                ),
+            );
+            let mut numbering = Numbering::new(Some(&root), None);
+            assert_eq!(numbering.prefix(&item("1", 0)), "II ");
+            assert_eq!(numbering.prefix(&item("1", 1)), "II.c ");
+            assert_eq!(numbering.prefix(&item("1", 2)), expected);
+        }
+    }
 
     fn xml(name: &str, body: &str) -> Element {
         super::super::parse(format!("<w:{name} xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">{body}</w:{name}>").as_bytes(), 1024).unwrap()
