@@ -91,10 +91,10 @@ impl ContentBudget {
             let Some(form) = resources.get_x_object(name) else {
                 continue;
             };
-            if !form
+            if form
                 .dict()
                 .get::<Name<'_>>(b"Subtype")
-                .is_some_and(|name| name.as_ref() == b"Form")
+                .is_none_or(|name| name.as_ref() != b"Form")
             {
                 continue;
             }
@@ -486,12 +486,12 @@ fn lines(mut letters: Vec<Letter>) -> Vec<Line> {
                 && letter.u - current.bounds.x1 <= letter.height * COLUMN_GAP
             {
                 let gap = letter.u - current.bounds.x1;
-                if gap > letter.height * 0.15
-                    && !current.text.ends_with(char::is_whitespace)
-                    && !letter.text.starts_with(char::is_whitespace)
-                    && !(current.text.chars().next_back().is_some_and(cjk)
-                        && letter.text.chars().next().is_some_and(cjk))
-                {
+                let adjacent_cjk = current.text.chars().next_back().is_some_and(cjk)
+                    && letter.text.chars().next().is_some_and(cjk);
+                let separated = current.text.ends_with(char::is_whitespace)
+                    || letter.text.starts_with(char::is_whitespace)
+                    || adjacent_cjk;
+                if gap > letter.height * 0.15 && !separated {
                     current.text.push(' ');
                 }
                 current.text.push_str(&letter.text);
