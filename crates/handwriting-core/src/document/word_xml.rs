@@ -273,6 +273,7 @@ pub(super) fn extract(
     let styles = parts.styles.map(|v| parse(v, max_chars)).transpose()?;
     let mut context = Context {
         max_bytes: media.output_limit(),
+        math_chars_remaining: max_chars,
         media,
         current_part: "document".to_owned(),
         numbering: numbering::Numbering::new(numbering.as_ref(), styles.as_ref()),
@@ -324,6 +325,7 @@ pub(super) fn extract(
 
 struct Context<'a, 'b> {
     max_bytes: usize,
+    math_chars_remaining: usize,
     media: &'a mut Media<'b>,
     current_part: String,
     numbering: numbering::Numbering,
@@ -334,6 +336,18 @@ struct Context<'a, 'b> {
 }
 
 impl Context<'_, '_> {
+    fn math(&mut self, node: &Element, remaining_bytes: usize) -> Result<String> {
+        // Formula notation contains no media payload. Its cumulative text
+        // budget must not inherit the separate base64 image allowance.
+        let limit = remaining_bytes.min(self.math_chars_remaining.saturating_mul(4));
+        let text = math::extract(node, limit)?;
+        self.math_chars_remaining = self
+            .math_chars_remaining
+            .checked_sub(text.chars().count())
+            .ok_or_else(text_limit)?;
+        Ok(text)
+    }
+
     fn account(&self, value: &str) -> Result<()> {
         if value.len() > self.max_bytes {
             return Err(text_limit());
@@ -374,7 +388,7 @@ impl Context<'_, '_> {
                     self.push_block(&mut blocks, &mut bytes, row)?;
                 }
             } else if node.is(Namespace::Math, "oMathPara") || node.is(Namespace::Math, "oMath") {
-                let text = math::extract(node);
+                let text = self.math(node, self.max_bytes.saturating_sub(bytes))?;
                 self.account(&text)?;
                 self.push_block(&mut blocks, &mut bytes, text)?;
             } else {
@@ -435,7 +449,7 @@ impl Context<'_, '_> {
                 }
                 text.push_str(&content);
             } else if node.ns == Namespace::Math && visible {
-                text.push_str(&math::extract(node));
+                text.push_str(&self.math(node, self.max_bytes.saturating_sub(text.len()))?);
             } else if node.word("t") && visible {
                 text.push_str(&node.text);
             } else if node.word("sym") && visible {

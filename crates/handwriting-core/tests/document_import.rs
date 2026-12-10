@@ -838,6 +838,84 @@ fn unicode_text_limit_counts_characters_not_utf8_bytes() {
 }
 
 #[test]
+fn formula_expansion_obeys_text_budget_for_blocks_inline_and_notes() {
+    let formula = "<m:oMath><m:m><m:mr><m:e><m:limLow><m:e><m:r><m:t>甲</m:t></m:r></m:e><m:lim><m:r><m:t>n</m:t></m:r></m:lim></m:limLow></m:e></m:mr></m:m></m:oMath>";
+    let expected = import(formula);
+    for body in [formula.to_owned(), format!("<w:p>{formula}</w:p>")] {
+        let bytes = docx_with_parts(&body, &[]);
+        assert_eq!(
+            document::extract(
+                "formula.docx",
+                &bytes,
+                &Limits {
+                    max_text_chars: expected.chars().count(),
+                    ..Limits::default()
+                }
+            )
+            .unwrap(),
+            expected
+        );
+        assert_eq!(
+            import_error(
+                &bytes,
+                &Limits {
+                    max_text_chars: 8,
+                    ..Limits::default()
+                }
+            ),
+            "text_limit"
+        );
+    }
+    let footnotes = format!(
+        r#"<w:footnotes xmlns:w="{WORD}" xmlns:m="{MATH}"><w:footnote w:id="1"><w:p>{formula}</w:p></w:footnote></w:footnotes>"#
+    );
+    for body in [
+        format!("<w:p>{formula}{formula}</w:p>"),
+        format!(r#"<w:p>{formula}<w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#),
+    ] {
+        let bytes = docx_with_parts(&body, &[("word/footnotes.xml", footnotes.as_bytes())]);
+        assert_eq!(
+            import_error(
+                &bytes,
+                &Limits {
+                    max_text_chars: expected.chars().count() + 8,
+                    ..Limits::default()
+                }
+            ),
+            "text_limit"
+        );
+    }
+}
+
+#[test]
+fn separate_unicode_formulas_share_the_character_budget() {
+    let formula = "<m:oMath><m:r><m:t>🙂甲</m:t></m:r></m:oMath>";
+    let bytes = docx_with_parts(&format!("<w:p>{formula}{formula}</w:p>"), &[]);
+    assert_eq!(
+        document::extract(
+            "formula.docx",
+            &bytes,
+            &Limits {
+                max_text_chars: 4,
+                ..Limits::default()
+            }
+        )
+        .unwrap(),
+        "🙂甲🙂甲"
+    );
+    assert_eq!(
+        import_error(
+            &bytes,
+            &Limits {
+                max_text_chars: 3,
+                ..Limits::default()
+            }
+        ),
+        "text_limit"
+    );
+}
+
+#[test]
 fn exact_four_byte_unicode_limit_and_empty_document_are_allowed() {
     for (body, expected, max_text_chars) in [
         (paragraph("🙂"), "🙂", 1),
