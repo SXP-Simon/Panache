@@ -7,10 +7,18 @@ use hayro::{
         hayro_cmap::BfString,
         interpret,
     },
-    hayro_syntax::{LoadPdfError, Pdf},
+    hayro_syntax::{
+        LoadPdfError, Pdf,
+        content::UntypedIter,
+        object::{Dict, Name, Object, ObjectIdentifier},
+        page::Resources,
+    },
     kurbo::{BezPath, PathSeg, Rect, Shape},
 };
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 struct Letter {
     text: String,
@@ -39,6 +47,81 @@ struct Collector {
     vertical_rules: HashSet<i64>,
 }
 
+struct ContentBudget {
+    bytes: u64,
+    max_bytes: u64,
+    operations: usize,
+    forms: HashMap<ObjectIdentifier, Arc<[u8]>>,
+    active: HashSet<ObjectIdentifier>,
+}
+
+impl ContentBudget {
+    fn add_bytes(&mut self, length: usize) -> Result<()> {
+        self.bytes = self.bytes.saturating_add(length as u64);
+        if self.bytes > self.max_bytes {
+            return Err(Error::new("archive_limit", "PDF 页面内容流过大"));
+        }
+        Ok(())
+    }
+
+    fn check(&mut self, content: &[u8], resources: &Resources<'_>, depth: usize) -> Result<()> {
+        if depth > 50 {
+            return Err(Error::new("archive_limit", "PDF 表单嵌套过深"));
+        }
+        let mut operations = UntypedIter::new(content);
+        while let Some(operation) = operations.next() {
+            self.operations += 1;
+            if self.operations > 200_000 {
+                return Err(Error::new("archive_limit", "PDF 页面绘图指令过多"));
+            }
+            if &**operation.operator != b"Do" {
+                continue;
+            }
+            let Some(Object::Name(name)) = operation.operands().last() else {
+                continue;
+            };
+            let Some(form) = resources.get_x_object(name) else {
+                continue;
+            };
+            if !form
+                .dict()
+                .get::<Name<'_>>(b"Subtype")
+                .is_some_and(|name| name.as_ref() == b"Form")
+            {
+                continue;
+            }
+            let id = form.obj_id();
+            if !self.active.insert(id) {
+                return Err(Error::new("archive_limit", "PDF 表单存在循环引用"));
+            }
+            let data = if let Some(data) = self.forms.get(&id) {
+                data.clone()
+            } else {
+                let data = form
+                    .decoded_data()
+                    .map_err(|_| Error::new("invalid_document", "无法读取 PDF 表单内容流"))?;
+                self.add_bytes(data.len())?;
+                let data: Arc<[u8]> = Arc::from(data.into_owned());
+                self.forms.insert(id, data.clone());
+                data
+            };
+            let own_resources = form
+                .dict()
+                .get::<Dict<'_>>(b"Resources")
+                .map(Resources::new);
+            // Count operations at every invocation, but decoded bytes only once.
+            // Forms without Resources inherit the caller's resource dictionary.
+            self.check(
+                &data,
+                own_resources.as_ref().unwrap_or(resources),
+                depth + 1,
+            )?;
+            self.active.remove(&id);
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn extract(bytes: &[u8], limits: &Limits) -> Result<String> {
     let pdf = Pdf::new(bytes.to_vec()).map_err(|error| match error {
         LoadPdfError::Decryption(_) => Error::new("encrypted_pdf", "PDF 需要解密后再导入"),
@@ -49,22 +132,19 @@ pub(super) fn extract(bytes: &[u8], limits: &Limits) -> Result<String> {
     }
     let mut result = String::new();
     let mut characters = 0usize;
-    let mut stream_bytes = 0u64;
+    let mut budget = ContentBudget {
+        bytes: 0,
+        max_bytes: limits.max_archive_bytes,
+        operations: 0,
+        forms: HashMap::new(),
+        active: HashSet::new(),
+    };
     let cache = InterpreterCache::new();
     for page in pdf.pages().iter() {
-        stream_bytes =
-            stream_bytes.saturating_add(page.page_stream().unwrap_or_default().len() as u64);
-        if stream_bytes > limits.max_archive_bytes {
-            return Err(Error::new("archive_limit", "PDF 页面内容流过大"));
-        }
-        let mut operations = page.operations();
-        let mut operation_count = 0usize;
-        while operations.next().is_some() {
-            operation_count += 1;
-            if operation_count > 200_000 {
-                return Err(Error::new("archive_limit", "PDF 页面绘图指令过多"));
-            }
-        }
+        let content = page.page_stream().unwrap_or_default();
+        budget.add_bytes(content.len())?;
+        budget.operations = 0;
+        budget.check(content, page.resources(), 0)?;
         let (width, height) = page.render_dimensions();
         if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
             return Err(Error::new("invalid_document", "PDF 页面尺寸无效"));

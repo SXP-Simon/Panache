@@ -370,6 +370,122 @@ fn nested_form_xobjects_contribute_text() {
     );
 }
 
+fn add_form(mut doc: Document, content: Vec<u8>) -> Document {
+    let form = doc.add_object(Stream::new(dictionary! {
+        "Type" => "XObject", "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+    }, content));
+    let page_id = doc.get_pages()[&1];
+    let parent = doc
+        .get_object(page_id)
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"Parent")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    doc.get_object_mut(parent)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .get_mut(b"Resources")
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("XObject", dictionary! {"Form1" => form});
+    doc
+}
+
+#[test]
+fn form_operations_share_the_page_budget_including_repeated_calls() {
+    for (page, repetitions) in [
+        (b"/Form1 Do".as_slice(), 100_001),
+        (b"/Form1 Do /Form1 Do".as_slice(), 50_000),
+    ] {
+        let doc = add_form(fixture(&[page]), b"q Q\n".repeat(repetitions));
+        assert_eq!(
+            document::extract("form.pdf", &bytes(doc), &Limits::default())
+                .unwrap_err()
+                .code,
+            "archive_limit"
+        );
+    }
+}
+
+#[test]
+fn compressed_form_bytes_and_recursive_references_are_bounded() {
+    let mut doc = add_form(fixture(&[b"/Form1 Do"]), b"q Q\n".repeat(100));
+    doc.compress();
+    assert_eq!(
+        document::extract(
+            "form.pdf",
+            &bytes(doc),
+            &Limits {
+                max_archive_bytes: 128,
+                ..Limits::default()
+            }
+        )
+        .unwrap_err()
+        .code,
+        "archive_limit"
+    );
+    let doc = add_form(fixture(&[b"/Form1 Do"]), b"/Form1 Do".to_vec());
+    assert_eq!(
+        document::extract("cycle.pdf", &bytes(doc), &Limits::default())
+            .unwrap_err()
+            .code,
+        "archive_limit"
+    );
+}
+
+#[test]
+fn nested_forms_resolve_their_own_resources_before_counting_operations() {
+    let mut doc = add_form(fixture(&[b"/Form1 Do"]), b"/Nested Do".to_vec());
+    let inner = doc.add_object(Stream::new(dictionary! {
+        "Type" => "XObject", "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+    }, b"q Q\n".repeat(100_001)));
+    for object in doc.objects.values_mut() {
+        if let Ok(stream) = object.as_stream_mut()
+            && stream.content == b"/Nested Do"
+        {
+            stream.dict.set(
+                "Resources",
+                dictionary! {"XObject" => dictionary! {"Nested" => inner}},
+            );
+        }
+    }
+    assert_eq!(
+        document::extract("nested.pdf", &bytes(doc), &Limits::default())
+            .unwrap_err()
+            .code,
+        "archive_limit"
+    );
+}
+
+#[test]
+fn unused_forms_are_not_interpreted_and_reused_form_bytes_are_not_double_counted() {
+    let text = b"BT /F1 12 Tf 30 700 Td (Visible text) Tj ET";
+    let doc = add_form(fixture(&[text]), b"q Q\n".repeat(100_001));
+    assert_eq!(
+        document::extract("unused.pdf", &bytes(doc), &Limits::default()).unwrap(),
+        "Visible text"
+    );
+    let page = b"/Form1 Do /Form1 Do";
+    let doc = add_form(fixture(&[page]), text.to_vec());
+    assert_eq!(
+        document::extract(
+            "reused.pdf",
+            &bytes(doc),
+            &Limits {
+                max_archive_bytes: (page.len() + text.len()) as u64,
+                ..Limits::default()
+            }
+        )
+        .unwrap(),
+        "Visible text"
+    );
+}
+
 #[test]
 fn blank_and_graphics_only_documents_return_actionable_error() {
     for content in [b"".as_slice(), b"0 0 100 100 re f"] {
