@@ -7,7 +7,8 @@ import java.io.InterruptedIOException;
 
 /** Bounded reader shared by providers with known, missing, or inaccurate sizes. */
 final class DocumentBytes {
-    static final int MAX_BYTES = 32 * 1024 * 1024;
+    // Match the mobile bridge's ImportLimits.max_file_bytes in src/api.rs.
+    static final int MAX_BYTES = 16 * 1024 * 1024;
 
     static final class TooLarge extends IOException {}
 

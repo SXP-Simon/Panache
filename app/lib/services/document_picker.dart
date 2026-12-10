@@ -4,7 +4,8 @@ import 'package:flutter/services.dart';
 
 import '../models/upload.dart';
 
-const maxDocumentImportBytes = 32 * 1024 * 1024;
+// The bundled Rust bridge accepts document uploads up to 16 MiB.
+const maxMobileDocumentImportBytes = 16 * 1024 * 1024;
 const documentImportExtensions = ['txt', 'docx', 'doc', 'pdf', 'rtf'];
 const _documents = MethodChannel('io.github.sxpsimon.panache/documents');
 
@@ -17,6 +18,8 @@ class DocumentPickerException implements Exception {
 }
 
 bool get _android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+bool get _mobile =>
+    !kIsWeb && (_android || defaultTargetPlatform == TargetPlatform.iOS);
 
 /// Keep the usual picker; the caller offers recovery only after user consent.
 Future<Upload?> pickDocument({FilePicker? picker}) async {
@@ -40,7 +43,7 @@ Future<Upload?> pickDocument({FilePicker? picker}) async {
     throw const DocumentPickerException('document_unreadable');
   }
   final file = result.files.single;
-  if (file.size > maxDocumentImportBytes) {
+  if (_mobile && file.size > maxMobileDocumentImportBytes) {
     throw const DocumentPickerException('document_too_large');
   }
   if (file.bytes == null) {
@@ -74,7 +77,7 @@ Future<Upload?> recoverAndroidDocument() async {
 }
 
 Upload _checkedUpload(String name, Uint8List bytes) {
-  if (bytes.length > maxDocumentImportBytes) {
+  if (_mobile && bytes.length > maxMobileDocumentImportBytes) {
     throw const DocumentPickerException('document_too_large');
   }
   if (bytes.isEmpty || name.isEmpty) {

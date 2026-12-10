@@ -174,7 +174,7 @@
   "documentPartialPdfText": "Some PDF content may be missing from the extracted text",
   "documentReadFailed": "Could not read the selected file",
   "documentChooseAgain": "Choose again in Files",
-  "documentTooLarge": "Documents must be 32 MB or smaller",
+  "documentTooLarge": "On mobile, documents must be 16 MB or smaller",
   "documentUnsupportedType": "Choose a PDF, Word, TXT or RTF document",
   "pdfTextHint": "Open selectable text in the workbench editor and reflow it on the current paper.",
   "pdfLayout": "Rewrite in the original layout",

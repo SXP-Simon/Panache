@@ -116,10 +116,7 @@ void main() {
       await expectLater(
         pickDocument(
           picker: _Picker(
-            file: PlatformFile(
-              name: 'big.pdf',
-              size: maxDocumentImportBytes + 1,
-            ),
+            file: PlatformFile(name: 'big.pdf', size: 16 * 1024 * 1024 + 1),
           ),
         ),
         throwsA(failure('document_too_large')),
@@ -175,7 +172,7 @@ void main() {
         ({'name': 'pdf', 'bytes': Uint8List(1)}, 'document_type_unsupported'),
         ({'name': 'empty.pdf', 'bytes': Uint8List(0)}, 'document_unreadable'),
         (
-          {'name': 'large.pdf', 'bytes': Uint8List(maxDocumentImportBytes + 1)},
+          {'name': 'large.pdf', 'bytes': Uint8List(16 * 1024 * 1024 + 1)},
           'document_too_large',
         ),
       ]) {
