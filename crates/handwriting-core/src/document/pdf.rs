@@ -270,6 +270,10 @@ fn lines(mut letters: Vec<Letter>) -> Vec<Line> {
             rows.push(vec![letter]);
         }
     }
+    for row in &mut rows {
+        row.sort_by(|a, b| a.u.total_cmp(&b.u));
+    }
+    attach_scripts(&mut rows);
     let mut result = Vec::new();
     for mut row in rows {
         row.sort_by(|a, b| a.u.total_cmp(&b.u));
@@ -312,6 +316,87 @@ fn lines(mut letters: Vec<Letter>) -> Vec<Line> {
         }
     }
     result
+}
+
+// Smaller glyphs just above/below the preceding baseline glyph are scripts, not
+// separate prose lines. Keep the ordinary row tolerance strict so nearby lines
+// and small-print paragraphs do not get merged into one another.
+fn attach_scripts(rows: &mut [Vec<Letter>]) {
+    let mut removed: Vec<_> = rows.iter().map(|row| vec![false; row.len()]).collect();
+    let mut additions: Vec<Vec<Letter>> = (0..rows.len()).map(|_| vec![]).collect();
+    for (index, row) in rows.iter().enumerate() {
+        let mut start = 0;
+        while start < row.len() {
+            let first = &row[start];
+            let mut end = start + 1;
+            while end < row.len()
+                && row[end].u - row[end - 1].u - row[end - 1].width <= first.height * 0.5
+                && (row[end].height - first.height).abs() <= first.height * 0.15
+            {
+                end += 1;
+            }
+            let mut candidate: Option<(usize, &Letter, f64)> = None;
+            for (other_index, other) in rows
+                .iter()
+                .enumerate()
+                .take((index + 3).min(rows.len()))
+                .skip(index.saturating_sub(2))
+            {
+                if other_index == index || other[0].angle != first.angle {
+                    continue;
+                }
+                let before = other.partition_point(|letter| letter.u <= first.u);
+                for base in &other[before.saturating_sub(3)..before] {
+                    let gap = first.u - base.u - base.width;
+                    let offset = (first.v - base.v).abs();
+                    if first.height < base.height * 0.35
+                        || first.height > base.height * 0.86
+                        || offset < base.height * 0.2
+                        || offset > base.height * 0.85
+                        || gap < -base.height * 0.2
+                        || gap > base.height * 0.55
+                        || base.text.trim().is_empty()
+                    {
+                        continue;
+                    }
+                    let distance = gap.abs() + offset * 0.1;
+                    if candidate
+                        .as_ref()
+                        .is_none_or(|(_, _, best)| distance < *best)
+                    {
+                        candidate = Some((other_index, base, distance));
+                    }
+                }
+            }
+            if let Some((target, base, _)) = candidate {
+                let value: String = row[start..end]
+                    .iter()
+                    .map(|letter| letter.text.as_str())
+                    .collect();
+                let symbol = if first.v < base.v { '^' } else { '_' };
+                let last = &row[end - 1];
+                additions[target].push(Letter {
+                    text: format!("{symbol}{{{value}}}"),
+                    u: base.u + base.width,
+                    v: base.v,
+                    width: (last.u + last.width - base.u - base.width).max(0.0),
+                    height: base.height,
+                    angle: base.angle,
+                });
+                removed[index][start..end].fill(true);
+            }
+            start = end;
+        }
+    }
+    for ((row, removed), mut additions) in rows.iter_mut().zip(removed).zip(additions) {
+        let mut index = 0;
+        row.retain(|_| {
+            let keep = !removed[index];
+            index += 1;
+            keep
+        });
+        row.append(&mut additions);
+    }
 }
 
 fn cjk(character: char) -> bool {

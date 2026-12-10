@@ -74,6 +74,24 @@ fn separate_text_runs_and_tj_word_spacing_are_reassembled() {
 }
 
 #[test]
+fn raised_and_lowered_small_glyphs_keep_their_mathematical_bases() {
+    let source = extract(&[b"BT /F1 12 Tf 30 700 Td (x) Tj /F1 8 Tf 6 6 Td (2) Tj /F1 12 Tf 7 -6 Td (+y) Tj /F1 8 Tf 15 6 Td (2) Tj /F1 12 Tf 6 -6 Td (=1) Tj ET"]);
+    assert_eq!(source.replace(' ', ""), "x^{2}+y^{2}=1");
+    let source = extract(&[
+        b"BT /F1 12 Tf 30 700 Td (H) Tj /F1 8 Tf 9 -4 Td (2) Tj /F1 12 Tf 5 4 Td (O) Tj ET",
+    ]);
+    assert_eq!(source.replace(' ', ""), "H_{2}O");
+    let source = extract(&[b"BT /F1 12 Tf 30 700 Td (x) Tj /F1 8 Tf 6 6 Td (10) Tj ET"]);
+    assert_eq!(source.replace(' ', ""), "x^{10}");
+}
+
+#[test]
+fn nearby_small_print_and_regular_lines_remain_separate() {
+    assert_eq!(extract(&[b"BT /F1 12 Tf 30 700 Td (Normal prose) Tj ET BT /F1 8 Tf 30 688 Td (Small print below) Tj ET BT /F1 12 Tf 30 670 Td (Next normal line) Tj ET"]), "Normal prose\nSmall print below\nNext normal line");
+    assert_eq!(extract(&[b"BT /F1 12 Tf 30 700 Td (First line) Tj ET BT /F1 12 Tf 30 690 Td (Close second line) Tj ET"]), "First line\nClose second line");
+}
+
+#[test]
 fn well_separated_prose_columns_are_read_down_each_column() {
     let pdf = b"BT /F1 12 Tf 30 700 Td (Left first sentence) Tj ET
         BT /F1 12 Tf 330 700 Td (Right first sentence) Tj ET
