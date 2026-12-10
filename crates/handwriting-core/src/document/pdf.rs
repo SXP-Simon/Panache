@@ -1,0 +1,401 @@
+use crate::{Error, Limits, Result};
+use hayro::{
+    hayro_interpret::{
+        BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
+        InterpreterCache, InterpreterSettings, Paint, SoftMask, TransformExt,
+        font::{Glyph, GlyphRun},
+        hayro_cmap::BfString,
+        interpret,
+    },
+    hayro_syntax::{LoadPdfError, Pdf},
+    kurbo::{BezPath, PathSeg, Rect, Shape},
+};
+use std::collections::HashSet;
+
+struct Letter {
+    text: String,
+    u: f64,
+    v: f64,
+    width: f64,
+    height: f64,
+    angle: i32,
+}
+
+struct Line {
+    text: String,
+    bounds: Rect,
+    height: f64,
+    angle: i32,
+}
+
+struct Collector {
+    letters: Vec<Letter>,
+    seen: HashSet<(String, i64, i64, i32)>,
+    clips: Vec<Rect>,
+    visible: Vec<bool>,
+    characters: usize,
+    limit: usize,
+    horizontal_rules: HashSet<i64>,
+    vertical_rules: HashSet<i64>,
+}
+
+pub(super) fn extract(bytes: &[u8], limits: &Limits) -> Result<String> {
+    let pdf = Pdf::new(bytes.to_vec()).map_err(|error| match error {
+        LoadPdfError::Decryption(_) => Error::new("encrypted_pdf", "PDF 需要解密后再导入"),
+        LoadPdfError::Invalid => Error::new("invalid_document", "无法读取 PDF"),
+    })?;
+    if pdf.pages().len() > limits.max_pages {
+        return Err(Error::new("page_limit", "PDF 页数超过限制"));
+    }
+    let mut result = String::new();
+    let mut characters = 0usize;
+    let mut stream_bytes = 0u64;
+    let cache = InterpreterCache::new();
+    for page in pdf.pages().iter() {
+        stream_bytes =
+            stream_bytes.saturating_add(page.page_stream().unwrap_or_default().len() as u64);
+        if stream_bytes > limits.max_archive_bytes {
+            return Err(Error::new("archive_limit", "PDF 页面内容流过大"));
+        }
+        let mut operations = page.operations();
+        let mut operation_count = 0usize;
+        while operations.next().is_some() {
+            operation_count += 1;
+            if operation_count > 200_000 {
+                return Err(Error::new("archive_limit", "PDF 页面绘图指令过多"));
+            }
+        }
+        let (width, height) = page.render_dimensions();
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+            return Err(Error::new("invalid_document", "PDF 页面尺寸无效"));
+        }
+        let target = Rect::new(0.0, 0.0, width as f64, height as f64);
+        let mut context = Context::new(
+            page.initial_transform(true).to_kurbo(),
+            target,
+            &cache,
+            page.xref(),
+            InterpreterSettings::default(),
+        );
+        let mut collector = Collector {
+            letters: Vec::new(),
+            seen: HashSet::new(),
+            clips: vec![target],
+            visible: vec![true],
+            characters: 0,
+            limit: limits.max_text_chars.saturating_sub(characters),
+            horizontal_rules: HashSet::new(),
+            vertical_rules: HashSet::new(),
+        };
+        interpret(
+            page.typed_operations(),
+            page.resources(),
+            &mut context,
+            &mut collector,
+        );
+        if collector.characters > collector.limit {
+            return Err(Error::new("text_limit", "提取文本过长"));
+        }
+        let has_grid = collector.horizontal_rules.len() >= 3 && collector.vertical_rules.len() >= 3;
+        let text = reading_order(lines(collector.letters), !has_grid, 0);
+        if text.is_empty() {
+            continue;
+        }
+        let separator = if result.is_empty() { "" } else { "\n\n" };
+        characters = characters.saturating_add(separator.len() + text.chars().count());
+        if characters > limits.max_text_chars {
+            return Err(Error::new("text_limit", "提取文本过长"));
+        }
+        result.push_str(separator);
+        result.push_str(&text);
+    }
+    if result.trim().is_empty() {
+        return Err(Error::new(
+            "invalid_document",
+            "PDF 没有可提取的文字，请使用保留版式或填写模式；扫描件需先 OCR",
+        ));
+    }
+    Ok(result)
+}
+
+impl Device<'_> for Collector {
+    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, '_>, props: DrawProps<'_>, _: &DrawMode) {
+        if self.characters > self.limit || self.visible.last() == Some(&false) {
+            return;
+        }
+        if let Paint::Color(color) = &props.paint
+            && color.to_rgba().to_rgba8()[3] == 0
+        {
+            return;
+        }
+        // Invisible glyphs are intentional: scanned PDFs commonly store OCR text with Tr=3.
+        for glyph in run.glyphs() {
+            let text = match glyph.as_unicode() {
+                Some(BfString::Char(c)) => c.to_string(),
+                Some(BfString::String(s)) => s,
+                None => continue,
+            };
+            let text: String = text
+                .chars()
+                .filter(|c| !c.is_control() && *c != '\u{fffd}')
+                .collect();
+            if text.is_empty() {
+                continue;
+            }
+            let transform = props.transform * glyph.transform();
+            let [a, b, c, d, x, y] = transform.as_coeffs();
+            let scale = a.hypot(b);
+            let height = c.hypot(d) * 1000.0;
+            let advance = match &**glyph {
+                Glyph::Outline(g) => g.advance_width(),
+                Glyph::Type3(g) => g.advance_width(),
+            }
+            .unwrap_or(500.0) as f64;
+            let width = advance * scale;
+            if ![x, y, width, height, scale].iter().all(|n| n.is_finite())
+                || height <= 0.0
+                || scale <= 0.0
+                || width < 0.0
+            {
+                continue;
+            }
+            let bounds =
+                transform.transform_rect_bbox(Rect::new(0.0, -200.0, advance.max(1.0), 800.0));
+            if self
+                .clips
+                .last()
+                .is_some_and(|clip| clip.intersect(bounds).area() <= 0.0)
+            {
+                continue;
+            }
+            let angle = (b.atan2(a).to_degrees() * 10.0).round() as i32;
+            // Only identical glyphs at the same position are removed; repeated words elsewhere stay.
+            if !self.seen.insert((
+                text.clone(),
+                (x * 10.0).round() as i64,
+                (y * 10.0).round() as i64,
+                angle,
+            )) {
+                continue;
+            }
+            self.characters = self.characters.saturating_add(text.chars().count());
+            if self.characters > self.limit {
+                return;
+            }
+            self.letters.push(Letter {
+                text,
+                u: (x * a + y * b) / scale,
+                v: (-x * b + y * a) / scale,
+                width,
+                height,
+                angle,
+            });
+        }
+    }
+
+    fn draw_path(&mut self, path: &BezPath, props: DrawProps<'_>, mode: &DrawMode) {
+        if !matches!(mode, DrawMode::Stroke(_) | DrawMode::FillAndStroke(_, _)) {
+            return;
+        }
+        for segment in path.segments() {
+            if let PathSeg::Line(line) = segment {
+                let p0 = props.transform * line.p0;
+                let p1 = props.transform * line.p1;
+                if (p0.y - p1.y).abs() < 0.5
+                    && (p0.x - p1.x).abs() > 40.0
+                    && self.horizontal_rules.len() < 3
+                {
+                    self.horizontal_rules.insert(p0.y.round() as i64);
+                }
+                if (p0.x - p1.x).abs() < 0.5
+                    && (p0.y - p1.y).abs() > 40.0
+                    && self.vertical_rules.len() < 3
+                {
+                    self.vertical_rules.insert(p0.x.round() as i64);
+                }
+            }
+        }
+    }
+    fn draw_image(&mut self, _: Image<'_, '_>, _: ImageDrawProps<'_>) {}
+    fn push_clip_path(&mut self, path: &ClipPath) {
+        self.push_clip_rect(&path.path.bounding_box());
+    }
+    fn push_clip_rect(&mut self, rect: &Rect) {
+        self.clips.push(
+            self.clips
+                .last()
+                .map_or(*rect, |clip| clip.intersect(*rect)),
+        );
+    }
+    fn pop_clip(&mut self) {
+        if self.clips.len() > 1 {
+            self.clips.pop();
+        }
+    }
+    fn push_transparency_group(&mut self, opacity: f32, _: Option<SoftMask<'_>>, _: BlendMode) {
+        self.visible
+            .push(opacity > 0.0 && self.visible.last() != Some(&false));
+    }
+    fn pop_transparency_group(&mut self) {
+        if self.visible.len() > 1 {
+            self.visible.pop();
+        }
+    }
+}
+
+fn lines(mut letters: Vec<Letter>) -> Vec<Line> {
+    letters.sort_by(|a, b| {
+        a.angle
+            .cmp(&b.angle)
+            .then(a.v.total_cmp(&b.v))
+            .then(a.u.total_cmp(&b.u))
+    });
+    let mut rows: Vec<Vec<Letter>> = Vec::new();
+    for letter in letters {
+        if let Some(row) = rows.last_mut()
+            && row[0].angle == letter.angle
+            && (row[0].v - letter.v).abs() <= row[0].height.min(letter.height) * 0.3
+        {
+            row.push(letter);
+        } else {
+            rows.push(vec![letter]);
+        }
+    }
+    let mut result = Vec::new();
+    for mut row in rows {
+        row.sort_by(|a, b| a.u.total_cmp(&b.u));
+        let mut line: Option<Line> = None;
+        for letter in row {
+            let bounds = Rect::new(
+                letter.u,
+                letter.v - letter.height * 0.8,
+                letter.u + letter.width,
+                letter.v + letter.height * 0.2,
+            );
+            if let Some(current) = line.as_mut()
+                && letter.u - current.bounds.x1 <= letter.height * 2.5
+            {
+                let gap = letter.u - current.bounds.x1;
+                if gap > letter.height * 0.15
+                    && !current.text.ends_with(char::is_whitespace)
+                    && !letter.text.starts_with(char::is_whitespace)
+                    && !(current.text.chars().next_back().is_some_and(cjk)
+                        && letter.text.chars().next().is_some_and(cjk))
+                {
+                    current.text.push(' ');
+                }
+                current.text.push_str(&letter.text);
+                current.bounds = current.bounds.union(bounds);
+            } else {
+                if let Some(current) = line.take() {
+                    result.push(current);
+                }
+                line = Some(Line {
+                    text: letter.text,
+                    bounds,
+                    height: letter.height,
+                    angle: letter.angle,
+                });
+            }
+        }
+        if let Some(current) = line {
+            result.push(current);
+        }
+    }
+    result
+}
+
+fn cjk(character: char) -> bool {
+    matches!(character, '\u{2e80}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{323af}')
+}
+
+fn reading_order(mut lines: Vec<Line>, detect_columns: bool, depth: usize) -> String {
+    lines.retain(|line| !line.text.trim().is_empty());
+    if lines.is_empty() {
+        return String::new();
+    }
+    let detect_columns = detect_columns && depth < 16;
+    lines.sort_by(|a, b| {
+        a.angle
+            .cmp(&b.angle)
+            .then(a.bounds.y0.total_cmp(&b.bounds.y0))
+            .then(a.bounds.x0.total_cmp(&b.bounds.x0))
+    });
+    // Separate a full-width heading/footer only when the body has repeated paired
+    // prose rows. A title must not close the empty gutter of an otherwise clear layout.
+    if detect_columns && lines.iter().all(|line| line.angle == lines[0].angle) {
+        let paired: Vec<_> = lines
+            .windows(2)
+            .enumerate()
+            .filter_map(|(index, pair)| {
+                let [left, right] = pair else { return None };
+                ((left.bounds.y0 - right.bounds.y0).abs() < left.height.min(right.height) * 0.3
+                    && right.bounds.x0 - left.bounds.x1 > left.height.max(right.height) * 4.0
+                    && left.text.chars().count() >= 12
+                    && right.text.chars().count() >= 12)
+                    .then_some(index)
+            })
+            .collect();
+        if paired.len() >= 3 {
+            let start = paired[0];
+            let end = paired[paired.len() - 1] + 2;
+            if (start > 0 || end < lines.len()) && column_split(&lines[start..end]).is_some() {
+                let footer = lines.split_off(end);
+                let body = lines.split_off(start);
+                return [
+                    reading_order(lines, true, depth + 1),
+                    reading_order(body, true, depth + 1),
+                    reading_order(footer, true, depth + 1),
+                ]
+                .into_iter()
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            }
+        }
+    }
+    if detect_columns && let Some(split) = column_split(&lines) {
+        let (left, right): (Vec<_>, Vec<_>) =
+            lines.into_iter().partition(|line| line.bounds.x0 < split);
+        return format!(
+            "{}\n\n{}",
+            reading_order(left, true, depth + 1),
+            reading_order(right, true, depth + 1)
+        );
+    }
+    lines
+        .iter()
+        .map(|line| line.text.trim())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn column_split(lines: &[Line]) -> Option<f64> {
+    // A wide empty gutter and several substantial lines on each side distinguish prose
+    // columns from most short table cells. Ambiguous layouts retain row order.
+    if lines.iter().all(|line| line.angle == lines[0].angle) && lines.len() >= 6 {
+        let mut intervals: Vec<_> = lines
+            .iter()
+            .map(|line| {
+                (
+                    line.bounds.x0,
+                    line.bounds.x1,
+                    usize::from(line.text.chars().count() >= 12),
+                )
+            })
+            .collect();
+        intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let height = lines.iter().map(|line| line.height).fold(0.0, f64::max);
+        let mut right = intervals[0].1;
+        let total: usize = intervals.iter().map(|interval| interval.2).sum();
+        let mut before = intervals[0].2;
+        for &(left, end, substantial) in &intervals[1..] {
+            if left - right > height * 4.0 && before >= 3 && total - before >= 3 {
+                return Some((left + right) * 0.5);
+            }
+            right = right.max(end);
+            before += substantial;
+        }
+    }
+    None
+}

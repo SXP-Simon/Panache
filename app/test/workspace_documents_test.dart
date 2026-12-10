@@ -73,5 +73,18 @@ void main() {
     await pending;
     expect(workspace.text, 'Original');
   });
-}
 
+  test('a scanned PDF import failure preserves the current draft', () async {
+    final api = DocumentApi();
+    final workspace = Workspace(api: api)..text = 'Keep this draft';
+    addTearDown(workspace.dispose);
+    final pending = WorkspaceDocuments(workspace)
+        .importText(Upload('scan.pdf', Uint8List(0)));
+    final failed = expectLater(pending, throwsA(isA<ApiException>()));
+    api.importResult.completeError(
+      ApiException('PDF has no text layer', code: 'invalid_document'),
+    );
+    await failed;
+    expect(workspace.text, 'Keep this draft');
+  });
+}

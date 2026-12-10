@@ -2,6 +2,7 @@ use crate::{Error, Limits, Result};
 use std::fmt::Display;
 use std::io::{Cursor, Read};
 
+mod pdf;
 mod word_xml;
 
 pub fn extract(name: &str, bytes: &[u8], limits: &Limits) -> Result<String> {
@@ -14,7 +15,7 @@ pub fn extract(name: &str, bytes: &[u8], limits: &Limits) -> Result<String> {
             .trim_start_matches('\u{feff}')
             .to_owned(),
         "docx" => docx(bytes, limits)?,
-        "pdf" => pdf_extract::extract_text_from_mem(bytes).map_err(invalid_document)?,
+        "pdf" => pdf::extract(bytes, limits)?,
         "doc" => {
             return Err(Error::new(
                 "unsupported_document",

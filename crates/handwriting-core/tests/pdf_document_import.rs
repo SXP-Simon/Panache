@@ -1,0 +1,392 @@
+use handwriting_core::{Limits, document};
+use lopdf::{Document, Stream, dictionary};
+
+fn fixture(streams: &[&[u8]]) -> Document {
+    let mut doc = Document::with_version("1.7");
+    let pages = doc.new_object_id();
+    let font = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding",
+    });
+    let mut kids = Vec::new();
+    for stream in streams {
+        let content = doc.add_object(Stream::new(dictionary! {}, stream.to_vec()));
+        let page = doc
+            .add_object(dictionary! {"Type" => "Page", "Parent" => pages, "Contents" => content});
+        kids.push(page.into());
+    }
+    doc.objects.insert(
+        pages,
+        dictionary! {
+            "Type" => "Pages", "Kids" => kids, "Count" => streams.len() as i64,
+            "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+            "Resources" => dictionary! {
+                "Font" => dictionary! {"F1" => font},
+                "ExtGState" => dictionary! {"Hidden" => dictionary! {"ca" => 0.0f32}},
+            },
+        }
+        .into(),
+    );
+    let catalog = doc.add_object(dictionary! {"Type" => "Catalog", "Pages" => pages});
+    doc.trailer.set("Root", catalog);
+    doc
+}
+
+fn bytes(mut doc: Document) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+fn extract(streams: &[&[u8]]) -> String {
+    document::extract("sample.pdf", &bytes(fixture(streams)), &Limits::default()).unwrap()
+}
+
+#[test]
+fn text_is_ordered_by_position_instead_of_paint_order() {
+    assert_eq!(
+        extract(&[b"BT /F1 12 Tf 30 600 Td (Last) Tj ET BT /F1 12 Tf 30 700 Td (First) Tj ET"]),
+        "First\nLast"
+    );
+}
+
+#[test]
+fn page_boundaries_survive_and_empty_pages_do_not_erase_text() {
+    assert_eq!(
+        extract(&[
+            b"BT /F1 12 Tf 30 700 Td (First page) Tj ET",
+            b"",
+            b"BT /F1 12 Tf 30 700 Td (Third page) Tj ET"
+        ]),
+        "First page\n\nThird page"
+    );
+}
+
+#[test]
+fn separate_text_runs_and_tj_word_spacing_are_reassembled() {
+    assert_eq!(
+        extract(&[b"BT /F1 12 Tf 30 700 Td [(Hello) -300 (world)] TJ ET"]),
+        "Hello world"
+    );
+    assert_eq!(
+        extract(&[b"BT /F1 12 Tf 61 700 Td (world) Tj ET BT /F1 12 Tf 30 700 Td (Hello) Tj ET"]),
+        "Hello world"
+    );
+}
+
+#[test]
+fn well_separated_prose_columns_are_read_down_each_column() {
+    let pdf = b"BT /F1 12 Tf 30 700 Td (Left first sentence) Tj ET
+        BT /F1 12 Tf 330 700 Td (Right first sentence) Tj ET
+        BT /F1 12 Tf 30 680 Td (Left second sentence) Tj ET
+        BT /F1 12 Tf 330 680 Td (Right second sentence) Tj ET
+        BT /F1 12 Tf 30 660 Td (Left third sentence) Tj ET
+        BT /F1 12 Tf 330 660 Td (Right third sentence) Tj ET";
+    assert_eq!(
+        extract(&[pdf]),
+        "Left first sentence\nLeft second sentence\nLeft third sentence\n\nRight first sentence\nRight second sentence\nRight third sentence"
+    );
+}
+
+#[test]
+fn a_spanning_heading_and_footer_do_not_merge_columns() {
+    let stream = b"BT /F1 20 Tf 30 750 Td (A heading spanning the entire two-column article) Tj ET
+        BT /F1 12 Tf 30 700 Td (Left first sentence) Tj ET
+        BT /F1 12 Tf 330 700 Td (Right first sentence) Tj ET
+        BT /F1 12 Tf 30 680 Td (Left second sentence) Tj ET
+        BT /F1 12 Tf 330 680 Td (Right second sentence) Tj ET
+        BT /F1 12 Tf 30 660 Td (Left third sentence) Tj ET
+        BT /F1 12 Tf 330 660 Td (Right third sentence) Tj ET
+        BT /F1 12 Tf 230 50 Td (Page 1 of 1) Tj ET";
+    assert_eq!(
+        extract(&[stream]),
+        "A heading spanning the entire two-column article\n\nLeft first sentence\nLeft second sentence\nLeft third sentence\n\nRight first sentence\nRight second sentence\nRight third sentence\n\nPage 1 of 1"
+    );
+}
+
+#[test]
+fn password_protected_documents_report_encryption() {
+    use lopdf::{EncryptionState, EncryptionVersion, Object, Permissions};
+    let mut doc = fixture(&[b"BT /F1 12 Tf 30 700 Td (Secret) Tj ET"]);
+    doc.trailer.set(
+        "ID",
+        vec![
+            Object::string_literal("document-id"),
+            Object::string_literal("document-id"),
+        ],
+    );
+    let state = EncryptionState::try_from(EncryptionVersion::V2 {
+        document: &doc,
+        owner_password: "owner",
+        user_password: "reader",
+        key_length: 128,
+        permissions: Permissions::all(),
+    })
+    .unwrap();
+    doc.encrypt(&state).unwrap();
+    assert_eq!(
+        document::extract("encrypted.pdf", &bytes(doc), &Limits::default())
+            .unwrap_err()
+            .code,
+        "encrypted_pdf"
+    );
+}
+
+#[test]
+fn owner_restrictions_without_an_open_password_do_not_block_import() {
+    use lopdf::{EncryptionState, EncryptionVersion, Object, Permissions};
+    let mut doc = fixture(&[b"BT /F1 12 Tf 30 700 Td (Public text) Tj ET"]);
+    doc.trailer.set(
+        "ID",
+        vec![
+            Object::string_literal("document-id"),
+            Object::string_literal("document-id"),
+        ],
+    );
+    let state = EncryptionState::try_from(EncryptionVersion::V2 {
+        document: &doc,
+        owner_password: "owner",
+        user_password: "",
+        key_length: 128,
+        permissions: Permissions::COPYABLE,
+    })
+    .unwrap();
+    doc.encrypt(&state).unwrap();
+    assert_eq!(
+        document::extract("public.pdf", &bytes(doc), &Limits::default()).unwrap(),
+        "Public text"
+    );
+}
+
+#[test]
+fn excessive_drawing_operations_and_decompressed_streams_are_limited() {
+    let stream = b"q Q\n".repeat(100_001);
+    let mut doc = fixture(&[&stream]);
+    doc.compress();
+    let data = bytes(doc);
+    assert_eq!(
+        document::extract("operations.pdf", &data, &Limits::default())
+            .unwrap_err()
+            .code,
+        "archive_limit"
+    );
+    let mut doc = fixture(&[b"BT /F1 12 Tf 30 700 Td (Compressed content) Tj ET"]);
+    doc.compress();
+    let data = bytes(doc);
+    assert_eq!(
+        document::extract("compressed.pdf", &data, &Limits::default()).unwrap(),
+        "Compressed content"
+    );
+    assert_eq!(
+        document::extract(
+            "compressed.pdf",
+            &data,
+            &Limits {
+                max_archive_bytes: 12,
+                ..Limits::default()
+            }
+        )
+        .unwrap_err()
+        .code,
+        "archive_limit"
+    );
+}
+
+#[test]
+fn short_table_cells_keep_row_order() {
+    assert_eq!(
+        extract(&[
+            b"BT /F1 12 Tf 30 700 Td (A1) Tj ET BT /F1 12 Tf 330 700 Td (B1) Tj ET
+        BT /F1 12 Tf 30 680 Td (A2) Tj ET BT /F1 12 Tf 330 680 Td (B2) Tj ET
+        BT /F1 12 Tf 30 660 Td (A3) Tj ET BT /F1 12 Tf 330 660 Td (B3) Tj ET"
+        ]),
+        "A1\nB1\nA2\nB2\nA3\nB3"
+    );
+}
+
+#[test]
+fn ruled_tables_keep_long_cells_in_row_order() {
+    let stream = b"30 710 m 560 710 l 30 690 m 560 690 l 30 670 m 560 670 l 30 650 m 560 650 l
+        30 650 m 30 710 l 300 650 m 300 710 l 560 650 m 560 710 l S
+        BT /F1 12 Tf 40 700 Td (Row one first cell) Tj ET
+        BT /F1 12 Tf 330 700 Td (Row one second cell) Tj ET
+        BT /F1 12 Tf 40 680 Td (Row two first cell) Tj ET
+        BT /F1 12 Tf 330 680 Td (Row two second cell) Tj ET
+        BT /F1 12 Tf 40 660 Td (Row three first cell) Tj ET
+        BT /F1 12 Tf 330 660 Td (Row three second cell) Tj ET";
+    assert_eq!(
+        extract(&[stream]),
+        "Row one first cell\nRow one second cell\nRow two first cell\nRow two second cell\nRow three first cell\nRow three second cell"
+    );
+}
+
+#[test]
+fn overprinted_glyphs_are_deduplicated_but_repeated_lines_remain() {
+    assert_eq!(
+        extract(&[b"BT /F1 12 Tf 30 700 Td (Repeated) Tj ET
+        BT /F1 12 Tf 30 700 Td (Repeated) Tj ET
+        BT /F1 12 Tf 30 680 Td (Repeated) Tj ET"]),
+        "Repeated\nRepeated"
+    );
+}
+
+#[test]
+fn invisible_ocr_text_is_kept_while_transparent_and_off_page_text_is_ignored() {
+    assert_eq!(
+        extract(&[b"BT /F1 12 Tf 3 Tr 30 700 Td (OCR layer) Tj ET
+        q /Hidden gs BT /F1 12 Tf 0 Tr 30 680 Td (Hidden) Tj ET Q
+        BT /F1 12 Tf 0 Tr -1000 600 Td (Outside page) Tj ET"]),
+        "OCR layer"
+    );
+}
+
+#[test]
+fn rotated_pages_and_rotated_text_keep_character_order() {
+    for rotation in [0, 90, 180, 270] {
+        let mut doc = fixture(&[b"BT /F1 12 Tf 30 700 Td (Rotated page) Tj ET"]);
+        let id = doc.page_iter().next().unwrap();
+        doc.get_object_mut(id)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Rotate", rotation);
+        assert_eq!(
+            document::extract("rotated.pdf", &bytes(doc), &Limits::default()).unwrap(),
+            "Rotated page"
+        );
+    }
+    assert_eq!(
+        extract(&[b"BT /F1 12 Tf 0 1 -1 0 100 100 Tm (Rotated text) Tj ET"]),
+        "Rotated text"
+    );
+}
+
+#[test]
+fn unicode_cmaps_preserve_cjk_ligatures_and_non_bmp_characters() {
+    let mut doc = fixture(&[
+        b"BT /F1 12 Tf 30 700 Td (ABC) Tj ET",
+        b"BT /F1 12 Tf 30 700 Td [(A) -300 (D)] TJ ET",
+    ]);
+    let cmap = doc.add_object(Stream::new(dictionary! {}, b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def /CMapName /Test def /CMapType 2 def 1 begincodespacerange <00> <FF> endcodespacerange 4 beginbfchar <41> <4E2D> <42> <00660069> <43> <D83DDE00> <44> <6587> endbfchar endcmap CMapName currentdict /CMap defineresource pop end end".to_vec()));
+    for object in doc.objects.values_mut() {
+        if let Ok(dict) = object.as_dict_mut()
+            && dict.get(b"Type").ok().and_then(|o| o.as_name().ok()) == Some(b"Font")
+        {
+            dict.set("ToUnicode", cmap);
+        }
+    }
+    assert_eq!(
+        document::extract("unicode.pdf", &bytes(doc), &Limits::default()).unwrap(),
+        "中fi😀\n\n中文"
+    );
+}
+
+#[test]
+fn nested_form_xobjects_contribute_text() {
+    let mut doc = fixture(&[b"/Form1 Do"]);
+    let form = doc.add_object(Stream::new(dictionary! {
+        "Type" => "XObject", "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+    }, b"BT /F1 12 Tf 30 700 Td (Text in a form) Tj ET".to_vec()));
+    let pages = doc.get_pages();
+    let page = doc
+        .get_object_mut(*pages.get(&1).unwrap())
+        .unwrap()
+        .as_dict_mut()
+        .unwrap();
+    let parent = page.get(b"Parent").unwrap().as_reference().unwrap();
+    let resources = doc
+        .get_object_mut(parent)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .get_mut(b"Resources")
+        .unwrap()
+        .as_dict_mut()
+        .unwrap();
+    resources.set("XObject", dictionary! {"Form1" => form});
+    assert_eq!(
+        document::extract("form.pdf", &bytes(doc), &Limits::default()).unwrap(),
+        "Text in a form"
+    );
+}
+
+#[test]
+fn blank_and_graphics_only_documents_return_actionable_error() {
+    for content in [b"".as_slice(), b"0 0 100 100 re f"] {
+        let error = document::extract("scan.pdf", &bytes(fixture(&[content])), &Limits::default())
+            .unwrap_err();
+        assert_eq!(error.code, "invalid_document");
+        assert!(error.message.contains("OCR"));
+    }
+}
+
+#[test]
+fn malformed_pdf_is_rejected_without_panicking() {
+    for data in [
+        b"not a PDF".as_slice(),
+        b"%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n%%EOF",
+    ] {
+        assert_eq!(
+            document::extract("broken.pdf", data, &Limits::default())
+                .unwrap_err()
+                .code,
+            "invalid_document"
+        );
+    }
+}
+
+#[test]
+fn page_content_and_text_limits_apply_to_the_entire_document() {
+    let data = bytes(fixture(&[
+        b"BT /F1 12 Tf 30 700 Td (AB) Tj ET",
+        b"BT /F1 12 Tf 30 700 Td (CD) Tj ET",
+    ]));
+    for (limits, expected) in [
+        (
+            Limits {
+                max_pages: 1,
+                ..Limits::default()
+            },
+            "page_limit",
+        ),
+        (
+            Limits {
+                max_archive_bytes: 40,
+                ..Limits::default()
+            },
+            "archive_limit",
+        ),
+        (
+            Limits {
+                max_text_chars: 5,
+                ..Limits::default()
+            },
+            "text_limit",
+        ),
+        (
+            Limits {
+                max_file_bytes: 5,
+                ..Limits::default()
+            },
+            "upload_limit",
+        ),
+    ] {
+        assert_eq!(
+            document::extract("limits.pdf", &data, &limits)
+                .unwrap_err()
+                .code,
+            expected
+        );
+    }
+    assert_eq!(
+        document::extract(
+            "limits.pdf",
+            &data,
+            &Limits {
+                max_text_chars: 6,
+                ..Limits::default()
+            }
+        )
+        .unwrap(),
+        "AB\n\nCD"
+    );
+}
