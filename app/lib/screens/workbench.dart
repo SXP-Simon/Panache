@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../l10n/app_localizations.dart';
 import '../models/engine_failure.dart';
 import 'dialogs/connection_dialog.dart';
+import 'dialogs/document_import_dialog.dart';
 import 'dialogs/illustration_dialog.dart';
 import 'dialogs/pdf_import_dialog.dart';
 import 'pdf_workbench.dart';
@@ -275,9 +276,8 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
 
   void notify(String message) {
     if (mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
@@ -419,38 +419,83 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   }
 
   Future<void> importText() => action(() async {
-    final file = await pick(['txt', 'docx', 'pdf', 'rtf']);
+    final file = await pick(['txt', 'docx', 'doc', 'pdf', 'rtf']);
     if (file == null || !mounted) return;
+    if (file.name.toLowerCase().endsWith('.doc')) {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          icon: const Icon(Icons.description_outlined),
+          title: Text(l.documentConvertDoc),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(l.close),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
     if (file.name.toLowerCase().endsWith('.pdf')) {
-      final api = w.api;
-      final mode = await choosePdfImport(context, api.base);
+      final mode = await choosePdfImport(context, w.api.base);
       if (!mounted || mode == null) return;
       if (mode != PdfImportMode.text) {
-        await Navigator.of(context).push<void>(
-          MaterialPageRoute(
-            builder: (_) => PdfWorkbench(
-              file: file,
-              mode: mode,
-              ink: Color(w.settings.inkLook.color),
-              fetch: (index) async => PdfSourcePage.fromJson(
-                await api.pdfPage(file, index, mode.name),
-                index,
-              ),
-              loadFont: () =>
-                  loadPdfHandwritingFont(w.fontFile, w.settings.font),
-              save: (bytes) => saveBytes(
-                bytes,
-                'pdf',
-                name: '${file.name.substring(0, file.name.length - 4)}-Panache',
-              ),
-            ),
-          ),
-        );
+        await openPdf(file, mode);
         return;
       }
     }
-    await documents.importText(file);
+    try {
+      await documents.importText(
+        file,
+        confirmWarnings: (warnings) async {
+          if (!mounted) return false;
+          return confirmDocumentImport(
+            context,
+            title:
+                warnings.every((warning) => warning == 'unsupported_word_image')
+                ? l.documentMissingImages
+                : l.documentIncomplete,
+            action: l.documentImportAvailable,
+            icon: Icons.image_not_supported_outlined,
+          );
+        },
+      );
+    } on ApiException catch (error) {
+      if (error.code != 'no_document_text' || !mounted) rethrow;
+      final fill = await confirmDocumentImport(
+        context,
+        title: l.documentNoPdfText,
+        action: l.pdfFill,
+        icon: Icons.edit_note,
+      );
+      if (mounted && fill) await openPdf(file, PdfImportMode.fill);
+    }
   });
+
+  Future<void> openPdf(Upload file, PdfImportMode mode) async {
+    final api = w.api;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => PdfWorkbench(
+          file: file,
+          mode: mode,
+          ink: Color(w.settings.inkLook.color),
+          fetch: (index) async => PdfSourcePage.fromJson(
+            await api.pdfPage(file, index, mode.name),
+            index,
+          ),
+          loadFont: () => loadPdfHandwritingFont(w.fontFile, w.settings.font),
+          save: (bytes) => saveBytes(
+            bytes,
+            'pdf',
+            name: '${file.name.substring(0, file.name.length - 4)}-Panache',
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> insertImage() => action(() async {
     // Capture before the native picker/dialog changes focus. No text edit is
     // committed until decoding and confirmation both succeed.
@@ -1066,7 +1111,11 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       },
     );
     if (!mounted || mode == null || documentToolsLocked) return;
-    await preparation.run(mode, english: english, packages: w.activeTexPackages);
+    await preparation.run(
+      mode,
+      english: english,
+      packages: w.activeTexPackages,
+    );
   }
 
   Future<void> letterDialog() async {

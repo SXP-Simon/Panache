@@ -41,11 +41,24 @@ class _Picker extends FilePicker {
 }
 
 class _TextApi extends HandwritingApi {
-  _TextApi() : super('local://handwriting');
+  _TextApi({this.noText = false}) : super('local://handwriting');
+  final bool noText;
+  int fillRequests = 0;
   @override
-  Future<Map<String, dynamic>> importFile(String path, Upload file) async => {
-    'text': 'Imported as text',
-  };
+  Future<Map<String, dynamic>> importFile(String path, Upload file) async {
+    if (noText) throw ApiException('No text', code: 'no_document_text');
+    return {'text': 'Imported as text'};
+  }
+
+  @override
+  Future<Map<String, dynamic>> pdfPage(
+    Upload file,
+    int pageIndex,
+    String mode,
+  ) async {
+    if (mode == 'fill') fillRequests++;
+    return sourceJson(pageIndex);
+  }
 }
 
 final _blank = base64Decode(
@@ -259,6 +272,58 @@ void main() {
   );
 
   final gallery = Platform.environment['PANACHE_PDF_GALLERY'];
+  for (final fill in [false, true]) {
+    testWidgets('a scanned import preserves the draft and offers fill: $fill', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(470, 870);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      FilePicker.platform = _Picker(
+        FilePickerResult([
+          PlatformFile(
+            name: 'scan.pdf',
+            size: 4,
+            bytes: Uint8List.fromList([37, 80, 68, 70]),
+          ),
+        ]),
+      );
+      addTearDown(() => FilePicker.platform = _Picker(null));
+      final api = _TextApi(noText: true);
+      final workspace = Workspace(api: api)
+        ..connected = true
+        ..initialized = true
+        ..text = 'Keep the draft';
+      addTearDown(workspace.dispose);
+      await tester.pumpWidget(
+        host(
+          Workbench(
+            workspace: workspace,
+            toggleLocale: () {},
+            toggleTheme: () {},
+          ),
+          locale: const Locale('zh'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('editor-tools')));
+      await tester.pumpAndSettle();
+      final l = AppLocalizations.of(tester.element(find.byType(Workbench)))!;
+      await tester.tap(find.widgetWithText(ListTile, l.importText));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(l.pdfText));
+      await tester.pumpAndSettle();
+      expect(find.text(l.documentNoPdfText), findsOneWidget);
+      expect(workspace.text, 'Keep the draft');
+      await tester.tap(find.text(fill ? l.pdfFill : l.cancel));
+      await tester.pumpAndSettle();
+      expect(find.byType(PdfWorkbench), fill ? findsOneWidget : findsNothing);
+      expect(api.fillRequests, fill ? 1 : 0);
+      expect(workspace.text, 'Keep the draft');
+      expect(tester.takeException(), isNull);
+    });
+  }
   testWidgets(
     'workbench PDF selection offers all modes before plain-text import',
     (tester) async {

@@ -21,27 +21,22 @@ Future<PdfImportMode?> choosePdfImport(BuildContext context, String engine) {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               for (final choice in [
-                (PdfImportMode.text, Icons.subject, l.pdfText, l.pdfTextHint),
+                (PdfImportMode.text, Icons.subject, l.pdfText),
                 (
                   PdfImportMode.layout,
                   Icons.space_dashboard_outlined,
                   l.pdfLayout,
-                  l.pdfLayoutHint,
                 ),
-                (PdfImportMode.fill, Icons.edit_note, l.pdfFill, l.pdfFillHint),
+                (PdfImportMode.fill, Icons.edit_note, l.pdfFill),
               ])
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(choice.$2),
                   title: Text(choice.$3),
-                  subtitle: Text(choice.$4),
+                  trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.pop(context, choice.$1),
                 ),
-              const Divider(),
-              Text(
-                local ? l.pdfLocal : l.pdfRemote(engine),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+              if (!local) ...[const Divider(), Text(l.pdfRemote(engine))],
             ],
           ),
         ),

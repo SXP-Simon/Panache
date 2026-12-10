@@ -14,9 +14,20 @@ class WorkspaceDocuments {
   static final _selections = Expando<Object>();
   static final _detections = Expando<Object>();
 
-  Future<void> importText(Upload file) async {
+  Future<void> importText(
+    Upload file, {
+    Future<bool> Function(List<String>)? confirmWarnings,
+  }) async {
+    final originalText = workspace.text;
     final result = await workspace.api.importFile('/api/textfileprocess', file);
     if (workspace.disposed) return;
+    final warnings =
+        (result['warnings'] as List?)?.cast<String>() ?? const <String>[];
+    if (warnings.isNotEmpty &&
+        (confirmWarnings == null || !await confirmWarnings(warnings))) {
+      return;
+    }
+    if (workspace.disposed || workspace.text != originalText) return;
     workspace.text = collapseImages(result['text'] as String, workspace.images);
     workspace.edit();
   }

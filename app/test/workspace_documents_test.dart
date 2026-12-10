@@ -16,6 +16,54 @@ class DocumentApi extends HandwritingApi {
 }
 
 void main() {
+  for (final accept in [false, true]) {
+    test(
+      'partial import changes the draft only when accepted: $accept',
+      () async {
+        final api = DocumentApi();
+        final workspace = Workspace(api: api)..text = 'Original';
+        addTearDown(workspace.dispose);
+        final decision = Completer<bool>();
+        final pending = WorkspaceDocuments(workspace).importText(
+          Upload('notes.docx', Uint8List(0)),
+          confirmWarnings: (warnings) {
+            expect(warnings, ['unsupported_word_image']);
+            expect(workspace.text, 'Original');
+            return decision.future;
+          },
+        );
+        api.importResult.complete({
+          'text': 'Available text',
+          'warnings': ['unsupported_word_image'],
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(workspace.text, 'Original');
+        decision.complete(accept);
+        await pending;
+        expect(workspace.text, accept ? 'Available text' : 'Original');
+      },
+    );
+  }
+
+  test('edits made during an import confirmation are preserved', () async {
+    final api = DocumentApi();
+    final workspace = Workspace(api: api)..text = 'Original';
+    addTearDown(workspace.dispose);
+    final pending = WorkspaceDocuments(workspace).importText(
+      Upload('notes.docx', Uint8List(0)),
+      confirmWarnings: (_) async {
+        workspace.text = 'Newer edit';
+        return true;
+      },
+    );
+    api.importResult.complete({
+      'text': 'Imported',
+      'warnings': ['unsupported_word_image'],
+    });
+    await pending;
+    expect(workspace.text, 'Newer edit');
+  });
+
   test('preset import preserves the selected font when the source font is unavailable', () {
     final workspace = Workspace()..fonts = ['available.ttf'];
     addTearDown(workspace.dispose);
@@ -82,7 +130,7 @@ void main() {
         .importText(Upload('scan.pdf', Uint8List(0)));
     final failed = expectLater(pending, throwsA(isA<ApiException>()));
     api.importResult.completeError(
-      ApiException('PDF has no text layer', code: 'invalid_document'),
+      ApiException('PDF has no text layer', code: 'no_document_text'),
     );
     await failed;
     expect(workspace.text, 'Keep this draft');
