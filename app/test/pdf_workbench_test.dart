@@ -59,8 +59,9 @@ class _TextApi extends HandwritingApi {
   @override
   Future<Map<String, dynamic>> importFile(String path, Upload file) async {
     importRequests++;
-    if (importError != null)
+    if (importError != null) {
       throw ApiException('Generic limit', code: importError);
+    }
     if (noText) throw ApiException('No text', code: 'no_document_text');
     return {'text': 'Imported as text', 'warnings': warnings};
   }
