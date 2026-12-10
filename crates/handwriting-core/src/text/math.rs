@@ -123,6 +123,24 @@ pub(super) fn slash_fraction(
         end = close + 1;
         denominator = &chars[denominator_start..end];
     }
+    let operand_end = end;
+    loop {
+        if chars.get(end).is_some_and(|&c| script_char(c).is_some()) {
+            end += 1;
+        } else if matches!(chars.get(end), Some('^' | '_'))
+            && matches!(chars.get(end + 1), Some('(' | '{'))
+            && let Some(close) = pairs.get(end + 1).copied().flatten()
+        {
+            end = close + 1;
+        } else {
+            break;
+        }
+    }
+    if end != operand_end {
+        // A neighboring script belongs to the denominator. Retain any explicit
+        // denominator parentheses so (b+c)^{2} still applies to the whole group.
+        denominator = &chars[denominator_start..end];
+    }
     Some((
         Node::Fraction(nodes(numerator, depth), nodes(denominator, depth)),
         end,

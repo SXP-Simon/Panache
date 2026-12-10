@@ -366,7 +366,7 @@ pub(crate) fn script_char(c: char) -> Option<(char, bool)> {
 fn accent(c: char) -> bool {
     "\u{0304}\u{0305}\u{0302}\u{20d7}\u{0307}\u{0308}\u{0303}\u{0332}\u{0306}\u{0301}\u{0300}\u{030c}".contains(c)
 }
-fn protected_end(cs: &[char], start: usize) -> Option<usize> {
+fn protected_end(cs: &[char], pairs: &[Option<usize>], start: usize) -> Option<usize> {
     if cs[start] == '`' {
         let count = cs[start..].iter().take_while(|&&c| c == '`').count();
         let mut end = start + count;
@@ -400,6 +400,14 @@ fn protected_end(cs: &[char], start: usize) -> Option<usize> {
         .chars()
         .all(|c| c.is_ascii_digit() || "/-.".contains(c))
         && bare.matches('/').count() >= 2;
+    // The underscore in a/b_{i} starts an explicit script, not a filename.
+    // Other underscores (folder_name/b_{i}) still identify literal paths.
+    let path_word =
+        if matches!(cs.get(end), Some('(' | '{')) && pairs.get(end).copied().flatten().is_some() {
+            word.strip_suffix('_').unwrap_or(&word)
+        } else {
+            &word
+        };
     let path = word.starts_with('/')
         || word.starts_with("./")
         || word.starts_with("../")
@@ -407,7 +415,8 @@ fn protected_end(cs: &[char], start: usize) -> Option<usize> {
         || (word.as_bytes().get(1) == Some(&b':') && word.as_bytes().get(2) == Some(&b'/'))
         || word.starts_with("\\\\")
         || (word.contains('/')
-            && (word.contains('_') || word.rsplit('/').next().is_some_and(|s| s.contains('.'))));
+            && (path_word.contains('_')
+                || word.rsplit('/').next().is_some_and(|s| s.contains('.'))));
     (date || path || word.contains("://") || word.starts_with("www.")).then_some(end)
 }
 fn nodes(cs: &[char], depth: usize) -> Vec<Node> {
@@ -436,7 +445,7 @@ fn parse_inline(s: &str, depth: usize) -> Vec<Node> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < cs.len() {
-        if let Some(end) = protected_end(&cs, i) {
+        if let Some(end) = protected_end(&cs, &pairs, i) {
             out.extend(cs[i..end].iter().copied().map(Node::Char));
             i = end;
             continue;
