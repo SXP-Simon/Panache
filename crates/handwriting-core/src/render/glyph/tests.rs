@@ -85,6 +85,114 @@ fn frames_and_annotations_surround_the_same_baseline_ink() {
 }
 
 #[test]
+fn written_boxes_keep_the_body_and_their_distinct_stroke_patterns() {
+    use imageproc::region_labelling::{Connectivity, connected_components};
+
+    for name in ["云烟体", "李国夫手写体", "霞鹜文楷"] {
+        let font = book(name);
+        let params = Parameters {
+            perturb_x_sigma: 1.,
+            perturb_y_sigma: 1.,
+            perturb_theta_sigma: 0.025,
+            ..Parameters::default()
+        };
+        let mut gs = Glyphs::with_parameters(&font, &params).unwrap();
+        gs.written_boxes = true;
+        for size in [12., 40., 70., 124.] {
+            let body_nodes = text::parse("Ag²");
+            let body = gs.unit(&body_nodes, size, 0).unwrap();
+            for (source, loops) in [
+                ("⟦ box: Ag² ⟧", Some(1)),
+                ("⟦ box[dashed]: Ag² ⟧", None),
+                ("⟦ box[double]: Ag² ⟧", Some(2)),
+            ] {
+                let mut frame = gs.unit(&text::parse(source), size, 3).unwrap();
+                assert!(frame.advance >= frame.right() as f32);
+                assert!(frame.top < body.top && frame.bottom() > body.bottom());
+                let y = (body.top - frame.top) as u32;
+                let x = (1..frame.mask.width() - body.mask.width())
+                    .find(|&x| {
+                        body.mask
+                            .enumerate_pixels()
+                            .all(|(dx, dy, p)| frame.mask[(x + dx, y + dy)] == *p)
+                    })
+                    .unwrap_or_else(|| panic!("body changed for {name}/{size}/{source}"));
+                for dy in 0..body.mask.height() {
+                    for dx in 0..body.mask.width() {
+                        frame.mask[(x + dx, y + dy)] = Luma([0]);
+                    }
+                }
+                let visible =
+                    GrayImage::from_fn(frame.mask.width(), frame.mask.height(), |x, y| {
+                        Luma([u8::from(frame.mask[(x, y)][0] >= 64)])
+                    });
+                let components = connected_components(&visible, Connectivity::Eight, Luma([0]));
+                let count = components.pixels().map(|p| p[0]).max().unwrap();
+                if let Some(loops) = loops {
+                    assert_eq!(count, loops, "{name}/{size}/{source}");
+                } else {
+                    assert!(count >= 4, "dashes merged for {name}/{size}: {count}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn written_boxes_vary_by_position_and_replay_without_changing_symbol_touches() {
+    let font = &books()[0];
+    let params = Parameters {
+        seed: 23,
+        math_writing_style: crate::MathWritingStyle::Loose,
+        ..Parameters::default()
+    };
+    // The digits are position-invariant, so only the border can change the mask.
+    let nodes = text::parse("⟦ box: 0.25 ⟧");
+    let mut legacy = Glyphs::with_parameters(font, &params).unwrap();
+    let mut written = Glyphs::with_parameters(font, &params).unwrap();
+    written.written_boxes = true;
+    let mut samples = Vec::new();
+    for index in [0, 5, 12, 43] {
+        let previous = legacy.unit(&nodes, 46., index).unwrap();
+        let current = written.unit(&nodes, 46., index).unwrap();
+        assert_ne!(previous.mask, current.mask);
+        samples.push((index, current));
+    }
+    assert!(
+        samples
+            .windows(2)
+            .any(|pair| pair[0].1.mask != pair[1].1.mask)
+    );
+    let mut replay = Glyphs::with_parameters(font, &params).unwrap();
+    replay.written_boxes = true;
+    for (index, expected) in samples.into_iter().rev() {
+        let actual = replay.unit(&nodes, 46., index).unwrap();
+        assert_eq!(
+            (actual.left, actual.top, actual.advance),
+            (expected.left, expected.top, expected.advance)
+        );
+        assert_eq!(actual.mask, expected.mask);
+    }
+
+    let mixed = text::parse("⟦ box: ⟦ box[double]: 0.25 ⟧ ⟧ ⟦ box: √(ξ) ⟧");
+    legacy.unit(&mixed, 46., 12).unwrap();
+    written.unit(&mixed, 46., 12).unwrap();
+    assert_eq!(legacy.symbol_gesture('ξ'), written.symbol_gesture('ξ'));
+}
+
+#[test]
+fn written_boxes_keep_a_fixed_curve_with_zero_perturbation() {
+    let nodes = text::parse("⟦ box: 0.25 ⟧");
+    let mut glyphs = Glyphs::new(&books()[0]);
+    let legacy = glyphs.unit(&nodes, 70., 0).unwrap();
+    glyphs.written_boxes = true;
+    let quiet = glyphs.unit(&nodes, 70., 0).unwrap();
+    assert_ne!(quiet.mask, legacy.mask);
+    glyphs.pen.seed = 23;
+    assert_eq!(quiet.mask, glyphs.unit(&nodes, 70., 12).unwrap().mask);
+}
+
+#[test]
 fn logical_negation_is_a_continuous_bar_and_right_leg_in_handwritten_fonts() {
     for name in ["云烟体", "华阳手写体", "李国夫手写体", "霞鹜文楷"] {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

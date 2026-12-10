@@ -165,6 +165,7 @@ impl Adjustments {
 // Fine17 varies round-nib contact along loose pen paths.
 // Fine18 changes loose hook, rule, integral and Greek return trajectories.
 // Fine19 keeps the drawn single strokes of loose ξ, ζ and ν together during placement.
+// Fine20 changes only the strokes of handwritten boxes.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -185,6 +186,7 @@ pub(crate) enum LayoutVersion {
     Fine17,
     Fine18,
     Fine19,
+    Fine20,
 }
 
 impl LayoutVersion {
@@ -210,19 +212,18 @@ impl LayoutVersion {
             Self::Fine17 => b"panache-fine-17\0",
             Self::Fine18 => b"panache-fine-18\0",
             Self::Fine19 => b"panache-fine-19\0",
+            Self::Fine20 => b"panache-fine-20\0",
         }
     }
 
     pub(crate) fn for_document(text: &str, p: &Parameters) -> Self {
-        let has_radical = text.contains(['√', '∛', '∜']) || has_tex_command(text, &["sqrt"]);
-        if p.math_writing_style == crate::MathWritingStyle::Loose {
-            // Fine12 only changed neat roots. Loose edits saved before Fine13
-            // use Fine11 geometry and the stroke edition encoded in their key.
-            if p.fine_edit
-                && let Some(edits) = &p.fine_edits
-            {
-                for version in [
-                    Self::Fine19,
+        let current_math = Self::current_math(text, p);
+        if p.fine_edit
+            && let Some(edits) = &p.fine_edits
+        {
+            let older: &[Self] = if p.math_writing_style == crate::MathWritingStyle::Loose {
+                // Fine12 only changed neat roots. Older loose drafts use Fine11.
+                &[
                     Self::Fine18,
                     Self::Fine17,
                     Self::Fine16,
@@ -230,39 +231,57 @@ impl LayoutVersion {
                     Self::Fine14,
                     Self::Fine13,
                     Self::Fine11,
-                ] {
-                    if edits.key == layout_key(text, p, version.prefix()) {
-                        return version;
-                    }
-                }
-            }
-            return Self::Fine19;
-        }
-        if p.fine_edit
-            && let Some(edits) = &p.fine_edits
-        {
-            for version in [
-                Self::Fine12,
-                Self::Fine11,
-                Self::Fine10,
-                Self::Fine9,
-                Self::Fine8,
-                Self::Fine7,
-                Self::Fine6,
-                Self::Fine5,
-                Self::Fine4,
-                Self::Fine3,
-                Self::Fine2,
-            ] {
+                ]
+            } else {
+                &[
+                    Self::Fine12,
+                    Self::Fine11,
+                    Self::Fine10,
+                    Self::Fine9,
+                    Self::Fine8,
+                    Self::Fine7,
+                    Self::Fine6,
+                    Self::Fine5,
+                    Self::Fine4,
+                    Self::Fine3,
+                    Self::Fine2,
+                ]
+            };
+            // Include Fine14 for neat root drafts, which previously reached it by default.
+            for version in std::iter::once(current_math).chain(older.iter().copied()) {
                 if edits.key == layout_key(text, p, version.prefix()) {
                     return version;
                 }
             }
         }
-        if has_radical {
+        if text.contains('⟦') {
+            let prepared = crate::text::normalize_prepared(
+                text,
+                p.english_spacing,
+                p.first_line_indent || p.monospaced,
+            );
+            if crate::text::contains_box(&crate::text::parse(&prepared)) {
+                return Self::Fine20;
+            }
+        }
+        current_math
+    }
+
+    fn current_math(text: &str, p: &Parameters) -> Self {
+        if p.math_writing_style == crate::MathWritingStyle::Loose {
+            Self::Fine19
+        } else if text.contains(['√', '∛', '∜']) || has_tex_command(text, &["sqrt"]) {
             Self::Fine14
         } else {
             Self::Fine11
+        }
+    }
+
+    pub(crate) fn math_layout(self, text: &str, p: &Parameters) -> Self {
+        if self == Self::Fine20 {
+            Self::current_math(text, p)
+        } else {
+            self
         }
     }
 
@@ -331,6 +350,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine17,
             LayoutVersion::Fine18,
             LayoutVersion::Fine19,
+            LayoutVersion::Fine20,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -363,6 +383,46 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
 #[cfg(test)]
 mod layout_version_tests {
     use super::*;
+
+    #[test]
+    fn written_boxes_use_a_new_key_only_for_rendered_structures() {
+        for (style, previous) in [
+            (crate::MathWritingStyle::Neat, LayoutVersion::Fine11),
+            (crate::MathWritingStyle::Loose, LayoutVersion::Fine19),
+        ] {
+            let mut p = Parameters {
+                math_writing_style: style,
+                fine_edit: true,
+                ..Parameters::default()
+            };
+            for text in [
+                "⟦ box: 0.25 ⟧",
+                "⟦ box[solid]: 2 ⟧",
+                "⟦ box[dashed]: x² ⟧",
+                "⟦ box[double]: (1)/(2) ⟧",
+                r#"⟦ stack: x ; above="\u27e6 box: y \u27e7" ⟧"#,
+            ] {
+                let edition = LayoutVersion::for_document(text, &p);
+                assert!(edition == LayoutVersion::Fine20, "{text}");
+                assert!(edition.math_layout(text, &p) == previous);
+                let new_key = document_key(text, &p);
+                p.fine_edits = Some(Adjustments {
+                    key: new_key.clone(),
+                    glyphs: vec![],
+                });
+                assert_eq!(document_key(text, &p), new_key);
+                assert_ne!(new_key, layout_key(text, &p, previous.prefix()));
+                p.fine_edits = None;
+            }
+            for text in [
+                "box: x",
+                "⟦ box[dotted]: x ⟧",
+                "\u{2063}\u{2060}⟦ box: x ⟧\u{2063}\u{2064}",
+            ] {
+                assert!(LayoutVersion::for_document(text, &p) == previous, "{text}");
+            }
+        }
+    }
 
     #[test]
     fn saved_loose_fractions_replay_their_previous_rule() {

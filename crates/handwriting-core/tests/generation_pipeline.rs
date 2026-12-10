@@ -1038,6 +1038,108 @@ fn saved_math_drafts_replay_fraction_radical_and_greek_together() {
 }
 
 #[test]
+fn saved_boxes_replay_their_original_bounds_and_edited_pixels() {
+    use fine_edit::{Adjustment, Adjustments, OpacityRamp};
+    use sha2::{Digest, Sha256};
+
+    let boxes = "⟦ box: 0.25 ⟧ ⟦ box[dashed]: x² ⟧\n⟦ box[double]: (1)/(2) ⟧";
+    let with_root = format!("{boxes} √(y)");
+    // Captured on 82481af4 in neat Fine11/Fine14 and loose Fine19.
+    for (text, style, key, bounds_hash, page_hash) in [
+        (
+            boxes,
+            MathWritingStyle::Neat,
+            "98d3bf0c4cfc86f5f887d274765508d44250e8e040606327a5636af8b09ece85",
+            "0610279d277932d9cbefceaaddf34fa4e609210571c1429ffe021df828d7a8b4",
+            "1cd6c953ffb26f0b143443d922b3937bd5bbd5e6ef63c88fdfef2e300ff00753",
+        ),
+        (
+            &with_root,
+            MathWritingStyle::Neat,
+            "6e2eeb13c0aec03f0066e6f847f48f8fe235063b554c293014e3d601a32cf38f",
+            "fba908c51525e1083db1d14dff842419afeff37a152853d3a86c89079b1d9bc7",
+            "a08ea6a93bf7a425766c54cdf3adbac1f330435b5af8e7edd5ffbc1ebbe78372",
+        ),
+        (
+            &with_root,
+            MathWritingStyle::Loose,
+            "d89070aa776012a564b4f30413e9becbea3cd21b37c3acb925f0db376330dd8f",
+            "7f4942872bf3a6d1a921130dbe0f541154ef6808efe5895c701c506af2d77316",
+            "98f0ba22adf29301aedfd3a23b438c2df947ba7c0f34106c6a4ac20bdb479182",
+        ),
+    ] {
+        let mut req = request(text);
+        req.params = Parameters {
+            math_writing_style: style,
+            fine_edit: true,
+            font_size: 40.,
+            line_spacing: 66.,
+            width: Some(440),
+            height: Some(190),
+            left_margin: 12.,
+            right_margin: 12.,
+            top_margin: 12.,
+            bottom_margin: 12.,
+            perturb_x_sigma: 1.,
+            perturb_y_sigma: 1.,
+            perturb_theta_sigma: 0.025,
+            seed: 23,
+            ..req.params
+        };
+        let cancel = Cancellation::default();
+        assert_ne!(fine_edit::inspect_page(&req, 1, &cancel).unwrap().0, key);
+        req.params.fine_edits = Some(Adjustments {
+            key: key.into(),
+            glyphs: vec![],
+        });
+        let (saved_key, bounds) = fine_edit::inspect_page(&req, 1, &cancel).unwrap();
+        assert_eq!(saved_key, key);
+        let geometry: Vec<_> = bounds
+            .iter()
+            .map(|g| (g.id, g.bounds, g.baseline, g.source_utf16))
+            .collect();
+        assert_eq!(
+            format!(
+                "{:x}",
+                Sha256::digest(serde_json::to_vec(&geometry).unwrap())
+            ),
+            bounds_hash,
+            "{style:?} {geometry:?}"
+        );
+        req.params
+            .fine_edits
+            .as_mut()
+            .unwrap()
+            .glyphs
+            .push(Adjustment {
+                id: bounds[0].id,
+                dx: 3,
+                dy: -2,
+                scale: 110,
+                angle: 7,
+                opacity: 90,
+                opacity_ramp: Some(OpacityRamp([[0, 65], [100, 100]])),
+                color: None,
+                thickness: 0,
+                softness: 0,
+                warp: None,
+            });
+        assert_eq!(
+            render(&req, &cancel, |_, page| {
+                assert_eq!(
+                    format!("{:x}", Sha256::digest(page.as_raw())),
+                    page_hash,
+                    "{style:?}"
+                );
+                Ok(())
+            })
+            .unwrap(),
+            1
+        );
+    }
+}
+
+#[test]
 fn fine4_drafts_keep_font_greek_geometry() {
     use fine_edit::Adjustments;
     use sha2::{Digest, Sha256};

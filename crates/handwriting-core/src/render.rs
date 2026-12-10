@@ -445,7 +445,8 @@ fn render_planes(
     }
     let p = &layout;
     p.validate(w, h, &r.limits)?;
-    let fine_layout = fine_edit::LayoutVersion::for_document(&r.text, &r.params);
+    let edition = fine_edit::LayoutVersion::for_document(&r.text, &r.params);
+    let fine_layout = edition.math_layout(&r.text, &r.params);
     let normalize = if fine_layout >= fine_edit::LayoutVersion::Fine10 {
         text::normalize_prepared
     } else {
@@ -487,6 +488,7 @@ fn render_planes(
     let mut composer = composition::UnitComposer::new(p, &r.text, source.as_deref(), (w, h));
     let mut glyphs = Glyphs::with_parameters(&r.fonts, p)?;
     glyphs.set_layout_version(fine_layout);
+    glyphs.written_boxes = edition == fine_edit::LayoutVersion::Fine20;
     let mut pages = Pages {
         canvas: if transparent {
             std::mem::take(&mut background)
