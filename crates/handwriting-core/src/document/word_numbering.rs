@@ -6,6 +6,7 @@ struct Level {
     start: i64,
     format: Arc<str>,
     text: Arc<str>,
+    style: Arc<str>,
     suffix: String,
     restart: Option<usize>,
 }
@@ -15,6 +16,7 @@ impl Level {
             start: node.value("start").parse().unwrap_or(1),
             format: node.value("numFmt").into(),
             text: node.value("lvlText").into(),
+            style: node.value("pStyle").into(),
             suffix: match node.value("suff") {
                 "nothing" => "",
                 "space" => " ",
@@ -101,7 +103,13 @@ impl Numbering {
                         continue;
                     }
                     if let Some(node) = override_node.child("lvl") {
-                        levels.insert(level, Arc::new(Level::parse(node)));
+                        let mut spec = Level::parse(node);
+                        if spec.style.is_empty()
+                            && let Some(original) = levels.get(&level)
+                        {
+                            spec.style = original.style.clone();
+                        }
+                        levels.insert(level, Arc::new(spec));
                     }
                     if let Some(value) = levels.get_mut(&level)
                         && let Ok(start) = override_node.value("startOverride").parse()
@@ -119,27 +127,45 @@ impl Numbering {
 
     pub(super) fn prefix(&mut self, paragraph: &Element) -> String {
         let props = paragraph.child("pPr");
-        let (mut num, mut level) = properties(props);
+        let (mut num, explicit_level) = properties(props);
+        let mut inherited_level = None;
         let mut style_name = props.map_or("", |p| p.value("pStyle"));
+        let mut style_chain = Vec::new();
         for _ in 0..32 {
+            if style_name.is_empty() || style_chain.contains(&style_name) {
+                break;
+            }
+            style_chain.push(style_name);
             let Some(style) = self.styles.get(style_name) else {
                 break;
             };
             if num.is_none() {
                 num.clone_from(&style.num);
             }
-            if level.is_none() {
-                level = style.level;
+            if inherited_level.is_none() {
+                inherited_level = style.level;
             }
             style_name = &style.base;
         }
         let Some(num) = num.filter(|n| n != "0") else {
             return String::new();
         };
-        let level = level.unwrap_or(0);
         let Some(levels) = self.lists.get(&num) else {
             return String::new();
         };
+        // Direct paragraph properties win. A style's numbering level instead
+        // comes from lvl/pStyle, including a custom style's nearest base.
+        let associated_level = style_chain.iter().find_map(|style| {
+            levels
+                .iter()
+                .filter(|(_, spec)| spec.style.as_ref() == *style)
+                .map(|(level, _)| *level)
+                .min()
+        });
+        let level = explicit_level
+            .or(associated_level)
+            .or(inherited_level)
+            .unwrap_or(0);
         let Some(spec) = levels.get(&level) else {
             return String::new();
         };

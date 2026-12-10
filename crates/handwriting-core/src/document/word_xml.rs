@@ -264,7 +264,7 @@ pub(super) fn extract(
     max_chars: usize,
     parts: Parts<'_>,
     media: &mut Media<'_>,
-) -> Result<String> {
+) -> Result<(String, bool)> {
     let root = parse(xml, max_chars)?;
     if !root.word("document") {
         return Err(invalid_document("DOCX 主文档根节点无效"));
@@ -279,6 +279,7 @@ pub(super) fn extract(
         notes: HashMap::new(),
         referenced: vec![],
         fields: vec![],
+        unsupported_content: false,
     };
     for (kind, data) in [("footnote", parts.footnotes), ("endnote", parts.endnotes)] {
         if let Some(data) = data {
@@ -315,7 +316,10 @@ pub(super) fn extract(
         index += 1;
     }
     let output = blocks.join("\n");
-    context.media.finish_output(output)
+    Ok((
+        context.media.finish_output(output)?,
+        context.unsupported_content,
+    ))
 }
 
 struct Context<'a, 'b> {
@@ -326,6 +330,7 @@ struct Context<'a, 'b> {
     notes: HashMap<(String, String), Element>,
     referenced: Vec<(String, String)>,
     fields: Vec<bool>,
+    unsupported_content: bool,
 }
 
 impl Context<'_, '_> {
@@ -362,6 +367,8 @@ impl Context<'_, '_> {
                 }
                 self.account(&text)?;
                 self.push_block(&mut blocks, &mut bytes, text)?;
+            } else if node.word("altChunk") {
+                self.unsupported_content = true;
             } else if node.word("tbl") {
                 for row in self.table(node)? {
                     self.push_block(&mut blocks, &mut bytes, row)?;
@@ -431,6 +438,14 @@ impl Context<'_, '_> {
                 text.push_str(&math::extract(node));
             } else if node.word("t") && visible {
                 text.push_str(&node.text);
+            } else if node.word("sym") && visible {
+                if let Some(symbol) = unicode_symbol(node) {
+                    text.push(symbol);
+                } else {
+                    self.unsupported_content = true;
+                }
+            } else if node.word("altChunk") && visible {
+                self.unsupported_content = true;
             } else if node.word("tab") && visible {
                 text.push('\t');
             } else if (node.word("br") || node.word("cr")) && visible {
@@ -519,6 +534,34 @@ impl Context<'_, '_> {
         }
         Ok(rows)
     }
+}
+
+// Symbol/Wingdings and private-use values encode font glyphs, not portable
+// Unicode. Only retain scalar values from known Unicode text faces; otherwise
+// report the omission instead of guessing a visually different character.
+fn unicode_symbol(node: &Element) -> Option<char> {
+    if !matches!(
+        node.attr("font").to_ascii_lowercase().as_str(),
+        "arial"
+            | "times new roman"
+            | "calibri"
+            | "cambria"
+            | "cambria math"
+            | "courier new"
+            | "aptos"
+            | "segoe ui"
+    ) {
+        return None;
+    }
+    let value = node.attr("char");
+    if value.len() != 4 {
+        return None;
+    }
+    let code = u16::from_str_radix(value, 16).ok()?;
+    if matches!(code, 0xe000..=0xf8ff | 0xfdd0..=0xfdef | 0xfffe..=0xffff) {
+        return None;
+    }
+    char::from_u32(u32::from(code)).filter(|c| !c.is_control())
 }
 
 fn descendants<'a>(parent: &'a Element, name: &str, out: &mut Vec<&'a Element>) {

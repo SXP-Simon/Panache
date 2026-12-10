@@ -84,7 +84,7 @@ fn docx(bytes: &[u8], limits: &Limits) -> Result<ImportResult> {
     let footnotes = read_part("word/footnotes.xml")?;
     let endnotes = read_part("word/endnotes.xml")?;
     let mut media = word_media::Media::new(archive, limits)?;
-    let text = word_xml::extract(
+    let (text, unsupported_content) = word_xml::extract(
         &xml,
         limits.max_text_chars,
         word_xml::Parts {
@@ -95,8 +95,9 @@ fn docx(bytes: &[u8], limits: &Limits) -> Result<ImportResult> {
         },
         &mut media,
     )?;
-    Ok(ImportResult {
-        text,
-        warnings: media.warnings(),
-    })
+    let mut warnings = media.warnings();
+    if unsupported_content {
+        warnings.push("unsupported_word_content".into());
+    }
+    Ok(ImportResult { text, warnings })
 }

@@ -412,6 +412,160 @@ fn missing_numbering_keeps_item_text() {
 }
 
 #[test]
+fn heading_numbering_uses_style_bindings_and_preserves_explicit_levels() {
+    let numbering = format!(
+        r#"<w:numbering xmlns:w="{WORD}"><w:abstractNum w:abstractNumId="0">
+        <w:lvl w:ilvl="0"><w:pStyle w:val="Heading1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1"/><w:suff w:val="space"/></w:lvl>
+        <w:lvl w:ilvl="1"><w:pStyle w:val="Heading2"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1.%2"/><w:suff w:val="space"/></w:lvl>
+        <w:lvl w:ilvl="2"><w:pStyle w:val="CustomThird"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1.%2.%3"/><w:suff w:val="space"/></w:lvl>
+        </w:abstractNum><w:num w:numId="7"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#
+    );
+    let styles = format!(
+        r#"<w:styles xmlns:w="{WORD}">
+        <w:style w:type="paragraph" w:styleId="Heading1"><w:pPr><w:numPr><w:numId w:val="7"/></w:numPr></w:pPr></w:style>
+        <w:style w:type="paragraph" w:styleId="Heading2"><w:basedOn w:val="Heading1"/><w:pPr><w:numPr><w:ilvl w:val="0"/></w:numPr></w:pPr></w:style>
+        <w:style w:type="paragraph" w:styleId="InheritedSecond"><w:basedOn w:val="Heading2"/></w:style>
+        <w:style w:type="paragraph" w:styleId="CustomThird"><w:basedOn w:val="Heading2"/></w:style>
+        </w:styles>"#
+    );
+    let styled = |style: &str, extra: &str, text: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="{style}"/>{extra}</w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+        )
+    };
+    let body = [
+        styled("Heading1", "", "章"),
+        styled("Heading2", "", "节"),
+        styled("InheritedSecond", "", "继承节"),
+        styled("CustomThird", "", "自定义小节"),
+        styled(
+            "CustomThird",
+            r#"<w:numPr><w:ilvl w:val="0"/></w:numPr>"#,
+            "显式章",
+        ),
+        styled(
+            "Heading2",
+            r#"<w:numPr><w:numId w:val="0"/></w:numPr>"#,
+            "取消编号",
+        ),
+        numbered_paragraph(1, "显式列表"),
+    ]
+    .join("");
+    let bytes = docx_with_parts(
+        &body,
+        &[
+            ("word/numbering.xml", numbering.as_bytes()),
+            ("word/styles.xml", styles.as_bytes()),
+        ],
+    );
+    let result =
+        document::extract_with_warnings("headings.docx", &bytes, &Limits::default()).unwrap();
+    assert_eq!(
+        result.text,
+        "1 章\n1.1 节\n1.2 继承节\n1.2.1 自定义小节\n2 显式章\n取消编号\n2.1 显式列表"
+    );
+    assert!(result.warnings.is_empty());
+}
+
+#[test]
+fn heading_level_binding_survives_numbering_start_and_level_overrides() {
+    let styles = format!(
+        r#"<w:styles xmlns:w="{WORD}"><w:style w:type="paragraph" w:styleId="Subheading"><w:pPr><w:numPr><w:numId w:val="7"/></w:numPr></w:pPr></w:style></w:styles>"#
+    );
+    for override_xml in [
+        r#"<w:startOverride w:val="4"/>"#,
+        r#"<w:lvl w:ilvl="1"><w:start w:val="4"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%2"/><w:suff w:val="space"/></w:lvl>"#,
+    ] {
+        let numbering = format!(
+            r#"<w:numbering xmlns:w="{WORD}"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="1"><w:pStyle w:val="Subheading"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%2"/><w:suff w:val="space"/></w:lvl></w:abstractNum><w:num w:numId="7"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="1">{override_xml}</w:lvlOverride></w:num></w:numbering>"#
+        );
+        let body =
+            r#"<w:p><w:pPr><w:pStyle w:val="Subheading"/></w:pPr><w:r><w:t>小节</w:t></w:r></w:p>"#;
+        let bytes = docx_with_parts(
+            body,
+            &[
+                ("word/styles.xml", styles.as_bytes()),
+                ("word/numbering.xml", numbering.as_bytes()),
+            ],
+        );
+        assert_eq!(
+            document::extract("override.docx", &bytes, &Limits::default()).unwrap(),
+            "4 小节"
+        );
+    }
+}
+
+#[test]
+fn known_unicode_symbols_are_kept_and_unmappable_symbols_warn_once() {
+    let body = r#"<w:p><w:r><w:t>前</w:t><w:sym w:font="Arial" w:char="0041"/><w:sym w:font="Cambria Math" w:char="03B1"/><w:t>后</w:t></w:r></w:p>"#;
+    let result = document::extract_with_warnings(
+        "symbols.docx",
+        &docx_with_parts(body, &[]),
+        &Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(result.text, "前Aα后");
+    assert!(result.warnings.is_empty());
+    for (font, value) in [
+        ("Wingdings", "F0FC"),
+        ("Symbol", "0061"),
+        ("Arial", "F0FC"),
+        ("Arial", "D800"),
+        ("Arial", "FFFF"),
+        ("Arial", "000A"),
+        ("Arial", "not-hex"),
+        ("Unknown Face", "0041"),
+    ] {
+        let body = format!(
+            r#"<w:p><w:r><w:t>前</w:t><w:sym w:font="{font}" w:char="{value}"/><w:sym w:font="{font}" w:char="{value}"/><w:t>后</w:t></w:r></w:p>"#
+        );
+        let result = document::extract_with_warnings(
+            "symbols.docx",
+            &docx_with_parts(&body, &[]),
+            &Limits::default(),
+        )
+        .unwrap();
+        assert_eq!(result.text, "前后");
+        assert_eq!(
+            result.warnings,
+            ["unsupported_word_content"],
+            "{font}/{value}"
+        );
+    }
+}
+
+#[test]
+fn unsupported_chunk_warns_for_body_cells_and_referenced_notes() {
+    let footnotes = format!(
+        r#"<w:footnotes xmlns:w="{WORD}"><w:footnote w:id="1"><w:altChunk r:id="chunk" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/></w:footnote></w:footnotes>"#
+    );
+    for body in [
+        r#"<w:p><w:r><w:t>前</w:t></w:r></w:p><w:altChunk r:id="chunk"/><w:p><w:r><w:t>后</w:t></w:r></w:p>"#,
+        r#"<w:tbl><w:tr><w:tc><w:altChunk r:id="chunk"/><w:p><w:r><w:t>单元格</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        r#"<w:p><w:r><w:t>注释</w:t><w:footnoteReference w:id="1"/></w:r></w:p>"#,
+    ] {
+        let bytes = docx_with_parts(body, &[("word/footnotes.xml", footnotes.as_bytes())]);
+        let result =
+            document::extract_with_warnings("chunks.docx", &bytes, &Limits::default()).unwrap();
+        assert_eq!(result.warnings, ["unsupported_word_content"]);
+        assert!(!result.text.contains("unsupported_word_content"));
+    }
+}
+
+#[test]
+fn ignored_or_unselected_unsupported_content_does_not_warn() {
+    let body = r#"<w:p><w:del><w:r><w:sym w:font="Wingdings" w:char="F0FC"/></w:r></w:del><w:r><w:rPr><w:vanish/></w:rPr><w:sym w:font="Wingdings" w:char="F0FC"/></w:r><mc:AlternateContent><mc:Choice Requires="w"><w:r><w:t>可见</w:t></w:r></mc:Choice><mc:Fallback><w:r><w:sym w:font="Wingdings" w:char="F0FC"/></w:r></mc:Fallback></mc:AlternateContent></w:p>"#;
+    let footnotes = format!(
+        r#"<w:footnotes xmlns:w="{WORD}"><w:footnote w:id="1"><w:altChunk/></w:footnote></w:footnotes>"#
+    );
+    let bytes = docx_with_parts(body, &[("word/footnotes.xml", footnotes.as_bytes())]);
+    let result =
+        document::extract_with_warnings("hidden.docx", &bytes, &Limits::default()).unwrap();
+    assert_eq!(result.text, "可见");
+    assert!(result.warnings.is_empty());
+}
+
+#[test]
 fn symbol_font_bullets_become_portable_visible_bullets() {
     // Word's built-in List Bullet uses a Symbol-font private-use character.
     // The imported text has no per-run font, so that glyph must be normalized.
