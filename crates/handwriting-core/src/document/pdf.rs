@@ -52,6 +52,7 @@ struct Collector {
     vertical_rules: HashSet<i64>,
     page_area: f64,
     significant_image: bool,
+    image_regions: Vec<Rect>,
 }
 
 struct ContentBudget {
@@ -176,6 +177,7 @@ pub(super) fn extract(bytes: &[u8], limits: &Limits) -> Result<super::ImportResu
             vertical_rules: HashSet::new(),
             page_area: target.area(),
             significant_image: false,
+            image_regions: Vec::new(),
         };
         interpret(
             page.typed_operations(),
@@ -186,7 +188,8 @@ pub(super) fn extract(bytes: &[u8], limits: &Limits) -> Result<super::ImportResu
         if collector.characters > collector.limit {
             return Err(Error::new("text_limit", "提取文本过长"));
         }
-        partial |= collector.significant_image;
+        partial |= collector.significant_image
+            || image_coverage(&collector.image_regions) >= collector.page_area * 0.05;
         let grid_rules = if collector.vertical_rules.len() >= 3 {
             collector.horizontal_rules.as_slice()
         } else {
@@ -342,8 +345,16 @@ impl Device<'_> for Collector {
         // Text import cannot recover raster-only paragraphs. Flag substantial
         // visible image regions without decoding pixels or warning for small logos.
         // This is a partial-import warning, not a claim that OCR is absent.
-        self.significant_image =
-            visible.area().is_finite() && visible.area() >= self.page_area * 0.05;
+        let area = visible.area();
+        if area.is_finite() && area > 0.0 {
+            self.significant_image = area >= self.page_area * 0.05;
+            if self.significant_image {
+                self.image_regions.clear();
+            } else {
+                // The page's drawing-operation budget bounds the number of regions.
+                self.image_regions.push(visible);
+            }
+        }
     }
     fn push_clip_path(&mut self, path: &ClipPath) {
         self.push_clip_rect(&path.path.bounding_box());
@@ -368,6 +379,73 @@ impl Device<'_> for Collector {
         if self.visible.len() > 1 {
             self.visible.pop();
         }
+    }
+}
+
+fn image_coverage(regions: &[Rect]) -> f64 {
+    if regions.is_empty() {
+        return 0.0;
+    }
+    // Sweep the union of visible rectangles in O(n log n) time and O(n) space.
+    // Counting unique area makes both tiled scans and repeated/overlapping logos
+    // independent of how many image drawing operations the producer used.
+    let mut boundaries: Vec<_> = regions.iter().flat_map(|rect| [rect.y0, rect.y1]).collect();
+    boundaries.sort_by(f64::total_cmp);
+    boundaries.dedup_by(|a, b| a.total_cmp(b).is_eq());
+    let mut events = Vec::with_capacity(regions.len() * 2);
+    for rect in regions {
+        let start = boundaries
+            .binary_search_by(|y| y.total_cmp(&rect.y0))
+            .unwrap();
+        let end = boundaries
+            .binary_search_by(|y| y.total_cmp(&rect.y1))
+            .unwrap();
+        events.push((rect.x0, start, end, 1));
+        events.push((rect.x1, start, end, -1));
+    }
+    events.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut coverage = ImageCoverage {
+        counts: vec![0; boundaries.len() * 4],
+        lengths: vec![0.0; boundaries.len() * 4],
+        boundaries,
+    };
+    let mut previous = events[0].0;
+    let mut area = 0.0;
+    for (x, start, end, delta) in events {
+        area += (x - previous) * coverage.lengths[1];
+        coverage.update(1, (0, coverage.boundaries.len() - 1), (start, end), delta);
+        previous = x;
+    }
+    area
+}
+
+struct ImageCoverage {
+    boundaries: Vec<f64>,
+    counts: Vec<i32>,
+    lengths: Vec<f64>,
+}
+
+impl ImageCoverage {
+    fn update(&mut self, node: usize, span: (usize, usize), range: (usize, usize), delta: i32) {
+        let (left, right) = span;
+        let (start, end) = range;
+        if start >= right || end <= left {
+            return;
+        }
+        if start <= left && end >= right {
+            self.counts[node] += delta;
+        } else {
+            let middle = (left + right) / 2;
+            self.update(node * 2, (left, middle), range, delta);
+            self.update(node * 2 + 1, (middle, right), range, delta);
+        }
+        self.lengths[node] = if self.counts[node] > 0 {
+            self.boundaries[right] - self.boundaries[left]
+        } else if right - left > 1 {
+            self.lengths[node * 2] + self.lengths[node * 2 + 1]
+        } else {
+            0.0
+        };
     }
 }
 
@@ -716,4 +794,20 @@ fn column_split(lines: &[Line], grid_rules: &[Rect]) -> Option<f64> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_coverage_accepts_both_signed_zero_boundaries() {
+        assert_eq!(
+            image_coverage(&[
+                Rect::new(0.0, -0.0, 10.0, 10.0),
+                Rect::new(0.0, 0.0, 10.0, 10.0),
+            ]),
+            100.0
+        );
+    }
 }

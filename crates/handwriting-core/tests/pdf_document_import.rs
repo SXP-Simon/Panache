@@ -296,6 +296,61 @@ fn blank_pages_small_logos_hidden_and_clipped_images_do_not_warn() {
 }
 
 #[test]
+fn tiled_scanned_regions_warn_like_a_single_image() {
+    for columns in [1, 10] {
+        let mut stream = String::from("BT /F1 12 Tf 30 750 Td (Available heading) Tj ET\n");
+        for row in 0..30 {
+            for column in 0..columns {
+                let width = 500 / columns;
+                let x = 50 + column * width;
+                let y = 100 + row * 20;
+                stream.push_str(&format!("q {width} 0 0 20 {x} {y} cm /Scan Do Q\n"));
+            }
+        }
+        let data = bytes(with_raster_image(fixture(&[stream.as_bytes()])));
+        let result =
+            document::extract_with_warnings("tiled.pdf", &data, &Limits::default()).unwrap();
+        assert_eq!(result.text, "Available heading");
+        assert_eq!(result.warnings, ["pdf_partial_text"]);
+    }
+}
+
+#[test]
+fn overlapping_repeated_and_clipped_image_tiles_count_only_visible_union() {
+    let text = "BT /F1 12 Tf 30 750 Td (Visible text) Tj ET\n";
+    // Each source image is below 5%; their sum exceeds 5%, but their union is 4%.
+    let overlapping = format!(
+        "{text}{}",
+        "q 100 0 0 160 50 100 cm /Scan Do Q\nq 100 0 0 160 70 100 cm /Scan Do Q\n".repeat(30)
+    );
+    // A larger tiled scan is clipped to a small logo-sized rectangle.
+    let mut clipped = format!("{text}q 50 100 20 20 re W n\n");
+    for row in 0..30 {
+        let y = 100 + row * 20;
+        clipped.push_str(&format!("q 500 0 0 20 50 {y} cm /Scan Do Q\n"));
+    }
+    clipped.push_str("Q\n");
+    // Small logos on different pages must not accumulate across page boundaries.
+    let per_page = format!("{text}q 100 0 0 160 50 100 cm /Scan Do Q\n");
+    for streams in [
+        vec![overlapping.as_bytes()],
+        vec![clipped.as_bytes()],
+        vec![per_page.as_bytes(), per_page.as_bytes()],
+    ] {
+        let data = bytes(with_raster_image(fixture(&streams)));
+        let result =
+            document::extract_with_warnings("logos.pdf", &data, &Limits::default()).unwrap();
+        assert!(result.warnings.is_empty());
+    }
+    // Overlapping sub-threshold images still warn once their union exceeds 5%.
+    let visible =
+        format!("{text}q 100 0 0 160 50 100 cm /Scan Do Q\nq 100 0 0 160 120 100 cm /Scan Do Q\n");
+    let data = bytes(with_raster_image(fixture(&[visible.as_bytes()])));
+    let result = document::extract_with_warnings("overlap.pdf", &data, &Limits::default()).unwrap();
+    assert_eq!(result.warnings, ["pdf_partial_text"]);
+}
+
+#[test]
 fn entirely_scanned_documents_still_return_no_document_text() {
     let data = bytes(with_raster_image(fixture(&[
         b"q 500 0 0 600 50 100 cm /Scan Do Q",
