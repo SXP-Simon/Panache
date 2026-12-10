@@ -197,7 +197,7 @@ impl CreationStyle {
     }
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Save {
     /// Bind this edit to the pending revise decision returned by advance_rsi_task.

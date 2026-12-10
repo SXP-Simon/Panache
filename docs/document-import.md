@@ -43,6 +43,10 @@ PDF 的文字绘制顺序不一定等于阅读顺序。复杂杂志排版、任�
 
 PDF 同时包含可提取文字和可能未覆盖的扫描区域时，文字模式可返回 `pdf_partial_text`。可改用「在原页上填字」、确认只导入可用内容，或取消。此提示根据页面内容判断，不能用来确认 OCR 是否完整。
 
+## 桌面 MCP
+
+`import_document` 接受本机 PDF 或 `.docx` 的绝对路径，复用上面的正文提取规则。建稿后可用 `read_section`、`preview_handwriting` 和 `export_handwriting` 检查和交付。遇到部分导入警告时，工具返回 `confirmation_required` 并保留现有稿件，用户同意后再传 `allow_partial: true`。请求样例见 [MCP 使用指南](../crates/panache-mcp/README.md#直接导入-pdf-或-word)。
+
 ## 开发验证入口
 
 ```bash

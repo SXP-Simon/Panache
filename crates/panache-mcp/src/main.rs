@@ -1,5 +1,6 @@
 mod controls;
 mod delivery;
+mod document_import;
 mod drafts;
 mod engine;
 mod experience;
@@ -364,7 +365,10 @@ impl ServerHandler for Panache {
             "Photo coordinates use native output pixels; local dx/dy use paper-space pixels. ",
             "Inspect appearance with view=image; revisit actions with read_section(view=trajectory)."
         );
-        let draft_intent = "First identify the source of the work. When the user supplies text or a problem to write out and asks to see page one, they mean the first page of the new output. Call save_section first (style.homework=true for a new assignment), then preview the returned draft_id. Look up a saved draft only when the user refers to one, even if an existing draft resembles the supplied text. ";
+        let draft_intent = concat!(
+            "First identify the source of the work. For a PDF or DOCX the user wants handwritten, call import_document with its absolute path on this computer. If confirmation is required, show what may be missing and wait for the user before retrying with allow_partial=true. ",
+            "When the user supplies text or a problem to write out and asks to see page one, they mean the first page of the new output. Call save_section first (style.homework=true for a new assignment), then preview the returned draft_id. Look up a saved draft only when the user refers to one, even if an existing draft resembles the supplied text. "
+        );
         let mode = if self.0.preserve_reviews {
             "This connection preserves stored reviews. Use view=image to inspect and export_handwriting to print. "
         } else {
@@ -656,6 +660,16 @@ impl Panache {
     )]
     async fn save_section(&self, Parameters(input): Parameters<Save>) -> CallToolResult {
         tool_result(save::run(self, input).await)
+    }
+
+    #[tool(
+        description = "Create a new handwriting draft from a local PDF or Word DOCX. Pass the original file's absolute path on the computer running Panache. PDF uses its text layer; DOCX preserves supported text, formulas and embedded pictures. If status=confirmation_required, explain the warnings and retry with allow_partial=true only after user approval. Preview or export the returned draft_id when status=imported. For assignments set style.homework=true."
+    )]
+    async fn import_document(
+        &self,
+        Parameters(input): Parameters<document_import::ImportDocument>,
+    ) -> CallToolResult {
+        document_import::run(self, input).await
     }
 
     #[tool(

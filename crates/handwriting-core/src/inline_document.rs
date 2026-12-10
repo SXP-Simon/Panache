@@ -169,7 +169,17 @@ fn valid_image_data(data: &str) -> bool {
             || (padding == 2 && last_value & 15 == 0))
 }
 
+pub struct DocumentUsage {
+    pub text_chars: usize,
+    pub image_bytes: u64,
+}
+
 pub fn validate(text: &str, limits: &Limits) -> Result<()> {
+    document_usage(text, limits).map(|_| ())
+}
+
+/// Validate a prepared section and measure text and embedded images separately.
+pub fn document_usage(text: &str, limits: &Limits) -> Result<DocumentUsage> {
     // 2026-10-16：总字节上限先于扫描生效；畸形标记和代码示例仍按正文计数。
     let total_limit = usize::try_from(limits.max_archive_bytes).unwrap_or(usize::MAX);
     let image_encoded_limit = (limits.max_file_bytes.saturating_add(2) / 3).saturating_mul(4);
@@ -203,7 +213,10 @@ pub fn validate(text: &str, limits: &Limits) -> Result<()> {
     if chars > limits.max_text_chars {
         return Err(Error::new("text_limit", "文本过长"));
     }
-    Ok(())
+    Ok(DocumentUsage {
+        text_chars: chars,
+        image_bytes: total as u64,
+    })
 }
 
 #[cfg(test)]

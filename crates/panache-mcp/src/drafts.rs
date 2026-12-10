@@ -551,11 +551,28 @@ impl Drafts {
             "SELECT length(prepared) FROM sections WHERE draft=?1 AND number=?2 ORDER BY revision DESC LIMIT 1",
             params![id, number], |r| r.get(0)).optional()?.unwrap_or(0);
         let total = chars - previous + u32::try_from(prepared.chars().count())?;
-        ensure!(
-            total as usize <= limits.max_text_chars,
-            "Draft exceeds the engine text limit of {} characters",
-            limits.max_text_chars
-        );
+        // The stored count includes image payloads. Keep the fast path and
+        // account for those bytes separately when the raw count runs over.
+        if total as usize > limits.max_text_chars {
+            let mut remaining = limits;
+            let usage = handwriting_core::document_usage(prepared, &remaining)?;
+            remaining.max_text_chars -= usage.text_chars;
+            remaining.max_archive_bytes -= usage.image_bytes;
+
+            let mut stmt = tx.prepare(
+                "SELECT s.prepared FROM sections s
+                 JOIN (SELECT number, MAX(revision) AS rev FROM sections
+                       WHERE draft=?1 AND number<>?2 GROUP BY number) latest
+                 ON s.number=latest.number AND s.revision=latest.rev WHERE s.draft=?1",
+            )?;
+            let mut rows = stmt.query(params![id, number])?;
+            while let Some(row) = rows.next()? {
+                let section = row.get_ref(0)?.as_str()?;
+                let usage = handwriting_core::document_usage(section, &remaining)?;
+                remaining.max_text_chars -= usage.text_chars;
+                remaining.max_archive_bytes -= usage.image_bytes;
+            }
+        }
         let next = rev + 1;
         tx.execute(
             "INSERT INTO sections VALUES (?1,?2,?3,?4,?5)",

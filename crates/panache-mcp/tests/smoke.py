@@ -20,6 +20,7 @@ from PIL import Image
 
 import coursework_form
 import diagram_perspective
+import document_import
 import export_blur
 import illustration_pen
 import illustration_ink_check
@@ -440,6 +441,7 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
                 "adjust_glyphs",
                 "list_drafts",
                 "save_section",
+                "import_document",
                 "list_tex_packages",
                 "read_section",
                 "replace_section_text",
@@ -452,6 +454,7 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
             assert "math_writing_style" in json.dumps(save_tool.inputSchema)
             assert any("rsi_task_id" in t.inputSchema.get("properties", {}) for t in tools.tools) == rsi_enabled
             assert any("rsi_decision_id" in t.inputSchema.get("properties", {}) for t in tools.tools) == rsi_enabled
+            await document_import.verify(client, Path(temp))
             listed = await call(client, "list_fonts")
             guidance = listed.structuredContent["sample_guidance"]
             assert guidance in listed.content[0].text
