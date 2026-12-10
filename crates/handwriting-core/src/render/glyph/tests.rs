@@ -146,7 +146,8 @@ fn written_boxes_vary_by_position_and_replay_without_changing_symbol_touches() {
         math_writing_style: crate::MathWritingStyle::Loose,
         ..Parameters::default()
     };
-    let nodes = text::parse("⟦ box: ⟦ box[double]: 0.25 ⟧ ⟧ ⟦ box: √(ξ) ⟧");
+    // The digits are position-invariant, so only the border can change the mask.
+    let nodes = text::parse("⟦ box: 0.25 ⟧");
     let mut legacy = Glyphs::with_parameters(font, &params).unwrap();
     let mut written = Glyphs::with_parameters(font, &params).unwrap();
     written.written_boxes = true;
@@ -155,7 +156,6 @@ fn written_boxes_vary_by_position_and_replay_without_changing_symbol_touches() {
         let previous = legacy.unit(&nodes, 46., index).unwrap();
         let current = written.unit(&nodes, 46., index).unwrap();
         assert_ne!(previous.mask, current.mask);
-        assert_eq!(legacy.symbol_gesture('ξ'), written.symbol_gesture('ξ'));
         samples.push((index, current));
     }
     assert!(
@@ -173,6 +173,23 @@ fn written_boxes_vary_by_position_and_replay_without_changing_symbol_touches() {
         );
         assert_eq!(actual.mask, expected.mask);
     }
+
+    let mixed = text::parse("⟦ box: ⟦ box[double]: 0.25 ⟧ ⟧ ⟦ box: √(ξ) ⟧");
+    legacy.unit(&mixed, 46., 12).unwrap();
+    written.unit(&mixed, 46., 12).unwrap();
+    assert_eq!(legacy.symbol_gesture('ξ'), written.symbol_gesture('ξ'));
+}
+
+#[test]
+fn written_boxes_keep_a_fixed_curve_with_zero_perturbation() {
+    let nodes = text::parse("⟦ box: 0.25 ⟧");
+    let mut glyphs = Glyphs::new(&books()[0]);
+    let legacy = glyphs.unit(&nodes, 70., 0).unwrap();
+    glyphs.written_boxes = true;
+    let quiet = glyphs.unit(&nodes, 70., 0).unwrap();
+    assert_ne!(quiet.mask, legacy.mask);
+    glyphs.pen.seed = 23;
+    assert_eq!(quiet.mask, glyphs.unit(&nodes, 70., 12).unwrap().mask);
 }
 
 #[test]

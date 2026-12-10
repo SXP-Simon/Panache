@@ -85,9 +85,12 @@ impl Glyphs<'_> {
         let travel = size * if loose { 0.13 } else { 0.10 };
         // Leave room for the whole pen and its antialiased edge inside the padding.
         let clearance = px.min(py) - (stroke + 1.) * 0.5 - 1.;
-        let reach = (travel * self.pen.naturalness).min(0.75 * clearance);
+        let naturalness = self.pen.naturalness;
+        let reach = (travel * naturalness.max(0.25)).min(0.75 * clearance);
         let frame = if self.written_boxes && reach > 0. {
-            let touch = self.touch_at('□', self.box_index);
+            // A quiet pen still writes a shallow curve, with no per-box variation.
+            let gesture = (naturalness > 0.).then(|| self.touch_at('□', self.box_index));
+            let touch = gesture.unwrap_or_default();
             self.box_index += 1;
             let mut paths = written_border(bounds, size, stroke, reach, touch, style);
             if style == BoxStyle::Double {
@@ -102,8 +105,9 @@ impl Glyphs<'_> {
                 ));
             }
             self.pen
-                .draw_contact(stroke, advance, &paths, loose.then_some(touch))?
+                .draw_contact(stroke, advance, &paths, gesture.filter(|_| loose))?
         } else {
+            // Retain the old path for saved drafts and when the padding leaves no room to bend.
             self.pen
                 .draw(size, advance, &legacy_borders(bounds, size, gap, style))?
         };
