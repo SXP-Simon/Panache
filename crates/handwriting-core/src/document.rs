@@ -45,16 +45,35 @@ fn docx(bytes: &[u8], limits: &Limits) -> Result<String> {
     if size > limits.max_archive_bytes {
         return Err(Error::new("archive_limit", "DOCX 解压大小超出限制"));
     }
-    let entry = archive
-        .by_name("word/document.xml")
-        .map_err(invalid_document)?;
-    let mut xml = Vec::new();
-    entry
-        .take(limits.max_archive_bytes + 1)
-        .read_to_end(&mut xml)
-        .map_err(invalid_document)?;
-    if xml.len() as u64 > limits.max_archive_bytes {
-        return Err(Error::new("archive_limit", "XML 过大"));
-    }
-    word_xml::extract(&xml, limits.max_text_chars)
+    let mut read_part = |name: &str| -> Result<Option<Vec<u8>>> {
+        let entry = match archive.by_name(name) {
+            Ok(entry) => entry,
+            Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+            Err(error) => return Err(invalid_document(error)),
+        };
+        let mut xml = Vec::new();
+        entry
+            .take(limits.max_archive_bytes.saturating_add(1))
+            .read_to_end(&mut xml)
+            .map_err(invalid_document)?;
+        if xml.len() as u64 > limits.max_archive_bytes {
+            return Err(Error::new("archive_limit", "XML 过大"));
+        }
+        Ok(Some(xml))
+    };
+    let xml = read_part("word/document.xml")?.ok_or_else(|| invalid_document("DOCX 缺少主文档"))?;
+    let numbering = read_part("word/numbering.xml")?;
+    let styles = read_part("word/styles.xml")?;
+    let footnotes = read_part("word/footnotes.xml")?;
+    let endnotes = read_part("word/endnotes.xml")?;
+    word_xml::extract(
+        &xml,
+        limits.max_text_chars,
+        word_xml::Parts {
+            numbering: numbering.as_deref(),
+            styles: styles.as_deref(),
+            footnotes: footnotes.as_deref(),
+            endnotes: endnotes.as_deref(),
+        },
+    )
 }

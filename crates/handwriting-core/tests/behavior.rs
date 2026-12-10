@@ -309,7 +309,7 @@ fn document_order_math_entities_and_spans() {
     );
     assert_eq!(
         document::extract("test.docx", &bytes, &Limits::default()).unwrap(),
-        "正文 & \t结尾x²\n尾段\n单元格\t单元格\t上\n下\t下\t上"
+        "正文 & \t结尾x²\n单元格\t单元格\t上\n下\t下\t上\n尾段"
     );
     let limited = Limits {
         max_archive_bytes: 10,
