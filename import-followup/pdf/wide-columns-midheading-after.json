@@ -1,0 +1,4 @@
+{
+  "text": "REPORT WITH TWO BODY COLUMNS\n\nL1: LEFT paragraph line 01 is here\nL2: LEFT paragraph line 02 is here\nL3: LEFT paragraph line 03 is here\n\nR1: RIGHT paragraph line 01 follows\nR2: RIGHT paragraph line 02 follows\nR3: RIGHT paragraph line 03 follows\n\nSECOND SECTION ACROSS BOTH COLUMNS\n\nL4: LEFT paragraph line 04 is here\nL5: LEFT paragraph line 05 is here\nL6: LEFT paragraph line 06 is here\n\nR4: RIGHT paragraph line 04 follows\nR5: RIGHT paragraph line 05 follows\nR6: RIGHT paragraph line 06 follows",
+  "warnings": []
+}

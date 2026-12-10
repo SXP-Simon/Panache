@@ -1,0 +1,6 @@
+{
+  "text": "TEXT PAGE 1: required first paragraph.\n\nTEXT PAGE 3: required final paragraph.",
+  "warnings": [
+    "pdf_partial_text"
+  ]
+}
