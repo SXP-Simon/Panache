@@ -1,4 +1,4 @@
-use super::invalid_document;
+use super::{invalid_document, word_media::Media};
 use crate::{Error, Result};
 use quick_xml::{
     NsReader,
@@ -19,6 +19,7 @@ enum Namespace {
     Math,
     Compatibility,
     Drawing,
+    Vml,
     Other,
 }
 
@@ -38,6 +39,7 @@ fn namespace(value: ResolveResult<'_>) -> Namespace {
             | "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" => {
                 Namespace::Drawing
             }
+            "urn:schemas-microsoft-com:vml" => Namespace::Vml,
             _ => Namespace::Other,
         },
         _ => Namespace::Other,
@@ -257,7 +259,12 @@ pub(super) struct Parts<'a> {
     pub endnotes: Option<&'a [u8]>,
 }
 
-pub(super) fn extract(xml: &[u8], max_chars: usize, parts: Parts<'_>) -> Result<String> {
+pub(super) fn extract(
+    xml: &[u8],
+    max_chars: usize,
+    parts: Parts<'_>,
+    media: &mut Media<'_>,
+) -> Result<String> {
     let root = parse(xml, max_chars)?;
     if !root.word("document") {
         return Err(invalid_document("DOCX 主文档根节点无效"));
@@ -265,7 +272,9 @@ pub(super) fn extract(xml: &[u8], max_chars: usize, parts: Parts<'_>) -> Result<
     let numbering = parts.numbering.map(|v| parse(v, max_chars)).transpose()?;
     let styles = parts.styles.map(|v| parse(v, max_chars)).transpose()?;
     let mut context = Context {
-        max_chars,
+        max_bytes: media.output_limit(),
+        media,
+        current_part: "document".to_owned(),
         numbering: numbering::Numbering::new(numbering.as_ref(), styles.as_ref()),
         notes: HashMap::new(),
         referenced: vec![],
@@ -295,6 +304,7 @@ pub(super) fn extract(xml: &[u8], max_chars: usize, parts: Parts<'_>) -> Result<
     while index < context.referenced.len() {
         let key = context.referenced[index].clone();
         if let Some(note) = context.notes.remove(&key) {
+            context.current_part.clone_from(&key.0);
             let text = context.blocks(&note)?.join("\n");
             context.push_block(
                 &mut blocks,
@@ -305,23 +315,22 @@ pub(super) fn extract(xml: &[u8], max_chars: usize, parts: Parts<'_>) -> Result<
         index += 1;
     }
     let output = blocks.join("\n");
-    if output.chars().count() > max_chars {
-        return Err(text_limit());
-    }
-    Ok(output)
+    context.media.finish_output(output)
 }
 
-struct Context {
-    max_chars: usize,
+struct Context<'a, 'b> {
+    max_bytes: usize,
+    media: &'a mut Media<'b>,
+    current_part: String,
     numbering: numbering::Numbering,
     notes: HashMap<(String, String), Element>,
     referenced: Vec<(String, String)>,
     fields: Vec<bool>,
 }
 
-impl Context {
+impl Context<'_, '_> {
     fn account(&self, value: &str) -> Result<()> {
-        if value.len() > self.max_chars.saturating_mul(4) {
+        if value.len() > self.max_bytes {
             return Err(text_limit());
         }
         Ok(())
@@ -331,7 +340,7 @@ impl Context {
         *bytes = bytes
             .saturating_add(value.len())
             .saturating_add(usize::from(!blocks.is_empty()));
-        if *bytes > self.max_chars.saturating_mul(4) {
+        if *bytes > self.max_bytes {
             return Err(text_limit());
         }
         blocks.push(value);
@@ -405,6 +414,19 @@ impl Context {
                     '_'
                 };
                 text.push_str(&format!("{symbol}{{{content}}}"));
+            } else if node.is(Namespace::Drawing, "blip") && visible {
+                text.push_str(&self.media.image(&self.current_part, node.attr("embed"))?);
+            } else if node.is(Namespace::Vml, "imagedata") && visible {
+                text.push_str(&self.media.image(&self.current_part, node.attr("id"))?);
+            } else if node.ns == Namespace::Word
+                && matches!(node.name.as_str(), "drawing" | "pict" | "object")
+                && visible
+            {
+                let content = self.inline(node)?;
+                if content.trim().is_empty() {
+                    self.media.omitted();
+                }
+                text.push_str(&content);
             } else if node.ns == Namespace::Math && visible {
                 text.push_str(&math::extract(node));
             } else if node.word("t") && visible {
@@ -448,7 +470,7 @@ impl Context {
             } else {
                 text.push_str(&self.inline(node)?);
             }
-            if text.len() > self.max_chars.saturating_mul(4) {
+            if text.len() > self.max_bytes {
                 return Err(text_limit());
             }
         }

@@ -3,18 +3,31 @@ use std::fmt::Display;
 use std::io::{Cursor, Read};
 
 mod pdf;
+mod word_media;
 mod word_xml;
 
+#[derive(Debug)]
+pub struct ImportResult {
+    pub text: String,
+    pub warnings: Vec<String>,
+}
+
 pub fn extract(name: &str, bytes: &[u8], limits: &Limits) -> Result<String> {
+    extract_with_warnings(name, bytes, limits).map(|result| result.text)
+}
+
+pub fn extract_with_warnings(name: &str, bytes: &[u8], limits: &Limits) -> Result<ImportResult> {
     if bytes.len() > limits.max_file_bytes {
         return Err(Error::new("upload_limit", "文档文件过大"));
     }
     let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    if ext == "docx" {
+        return docx(bytes, limits);
+    }
     let text = match ext.as_str() {
         "txt" | "rtf" => String::from_utf8_lossy(bytes)
             .trim_start_matches('\u{feff}')
             .to_owned(),
-        "docx" => docx(bytes, limits)?,
         "pdf" => pdf::extract(bytes, limits)?,
         "doc" => {
             return Err(Error::new(
@@ -27,14 +40,17 @@ pub fn extract(name: &str, bytes: &[u8], limits: &Limits) -> Result<String> {
     if text.chars().count() > limits.max_text_chars {
         return Err(Error::new("text_limit", "提取文本过长"));
     }
-    Ok(text)
+    Ok(ImportResult {
+        text,
+        warnings: vec![],
+    })
 }
 
 fn invalid_document(error: impl Display) -> Error {
     Error::new("invalid_document", error.to_string())
 }
 
-fn docx(bytes: &[u8], limits: &Limits) -> Result<String> {
+fn docx(bytes: &[u8], limits: &Limits) -> Result<ImportResult> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(invalid_document)?;
     if archive.len() > 4096 {
         return Err(Error::new("archive_limit", "DOCX 文件条目过多"));
@@ -67,7 +83,8 @@ fn docx(bytes: &[u8], limits: &Limits) -> Result<String> {
     let styles = read_part("word/styles.xml")?;
     let footnotes = read_part("word/footnotes.xml")?;
     let endnotes = read_part("word/endnotes.xml")?;
-    word_xml::extract(
+    let mut media = word_media::Media::new(archive, limits)?;
+    let text = word_xml::extract(
         &xml,
         limits.max_text_chars,
         word_xml::Parts {
@@ -76,5 +93,10 @@ fn docx(bytes: &[u8], limits: &Limits) -> Result<String> {
             footnotes: footnotes.as_deref(),
             endnotes: endnotes.as_deref(),
         },
-    )
+        &mut media,
+    )?;
+    Ok(ImportResult {
+        text,
+        warnings: media.warnings(),
+    })
 }
