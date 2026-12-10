@@ -43,15 +43,24 @@ class _Picker extends FilePicker {
 }
 
 class _TextApi extends HandwritingApi {
-  _TextApi({this.noText = false, this.warnings = const []})
-    : super('local://handwriting');
+  _TextApi({
+    this.noText = false,
+    this.warnings = const [],
+    this.usesMobilePaperLimits = false,
+    this.importError,
+  }) : super('local://handwriting');
+  @override
+  final bool usesMobilePaperLimits;
   final bool noText;
   final List<String> warnings;
+  final String? importError;
   int importRequests = 0;
   int fillRequests = 0;
   @override
   Future<Map<String, dynamic>> importFile(String path, Upload file) async {
     importRequests++;
+    if (importError != null)
+      throw ApiException('Generic limit', code: importError);
     if (noText) throw ApiException('No text', code: 'no_document_text');
     return {'text': 'Imported as text', 'warnings': warnings};
   }
@@ -239,6 +248,29 @@ void main() {
     );
   });
 
+  testWidgets('mobile original-page import explains its PDF page limit', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      host(
+        PdfWorkbench(
+          file: Upload('long.pdf', Uint8List(0)),
+          mode: PdfImportMode.fill,
+          mobileLimits: true,
+          loadFont: () async => 'Ahem',
+          fetch: (_) async =>
+              throw ApiException('Generic limit', code: 'page_limit'),
+          ink: Colors.black,
+          save: (_) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final l = AppLocalizations.of(tester.element(find.byType(PdfWorkbench)))!;
+    expect(find.text(l.documentPageLimit), findsOneWidget);
+    expect(find.text(l.retry), findsNothing);
+  });
+
   testWidgets(
     'answers stay on their own source page and closing protects edits',
     (tester) async {
@@ -306,6 +338,43 @@ void main() {
     await tester.tap(find.widgetWithText(ListTile, l.importText));
     await tester.pumpAndSettle();
     return l;
+  }
+
+  for (final (file, code) in [
+    ('long.pdf', 'page_limit'),
+    ('long.docx', 'text_limit'),
+  ]) {
+    testWidgets('mobile import explains $code and keeps the draft', (
+      tester,
+    ) async {
+      final api = _TextApi(usesMobilePaperLimits: true, importError: code);
+      final workspace = Workspace(api: api)
+        ..connected = true
+        ..initialized = true
+        ..text = 'Keep the draft';
+      addTearDown(workspace.dispose);
+      final l = await startDocumentImport(
+        tester,
+        workspace,
+        _Picker(
+          FilePickerResult([
+            PlatformFile(name: file, size: 4, bytes: Uint8List(4)),
+          ]),
+        ),
+      );
+      if (file.endsWith('.pdf')) {
+        await tester.tap(find.text(l.pdfText));
+        await tester.pumpAndSettle();
+      }
+      expect(
+        find.text(
+          code == 'page_limit' ? l.documentPageLimit : l.documentTextLimit,
+        ),
+        findsOneWidget,
+      );
+      expect(api.importRequests, 1);
+      expect(workspace.text, 'Keep the draft');
+    });
   }
 
   for (final choice in [null, PdfImportMode.fill, PdfImportMode.text]) {

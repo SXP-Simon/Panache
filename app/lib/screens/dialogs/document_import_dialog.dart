@@ -2,6 +2,14 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
 
+String? mobileDocumentLimitMessage(AppLocalizations l, String? code) =>
+    switch (code) {
+      'upload_limit' => l.documentTooLarge,
+      'page_limit' => l.documentPageLimit,
+      'text_limit' => l.documentTextLimit,
+      _ => null,
+    };
+
 Future<bool> confirmDocumentImport(
   BuildContext context, {
   required String title,

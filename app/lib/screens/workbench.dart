@@ -472,6 +472,13 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
         },
       );
     } on ApiException catch (error) {
+      if (mounted && w.api.usesMobilePaperLimits) {
+        final message = mobileDocumentLimitMessage(l, error.code);
+        if (message != null) {
+          notify(message);
+          return;
+        }
+      }
       if (error.code != 'no_document_text' || !mounted) rethrow;
       final fill = await confirmDocumentImport(
         context,
@@ -522,6 +529,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
         builder: (_) => PdfWorkbench(
           file: file,
           mode: mode,
+          mobileLimits: api.usesMobilePaperLimits,
           ink: Color(w.settings.inkLook.color),
           fetch: (index) async => PdfSourcePage.fromJson(
             await api.pdfPage(file, index, mode.name),
