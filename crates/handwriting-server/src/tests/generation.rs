@@ -159,7 +159,7 @@ async fn imports_complex_word_through_the_http_document_endpoint() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{data}");
-    assert_eq!(data["error_code"], "invalid_document");
+    assert_eq!(data["error_code"], "no_document_text");
 }
 
 #[tokio::test]

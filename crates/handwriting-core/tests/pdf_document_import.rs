@@ -220,6 +220,49 @@ fn ruled_tables_keep_long_cells_in_row_order() {
 }
 
 #[test]
+fn a_small_ruled_table_only_blocks_its_own_column_gutter() {
+    let stream = b"BT /F1 18 Tf 30 750 Td (A heading across the two columns of lab notes) Tj ET
+        BT /F1 12 Tf 30 700 Td (Left first sentence) Tj ET
+        BT /F1 12 Tf 330 700 Td (Right first sentence) Tj ET
+        BT /F1 12 Tf 30 680 Td (Left second sentence) Tj ET
+        BT /F1 12 Tf 330 680 Td (Right second sentence) Tj ET
+        BT /F1 12 Tf 30 660 Td (Left third sentence) Tj ET
+        BT /F1 12 Tf 330 660 Td (Right third sentence) Tj ET
+        320 640 m 560 640 l 320 620 m 560 620 l 320 600 m 560 600 l 320 580 m 560 580 l
+        320 580 m 320 640 l 440 580 m 440 640 l 560 580 m 560 640 l S
+        BT /F1 12 Tf 330 630 Td (Mass) Tj ET BT /F1 12 Tf 460 630 Td (Time) Tj ET
+        BT /F1 12 Tf 330 610 Td (0.10) Tj ET BT /F1 12 Tf 460 610 Td (6.30) Tj ET
+        BT /F1 12 Tf 330 590 Td (0.20) Tj ET BT /F1 12 Tf 460 590 Td (8.92) Tj ET
+        BT /F1 12 Tf 30 610 Td (Left beside the table) Tj ET
+        BT /F1 12 Tf 30 560 Td (Left final sentence) Tj ET
+        BT /F1 12 Tf 330 560 Td (Right final sentence) Tj ET";
+    let text = extract(&[stream]);
+    let mut cursor = 0;
+    for expected in [
+        "Left first",
+        "Left second",
+        "Left third",
+        "Left beside",
+        "Left final",
+        "Right first",
+        "Right second",
+        "Right third",
+        "Mass",
+        "Time",
+        "0.10",
+        "6.30",
+        "0.20",
+        "8.92",
+        "Right final",
+    ] {
+        let at = text[cursor..]
+            .find(expected)
+            .unwrap_or_else(|| panic!("missing/out-of-order {expected}: {text}"));
+        cursor += at + expected.len();
+    }
+}
+
+#[test]
 fn overprinted_glyphs_are_deduplicated_but_repeated_lines_remain() {
     assert_eq!(
         extract(&[b"BT /F1 12 Tf 30 700 Td (Repeated) Tj ET
@@ -314,7 +357,7 @@ fn blank_and_graphics_only_documents_return_actionable_error() {
     for content in [b"".as_slice(), b"0 0 100 100 re f"] {
         let error = document::extract("scan.pdf", &bytes(fixture(&[content])), &Limits::default())
             .unwrap_err();
-        assert_eq!(error.code, "invalid_document");
+        assert_eq!(error.code, "no_document_text");
         assert!(error.message.contains("OCR"));
     }
 }

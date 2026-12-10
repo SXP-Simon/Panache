@@ -35,7 +35,7 @@ struct Collector {
     visible: Vec<bool>,
     characters: usize,
     limit: usize,
-    horizontal_rules: HashSet<i64>,
+    horizontal_rules: Vec<Rect>,
     vertical_rules: HashSet<i64>,
 }
 
@@ -84,7 +84,7 @@ pub(super) fn extract(bytes: &[u8], limits: &Limits) -> Result<String> {
             visible: vec![true],
             characters: 0,
             limit: limits.max_text_chars.saturating_sub(characters),
-            horizontal_rules: HashSet::new(),
+            horizontal_rules: Vec::new(),
             vertical_rules: HashSet::new(),
         };
         interpret(
@@ -96,8 +96,12 @@ pub(super) fn extract(bytes: &[u8], limits: &Limits) -> Result<String> {
         if collector.characters > collector.limit {
             return Err(Error::new("text_limit", "提取文本过长"));
         }
-        let has_grid = collector.horizontal_rules.len() >= 3 && collector.vertical_rules.len() >= 3;
-        let text = reading_order(lines(collector.letters), !has_grid, 0);
+        let grid_rules = if collector.vertical_rules.len() >= 3 {
+            collector.horizontal_rules.as_slice()
+        } else {
+            &[]
+        };
+        let text = reading_order(lines(collector.letters), grid_rules, 0);
         if text.is_empty() {
             continue;
         }
@@ -111,7 +115,7 @@ pub(super) fn extract(bytes: &[u8], limits: &Limits) -> Result<String> {
     }
     if result.trim().is_empty() {
         return Err(Error::new(
-            "invalid_document",
+            "no_document_text",
             "PDF 没有可提取的文字，请使用保留版式或填写模式；扫描件需先 OCR",
         ));
     }
@@ -203,9 +207,14 @@ impl Device<'_> for Collector {
                 let p1 = props.transform * line.p1;
                 if (p0.y - p1.y).abs() < 0.5
                     && (p0.x - p1.x).abs() > 40.0
-                    && self.horizontal_rules.len() < 3
+                    && self.horizontal_rules.len() < 4096
                 {
-                    self.horizontal_rules.insert(p0.y.round() as i64);
+                    self.horizontal_rules.push(Rect::new(
+                        p0.x.min(p1.x),
+                        p0.y,
+                        p0.x.max(p1.x),
+                        p0.y,
+                    ));
                 }
                 if (p0.x - p1.x).abs() < 0.5
                     && (p0.y - p1.y).abs() > 40.0
@@ -309,12 +318,22 @@ fn cjk(character: char) -> bool {
     matches!(character, '\u{2e80}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{323af}')
 }
 
-fn reading_order(mut lines: Vec<Line>, detect_columns: bool, depth: usize) -> String {
+fn substantial(text: &str) -> bool {
+    // CJK glyphs occupy roughly twice a Latin character's width; whitespace in a
+    // numeric table row must not make that row look like a prose column.
+    text.chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| if cjk(c) { 2 } else { 1 })
+        .sum::<usize>()
+        >= 12
+}
+
+fn reading_order(mut lines: Vec<Line>, grid_rules: &[Rect], depth: usize) -> String {
     lines.retain(|line| !line.text.trim().is_empty());
     if lines.is_empty() {
         return String::new();
     }
-    let detect_columns = detect_columns && depth < 16;
+    let detect_columns = depth < 16;
     lines.sort_by(|a, b| {
         a.angle
             .cmp(&b.angle)
@@ -331,21 +350,23 @@ fn reading_order(mut lines: Vec<Line>, detect_columns: bool, depth: usize) -> St
                 let [left, right] = pair else { return None };
                 ((left.bounds.y0 - right.bounds.y0).abs() < left.height.min(right.height) * 0.3
                     && right.bounds.x0 - left.bounds.x1 > left.height.max(right.height) * 4.0
-                    && left.text.chars().count() >= 12
-                    && right.text.chars().count() >= 12)
-                    .then_some(index)
+                    && substantial(&left.text)
+                    && substantial(&right.text))
+                .then_some(index)
             })
             .collect();
         if paired.len() >= 3 {
             let start = paired[0];
             let end = paired[paired.len() - 1] + 2;
-            if (start > 0 || end < lines.len()) && column_split(&lines[start..end]).is_some() {
+            if (start > 0 || end < lines.len())
+                && column_split(&lines[start..end], grid_rules).is_some()
+            {
                 let footer = lines.split_off(end);
                 let body = lines.split_off(start);
                 return [
-                    reading_order(lines, true, depth + 1),
-                    reading_order(body, true, depth + 1),
-                    reading_order(footer, true, depth + 1),
+                    reading_order(lines, grid_rules, depth + 1),
+                    reading_order(body, grid_rules, depth + 1),
+                    reading_order(footer, grid_rules, depth + 1),
                 ]
                 .into_iter()
                 .filter(|text| !text.is_empty())
@@ -354,13 +375,13 @@ fn reading_order(mut lines: Vec<Line>, detect_columns: bool, depth: usize) -> St
             }
         }
     }
-    if detect_columns && let Some(split) = column_split(&lines) {
+    if detect_columns && let Some(split) = column_split(&lines, grid_rules) {
         let (left, right): (Vec<_>, Vec<_>) =
             lines.into_iter().partition(|line| line.bounds.x0 < split);
         return format!(
             "{}\n\n{}",
-            reading_order(left, true, depth + 1),
-            reading_order(right, true, depth + 1)
+            reading_order(left, grid_rules, depth + 1),
+            reading_order(right, grid_rules, depth + 1)
         );
     }
     lines
@@ -370,7 +391,7 @@ fn reading_order(mut lines: Vec<Line>, detect_columns: bool, depth: usize) -> St
         .join("\n")
 }
 
-fn column_split(lines: &[Line]) -> Option<f64> {
+fn column_split(lines: &[Line], grid_rules: &[Rect]) -> Option<f64> {
     // A wide empty gutter and several substantial lines on each side distinguish prose
     // columns from most short table cells. Ambiguous layouts retain row order.
     if lines.iter().all(|line| line.angle == lines[0].angle) && lines.len() >= 6 {
@@ -380,18 +401,44 @@ fn column_split(lines: &[Line]) -> Option<f64> {
                 (
                     line.bounds.x0,
                     line.bounds.x1,
-                    usize::from(line.text.chars().count() >= 12),
+                    usize::from(substantial(&line.text)),
                 )
             })
             .collect();
         intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
         let height = lines.iter().map(|line| line.height).fold(0.0, f64::max);
+        let top = lines
+            .iter()
+            .map(|l| l.bounds.y0)
+            .fold(f64::INFINITY, f64::min);
+        let bottom = lines
+            .iter()
+            .map(|l| l.bounds.y1)
+            .fold(f64::NEG_INFINITY, f64::max);
         let mut right = intervals[0].1;
         let total: usize = intervals.iter().map(|interval| interval.2).sum();
         let mut before = intervals[0].2;
         for &(left, end, substantial) in &intervals[1..] {
             if left - right > height * 4.0 && before >= 3 && total - before >= 3 {
-                return Some((left + right) * 0.5);
+                let split = (left + right) * 0.5;
+                // A ruled table blocks only a gutter that crosses that table. A
+                // small table in the right column must not disable the whole page.
+                let crossing: HashSet<_> = grid_rules
+                    .iter()
+                    .filter(|rule| {
+                        rule.x0 < split
+                            && rule.x1 > split
+                            && rule.y0 >= top - height * 2.0
+                            && rule.y0 <= bottom + height * 2.0
+                    })
+                    .map(|rule| rule.y0.round() as i64)
+                    .collect();
+                if crossing.len() < 3 {
+                    return Some(split);
+                }
+                // The first plausible gutter belongs to a table: stay in row
+                // order rather than repeatedly scanning grid rules on long pages.
+                return None;
             }
             right = right.max(end);
             before += substantial;
