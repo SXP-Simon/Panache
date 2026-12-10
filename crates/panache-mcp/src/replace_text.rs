@@ -1,4 +1,4 @@
-use crate::{Panache, ReplaceText, Save, markdown, reply};
+use crate::{Panache, ReplaceText, Save, drafts::SourceFormat, markdown, reply};
 use anyhow::{Context, Result, ensure};
 use handwriting_core::{Limits, text};
 use rmcp::model::CallToolResult;
@@ -17,7 +17,7 @@ pub(super) async fn run(server: &Panache, input: ReplaceText) -> Result<CallTool
     let permit = state.prepare_slot.clone().acquire_owned().await?;
     let saved = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let (source, prepared) = state.drafts.plain_replacement_source(&input)?;
+        let (source, prepared, format) = state.drafts.plain_replacement_source(&input)?;
         let old_needs_retry = validate_operand(&input.old_text)?;
         let new_needs_retry = validate_operand(&input.new_text)?;
         let limits = Limits::default();
@@ -38,8 +38,13 @@ pub(super) async fn run(server: &Panache, input: ReplaceText) -> Result<CallTool
             input.retry_plain || !(old_needs_retry || new_needs_retry || document.has_punctuation),
             "Ordinary punctuation or a long replacement line requires opt-in. {RETRY_PLAIN}"
         );
-        let packages = state.drafts.tex_packages(&input.draft_id)?;
-        let updated = markdown::prepare(&state.worker, &new_source, &packages)?;
+        let updated = match format {
+            SourceFormat::Markdown => {
+                let packages = state.drafts.tex_packages(&input.draft_id)?;
+                markdown::prepare(&state.worker, &new_source, &packages)?
+            }
+            SourceFormat::Engine => new_source.clone(),
+        };
         handwriting_core::validate_document(&updated, &limits)?;
         ensure!(
             updated == expected
@@ -61,7 +66,9 @@ pub(super) async fn run(server: &Panache, input: ReplaceText) -> Result<CallTool
             style: None,
             tex_packages: None,
         };
-        state.drafts.save_plain_replacement(&update, &updated)
+        state
+            .drafts
+            .save_plain_replacement(&update, &updated, format)
     })
     .await??;
     Ok(reply(

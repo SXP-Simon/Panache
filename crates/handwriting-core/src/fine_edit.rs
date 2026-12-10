@@ -166,6 +166,7 @@ impl Adjustments {
 // Fine18 changes loose hook, rule, integral and Greek return trajectories.
 // Fine19 keeps the drawn single strokes of loose ξ, ζ and ν together during placement.
 // Fine20 changes only the strokes of handwritten boxes.
+// Fine21 adds font-weighted matrix delimiters and written neat radical/fraction paths.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -187,6 +188,7 @@ pub(crate) enum LayoutVersion {
     Fine18,
     Fine19,
     Fine20,
+    Fine21,
 }
 
 impl LayoutVersion {
@@ -213,6 +215,7 @@ impl LayoutVersion {
             Self::Fine18 => b"panache-fine-18\0",
             Self::Fine19 => b"panache-fine-19\0",
             Self::Fine20 => b"panache-fine-20\0",
+            Self::Fine21 => b"panache-fine-21\0",
         }
     }
 
@@ -248,19 +251,33 @@ impl LayoutVersion {
                 ]
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
-            for version in std::iter::once(current_math).chain(older.iter().copied()) {
+            for version in [Self::Fine21, Self::Fine20, current_math]
+                .into_iter()
+                .chain(older.iter().copied())
+            {
                 if edits.key == layout_key(text, p, version.prefix()) {
                     return version;
                 }
             }
         }
-        if text.contains('⟦') {
+        if text.contains(['⟦', '√', '∛', '∜'])
+            || has_tex_command(text, &["sqrt"])
+            || has_fraction(text)
+        {
             let prepared = crate::text::normalize_prepared(
                 text,
                 p.english_spacing,
                 p.first_line_indent || p.monospaced,
             );
-            if crate::text::contains_box(&crate::text::parse(&prepared)) {
+            let nodes = crate::text::parse(&prepared);
+            if contains_written_math(
+                &nodes,
+                p.math_writing_style == crate::MathWritingStyle::Neat,
+            ) || slash_scripts_change(&prepared, &nodes)
+            {
+                return Self::Fine21;
+            }
+            if crate::text::contains_box(&nodes) {
                 return Self::Fine20;
             }
         }
@@ -278,7 +295,7 @@ impl LayoutVersion {
     }
 
     pub(crate) fn math_layout(self, text: &str, p: &Parameters) -> Self {
-        if self == Self::Fine20 {
+        if matches!(self, Self::Fine20 | Self::Fine21) {
             Self::current_math(text, p)
         } else {
             self
@@ -288,10 +305,85 @@ impl LayoutVersion {
     pub(crate) fn legacy_mask(self) -> bool {
         self < Self::Fine4
     }
+
+    pub(crate) fn slash_scripts(self) -> crate::text::SlashScripts {
+        if self >= Self::Fine21 {
+            crate::text::SlashScripts::Denominator
+        } else {
+            crate::text::SlashScripts::Legacy
+        }
+    }
 }
 
 pub(crate) fn document_key(text: &str, p: &Parameters) -> String {
     layout_key(text, p, LayoutVersion::for_document(text, p).prefix())
+}
+
+fn circuit_labels(circuit: &crate::text::circuit::Circuit) -> impl Iterator<Item = &str> {
+    circuit
+        .decorations
+        .iter()
+        .map(|node| node.text.as_str())
+        .chain(
+            circuit
+                .segments
+                .iter()
+                .flat_map(|segment| &segment.labels)
+                .map(|label| label.text.as_str()),
+        )
+}
+
+fn slash_scripts_change(text: &str, nodes: &[crate::text::Node]) -> bool {
+    use crate::text::{self as parser, Node, SlashScripts};
+    // A quoted table or stack field can encode the formula characters as JSON escapes.
+    let escaped = text.contains('⟦') && text.contains(r"\u");
+    let candidate = escaped
+        || has_compact_slash(text)
+            && (text.contains(['^', '_'])
+                || text
+                    .chars()
+                    .any(|c| !c.is_ascii() && parser::script_char(c).is_some()));
+    (candidate && nodes != parser::parse_with_slash_scripts(text, SlashScripts::Legacy))
+        || nodes.iter().any(|node| match node {
+            Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
+                has_compact_slash(label)
+                    && parser::parse(label)
+                        != parser::parse_with_slash_scripts(label, SlashScripts::Legacy)
+            }),
+            _ => false,
+        })
+}
+
+fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
+    use crate::text::{Node, TableKind};
+    nodes.iter().any(|node| match node {
+        Node::Fraction(a, b) | Node::Radical(a, b) => {
+            neat || contains_written_math(a, neat) || contains_written_math(b, neat)
+        }
+        Node::Table(table) => {
+            !matches!(table.kind, TableKind::Grid | TableKind::Matrix)
+                || table
+                    .rows
+                    .iter()
+                    .flatten()
+                    .any(|cell| contains_written_math(cell, neat))
+        }
+        Node::Accent(body, _) | Node::Boxed { body, .. } => contains_written_math(body, neat),
+        Node::Scripts { upper, lower } => {
+            contains_written_math(upper, neat) || contains_written_math(lower, neat)
+        }
+        Node::Arrow(arrow) => {
+            contains_written_math(&arrow.above, neat) || contains_written_math(&arrow.below, neat)
+        }
+        Node::Stack { base, above, below } => {
+            contains_written_math(base, neat)
+                || contains_written_math(above, neat)
+                || contains_written_math(below, neat)
+        }
+        Node::Circuit(circuit) => circuit_labels(circuit)
+            .any(|label| contains_written_math(&crate::text::parse(label), neat)),
+        _ => false,
+    })
 }
 
 /// Older clients replay the common adjustment fields against their own tile bounds.
@@ -351,6 +443,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine18,
             LayoutVersion::Fine19,
             LayoutVersion::Fine20,
+            LayoutVersion::Fine21,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -385,6 +478,112 @@ mod layout_version_tests {
     use super::*;
 
     #[test]
+    fn changed_slash_scripts_select_fine21_for_loose_drafts() {
+        let mut p = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Default::default()
+        };
+        for source in [
+            "m/s^{2}",
+            "⟦ stack: \"√(m/s^{2})\" ; above=\"rate\" ⟧",
+            r#"⟦ matrix: "m\u002fs^{2}" ; "7" ⟧"#,
+            r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{$m/(s+t)^{2}$};\end{circuitikz}",
+        ] {
+            assert!(
+                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine21,
+                "{source}"
+            );
+            p.fine_edits = Some(Adjustments {
+                key: layout_key(source, &p, LayoutVersion::Fine19.prefix()),
+                glyphs: vec![],
+            });
+            assert!(
+                LayoutVersion::for_document(source, &p).slash_scripts()
+                    == crate::text::SlashScripts::Legacy
+            );
+            p.fine_edits = None;
+        }
+        for source in [
+            "m/s²",
+            "(m/s)^{2}",
+            "`m/s^{2}`",
+            "https://example.invalid/m/s^{2}",
+        ] {
+            assert!(
+                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine19,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn written_math_changes_only_rendered_structures_and_replays_saved_editions() {
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let mut p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Default::default()
+            };
+            for text in [
+                "⟦ bmatrix: 1  2 ; 3  4 ⟧",
+                "⟦ cases: x  a ; y  b ⟧",
+                "⟦ box: ⟦ pmatrix: x ; y ⟧ ⟧",
+            ] {
+                assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine21);
+                let fresh = document_key(text, &p);
+                for old in [LayoutVersion::current_math(text, &p), LayoutVersion::Fine20] {
+                    let saved = layout_key(text, &p, old.prefix());
+                    assert_ne!(fresh, saved);
+                    p.fine_edits = Some(Adjustments {
+                        key: saved.clone(),
+                        glyphs: vec![],
+                    });
+                    assert_eq!(document_key(text, &p), saved);
+                    assert!(LayoutVersion::for_document(text, &p) == old);
+                    p.fine_edits = None;
+                }
+            }
+            for text in [
+                "普通正文 x²",
+                "https://example.org/a/b",
+                "`a/b`",
+                r"`\sqrt{x}`",
+                "⟦ matrix: 1  2 ; 3  4 ⟧",
+                "\u{2063}\u{2060}⟦ bmatrix: 1  2 ; 3  4 ⟧\u{2063}\u{2064}",
+            ] {
+                assert!(
+                    LayoutVersion::for_document(text, &p) == LayoutVersion::current_math(text, &p),
+                    "{text}"
+                );
+            }
+        }
+        let mut p = Parameters {
+            fine_edit: true,
+            ..Default::default()
+        };
+        for (text, previous) in [
+            ("(a+b)/(c+d)", LayoutVersion::Fine11),
+            ("√((2s)/(a))", LayoutVersion::Fine14),
+            (r"\sqrt{x}", LayoutVersion::Fine14),
+            (r"\sqrt[3]{x}", LayoutVersion::Fine14),
+        ] {
+            assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine21);
+            let old = layout_key(text, &p, previous.prefix());
+            p.fine_edits = Some(Adjustments {
+                key: old.clone(),
+                glyphs: vec![],
+            });
+            assert_eq!(document_key(text, &p), old);
+            assert!(LayoutVersion::for_document(text, &p) == previous);
+            p.fine_edits = None;
+        }
+    }
+
+    #[test]
     fn written_boxes_use_a_new_key_only_for_rendered_structures() {
         for (style, previous) in [
             (crate::MathWritingStyle::Neat, LayoutVersion::Fine11),
@@ -403,7 +602,13 @@ mod layout_version_tests {
                 r#"⟦ stack: x ; above="\u27e6 box: y \u27e7" ⟧"#,
             ] {
                 let edition = LayoutVersion::for_document(text, &p);
-                assert!(edition == LayoutVersion::Fine20, "{text}");
+                let expected = if style == crate::MathWritingStyle::Neat && text.contains("(1)/(2)")
+                {
+                    LayoutVersion::Fine21
+                } else {
+                    LayoutVersion::Fine20
+                };
+                assert!(edition == expected, "{text}");
                 assert!(edition.math_layout(text, &p) == previous);
                 let new_key = document_key(text, &p);
                 p.fine_edits = Some(Adjustments {
@@ -598,7 +803,7 @@ mod layout_version_tests {
             let expected = if style == Loose {
                 LayoutVersion::Fine19
             } else {
-                LayoutVersion::Fine14
+                LayoutVersion::Fine21
             };
             assert!(LayoutVersion::for_document(text, &p) == expected);
             assert_ne!(old, current);

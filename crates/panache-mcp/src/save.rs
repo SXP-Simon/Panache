@@ -1,9 +1,12 @@
-use crate::drafts::NewDraft;
+use crate::drafts::{NewDraft, SourceFormat};
 use crate::{
     Panache, Paper, PaperScene, Save, State, Style, experience::topic, markdown, paper, reply,
 };
 use anyhow::{Result, ensure};
-use handwriting_core::{Limits, text::Node};
+use handwriting_core::{
+    Limits,
+    text::{Node, TableKind},
+};
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
 
@@ -13,7 +16,7 @@ pub(super) async fn run(server: &Panache, input: Save) -> Result<CallToolResult>
     let permit = state.prepare_slot.clone().acquire_owned().await?;
     let saved = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        prepare_and_save(&state, &input, style)
+        prepare_and_save(&state, &input, style, false)
     })
     .await??;
     Ok(saved_reply(saved))
@@ -22,12 +25,12 @@ pub(super) async fn run(server: &Panache, input: Save) -> Result<CallToolResult>
 fn validate(input: &Save, bundled: &[String]) -> Result<Option<Style>> {
     ensure!(
         !input.markdown.trim().is_empty() && !input.markdown.contains('\0'),
-        "Supply nonempty Markdown without NUL characters"
+        "Supply nonempty section source without NUL characters"
     );
-    ensure!(
-        input.markdown.chars().count() <= Limits::default().max_text_chars,
-        "Section too long"
-    );
+    validate_options(input, bundled)
+}
+
+fn validate_options(input: &Save, bundled: &[String]) -> Result<Option<Style>> {
     ensure!(
         input.paper_path.is_some()
             || (input.paper_mode.is_none()
@@ -80,12 +83,38 @@ fn validate(input: &Save, bundled: &[String]) -> Result<Option<Style>> {
     }
 }
 
-fn prepare_and_save(state: &State, input: &Save, mut style: Option<Style>) -> Result<Value> {
+pub(super) fn import(state: &State, input: &Save) -> Result<Value> {
+    let style = validate_options(input, &state.fonts)?;
+    prepare_and_save(state, input, style, true)
+}
+
+fn prepare_and_save(
+    state: &State,
+    input: &Save,
+    mut style: Option<Style>,
+    imported_document: bool,
+) -> Result<Value> {
     let previous = input
         .draft_id
         .as_deref()
         .map(|id| state.drafts.snapshot(id, None))
         .transpose()?;
+    let format = if imported_document {
+        SourceFormat::Engine
+    } else if let (Some(draft), Some(section)) = (&previous, input.section) {
+        state
+            .drafts
+            .source_format(draft.id, section, draft.revision)?
+    } else {
+        SourceFormat::Markdown
+    };
+    let limits = Limits::default();
+    if format == SourceFormat::Markdown {
+        ensure!(
+            input.markdown.chars().count() <= limits.max_text_chars,
+            "Section too long"
+        );
+    }
     let preparation = if let Some(draft) = &previous {
         ensure!(
             Some(draft.revision) == input.expected_revision,
@@ -94,24 +123,38 @@ fn prepare_and_save(state: &State, input: &Save, mut style: Option<Style>) -> Re
         );
         let packages = state.drafts.tex_packages(draft.id)?;
         markdown::PreparedDraft {
-            text: markdown::prepare(&state.worker, &input.markdown, &packages)?,
+            text: match format {
+                SourceFormat::Markdown => {
+                    markdown::prepare(&state.worker, &input.markdown, &packages)?
+                }
+                SourceFormat::Engine => String::new(),
+            },
             packages,
             warnings: Vec::new(),
             warning_count: 0,
         }
     } else {
-        markdown::prepare_new(
-            &state.worker,
-            &input.markdown,
-            input.tex_packages.as_deref(),
-        )?
+        // Imported sections already use engine notation. Initialize the same
+        // TeX package snapshot for future edits without reparsing the document.
+        let markdown = if imported_document {
+            ""
+        } else {
+            &input.markdown
+        };
+        markdown::prepare_new(&state.worker, markdown, input.tex_packages.as_deref())?
     };
-    let prepared = &preparation.text;
+    let prepared = if format == SourceFormat::Engine {
+        &input.markdown
+    } else {
+        &preparation.text
+    };
     ensure!(
         !prepared.trim().is_empty(),
         "Markdown produced no printable text"
     );
-    handwriting_core::validate_document(prepared, &Limits::default())?;
+    // Engine-native sections already contain validated inline image notation.
+    // Keep the same independent text and image limits on creation and edits.
+    handwriting_core::validate_document(prepared, &limits)?;
     let paper = match (&input.paper_path, &style) {
         (Some(path), Some(style)) => {
             ensure!(
@@ -178,7 +221,12 @@ fn prepare_and_save(state: &State, input: &Save, mut style: Option<Style>) -> Re
         )
     };
     let bytes = paper.as_ref().map_or(0, |p| p.bytes.len())
-        + font.as_ref().map_or(0, |(_, data)| data.len());
+        + font.as_ref().map_or(0, |(_, data)| data.len())
+        + if format == SourceFormat::Engine {
+            prepared.len() * 2
+        } else {
+            0
+        };
     let _budget = (bytes > 0)
         .then(|| state.storage.import(bytes))
         .transpose()?;
@@ -193,7 +241,9 @@ fn prepare_and_save(state: &State, input: &Save, mut style: Option<Style>) -> Re
         font: font.as_ref().map(|(_, bytes)| bytes.as_slice()),
         tex_packages: snapshot.as_deref(),
     });
-    let mut saved = state.drafts.save(input, prepared, creation)?;
+    let mut saved = state
+        .drafts
+        .save_with_format(input, prepared, creation, format)?;
     saved["tex_package_ids"] = json!(markdown::package_ids(&preparation.packages));
     if preparation.warning_count > 0 {
         saved["tex_package_warnings"] = json!(preparation.warnings);
@@ -243,15 +293,20 @@ fn formula_needs_preview(markdown: &str, prepared: &str) -> bool {
         || [r"\frac", r"\dfrac", r"\tfrac", r"\sqrt", r"\(", r"\["]
             .iter()
             .any(|marker| markdown.contains(marker))
-        || (prepared.contains('/') || prepared.contains('√') || prepared.contains('⟦'))
+        || (prepared.contains(['/', '√', '⟦'])
+            || prepared.contains("^{")
+            || prepared.contains("_{"))
             && handwriting_core::text::parse(prepared)
                 .iter()
                 .any(|node| match node {
                     Node::Fraction(n, d) => !calendar_month(n, d),
+                    Node::Table(table) => table.kind != TableKind::Grid,
                     Node::Radical(..)
                     | Node::Arrow(_)
                     | Node::Boxed { .. }
-                    | Node::Stack { .. } => true,
+                    | Node::Stack { .. }
+                    | Node::Scripts { .. }
+                    | Node::Accent(..) => true,
                     _ => false,
                 })
 }
@@ -308,7 +363,7 @@ pub(super) fn experience_topics(
     tags
 }
 
-fn saved_reply(mut saved: Value) -> CallToolResult {
+pub(super) fn saved_reply(mut saved: Value) -> CallToolResult {
     let mut message = format!(
         "已保存稿件 `{}` 的第 {} 节，当前版本 **{}**。",
         saved["draft_id"].as_str().unwrap_or_default(),
@@ -382,6 +437,8 @@ mod tests {
         assert!(formula_needs_preview("$x^2$", "x²"));
         assert!(formula_needs_preview("18/6", "18/6"));
         assert!(formula_needs_preview("", "⟦ box: x ⟧"));
+        assert!(formula_needs_preview("", "⟦ matrix: 1  2 ; 3  4 ⟧"));
+        assert!(formula_needs_preview("", "x^{2}"));
         assert!(!formula_needs_preview("", "⟦ arrow: unknown ⟧"));
         assert!(!formula_needs_preview("输入 / 输出", "输入 / 输出"));
         assert!(!formula_needs_preview("目录", "目录"));

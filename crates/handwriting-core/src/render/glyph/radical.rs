@@ -118,6 +118,59 @@ impl RootShape {
             })
             .collect()
     }
+
+    fn rounded_neat_hook(
+        &self,
+        size: f32,
+        offset: i32,
+        stem: i32,
+        vertical: std::ops::Range<i32>,
+        roof: Option<i32>,
+    ) -> Vec<(f32, f32)> {
+        let points = self.neat_hook(offset, stem, vertical.start, vertical.end);
+        let mut path = vec![points[0]];
+        for i in 1..points.len() {
+            let corner = points[i];
+            let Some(next) = points
+                .get(i + 1)
+                .copied()
+                .or_else(|| roof.map(|x| (x as f32, corner.1)))
+            else {
+                path.push(corner);
+                break;
+            };
+            let previous = points[i - 1];
+            let incoming = (corner.0 - previous.0).hypot(corner.1 - previous.1);
+            let outgoing = (next.0 - corner.0).hypot(next.1 - corner.1);
+            // Keep the font's shoulder, low reversal and rising arm. Only the
+            // short turns are rounded; the long arm is never replaced by a wave.
+            let turn = size
+                * match i {
+                    1 => 0.045,
+                    2 => 0.018,
+                    4 => 0.075,
+                    _ => 0.018,
+                };
+            let radius = turn.min(incoming * 0.20).min(outgoing * 0.20);
+            if radius < 0.01 {
+                path.push(corner);
+                continue;
+            }
+            path.push((
+                corner.0 + (previous.0 - corner.0) * radius / incoming,
+                corner.1 + (previous.1 - corner.1) * radius / incoming,
+            ));
+            quadratic_to(
+                &mut path,
+                corner,
+                (
+                    corner.0 + (next.0 - corner.0) * radius / outgoing,
+                    corner.1 + (next.1 - corner.1) * radius / outgoing,
+                ),
+            );
+        }
+        path
+    }
     fn written_hook(
         &self,
         size: f32,
@@ -234,6 +287,34 @@ impl Glyph {
 }
 
 impl Glyphs<'_> {
+    pub(super) fn neat_rule(
+        &self,
+        path: &mut Vec<(f32, f32)>,
+        end: f32,
+        size: f32,
+        family: char,
+    ) -> PenGesture {
+        // Even a quiet hand settles and releases. Variation reuses the existing
+        // per-unit gesture without consuming the neighboring symbols' stream.
+        let sample = self.touch_at(family, self.symbol_index - self.unit_index);
+        let strength = self.pen.naturalness * 0.35;
+        let touch = PenGesture {
+            // Settle and carriage travel in the same direction. Opposite signs
+            // cancel the existing gesture into a nearly ruler-straight line.
+            hand: 1,
+            entry: (-3. + f32::from(sample.entry) * strength)
+                .round()
+                .clamp(-5., -1.) as i8,
+            exit: (2. + f32::from(sample.exit) * strength)
+                .round()
+                .clamp(-1., 4.) as i8,
+        };
+        // Reuse the restrained carriage and its short-span/operand-clearance
+        // limits directly; a second attenuation would erase the pen movement.
+        touch.extend_rule(path, end, size, false);
+        touch
+    }
+
     pub(super) fn clear_radical_index(
         &self,
         root: &Glyph,
@@ -331,7 +412,12 @@ impl Glyphs<'_> {
         let stem = (size * 0.48).round().max(4.) as i32;
         let (offset, index_glyph) = self.radical_index(index, size, -height, height, 0)?;
         // Without a radicand the standalone sign ends at the upstroke.
-        let hook = if let Some(gesture) = variant {
+        let written_neat = self.written_math && self.math_writing_style == MathWritingStyle::Neat;
+        let hook = if written_neat {
+            self.pen
+                .root
+                .rounded_neat_hook(size, offset, stem, -height..0, None)
+        } else if let Some(gesture) = variant {
             self.loose_root_hook(size, offset, stem, -height..0, gesture)
         } else {
             self.pen.root.neat_hook(offset, stem, -height, 0)
@@ -388,8 +474,9 @@ impl Glyphs<'_> {
             && self.layout_version >= crate::fine_edit::LayoutVersion::Fine9;
         // A handwritten roof can drift toward any part of its body,
         // including an accent's long overline or the top of a matrix.
-        let swept_roof = self.math_writing_style == MathWritingStyle::Loose
-            && self.layout_version >= crate::fine_edit::LayoutVersion::Fine16;
+        let swept_roof = (self.math_writing_style == MathWritingStyle::Loose
+            && self.layout_version >= crate::fine_edit::LayoutVersion::Fine16)
+            || (self.written_math && self.math_writing_style == MathWritingStyle::Neat);
         let body = self.math_sequence_at(body, size, depth + 1)?;
         let gap = (size * 0.09).round().max(2.) as i32;
         let top = body.top - gap;
@@ -437,6 +524,19 @@ impl Glyphs<'_> {
         let (top, bottom) = (vertical.start, vertical.end);
         let size = pen.size;
         let current = self.layout_version >= crate::fine_edit::LayoutVersion::Fine14;
+        if self.written_math && self.math_writing_style == MathWritingStyle::Neat {
+            let mut path =
+                self.pen
+                    .root
+                    .rounded_neat_hook(size, offset, stem, vertical, Some(right));
+            let touch = self.neat_rule(&mut path, right as f32, size, '√');
+            return self.pen.draw_contact(
+                pen.diameter,
+                right as f32 + size * 0.08,
+                &[path],
+                Some(touch),
+            );
+        }
         if let Some(variant) = variant {
             let hand = usize::from(variant.hand);
             let mut path = self.loose_root_hook(size, offset, stem, vertical, variant);
@@ -918,3 +1018,6 @@ mod loose_tests;
 
 #[cfg(test)]
 mod text_pen_tests;
+
+#[cfg(test)]
+mod written_tests;

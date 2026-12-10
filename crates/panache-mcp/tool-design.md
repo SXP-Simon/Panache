@@ -97,7 +97,7 @@
 
 ## 怎样控制上下文和测量开销？
 
-Panache 的 `tools/list` 默认一次返回 20 个工具的名称、说明和输入 Schema。普通建稿、照片排版和旧稿查询共用这份清单。启动时设置 `PANACHE_MCP_RSI=1` 会额外公开 6 个实验工具及相关参数。
+Panache 的 `tools/list` 默认一次返回 21 个工具的名称、说明和输入 Schema。普通建稿、文档导入、照片排版和旧稿查询共用这份清单。启动时设置 `PANACHE_MCP_RSI=1` 会额外公开 6 个实验工具及相关参数。
 
 支持延迟加载的宿主可以先读取清单，再按需把匹配工具的定义交给模型。加载以整项工具为单位，例如加载 `save_section` 就会取得它的全部说明和参数，包括照片底纸选项。初始化响应另附工作流程指令。宿主决定把哪些定义、指令、图片和历史消息交给模型。 [MCP 工具规范](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) · [工具发现的设计背景](https://blog.modelcontextprotocol.io/posts/mcp-roadmap/) · [Codex Tool Search](https://github.com/openai/codex/pull/29486) · [Claude Tool Search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool)
 

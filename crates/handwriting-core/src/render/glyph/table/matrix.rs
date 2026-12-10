@@ -1,11 +1,25 @@
 //! 2026-10-22：二维矩阵括号跟随内容伸缩，所有曲线共用端点和笔宽。
 use crate::text::TableKind;
+use crate::{
+    MathWritingStyle, Result,
+    render::glyph::{Glyph, Glyphs},
+};
 
 type Point = (i32, i32);
 type Stroke = (Vec<Point>, i32);
+type WrittenPath = Vec<(f32, f32)>;
+
+#[cfg(test)]
+mod tests;
 
 fn brace(width: i32, height: i32) -> Vec<Point> {
-    let (w, h) = (width as f32, height as f32);
+    brace_curve(width as f32, height as f32)
+        .into_iter()
+        .map(|(x, y)| (x.round() as i32, y.round() as i32))
+        .collect()
+}
+
+fn brace_curve(w: f32, h: f32) -> WrittenPath {
     let curves = [
         [
             (w, 0.),
@@ -45,10 +59,143 @@ fn brace(width: i32, height: i32) -> Vec<Point> {
                 ];
                 let x = curve.iter().zip(factors).map(|(p, f)| p.0 * f).sum::<f32>();
                 let y = curve.iter().zip(factors).map(|(p, f)| p.1 * f).sum::<f32>();
-                (x.round() as i32, y.round() as i32)
+                (x, y)
             })
         })
         .collect()
+}
+
+fn quadratic(path: &mut WrittenPath, control: (f32, f32), end: (f32, f32)) {
+    let start = *path.last().unwrap();
+    for step in 1..=8 {
+        let t = step as f32 / 8.;
+        let u = 1. - t;
+        path.push((
+            u * u * start.0 + 2. * u * t * control.0 + t * t * end.0,
+            u * u * start.1 + 2. * u * t * control.1 + t * t * end.1,
+        ));
+    }
+}
+
+fn written_paths(kind: TableKind, width: f32, height: f32, size: f32) -> Vec<WrittenPath> {
+    match kind {
+        TableKind::Braces | TableKind::Cases => vec![brace_curve(width, height)],
+        TableKind::Parentheses => vec![
+            (0..=48)
+                .map(|step| {
+                    let t = step as f32 / 48.;
+                    (width * (1. - 4. * t * (1. - t)), height * t)
+                })
+                .collect(),
+        ],
+        TableKind::Brackets => {
+            // A continuous pen turn keeps small hooks attached to the shaft.
+            let radius = (size * 0.055).max(0.6).min(width * 0.28).min(height * 0.08);
+            let mut path = vec![(width, 0.), (radius, 0.)];
+            quadratic(&mut path, (0., 0.), (0., radius));
+            path.extend(
+                (1..=32).map(|step| (0., radius + (height - 2. * radius) * step as f32 / 32.)),
+            );
+            quadratic(&mut path, (0., height), (radius, height));
+            path.push((width, height));
+            vec![path]
+        }
+        TableKind::Norm => [0., width * 0.5]
+            .into_iter()
+            .map(|x| {
+                (0..=32)
+                    .map(|step| (x, height * step as f32 / 32.))
+                    .collect()
+            })
+            .collect(),
+        _ => vec![
+            (0..=32)
+                .map(|step| (width * 0.5, height * step as f32 / 32.))
+                .collect(),
+        ],
+    }
+}
+
+// Reorient an existing pen trajectory around the delimiter shaft. Anchor the
+// endpoints and cap travel by the bracket width, keeping tall matrices upright.
+fn follow_shaft(paths: &mut [WrittenPath], motion: &mut WrittenPath, height: f32, limit: f32) {
+    let drift = motion.last().map_or(0., |point| point.1);
+    for (position, offset) in motion.iter_mut() {
+        *offset -= *position / height.max(1.) * drift;
+    }
+    let excursion = motion.iter().map(|point| point.1.abs()).fold(0., f32::max);
+    let scale = (limit / excursion.max(limit)).min(1.);
+    for (x, y) in paths.iter_mut().flatten() {
+        let next = motion
+            .partition_point(|point| point.0 < *y)
+            .min(motion.len() - 1);
+        let a = motion[next.saturating_sub(1)];
+        let b = motion[next];
+        let t = ((*y - a.0) / (b.0 - a.0).max(f32::EPSILON)).clamp(0., 1.);
+        *x += (a.1 + (b.1 - a.1) * t) * scale;
+    }
+}
+
+impl Glyphs<'_> {
+    pub(in crate::render::glyph) fn handwritten_delimiters(
+        &mut self,
+        kind: TableKind,
+        width: i32,
+        height: i32,
+        size: f32,
+    ) -> Result<(i32, Glyph)> {
+        if matches!(kind, TableKind::Grid | TableKind::Matrix) {
+            return Ok((0, Glyph::empty(0.)));
+        }
+        let bracket = (size * 0.25).round().max(6.);
+        let stroke = self.pen.thickness(size);
+        let gap = (size * 0.12).max(3.).max(stroke * 0.75 + 1.).ceil();
+        let inset = (bracket + gap) as i32;
+        let edge = (width + inset * 2) as f32;
+        let loose = self.math_writing_style == MathWritingStyle::Loose;
+        let ordinal = self.delimiter_index;
+        self.delimiter_index += 1;
+        let mut children = Vec::new();
+        for (right, family) in [(false, '['), (true, ']')] {
+            if right && kind == TableKind::Cases {
+                break;
+            }
+            let touch = loose.then(|| self.touch_at(family, ordinal));
+            let mut paths = written_paths(kind, bracket, height as f32, size);
+            let mut motion = if let Some(touch) = touch {
+                let mut rule = vec![(0., 0.)];
+                touch.extend_rule(&mut rule, height as f32, size, self.pen.freehand_turns);
+                rule
+            } else {
+                let index = if self.pen.naturalness == 0. {
+                    // bowed_segment uses (seed + index) parity: cancel the seed
+                    // so a quiet neat pen keeps the same shallow curve.
+                    (self.pen.seed & 1) as usize
+                } else {
+                    usize::from(right)
+                };
+                self.pen
+                    .bowed_segment(
+                        size,
+                        self.pen.naturalness.max(0.25),
+                        index,
+                        (0., 0.),
+                        (0., height as f32),
+                    )
+                    .map(|(x, y)| (y, x))
+                    .collect()
+            };
+            follow_shaft(&mut paths, &mut motion, height as f32, bracket * 0.18);
+            if right {
+                for (x, _) in paths.iter_mut().flatten() {
+                    *x = edge - *x;
+                }
+            }
+            let glyph = self.pen.draw_contact(stroke, edge, &paths, touch)?;
+            children.push((glyph, 0, 0));
+        }
+        Ok((inset, Self::compose(edge, children, vec![])?))
+    }
 }
 
 pub(in crate::render::glyph) fn delimiters(

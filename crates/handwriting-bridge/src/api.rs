@@ -181,7 +181,8 @@ pub fn execute(mut request: Request) -> Result<Value> {
                 )?)
                 .map_err(io_error)
             } else if request.command == "import" {
-                Ok(json!({"text":document::extract(&upload.name, &bytes, &limits())?}))
+                let result = document::extract_with_warnings(&upload.name, &bytes, &limits())?;
+                Ok(json!({"text":result.text, "warnings":result.warnings}))
             } else {
                 let detected =
                     imaging::identify_paper(&imaging::decode(&bytes, &limits())?, &bytes)?;

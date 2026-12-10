@@ -9,6 +9,7 @@ import '../services/pdf_pages.dart';
 import '../services/pdf_writing_export.dart';
 import '../widgets/pdf_workbench_layout.dart';
 import '../widgets/pdf_writing_surface.dart';
+import 'dialogs/document_import_dialog.dart';
 
 class PdfWorkbench extends StatefulWidget {
   const PdfWorkbench({
@@ -19,6 +20,7 @@ class PdfWorkbench extends StatefulWidget {
     required this.loadFont,
     required this.ink,
     required this.save,
+    this.mobileLimits = false,
   });
   final Upload file;
   final PdfImportMode mode;
@@ -26,6 +28,7 @@ class PdfWorkbench extends StatefulWidget {
   final Future<String> Function() loadFont;
   final Color ink;
   final Future<void> Function(Uint8List pdf) save;
+  final bool mobileLimits;
 
   @override
   State<PdfWorkbench> createState() => _PdfWorkbenchState();
@@ -91,8 +94,15 @@ class _PdfWorkbenchState extends State<PdfWorkbench> {
     }
   }
 
+  String? mobileImportLimit(Object error) =>
+      widget.mobileLimits && error is ApiException
+      ? mobileDocumentLimitMessage(l, error.code)
+      : null;
+
   String errorText(Object e) {
     if (family == null) return l.pdfFontError;
+    final limit = mobileImportLimit(e);
+    if (limit != null) return limit;
     if (e is ApiException) {
       return switch (e.code) {
         'encrypted_pdf' => l.pdfEncrypted,
@@ -246,16 +256,19 @@ class _PdfWorkbenchState extends State<PdfWorkbench> {
     final progress = exporting;
     final error = failure;
     if (error != null) {
+      final limit = mobileImportLimit(error);
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(errorText(error), textAlign: TextAlign.center),
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: () => load(index),
-            icon: const Icon(Icons.refresh),
-            label: Text(l.retry),
-          ),
+          Text(limit ?? errorText(error), textAlign: TextAlign.center),
+          if (limit == null) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => load(index),
+              icon: const Icon(Icons.refresh),
+              label: Text(l.retry),
+            ),
+          ],
         ],
       );
     }

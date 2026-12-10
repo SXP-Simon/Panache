@@ -84,6 +84,7 @@ flutter {
 
 dependencies {
     implementation("androidx.core:core:1.16.0")
+    testImplementation("junit:junit:4.13.2")
 }
 
 // 2026-10-12：flutter run/build 均会编译并打包本地引擎。

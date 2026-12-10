@@ -21,10 +21,12 @@ class MainActivity : FlutterActivity() {
     )
     private var pending: InstallRequest? = null
     private var updates: MethodChannel? = null
+    private var documents: DocumentPicker? = null
     private lateinit var installSession: ApkInstallSession
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        documents = DocumentPicker(this, flutterEngine.dartExecutor.binaryMessenger)
         installSession = ApkInstallSession { task -> runOnUiThread(task) }
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger,
             "io.github.sxpsimon.panache/updates")
@@ -60,6 +62,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        documents?.close()
+        documents = null
         updates?.setMethodCallHandler(null)
         updates = null
         installSession.close()
@@ -67,6 +71,12 @@ class MainActivity : FlutterActivity() {
         pending = null
         result?.error("install_unavailable", "Activity detached", null)
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onDestroy() {
+        documents?.close()
+        documents = null
+        super.onDestroy()
     }
 
     @Suppress("DEPRECATION")
@@ -132,6 +142,7 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Android activity permission flow still delivers this callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (documents?.onActivityResult(requestCode, resultCode, data) == true) return
         if (pending == null || !installSession.consumePermissionResult(requestCode)) return
         verifyAndInstall(false)
     }

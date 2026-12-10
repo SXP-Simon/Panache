@@ -54,7 +54,7 @@ fn cases() -> Vec<Case> {
             false,
         ),
         ("dashed", "⟦ ╌╌ ; A | 1 ; B | 2 ; ╌╌ ⟧", true),
-        ("matrix", "⟦ bmatrix: 1  2  3 ; 4  5  6 ⟧", true),
+        ("matrix", "⟦ bmatrix: 1  2  3 ; 4  5  6 ⟧", false),
     ] {
         add(name, source, fixed);
     }
@@ -195,6 +195,15 @@ fn native_diagrams_replay_their_strokes_and_respect_fixed_borders() {
             ink(&case, &book, 20., 340, 1., 20261123, false);
         }
         let plain = ink(&case, &book, 40., 920, 0., 0, true);
+        if case.name == "matrix" {
+            for seed in [7, 20261123, u64::MAX] {
+                assert_eq!(
+                    plain,
+                    ink(&case, &book, 40., 920, 0., seed, true),
+                    "quiet matrix changed with seed {seed}"
+                );
+            }
+        }
         let first = ink(&case, &book, 40., 920, 1., 7, true);
         assert!(
             first == ink(&case, &book, 40., 920, 1., 7, true),

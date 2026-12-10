@@ -465,9 +465,9 @@ fn render_planes(
         text::circuit::LabelSyntax::Legacy
     };
     let nodes = if fine_layout >= fine_edit::LayoutVersion::Fine10 {
-        text::parse_with_literal_frames(&normalized, label_syntax)
+        text::parse_with_literal_frames(&normalized, label_syntax, edition.slash_scripts())
     } else {
-        text::parse_with_circuit_labels(&normalized, label_syntax)
+        text::parse_with_circuit_labels(&normalized, label_syntax, edition.slash_scripts())
     };
     let source = p
         .fine_edit
@@ -488,7 +488,12 @@ fn render_planes(
     let mut composer = composition::UnitComposer::new(p, &r.text, source.as_deref(), (w, h));
     let mut glyphs = Glyphs::with_parameters(&r.fonts, p)?;
     glyphs.set_layout_version(fine_layout);
-    glyphs.written_boxes = edition == fine_edit::LayoutVersion::Fine20;
+    glyphs.written_boxes = matches!(
+        edition,
+        fine_edit::LayoutVersion::Fine20 | fine_edit::LayoutVersion::Fine21
+    );
+    glyphs.written_math = edition == fine_edit::LayoutVersion::Fine21;
+    glyphs.slash_scripts = edition.slash_scripts();
     let mut pages = Pages {
         canvas: if transparent {
             std::mem::take(&mut background)

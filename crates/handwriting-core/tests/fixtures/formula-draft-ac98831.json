@@ -1,0 +1,56 @@
+[
+  {
+    "geometry_sha256": "a8664c19c364d804bada8918c8b7671f860d609e07a6607aad233981cd87c4d8",
+    "key": "b7e8fec4d8233ee564af9739d2f6850edcaf9d4385b5753d1442dc0a97398293",
+    "pages": [
+      "c5b56e2cc98a11e8991e681ce362a9cc8017b5bc00ebad60077ead03e6292316"
+    ],
+    "source": "A=⟦ bmatrix: 1  2 ; 3  4 ⟧",
+    "style": "neat"
+  },
+  {
+    "geometry_sha256": "c601fb89e0e1ae8f9a6265a5470de024e244bdb2fac4a9845c93770312c91b72",
+    "key": "e59b1cd1d34f0ec8c06d70e0b2be7c027fd32dc0510e876a0c37974d6d7a33f5",
+    "pages": [
+      "da346d05345fba46ecc8ff890e4b7c719282ae8b5c6d0b508e158e1df7963c1a"
+    ],
+    "source": "t=√((2s)/(a)) + (x+y)/(z)",
+    "style": "neat"
+  },
+  {
+    "geometry_sha256": "4c329ee62cb8b187264ef6c60c238c5bbfd9a417fd69a1fbe3ad3ee96f67b98b",
+    "key": "8868907070d8b1f1522b43f33c66d1c0e1abc4e13d036bb125423ff079e686db",
+    "pages": [
+      "c41ff9fc59cdd338e803d0345ffec4013b92be9d3613179b7c170a4d82a841a3"
+    ],
+    "source": "⟦ box: √((2s)/(a)) ⟧ ⟦ bmatrix: a  b ; c  d ⟧",
+    "style": "neat"
+  },
+  {
+    "geometry_sha256": "63826a244473672d72a6ba26a3ae85b368e08b21de67192621dd6d1136c954ae",
+    "key": "828090db115979c8524c4cb43f45423917a1db465c9b8966e4913fd0ea2e85bb",
+    "pages": [
+      "73a23ce76043b1018f36cf8c0a7b5ae704036eb4124e2c7ff2bad5c9e1603cdc"
+    ],
+    "source": "A=⟦ bmatrix: 1  2 ; 3  4 ⟧",
+    "style": "loose"
+  },
+  {
+    "geometry_sha256": "c55bed755316697af697abc4d6e0af65b274a8d5be31c12b28c8d1db5f1a112d",
+    "key": "dcc4f19b4d6f9fbc7750cfc303529d952e28b38d88a2fb0916e8f3c4b17b82c0",
+    "pages": [
+      "d4806bfd236308cf8c2ed2166ad4376ce44d083ba2e81649a9b6cbc0cbb4e07d"
+    ],
+    "source": "t=√((2s)/(a)) + (x+y)/(z)",
+    "style": "loose"
+  },
+  {
+    "geometry_sha256": "769a1bc52c62d139ab38b7952b1e67799db1748e785cc7fa5df6b509d78f63f8",
+    "key": "442dc7bf83ef57e7ac72b919c57bd033c663a44a0ce620443c8a1a51a2ddc253",
+    "pages": [
+      "5f66902808167c39c7f34b9213d24ee5aaedec8b5f3a99a5901fe4046ebaf650"
+    ],
+    "source": "⟦ box: √((2s)/(a)) ⟧ ⟦ bmatrix: a  b ; c  d ⟧",
+    "style": "loose"
+  }
+]

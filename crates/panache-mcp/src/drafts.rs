@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod list_tests;
 mod observations;
+#[cfg(test)]
+mod source_format_tests;
 pub(crate) use observations::record_review_in;
 mod trajectory;
 use anyhow::{Context, Result, ensure};
@@ -16,6 +18,22 @@ use crate::paper::{ImportedPaper, PaperLayout};
 const REVISION_CONFLICT: &str = "Revision conflict; read the latest revision before retrying";
 
 pub struct Drafts(PathBuf);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceFormat {
+    Markdown,
+    Engine,
+}
+
+impl SourceFormat {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Markdown => "markdown",
+            Self::Engine => "engine",
+        }
+    }
+}
 
 pub struct NewDraft<'a> {
     pub style: &'a Style,
@@ -359,6 +377,12 @@ impl Drafts {
             CREATE TABLE IF NOT EXISTS draft_tex_packages (
                 draft TEXT PRIMARY KEY REFERENCES drafts(id), packages TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS section_source_formats (
+                draft TEXT NOT NULL, number INTEGER NOT NULL, revision INTEGER NOT NULL,
+                format TEXT NOT NULL CHECK(format IN ('markdown','engine')),
+                PRIMARY KEY(draft,number,revision),
+                FOREIGN KEY(draft,number,revision) REFERENCES sections(draft,number,revision)
+            );
             CREATE TABLE IF NOT EXISTS paper_layouts (
                 draft TEXT NOT NULL, revision INTEGER NOT NULL, layout TEXT NOT NULL,
                 PRIMARY KEY(draft,revision)
@@ -393,13 +417,53 @@ impl Drafts {
         db.busy_timeout(Duration::from_secs(5))?;
         Ok(db)
     }
+    #[cfg(test)]
     pub fn save(
         &self,
         input: &crate::Save,
         prepared: &str,
         creation: Option<NewDraft<'_>>,
     ) -> Result<Value> {
-        self.save_scoped(input, prepared, creation, false)
+        self.save_with_format(input, prepared, creation, SourceFormat::Markdown)
+    }
+
+    pub fn save_with_format(
+        &self,
+        input: &crate::Save,
+        prepared: &str,
+        creation: Option<NewDraft<'_>>,
+        format: SourceFormat,
+    ) -> Result<Value> {
+        self.save_scoped(input, prepared, creation, false, format)
+    }
+
+    pub fn source_format(&self, draft: &str, number: u32, revision: u32) -> Result<SourceFormat> {
+        Self::source_format_in(&self.connect()?, draft, number, revision)
+    }
+
+    fn source_format_in(
+        db: &Connection,
+        draft: &str,
+        number: u32,
+        revision: u32,
+    ) -> Result<SourceFormat> {
+        let format: Option<String> = db
+            .query_row(
+                "SELECT f.format FROM sections s LEFT JOIN section_source_formats f
+             USING(draft,number,revision) WHERE s.draft=?1 AND s.number=?2 AND s.revision<=?3
+             ORDER BY s.revision DESC LIMIT 1",
+                params![draft, number, revision],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        // Legacy source==prepared is ambiguous: plain Markdown also has that shape.
+        // Missing metadata retains the historical Markdown contract; new sections do too.
+        match format.as_deref() {
+            None | Some("markdown") => Ok(SourceFormat::Markdown),
+            Some("engine") => Ok(SourceFormat::Engine),
+            Some(_) => anyhow::bail!("Unknown saved section source format"),
+        }
     }
 
     pub fn tex_packages(&self, draft: &str) -> Result<Vec<Value>> {
@@ -418,7 +482,10 @@ impl Drafts {
             .map(Option::unwrap_or_default)
     }
 
-    pub fn plain_replacement_source(&self, input: &crate::ReplaceText) -> Result<(String, String)> {
+    pub fn plain_replacement_source(
+        &self,
+        input: &crate::ReplaceText,
+    ) -> Result<(String, String, SourceFormat)> {
         let mut db = self.connect()?;
         let tx = db.transaction()?;
         let current: u32 = tx
@@ -452,11 +519,17 @@ impl Drafts {
             !fine,
             "Section has saved glyph adjustments. Nothing was saved. A whole-section save would not carry those positions into the new revision. Leave this version intact unless the user explicitly accepts losing these positions. Tell them the text is unchanged and offer to keep this layout or re-layout and preview. After explicit acceptance, read the complete source of this section at the agreed revision, then use save_section with that expected_revision and preview_handwriting(view=image). Do not retry this shortcut to discard placements. If you cannot reproduce the original safely, including any inline images, stop and explain before saving."
         );
-        Ok((source, prepared))
+        let format = Self::source_format_in(&tx, &input.draft_id, input.section, current)?;
+        Ok((source, prepared, format))
     }
 
-    pub fn save_plain_replacement(&self, input: &crate::Save, prepared: &str) -> Result<Value> {
-        self.save_scoped(input, prepared, None, true)
+    pub fn save_plain_replacement(
+        &self,
+        input: &crate::Save,
+        prepared: &str,
+        format: SourceFormat,
+    ) -> Result<Value> {
+        self.save_scoped(input, prepared, None, true, format)
     }
 
     fn save_scoped(
@@ -465,6 +538,7 @@ impl Drafts {
         prepared: &str,
         creation: Option<NewDraft<'_>>,
         existing_only: bool,
+        format: SourceFormat,
     ) -> Result<Value> {
         if existing_only {
             ensure!(
@@ -551,15 +625,36 @@ impl Drafts {
             "SELECT length(prepared) FROM sections WHERE draft=?1 AND number=?2 ORDER BY revision DESC LIMIT 1",
             params![id, number], |r| r.get(0)).optional()?.unwrap_or(0);
         let total = chars - previous + u32::try_from(prepared.chars().count())?;
-        ensure!(
-            total as usize <= limits.max_text_chars,
-            "Draft exceeds the engine text limit of {} characters",
-            limits.max_text_chars
-        );
+        // The stored count includes image payloads. Keep the fast path and
+        // account for those bytes separately when the raw count runs over.
+        if total as usize > limits.max_text_chars {
+            let mut remaining = limits;
+            let usage = handwriting_core::document_usage(prepared, &remaining)?;
+            remaining.max_text_chars -= usage.text_chars;
+            remaining.max_archive_bytes -= usage.image_bytes;
+
+            let mut stmt = tx.prepare(
+                "SELECT s.prepared FROM sections s
+                 JOIN (SELECT number, MAX(revision) AS rev FROM sections
+                       WHERE draft=?1 AND number<>?2 GROUP BY number) latest
+                 ON s.number=latest.number AND s.revision=latest.rev WHERE s.draft=?1",
+            )?;
+            let mut rows = stmt.query(params![id, number])?;
+            while let Some(row) = rows.next()? {
+                let section = row.get_ref(0)?.as_str()?;
+                let usage = handwriting_core::document_usage(section, &remaining)?;
+                remaining.max_text_chars -= usage.text_chars;
+                remaining.max_archive_bytes -= usage.image_bytes;
+            }
+        }
         let next = rev + 1;
         tx.execute(
             "INSERT INTO sections VALUES (?1,?2,?3,?4,?5)",
             params![id, number, next, input.markdown, prepared],
+        )?;
+        tx.execute(
+            "INSERT INTO section_source_formats VALUES (?1,?2,?3,?4)",
+            params![id, number, next, format.as_str()],
         )?;
         tx.execute(
             "UPDATE drafts SET revision=?1,chars=?2,sections=?3 WHERE id=?4",
@@ -573,6 +668,7 @@ impl Drafts {
         crate::rsi::record_edit(&tx, input.rsi_decision_id.as_deref(), &id, next, tool)?;
         tx.commit()?;
         let mut saved = json!({"draft_id":id,"revision":next,"section":number,"sections":number.max(count),"prepared_chars":total});
+        saved["source_format"] = json!(format);
         if let Some(paper) = paper {
             saved["paper"] = paper.layout.summary();
         }
@@ -847,6 +943,7 @@ impl Drafts {
             "SELECT length(source),revision FROM sections WHERE draft=?1 AND number=?2 AND revision<=?3 ORDER BY revision DESC LIMIT 1",
             params![id,number,rev],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.context("Section does not exist at this revision")?;
         let mut result = json!({"draft_id":id,"revision":rev,"section":number,"section_revision":version,"source_chars":source_len});
+        result["source_format"] = json!(Self::source_format_in(&db, id, number, version)?);
         if view == crate::ReadView::Summary {
             return Ok(result);
         }

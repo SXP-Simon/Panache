@@ -131,6 +131,84 @@ async fn imports_selected_pdf_page() {
 }
 
 #[tokio::test]
+async fn imports_complex_word_through_the_http_document_endpoint() {
+    let (_dir, s) = setup();
+    let bytes =
+        include_bytes!("../../../handwriting-core/tests/fixtures/documents/complex-word.docx");
+    let (status, data) = send(
+        &s,
+        "/api/textfileprocess",
+        &[],
+        Some(("file", "复杂文档.DOCX", bytes)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    let text = data["text"].as_str().unwrap();
+    assert!(text.contains("(a+b)/(c)"), "{text}");
+    assert!(text.find("表格之前").unwrap() < text.find("合并表头").unwrap());
+    assert!(text.find("合并表头").unwrap() < text.find("表格之后").unwrap());
+    assert!(!text.contains("已删除内容"));
+
+    let bytes = include_bytes!(
+        "../../../handwriting-core/tests/fixtures/documents/stem/stem-homework.docx"
+    );
+    let (status, data) = send(
+        &s,
+        "/api/textfileprocess",
+        &[],
+        Some(("file", "stem-homework.docx", bytes)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    assert_eq!(data["warnings"], serde_json::json!([]));
+    let text = data["text"].as_str().unwrap();
+    assert!(text.contains("数学与物理作业"));
+    let images: Vec<_> = handwriting_core::text::parse(text)
+        .into_iter()
+        .filter_map(|node| match node {
+            handwriting_core::text::Node::Image { data, .. } => Some(data),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(images.len(), 1);
+    use base64::Engine;
+    let image_bytes = base64::engine::general_purpose::STANDARD
+        .decode(images[0].split_once(',').unwrap().1)
+        .unwrap();
+    let image = imaging::decode(&image_bytes, &handwriting_core::Limits::default()).unwrap();
+    assert_eq!((image.width(), image.height()), (660, 210));
+
+    let bytes = include_bytes!(
+        "../../../handwriting-core/tests/fixtures/documents/stem/unsupported-word-image.docx"
+    );
+    let (status, data) = send(
+        &s,
+        "/api/textfileprocess",
+        &[],
+        Some(("file", "unsupported-word-image.docx", bytes)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    assert_eq!(data["text"], "kept body");
+    assert_eq!(
+        data["warnings"],
+        serde_json::json!(["unsupported_word_image"])
+    );
+
+    let mut scan = export::PdfExport::new();
+    scan.add(&image_for_test()).unwrap();
+    let (status, data) = send(
+        &s,
+        "/api/textfileprocess",
+        &[],
+        Some(("file", "scan.pdf", &scan.finish())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{data}");
+    assert_eq!(data["error_code"], "no_document_text");
+}
+
+#[tokio::test]
 async fn uploads_text_and_background_identification() {
     let (_dir, s) = setup();
     let (status, data) = send(

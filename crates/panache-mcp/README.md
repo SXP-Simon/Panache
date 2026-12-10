@@ -1,6 +1,6 @@
 # Panache 本地 MCP
 
-通过支持 stdio 的 MCP 客户端把 Markdown 作业或诗稿排成手写页。文字整理使用工作台的 Markdown、LaTeX 和表格转换器。预览和导出都在本机调用同一个 Rust 引擎。
+通过支持 stdio 的 MCP 客户端把 Markdown、PDF 或 Word 作业排成手写页。文字整理使用工作台的 Markdown、LaTeX 和表格转换器，PDF 和 Word 使用文档提取器。预览和导出都在本机调用同一个 Rust 引擎。
 
 ## 在桌面版连接 AI 客户端
 
@@ -65,6 +65,25 @@ cargo build --locked --release -p panache-mcp
 
 包列表只能在建稿时指定。服务把所选定义保存到稿件中，之后的整节保存与局部替换沿用当时的定义。`save_section` 回执和 `read_section(view="summary")` 返回 `tex_package_ids`，按加载顺序排列。预览和导出读取指定版本已经整理好的文本。升级前的稿件继续使用空选择，修改或删除自定义包文件只影响之后新建的稿件。想使用另一套定义时，可读取原文创建新稿。
 
+## 直接导入 PDF 或 Word
+
+用 `import_document` 读取运行 Panache 的电脑上的 PDF 或 Word `.docx`。`document_path` 是该电脑可读的文件绝对路径。收到聊天附件时，先将附件保存到这台电脑。稿件默认用文件名作标题，也可传 `title`。`style` 可沿用 `save_section` 的纸样、字体和数学笔形设置。
+
+```json
+{
+  "document_path": "/absolute/path/to/lab-notes.docx",
+  "style": {"homework": true, "paper": "ruled", "math_writing_style": "loose"}
+}
+```
+
+- `status: "imported"` 返回新稿的 `draft_id`、`revision` 和 `section`。用 `preview_handwriting` 核对正文、公式和图，再用 `export_handwriting` 导出 PDF 或 ZIP。
+- `status: "confirmation_required"` 附带 `warnings` 和 `warning_messages`。此时未创建稿件。向用户说明可能遗漏的内容，得到同意后用同一文件请求重试，加上 `allow_partial: true`。
+- 工具从 PDF 读取文字层，从 `.docx` 导入可读取的正文、标题编号、公式和内嵌位图。无文字层的扫描 PDF 需先做 OCR。旧 `.doc` 需先另存为 `.docx`。导入上限为 32 MiB、200 页 PDF 和 100,000 个提取字符。具体格式行为见[文档导入说明](../../docs/document-import.md)。
+
+每个节版本保存自己的 `source_format`，保存回执和 `read_section` 均返回该字段。文档导入的节为 `engine`；修改时先用 `view="source"` 分页读全原文，再通过 `save_section.markdown` 提交修改后的完整引擎原文。服务沿用该节格式，不重新执行 Markdown 转换，因此未修改的字面符号、公式和内嵌图片数据保持原样。新建或追加的节仍为 `markdown`，即使同稿其他节来自文档导入。预览和导出直接读取指定版本的已准备文本。
+
+旧数据库中没有格式记录的节继续按 `markdown` 处理；原文与已准备文本相同不足以证明来自文档导入。升级前导入的稿件若需要编辑，应从原文档重新导入并核对后修改。整节保存 `engine` 源时分别检查正文和图片额度，`markdown` 源仍检查完整输入字符数。`replace_section_text` 同样沿用已存格式，适用于编辑额度内的独立单行正文与图片结构。含公式、复杂标记或大图的节可用整节保存。
+
 ## 写稿、预览和复查
 
 只有一句「帮我做一份手写作业」时，先贴要写的内容。想打印，就用普通纸样做 PDF；想填在老师发的练习纸上，就用那张纸的照片；想把字放进海报，就用透明字迹，解开 ZIP 后取出 PNG。已经说清「用这段话做打印版」就可以直接开始。
@@ -109,8 +128,9 @@ cargo build --locked --release -p panache-mcp
 | --- | --- |
 | `list_fonts` | 按名称、文件名或来源（`bundled`、`user`、`system`）检索字体。默认 20 项，使用 `next_offset` 翻页。传入 `sample` 可在稿件的纸张上比较当前字体和一至两个候选字体。 |
 | `save_section` | 用 `markdown` 新建稿件。首次可传标题、字体、字号、纸样、墨色、种子和作业排版模式。返回 `draft_id`、版本号和节号。含公式或 TeX 命令的节还会返回 `formula_review`。若本次涉及这些内容，补上成稿页码和原尺寸 `region`，分别核对公式结构、字面命令和邻近内容。 |
+| `import_document` | 用本机 PDF 或 `.docx` 创建稿件。若有遗漏提示，确认后再导入可用内容。 |
 | `list_drafts` | 找回本地稿件和最新版本。每批 20 条，可传 `offset`。 |
-| `read_section` | `summary` 取版本、长度和样式；默认 `excerpt` 隐去正文中已识别的内嵌图片数据；`source` 读取精确 Markdown。后两种视图按字符分页，默认 1000 字，单次最多 4000 字。 |
+| `read_section` | `summary` 取版本、长度和样式；默认 `excerpt` 隐去正文中已识别的内嵌图片数据；`source` 读取精确 Markdown 或导入后的文本。后两种视图按字符分页，默认 1000 字，单次最多 4000 字。 |
 | `preview_handwriting` | 默认返回首页 PNG。用 `section`、`page` 查看指定节中的一页，两者从 1 开始。 |
 | `export_handwriting` | 按节顺序导出整份稿件，返回绝对路径、版本和实际页数。格式可选 `pdf` 或 `zip`，ZIP 从 `0.png` 开始编号。导出结果的 `review.unreviewed_pages` 按打印顺序列出缺少整页复盘的 `section`、`page`。只要求导出并列出缺单页时，直接转述回执。用户要求补验时，再按导出的版本和坐标调用 `preview_handwriting(view="review")` 建单。PDF 的 `review.pdf_pixels` 和 ZIP 的 `review.zip_pixels` 都与该版各页最近一次整页检查单比对：`pages_matching_latest_review` 计相同页数，`different_pages` 列出像素不同的节内页码，`reviewed_pages_without_digest` 计有单但无摘要的页数。无单的页不参与比对。PDF 含底纸，若检查单来自透明预览，回执会标明 `not_compared_transparent_preview`。 上传底纸仍含透明像素的页会列入 `not_compared_translucent_pages`，因为 PDF 无法保留其透明度。像素匹配只说明成品与检查单中的图像一致。 |
 | `describe_controls` | 调参时可将参数直接放在 `changes` 内，也可写成 `{"changes":{"variation":{"perturb_theta_sigma":0.07}}}`。传 `{}` 列出参数组；只传 `group` 查看参数、单位、范围和枚举值。传 `group` 和 `draft_id` 读取当前保存版的实际值，另带 `revision` 可查指定版。行距和页面几何查 `layout`；底纸参考线校准不在该组。 |
@@ -168,7 +188,7 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 | 环境变量 | 触发行为 |
 | --- | --- |
 | `PANACHE_MCP_WARN_BYTES` | 目录文件总长度达到阈值时，用量查询返回 `warning=true`。 |
-| `PANACHE_MCP_MAX_HOME_BYTES` | 用目录剩余预算控制新的字体、底纸和导出内容。正文、复盘与 SQLite 页、索引、日志仍可增长，这是大文件写入预算。 |
+| `PANACHE_MCP_MAX_HOME_BYTES` | 用目录剩余预算控制新的字体、底纸、导入文档和导出内容。手动录入的正文、复盘与 SQLite 页、索引、日志仍可增长，这是大文件写入预算。 |
 | `PANACHE_MCP_MIN_FREE_BYTES` | 为该磁盘卷保留空间。导入时检查内容长度；导出时按文件增长量检查，包括 ZIP 写入和结尾索引。 |
 
 容量不足时可继续读取稿件、比较历史和查询用量。查询不会改变稿件。导出、导入大文件和执行清理共用同一数据目录的跨进程锁；遇到 busy 可在当前操作结束后重试。
@@ -318,6 +338,15 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 ```sh
 uv run --script crates/panache-mcp/tests/smoke.py target/release/panache-mcp --out output/pdf
 ```
+
+可单独验证 PDF、Word 导入、部分导入确认和手写导出。
+
+```sh
+PANACHE_MARKDOWN_WORKER="$PWD/app/web/prepare-text-worker.js" PANACHE_FONT_DIR="$PWD/assets/font_assets" \
+  uv run --script crates/panache-mcp/tests/document_import.py target/release/panache-mcp
+```
+
+导入后的整节编辑、局部替换、跨会话回查及历史预览可用 `tests/document_edit.py` 验证，使用同样的 worker 和字体环境变量。
 
 TeX 扩展包回归需要 Poppler 的 `pdfimages`。脚本通过 stdio 验证包选择、续写与重连，并对照预览、PDF 和 ZIP 页面像素。可另传 `--baseline` 和 `--baseline-worker` 指定升级前的可执行文件和 Worker，验证旧稿。
 

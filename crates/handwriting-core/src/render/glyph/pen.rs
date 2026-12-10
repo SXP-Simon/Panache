@@ -407,7 +407,7 @@ impl MathPen {
         Ok(glyph)
     }
 
-    fn bowed_segment(
+    pub(in crate::render::glyph) fn bowed_segment(
         &self,
         size: f32,
         naturalness: f32,

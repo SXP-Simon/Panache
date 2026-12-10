@@ -499,11 +499,14 @@ async fn textfile(
             .clone()
             .try_acquire_owned()
             .map_err(|_| Error::new("queue_full", "工作线程繁忙，请稍后重试"))?;
-    let text =
-        tokio::task::spawn_blocking(move || document::extract(&file.name, &file.bytes, &limits))
-            .await
-            .map_err(|e| Error::new("worker_failed", e.to_string()))??;
-    Ok(Json(serde_json::json!({"text":text})))
+    let result = tokio::task::spawn_blocking(move || {
+        document::extract_with_warnings(&file.name, &file.bytes, &limits)
+    })
+    .await
+    .map_err(|e| Error::new("worker_failed", e.to_string()))??;
+    Ok(Json(
+        serde_json::json!({"text":result.text, "warnings":result.warnings}),
+    ))
 }
 async fn pdfpage(
     State(s): State<Server>,
