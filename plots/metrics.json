@@ -1,0 +1,8 @@
+{
+  "mode": "Windows debug, one first-page preview via local stdio after save_section including MCP transport and PNG decode. Single sample. PeakWorkingSet64 of MCP process from launch until first preview, excluding client.",
+  "baseline_commit": "b0e4f73862d78755c179420af655a51406723a8c",
+  "before": {"elapsed_ms": 774.73, "peak_working_set_bytes": 117633024, "png_bytes": 228131, "pages": 1, "drawings": 0},
+  "after": {"elapsed_ms": 733.79, "peak_working_set_bytes": 117923840, "png_bytes": 102054, "pages": 1, "drawings": 1},
+  "legacy_replay_sha256": "90240ab55d208ba15a8552b9a2aec999f21ca990f2d8e0910f806f57a01b4d25",
+  "zip_png_matches_preview": true
+}

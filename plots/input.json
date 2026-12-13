@@ -1,0 +1,11 @@
+{
+  "markdown": "例题　画出 $y=x^2-1$ 的图像并求零点。\n\n\\begin{circuitikz}\n\\draw[->] (-3,0) -- (3,0) node[right]{x};\n\\draw[->] (0,-2) -- (0,4) node[above]{y};\n\\draw[domain=-2:2] plot (\\x,{\\x^2-1});\n\\draw (0,0) node[above left]{O};\n\\draw (-1,0) node[circ]{} node[below left]{-1};\n\\draw (1,0) node[circ]{} node[below right]{1};\n\\draw (0,-1) node[circ]{} node[below right]{-1};\n\\draw (2,3) node[right]{$y=x^2-1$};\n\\end{circuitikz}\n\n解　抛物线开口向上，顶点为 $(0,-1)$。\n令 $y=0$，得 $(x+1)(x-1)=0$。\n故零点为 $x=-1$ 和 $x=1$。",
+  "style": {
+    "font": "李国夫手写体.ttf",
+    "font_size": 30,
+    "homework": true,
+    "relaxed_handwriting": false,
+    "seed": 42,
+    "ink": "#18385c"
+  }
+}

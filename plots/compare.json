@@ -1,0 +1,11 @@
+{
+  "markdown": "图解法　求直线与抛物线的交点\n\n\\begin{circuitikz}\n\\draw[->] (-3,0) -- (3,0) node[right]{x};\n\\draw[->] (0,-1) -- (0,5) node[above right]{y};\n\\draw[domain=-2.1:2.1] plot (\\x,{\\x^2});\n\\draw[domain=-2.5:2.75] plot (\\x,{\\x+2});\n\\draw (0,0) node[below left]{O};\n\\draw (-1,1) node[circ]{} node[left]{A};\n\\draw (2,4) node[circ]{} node[right]{B};\n\\draw (-2,4) node[left]{$y=x^2$};\n\\draw (2.6,4.65) node[right]{$y=x+2$};\n\\end{circuitikz}\n\n联立得 $x^2=x+2$，移项并分解因式\n$(x+1)(x-2)=0$。\n解得 $x=-1$ 或 $x=2$。\n故交点为 $A(-1,1)$ 和 $B(2,4)$。",
+  "style": {
+    "font": "华阳手写体.ttf",
+    "font_size": 32,
+    "homework": true,
+    "relaxed_handwriting": false,
+    "seed": 42,
+    "ink": "#242d3e"
+  }
+}
