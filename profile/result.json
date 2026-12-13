@@ -1,0 +1,64 @@
+{
+  "candidates": [
+    {
+      "fit": {
+        "advance_em": 1.0,
+        "error": 0.021476516500115395,
+        "pixels_per_em": 68.30340576171875
+      },
+      "font": "李国夫手写体.ttf"
+    },
+    {
+      "fit": {
+        "advance_em": 1.0,
+        "error": 0.052058517932891846,
+        "pixels_per_em": 71.59904479980469
+      },
+      "font": "神韵英子楷书.ttf"
+    },
+    {
+      "fit": {
+        "advance_em": 1.0,
+        "error": 0.08420770615339279,
+        "pixels_per_em": 82.86705017089844
+      },
+      "font": "云烟体.ttf"
+    }
+  ],
+  "changes": {
+    "font": "李国夫手写体.ttf",
+    "font_size": 48.0,
+    "font_size_sigma": 0.9,
+    "ink": "#2b3947",
+    "ink_thickness": -0.1,
+    "line_spacing": 71.0,
+    "perturb_theta_sigma": 0.026,
+    "perturb_y_sigma": 2.0,
+    "word_spacing": 6.7
+  },
+  "guidance": "Based on proportions, not handwriting identity. Review spacing and ink in preview. Send only changes to tune_handwriting to apply.",
+  "measurements": {
+    "angle_sigma_rad": 0.02560807764530182,
+    "aspect": 0.8728991746902466,
+    "baseline_sigma_px": 2.8698625564575195,
+    "center_in_ink_box": [
+      0.502691924571991,
+      0.5107993483543396
+    ],
+    "gap_px": 51.0,
+    "horizontal_rise_deg": 1.5,
+    "ink_fraction": 0.2574860453605652,
+    "ink_rgb": [
+      43,
+      57,
+      71
+    ],
+    "median_height_px": 61.0,
+    "pitch_x_px": 99.75,
+    "pitch_y_px": 101.0,
+    "size_sigma_px": 1.29099440574646,
+    "stroke_px": 3.4103176593780518,
+    "vertical_tilt_deg": 0.0
+  },
+  "version": 1
+}

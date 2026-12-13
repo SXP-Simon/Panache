@@ -1,0 +1,26 @@
+{
+  "before": {
+    "zip_export_seconds": 5.0791,
+    "peak_working_set_bytes": 551657472,
+    "png_bytes": 156807,
+    "zip_bytes": 156915
+  },
+  "after": {
+    "zip_export_seconds": 1.1452,
+    "peak_working_set_bytes": 118706176,
+    "png_bytes": 151602,
+    "zip_bytes": 151710
+  },
+  "baseline": {
+    "zip_export_seconds": 4.9852,
+    "peak_working_set_bytes": 551477248,
+    "png_bytes": 156807,
+    "zip_bytes": 156915
+  },
+  "font_only": {
+    "zip_bytes": 152132,
+    "peak_working_set_bytes": 115593216,
+    "zip_export_seconds": 1.0451,
+    "png_bytes": 152024
+  }
+}

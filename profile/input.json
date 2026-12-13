@@ -1,0 +1,32 @@
+{
+  "markdown": "风轻轻吹过，小路旁的树绿了。\n我把书放在窗前，又写下一行。\n远处有人走来，身影渐渐清晰。\n今天的作业，还有三道练习题。",
+  "style": {
+    "font": "霞鹜文楷.ttf",
+    "font_size": 48,
+    "seed": 47,
+    "ink": "#243445"
+  },
+  "changes": {
+    "width": 1080,
+    "height": 394,
+    "line_spacing": 83,
+    "paper": "plain",
+    "top_margin": 12,
+    "bottom_margin": 10,
+    "left_margin": 34,
+    "right_margin": 24,
+    "word_spacing": 4,
+    "strikethrough_probability": 0
+  },
+  "after": {
+    "font": "李国夫手写体.ttf",
+    "font_size": 48.0,
+    "font_size_sigma": 0.9,
+    "ink": "#2b3947",
+    "ink_thickness": -0.1,
+    "line_spacing": 71.0,
+    "perturb_theta_sigma": 0.026,
+    "perturb_y_sigma": 2.0,
+    "word_spacing": 6.7
+  }
+}
