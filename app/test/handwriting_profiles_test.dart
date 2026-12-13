@@ -170,7 +170,7 @@ void main() {
     await tester.tap(find.byType(SimpleDialogOption));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
-    await tap('关闭');
+    await tester.tap(find.widgetWithText(TextButton, '关闭'));
     await tester.pumpAndSettle();
     await tap('编辑');
     await tester.enterText(find.byType(TextFormField).first, '课堂');

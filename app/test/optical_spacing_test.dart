@@ -47,6 +47,7 @@ void main() {
                   AppLocalizations.of(context)!,
                   SettingsFields(settings, 0, false, () => edits++),
                   null,
+                  null,
                 ),
               ),
             ),
