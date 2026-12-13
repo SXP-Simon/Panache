@@ -224,6 +224,26 @@ class MobileHandwritingApi extends HandwritingApi {
   }
 
   @override
+  Future<Map<String, dynamic>> measureHandwriting(
+    Upload file,
+    Map<String, String> fields,
+  ) async {
+    final paths = await stage({'file': file}, byteLimit: 16 * 1024 * 1024);
+    try {
+      return Map<String, dynamic>.from(
+        await call('measure_handwriting', fields: fields, files: paths) as Map,
+      );
+    } finally {
+      await removeUploads(paths);
+    }
+  }
+
+  @override
+  Future<void> cancelMeasurement(String id) async {
+    await call('cancel_measure_handwriting', id: id);
+  }
+
+  @override
   Future<Map<String, dynamic>> pdfPage(
     Upload file,
     int pageIndex,

@@ -10,6 +10,9 @@ import '../../models/handwriting_profile.dart';
 import '../../services/font_preview_loader.dart';
 import '../../services/workspace.dart';
 import 'profile_editor.dart';
+import 'measurement_page.dart';
+import 'profile_preview.dart';
+import '../../services/illustration_import.dart';
 
 class ProfilesPage extends StatefulWidget {
   const ProfilesPage({super.key, required this.workspace});
@@ -53,18 +56,47 @@ class _ProfilesPageState extends State<ProfilesPage> {
     }
   }
 
+  void measure([HandwritingProfile? previous]) {
+    Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MeasurementPage(workspace: w, previous: previous),
+      ),
+    );
+  }
+
+  Future<void> preview(HandwritingProfile item) async {
+    if (!await allowProfileUpload(context, w, image: false) || !mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(item.name),
+        scrollable: true,
+        content: SizedBox(
+          width: 540,
+          child: ProfilePreview(workspace: w, profile: item),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l.close)),
+        ],
+      ),
+    );
+  }
+
   Future<void> load() async {
     try {
       final selection = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['json'],
-        withData: true,
+        withData: false,
+        withReadStream: true,
       );
       if (!mounted || selection == null) return;
-      final bytes = selection.files.single.bytes;
-      if (bytes == null || bytes.length > HandwritingProfile.maxBytes) {
-        throw const FormatException();
-      }
+      final bytes = (await readIllustrationFile(
+        selection.files.single,
+        byteLimit: HandwritingProfile.maxBytes,
+      )).bytes;
+      if (!mounted) return;
       await edit(HandwritingProfile.parse(utf8.decode(bytes)));
     } on FormatException {
       if (mounted) notify(l.profileError);
@@ -239,6 +271,11 @@ class _ProfilesPageState extends State<ProfilesPage> {
                   icon: const Icon(Icons.edit_outlined),
                   label: Text(l.texEdit),
                 ),
+                TextButton.icon(
+                  onPressed: available ? () => preview(item) : null,
+                  icon: const Icon(Icons.border_color_outlined),
+                  label: Text(l.measurePreview),
+                ),
                 if (w.profiles.length > 1)
                   TextButton.icon(
                     onPressed: () => compare(item),
@@ -252,6 +289,11 @@ class _ProfilesPageState extends State<ProfilesPage> {
               title: Text(l.profileEdit),
               leading: const Icon(Icons.tune),
               children: [
+                ListTile(
+                  leading: const Icon(Icons.add_a_photo_outlined),
+                  title: Text(l.measureAgain),
+                  onTap: () => measure(item),
+                ),
                 ListTile(
                   leading: const Icon(Icons.sync),
                   title: Text(l.profileReplace),
@@ -310,6 +352,11 @@ class _ProfilesPageState extends State<ProfilesPage> {
                               spacing: 8,
                               children: [
                                 FilledButton.icon(
+                                  onPressed: () => measure(),
+                                  icon: const Icon(Icons.add_a_photo_outlined),
+                                  label: Text(l.measureStart),
+                                ),
+                                OutlinedButton.icon(
                                   onPressed: () => fromSettings(),
                                   icon: const Icon(Icons.add),
                                   label: Text(l.profileCurrent),

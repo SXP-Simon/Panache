@@ -29,6 +29,7 @@ class ApiEngineGateway implements EngineGateway, EngineCatalog {
       'preview_page': info.canPreviewPage,
       'fine_edit': info.canFineEdit,
       'local_fonts': info.canListLocalFonts,
+      'measure_handwriting': info.canMeasureHandwriting,
     },
   });
 

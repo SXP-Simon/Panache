@@ -65,9 +65,10 @@ class EngineInfo {
     this.canBlurPng = false,
     this.canPreviewPage = false,
     this.canListLocalFonts = false,
+    this.canMeasureHandwriting = false,
   });
   final String version;
-  final bool canCancel, canChooseTaskId;
+  final bool canCancel, canChooseTaskId, canMeasureHandwriting;
   final bool canFineEdit, canListLocalFonts, canBlurPng, canPreviewPage;
   factory EngineInfo.fromJson(Map<String, dynamic> value) {
     final capabilities = value['capabilities'];
@@ -79,6 +80,8 @@ class EngineInfo {
           capabilities is Map && capabilities['task_submission_id'] == true,
       canPreviewPage:
           capabilities is Map && capabilities['preview_page'] == true,
+      canMeasureHandwriting:
+          capabilities is Map && capabilities['measure_handwriting'] == true,
       canListLocalFonts:
           capabilities is Map && capabilities['local_fonts'] == true,
       canBlurPng: capabilities is Map && capabilities['export_blur'] == true,
