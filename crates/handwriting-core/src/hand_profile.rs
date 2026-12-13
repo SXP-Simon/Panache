@@ -1,11 +1,17 @@
-//! Descriptive statistics for a deskewed six-column, four-row writing sheet.
+//! Descriptive statistics from a guided grid, a printed sheet or unlabelled notes.
 //! Do not retain the sheet, reconstruct characters, or infer a writer's identity.
 use crate::{Cancellation, Error, Limits, Result, imaging};
 use image::RgbaImage;
 use serde::Serialize;
 
+mod analysis;
+mod notes;
+mod paper;
+pub use analysis::{Analysis, Candidate, Mode, Options};
+
 pub const LETTERS: [char; 6] = ['明', '月', '山', '河', '天', '地'];
-pub const MAX_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_PIXELS: u64 = 16_000_000;
 const ROWS: usize = 4;
 const COLS: usize = LETTERS.len();
 
@@ -25,6 +31,9 @@ struct Cell {
 
 #[derive(Serialize)]
 pub struct Profile {
+    pub samples: usize,
+    pub rows: usize,
+    pub rectified: bool,
     pub aspect: f32,
     pub ink_fraction: f32,
     pub stroke_px: f32,
@@ -63,7 +72,7 @@ fn ink(pixel: &image::Rgba<u8>) -> bool {
 
 fn invalid() -> Error {
     Error::new(
-        "invalid_parameter",
+        "invalid_sample",
         "Expected four rows of 明月山河天地 on a plain light sheet, one centered character per cell",
     )
 }
@@ -170,15 +179,55 @@ fn measure(image: &RgbaImage, x0: u32, y0: u32, w: u32, h: u32) -> Result<Cell> 
 
 impl Profile {
     pub fn read(bytes: &[u8], cancel: &Cancellation) -> Result<Self> {
+        Self::read_mode(bytes, Mode::Sheet, &Limits::default(), cancel)
+    }
+
+    pub fn read_mode(
+        bytes: &[u8],
+        mode: Mode,
+        limits: &Limits,
+        cancel: &Cancellation,
+    ) -> Result<Self> {
+        cancel.check()?;
+        if bytes.len() > MAX_BYTES.min(limits.max_file_bytes) {
+            return Err(Error::new("upload_limit", "笔迹图片过大"));
+        }
+        if !matches!(
+            image::guess_format(bytes),
+            Ok(image::ImageFormat::Png | image::ImageFormat::Jpeg)
+        ) {
+            return Err(Error::new("invalid_image", "请选择 PNG 或 JPEG 图片"));
+        }
         let image = imaging::decode(
             bytes,
             &Limits {
                 max_file_bytes: MAX_BYTES,
-                max_pixels: 4_000_000,
+                max_pixels: MAX_PIXELS.min(limits.max_pixels),
                 ..Limits::default()
             },
-        )?
-        .into_rgba8();
+        )?;
+        cancel.check()?;
+        if image.width().min(image.height()) < 96 || image.width().max(image.height()) > 16384 {
+            return Err(invalid());
+        }
+        let image = if image.width().max(image.height()) > 2304 {
+            image.thumbnail(2304, 2304)
+        } else {
+            image
+        };
+        let mut image = image.into_rgba8();
+        let mut rectified = false;
+        if mode != Mode::Guided {
+            paper::normalize(&mut image, cancel)?;
+            if mode == Mode::Notes {
+                return notes::read(image, cancel);
+            }
+            if let Some(warped) = paper::rectify(&image, cancel)? {
+                image = warped;
+                rectified = true;
+            }
+            paper::remove_grid(&mut image, rectified);
+        }
         let w = image.width() / COLS as u32;
         let h = image.height() / ROWS as u32;
         if !(48..=384).contains(&w)
@@ -194,7 +243,6 @@ impl Profile {
                 cells.push(measure(&image, col as u32 * w, row as u32 * h, w, h)?);
             }
         }
-        let med = |f: fn(&Cell) -> f32| median(cells.iter().map(f));
         let step = |stride: usize, axis: usize| {
             median(
                 cells
@@ -220,7 +268,40 @@ impl Profile {
             }
             (sum / (COLS * (ROWS - 1)) as f32).sqrt()
         };
-        Ok(Self {
+        let gap = median(cells.chunks_exact(COLS).flat_map(|row| {
+            row.windows(2)
+                .map(|p| p[1].center[0] - p[0].center[0] - (p[0].width + p[1].width) / 2.)
+        }));
+        let variation = [
+            sigma(|c| c.bottom, pitch_y_px),
+            sigma(|c| c.height, 0.),
+            sigma(|c| c.tilt, 0.),
+        ];
+        Ok(Self::summarize(
+            &cells,
+            ROWS,
+            rectified,
+            [pitch_x_px, pitch_y_px],
+            gap,
+            variation,
+            true,
+        ))
+    }
+
+    fn summarize(
+        cells: &[Cell],
+        rows: usize,
+        rectified: bool,
+        pitch: [f32; 2],
+        gap: f32,
+        variation: [f32; 3],
+        labelled: bool,
+    ) -> Self {
+        let med = |f: fn(&Cell) -> f32| median(cells.iter().map(f));
+        Self {
+            samples: cells.len(),
+            rows,
+            rectified,
             aspect: med(|c| c.width / c.height),
             ink_fraction: med(|c| c.coverage),
             stroke_px: med(|c| c.thickness),
@@ -230,18 +311,15 @@ impl Profile {
             }),
             vertical_tilt_deg: med(|c| c.tilt).to_degrees(),
             horizontal_rise_deg: med(|c| c.rise).to_degrees(),
-            pitch_x_px,
-            pitch_y_px,
-            gap_px: median(cells.chunks_exact(COLS).flat_map(|row| {
-                row.windows(2)
-                    .map(|p| p[1].center[0] - p[0].center[0] - (p[0].width + p[1].width) / 2.)
-            })),
-            baseline_sigma_px: sigma(|c| c.bottom, pitch_y_px),
-            size_sigma_px: sigma(|c| c.height, 0.),
-            angle_sigma_rad: sigma(|c| c.tilt, 0.),
+            pitch_x_px: pitch[0],
+            pitch_y_px: pitch[1],
+            gap_px: gap,
+            baseline_sigma_px: variation[0],
+            size_sigma_px: variation[1],
+            angle_sigma_rad: variation[2],
             median_height_px: med(|c| c.height),
-            cells,
-        })
+            cells: if labelled { cells.to_vec() } else { Vec::new() },
+        }
     }
 
     /// Fit one scale across all six letters, using bounding boxes only.
@@ -259,8 +337,16 @@ impl Profile {
                 return None;
             }
             advances.push(f32::from(font.glyph_hor_advance(id)?) / em);
-            for cell in self.cells.iter().skip(col).step_by(COLS) {
-                ratios.extend([cell.width * em / w, cell.height * em / h]);
+            if self.cells.is_empty() {
+                // Notes have no assigned characters. Compare aggregate proportions only.
+                ratios.extend([
+                    self.median_height_px * self.aspect * em / w,
+                    self.median_height_px * em / h,
+                ]);
+            } else {
+                for cell in self.cells.iter().skip(col).step_by(COLS) {
+                    ratios.extend([cell.width * em / w, cell.height * em / h]);
+                }
             }
         }
         let scale = median(ratios.iter().copied());
