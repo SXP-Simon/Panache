@@ -169,6 +169,12 @@ class _ProfilesPageState extends State<ProfilesPage> {
     );
     if (!mounted || other == null) return;
     final zh = Localizations.localeOf(context).languageCode == 'zh';
+    String? pressure(HandwritingProfile p) =>
+        switch (p.changes['math_pen_dynamics']) {
+          true => l.profileOn,
+          false => l.profileOff,
+          _ => null,
+        };
     TableRow row(String label, String? a, String? b) => TableRow(
       children: [
         for (final value in [label, a, b])
@@ -195,6 +201,16 @@ class _ProfilesPageState extends State<ProfilesPage> {
               row('', item.name, other.name),
               row(l.font, item.font, other.font),
               row(l.profileColor, item.ink, other.ink),
+              row(l.mathPenDynamics, pressure(item), pressure(other)),
+              for (final (key, label) in [
+                ('writing_rhythm', l.writingRhythm),
+                ('optical_spacing', l.opticalSpacing),
+              ])
+                row(
+                  '$label (%)',
+                  item.changes[key]?.toString(),
+                  other.changes[key]?.toString(),
+                ),
               row(
                 l.handTitle,
                 item.samples?.forms.toString(),

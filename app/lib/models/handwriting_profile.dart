@@ -62,6 +62,9 @@ class HandwritingProfile {
     return HandwritingProfile.create(name, {
       'font': ?s.font,
       'ink': '#$rgb',
+      'writing_rhythm': s.writingRhythm,
+      'optical_spacing': s.opticalSpacing,
+      'math_pen_dynamics': s.mathPenDynamics,
       for (final p in fields) p.key: num.parse(s.values[p.key]!),
       if (s.handSamples != null)
         'hand_samples': jsonDecode(s.handSamples!.encoded),
@@ -79,6 +82,12 @@ class HandwritingProfile {
       if (key == 'hand_samples') {
         samples = HandSamples.parse(jsonEncode(value));
         if (samples == null) throw const FormatException();
+      } else if (key == 'writing_rhythm' || key == 'optical_spacing') {
+        if (value is! int || value < 0 || value > 100) {
+          throw const FormatException();
+        }
+      } else if (key == 'math_pen_dynamics') {
+        if (value is! bool) throw const FormatException();
       } else if (key == 'ink') {
         if (value is! String || !RegExp(r'^#[a-fA-F0-9]{6}$').hasMatch(value)) {
           throw const FormatException();
@@ -133,6 +142,9 @@ class HandwritingProfile {
 
   void apply(Settings s) {
     s.handSamples = samples;
+    if (changes['writing_rhythm'] case final int v) s.writingRhythm = v;
+    if (changes['optical_spacing'] case final int v) s.opticalSpacing = v;
+    if (changes['math_pen_dynamics'] case final bool v) s.mathPenDynamics = v;
     if (font != null) s.font = font;
     if (ink case final color?) {
       final rgb = [
