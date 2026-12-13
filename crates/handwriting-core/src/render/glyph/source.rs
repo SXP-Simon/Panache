@@ -34,6 +34,11 @@ impl Glyphs<'_> {
         }
 
         let variant = gesture.map(|g| g.hand);
+        if self.written_kappas
+            && let Some(letter) = greek::neat_kappa(self.book.primary(), c, size)
+        {
+            return self.pen.draw_greek(letter, size, None);
+        }
         let font_char = match greek::source(
             self.book.primary(),
             c,

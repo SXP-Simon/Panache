@@ -3,6 +3,13 @@
 use super::{Glyph, MathPen, Stroke, quadratic_stroke};
 use crate::Result;
 
+#[rustfmt::skip]
+pub(super) const SMALL_SCRIPT_KAPPA: &[Stroke] = &[
+    &[(-3, -85), (9, -100), (15, -87), (16, -44), (16, -1)],
+    &[(16, -47), (53, -60), (84, -94)],
+    &[(16, -47), (47, -55), (62, -26), (78, 2), (99, -8)],
+];
+
 const THETA_OVAL: Stroke = &[
     (51, -97),
     (18, -104),
@@ -122,11 +129,7 @@ impl MathPen {
             ]),
             // At script sizes the eye can fill in. Keep the tall stem and
             // write the two arms to its right, with a short entry and exit.
-            'ϰ' if size <= 24. => (self.lower, 1.02, &[
-                &[(-3, -85), (9, -100), (15, -87), (16, -44), (16, -1)],
-                &[(16, -47), (53, -60), (84, -94)],
-                &[(16, -47), (47, -55), (62, -26), (78, 2), (99, -8)]
-            ]),
+            'ϰ' if size <= 24. => (self.lower, 1.02, SMALL_SCRIPT_KAPPA),
             'ϰ' => (self.lower, 0.96, &[
                 &[(0, -77), (14, -94), (21, -70), (26, -47), (11, -1)],
                 // Turn back through a small eye at the joint; a pair of bare
@@ -283,6 +286,39 @@ mod tests {
             })
             .max()
             .unwrap_or(0)
+    }
+
+    #[test]
+    fn neat_kappas_keep_their_join_and_preserve_the_paper_face() {
+        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets");
+        for name in ["李国夫手写体", "青叶手写体", "云烟体", "霞鹜文楷"] {
+            let bytes = fs::read(directory.join(format!("{name}.ttf"))).unwrap();
+            let book = FontBook::new(&bytes, &[]).unwrap();
+            let mut neat = Glyphs::new(&book);
+            for size in [18., 24., 36., 64.] {
+                let ordinary = neat.glyph('κ', size).unwrap();
+                let script = neat.glyph('ϰ', size).unwrap();
+                assert_ne!(ordinary.mask, script.mask, "{name} {size}");
+                for (c, glyph) in [('κ', ordinary), ('ϰ', script)] {
+                    assert!(
+                        glyph.ink && glyph.mask.iter().any(|&a| a >= 128),
+                        "{name} {size} {c}"
+                    );
+                    if name != "李国夫手写体" && crate::fonts::visible_glyph(book.primary(), c)
+                    {
+                        let raw = Glyphs::rasterize_font_glyph(book.primary(), c, size).unwrap();
+                        assert_eq!((glyph.mask, glyph.advance), (raw.mask, raw.advance));
+                    } else {
+                        let holes = enclosed_spaces(&glyph.mask);
+                        if size >= 36. {
+                            assert_eq!(holes > 0, c == 'ϰ', "{name} {size} {c}");
+                        } else {
+                            assert_eq!(holes, 0, "{name} {size} {c}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

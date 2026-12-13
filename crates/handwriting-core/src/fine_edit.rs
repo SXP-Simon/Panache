@@ -167,6 +167,7 @@ impl Adjustments {
 // Fine19 keeps the drawn single strokes of loose ξ, ζ and ν together during placement.
 // Fine20 changes only the strokes of handwritten boxes.
 // Fine21 adds font-weighted matrix delimiters and written neat radical/fraction paths.
+// Fine25 gives neat kappa and its cursive variant their own fallback pen strokes.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -189,6 +190,7 @@ pub(crate) enum LayoutVersion {
     Fine19,
     Fine20,
     Fine21,
+    Fine25,
 }
 
 impl LayoutVersion {
@@ -216,6 +218,7 @@ impl LayoutVersion {
             Self::Fine19 => b"panache-fine-19\0",
             Self::Fine20 => b"panache-fine-20\0",
             Self::Fine21 => b"panache-fine-21\0",
+            Self::Fine25 => b"panache-fine-25\0",
         }
     }
 
@@ -251,7 +254,7 @@ impl LayoutVersion {
                 ]
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
-            for version in [Self::Fine21, Self::Fine20, current_math]
+            for version in [Self::Fine25, Self::Fine21, Self::Fine20, current_math]
                 .into_iter()
                 .chain(older.iter().copied())
             {
@@ -259,6 +262,18 @@ impl LayoutVersion {
                     return version;
                 }
             }
+        }
+        if p.math_writing_style == crate::MathWritingStyle::Neat
+            && (text.contains(['κ', 'ϰ'])
+                || has_tex_command(text, &["kappa", "varkappa"])
+                || (text.contains('⟦')
+                    && text.split(r"\u").skip(1).any(|tail| {
+                        tail.get(..4).is_some_and(|code| {
+                            code.eq_ignore_ascii_case("03ba") || code.eq_ignore_ascii_case("03f0")
+                        })
+                    })))
+        {
+            return Self::Fine25;
         }
         if text.contains(['⟦', '√', '∛', '∜'])
             || has_tex_command(text, &["sqrt"])
@@ -295,7 +310,7 @@ impl LayoutVersion {
     }
 
     pub(crate) fn math_layout(self, text: &str, p: &Parameters) -> Self {
-        if matches!(self, Self::Fine20 | Self::Fine21) {
+        if self >= Self::Fine20 {
             Self::current_math(text, p)
         } else {
             self
@@ -476,6 +491,40 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
 #[cfg(test)]
 mod layout_version_tests {
     use super::*;
+
+    #[test]
+    fn neat_kappas_use_new_layout_only_without_a_saved_key() {
+        let mut p = Parameters {
+            fine_edit: true,
+            ..Default::default()
+        };
+        for text in [
+            "κ",
+            "T_(ϰ)",
+            r#"⟦ matrix: "a\u03BA" ; "b\u03f0" ⟧"#,
+            r"\begin{circuitikz}\draw (0,0) to[R,l=$\varkappa$] (2,0);\end{circuitikz}",
+        ] {
+            assert!(
+                LayoutVersion::for_document(text, &p) == LayoutVersion::Fine25,
+                "{text}"
+            );
+            for version in [
+                LayoutVersion::Fine11,
+                LayoutVersion::Fine20,
+                LayoutVersion::Fine21,
+            ] {
+                p.fine_edits = Some(Adjustments {
+                    key: layout_key(text, &p, version.prefix()),
+                    glyphs: vec![],
+                });
+                assert!(LayoutVersion::for_document(text, &p) == version);
+                p.fine_edits = None;
+            }
+        }
+        assert!(LayoutVersion::for_document("Κ k u", &p) == LayoutVersion::Fine11);
+        p.math_writing_style = crate::MathWritingStyle::Loose;
+        assert!(LayoutVersion::for_document("κ ϰ", &p) == LayoutVersion::Fine19);
+    }
 
     #[test]
     fn changed_slash_scripts_select_fine21_for_loose_drafts() {

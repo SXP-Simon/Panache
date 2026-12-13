@@ -12,6 +12,9 @@ pub(in crate::render::glyph) enum Letter {
     Mu,
     Delta,
     Alpha,
+    Kappa,
+    ScriptKappa,
+    SmallScriptKappa,
     Beta,
     Pi,
     Theta,
@@ -36,6 +39,16 @@ pub(in crate::render::glyph) enum Letter {
 pub(in crate::render::glyph) enum GlyphSource {
     Font(char),
     Pen(Letter),
+}
+
+pub(in crate::render::glyph) fn neat_kappa(font: &Font, c: char, size: f32) -> Option<Letter> {
+    let letter = match c {
+        'κ' => Letter::Kappa,
+        'ϰ' if size <= 24. => Letter::SmallScriptKappa,
+        'ϰ' => Letter::ScriptKappa,
+        _ => return None,
+    };
+    (is_li_guofu(font) || !visible_glyph(font, c)).then_some(letter)
 }
 
 pub(in crate::render::glyph) fn source(
@@ -196,6 +209,20 @@ impl Letter {
                   (5, 7), (36, -4), (72, -15), (92, -98)],
                 &[(79, -80), (72, -43), (82, -13), (89, 6), (105, -6)],
             ]),
+            Self::Kappa => (0.89, &[
+                &[(10, -96), (11, -56), (7, -2)],
+                &[(82, -94), (50, -62), (9, -42)],
+                &[(27, -52), (48, -20), (80, -3)],
+            ]),
+            // Return through a rounded eye where the two arms meet the stem.
+            Self::ScriptKappa => (1.08, &[
+                &[(1, -82), (20, -102), (21, -77), (23, -42), (10, -1)],
+                &[(103, -91), (87, -105), (72, -82), (47, -39), (20, -41),
+                  (14, -67), (42, -74), (67, -78), (58, -56), (49, -38), (22, -41),
+                  (47, -45), (61, -21), (77, 6), (101, -8)],
+            ]),
+            // Below text size, use the quick form's open joint to avoid a solid dot.
+            Self::SmallScriptKappa => (1.02, quick::SMALL_SCRIPT_KAPPA),
             Self::Beta => (0.72, &[
                 &[(5, 31), (9, -38), (17, -77), (22, -106), (44, -101),
                   (73, -97), (62, -71), (54, -49), (27, -50),
