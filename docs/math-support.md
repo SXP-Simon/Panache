@@ -132,3 +132,24 @@ Markdown 清洗和 LaTeX 转换保留整段电路源码，由 Rust 引擎直接�
 过大、未闭合和解析预算以外的电路也保留原文。复杂图形可继续用插图功能加入已有图片。
 
 完整源码保留测试位于 `app/test/circuit_source_test.dart`，引擎的解析、几何和实际绘图用例位于 `crates/handwriting-core/`；新元件需同时验证源文边界、拓扑和最终墨迹。
+
+## 算法流程图
+
+在 `[flowchart]` 模式下，用 `node[ellipse]` 标记开始和结束，`node[rectangle]` 表示处理步骤，`node[diamond]` 表示判断。箭头的坐标写节点中心，绘制时会自动截到边框。请给节点和转折点留出间距。下面的例子取两个数的较大值。
+
+```tex
+\begin{circuitikz}[flowchart]
+\draw (0,0) node[ellipse]{开始};
+\draw (0,-2) node[rectangle]{输入 a 和 b};
+\draw (0,-4.3) node[diamond]{a ≥ b};
+\draw (-3.5,-7) node[rectangle]{输出 a};
+\draw (3.5,-7) node[rectangle]{输出 b};
+\draw (0,-9.5) node[ellipse]{结束};
+\draw[->] (0,0) -- (0,-2);
+\draw[->] (0,-2) -- (0,-4.3);
+\draw[->] (0,-4.3) -- (-3.5,-7) node[midway,left]{是};
+\draw[->] (0,-4.3) -- (3.5,-7) node[midway,right]{否};
+\draw[->] (-3.5,-7) -- (0,-9.5);
+\draw[->] (3.5,-7) -- (0,-9.5);
+\end{circuitikz}
+```

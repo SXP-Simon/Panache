@@ -46,7 +46,7 @@ async def verify(client):
 
     # A real Markdown worker passes the opt-in graph, including conditions, to Rust as one drawing.
     chart = r"""\begin{circuitikz}[flowchart]
-\draw (0,0) node[rectangle]{B2};
+\draw (0,0) node[ellipse]{B2};
 \draw (3,-1) node[diamond]{B3};
 \draw[->] (0,0) -- (3,-1) node[midway,above]{i ≤ 10};
 \draw[->] (3,-1) -- (3,-2.6) -- (-1.4,-2.6) |- (0,0);

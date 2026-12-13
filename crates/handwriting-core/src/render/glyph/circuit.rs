@@ -325,7 +325,7 @@ impl Glyphs<'_> {
         for decoration in &circuit.decorations {
             let p = decoration.point;
             match decoration.kind.as_str() {
-                "circle" | "rectangle" | "diamond" => {}
+                "circle" | "ellipse" | "rectangle" | "diamond" => {}
                 "circ" => draw.dot(p, false),
                 "ocirc" => draw.dot(p, true),
                 "ground" => {
@@ -401,7 +401,7 @@ impl Glyphs<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn drawing(scale: f32) -> Drawing {
+    pub(super) fn drawing(scale: f32) -> Drawing {
         Drawing {
             paths: Vec::new(),
             scale,

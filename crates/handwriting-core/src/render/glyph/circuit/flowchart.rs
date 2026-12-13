@@ -69,6 +69,7 @@ fn stroke_section(pixels: &[u8], width: usize, height: usize) -> Option<f32> {
 
 enum Shape {
     Circle,
+    Ellipse,
     Rectangle,
     Diamond,
 }
@@ -93,6 +94,7 @@ pub(super) fn nodes(
     for node in &circuit.decorations {
         let shape = match node.kind.as_str() {
             "circle" => Shape::Circle,
+            "ellipse" => Shape::Ellipse,
             "rectangle" => Shape::Rectangle,
             "diamond" => Shape::Diamond,
             _ => continue,
@@ -113,6 +115,8 @@ pub(super) fn nodes(
                 let r = w.hypot(h);
                 (r, r)
             }
+            // The padded label corners lie on the ellipse at normalized coordinates ±1/√2.
+            Shape::Ellipse => (w * std::f32::consts::SQRT_2, h * std::f32::consts::SQRT_2),
             Shape::Rectangle => (w, h),
             Shape::Diamond => (2. * w, 2. * h),
         };
@@ -137,7 +141,7 @@ impl Frame {
         let (dx, dy) = (towards.0 - self.center.0, towards.1 - self.center.1);
         let (x, y) = (dx.abs() / self.half_width, dy.abs() / self.half_height);
         let divisor = match self.shape {
-            Shape::Circle => x.hypot(y),
+            Shape::Circle | Shape::Ellipse => x.hypot(y),
             Shape::Rectangle => x.max(y),
             Shape::Diamond => x + y,
         };
@@ -147,11 +151,11 @@ impl Frame {
     pub(super) fn outline(&self, draw: &mut Drawing) {
         let Point(x, y) = self.center;
         let (w, h) = (self.half_width, self.half_height);
-        if let Shape::Circle = self.shape {
-            // 在斜向箭头与圆的交点也采样，确保圆弧和箭尖共享同一像素。
+        if matches!(self.shape, Shape::Circle | Shape::Ellipse) {
+            // 把纵轴拉伸到与横轴等长，在圆上求斜向箭头的接点角度。
             let mut angles: Vec<_> = (0..48).map(|i| TAU * i as f32 / 48.).collect();
             for p in &draw.contacts {
-                let (dx, dy) = (p.0 - x, p.1 - y);
+                let (dx, dy) = (p.0 - x, (p.1 - y) * (w / h));
                 if (dx.hypot(dy) - w).abs() < 0.0001 {
                     angles.push(dy.atan2(dx).rem_euclid(TAU));
                 }
@@ -268,6 +272,29 @@ mod tests {
                     .count();
                 assert_eq!(solid_width, measured.round() as usize, "{font} {size}");
             }
+        }
+    }
+
+    #[test]
+    fn diagonal_arrows_meet_the_ellipse_at_their_exact_ink_endpoints() {
+        let node = Frame {
+            shape: Shape::Ellipse,
+            center: Point(0., 0.),
+            half_width: 2.,
+            half_height: 0.75,
+        };
+        let mut draw = super::super::tests::drawing(115.);
+        for target in [Point(-3., 4.), Point(2., -3.), Point(6., 1.), Point(0., 4.)] {
+            let p = node.boundary(target);
+            assert!(((p.0 / 2.).hypot(p.1 / 0.75) - 1.).abs() < 1e-5);
+            assert!((p.0 * target.1 - p.1 * target.0).abs() < 1e-5);
+            draw.contacts.push(p);
+        }
+        node.outline(&mut draw);
+        let path = &draw.paths[0].0;
+        assert_eq!(path.first(), path.last());
+        for &p in &draw.contacts {
+            assert!(path.contains(&draw.point(p)), "missing {p:?}");
         }
     }
 
