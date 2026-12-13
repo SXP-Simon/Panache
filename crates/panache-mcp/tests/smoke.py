@@ -436,6 +436,7 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
                 "plan_cleanup",
                 "apply_cleanup",
                 "list_fonts",
+                "measure_handwriting",
                 "describe_controls",
                 "tune_handwriting",
                 "adjust_glyphs",

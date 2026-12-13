@@ -376,3 +376,13 @@ uv run --script crates/panache-mcp/tests/review_pin.py target/release/panache-mc
 ### 汉字笔迹包
 
 用 `tune_handwriting.hand_samples_path` 导入用户指定的本地笔迹包。草稿保留轨迹副本，回读仅返回计数。[交换格式与隐私](../../docs/hand-samples.md)。
+
+### 个人笔迹参数
+
+下载并打印[采集表](../../docs/hand-profile.html)，或在浅色纸上均匀写四行「明月山河天地」。每行六个等宽格，每格一个字，四周留白，不加深色格线。先校正透视，只裁出 6 × 4 的书写区，每格宽高在 48–384 像素之间，格高为格宽的 0.65–1.65 倍。使用 4 MiB 以内、最多 400 万像素的 PNG 或 JPEG。
+
+用本机 `measure_handwriting` 读取用户选定的图片绝对路径 `path`，可传入目标字号 `target_size`（16–180 px，默认 48）。不写草稿、不保留原图。只把结果里的 `changes` 连同已有的 `draft_id` 和 `expected_revision` 交给 `tune_handwriting`。先预览检查行尾、字间留白和纸面墨色。在已有横线或校正过的纸上，可省去 `line_spacing` 以沿用原来的行距。
+
+- `measurements` 返回采集像素下的字高、宽高比、框内重心、填充率、近似笔宽、颜色、行列间距与起伏。倾斜与横画上扬来自 ±12° 的投影搜索，正值分别表示上端向右和右端向上。正文只使用角度的波动量。
+- `candidates` 比较最多 32 款随包字体的同字外框，按统一缩放后的相对误差由小到大返回最多三款。只比较比例，不识别作者、文字内容或笔顺。字号和间距以首选字体换算，字距对方格留白做衰减。
+- `changes` 是可复用的起始参数。阴影、透视、写错字或触碰格线都会影响结果。样本无法推导未写过的字形。
