@@ -331,6 +331,13 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 
 需要验收指引时，调用 `read_rsi_policy({"policy_id":"pilot-v1","include_evidence_guide":true})`，并记录响应的 `evidence_guide.version`。回放时传入 `evidence_guide_version` 可读取同一版。按任务选择 `checks` 中的项目，例如按 `formula_rendering` 从原尺寸成稿读回分式，按 `mixed_content_projection` 对照图表两端与附近纸纹，按 `focus_and_contrast` 检查不同区域的纸色和笔迹。将调用参数补上实际稿号、候选版本和节页，裁区按 `region_from` 取得。[实拍作业指引](evidence-guide-v2.json) · [首版指引](evidence-guide-v1.json)
 
+### 连续书写节奏
+
+在断行后的连续汉字中，基线和字距缓慢起伏，逐字行距扰动会相应减弱。遇到标点、其他文字或换行后重新起笔。建稿时传 `style.writing_rhythm=70`，或用 `tune_handwriting` 传 `changes={"writing_rhythm":70}`。取值为 0 到 100 的整数，默认为 0（关闭）。传 `null` 恢复建稿时的设置。可用 `describe_controls(group="variation", draft_id=...)` 查看当前值。沿用原有换行，跳过方格纸、等宽排版和结构化公式。保持种子和排版参数一致可复现。
+### 光学字距
+
+根据相邻字形每行实际墨迹的边缘和留白调整中文、标点和中英文交界处的间隔。在建稿时传 `style.optical_spacing=70`，或用 `tune_handwriting` 传 `changes={"optical_spacing":70}`。取值为 0 到 100 的整数，默认为 0（关闭）。传 `null` 恢复建稿时的设置。可用 `describe_controls(group="layout", draft_id=...)` 查看当前值。沿用原有换行，跳过方格纸、等宽排版和结构化公式。
+
 ## 验证
 
 构建后可用官方 Python MCP 客户端跑一次 stdio 端到端测试。`--out` 可选，用于保留诗稿的预览和 PDF；`--rsi` 另验开启模式。先构建并指定 Markdown worker，避免服务在初始化前退出。

@@ -46,6 +46,40 @@ void main() {
     old.restore({});
     expect(old.toJson(), isNot(contains('hand_samples')));
   });
+  test('old drafts keep their pen until a new pack is attached', () {
+    final pack = HandSamples.add(null, '一', [
+      [
+        [0, 500],
+        [900, 500],
+      ],
+    ])!;
+    final settings = Settings()..restore({'hand_samples': pack.encoded});
+    expect(settings.toJson(), isNot(contains('sample_blending')));
+    expect(
+      settings.form('一', preview: true, pdf: false),
+      isNot(contains('sample_blending')),
+    );
+    settings
+      ..handSamples = pack
+      ..mathPenDynamics = true
+      ..writingRhythm = 62
+      ..opticalSpacing = 72;
+    final restored = Settings()..restore(settings.toJson());
+    for (final (preview, pdf) in [
+      (true, false),
+      (false, false),
+      (false, true),
+    ]) {
+      final wire = restored.form('一', preview: preview, pdf: pdf);
+      expect(wire['hand_samples'], pack.encoded);
+      expect(wire['sample_blending'], 'true');
+      expect(wire['writing_rhythm'], '62');
+      expect(wire['optical_spacing'], '72');
+      expect(wire['math_pen_dynamics'], 'true');
+    }
+    restored.handSamples = null;
+    expect(restored.toJson(), isNot(contains('sample_blending')));
+  });
   testWidgets('capture separate strokes, undo and save', (tester) async {
     final gallery = Platform.environment['PANACHE_SAMPLE_GALLERY'];
     tester.view.physicalSize = const Size(390, 720);

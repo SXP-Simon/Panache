@@ -76,13 +76,22 @@ pub struct Style {
     pub font_size: u8,
     /// Use for a school assignment, with or without a paper photo. Selects homework layout and its handwriting defaults.
     pub homework: bool,
+    /// Balance the gaps between Chinese characters, punctuation and Latin text using visible ink contours. Off at zero (default).
+    #[schemars(range(min = 0, max = 100))]
+    pub optical_spacing: u8,
     /// Slightly vary letter size and tilt. Defaults on for new homework. Use false for the usual, steadier variation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relaxed_handwriting: Option<bool>,
+    /// Add correlated baseline and spacing changes within runs of Chinese characters. Reset at punctuation and line breaks. Off at zero (default).
+    #[schemars(range(min = 0, max = 100))]
+    pub writing_rhythm: u8,
     /// Math symbols, operators, Greek letters and radicals. Choose loose for scratch calculations
     /// or hurried lecture notes, neat (default) for a clean copy or handout.
     /// Independent of relaxed_handwriting, which varies overall letter size and tilt.
     pub math_writing_style: handwriting_core::MathWritingStyle,
+    /// Simulate pen pressure along drawn math strokes. Off by default. Font outlines are unchanged.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub math_pen_dynamics: bool,
     /// Use the manuscript pen color, opacity, thickness and softness for embedded illustrations.
     /// New homework enables this by default. Existing labels inside the image keep their drawn shapes.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -105,8 +114,11 @@ impl Default for Style {
             transparent_background: false,
             font_size: 34,
             homework: false,
+            optical_spacing: 0,
             relaxed_handwriting: None,
+            writing_rhythm: 0,
             math_writing_style: Default::default(),
+            math_pen_dynamics: false,
             illustration_uses_pen: None,
             seed: u32::from_le_bytes(Uuid::new_v4().as_bytes()[..4].try_into().unwrap()),
         }

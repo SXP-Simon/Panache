@@ -18,6 +18,7 @@ pub fn sample_summary(value: &Value) -> Value {
 pub fn summary(controls: &Changes) -> Changes {
     controls
         .iter()
+        .filter(|(k, _)| k.as_str() != "sample_blending")
         .map(|(k, v)| {
             (
                 k.clone(),
@@ -113,6 +114,15 @@ pub fn merge(current: &Changes, patch: &Changes, fonts: &[String]) -> Result<Cha
         }
         next.insert(name.clone(), value.clone());
     }
+    // Version the renderer when attaching a pack, never on unrelated edits
+    // or replay. The exchange file itself stays portable and unmodified.
+    if let Some(pack) = patch.get("hand_samples") {
+        if pack.is_null() {
+            next.remove("sample_blending");
+        } else {
+            next.insert("sample_blending".into(), Value::Bool(true));
+        }
+    }
     Ok(next)
 }
 
@@ -120,10 +130,13 @@ pub fn parameters(draft: &Snapshot<'_>, section: u32, changes: &Changes) -> Resu
     let style = &draft.style;
     let size = f32::from(style.font_size);
     let mut params = Parameters {
+        sample_blending: false,
         width: Some(794),
         height: Some(1123),
         font_size: size,
+        optical_spacing: style.optical_spacing,
         line_spacing: (size * 1.65).round(),
+        writing_rhythm: style.writing_rhythm,
         left_margin: 65.,
         right_margin: 65.,
         top_margin: 62.,
@@ -132,6 +145,7 @@ pub fn parameters(draft: &Snapshot<'_>, section: u32, changes: &Changes) -> Resu
         ink_thickness: style.ink_thickness.unwrap_or_default(),
         transparent_background: style.transparent_background,
         math_writing_style: style.math_writing_style,
+        math_pen_dynamics: style.math_pen_dynamics,
         illustration_uses_pen: style.illustration_uses_pen.unwrap_or(false),
         strikethrough_probability: 0.,
         perturb_x_sigma: 1.,
@@ -223,6 +237,23 @@ pub fn parameters(draft: &Snapshot<'_>, section: u32, changes: &Changes) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_importing_a_pack_enables_the_new_sample_renderer() -> Result<()> {
+        let pack = serde_json::from_str(include_str!(
+            "../../../examples/handwriting/demo.panache-hand.json"
+        ))?;
+        let old = Changes::from_iter([("hand_samples".into(), pack)]);
+        let patch = Changes::from_iter([("writing_rhythm".into(), json!(30))]);
+        let unchanged = merge(&old, &patch, &[])?;
+        assert!(!unchanged.contains_key("sample_blending"));
+        let fresh = merge(&unchanged, &old, &[])?;
+        assert_eq!(fresh["sample_blending"], true);
+        assert_eq!(summary(&fresh), summary(&unchanged));
+        let remove = Changes::from_iter([("hand_samples".into(), Value::Null)]);
+        assert_eq!(merge(&fresh, &remove, &[])?, patch);
+        Ok(())
+    }
 
     #[test]
     fn equivalent_numbers_keep_the_stored_representation() -> Result<()> {

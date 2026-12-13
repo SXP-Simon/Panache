@@ -11,7 +11,14 @@ enum MathWritingStyle { neat, loose }
 
 class Settings {
   Settings();
-  HandSamples? handSamples;
+  HandSamples? _handSamples;
+  bool _sampleBlending = false;
+  HandSamples? get handSamples => _handSamples;
+  set handSamples(HandSamples? pack) {
+    _handSamples = pack;
+    _sampleBlending = pack != null;
+  }
+
   PngBlur pngBlur = PngBlur();
 
   /// A portrait exercise-book page sized for comfortable mobile previews.
@@ -64,9 +71,12 @@ class Settings {
   }
 
   bool strikethroughEnabled = false;
+  int writingRhythm = 0;
+  int opticalSpacing = 0;
   String fill = '(0, 0, 0, 255)';
   String layoutStyle = 'standard';
   MathWritingStyle mathWritingStyle = MathWritingStyle.neat;
+  bool mathPenDynamics = false;
   String? font;
   String? latinFont;
   int latinScale = 100;
@@ -110,12 +120,14 @@ class Settings {
 
   Map<String, dynamic> toJson() => {
     if (handSamples != null) 'hand_samples': handSamples!.encoded,
+    if (_sampleBlending) 'sample_blending': true,
     ...values,
     ...camera,
     'pngBlur': pngBlur.toJson(),
     'fill': fill,
     'layoutStyle': layoutStyle,
     'math_writing_style': mathWritingStyle.name,
+    'math_pen_dynamics': mathPenDynamics,
     'font_option': font,
     'latin_font_option': latinFont,
     'latin_font_scale': latinScale,
@@ -128,10 +140,13 @@ class Settings {
     'enableEnglishSpacing': englishSpacing,
     'full_preview': fullPreview,
     'strikethroughEnabled': strikethroughEnabled,
+    'writing_rhythm': writingRhythm,
+    'optical_spacing': opticalSpacing,
   };
 
   void restore(Map<String, dynamic> json) {
-    handSamples = HandSamples.parse(json['hand_samples']);
+    _handSamples = HandSamples.parse(json['hand_samples']);
+    _sampleBlending = _handSamples != null && json['sample_blending'] == true;
     json = {
       ...json,
       for (final entry in legacyFields.entries)
@@ -144,6 +159,13 @@ class Settings {
       if (value != null) values[p.key] = value;
     }
     _restoreStrikethrough(json);
+    final level = json['writing_rhythm'];
+    writingRhythm = level is int && level >= 0 && level <= 100 ? level : 0;
+    final spacingLevel = json['optical_spacing'];
+    opticalSpacing =
+        spacingLevel is int && spacingLevel >= 0 && spacingLevel <= 100
+        ? spacingLevel
+        : 0;
     layoutStyle = (json['layoutStyle'] ?? json['layout_style']) == 'homework'
         ? 'homework'
         : 'standard';
@@ -151,6 +173,7 @@ class Settings {
         ? MathWritingStyle.loose
         : MathWritingStyle.neat;
     _restoreInkAndFont(json);
+    mathPenDynamics = json['math_pen_dynamics'] == true;
     firstLineIndent = json['first_line_indent'] == true;
     monospaced = json['monospaced'] == true;
     _paperPattern = switch (json['paper_pattern']) {
@@ -218,6 +241,8 @@ class Settings {
     ...values,
     ...camera,
     if (!strikethroughEnabled) 'strikethrough_probability': '0',
+    'writing_rhythm': '$writingRhythm',
+    'optical_spacing': '$opticalSpacing',
     'text': text,
     'fill': fill,
     'font_option': ?font,
@@ -233,8 +258,10 @@ class Settings {
     'full_preview': '$fullPreview',
     'ink_layers': 'true',
     if (handSamples != null) 'hand_samples': handSamples!.encoded,
+    if (_sampleBlending) 'sample_blending': 'true',
     'layout_style': layoutStyle,
     'math_writing_style': mathWritingStyle.name,
+    'math_pen_dynamics': '$mathPenDynamics',
     'isUnderlined': '$underlined',
     'enableEnglishSpacing': '$englishSpacing',
   };
