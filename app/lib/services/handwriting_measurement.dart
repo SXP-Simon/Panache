@@ -9,7 +9,7 @@ import '../utils/image_data.dart';
 import 'api.dart';
 import 'illustration_import.dart';
 
-enum SampleSource { sheet, notes }
+enum SampleSource { sheet, notes, guided }
 
 class HandwritingMeasurement {
   HandwritingMeasurement._(this.metrics, this.rectified, this.candidates);
@@ -62,7 +62,10 @@ class HandwritingMeasurement {
         throw const FormatException();
       }
       candidates.add(
-        HandwritingProfile.create(name, {...?previous?.changes, ...changes}),
+        HandwritingProfile.create(name, {
+          ...?previous?.changes,
+          ...changes,
+        }, session: previous?.session),
       );
     }
     return HandwritingMeasurement._(

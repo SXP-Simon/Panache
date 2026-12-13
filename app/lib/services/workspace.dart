@@ -144,7 +144,12 @@ class Workspace extends ChangeNotifier {
     }
     _savingProfiles = true;
     try {
-      if (!await _write(_profilesKey, jsonEncode(updated))) return false;
+      if (!await _write(
+        _profilesKey,
+        jsonEncode([for (final p in updated) p.localRecord()]),
+      )) {
+        return false;
+      }
       _profiles = List.unmodifiable(updated);
       emit();
       return true;
@@ -285,9 +290,7 @@ class Workspace extends ChangeNotifier {
       try {
         final data = jsonDecode(profiles);
         if (data is! List) throw const FormatException();
-        _profiles = List.unmodifiable(
-          data.map((entry) => HandwritingProfile.parse(jsonEncode(entry))),
-        );
+        _profiles = List.unmodifiable(data.map(HandwritingProfile.restore));
       } on FormatException {
         profilesDamaged = true;
       }

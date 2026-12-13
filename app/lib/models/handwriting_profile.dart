@@ -1,12 +1,32 @@
 import 'dart:convert';
 
 import 'hand_samples.dart';
+import 'guided_session.dart';
 import 'settings.dart';
 
 /// Portable style changes. Draft text, paper, uploads and private measurements
 /// are deliberately outside the interchange format.
 class HandwritingProfile {
-  HandwritingProfile._(this.name, this.changes, this.samples);
+  HandwritingProfile._(this.name, this.changes, this.samples, this.session);
+  final GuidedSession? session;
+
+  Map<String, dynamic> localRecord() => {
+    'profile': toJson(),
+    'session': ?session,
+  };
+
+  factory HandwritingProfile.restore(Object? entry) {
+    if (entry is! Map || !entry.containsKey('profile')) {
+      return HandwritingProfile.parse(jsonEncode(entry));
+    }
+    final p = HandwritingProfile.parse(jsonEncode(entry['profile']));
+    return HandwritingProfile._(
+      p.name,
+      p.changes,
+      p.samples,
+      GuidedSession.restore(entry['session'], p.samples),
+    );
+  }
   final String name;
   final Map<String, dynamic> changes;
   final HandSamples? samples;
@@ -51,7 +71,11 @@ class HandwritingProfile {
     });
   }
 
-  factory HandwritingProfile.create(String name, Map<String, dynamic> changes) {
+  factory HandwritingProfile.create(
+    String name,
+    Map<String, dynamic> changes, {
+    GuidedSession? session,
+  }) {
     if (!validName(name) || changes.isEmpty) throw const FormatException();
     HandSamples? samples;
     for (final MapEntry(:key, :value) in changes.entries) {
@@ -93,6 +117,7 @@ class HandwritingProfile {
       name.trim(),
       Map.unmodifiable(changes),
       samples,
+      session,
     );
   }
 
