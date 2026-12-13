@@ -1228,6 +1228,41 @@ fn saved_keys_reopen_their_original_tile_coordinates() {
 }
 
 #[test]
+fn saved_plot_source_keeps_its_original_glyph_ids() {
+    use sha2::{Digest, Sha256};
+    let text = r"\begin{circuitikz}\draw[domain=-2:2] plot (\x,{\x^2});\end{circuitikz}
+Z";
+    let mut req = request(text);
+    req.params.width = Some(920);
+    req.params.height = Some(480);
+    req.params.fine_edit = true;
+    req.params.english_spacing = false;
+    let inspect =
+        |req: &RenderRequest| fine_edit::inspect_page(req, 1, &Cancellation::default()).unwrap();
+    let (current_key, current) = inspect(&req);
+    assert_eq!(current.len(), 2);
+    assert!(current[0].is_native_diagram);
+    let tail = (text.len() - 1) as u32;
+    for prefix in ["panache-fine-11", "panache-fine-21"] {
+        let key = format!(
+            "{:x}",
+            Sha256::digest([prefix.as_bytes(), &[0], text.as_bytes(), &[0; 3]].concat())
+        );
+        assert_ne!(key, current_key);
+        req.params.fine_edits = Some(fine_edit::Adjustments {
+            key: key.clone(),
+            glyphs: vec![],
+        });
+        let (saved_key, old) = inspect(&req);
+        assert_eq!(saved_key, key);
+        assert!(old.iter().all(|g| !g.is_native_diagram));
+        let z = old.last().unwrap();
+        assert_eq!(z.id, tail);
+        assert_eq!(z.source_utf16, Some([tail, tail + 1]));
+    }
+}
+
+#[test]
 fn fine7_replays_circuit_source_and_its_adjusted_tail() {
     use sha2::{Digest, Sha256};
 

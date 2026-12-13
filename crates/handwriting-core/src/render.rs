@@ -457,7 +457,9 @@ fn render_planes(
         p.english_spacing,
         p.first_line_indent || p.monospaced,
     );
-    let label_syntax = if fine_layout >= fine_edit::LayoutVersion::Fine11 {
+    let label_syntax = if edition == fine_edit::LayoutVersion::Fine27 {
+        text::circuit::LabelSyntax::Plots
+    } else if fine_layout >= fine_edit::LayoutVersion::Fine11 {
         text::circuit::LabelSyntax::UprightUnits
     } else if fine_layout >= fine_edit::LayoutVersion::Fine8 {
         text::circuit::LabelSyntax::ExtendedUnits
@@ -488,11 +490,8 @@ fn render_planes(
     let mut composer = composition::UnitComposer::new(p, &r.text, source.as_deref(), (w, h));
     let mut glyphs = Glyphs::with_parameters(&r.fonts, p)?;
     glyphs.set_layout_version(fine_layout);
-    glyphs.written_boxes = matches!(
-        edition,
-        fine_edit::LayoutVersion::Fine20 | fine_edit::LayoutVersion::Fine21
-    );
-    glyphs.written_math = edition == fine_edit::LayoutVersion::Fine21;
+    glyphs.written_boxes = edition >= fine_edit::LayoutVersion::Fine20;
+    glyphs.written_math = edition >= fine_edit::LayoutVersion::Fine21;
     glyphs.slash_scripts = edition.slash_scripts();
     let mut pages = Pages {
         canvas: if transparent {

@@ -31,12 +31,14 @@ pub struct Circuit {
     pub flowchart: bool,
     pub segments: Vec<Segment>,
     pub decorations: Vec<Decoration>,
+    pub plots: Vec<Vec<Point>>,
 }
 
 pub const BEGIN: &str = "\\begin{circuitikz}";
 pub const END: &str = "\\end{circuitikz}";
 mod labels;
 mod options;
+mod plot;
 use options::{Component, split_options};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -44,6 +46,7 @@ pub(crate) enum LabelSyntax {
     Legacy,
     ExtendedUnits,
     UprightUnits,
+    Plots,
 }
 
 enum Route {
@@ -229,6 +232,18 @@ impl<'a> Parser<'a> {
         let mut end_arrow = false;
         if self.source[self.at..].trim_start().starts_with('[') {
             let styles = self.group('[', ']')?;
+            if let Some(domain) = styles.trim().strip_prefix("domain=") {
+                if self.label_syntax != LabelSyntax::Plots
+                    || self.circuit.flowchart
+                    || self.circuit.plots.len() >= 8
+                    || !self.eat("plot")
+                {
+                    return None;
+                }
+                let coordinates = self.group('(', ')')?;
+                self.circuit.plots.push(plot::sample(domain, &coordinates)?);
+                return self.eat(";").then_some(());
+            }
             for style in split_options(&styles)? {
                 match style {
                     "->" => end_arrow = true,
@@ -301,7 +316,7 @@ impl<'a> Parser<'a> {
     }
 }
 pub fn parse(source: &str) -> Option<Circuit> {
-    parse_with_label_syntax(source, LabelSyntax::UprightUnits)
+    parse_with_label_syntax(source, LabelSyntax::Plots)
 }
 
 fn parse_with_label_syntax(source: &str, label_syntax: LabelSyntax) -> Option<Circuit> {
@@ -318,6 +333,7 @@ fn parse_with_label_syntax(source: &str, label_syntax: LabelSyntax) -> Option<Ci
             flowchart: false,
             segments: Vec::new(),
             decorations: Vec::new(),
+            plots: Vec::new(),
         },
         current: Point(0., 0.),
         relative: Point(0., 0.),
@@ -358,7 +374,10 @@ fn parse_with_label_syntax(source: &str, label_syntax: LabelSyntax) -> Option<Ci
             return None;
         }
     }
-    if p.circuit.segments.is_empty() && (!p.circuit.flowchart || p.circuit.decorations.is_empty()) {
+    if p.circuit.segments.is_empty()
+        && p.circuit.plots.is_empty()
+        && (!p.circuit.flowchart || p.circuit.decorations.is_empty())
+    {
         None
     } else {
         Some(p.circuit)

@@ -108,6 +108,30 @@ cargo run --locked -p handwriting-core --example notebook_preview -- \
 
 Markdown 清洗默认将表格转换为 LaTeX 方格表；表格菜单仍可选择原有文本模式。随后点击 LaTeX 转换并生成预览。手写表格包含完整外框与各行列格线，格线统一粗细，单元格内容按墨迹居中。
 
+## 函数图
+
+把下面的源码放入正文或 MCP 的 `save_section.markdown`，即可画出抛物线 `y=x²−1`，并标出两个零点和顶点。图上的刻度、标注和实心点由作者指定，坐标轴和曲线随图形一起缩放。
+
+```tex
+\begin{circuitikz}
+\draw[->] (-3,0) -- (3,0) node[right]{x};
+\draw[->] (0,-2) -- (0,4) node[above]{y};
+\draw[domain=-2:2] plot (\x,{\x^2-1});
+\draw (0,0) node[above left]{O};
+\draw (-1,0) node[circ]{} node[below left]{-1};
+\draw (1,0) node[circ]{} node[below right]{1};
+\draw (0,-1) node[circ]{} node[below right]{-1};
+\draw (2,3) node[right]{$y=x^2-1$};
+\end{circuitikz}
+```
+
+同一图中可以叠加最多 8 条曲线。例如，添加 `\draw[domain=-2:2] plot (\x,{\x+1});` 可以比较直线和抛物线的交点。
+
+- `domain=左端:右端` 指定递增的横坐标区间。系数、横纵坐标的绝对值均不超过 1000。正方向为向右、向上，横纵单位等长。
+- 支持常数、一次、二次项，每种至多一项，用加减号连接。系数可用整数或小数，乘法用星号，例如 `-0.5*\x^2+2*\x+1`。平方也可写成 `\x*\x`。
+- 按区间等分 64 段画抛物线，区间内的顶点另行校验并固定。直线直接连接两个端点。此语法用于手绘示意图。
+- 不在 `[flowchart]` 环境中使用 `plot`。分式、三角函数、自定义宏和越界的图形都会使整段源码按原文保留。
+
 ## 常见 CircuiTikZ 电路
 
 把完整的 `\begin{circuitikz} ... \end{circuitikz}` 环境直接粘贴到正文，点击生成预览。

@@ -264,11 +264,12 @@ impl Glyphs<'_> {
             .segments
             .iter()
             .flat_map(|s| [s.start, s.end])
+            .chain(circuit.plots.iter().flatten().copied())
             .chain(
                 circuit
                     .decorations
                     .iter()
-                    .filter(|_| circuit.flowchart)
+                    .filter(|_| circuit.flowchart || !circuit.plots.is_empty())
                     .map(|d| d.point),
             )
         {
@@ -310,6 +311,13 @@ impl Glyphs<'_> {
             Vec::new()
         };
         let mut labels: Vec<(String, Point, i32)> = Vec::new();
+        for points in &circuit.plots {
+            if let [a, b] = points.as_slice() {
+                draw.line(*a, *b);
+            } else {
+                draw.path(points.clone());
+            }
+        }
         for segment in &circuit.segments {
             if circuit.flowchart && segment.kind == "short" {
                 let segment = flowchart::clip(segment, &nodes)?;
@@ -565,12 +573,15 @@ mod tests {
         glyph_to(kind, "4,0")
     }
     fn glyph_to(kind: &str, end: &str) -> Glyph {
+        diagram(&format!(r"\draw (0,0) to[{kind}] ({end});"))
+    }
+    fn diagram(body: &str) -> Glyph {
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../assets/font_assets/霞鹜文楷.ttf");
         static BOOK: std::sync::OnceLock<FontBook> = std::sync::OnceLock::new();
         let book = BOOK.get_or_init(|| FontBook::new(&std::fs::read(dir).unwrap(), &[]).unwrap());
         let source = format!(
-            "{}\\draw (0,0) to[{kind}] ({end});{}",
+            "{}{body}{}",
             crate::text::circuit::BEGIN,
             crate::text::circuit::END
         );
@@ -579,6 +590,20 @@ mod tests {
             .unwrap()
             .circuit(&circuit, 40., 0)
             .unwrap()
+    }
+    #[test]
+    fn parabola_ink_follows_the_curve_without_an_endpoint_chord() {
+        let ink = diagram(r"\draw[domain=-2:2] plot (\x,{\x^2-1});").mask;
+        let (w, h) = ink.dimensions();
+        assert!(w >= 280 && h >= 280);
+        let near = |x: u32, y: u32| {
+            ink.enumerate_pixels()
+                .any(|(i, j, p)| i.abs_diff(x) <= 7 && j.abs_diff(y) <= 7 && p[0] > 127)
+        };
+        assert!(near(0, 0) && near(w, 0));
+        assert!(near(w / 4, h * 3 / 4) && near(w * 3 / 4, h * 3 / 4));
+        assert!(near(w / 2, h));
+        assert!(!near(w / 2, 0));
     }
     #[test]
     fn common_components_have_distinct_actual_ink() {

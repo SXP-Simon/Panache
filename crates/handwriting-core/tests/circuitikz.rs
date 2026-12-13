@@ -13,6 +13,7 @@ fn shared_circuit_fixtures_are_atomic() {
         assert_eq!(circuit::parse(source).is_some(), valid, "{}", case["id"]);
         if valid {
             let expected: &[&str] = match case["id"].as_str().unwrap() {
+                "school-parabola" => &[],
                 "rc-lowpass" | "named-relative" | "component-shorthand" => &["C", "R", "V"],
                 "rlc-ac" => &["C", "L", "R", "sV"],
                 "parallel-current" => &["C", "I", "R"],
@@ -24,6 +25,18 @@ fn shared_circuit_fixtures_are_atomic() {
                 _ => panic!("new fixture requires semantic assertion"),
             };
             let circuit = circuit::parse(source).unwrap();
+            if case["id"] == "school-parabola" {
+                assert_eq!(circuit.segments.len(), 2);
+                assert!(circuit.segments.iter().all(|s| s.end_arrow));
+                assert_eq!(circuit.plots.len(), 1);
+                let curve = &circuit.plots[0];
+                assert_eq!(curve.len(), 65);
+                assert_eq!(curve[0], circuit::Point(-2., 3.));
+                assert_eq!(curve[16], circuit::Point(-1., 0.));
+                assert_eq!(curve[32], circuit::Point(0., -1.));
+                assert_eq!(curve[48], circuit::Point(1., 0.));
+                assert_eq!(curve[64], circuit::Point(2., 3.));
+            }
             let mut actual: Vec<_> = circuit
                 .segments
                 .iter()
@@ -53,6 +66,50 @@ fn shared_circuit_fixtures_are_atomic() {
         }
     }
 }
+#[test]
+fn polynomial_plots_keep_separate_paths_and_the_exact_extremum() {
+    use circuit::Point;
+    let graph = circuit::parse(&env(
+        r"\draw[domain=-1:2] plot (\x,{-0.5 * \x^2 + 0.25*\x + 1});
+        \draw[domain=0:4] plot (\x,{2-\x});
+        \draw[domain=-1:1] plot (\x,{\x*\x});",
+    ))
+    .unwrap();
+    assert!(graph.segments.is_empty());
+    assert_eq!(graph.plots.len(), 3);
+    assert!(graph.plots[0].contains(&Point(0.25, 1.03125)));
+    assert_eq!(graph.plots[1], [Point(0., 2.), Point(4., -2.)]);
+    assert_eq!(graph.plots[2][32], Point(0., 0.));
+}
+
+#[test]
+fn invalid_or_over_budget_plots_reject_the_whole_drawing() {
+    for plot in [
+        r"\draw[domain=0:0] plot (\x,{1});",
+        r"\draw[domain=2:-2] plot (\x,{1});",
+        r"\draw[domain=-2:NaN] plot (\x,{1});",
+        r"\draw[domain=-2:2] plot (\x,{1 2});",
+        r"\draw[domain=-2:2] plot (\x,{1++2});",
+        r"\draw[domain=-2:2] plot (\x,{1+});",
+        r"\draw[domain=-2:2] plot (\x,{\x^3});",
+        r"\draw[domain=-2:2] plot (\x,{\x+\x});",
+        r"\draw[domain=-2:2] plot (\x,{sin(\x)});",
+        r"\draw[domain=-2:2] plot (\y,{\x});",
+        r"\draw[domain=-2:2] plot (\x,{500*\x^2});",
+        // The peak exceeds 1000 although every regular sample is in range.
+        r"\draw[domain=0:1] plot (\x,{-1000*\x^2+10*\x+1000});",
+    ] {
+        assert!(
+            circuit::parse(&env(&format!(r"\draw (0,0) -- (1,0);{plot}"))).is_none(),
+            "{plot}"
+        );
+    }
+    let plot = r"\draw[domain=0:1] plot (\x,{3});";
+    assert!(circuit::parse(&env(&plot.repeat(8))).is_some());
+    assert!(circuit::parse(&env(&plot.repeat(9))).is_none());
+    assert!(circuit::parse(&env(&format!("[flowchart]{plot}"))).is_none());
+}
+
 #[test]
 fn relative_coordinates_reference_and_named_coordinates_remain_exact() {
     let source =

@@ -279,7 +279,7 @@ pub(super) fn normalize(source: &str, syntax: LabelSyntax) -> Option<String> {
         Parser {
             chars: s.chars().collect(),
             at: 0,
-            upright_units: math && syntax == LabelSyntax::UprightUnits,
+            upright_units: math && matches!(syntax, LabelSyntax::UprightUnits | LabelSyntax::Plots),
         }
         .content(0, false)?
     };
