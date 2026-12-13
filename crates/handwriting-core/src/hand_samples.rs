@@ -84,7 +84,7 @@ fn check_limits_before_drawing() {
         vec![[1, 1]; 513],
         vec![[0, 0], [1001, 0]],
         vec![[0, 0], [1, 1]],
-        vec![[0, 0], [1000, 1000]].repeat(40),
+        [[0, 0], [1000, 1000]].repeat(40),
     ] {
         pack.glyphs.insert('一', vec![vec![p]]);
         assert!(pack.validate().is_err());
