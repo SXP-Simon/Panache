@@ -42,6 +42,12 @@ uv run --script crates/panache-mcp/tests/math_writing_samples.py /path/to/baseli
 
 逐字验收可用 `crates/panache-mcp/tests/greek_writing_atlas.py <候选 MCP> <worker> <输出目录> --previous-loose <上版 MCP>` 导出大小写、变体、拉丁对照及匿名识读图。根号对照使用 `crates/panache-mcp/tests/radical_hand_samples.py <上版 MCP> <候选 MCP> <worker> <输出目录>`。课堂笔记对照用 `crates/panache-mcp/tests/greek_note_samples.py <上版 MCP> <候选 MCP> <worker> <输出目录>`，可生成整页、同字连写和匿名抄读图。以上脚本均可通过 `uv run --script` 启动，图中墨迹取自真实 ZIP 导出，字号和种子标在图上。
 
+## 微积分与物理符号
+
+输入 `\nabla`、`\partial`、`\hbar` 或对应的 ∇、∂、ℏ 可使用同一套手写笔画。∇ 先写下折再补顶横，∂ 从左上起笔，向右回转后绕出下圈，ℏ 在拱肩上方补一条斜横。分式和脚标采用所在位置的字号，潦草模式会按落笔位置调整笔势。有效旧精调键沿用保存时的字形。
+
+可用 `$i\hbar\frac{\partial\psi}{\partial t}=-\frac{\hbar^2}{2m}\nabla^2\psi$` 比较两种笔形。运行 `uv run --script crates/panache-mcp/tests/calculus_samples.py <旧版 MCP> <新版 MCP> app/web/prepare-text-worker.js <输出目录>` 导出两版算式并复核旧稿。
+
 ## 集合记号的手写字形
 
 正文与 LaTeX 转写得到相同字符时使用同一字形。引擎优先保留主字体的可见笔迹，缺字时按它的笔宽、字高和倾斜补绘。随包李国夫手写体对下列字符统一补绘。带有效 Fine2–Fine6 精调键的稿件沿用原字形与位置。

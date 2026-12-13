@@ -167,6 +167,7 @@ impl Adjustments {
 // Fine19 keeps the drawn single strokes of loose ξ, ζ and ν together during placement.
 // Fine20 changes only the strokes of handwritten boxes.
 // Fine21 adds font-weighted matrix delimiters and written neat radical/fraction paths.
+// Fine26 writes nabla, partial and h-bar on the paper pen's baseline.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -189,6 +190,7 @@ pub(crate) enum LayoutVersion {
     Fine19,
     Fine20,
     Fine21,
+    Fine26,
 }
 
 impl LayoutVersion {
@@ -216,6 +218,7 @@ impl LayoutVersion {
             Self::Fine19 => b"panache-fine-19\0",
             Self::Fine20 => b"panache-fine-20\0",
             Self::Fine21 => b"panache-fine-21\0",
+            Self::Fine26 => b"panache-fine-26\0",
         }
     }
 
@@ -251,7 +254,7 @@ impl LayoutVersion {
                 ]
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
-            for version in [Self::Fine21, Self::Fine20, current_math]
+            for version in [Self::Fine26, Self::Fine21, Self::Fine20, current_math]
                 .into_iter()
                 .chain(older.iter().copied())
             {
@@ -259,6 +262,16 @@ impl LayoutVersion {
                     return version;
                 }
             }
+        }
+        // Structured fields may contain JSON-escaped symbols.
+        if text.contains(['∇', '∂', 'ℏ'])
+            || (text.contains('⟦')
+                && text
+                    .split(r"\u")
+                    .skip(1)
+                    .any(|tail| matches!(tail.get(..4), Some("2207" | "2202" | "210f" | "210F"))))
+        {
+            return Self::Fine26;
         }
         if text.contains(['⟦', '√', '∛', '∜'])
             || has_tex_command(text, &["sqrt"])
@@ -295,7 +308,7 @@ impl LayoutVersion {
     }
 
     pub(crate) fn math_layout(self, text: &str, p: &Parameters) -> Self {
-        if matches!(self, Self::Fine20 | Self::Fine21) {
+        if self >= Self::Fine20 {
             Self::current_math(text, p)
         } else {
             self
@@ -444,6 +457,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine19,
             LayoutVersion::Fine20,
             LayoutVersion::Fine21,
+            LayoutVersion::Fine26,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -476,6 +490,39 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
 #[cfg(test)]
 mod layout_version_tests {
     use super::*;
+
+    #[test]
+    fn written_calculus_preserves_saved_glyph_positions() {
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let mut p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Default::default()
+            };
+            for text in ["∇²ψ", "∂x", "ℏω", r#"⟦ matrix: "A\u210F" ; "\u2202" ⟧"#] {
+                assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine26);
+                for old in [
+                    LayoutVersion::current_math(text, &p),
+                    LayoutVersion::Fine20,
+                    LayoutVersion::Fine21,
+                ] {
+                    p.fine_edits = Some(Adjustments {
+                        key: layout_key(text, &p, old.prefix()),
+                        glyphs: vec![],
+                    });
+                    assert!(LayoutVersion::for_document(text, &p) == old);
+                    p.fine_edits = None;
+                }
+            }
+            assert!(
+                LayoutVersion::for_document("Δ δ h", &p)
+                    == LayoutVersion::current_math("Δ δ h", &p)
+            );
+        }
+    }
 
     #[test]
     fn changed_slash_scripts_select_fine21_for_loose_drafts() {
