@@ -379,6 +379,8 @@ uv run --script crates/panache-mcp/tests/review_pin.py target/release/panache-mc
 
 ### 个人笔迹参数
 
+测量后可用 `handwriting_profiles` 管理命名档案，通过 `tune_handwriting.profile` 按版本应用。详见[档案交换与 MCP](../../docs/profile-exchange.md)。
+
 下载并打印[采集表](../../docs/hand-profile.html)，或在浅色纸上均匀写四行「明月山河天地」。每行六个等宽格，每格一个字，四周留白，不加深色格线。先校正透视，只裁出 6 × 4 的书写区，每格宽高在 48–384 像素之间，格高为格宽的 0.65–1.65 倍。使用 4 MiB 以内、最多 400 万像素的 PNG 或 JPEG。
 
 用本机 `measure_handwriting` 读取用户选定的图片绝对路径 `path`，可传入目标字号 `target_size`（16–180 px，默认 48）。不写草稿、不保留原图。只把结果里的 `changes` 连同已有的 `draft_id` 和 `expected_revision` 交给 `tune_handwriting`。先预览检查行尾、字间留白和纸面墨色。在已有横线或校正过的纸上，可省去 `line_spacing` 以沿用原来的行距。
