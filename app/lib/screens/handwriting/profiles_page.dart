@@ -10,6 +10,7 @@ import '../../models/handwriting_profile.dart';
 import '../../services/font_preview_loader.dart';
 import '../../services/workspace.dart';
 import 'profile_editor.dart';
+import 'guided_page.dart';
 import 'measurement_page.dart';
 import 'profile_preview.dart';
 import '../../services/illustration_import.dart';
@@ -56,8 +57,17 @@ class _ProfilesPageState extends State<ProfilesPage> {
     }
   }
 
-  void measure([HandwritingProfile? previous]) {
+  void guide([HandwritingProfile? previous]) {
     Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => GuidedPage(workspace: w, previous: previous),
+      ),
+    );
+  }
+
+  void measure([HandwritingProfile? previous]) {
+    Navigator.push<bool>(
       context,
       MaterialPageRoute(
         builder: (_) => MeasurementPage(workspace: w, previous: previous),
@@ -255,6 +265,14 @@ class _ProfilesPageState extends State<ProfilesPage> {
                 l.profileMissingFont,
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
+            if (item.session case final session?)
+              Text(
+                [
+                  '${l.guidedStrokes} ${session.strokes.length}',
+                  '${l.guidedDuration} ${(session.writingMilliseconds / 1000).toStringAsFixed(1)} s',
+                  if (session.hasPressure) l.guidedPressure,
+                ].join(' · '),
+              ),
             const Divider(),
             Wrap(
               spacing: 6,
@@ -289,6 +307,11 @@ class _ProfilesPageState extends State<ProfilesPage> {
               title: Text(l.profileEdit),
               leading: const Icon(Icons.tune),
               children: [
+                ListTile(
+                  leading: const Icon(Icons.draw_outlined),
+                  title: Text(l.guidedRepeat),
+                  onTap: () => guide(item),
+                ),
                 ListTile(
                   leading: const Icon(Icons.add_a_photo_outlined),
                   title: Text(l.measureAgain),
@@ -352,6 +375,11 @@ class _ProfilesPageState extends State<ProfilesPage> {
                               spacing: 8,
                               children: [
                                 FilledButton.icon(
+                                  onPressed: () => guide(),
+                                  icon: const Icon(Icons.draw_outlined),
+                                  label: Text(l.guidedTitle),
+                                ),
+                                OutlinedButton.icon(
                                   onPressed: () => measure(),
                                   icon: const Icon(Icons.add_a_photo_outlined),
                                   label: Text(l.measureStart),

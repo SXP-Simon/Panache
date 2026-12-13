@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../l10n/app_localizations.dart';
 import '../../models/handwriting_profile.dart';
 import '../../services/engine_gateway.dart';
+import '../../services/api.dart';
 import '../../services/profile_preview.dart';
 import '../../services/workspace.dart';
 
@@ -23,6 +24,13 @@ class ProfilePreview extends StatefulWidget {
 }
 
 class _ProfilePreviewState extends State<ProfilePreview> {
+  late final HandwritingApi api;
+  @override
+  void initState() {
+    super.initState();
+    api = widget.workspace.api;
+  }
+
   int revision = 0;
   Timer? debounce;
   bool running = false, failed = false;
@@ -60,7 +68,9 @@ class _ProfilePreviewState extends State<ProfilePreview> {
     bool current() => mounted && id == revision;
     final w = widget.workspace;
     try {
-      if (!w.connected || !w.generation.available) throw StateError('busy');
+      if (w.api != api || !w.connected || !w.generation.available) {
+        throw StateError('busy');
+      }
       final result = await renderProfilePreview(
         ApiEngineGateway(w.api),
         widget.profile,
@@ -139,6 +149,7 @@ Future<bool> allowProfileUpload(
   BuildContext context,
   Workspace workspace, {
   required bool image,
+  bool guided = false,
 }) async {
   if (workspace.managedBackend) return true;
   final l = AppLocalizations.of(context)!;
@@ -151,7 +162,13 @@ Future<bool> allowProfileUpload(
     context: context,
     builder: (ctx) => AlertDialog(
       title: Text(l.measureRemote),
-      content: Text('$server\n\n${image ? l.measureWarning : l.profileRemote}'),
+      content: Text(
+        '$server\n\n${guided
+            ? l.guidedWarning
+            : image
+            ? l.measureWarning
+            : l.profileRemote}',
+      ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l.cancel)),
         FilledButton.icon(
