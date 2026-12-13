@@ -22,7 +22,7 @@ NAMES = {
     "read_rsi_policy", "publish_rsi_policy", "validate_rsi_policy",
 }
 ARGS = {"rsi_task_id", "rsi_decision_id"}
-DEFAULT_TOOLS = 21
+DEFAULT_TOOLS = 22
 STYLE = {"seed": 42}
 
 

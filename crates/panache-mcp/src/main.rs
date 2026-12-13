@@ -391,6 +391,24 @@ impl ServerHandler for Panache {
 #[tool_router]
 impl Panache {
     #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Measure a user-selected local handwriting sheet without saving it. Supply an absolute PNG or JPEG path. Use a cropped plain light sheet, four equal rows each reading 明月山河天地 in six equal cells with no grid lines. Returns aggregate measurements and suggested tune_handwriting changes. No draft changes or writer identification."
+    )]
+    async fn measure_handwriting(
+        &self,
+        Parameters(input): Parameters<engine::profile::Sheet>,
+        ctx: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        tool_result(
+            self.render(ctx, move |_, engine, cancel| {
+                let data = input.measure(engine, cancel)?;
+                Ok(reply(data.to_string(), data))
+            })
+            .await,
+        )
+    }
+
+    #[tool(
         annotations(open_world_hint = false),
         description = "Start a bounded handwriting experiment at a saved revision. The host supplies the decision provider and interprets the pinned policy. Use only when iterative experimentation is requested."
     )]
