@@ -5,6 +5,7 @@ pub mod export_blur;
 pub mod fine_edit;
 pub mod fonts;
 pub mod generation;
+pub mod hand_samples;
 pub mod imaging;
 pub mod ink_effects;
 mod inline_document;

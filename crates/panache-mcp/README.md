@@ -372,3 +372,7 @@ uv run --script crates/panache-mcp/tests/local_review_experiment.py target/relea
 ```sh
 uv run --script crates/panache-mcp/tests/review_pin.py target/release/panache-mcp app/web/prepare-text-worker.js
 ```
+
+### 汉字笔迹包
+
+用 `tune_handwriting.hand_samples_path` 导入用户指定的本地笔迹包。草稿保留轨迹副本，回读仅返回计数。[交换格式与隐私](../../docs/hand-samples.md)。

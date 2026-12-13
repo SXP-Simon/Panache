@@ -54,6 +54,8 @@ fn default_latin_scale() -> u8 {
 /// A struct update using `..Parameters::default()` picks up optional export fields.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Parameters {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand_samples: Option<crate::hand_samples::HandSamples>,
     #[serde(skip)]
     pub png_finish: Option<crate::export_blur::Finish>,
     #[serde(flatten)]
@@ -132,6 +134,7 @@ pub struct Parameters {
 impl Default for Parameters {
     fn default() -> Self {
         Self {
+            hand_samples: None,
             png_finish: None,
             camera: Default::default(),
             layout_style: LayoutStyle::Standard,
@@ -294,6 +297,10 @@ impl Parameters {
             .map_err(|_| Error::new("invalid_parameter", "export_blur_gradient"))?;
         p.png_finish = crate::export_blur::finish(uniform, gradient)?;
         p.ink_layers = boolean(f, "ink_layers", false)?;
+        p.hand_samples = f
+            .get("hand_samples")
+            .map(|s| crate::hand_samples::HandSamples::parse(s.as_bytes()))
+            .transpose()?;
         p.illustration_uses_pen = boolean(f, "illustration_uses_pen", false)?;
         p.transparent_background = boolean(f, "transparent_background", false)?;
         p.fine_edit = boolean(f, "fine_edit", false)?;
@@ -339,6 +346,9 @@ impl Parameters {
         Ok(p)
     }
     pub fn validate(&self, width: u32, height: u32, limits: &Limits) -> Result<()> {
+        if let Some(pack) = &self.hand_samples {
+            pack.validate()?;
+        }
         if self
             .preview_page
             .is_some_and(|page| page > limits.max_pages)

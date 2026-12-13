@@ -9,6 +9,27 @@ pub fn apply(state: &State, mut input: Tune) -> Result<CallToolResult> {
     let mut draft = state
         .drafts
         .snapshot(&input.draft_id, Some(input.expected_revision))?;
+    if let Some(path) = &input.hand_samples_path {
+        use handwriting_core::hand_samples::{HandSamples, MAX_BYTES};
+        use std::io::Read;
+        ensure!(
+            path.is_absolute() && path.to_string_lossy().ends_with(".panache-hand.json"),
+            "Supply an absolute .panache-hand.json path"
+        );
+        ensure!(
+            !input.changes.contains_key("hand_samples"),
+            "Choose one hand sample source"
+        );
+        ensure!(fs::metadata(path)?.is_file(), "Expected a hand sample file");
+        let mut bytes = Vec::new();
+        fs::File::open(path)?
+            .take(MAX_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        let pack = HandSamples::parse(&bytes)?;
+        input
+            .changes
+            .insert("hand_samples".into(), serde_json::to_value(pack)?);
+    }
     ensure!(
         input.note.as_ref().is_none_or(|s| s.chars().count() <= 320),
         "Note exceeds 320 characters"
@@ -121,7 +142,7 @@ pub fn apply(state: &State, mut input: Tune) -> Result<CallToolResult> {
         );
         draft.require_current_revision()?;
         let mut receipt = json!({"draft_id":draft.id,"revision":draft.revision,"changed":false,"paper":null,
-            "controls":changes,"fine_layout":"preserved"});
+            "controls":controls::summary(&changes),"fine_layout":"preserved"});
         if !keys.is_empty() {
             receipt["effective_changes"] = json!({});
         }
@@ -146,7 +167,7 @@ pub fn apply(state: &State, mut input: Tune) -> Result<CallToolResult> {
             || changes.get(key) == draft.controls.get(key)
     });
     let paper = input.paper_guides.as_ref().and(draft.paper.as_ref());
-    let mut details = json!({"changes":input.changes,"font":font.as_ref().map(|(name,_)|name),"paper_guides":input.paper_guides,"note":input.note});
+    let mut details = json!({"changes":controls::summary(&input.changes),"font":font.as_ref().map(|(name,_)|name),"paper_guides":input.paper_guides,"note":input.note});
     if let Some(id) = &input.rsi_decision_id {
         details["rsi_decision_id"] = json!(id);
     }
@@ -166,7 +187,7 @@ pub fn apply(state: &State, mut input: Tune) -> Result<CallToolResult> {
         font.as_ref().map(|(k, v)| (k.as_str(), v.as_slice())),
         &details,
     )?;
-    let mut receipt = json!({"draft_id":draft.id,"revision":next,"changed":true,"paper":paper.map(|p|p.summary()),"controls":changes,"fine_layout":if preserve_layout { "preserved" } else { "inspect_again" }});
+    let mut receipt = json!({"draft_id":draft.id,"revision":next,"changed":true,"paper":paper.map(|p|p.summary()),"controls":controls::summary(&changes),"fine_layout":if preserve_layout { "preserved" } else { "inspect_again" }});
     if !keys.is_empty() {
         receipt["effective_changes"] = json!(delta);
     }

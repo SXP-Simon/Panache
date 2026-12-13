@@ -17,6 +17,7 @@ pub(super) struct UnitComposer<'a> {
     page_size: (u32, u32),
     // Captured on the first simulated mistake; repeated mistakes use the same candidate order.
     candidates: Option<Vec<char>>,
+    choices: glyph::SampleChoices,
 }
 
 impl<'a> UnitComposer<'a> {
@@ -32,6 +33,7 @@ impl<'a> UnitComposer<'a> {
             source,
             page_size,
             candidates: None,
+            choices: Default::default(),
         }
     }
 
@@ -45,7 +47,7 @@ impl<'a> UnitComposer<'a> {
     ) -> Result<PreparedGlyph> {
         let p = self.p;
         let size = (p.font_size + normal(rng, p.font_size_sigma)).clamp(1., 2048.);
-        let (glyph, fine_parts) = if p.fine_edit
+        let (mut glyph, fine_parts) = if p.fine_edit
             && unit.len() > 1
             && unit.iter().all(|node| matches!(node, Node::Char(_)))
         {
@@ -58,6 +60,12 @@ impl<'a> UnitComposer<'a> {
             (glyphs.unit(unit, size, index)?, None)
         };
         let node = &unit[0];
+        if let (Some(pack), [Node::Char(c)]) = (&p.hand_samples, unit)
+            && let Some(forms) = pack.glyphs.get(c)
+        {
+            let choice = self.choices.pick(*c, forms.len(), node_index, p.seed);
+            glyphs.write_sample(&mut glyph, &forms[choice], size);
+        }
         // Proportional text draws the probability for whitespace too, to preserve the seed stream.
         if !p.monospaced
             && rng.random::<f32>() < p.strikethrough_probability

@@ -23,6 +23,7 @@
     "english_spacing": {"type":"boolean"}
   },
   "typography": {
+    "hand_samples": {"type":"hand_samples","default":null,"description":"Use tune_handwriting.hand_samples_path for a user-selected .panache-hand.json file, or supply a v1 stroke pack here. Applies only to standalone Han characters. Null removes it. Readback shows counts only."},
     "math_writing_style": {"type":"choice","default":"neat","values":["neat","loose"],"description":"Pen shapes for math symbols, operators, Greek letters and radicals. Choose loose for scratch work or hurried lecture notes, neat for handouts or clean copies. Null restores this draft's creation style."},
     "font": {"type":"font"},
     "latin_font": {"type":"choice","default":null,"values":[null,"handlee","patrick_hand","indie_flower","kalam","shadows_into_light"],"description":"Default: follow the main font for ASCII letters, with fallback for missing glyphs. Leave unset unless the user asks for a separate English hand or dislikes the lettering. In an existing draft, omitting this key keeps its current value; null clears the override."},

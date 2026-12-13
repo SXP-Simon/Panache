@@ -6,6 +6,31 @@ use std::sync::OnceLock;
 
 pub type Changes = Map<String, Value>;
 
+// Keep raw tablet trajectories out of history details and tool responses.
+pub fn sample_summary(value: &Value) -> Value {
+    match value.get("glyphs").and_then(Value::as_object) {
+        Some(glyphs) => json!({"characters":glyphs.len(),"forms":glyphs.values()
+            .filter_map(Value::as_array).map(Vec::len).sum::<usize>()}),
+        None => Value::Null,
+    }
+}
+
+pub fn summary(controls: &Changes) -> Changes {
+    controls
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.clone(),
+                if k == "hand_samples" {
+                    sample_summary(v)
+                } else {
+                    v.clone()
+                },
+            )
+        })
+        .collect()
+}
+
 pub fn catalog() -> &'static Changes {
     static CATALOG: OnceLock<Changes> = OnceLock::new();
     CATALOG.get_or_init(|| {
@@ -53,6 +78,10 @@ pub fn merge(current: &Changes, patch: &Changes, fonts: &[String]) -> Result<Cha
             continue;
         }
         let valid = match spec["type"].as_str() {
+            Some("hand_samples") => {
+                handwriting_core::hand_samples::HandSamples::parse(&serde_json::to_vec(value)?)
+                    .is_ok()
+            }
             Some("string") => value.as_str().is_some_and(|s| {
                 !s.trim().is_empty()
                     && s.len() <= spec["maxLength"].as_u64().unwrap() as usize

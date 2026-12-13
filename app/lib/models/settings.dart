@@ -1,3 +1,4 @@
+import 'hand_samples.dart';
 import 'ink_page.dart';
 import 'png_blur.dart';
 import 'render_parameter.dart';
@@ -10,6 +11,7 @@ enum MathWritingStyle { neat, loose }
 
 class Settings {
   Settings();
+  HandSamples? handSamples;
   PngBlur pngBlur = PngBlur();
 
   /// A portrait exercise-book page sized for comfortable mobile previews.
@@ -107,6 +109,7 @@ class Settings {
   }
 
   Map<String, dynamic> toJson() => {
+    if (handSamples != null) 'hand_samples': handSamples!.encoded,
     ...values,
     ...camera,
     'pngBlur': pngBlur.toJson(),
@@ -128,6 +131,7 @@ class Settings {
   };
 
   void restore(Map<String, dynamic> json) {
+    handSamples = HandSamples.parse(json['hand_samples']);
     json = {
       ...json,
       for (final entry in legacyFields.entries)
@@ -228,6 +232,7 @@ class Settings {
     'transparent_background': '${transparentBackground && !pdf}',
     'full_preview': '$fullPreview',
     'ink_layers': 'true',
+    if (handSamples != null) 'hand_samples': handSamples!.encoded,
     'layout_style': layoutStyle,
     'math_writing_style': mathWritingStyle.name,
     'isUnderlined': '$underlined',
