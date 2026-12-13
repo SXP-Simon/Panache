@@ -34,6 +34,9 @@ const KEYS: &[&str] = &[
     "ink_thickness",
     "ink_opacity",
     "ink_softness",
+    "writing_rhythm",
+    "optical_spacing",
+    "math_pen_dynamics",
 ];
 
 #[derive(Serialize, Deserialize, JsonSchema)]

@@ -12,6 +12,27 @@ import 'package:handwriting_app/services/workspace.dart';
 import 'workspace_test.dart' show ControlledApi, MemoryStorage;
 
 void main() {
+  test('page style survives exchange, omission inherits the draft', () {
+    final original = Settings()
+      ..writingRhythm = 54
+      ..opticalSpacing = 48
+      ..mathPenDynamics = true;
+    final item = HandwritingProfile.fromSettings('月光', original);
+    final output = Settings();
+    HandwritingProfile.parse(jsonEncode(item)).apply(output);
+    HandwritingProfile.create('换色', {'ink': '#233957'}).apply(output);
+    expect(output.writingRhythm, 54);
+    expect(output.opticalSpacing, 48);
+    expect(output.mathPenDynamics, isTrue);
+    for (final bad in [
+      {'optical_spacing': -1},
+      {'writing_rhythm': 10.5},
+      {'math_pen_dynamics': 1},
+    ]) {
+      expect(() => HandwritingProfile.create('x', bad), throwsFormatException);
+    }
+  });
+
   late Workspace w;
   late MemoryStorage store;
   setUp(() async {

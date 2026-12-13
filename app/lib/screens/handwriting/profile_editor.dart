@@ -157,11 +157,53 @@ class _ProfileEditorState extends State<ProfileEditor> {
                   ),
                 ),
                 const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: values['math_pen_dynamics']?.toString() ?? '',
+                  decoration: InputDecoration(labelText: l.mathPenDynamics),
+                  items: [
+                    DropdownMenuItem(value: '', child: Text(l.profileInherit)),
+                    DropdownMenuItem(value: 'true', child: Text(l.profileOn)),
+                    DropdownMenuItem(value: 'false', child: Text(l.profileOff)),
+                  ],
+                  onChanged: (v) {
+                    if (v == null || v.isEmpty) {
+                      values.remove('math_pen_dynamics');
+                    } else {
+                      values['math_pen_dynamics'] = v == 'true';
+                    }
+                  },
+                ),
+                const SizedBox(height: 12),
                 LayoutBuilder(
                   builder: (context, box) => Wrap(
                     spacing: 12,
                     runSpacing: 16,
                     children: [
+                      for (final (key, label) in [
+                        ('writing_rhythm', l.writingRhythm),
+                        ('optical_spacing', l.opticalSpacing),
+                      ])
+                        SizedBox(
+                          width: box.maxWidth < 300
+                              ? box.maxWidth
+                              : (box.maxWidth - 12) / 2,
+                          child: TextFormField(
+                            initialValue: values[key]?.toString(),
+                            keyboardType: TextInputType.number,
+                            decoration: InputDecoration(
+                              labelText: label,
+                              suffixText: '%',
+                              hintText: l.profileInherit,
+                            ),
+                            onChanged: (s) {
+                              if (s.trim().isEmpty) {
+                                values.remove(key);
+                              } else {
+                                values[key] = int.tryParse(s);
+                              }
+                            },
+                          ),
+                        ),
                       for (final p in HandwritingProfile.fields)
                         SizedBox(
                           width: box.maxWidth < 300

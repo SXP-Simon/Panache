@@ -2,6 +2,12 @@
 
 档案把笔迹参数和可选的汉字笔路一起保存，供不同草稿复用。工作台和 MCP 各自保存在本地。通过用户选定的 `.panache-profile.json` 文件交换，不扫描对方的资料目录。
 
+## 工作台入口
+
+在「笔迹 → 我的笔迹」从当前设置或照片创建档案。先试写，再保存并应用。个人样本可在编辑页继续补写，优先录入常用写法。照片只提供排版建议，原图不会存进档案。使用远程服务时，分析和试写会把相应图片或样本发送给该服务。
+
+同字异写、连续书写节奏、光学字距和数学笔压可以一起保存。表格或方格稿请先核对固定字位，正文中未采集的字仍由基础字体提供。为了便于和旧稿交换，工作台字号与行距应用时四舍五入到整数像素，字距与扰动保留小数。
+
 ## 保存与查询
 
 先用 `measure_handwriting` 分析图片，或者从自己要保留的书写参数开始。用 `handwriting_profiles` 提交一个 `operation`。下例是一份可以实际创建的档案。
@@ -30,5 +36,5 @@
 ```
 
 - UTF-8 JSON 至多 640 KiB，名称 1–48 个字符，首尾不留空白，不含控制字符。
-- `changes` 至少包含一项，不允许 null。可用 `font`（渲染端提供的字体文件名）、`ink`、`font_size`、`line_spacing`、`word_spacing`、`font_size_sigma`、`line_spacing_sigma`、`word_spacing_sigma`、`perturb_x_sigma`、`perturb_y_sigma`、`perturb_theta_sigma`、`ink_depth_sigma`、`ink_thickness`、`ink_opacity`、`ink_softness`。取值范围见 `describe_controls`。
+- `changes` 至少包含一项，不允许 null。可用 `font`（渲染端提供的字体文件名）、`ink`、`font_size`、`line_spacing`、`word_spacing`、`font_size_sigma`、`line_spacing_sigma`、`word_spacing_sigma`、`perturb_x_sigma`、`perturb_y_sigma`、`perturb_theta_sigma`、`ink_depth_sigma`、`ink_thickness`、`ink_opacity`、`ink_softness`、`writing_rhythm` 和 `optical_spacing`（整数 0–100）、`math_pen_dynamics`（布尔值）。取值范围见 `describe_controls`。
 - 可在 `changes.hand_samples` 放入完整的 [v1 笔迹包](hand-samples.md) 对象。交换文件不含字体二进制、原始图片或逐点时间和压力。

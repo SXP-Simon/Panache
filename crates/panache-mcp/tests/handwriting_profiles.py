@@ -36,13 +36,15 @@ async def run(binary, home, gallery):
     paper = dict(width=1030, height=315, line_spacing=88, top_margin=8,
                  bottom_margin=10, left_margin=36, right_margin=32, paper="plain")
     settings = dict(ink="#1b4165", font_size=47, word_spacing=4.2, ink_thickness=0.3,
-                    perturb_theta_sigma=0.024, hand_samples=json.loads(sample.read_bytes()))
+                    perturb_theta_sigma=0.024, writing_rhythm=54, optical_spacing=48,
+                    math_pen_dynamics=True, hand_samples=json.loads(sample.read_bytes()))
     async with isolated_session(binary, home) as (client, _):
         saved = await call(client, "save_section", **source)
         key = dict(draft_id=saved.structuredContent["draft_id"])
         await call(client, "tune_handwriting", **key, expected_revision=1, changes=paper)
         before = await page(client, key, 2)
-        for invalid in [{}, {"seed": 9}, {"width": 10}, {"ink_thickness": 1.22},
+        for invalid in [{}, {"seed": 9}, {"writing_rhythm": 101}, {"optical_spacing": 2.5},
+                        {"math_pen_dynamics": 1}, {"width": 10}, {"ink_thickness": 1.22},
                         {"font": "upload:x"}, {"hand_samples": {"version": 1}}]:
             await reject(client, "create", name="拒绝", changes=invalid)
         item = await manage(client, "create", name="日常", changes=settings)
@@ -68,6 +70,8 @@ async def run(binary, home, gallery):
                              profile=current, changes={"word_spacing": 4.2})
         assert "glyphs" not in str(applied)
         assert applied.structuredContent["controls"]["word_spacing"] == 4.2
+        for control in ("writing_rhythm", "optical_spacing", "math_pen_dynamics"):
+            assert applied.structuredContent["controls"][control] == settings[control]
         after = await page(client, key, 3)
         assert before != after
         await manage(client, "delete", profile=current)

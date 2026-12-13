@@ -56,6 +56,8 @@
   "profileRemove": "删除本机档案及其样本？已经应用到稿件的设置会保留。",
   "profileCustomFont": "档案只记录内置字体。请先选择一款内置字体。",
   "profileNoSamples": "不含样本，应用时会移除当前稿件的笔迹包。",
+  "profileOn": "开启",
+  "profileOff": "关闭",
   "profileInherit": "跟随当前稿件",
   "profileReplace": "用当前设置更新",
   "profileEdit": "编辑档案",

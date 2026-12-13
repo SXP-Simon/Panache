@@ -16,7 +16,10 @@ Future<Uint8List?> renderProfilePreview(
 ) async {
   final settings = Settings()
     ..font = draft.font
-    ..fill = draft.fill;
+    ..fill = draft.fill
+    ..writingRhythm = draft.writingRhythm
+    ..opticalSpacing = draft.opticalSpacing
+    ..mathPenDynamics = draft.mathPenDynamics;
   for (final p in HandwritingProfile.fields) {
     settings.values[p.key] = draft.values[p.key]!;
   }
