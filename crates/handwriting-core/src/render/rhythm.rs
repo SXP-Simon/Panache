@@ -15,7 +15,7 @@ pub(super) fn apply(line: &mut [LineUnit], p: &Parameters) {
     let clearance = (p.font_size * 0.035).round().max(1.) as i32;
     let mut rng = ChaCha8Rng::seed_from_u64(p.seed);
     for phrase in line.split_mut(|u| {
-        u.rigid || !u.glyph.ink || !u.letter.is_some_and(|c| han.get(c) == Script::Han)
+        u.rigid || !u.glyph.ink || u.letter.is_none_or(|c| han.get(c) != Script::Han)
     }) {
         if phrase.len() < 3 {
             continue;
