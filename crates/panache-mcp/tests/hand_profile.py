@@ -24,18 +24,29 @@ async def run(binary, home):
         path = home / "sheet.png"
         with ZipFile(result.structuredContent["path"]) as archive:
             path.write_bytes(archive.read("0.png"))
-        for options in [dict(path="sheet.png"), dict(path=str(path), target_size=0)]:
+        for options in [dict(path="sheet.png"), dict(path=str(path), target_size=0),
+                        dict(path=str(path), mode="unknown")]:
             assert (await client.call_tool("measure_handwriting", options)).isError
         result = await call(client, "measure_handwriting", path=str(path), target_size=48)
         profile = result.structuredContent
         assert str(path) not in str(profile)
+        assert profile["mode"] == "sheet"
+        assert profile["measurements"]["samples"] == 24
+        assert len(profile["candidates"]) == 3
+        assert profile["candidates"][0]["changes"] == profile["changes"]
         assert profile["changes"]["font"] == font
         assert abs(profile["measurements"]["pitch_y_px"] - 101) < 3
         assert profile["changes"]["word_spacing"] <= 6.8
+        for mode in ("guided", "notes"):
+            analysis = (await call(client, "measure_handwriting", path=str(path), mode=mode)).structuredContent
+            assert analysis["mode"] == mode and analysis["measurements"]["rows"] == 4
+            assert str(path) not in str(analysis)
         path.unlink()
-        updated = await call(client, "tune_handwriting", **draft, expected_revision=2,
-                             changes=profile["changes"])
-        assert updated.structuredContent["revision"] == 3
+        for revision, candidate in enumerate(profile["candidates"], 2):
+            assert candidate["changes"]["font"] == candidate["font"]
+            updated = await call(client, "tune_handwriting", **draft, expected_revision=revision,
+                                 changes=candidate["changes"])
+            assert updated.structuredContent["revision"] == revision + 1
 
 
 if __name__ == "__main__":
