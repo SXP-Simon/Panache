@@ -37,5 +37,17 @@ List<Widget> inkSettings(
         parameters.where((p) => p.key.startsWith('strikethrough_')),
       ),
     ], expanded: false),
+    settingsGroup('tables', l.markdownTables, Icons.table_chart_outlined, [
+      SwitchListTile(
+        key: const ValueKey('hand-drawn-tables'),
+        contentPadding: EdgeInsets.zero,
+        title: Text(l.handDrawnTables),
+        subtitle: Text(l.handDrawnTablesHint),
+        value: settings.handDrawnTables,
+        onChanged: fields.edited(
+          (enabled) => settings.handDrawnTables = enabled,
+        ),
+      ),
+    ], collapsible: false),
   ];
 }
