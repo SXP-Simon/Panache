@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Panache Handwriting sample sheet</title>
+<style>
+  /* Keep all 170 mm from marker edge to marker edge inside the printable area. */
+  @page { size:A4 portrait; margin:18mm }
+  body { max-width:156mm; margin:14mm auto; color:#213c39; font:12pt/1.7 serif }
+  h1 { font-size:20pt; margin:0 }
+  .letters { display:grid; grid-template-columns:repeat(6,1fr); font-size:18pt; text-align:center; margin:0 0 3mm }
+  .sheet { width:156mm; height:104mm; position:relative; break-inside:avoid }
+  table { border-collapse:collapse; table-layout:fixed; width:100%; height:100% }
+  td { padding:0; border:0.25mm solid #d3e7ec }
+  /* Four square centers sit 4 mm outside the writing rectangle on each axis. */
+  .sheet i { position:absolute; width:3mm; height:3mm; border:1.5mm solid #111 }
+  .tl { top:-7mm; left:-7mm } .tr { top:-7mm; right:-7mm }
+  .bl { bottom:-7mm; left:-7mm } .br { bottom:-7mm; right:-7mm }
+  p { margin:5mm 0 9mm }
+  footer { font-size:10pt; margin-top:13mm }
+</style>
+<h1>Panache · Handwriting sample sheet</h1>
+<p>Use a dark pen and write at your usual pace. Repeat the six characters in each row. Keep each character inside its box with a little space on all sides.</p>
+<div class="letters"><span>明</span><span>月</span><span>山</span><span>河</span><span>天</span><span>地</span></div>
+<div class="sheet">
+<i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i>
+<table aria-label="Six columns and four rows">
+  <tbody>
+    <tr><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+    <tr><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+    <tr><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+    <tr><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+  </tbody>
+</table>
+</div>
+<footer>Print on A4 in portrait orientation. Keep the four hollow squares visible. Photograph the page upright, with the camera parallel to the page. Avoid glare and creases. You can also crop to the grid alone (1200 × 800 px recommended), excluding both the heading and markers. Use PNG or JPEG, up to 16 MiB and 16 megapixels.</footer>
+</html>

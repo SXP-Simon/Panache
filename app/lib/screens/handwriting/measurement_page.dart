@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:file_saver/file_saver.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -47,6 +49,32 @@ class _MeasurementPageState extends State<MeasurementPage> {
   void dispose() {
     unawaited(request?.cancel());
     super.dispose();
+  }
+
+  Future<void> saveSheet() async {
+    setState(() {
+      picking = true;
+      error = null;
+    });
+    try {
+      final language = Localizations.localeOf(context).languageCode;
+      final data = await rootBundle.load(
+        language == 'zh'
+            ? 'assets/hand-profile.html'
+            : 'assets/hand-profile-en.html',
+      );
+      await FileSaver.instance.saveAs(
+        name: 'Panache-A4',
+        bytes: Uint8List.sublistView(data),
+        fileExtension: 'html',
+        mimeType: MimeType.custom,
+        customMimeType: 'text/html',
+      );
+    } catch (_) {
+      if (mounted) setState(() => error = l.measureSaveFailed);
+    } finally {
+      if (mounted) setState(() => picking = false);
+    }
   }
 
   Future<void> analyze({bool camera = false}) async {
@@ -313,6 +341,12 @@ class _MeasurementPageState extends State<MeasurementPage> {
                           ),
                         ),
                       ),
+                    ),
+                  if (mode == SampleSource.sheet)
+                    TextButton.icon(
+                      onPressed: busy ? null : saveSheet,
+                      icon: const Icon(Icons.print_outlined),
+                      label: Text(l.measureSaveSheet),
                     ),
                   const SizedBox(height: 10),
                   Text(l.measureHelp),

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -120,6 +121,30 @@ void main() {
     return w;
   }
 
+  test('both offline sheets follow the documented A4 grid', () {
+    final reference = File('../docs/hand-profile.html')
+        .readAsStringSync()
+        .replaceAll('\r\n', '\n');
+    final zh = File('assets/hand-profile.html')
+        .readAsStringSync()
+        .replaceAll('\r\n', '\n');
+    final en = File('assets/hand-profile-en.html')
+        .readAsStringSync()
+        .replaceAll('\r\n', '\n');
+    expect(zh, reference);
+    for (final tag in ['style', 'table']) {
+      String geometry(String sheet) => sheet
+          .split('<$tag')
+          .last
+          .split('>')
+          .skip(1)
+          .join('>')
+          .split('</$tag>')
+          .first;
+      expect(geometry(en), geometry(zh));
+    }
+  });
+
   testWidgets(
     'remote consent precedes analysis and preview, cancelling never uploads',
     (tester) async {
@@ -136,11 +161,13 @@ void main() {
 
   testWidgets('cancelled notes cannot replace a later sample', (tester) async {
     await open(tester, local: true);
+    expect(find.textContaining('A4'), findsOneWidget);
     api.pending = Completer();
     await tester.tap(find.text('日常笔记'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('选择图片'));
     await tester.pump();
+    expect(find.textContaining('A4'), findsNothing);
     expect(api.requests.single['mode'], 'notes');
     await tester.tap(find.text('取消'));
     await tester.pump();

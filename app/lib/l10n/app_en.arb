@@ -1,6 +1,8 @@
 {
   "measureStart": "Measure a photo",
   "measureAgain": "Recapture",
+  "measureSaveSheet": "Save A4 sheet to open and print (HTML)",
+  "measureSaveFailed": "Could not save the sheet. Check the file location.",
   "measureSheet": "Sample sheet",
   "measureNotes": "Notebook",
   "measureSheetHelp": "Write 明 月 山 河 天 地 in four rows. Include all four corners or crop to the 6 × 4 writing area.",

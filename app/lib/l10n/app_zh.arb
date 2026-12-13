@@ -1,6 +1,8 @@
 {
   "measureStart": "从照片分析",
   "measureAgain": "重新采集",
+  "measureSaveSheet": "保存 A4 采集表，打开后打印（HTML）",
+  "measureSaveFailed": "无法保存采集表，请检查文件位置。",
   "measureSheet": "纸质采集表",
   "measureNotes": "日常笔记",
   "measureSheetHelp": "每行依次写「明 月 山 河 天 地」，共写 4 行。保持四角完整，或裁到六列四行的书写区。",
