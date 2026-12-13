@@ -1,0 +1,30 @@
+{
+  "before": {
+    "export_seconds": 3.802,
+    "pages": 2,
+    "png_bytes": 292649,
+    "zip_bytes": 292843,
+    "changed_pixels": 0
+  },
+  "low": {
+    "export_seconds": 3.81,
+    "pages": 2,
+    "png_bytes": 294734,
+    "zip_bytes": 294928,
+    "changed_pixels": 63642
+  },
+  "high": {
+    "export_seconds": 3.729,
+    "pages": 2,
+    "png_bytes": 295654,
+    "zip_bytes": 295848,
+    "changed_pixels": 88649
+  },
+  "after": {
+    "export_seconds": 3.715,
+    "pages": 2,
+    "png_bytes": 295202,
+    "zip_bytes": 295396,
+    "changed_pixels": 82991
+  }
+}

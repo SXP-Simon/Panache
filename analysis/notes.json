@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "mode": "notes",
+  "measurements": {
+    "samples": 24,
+    "rows": 4,
+    "rectified": false,
+    "aspect": 0.8728992,
+    "ink_fraction": 0.2875064,
+    "stroke_px": 3.4019861,
+    "center_in_ink_box": [
+      0.50269186,
+      0.49775034
+    ],
+    "ink_rgb": [
+      43,
+      58,
+      71
+    ],
+    "vertical_tilt_deg": 0.0,
+    "horizontal_rise_deg": -1.0,
+    "pitch_x_px": 99.0,
+    "pitch_y_px": 100.5,
+    "gap_px": 53.5,
+    "baseline_sigma_px": 4.07715,
+    "size_sigma_px": 7.413,
+    "angle_sigma_rad": 0.038814377,
+    "median_height_px": 61.0
+  },
+  "candidates": [
+    {
+      "font": "霞鹜漫黑.ttf",
+      "fit": {
+        "error": 0.06310309,
+        "pixels_per_em": 70.12863,
+        "advance_em": 1.0
+      },
+      "changes": {
+        "font": "霞鹜漫黑.ttf",
+        "font_size": 48.0,
+        "font_size_sigma": 2.6,
+        "ink": "#2b3a47",
+        "ink_thickness": -0.2,
+        "line_spacing": 69.0,
+        "perturb_theta_sigma": 0.039,
+        "perturb_y_sigma": 2.8,
+        "word_spacing": 6.7
+      }
+    },
+    {
+      "font": "霞鹜文楷.ttf",
+      "fit": {
+        "error": 0.0664319,
+        "pixels_per_em": 71.512405,
+        "advance_em": 1.0
+      },
+      "changes": {
+        "font": "霞鹜文楷.ttf",
+        "font_size": 48.0,
+        "font_size_sigma": 2.6,
+        "ink": "#2b3a47",
+        "ink_thickness": -0.2,
+        "line_spacing": 67.0,
+        "perturb_theta_sigma": 0.039,
+        "perturb_y_sigma": 2.7,
+        "word_spacing": 6.7
+      }
+    },
+    {
+      "font": "悠哉手写体.ttf",
+      "fit": {
+        "error": 0.079418905,
+        "pixels_per_em": 71.557236,
+        "advance_em": 1.0
+      },
+      "changes": {
+        "font": "悠哉手写体.ttf",
+        "font_size": 48.0,
+        "font_size_sigma": 2.6,
+        "ink": "#2b3a47",
+        "ink_thickness": -0.2,
+        "line_spacing": 67.0,
+        "perturb_theta_sigma": 0.039,
+        "perturb_y_sigma": 2.7,
+        "word_spacing": 6.7
+      }
+    }
+  ],
+  "changes": {
+    "font": "霞鹜漫黑.ttf",
+    "font_size": 48.0,
+    "font_size_sigma": 2.6,
+    "ink": "#2b3a47",
+    "ink_thickness": -0.2,
+    "line_spacing": 69.0,
+    "perturb_theta_sigma": 0.039,
+    "perturb_y_sigma": 2.8,
+    "word_spacing": 6.7
+  },
+  "guidance": "Approximate spacing and proportions of separated ink groups. No text recognition or writer identification. Review in preview."
+}

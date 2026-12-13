@@ -1,0 +1,8 @@
+{
+  "mode": "Windows debug DLL via Python ctypes. Cancelled in-flight photo analysis then retried using same ID. Peak for Python+DLL process since launch.",
+  "peak_working_set_bytes": 57188352,
+  "retry_elapsed_ms": 1155.5,
+  "saved_file_count": 0,
+  "changes_match_mcp": true,
+  "cancelled": true
+}

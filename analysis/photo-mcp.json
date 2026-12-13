@@ -1,0 +1,101 @@
+{
+  "candidates": [
+    {
+      "changes": {
+        "font": "李国夫手写体.ttf",
+        "font_size": 38.0,
+        "font_size_sigma": 0.6,
+        "ink": "#38434f",
+        "ink_thickness": -0.1,
+        "line_spacing": 55.0,
+        "perturb_theta_sigma": 0.031,
+        "perturb_y_sigma": 1.5,
+        "word_spacing": 5.3
+      },
+      "fit": {
+        "advance_em": 1.0,
+        "error": 0.018952779471874237,
+        "pixels_per_em": 136.6068115234375
+      },
+      "font": "李国夫手写体.ttf"
+    },
+    {
+      "changes": {
+        "font": "神韵英子楷书.ttf",
+        "font_size": 38.0,
+        "font_size_sigma": 0.5,
+        "ink": "#38434f",
+        "ink_thickness": -0.1,
+        "line_spacing": 53.0,
+        "perturb_theta_sigma": 0.031,
+        "perturb_y_sigma": 1.4,
+        "word_spacing": 5.2
+      },
+      "fit": {
+        "advance_em": 1.0,
+        "error": 0.051372870802879333,
+        "pixels_per_em": 143.10092163085938
+      },
+      "font": "神韵英子楷书.ttf"
+    },
+    {
+      "changes": {
+        "font": "云烟体.ttf",
+        "font_size": 38.0,
+        "font_size_sigma": 0.5,
+        "ink": "#38434f",
+        "ink_thickness": -0.2,
+        "line_spacing": 48.0,
+        "perturb_theta_sigma": 0.031,
+        "perturb_y_sigma": 1.2,
+        "word_spacing": 2.8
+      },
+      "fit": {
+        "advance_em": 1.0,
+        "error": 0.08228867501020432,
+        "pixels_per_em": 165.02239990234375
+      },
+      "font": "云烟体.ttf"
+    }
+  ],
+  "changes": {
+    "font": "李国夫手写体.ttf",
+    "font_size": 38.0,
+    "font_size_sigma": 0.6,
+    "ink": "#38434f",
+    "ink_thickness": -0.1,
+    "line_spacing": 55.0,
+    "perturb_theta_sigma": 0.031,
+    "perturb_y_sigma": 1.5,
+    "word_spacing": 5.3
+  },
+  "guidance": "Based on proportions, not handwriting identity. Review spacing and ink in preview.",
+  "measurements": {
+    "angle_sigma_rad": 0.03139706701040268,
+    "aspect": 0.8737109899520874,
+    "baseline_sigma_px": 5.322906494140625,
+    "center_in_ink_box": [
+      0.4972755014896393,
+      0.5131844878196716
+    ],
+    "gap_px": 102.0,
+    "horizontal_rise_deg": 2.0,
+    "ink_fraction": 0.2681511342525482,
+    "ink_rgb": [
+      56,
+      67,
+      79
+    ],
+    "median_height_px": 121.0,
+    "pitch_x_px": 199.5,
+    "pitch_y_px": 199.5,
+    "rectified": true,
+    "rows": 4,
+    "samples": 24,
+    "size_sigma_px": 2.0378365516662598,
+    "stroke_px": 7.027822494506836,
+    "vertical_tilt_deg": 0.0
+  },
+  "mode": "sheet",
+  "version": 1
+}

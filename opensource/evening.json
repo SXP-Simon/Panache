@@ -1,0 +1,78 @@
+{
+  "save_section": {
+    "markdown": "晚自習　月光下的影子  \n今天在操場上，我們玩了一個小遊戲。  \n  \n兩個人在地上標出影子的末端。  \n一人站在原地，另一人慢慢向前走。  \n月光和路燈的光落在同一塊地上，  \n人的影子有時很長，有時又很短。  \n  \n假設地面水平，身高一點六公尺，  \n影長是一點二公尺，從頭頂到影子的  \n末端有多遠？  \n$d=\\sqrt{1.6^2+1.2^2}=2$ 公尺  \n  \n回到教室時，月亮已在窗的另一邊。  \n明天再去看看，影子會留在原地嗎？",
+    "style": {
+      "font": "ChenYuluoyan-2.0-Thin.ttf",
+      "font_size": 50,
+      "seed": 71,
+      "ink": "#233957",
+      "math_writing_style": "loose"
+    }
+  },
+  "paper": {
+    "width": 1040,
+    "height": 1210,
+    "top_margin": 42,
+    "bottom_margin": 42,
+    "left_margin": 72,
+    "right_margin": 54,
+    "line_spacing": 82,
+    "word_spacing": 2,
+    "paper": "plain",
+    "font_size_sigma": 1,
+    "line_spacing_sigma": 2,
+    "word_spacing_sigma": 0.6,
+    "perturb_theta_sigma": 0.024,
+    "perturb_x_sigma": 0.6,
+    "perturb_y_sigma": 0.7,
+    "ink_depth_sigma": 4,
+    "strikethrough_probability": 0
+  },
+  "modes": {
+    "base": {
+      "changes": {
+        "writing_rhythm": 0,
+        "optical_spacing": 0,
+        "math_pen_dynamics": false
+      },
+      "samples": false,
+      "png_bytes": 306309,
+      "pages": 1,
+      "sha256": "93643a97440c3f33ae5642c30b6382f0e4dc7f3e4badbc03b20df4f6227751a8"
+    },
+    "flow": {
+      "changes": {
+        "writing_rhythm": 54,
+        "optical_spacing": 48,
+        "math_pen_dynamics": true
+      },
+      "samples": false,
+      "png_bytes": 306037,
+      "pages": 1,
+      "sha256": "ea17af7be9b9d09cb98e5e9dcf18c28909a710b54dd9e98a10d4023589da1a2a"
+    },
+    "daily": {
+      "changes": {
+        "writing_rhythm": 54,
+        "optical_spacing": 48,
+        "math_pen_dynamics": true
+      },
+      "samples": true,
+      "png_bytes": 307120,
+      "pages": 1,
+      "sha256": "7f8598acdfa5286ce14b2375264d0b5859c395935d968fec4410ac839e58ed8c"
+    },
+    "strong": {
+      "changes": {
+        "writing_rhythm": 100,
+        "optical_spacing": 100,
+        "math_pen_dynamics": true
+      },
+      "samples": true,
+      "png_bytes": 306808,
+      "pages": 1,
+      "sha256": "1d1e377f6e0129985446412aafb6d08941898ac1b9638b4637ab0941af664736"
+    }
+  },
+  "pack": "evening.panache-hand.json"
+}

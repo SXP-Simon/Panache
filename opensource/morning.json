@@ -1,0 +1,78 @@
+{
+  "save_section": {
+    "markdown": "自然觀察　雨後的山路  \n四月十二日　早上七時　小雨轉晴  \n  \n山上的雨停了，木橋下的水還在流。  \n我和小明站在橋上，一人看水，一人看表。  \n小明把葉子放在水中，我記下時間。  \n  \n第一次　十秒走了三公尺。  \n第二次　十二秒走了三公尺。  \n第三次　八秒走了三公尺。  \n三次的平均時間是十秒。  \n總路程除以總時間　$v=\\frac{3}{10}=0.3$ 公尺每秒  \n  \n下山時，風從水面吹來。第一片葉子  \n早已不見，第二片還在石頭旁打轉。",
+    "style": {
+      "font": "JasonHandwriting1.ttf",
+      "font_size": 43,
+      "seed": 71,
+      "ink": "#233957",
+      "math_writing_style": "loose"
+    }
+  },
+  "paper": {
+    "width": 1040,
+    "height": 1210,
+    "top_margin": 42,
+    "bottom_margin": 42,
+    "left_margin": 72,
+    "right_margin": 54,
+    "line_spacing": 82,
+    "word_spacing": 2,
+    "paper": "plain",
+    "font_size_sigma": 1,
+    "line_spacing_sigma": 2,
+    "word_spacing_sigma": 0.6,
+    "perturb_theta_sigma": 0.024,
+    "perturb_x_sigma": 0.6,
+    "perturb_y_sigma": 0.7,
+    "ink_depth_sigma": 4,
+    "strikethrough_probability": 0
+  },
+  "modes": {
+    "base": {
+      "changes": {
+        "writing_rhythm": 0,
+        "optical_spacing": 0,
+        "math_pen_dynamics": false
+      },
+      "samples": false,
+      "png_bytes": 337027,
+      "pages": 1,
+      "sha256": "e26508a22734b5932f3766072f50f434c865807aee65c880060a350a51a72ce3"
+    },
+    "flow": {
+      "changes": {
+        "writing_rhythm": 54,
+        "optical_spacing": 48,
+        "math_pen_dynamics": true
+      },
+      "samples": false,
+      "png_bytes": 336558,
+      "pages": 1,
+      "sha256": "1c8d3dbf8b3fb37bf98d9e3ad477ca941db260fb1c634d8bdeb667c3073d669c"
+    },
+    "daily": {
+      "changes": {
+        "writing_rhythm": 54,
+        "optical_spacing": 48,
+        "math_pen_dynamics": true
+      },
+      "samples": true,
+      "png_bytes": 338270,
+      "pages": 1,
+      "sha256": "b3687a12f51e09dfd581483ad64bb459a6877351791bca57f6ad8b815ce14ef9"
+    },
+    "strong": {
+      "changes": {
+        "writing_rhythm": 100,
+        "optical_spacing": 100,
+        "math_pen_dynamics": true
+      },
+      "samples": true,
+      "png_bytes": 337803,
+      "pages": 1,
+      "sha256": "06cad974f719b88ed241737eae9d0a7ff11c9847ca3735db1a9357683249db81"
+    }
+  },
+  "pack": "morning.panache-hand.json"
+}

@@ -1,0 +1,37 @@
+{
+  "sheet": {
+    "elapsed_ms": 149.2,
+    "input_bytes": 99482,
+    "top": "李国夫手写体.ttf"
+  },
+  "photo": {
+    "elapsed_ms": 1142.1,
+    "input_bytes": 103823,
+    "top": "李国夫手写体.ttf"
+  },
+  "guided": {
+    "elapsed_ms": 103.5,
+    "input_bytes": 99482,
+    "top": "李国夫手写体.ttf"
+  },
+  "before": {
+    "elapsed_ms": 683.2,
+    "png_bytes": 233213,
+    "pages": 1
+  },
+  "after": {
+    "elapsed_ms": 955.6,
+    "png_bytes": 228537,
+    "pages": 1
+  },
+  "second": {
+    "elapsed_ms": 881.0,
+    "png_bytes": 227680,
+    "pages": 1
+  },
+  "third": {
+    "elapsed_ms": 1070.2,
+    "png_bytes": 187898,
+    "pages": 1
+  }
+}

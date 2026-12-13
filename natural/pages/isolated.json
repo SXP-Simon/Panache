@@ -1,0 +1,16 @@
+{
+  "before": {
+    "export_seconds": 3.523,
+    "pages": 2,
+    "png_bytes": 292649,
+    "zip_bytes": 292843,
+    "peak_working_set_bytes": 551325696
+  },
+  "after": {
+    "export_seconds": 3.531,
+    "pages": 2,
+    "png_bytes": 295202,
+    "zip_bytes": 295396,
+    "peak_working_set_bytes": 551727104
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "before": {
+    "export_seconds": 3.958,
+    "pages": 1,
+    "png_bytes": 404779,
+    "zip_bytes": 404887,
+    "changed_pixels": 0
+  },
+  "samples": {
+    "export_seconds": 4.007,
+    "pages": 1,
+    "png_bytes": 407009,
+    "zip_bytes": 407117,
+    "changed_pixels": 16228
+  },
+  "rhythm": {
+    "export_seconds": 3.886,
+    "pages": 1,
+    "png_bytes": 405132,
+    "zip_bytes": 405240,
+    "changed_pixels": 76774
+  },
+  "spacing": {
+    "export_seconds": 3.976,
+    "pages": 1,
+    "png_bytes": 404802,
+    "zip_bytes": 404910,
+    "changed_pixels": 126168
+  },
+  "pressure": {
+    "export_seconds": 3.823,
+    "pages": 1,
+    "png_bytes": 404510,
+    "zip_bytes": 404618,
+    "changed_pixels": 7144
+  },
+  "low": {
+    "export_seconds": 4.128,
+    "pages": 1,
+    "png_bytes": 406742,
+    "zip_bytes": 406850,
+    "changed_pixels": 126122
+  },
+  "high": {
+    "export_seconds": 4.188,
+    "pages": 1,
+    "png_bytes": 407609,
+    "zip_bytes": 407717,
+    "changed_pixels": 155494
+  },
+  "after": {
+    "export_seconds": 4.202,
+    "pages": 1,
+    "png_bytes": 407236,
+    "zip_bytes": 407344,
+    "changed_pixels": 149628
+  }
+}

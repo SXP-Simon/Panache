@@ -1,0 +1,216 @@
+{
+  "save_section": {
+    "markdown": "田野调查　量一量田埂的长度  \n清明前的一个早晨，我们沿着田埂出发。  \n小明和我一人拿尺，一人记录。两段笔直的田埂恰好垂直，中间的小路穿过稻田。  \n量得两段的长度分别为三十米和四十米。  \n沿田埂走　$s=30+40=70$  \n走直线　$d=\\sqrt{30^2+40^2}=50$  \n两条路的长度相差二十米。可田里刚刚插了秧，谁也没有走那条近路。  \n回来的路上，小明又问，弯曲的田埂呢？  \n把每段的东西、南北位移记作 $x_i$ 和 $y_i$。  \n分段求和　$L\\approx\\sum_{i=1}^n\\sqrt{x_i^2+y_i^2}$  \n明天再去量一次，比较两个人的记录。",
+    "style": {
+      "font": "青叶手写体.ttf",
+      "font_size": 48,
+      "seed": 23,
+      "math_writing_style": "loose"
+    }
+  },
+  "tune_handwriting": {
+    "before": {
+      "changes": {
+        "width": 1120,
+        "height": 1450,
+        "line_spacing": 98,
+        "word_spacing": 2,
+        "left_margin": 58,
+        "right_margin": 58,
+        "top_margin": 35,
+        "bottom_margin": 35,
+        "paper": "plain",
+        "font_size_sigma": 1,
+        "line_spacing_sigma": 1,
+        "word_spacing_sigma": 1,
+        "perturb_theta_sigma": 0,
+        "perturb_x_sigma": 0,
+        "perturb_y_sigma": 0,
+        "ink_depth_sigma": 0,
+        "strikethrough_probability": 0,
+        "writing_rhythm": 0,
+        "optical_spacing": 0,
+        "math_pen_dynamics": false,
+        "hand_samples": null
+      }
+    },
+    "samples": {
+      "changes": {
+        "width": 1120,
+        "height": 1450,
+        "line_spacing": 98,
+        "word_spacing": 2,
+        "left_margin": 58,
+        "right_margin": 58,
+        "top_margin": 35,
+        "bottom_margin": 35,
+        "paper": "plain",
+        "font_size_sigma": 1,
+        "line_spacing_sigma": 1,
+        "word_spacing_sigma": 1,
+        "perturb_theta_sigma": 0,
+        "perturb_x_sigma": 0,
+        "perturb_y_sigma": 0,
+        "ink_depth_sigma": 0,
+        "strikethrough_probability": 0,
+        "writing_rhythm": 0,
+        "optical_spacing": 0,
+        "math_pen_dynamics": false
+      },
+      "hand_samples_path": "demo.panache-hand.json"
+    },
+    "rhythm": {
+      "changes": {
+        "width": 1120,
+        "height": 1450,
+        "line_spacing": 98,
+        "word_spacing": 2,
+        "left_margin": 58,
+        "right_margin": 58,
+        "top_margin": 35,
+        "bottom_margin": 35,
+        "paper": "plain",
+        "font_size_sigma": 1,
+        "line_spacing_sigma": 1,
+        "word_spacing_sigma": 1,
+        "perturb_theta_sigma": 0,
+        "perturb_x_sigma": 0,
+        "perturb_y_sigma": 0,
+        "ink_depth_sigma": 0,
+        "strikethrough_probability": 0,
+        "writing_rhythm": 62,
+        "optical_spacing": 0,
+        "math_pen_dynamics": false,
+        "hand_samples": null
+      }
+    },
+    "spacing": {
+      "changes": {
+        "width": 1120,
+        "height": 1450,
+        "line_spacing": 98,
+        "word_spacing": 2,
+        "left_margin": 58,
+        "right_margin": 58,
+        "top_margin": 35,
+        "bottom_margin": 35,
+        "paper": "plain",
+        "font_size_sigma": 1,
+        "line_spacing_sigma": 1,
+        "word_spacing_sigma": 1,
+        "perturb_theta_sigma": 0,
+        "perturb_x_sigma": 0,
+        "perturb_y_sigma": 0,
+        "ink_depth_sigma": 0,
+        "strikethrough_probability": 0,
+        "writing_rhythm": 0,
+        "optical_spacing": 72,
+        "math_pen_dynamics": false,
+        "hand_samples": null
+      }
+    },
+    "pressure": {
+      "changes": {
+        "width": 1120,
+        "height": 1450,
+        "line_spacing": 98,
+        "word_spacing": 2,
+        "left_margin": 58,
+        "right_margin": 58,
+        "top_margin": 35,
+        "bottom_margin": 35,
+        "paper": "plain",
+        "font_size_sigma": 1,
+        "line_spacing_sigma": 1,
+        "word_spacing_sigma": 1,
+        "perturb_theta_sigma": 0,
+        "perturb_x_sigma": 0,
+        "perturb_y_sigma": 0,
+        "ink_depth_sigma": 0,
+        "strikethrough_probability": 0,
+        "writing_rhythm": 0,
+        "optical_spacing": 0,
+        "math_pen_dynamics": true,
+        "hand_samples": null
+      }
+    },
+    "low": {
+      "changes": {
+        "width": 1120,
+        "height": 1450,
+        "line_spacing": 98,
+        "word_spacing": 2,
+        "left_margin": 58,
+        "right_margin": 58,
+        "top_margin": 35,
+        "bottom_margin": 35,
+        "paper": "plain",
+        "font_size_sigma": 1,
+        "line_spacing_sigma": 1,
+        "word_spacing_sigma": 1,
+        "perturb_theta_sigma": 0,
+        "perturb_x_sigma": 0,
+        "perturb_y_sigma": 0,
+        "ink_depth_sigma": 0,
+        "strikethrough_probability": 0,
+        "writing_rhythm": 22,
+        "optical_spacing": 25,
+        "math_pen_dynamics": true
+      },
+      "hand_samples_path": "demo.panache-hand.json"
+    },
+    "high": {
+      "changes": {
+        "width": 1120,
+        "height": 1450,
+        "line_spacing": 98,
+        "word_spacing": 2,
+        "left_margin": 58,
+        "right_margin": 58,
+        "top_margin": 35,
+        "bottom_margin": 35,
+        "paper": "plain",
+        "font_size_sigma": 1,
+        "line_spacing_sigma": 1,
+        "word_spacing_sigma": 1,
+        "perturb_theta_sigma": 0,
+        "perturb_x_sigma": 0,
+        "perturb_y_sigma": 0,
+        "ink_depth_sigma": 0,
+        "strikethrough_probability": 0,
+        "writing_rhythm": 100,
+        "optical_spacing": 100,
+        "math_pen_dynamics": true
+      },
+      "hand_samples_path": "demo.panache-hand.json"
+    },
+    "after": {
+      "changes": {
+        "width": 1120,
+        "height": 1450,
+        "line_spacing": 98,
+        "word_spacing": 2,
+        "left_margin": 58,
+        "right_margin": 58,
+        "top_margin": 35,
+        "bottom_margin": 35,
+        "paper": "plain",
+        "font_size_sigma": 1,
+        "line_spacing_sigma": 1,
+        "word_spacing_sigma": 1,
+        "perturb_theta_sigma": 0,
+        "perturb_x_sigma": 0,
+        "perturb_y_sigma": 0,
+        "ink_depth_sigma": 0,
+        "strikethrough_probability": 0,
+        "writing_rhythm": 62,
+        "optical_spacing": 72,
+        "math_pen_dynamics": true
+      },
+      "hand_samples_path": "demo.panache-hand.json"
+    }
+  },
+  "export_handwriting": {
+    "format": "zip"
+  }
+}
