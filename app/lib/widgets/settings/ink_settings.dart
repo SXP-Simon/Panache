@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../models/settings.dart';
+import '../ink_parameter_controls.dart';
 import 'hand_sample_controls.dart';
 import 'settings_fields.dart';
 
@@ -19,6 +20,25 @@ List<Widget> inkSettings(
     settingsGroup('samples', l.handTitle, Icons.draw_outlined, [
       HandSampleControls(fields: fields),
     ]),
+    settingsGroup('writing_rhythm', l.writingRhythm, Icons.draw_outlined, [
+      Text(l.writingRhythmHint),
+      NumericSlider(
+        label: l.writingRhythmStrength,
+        id: 'writing_rhythm',
+        unit: '%',
+        value: settings.writingRhythm.toDouble(),
+        parameter: const Parameter(
+          'writing_rhythm',
+          '连续书写节奏',
+          'Writing rhythm',
+          0,
+          maximum: 100,
+        ),
+        onChanged: fields.edited<double>(
+          (value) => settings.writingRhythm = value.round(),
+        ),
+      ),
+    ], collapsible: false),
     settingsGroup('variation', l.variation, Icons.gesture, [
       fields.parameterGrid(
         parameters.where(
