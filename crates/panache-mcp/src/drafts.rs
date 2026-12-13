@@ -365,6 +365,10 @@ impl Drafts {
                 draft TEXT NOT NULL REFERENCES drafts(id), revision INTEGER NOT NULL,
                 controls TEXT NOT NULL, PRIMARY KEY(draft,revision)
             );
+            CREATE TABLE IF NOT EXISTS handwriting_profiles (
+                id TEXT PRIMARY KEY, revision INTEGER NOT NULL,
+                name TEXT NOT NULL UNIQUE, controls TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS camera_revisions (
                 draft TEXT NOT NULL REFERENCES drafts(id), revision INTEGER NOT NULL,
                 layout_revision INTEGER NOT NULL, PRIMARY KEY(draft, revision)
