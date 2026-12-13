@@ -392,7 +392,7 @@ impl ServerHandler for Panache {
 impl Panache {
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
-        description = "Measure a user-selected local handwriting sheet without saving it. Supply an absolute PNG or JPEG path. Use a cropped plain light sheet, four equal rows each reading 明月山河天地 in six equal cells with no grid lines. Returns aggregate measurements and suggested tune_handwriting changes. No draft changes or writer identification."
+        description = "Measure a user-selected local PNG or JPEG (absolute path, up to 16 MiB and 16 MP) without saving it. For sheet use the four-marker page or a cropped light grid, four rows of 明月山河天地 in six equal columns. Guided accepts a plain grid rendered from strokes. Notes estimates ink groups and line spacing without OCR. Returns aggregate measurements and up to three bundled font candidates, each with changes for tune_handwriting. Does not change drafts or identify a writer."
     )]
     async fn measure_handwriting(
         &self,

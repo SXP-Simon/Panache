@@ -1,6 +1,56 @@
 use super::*;
 use axum::http::HeaderValue;
 
+#[path = "../../../handwriting-core/tests/support/hand_analysis.rs"]
+mod profile;
+
+#[tokio::test]
+async fn handwriting_measurements_are_ephemeral_and_cancellable() {
+    let (dir, s) = setup();
+    let files = || {
+        let mut paths: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        paths.sort();
+        paths
+    };
+    let before = files();
+    let bytes = profile::png(&profile::sample());
+    let upload = Some(("file", "private.png", bytes.as_slice()));
+    let uri = "/api/measure_handwriting";
+    for mode in ["sheet", "notes", "guided"] {
+        let (status, data) = send(&s, uri, &[("mode", mode), ("target_size", "36")], upload).await;
+        assert_eq!(status, StatusCode::OK, "{data}");
+        assert_eq!(data["mode"], mode);
+        assert_eq!(data["measurements"]["samples"], 24);
+        assert_eq!(data["changes"]["font_size"], 36.);
+        assert_eq!(data["changes"], data["candidates"][0]["changes"]);
+        assert!(!data.to_string().contains("private.png"));
+    }
+    for (field, value) in [
+        ("mode", "other"),
+        ("target_size", "15"),
+        ("request_id", "bad id"),
+    ] {
+        let (status, data) = send(&s, uri, &[(field, value)], upload).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(data["error_code"], "invalid_parameter");
+    }
+    let (status, data) = send(&s, uri, &[], Some(("file", "secret.png", b"broken"))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(data["error_code"], "invalid_image");
+    let cancel = "/api/measure_handwriting/test-12/cancel";
+    let ((status, response), (_, cancelled)) = tokio::join!(biased;
+        send(&s,uri,&[("request_id","test-12")],upload),send(&s,cancel,&[],None));
+    assert_eq!(cancelled["cancelled"], true);
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(response["error_code"], "cancelled");
+    assert_eq!(send(&s, cancel, &[], None).await.1["cancelled"], false);
+    assert!(s.0.store.lock().unwrap().tasks.is_empty());
+    assert_eq!(files(), before);
+}
+
 #[tokio::test]
 async fn cors_preflight_and_urlencoded_legacy_forms() {
     let (_dir, s) = setup();

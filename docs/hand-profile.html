@@ -3,19 +3,27 @@
 <meta charset="utf-8">
 <title>Panache 个人笔迹采集表</title>
 <style>
-  @page { size:A4 portrait; margin:22mm }
+  /* Keep all 170 mm from marker edge to marker edge inside the printable area. */
+  @page { size:A4 portrait; margin:18mm }
   body { max-width:156mm; margin:14mm auto; color:#213c39; font:12pt/1.7 serif }
   h1 { font-size:20pt; margin:0 }
-  table { border-collapse:collapse; table-layout:fixed; width:100%; text-align:center }
-  th { font-size:18pt; font-weight:normal; padding:0 0 3mm }
-  td { height:25mm; padding:0; border:0.25mm solid #d3e7ec }
+  .letters { display:grid; grid-template-columns:repeat(6,1fr); font-size:18pt; text-align:center; margin:0 0 3mm }
+  .sheet { width:156mm; height:104mm; position:relative; break-inside:avoid }
+  table { border-collapse:collapse; table-layout:fixed; width:100%; height:100% }
+  td { padding:0; border:0.25mm solid #d3e7ec }
+  /* Four square centers sit 4 mm outside the writing rectangle on each axis. */
+  .sheet i { position:absolute; width:3mm; height:3mm; border:1.5mm solid #111 }
+  .tl { top:-7mm; left:-7mm } .tr { top:-7mm; right:-7mm }
+  .bl { bottom:-7mm; left:-7mm } .br { bottom:-7mm; right:-7mm }
   p { margin:5mm 0 9mm }
-  footer { font-size:10pt; margin-top:9mm }
+  footer { font-size:10pt; margin-top:13mm }
 </style>
 <h1>Panache · 个人笔迹采集表</h1>
 <p>用深色笔按平时的速度书写。每行写同样的六个字，保持自然的大小和倾斜。笔画留在格内，四边都留一点空白。</p>
+<div class="letters"><span>明</span><span>月</span><span>山</span><span>河</span><span>天</span><span>地</span></div>
+<div class="sheet">
+<i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i>
 <table aria-label="六列四行书写区">
-  <thead><tr><th>明</th><th>月</th><th>山</th><th>河</th><th>天</th><th>地</th></tr></thead>
   <tbody>
     <tr><td></td><td></td><td></td><td></td><td></td><td></td></tr>
     <tr><td></td><td></td><td></td><td></td><td></td><td></td></tr>
@@ -23,5 +31,6 @@
     <tr><td></td><td></td><td></td><td></td><td></td><td></td></tr>
   </tbody>
 </table>
-<footer>只保留浅色方格围出的矩形，不含标题、字头和说明。校正透视后，可缩放到 1200 × 800 像素。请保留浅色格线的亮度，避免黑白扫描将其加深。用本机 MCP 的 measure_handwriting 读取裁好的 PNG 或 JPEG。</footer>
+</div>
+<footer>打印时使用 A4 纵向，保留四个空心方标。拍照时把字头朝上，尽量正对纸面，让四个方标完整清楚地入镜。请避免反光、折痕和手指遮挡。也可只裁出方格区域，去掉整圈方标和字头，建议裁为 1200 × 800 像素。使用 PNG 或 JPEG，文件不超过 16 MiB，图片不超过 1600 万像素。</footer>
 </html>
