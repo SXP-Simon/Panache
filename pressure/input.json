@@ -1,0 +1,40 @@
+{
+  "save_section": {
+    "markdown": "根号　$\\sqrt{a^2+b^2} \\quad \\sqrt{1+\\sqrt{x}}$  \n积分　$\\int_0^\\pi \\sin x\\,dx=2 \\quad \\oint_C f(z)\\,dz$  \n笔势　$\\alpha \\quad \\beta \\quad \\xi \\quad \\omega \\quad \\Sigma \\quad \\exists \\quad \\Rightarrow$  \n分式　$\\frac{\\alpha+\\beta+\\gamma}{1+\\omega^2} \\quad \\frac{x_1+x_2}{2}$",
+    "style": {
+      "font": "李国夫手写体.ttf",
+      "font_size": 72,
+      "seed": 23,
+      "math_writing_style": "loose"
+    }
+  },
+  "tune_handwriting": {
+    "expected_revision": 1,
+    "changes": {
+      "width": 1300,
+      "height": 815,
+      "line_spacing": 175,
+      "paper": "plain",
+      "left_margin": 56,
+      "right_margin": 35,
+      "top_margin": 30,
+      "bottom_margin": 30,
+      "word_spacing": 3,
+      "word_spacing_sigma": 0,
+      "line_spacing_sigma": 0,
+      "font_size_sigma": 0,
+      "perturb_theta_sigma": 0,
+      "perturb_x_sigma": 0,
+      "perturb_y_sigma": 0,
+      "ink_depth_sigma": 0,
+      "strikethrough_probability": 0
+    }
+  },
+  "export_handwriting": {
+    "revision": 2,
+    "format": "zip"
+  },
+  "after_style_override": {
+    "math_pen_dynamics": true
+  }
+}

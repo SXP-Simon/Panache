@@ -1,0 +1,14 @@
+{
+  "before": {
+    "elapsed_sec": 4.016,
+    "peak_working_set_bytes": 639270912,
+    "zip_bytes": 107802,
+    "png_bytes": 107694
+  },
+  "after": {
+    "elapsed_sec": 3.972,
+    "peak_working_set_bytes": 639848448,
+    "zip_bytes": 107795,
+    "png_bytes": 107687
+  }
+}

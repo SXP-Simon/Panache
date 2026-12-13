@@ -1,0 +1,34 @@
+{
+  "markdown": "沿着河堤慢慢往前走，柳枝垂在水面上。\n\n一阵风吹过来，树影和云影就散开了。\n\n我把今天看到的风景写进随身的小本子里，\n\n等到下一个春天，再翻出来读给你听。\n\n一行又一行的字，记下了我们走过的路。",
+  "style": {
+    "font": "李国夫手写体.ttf",
+    "font_size": 48,
+    "seed": 58,
+    "ink": "#263955",
+    "paper": "plain"
+  },
+  "changes": {
+    "width": 1050,
+    "height": 505,
+    "line_spacing": 88,
+    "top_margin": 12,
+    "bottom_margin": 18,
+    "left_margin": 40,
+    "right_margin": 39,
+    "font_size_sigma": 0,
+    "perturb_x_sigma": 0,
+    "perturb_y_sigma": 0,
+    "perturb_theta_sigma": 0,
+    "word_spacing": 5,
+    "word_spacing_sigma": 0,
+    "line_spacing_sigma": 4,
+    "ink_depth_sigma": 0
+  },
+  "before": {
+    "writing_rhythm": 0
+  },
+  "after": {
+    "writing_rhythm": 90
+  }
+}
+
