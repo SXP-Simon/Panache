@@ -39,6 +39,25 @@ List<Widget> inkSettings(
         ),
       ),
     ], collapsible: false),
+    settingsGroup('optical_spacing', l.opticalSpacing, Icons.format_size, [
+      Text(l.opticalSpacingHint),
+      NumericSlider(
+        label: l.opticalSpacingStrength,
+        id: 'optical_spacing',
+        unit: '%',
+        value: settings.opticalSpacing.toDouble(),
+        parameter: const Parameter(
+          'optical_spacing',
+          '光学字距',
+          'Optical spacing',
+          0,
+          maximum: 100,
+        ),
+        onChanged: fields.edited<double>(
+          (value) => settings.opticalSpacing = value.round(),
+        ),
+      ),
+    ], collapsible: false),
     settingsGroup('variation', l.variation, Icons.gesture, [
       fields.parameterGrid(
         parameters.where(

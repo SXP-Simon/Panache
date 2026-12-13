@@ -334,6 +334,9 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 ### 连续书写节奏
 
 在断行后的连续汉字中，基线和字距缓慢起伏，逐字行距扰动会相应减弱。遇到标点、其他文字或换行后重新起笔。建稿时传 `style.writing_rhythm=70`，或用 `tune_handwriting` 传 `changes={"writing_rhythm":70}`。取值为 0 到 100 的整数，默认为 0（关闭）。传 `null` 恢复建稿时的设置。可用 `describe_controls(group="variation", draft_id=...)` 查看当前值。沿用原有换行，跳过方格纸、等宽排版和结构化公式。保持种子和排版参数一致可复现。
+### 光学字距
+
+根据相邻字形每行实际墨迹的边缘和留白调整中文、标点和中英文交界处的间隔。在建稿时传 `style.optical_spacing=70`，或用 `tune_handwriting` 传 `changes={"optical_spacing":70}`。取值为 0 到 100 的整数，默认为 0（关闭）。传 `null` 恢复建稿时的设置。可用 `describe_controls(group="layout", draft_id=...)` 查看当前值。沿用原有换行，跳过方格纸、等宽排版和结构化公式。
 
 ## 验证
 
