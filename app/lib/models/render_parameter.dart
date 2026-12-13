@@ -29,8 +29,8 @@ class Parameter {
   final num? maximum;
   bool get integer =>
       !key.startsWith('strikethrough_') &&
-      key != 'ink_depth_sigma' &&
-      key != 'perturb_theta_sigma' &&
+      key != 'word_spacing' &&
+      !key.endsWith('_sigma') &&
       !fractionalInk;
   bool get fractionalInk => key == 'ink_thickness' || key == 'ink_softness';
   bool accepts(String? raw) {

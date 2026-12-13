@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/l10n/app_localizations.dart';
 import 'package:handwriting_app/models/hand_samples.dart';
 import 'package:handwriting_app/models/handwriting_profile.dart';
+import 'package:handwriting_app/models/settings.dart';
 import 'package:handwriting_app/screens/handwriting/profiles_page.dart';
 import 'package:handwriting_app/services/workspace.dart';
 
@@ -40,11 +41,18 @@ void main() {
       final style = HandwritingProfile.create('试写', {
         'ink': '#4020ef',
         'word_spacing': 2.7,
+        'perturb_y_sigma': 1.5,
+        'font_size_sigma': 0.6,
       });
       expect(w.applyProfile(style), isTrue);
       expect(w.settings.handSamples, isNull);
       expect(w.settings.fill, '(64, 32, 239, 255)');
-      expect(w.settings.values['word_spacing'], '3');
+      expect(w.settings.values['word_spacing'], '2.7');
+      final restored = Settings()..restore(w.settings.toJson());
+      expect(restored.valid, isTrue);
+      expect(restored.values['font_size_sigma'], '0.6');
+      expect(restored.values['perturb_y_sigma'], '1.5');
+      expect(restored.values['word_spacing'], '2.7');
       expect(style.changes['word_spacing'], 2.7);
       expect(w.applyProfile(imported), isTrue);
       expect(w.settings.handSamples?.forms, 1);

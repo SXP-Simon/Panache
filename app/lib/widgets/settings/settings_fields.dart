@@ -173,7 +173,11 @@ class _LayoutParameterState extends State<_LayoutParameter> {
       'line_spacing' => 400.0,
       _ => 256.0,
     };
-    final value = int.tryParse(widget.value)?.toDouble() ?? min;
+    final parsed = double.tryParse(widget.value);
+    final value = parsed != null && parsed.isFinite ? parsed : min;
+    final scale = p.integer ? 1 : 10;
+    String display(double n) =>
+        n == n.roundToDouble() ? n.round().toString() : n.toStringAsFixed(1);
     final max = _dragMax ?? (value > commonMax ? value : commonMax);
     return Column(
       children: [
@@ -181,7 +185,7 @@ class _LayoutParameterState extends State<_LayoutParameter> {
           key: ValueKey('${p.key}-${widget.revision}'),
           controller: _text,
           enabled: !widget.locked,
-          keyboardType: TextInputType.number,
+          keyboardType: TextInputType.numberWithOptions(decimal: !p.integer),
           validator: (s) =>
               p.accepts(s) ? null : AppLocalizations.of(context)!.validation,
           onChanged: widget.onChanged,
@@ -189,11 +193,11 @@ class _LayoutParameterState extends State<_LayoutParameter> {
         settingsSliderOverlay(
           Slider(
             key: ValueKey('${p.key}-slider'),
-            semanticFormatterCallback: (n) => n.round().toString(),
+            semanticFormatterCallback: display,
             min: min,
             max: max,
             value: value.clamp(min, max),
-            divisions: (max - min).round().clamp(1, 1000),
+            divisions: ((max - min) * scale).round().clamp(1, 1000),
             onChangeStart: (_) {
               _dragMax = max;
               widget.onDrag?.call(true);
@@ -201,7 +205,7 @@ class _LayoutParameterState extends State<_LayoutParameter> {
             onChanged: widget.locked
                 ? null
                 : (n) {
-                    final raw = n.round().toString();
+                    final raw = display((n * scale).round() / scale);
                     if (raw == _text.text) return;
                     _text.text = raw;
                     widget.onChanged(raw);
