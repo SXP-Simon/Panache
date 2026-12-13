@@ -146,8 +146,10 @@ impl Drawing {
         for center in &self.holes {
             let (cx, cy) = self.point(*center);
             let radius = (self.scale * 0.055).max(2.);
-            let mut paths = Vec::new();
+            let mut paths: Vec<CircuitPath> = Vec::new();
             for (points, thickness) in self.paths {
+                // Clip the source pen movement without splitting it at every sample.
+                let first = paths.len();
                 for pair in points.windows(2) {
                     let (a, b) = (pair[0], pair[1]);
                     let dx = (b.0 - a.0) as f32;
@@ -182,7 +184,14 @@ impl Drawing {
                                 (a.1 as f32 + dy * t).round() as i32,
                             )
                         };
-                        paths.push((vec![point(low), point(high)], thickness));
+                        let (a, b) = (point(low), point(high));
+                        if let Some((line, _)) = paths[first..].last_mut()
+                            && line.last() == Some(&a)
+                        {
+                            line.push(b);
+                        } else {
+                            paths.push((vec![a, b], thickness));
+                        }
                     }
                 }
             }
@@ -245,6 +254,7 @@ fn pen_paths(paths: Vec<CircuitPath>, width: f32, pen_offset: f32) -> Result<Opt
         }
     }
     Ok(Some(Glyphs::trim(Glyph {
+        paths: None,
         mask,
         advance: 0.,
         left,
@@ -278,6 +288,12 @@ impl Glyphs<'_> {
             bounds.3 = bounds.3.max(p.1);
         }
         let span = (bounds.2 - bounds.0).max(bounds.3 - bounds.1).max(1.);
+        if self.pen.record_paths && size * 1.75 * span > 1800. {
+            return Err(Error::new(
+                "invalid_plot",
+                "图形跨度超过 300 mm，请减小字号或坐标跨度",
+            ));
+        }
         let scale = (size * 1.75).clamp(10., 160.).min(1800. / span);
         let standard = self.pen.thickness(size);
         let width = if circuit.flowchart {
@@ -388,7 +404,35 @@ impl Glyphs<'_> {
         } else {
             0.
         };
-        if let Some(ink) = pen_paths(draw.finish(), width, offset)? {
+        let paths = draw.finish();
+        let lines = if self.pen.record_paths {
+            if paths
+                .iter()
+                .any(|(_, stroke)| matches!(stroke, Stroke::DotFill))
+            {
+                return Err(Error::new(
+                    "unsupported_path",
+                    "实心接点由栅格填充，无法导出为单线",
+                ));
+            }
+            Some(
+                paths
+                    .iter()
+                    .map(|(points, _)| {
+                        points
+                            .iter()
+                            .map(|&(x, y)| (x as f32 + offset, y as f32 + offset))
+                            .collect()
+                    })
+                    .collect(),
+            )
+        } else {
+            None
+        };
+        if let Some(mut ink) = pen_paths(paths, width, offset)? {
+            if let Some(lines) = lines {
+                ink.store_paths(lines);
+            }
             children.push((ink, 0, 0));
         }
         let mut result = Self::compose(0., children, Vec::new())?;

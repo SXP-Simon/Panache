@@ -36,6 +36,7 @@ pub struct RenderRequest {
 mod composition;
 mod fine;
 mod glyph;
+pub use glyph::plotter;
 mod homework;
 mod illustration;
 mod ink;
@@ -720,6 +721,7 @@ mod ruled_tests {
             is_text: true,
             is_native_diagram: false,
             glyph: Glyph {
+                paths: None,
                 mask: GrayImage::from_pixel(8, 40, Luma([255])),
                 advance: 8.,
                 left: 0,

@@ -104,6 +104,7 @@ pub(super) fn extend(
         Luma([coverage((first + y as i32) as f32, center)])
     });
     Ok(Some(Glyph {
+        paths: None,
         mask,
         left,
         top: top + first,

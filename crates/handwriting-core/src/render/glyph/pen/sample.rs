@@ -27,6 +27,7 @@ impl MathPen {
             (0.48, -0.27)
         };
         Self {
+            record_paths: false,
             width,
             axis: axis.clamp(-0.4, -0.16),
             height,
@@ -124,6 +125,7 @@ fn sample_chevron(font: &Font, c: char) -> Option<GrayImage> {
         return None;
     }
     let g = Glyphs::trim(Glyph {
+        paths: None,
         mask: GrayImage::from_raw(m.width as u32, m.height as u32, data)?,
         advance: m.advance_width,
         left: 0,
