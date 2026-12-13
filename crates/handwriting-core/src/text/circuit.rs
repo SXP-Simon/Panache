@@ -44,6 +44,7 @@ pub(crate) enum LabelSyntax {
     Legacy,
     ExtendedUnits,
     UprightUnits,
+    Meters,
 }
 
 enum Route {
@@ -301,7 +302,7 @@ impl<'a> Parser<'a> {
     }
 }
 pub fn parse(source: &str) -> Option<Circuit> {
-    parse_with_label_syntax(source, LabelSyntax::UprightUnits)
+    parse_with_label_syntax(source, LabelSyntax::Meters)
 }
 
 fn parse_with_label_syntax(source: &str, label_syntax: LabelSyntax) -> Option<Circuit> {

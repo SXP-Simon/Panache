@@ -167,6 +167,7 @@ impl Adjustments {
 // Fine19 keeps the drawn single strokes of loose ξ, ζ and ν together during placement.
 // Fine20 changes only the strokes of handwritten boxes.
 // Fine21 adds font-weighted matrix delimiters and written neat radical/fraction paths.
+// Fine23 turns circuits with ammeters or voltmeters from literal source into one tile.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -189,6 +190,7 @@ pub(crate) enum LayoutVersion {
     Fine19,
     Fine20,
     Fine21,
+    Fine23,
 }
 
 impl LayoutVersion {
@@ -216,6 +218,7 @@ impl LayoutVersion {
             Self::Fine19 => b"panache-fine-19\0",
             Self::Fine20 => b"panache-fine-20\0",
             Self::Fine21 => b"panache-fine-21\0",
+            Self::Fine23 => b"panache-fine-23\0",
         }
     }
 
@@ -251,7 +254,7 @@ impl LayoutVersion {
                 ]
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
-            for version in [Self::Fine21, Self::Fine20, current_math]
+            for version in [Self::Fine23, Self::Fine21, Self::Fine20, current_math]
                 .into_iter()
                 .chain(older.iter().copied())
             {
@@ -260,7 +263,10 @@ impl LayoutVersion {
                 }
             }
         }
-        if text.contains(['⟦', '√', '∛', '∜'])
+        let may_have_meter = text.contains(crate::text::circuit::BEGIN)
+            && (text.contains("ammeter") || text.contains("voltmeter"));
+        if may_have_meter
+            || text.contains(['⟦', '√', '∛', '∜'])
             || has_tex_command(text, &["sqrt"])
             || has_fraction(text)
         {
@@ -270,6 +276,16 @@ impl LayoutVersion {
                 p.first_line_indent || p.monospaced,
             );
             let nodes = crate::text::parse(&prepared);
+            if may_have_meter
+                && nodes.iter().any(|node| {
+                    matches!(node,
+                        crate::text::Node::Circuit(c) if c.segments.iter().any(|s|
+                            matches!(s.kind.as_str(), "ammeter" | "voltmeter"))
+                    )
+                })
+            {
+                return Self::Fine23;
+            }
             if contains_written_math(
                 &nodes,
                 p.math_writing_style == crate::MathWritingStyle::Neat,
@@ -295,7 +311,7 @@ impl LayoutVersion {
     }
 
     pub(crate) fn math_layout(self, text: &str, p: &Parameters) -> Self {
-        if matches!(self, Self::Fine20 | Self::Fine21) {
+        if self >= Self::Fine20 {
             Self::current_math(text, p)
         } else {
             self
@@ -444,6 +460,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine19,
             LayoutVersion::Fine20,
             LayoutVersion::Fine21,
+            LayoutVersion::Fine23,
         ]
         .iter()
         .any(|v| version == v.prefix())
