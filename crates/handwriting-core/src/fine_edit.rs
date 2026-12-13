@@ -167,6 +167,7 @@ impl Adjustments {
 // Fine19 keeps the drawn single strokes of loose ξ, ζ and ν together during placement.
 // Fine20 changes only the strokes of handwritten boxes.
 // Fine21 adds font-weighted matrix delimiters and written neat radical/fraction paths.
+// Fine22 writes paired harpoons with the same pen as annotated equilibrium arrows.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -189,6 +190,7 @@ pub(crate) enum LayoutVersion {
     Fine19,
     Fine20,
     Fine21,
+    Fine22,
 }
 
 impl LayoutVersion {
@@ -216,6 +218,7 @@ impl LayoutVersion {
             Self::Fine19 => b"panache-fine-19\0",
             Self::Fine20 => b"panache-fine-20\0",
             Self::Fine21 => b"panache-fine-21\0",
+            Self::Fine22 => b"panache-fine-22\0",
         }
     }
 
@@ -251,7 +254,7 @@ impl LayoutVersion {
                 ]
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
-            for version in [Self::Fine21, Self::Fine20, current_math]
+            for version in [Self::Fine22, Self::Fine21, Self::Fine20, current_math]
                 .into_iter()
                 .chain(older.iter().copied())
             {
@@ -259,6 +262,17 @@ impl LayoutVersion {
                     return version;
                 }
             }
+        }
+        // Quoted cells and labels can also encode the two symbols as JSON escapes.
+        if text.contains(['⇌', '⇋'])
+            || (text.contains('⟦')
+                && text.split(r"\u").skip(1).any(|tail| {
+                    tail.get(..4).is_some_and(|code| {
+                        code.eq_ignore_ascii_case("21cb") || code.eq_ignore_ascii_case("21cc")
+                    })
+                }))
+        {
+            return Self::Fine22;
         }
         if text.contains(['⟦', '√', '∛', '∜'])
             || has_tex_command(text, &["sqrt"])
@@ -295,7 +309,7 @@ impl LayoutVersion {
     }
 
     pub(crate) fn math_layout(self, text: &str, p: &Parameters) -> Self {
-        if matches!(self, Self::Fine20 | Self::Fine21) {
+        if self >= Self::Fine20 {
             Self::current_math(text, p)
         } else {
             self
@@ -444,6 +458,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine19,
             LayoutVersion::Fine20,
             LayoutVersion::Fine21,
+            LayoutVersion::Fine22,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -476,6 +491,37 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
 #[cfg(test)]
 mod layout_version_tests {
     use super::*;
+
+    #[test]
+    fn paired_harpoons_keep_saved_layouts_and_leave_annotated_arrows_alone() {
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let mut p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Default::default()
+            };
+            for text in ["A⇌B", "B⇋A", r#"⟦ matrix: "A\u21CbB" ; "C\u21CCD" ⟧"#] {
+                assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine22);
+                for old in [
+                    LayoutVersion::current_math(text, &p),
+                    LayoutVersion::Fine20,
+                    LayoutVersion::Fine21,
+                ] {
+                    p.fine_edits = Some(Adjustments {
+                        key: layout_key(text, &p, old.prefix()),
+                        glyphs: vec![],
+                    });
+                    assert!(LayoutVersion::for_document(text, &p) == old);
+                    p.fine_edits = None;
+                }
+            }
+            let text = "A⟦ arrow: <=> ; above=Fe ⟧B ↔ C";
+            assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::current_math(text, &p));
+        }
+    }
 
     #[test]
     fn changed_slash_scripts_select_fine21_for_loose_drafts() {
