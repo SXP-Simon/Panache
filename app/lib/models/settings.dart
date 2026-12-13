@@ -62,6 +62,7 @@ class Settings {
   }
 
   bool strikethroughEnabled = false;
+  int writingRhythm = 0;
   String fill = '(0, 0, 0, 255)';
   String layoutStyle = 'standard';
   MathWritingStyle mathWritingStyle = MathWritingStyle.neat;
@@ -125,6 +126,7 @@ class Settings {
     'enableEnglishSpacing': englishSpacing,
     'full_preview': fullPreview,
     'strikethroughEnabled': strikethroughEnabled,
+    'writing_rhythm': writingRhythm,
   };
 
   void restore(Map<String, dynamic> json) {
@@ -140,6 +142,8 @@ class Settings {
       if (value != null) values[p.key] = value;
     }
     _restoreStrikethrough(json);
+    final level = json['writing_rhythm'];
+    writingRhythm = level is int && level >= 0 && level <= 100 ? level : 0;
     layoutStyle = (json['layoutStyle'] ?? json['layout_style']) == 'homework'
         ? 'homework'
         : 'standard';
@@ -214,6 +218,7 @@ class Settings {
     ...values,
     ...camera,
     if (!strikethroughEnabled) 'strikethrough_probability': '0',
+    'writing_rhythm': '$writingRhythm',
     'text': text,
     'fill': fill,
     'font_option': ?font,

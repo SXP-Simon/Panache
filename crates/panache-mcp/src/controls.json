@@ -41,6 +41,7 @@
     "photo_ink_focus": {"type":"focus_gradient","description":"Requires a paper projection (automatic or from paper_guides). Soften only new ink (including equations, tables, graphs and illustration outlines) in photo pixels. Give from/to anchors {x,y,sigma_px}; x,y are normalized 0..1; sigma_px is 0..2. Match observed near/far focus and keep the sharp end at zero. Null removes the finish."}
   },
   "variation": {
+    "writing_rhythm": {"type":"integer","min":0,"max":100,"default":0,"unit":"%","description":"Add correlated baseline and spacing changes within runs of Chinese characters. Reset at punctuation and line breaks. Keeps line breaks. Skips monospaced and grid layouts. Zero disables it. Null restores the creation value."},
     "line_spacing_sigma": {"type":"number","min":0,"max":100,"unit":"px"},
     "font_size_sigma": {"type":"number","min":0,"max":100,"unit":"px"},
     "word_spacing_sigma": {"type":"number","min":0,"max":100,"unit":"px"},

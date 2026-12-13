@@ -82,6 +82,8 @@ pub struct Parameters {
     pub top_margin: f32,
     pub bottom_margin: f32,
     pub line_spacing_sigma: f32,
+    #[serde(default)]
+    pub writing_rhythm: u8,
     pub font_size_sigma: f32,
     pub word_spacing_sigma: f32,
     pub perturb_x_sigma: f32,
@@ -150,6 +152,7 @@ impl Default for Parameters {
             top_margin: 50.,
             bottom_margin: 50.,
             line_spacing_sigma: 0.,
+            writing_rhythm: 0,
             font_size_sigma: 2.,
             word_spacing_sigma: 2.,
             perturb_x_sigma: 3.,
@@ -200,6 +203,7 @@ impl Parameters {
             top_margin,
             bottom_margin,
             line_spacing_sigma,
+            writing_rhythm,
             font_size_sigma,
             word_spacing_sigma,
             perturb_x_sigma,
@@ -224,6 +228,9 @@ impl Parameters {
                 Some("false") => Ok(false),
                 _ => Err(Error::new("invalid_parameter", key)),
             }
+        }
+        if p.writing_rhythm > 100 {
+            return Err(Error::new("invalid_parameter", "writing_rhythm"));
         }
         p.camera = crate::export::CameraInput {
             camera_make: f.get("camera_make").cloned(),
@@ -378,6 +385,7 @@ impl Parameters {
             || !self.line_spacing.is_finite()
             || self.font_size < 1.
             || self.font_size > 2048.
+            || self.writing_rhythm > 100
             || self.line_spacing < self.font_size
             || self.strikethrough_probability > 1.
             || self.word_spacing <= -self.font_size / 2.
@@ -407,6 +415,18 @@ impl Parameters {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writing_rhythm_defaults_off_and_accepts_whole_percentages() {
+        let mut form = HashMap::new();
+        assert_eq!(Parameters::from_form(&form).unwrap().writing_rhythm, 0);
+        form.insert("writing_rhythm".into(), "100".into());
+        assert_eq!(Parameters::from_form(&form).unwrap().writing_rhythm, 100);
+        for raw in ["-1", "101", "0.5"] {
+            form.insert("writing_rhythm".into(), raw.into());
+            assert!(Parameters::from_form(&form).is_err());
+        }
+    }
 
     #[test]
     fn math_style_agrees_across_forms_and_saved_parameters() {
