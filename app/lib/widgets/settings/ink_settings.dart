@@ -19,9 +19,12 @@ List<Widget> inkSettings(
       fields.parameterGrid(
         parameters.where(
           (p) =>
-              p.key.endsWith('_sigma') && !p.key.startsWith('strikethrough_'),
+              p.key == 'han_variation' ||
+              (p.key.endsWith('_sigma') && !p.key.startsWith('strikethrough_')),
         ),
       ),
+      const SizedBox(height: 10),
+      Text(l.hanVariationHint),
     ], expanded: false),
     settingsGroup('strike', l.strike, Icons.strikethrough_s, [
       SwitchListTile(

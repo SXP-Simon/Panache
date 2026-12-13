@@ -45,7 +45,7 @@ impl<'a> UnitComposer<'a> {
     ) -> Result<PreparedGlyph> {
         let p = self.p;
         let size = (p.font_size + normal(rng, p.font_size_sigma)).clamp(1., 2048.);
-        let (glyph, fine_parts) = if p.fine_edit
+        let (mut glyph, fine_parts) = if p.fine_edit
             && unit.len() > 1
             && unit.iter().all(|node| matches!(node, Node::Char(_)))
         {
@@ -58,6 +58,11 @@ impl<'a> UnitComposer<'a> {
             (glyphs.unit(unit, size, index)?, None)
         };
         let node = &unit[0];
+        if p.han_variation != 0
+            && let [Node::Char(c)] = unit
+        {
+            glyph.vary_han(*c, node_index, p);
+        }
         // Proportional text draws the probability for whitespace too, to preserve the seed stream.
         if !p.monospaced
             && rng.random::<f32>() < p.strikethrough_probability

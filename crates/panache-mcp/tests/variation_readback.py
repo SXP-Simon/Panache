@@ -7,13 +7,15 @@ import argparse
 import asyncio
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 from mcp_client import call, isolated_session, open_db
 
 
 async def run(binary, home):
     async with isolated_session(binary, home) as (client, _):
-        saved = await call(client, "save_section", markdown="观察记录", style={"seed": 31})
+        saved = await call(client, "save_section", markdown="观察记录　田田明明林林",
+                           style={"seed": 31, "font_size": 48})
         key = {"draft_id": saved.structuredContent["draft_id"]}
 
         async def values(revision):
@@ -104,6 +106,25 @@ async def run(binary, home):
             changes={tilt: 0.12},
         )
         assert "effective_changes" not in default.structuredContent
+        revision = default.structuredContent["revision"]
+        field = "han_variation"
+
+        async def first_page(rev):
+            result = await call(client, "export_handwriting", **key, revision=rev, format="zip")
+            with ZipFile(result.structuredContent["path"]) as archive:
+                return archive.read("0.png")
+
+        assert (await values(revision))[field] == 0
+        original = await first_page(revision)
+        for setting, expected in [(60, 60), (None, 0)]:
+            saved = await call(
+                client, "tune_handwriting", **key, expected_revision=revision,
+                changes={field: setting}, readback_variation=[field],
+            )
+            revision = saved.structuredContent["revision"]
+            assert saved.structuredContent["effective_changes"][field]["after"] == expected
+            assert (await values(revision))[field] == expected
+            assert (await first_page(revision) == original) == (expected == 0)
         print(
             "Checked effective values, reset, grouped no-op, four rejections and default receipt."
         )

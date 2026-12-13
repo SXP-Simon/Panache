@@ -46,6 +46,12 @@ cargo build --locked --release -p panache-mcp
 
 开发构建从仓库读取字体和生成的 `app/web/prepare-text-worker.js`。移动可执行文件时，可将 `font_assets/` 和 `prepare-text-worker.js` 放在程序旁，或用 `PANACHE_FONT_DIR`、`PANACHE_MARKDOWN_WORKER` 指定位置。字体保留各自的[许可记录](../../assets/licenses/FONT-LICENSES.md)。
 
+### 汉字结构变化
+
+保存稿件后，在 `describe_controls(group="variation")` 查看 `han_variation`。
+用 `tune_handwriting` 传入 `changes={"han_variation":60}`，固定种子并对比「田田田、明明明」的内横位置和左右比例。
+参数范围为 0 到 100 的整数，默认 0。只改变正文中独立汉字的内部比例，小字和窄字减弱或跳过。数字、希腊字母、表格单元格和图中标签不使用这一变形。
+
 ### TeX 扩展包
 
 新稿省略 `tex_packages` 时会启用与工作台同源的默认内置包。可以直接写 `$\ce{2H2 + O2 ->[\Delta] 2H2O}$`，生成带条件的反应箭头。用 Markdown 反引号包住命令即可按字面打印。`tex_packages: []` 关闭扩展，普通公式仍可使用。
