@@ -20,6 +20,10 @@ macOS 请先将 Panache.app 移到长期使用的位置，Linux 请先完整解�
 
 如果替换了已配置的字体文件，需要立即看新成图，请在 `preview_handwriting` 的默认或 `view=image` 请求中传 `fresh: true`。它会重新渲染所请求的一页，不改稿件版本、不登记复查；重绘失败会返回错误并清掉这一页的旧缓存。加入新字体名仍需重新连接。
 
+## 导出单线笔迹
+
+把[示例输入](../handwriting-core/examples/plotter.json)的 JSON 对象直接传给 `export_pen_paths`，无需创建稿件。结果的 `svg` 字符串可保存为 SVG，`trajectory` 对象可保存为 JSON。工具只返回数据，不接收输出路径。仅支持原生中心线，缺失笔路时会报告对象序号和原因。支持范围、纸张坐标和 WriterStudio 导入方式见[单线导出说明](../../docs/plotter.md)。
+
 ## 从源码构建
 
 在仓库根目录运行以下命令。构建需要项目指定的 Rust、Flutter 和 Python。

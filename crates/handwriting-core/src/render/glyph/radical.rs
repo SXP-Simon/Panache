@@ -683,6 +683,7 @@ impl Glyphs<'_> {
             }
         };
         let hook = Glyph {
+            paths: None,
             mask,
             advance: stem as f32,
             left: origin,
@@ -706,6 +707,7 @@ impl Glyphs<'_> {
             .min_by_key(|(x, y, _)| (*x, *y))
             .map(|(x, y, _)| (x as i32, y as i32))?;
         Some(Glyph {
+            paths: None,
             mask,
             advance: right as f32,
             left: join.0 - x,
@@ -725,6 +727,7 @@ impl Glyphs<'_> {
         }
         Some(
             Self::trim(Glyph {
+                paths: None,
                 mask: GrayImage::from_raw(m.width as u32, m.height as u32, data)?,
                 advance: m.advance_width,
                 left: 0,

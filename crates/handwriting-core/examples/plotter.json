@@ -1,0 +1,32 @@
+{
+  "width_mm": 148,
+  "height_mm": 210,
+  "pen_mm": 0.42,
+  "seed": 134,
+  "items": [
+    {
+      "x_mm": 16,
+      "y_mm": 12,
+      "em_mm": 10,
+      "source": "α + β = γ   ⇒   γ − β = α"
+    },
+    {
+      "x_mm": 16,
+      "y_mm": 28,
+      "em_mm": 10,
+      "source": "α/β = γ/δ   ⇒   α × δ = β × γ"
+    },
+    {
+      "x_mm": 17,
+      "y_mm": 56,
+      "em_mm": 8,
+      "source": "\\begin{circuitikz}[american]\n\\draw (0,0) to[sV] (0,3) to[R] (4,3) to[L] (8,3) to[C] (8,0) -- (0,0);\n\\end{circuitikz}"
+    },
+    {
+      "x_mm": 19,
+      "y_mm": 116,
+      "em_mm": 7,
+      "source": "\\begin{circuitikz}[flowchart]\n\\draw (0,0) node[rectangle]{α  β};\n\\draw (0,-2) node[diamond]{α ≥ β};\n\\draw (-4,-5) node[rectangle]{α};\n\\draw (4,-5) node[rectangle]{β};\n\\draw[->] (0,0) -- (0,-2);\n\\draw[->] (0,-2) -- (-4,-5) node[midway,left]{≥};\n\\draw[->] (0,-2) -- (4,-5) node[midway,right]{<};\n\\end{circuitikz}"
+    }
+  ]
+}

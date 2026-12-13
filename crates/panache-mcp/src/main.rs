@@ -391,6 +391,27 @@ impl ServerHandler for Panache {
 #[tool_router]
 impl Panache {
     #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Return a single-line SVG and ordered trajectory JSON inline, in mm from the top left. One sheet of native Unicode math (e.g. α+β=γ), circuitikz or flowcharts. Use labels with native pen paths. Font outlines and unsupported items fail the entire request. No draft, file or device access is required from the caller."
+    )]
+    async fn export_pen_paths(
+        &self,
+        Parameters(sheet): Parameters<handwriting_core::render::plotter::Sheet>,
+        ctx: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        tool_result(
+            self.render(ctx, move |_, _, cancel| {
+                let (page, _) = sheet.render(cancel, false)?;
+                Ok(reply(
+                    "已生成单线 SVG 和毫米轨迹，结果在 svg 和 trajectory 字段中。".into(),
+                    json!({"svg": page.svg(), "trajectory": page}),
+                ))
+            })
+            .await,
+        )
+    }
+
+    #[tool(
         annotations(open_world_hint = false),
         description = "Start a bounded handwriting experiment at a saved revision. The host supplies the decision provider and interprets the pinned policy. Use only when iterative experimentation is requested."
     )]

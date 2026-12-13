@@ -44,6 +44,7 @@ fn quadratic_stroke(stroke: &[(i16, i16)], height: f32) -> Vec<(f32, f32)> {
 }
 
 pub(super) struct MathPen {
+    pub(super) record_paths: bool,
     width: f32,
     axis: f32,
     height: f32,
@@ -88,6 +89,7 @@ impl MathPen {
         let total = height as f32 + gap + stroke;
         let top = (self.axis * size - total / 2.).round() as i32;
         let native = Glyph {
+            paths: None,
             mask,
             advance: width as f32,
             left: 0,
@@ -366,6 +368,7 @@ impl MathPen {
         let height = (y1 + radius).ceil() as i32 - top + 1;
         Glyphs::check_size(width as u32, height as u32)?;
         let mut mask = GrayImage::new(width as u32, height as u32);
+        let mut lines = Vec::new();
         for (stroke, path) in paths.iter().enumerate() {
             // A subpixel tap (the dots in ÷) can fall between four pixels.
             // Center only that isolated mark, retaining the same round nib.
@@ -379,6 +382,9 @@ impl MathPen {
                 (0., 0.)
             };
             let local = |(x, y): (f32, f32)| (x - left as f32 + tx, y - top as f32 + ty);
+            if self.record_paths {
+                lines.push(path.iter().map(|(x, y)| (x + tx, y + ty)).collect());
+            }
             if let Some(touch) = touch {
                 super::stroke::draw_contact_path(
                     &mut mask, path, local, diameter, depth, touch, stroke,
@@ -397,6 +403,7 @@ impl MathPen {
             }
         }
         let mut glyph = Glyphs::trim(Glyph {
+            paths: None,
             mask,
             advance,
             left,
@@ -404,6 +411,9 @@ impl MathPen {
             ink: true,
         });
         glyph.advance = advance.max(glyph.right() as f32);
+        if self.record_paths {
+            glyph.store_paths(lines);
+        }
         Ok(glyph)
     }
 
@@ -542,6 +552,7 @@ impl MathPen {
             }
         }
         Ok(Glyphs::trim(Glyph {
+            paths: None,
             mask,
             advance: advance.max(right as f32),
             left,

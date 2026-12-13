@@ -69,6 +69,7 @@ impl Glyphs<'_> {
             let (_, missing) = font.rasterize_indexed(0, size);
             if data.iter().any(|alpha| *alpha >= 128) && data != missing {
                 return Ok(Some(Self::trim(Glyph {
+                    paths: None,
                     mask: GrayImage::from_raw(m.width as u32, m.height as u32, data).unwrap(),
                     advance: m.advance_width.max((m.xmin + m.width as i32) as f32),
                     left: m.xmin,
@@ -190,6 +191,7 @@ mod tests {
                     let (m, data) = book.primary().rasterize(c, size);
                     assert_ne!(book.primary().lookup_glyph_index(c), 0);
                     let expected = Glyphs::trim(Glyph {
+                        paths: None,
                         mask: GrayImage::from_raw(m.width as u32, m.height as u32, data).unwrap(),
                         advance: m.advance_width.max((m.xmin + m.width as i32) as f32),
                         left: m.xmin,

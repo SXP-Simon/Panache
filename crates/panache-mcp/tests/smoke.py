@@ -50,6 +50,19 @@ def png(result):
     )
 
 
+async def pen_paths(client):
+    example = Path(__file__).resolve().parents[2] / "handwriting-core/examples/plotter.json"
+    args = json.loads(example.read_text(encoding="utf-8"))
+    data = (await call(client, "export_pen_paths", **args)).structuredContent
+    assert data["trajectory"]["unit"] == "mm"
+    assert data["svg"].count("<path ") == len(data["trajectory"]["strokes"]) > 10
+    assert "path" not in data
+    assert (await client.call_tool("export_pen_paths", {**args, "path": "ignored.svg"})).isError
+    args["items"][-1]["source"] = "α+字"
+    unsupported = await client.call_tool("export_pen_paths", args)
+    assert unsupported.isError and "字" in unsupported.content[0].text
+
+
 async def review_workflow(client, key, guides, font_path):
     # Revise the same sheet after its source image has moved away.
     guides = [{**g, "left": [g["left"][0]+12, g["left"][1]+9],
@@ -446,6 +459,7 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
                 "read_section",
                 "replace_section_text",
                 "preview_handwriting",
+                "export_pen_paths",
                 "export_handwriting",
             } | (RSI_TOOLS if rsi_enabled else set())
             assert ("start_rsi_task" in info.instructions) == rsi_enabled
@@ -454,6 +468,7 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
             assert "math_writing_style" in json.dumps(save_tool.inputSchema)
             assert any("rsi_task_id" in t.inputSchema.get("properties", {}) for t in tools.tools) == rsi_enabled
             assert any("rsi_decision_id" in t.inputSchema.get("properties", {}) for t in tools.tools) == rsi_enabled
+            await pen_paths(client)
             await document_import.verify(client, Path(temp))
             listed = await call(client, "list_fonts")
             guidance = listed.structuredContent["sample_guidance"]

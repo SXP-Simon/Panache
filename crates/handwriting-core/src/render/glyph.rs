@@ -8,6 +8,7 @@ mod fraction;
 mod gesture;
 use gesture::PenGesture;
 mod pen;
+pub mod plotter;
 mod radical;
 mod source;
 mod stroke;
@@ -17,6 +18,8 @@ pub(super) fn is_circled(c: char) -> bool {
 
 #[derive(Clone)]
 pub(super) struct Glyph {
+    // Only the plotter requests centerlines. Coordinates are relative to the trimmed mask.
+    pub(super) paths: Option<std::sync::Arc<plotter::Paths>>,
     pub mask: GrayImage,
     pub advance: f32,
     pub left: i32,
@@ -32,6 +35,7 @@ impl Glyph {
     }
     pub fn empty(advance: f32) -> Self {
         Self {
+            paths: None,
             mask: GrayImage::new(1, 1),
             advance,
             left: 0,
@@ -273,8 +277,15 @@ impl<'a> Glyphs<'a> {
         };
         Self::check_size((right - left) as u32, (bottom - top) as u32)?;
         let mut mask = GrayImage::new((right - left) as u32, (bottom - top) as u32);
+        let mut lines = Vec::new();
+        let mut complete = paths.is_empty();
         for (g, x, y) in children {
             paste_mask(&mut mask, &g.mask, g.left + x - left, g.top + y - top);
+            if let Some(child) = g.paths {
+                plotter::append(&mut lines, &child, (g.left + x) as f32, (g.top + y) as f32);
+            } else if g.ink {
+                complete = false;
+            }
         }
         for (points, thickness) in paths {
             for pair in points.windows(2) {
@@ -287,13 +298,18 @@ impl<'a> Glyphs<'a> {
                 }
             }
         }
-        Ok(Self::trim(Glyph {
+        let mut glyph = Self::trim(Glyph {
+            paths: None,
             mask,
             advance: advance.max(right as f32),
             left,
             top,
             ink: true,
-        }))
+        });
+        if complete && !lines.is_empty() {
+            glyph.store_paths(lines);
+        }
+        Ok(glyph)
     }
     // 2026-10-15：对角线使用四连通笔画，根钩和顶线在连通域扰动后仍保持连笔。
     fn legacy_stroke(mask: &mut GrayImage, a: (i32, i32), b: (i32, i32), thickness: i32) {
@@ -373,9 +389,29 @@ impl<'a> Glyphs<'a> {
         if depth > 64 {
             return Err(Error::new("invalid_layout", "数学结构嵌套过深"));
         }
+        if self.pen.record_paths
+            && !matches!(
+                n,
+                Node::Char(_) | Node::Fraction(..) | Node::Scripts { .. } | Node::Circuit(_)
+            )
+        {
+            return Err(Error::new(
+                "unsupported_path",
+                "只能导出原生符号、分式、上下标和电路图或流程图",
+            ));
+        }
         let thickness = (size * 0.035).round().max(1.) as i32;
         match n {
-            Node::Char(c) => self.glyph(*c, size),
+            Node::Char(c) => {
+                let g = self.glyph(*c, size)?;
+                if self.pen.record_paths && !c.is_whitespace() && g.paths.is_none() {
+                    return Err(Error::new(
+                        "unsupported_path",
+                        format!("字符「{c}」没有原生单线笔路"),
+                    ));
+                }
+                Ok(g)
+            }
             Node::Arrow(arrow) => self.annotated_arrow(arrow, size, depth),
             Node::Boxed { body, style } => self.boxed(body, *style, size, depth),
             Node::Stack { base, above, below } => self.stack(base, above, below, size, depth),
