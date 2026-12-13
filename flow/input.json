@@ -1,0 +1,10 @@
+{
+  "markdown": "算法设计　求两个数的较大值\n\n\\begin{circuitikz}[flowchart]\n\\draw (0,0) node[ellipse]{开始};\n\\draw (0,-2) node[rectangle]{输入 a 和 b};\n\\draw (0,-4.3) node[diamond]{a ≥ b};\n\\draw (-3.5,-7) node[rectangle]{输出 a};\n\\draw (3.5,-7) node[rectangle]{输出 b};\n\\draw (0,-9.5) node[ellipse]{结束};\n\\draw[->] (0,0) -- (0,-2);\n\\draw[->] (0,-2) -- (0,-4.3);\n\\draw[->] (0,-4.3) -- (-3.5,-7) node[midway,left]{是};\n\\draw[->] (0,-4.3) -- (3.5,-7) node[midway,right]{否};\n\\draw[->] (-3.5,-7) -- (0,-9.5);\n\\draw[->] (3.5,-7) -- (0,-9.5);\n\\end{circuitikz}\n\n检验　输入 a = 3，b = 8，输出 8。\n若两数相等，沿“是”分支输出 a。",
+  "style": {
+    "font": "霞鹜文楷.ttf",
+    "font_size": 34,
+    "homework": true,
+    "seed": 18,
+    "ink": "#18385c"
+  }
+}

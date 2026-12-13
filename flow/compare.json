@@ -1,0 +1,10 @@
+{
+  "markdown": "程序框图　计算绝对值\n\n\\begin{circuitikz}[flowchart]\n\\draw (0,0) node[ellipse]{开始};\n\\draw (0,-1.8) node[rectangle]{输入 x};\n\\draw (0,-4) node[diamond]{x < 0};\n\\draw (-3.3,-6.5) node[rectangle]{y = −x};\n\\draw (3.3,-6.5) node[rectangle]{y = x};\n\\draw (0,-9) node[rectangle]{输出 y};\n\\draw (0,-11) node[ellipse]{结束};\n\\draw[->] (0,0) -- (0,-1.8);\n\\draw[->] (0,-1.8) -- (0,-4);\n\\draw[->] (0,-4) -- (-3.3,-6.5) node[midway,left]{是};\n\\draw[->] (0,-4) -- (3.3,-6.5) node[midway,right]{否};\n\\draw[->] (-3.3,-6.5) -- (0,-9);\n\\draw[->] (3.3,-6.5) -- (0,-9);\n\\draw[->] (0,-9) -- (0,-11);\n\\end{circuitikz}\n\n例　输入 −5，输出 5。",
+  "style": {
+    "font": "华阳手写体.ttf",
+    "font_size": 32,
+    "homework": true,
+    "seed": 45,
+    "ink": "#242d3e"
+  }
+}
