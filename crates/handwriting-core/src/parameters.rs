@@ -84,6 +84,8 @@ pub struct Parameters {
     pub line_spacing_sigma: f32,
     pub font_size_sigma: f32,
     pub word_spacing_sigma: f32,
+    #[serde(default)]
+    pub optical_spacing: u8,
     pub perturb_x_sigma: f32,
     pub perturb_y_sigma: f32,
     pub perturb_theta_sigma: f32,
@@ -152,6 +154,7 @@ impl Default for Parameters {
             line_spacing_sigma: 0.,
             font_size_sigma: 2.,
             word_spacing_sigma: 2.,
+            optical_spacing: 0,
             perturb_x_sigma: 3.,
             perturb_y_sigma: 3.,
             perturb_theta_sigma: 0.05,
@@ -202,6 +205,7 @@ impl Parameters {
             line_spacing_sigma,
             font_size_sigma,
             word_spacing_sigma,
+            optical_spacing,
             perturb_x_sigma,
             perturb_y_sigma,
             perturb_theta_sigma,
@@ -224,6 +228,9 @@ impl Parameters {
                 Some("false") => Ok(false),
                 _ => Err(Error::new("invalid_parameter", key)),
             }
+        }
+        if p.optical_spacing > 100 {
+            return Err(Error::new("invalid_parameter", "optical_spacing"));
         }
         p.camera = crate::export::CameraInput {
             camera_make: f.get("camera_make").cloned(),
@@ -379,6 +386,7 @@ impl Parameters {
             || self.font_size < 1.
             || self.font_size > 2048.
             || self.line_spacing < self.font_size
+            || self.optical_spacing > 100
             || self.strikethrough_probability > 1.
             || self.word_spacing <= -self.font_size / 2.
         {
@@ -407,6 +415,18 @@ impl Parameters {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optical_spacing_defaults_off_and_accepts_whole_percentages() {
+        let mut form = HashMap::new();
+        assert_eq!(Parameters::from_form(&form).unwrap().optical_spacing, 0);
+        form.insert("optical_spacing".into(), "100".into());
+        assert_eq!(Parameters::from_form(&form).unwrap().optical_spacing, 100);
+        for raw in ["-1", "101", "0.5"] {
+            form.insert("optical_spacing".into(), raw.into());
+            assert!(Parameters::from_form(&form).is_err());
+        }
+    }
 
     #[test]
     fn math_style_agrees_across_forms_and_saved_parameters() {

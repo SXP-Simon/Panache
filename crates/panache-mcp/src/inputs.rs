@@ -76,6 +76,9 @@ pub struct Style {
     pub font_size: u8,
     /// Use for a school assignment, with or without a paper photo. Selects homework layout and its handwriting defaults.
     pub homework: bool,
+    /// Balance the gaps between Chinese characters, punctuation and Latin text using visible ink contours. Off at zero (default).
+    #[schemars(range(min = 0, max = 100))]
+    pub optical_spacing: u8,
     /// Slightly vary letter size and tilt. Defaults on for new homework. Use false for the usual, steadier variation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relaxed_handwriting: Option<bool>,
@@ -105,6 +108,7 @@ impl Default for Style {
             transparent_background: false,
             font_size: 34,
             homework: false,
+            optical_spacing: 0,
             relaxed_handwriting: None,
             math_writing_style: Default::default(),
             illustration_uses_pen: None,

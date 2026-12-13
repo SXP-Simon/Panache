@@ -94,6 +94,7 @@ pub fn parameters(draft: &Snapshot<'_>, section: u32, changes: &Changes) -> Resu
         width: Some(794),
         height: Some(1123),
         font_size: size,
+        optical_spacing: style.optical_spacing,
         line_spacing: (size * 1.65).round(),
         left_margin: 65.,
         right_margin: 65.,

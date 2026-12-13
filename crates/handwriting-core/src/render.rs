@@ -41,6 +41,7 @@ mod illustration;
 mod ink;
 pub(crate) use ink::coverage::{clipped_rows, sample_coverage};
 mod line;
+mod optical;
 mod paragraph;
 mod units;
 use glyph::{Glyph, Glyphs};
@@ -48,6 +49,7 @@ use ink::{blank_paper, normal, paint_math_unit, paste_mask, perturb};
 use units::{fixed_cell, keeps_grid_cell, layout_units};
 // 2026-10-15：先缓存整行，知道最高根式/最低分母后再统一落笔，避免后出现的公式撞进上一行。
 struct LineUnit {
+    letter: Option<char>,
     is_grid_table: bool,
     is_text: bool,
     is_native_diagram: bool,
@@ -160,6 +162,9 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
             return Ok(());
         }
         let mut units = std::mem::take(&mut self.line);
+        if self.p.optical_spacing != 0 {
+            optical::apply(&mut units, self.p, self.canvas.width());
+        }
         let mut layout = line::LineLayout::fit(
             &mut units,
             self.p,
@@ -678,6 +683,10 @@ fn render_planes(
                 let advance = g.step(unit, p, extra, compound);
                 pages.x = x + advance;
                 pages.line.push(LineUnit {
+                    letter: match unit {
+                        [Node::Char(c)] if !compound => Some(*c),
+                        _ => None,
+                    },
                     is_grid_table: matches!(node, Node::Table(table) if table.kind == text::TableKind::Grid),
                     is_native_diagram: matches!(node, Node::Circuit(_)),
                     is_text: unit.iter().all(|node| matches!(node, Node::Char(_))),
@@ -714,8 +723,9 @@ mod ruled_tests {
     use super::*;
     use image::Luma;
 
-    fn sample_line() -> Vec<LineUnit> {
+    pub(super) fn sample_line() -> Vec<LineUnit> {
         vec![LineUnit {
+            letter: None,
             is_grid_table: false,
             is_text: true,
             is_native_diagram: false,

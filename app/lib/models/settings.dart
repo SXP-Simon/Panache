@@ -62,6 +62,7 @@ class Settings {
   }
 
   bool strikethroughEnabled = false;
+  int opticalSpacing = 0;
   String fill = '(0, 0, 0, 255)';
   String layoutStyle = 'standard';
   MathWritingStyle mathWritingStyle = MathWritingStyle.neat;
@@ -125,6 +126,7 @@ class Settings {
     'enableEnglishSpacing': englishSpacing,
     'full_preview': fullPreview,
     'strikethroughEnabled': strikethroughEnabled,
+    'optical_spacing': opticalSpacing,
   };
 
   void restore(Map<String, dynamic> json) {
@@ -140,6 +142,11 @@ class Settings {
       if (value != null) values[p.key] = value;
     }
     _restoreStrikethrough(json);
+    final spacingLevel = json['optical_spacing'];
+    opticalSpacing =
+        spacingLevel is int && spacingLevel >= 0 && spacingLevel <= 100
+        ? spacingLevel
+        : 0;
     layoutStyle = (json['layoutStyle'] ?? json['layout_style']) == 'homework'
         ? 'homework'
         : 'standard';
@@ -214,6 +221,7 @@ class Settings {
     ...values,
     ...camera,
     if (!strikethroughEnabled) 'strikethrough_probability': '0',
+    'optical_spacing': '$opticalSpacing',
     'text': text,
     'fill': fill,
     'font_option': ?font,
