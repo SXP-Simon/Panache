@@ -582,6 +582,8 @@
   "fontAndLayout": "字体排版",
   "fontChoices": "字体选择",
   "mathWritingStyle": "数学符号笔形",
+  "mathPenDynamics": "模拟数学笔压",
+  "mathPenDynamicsHint": "手写根号、积分等符号时，转折加重，快笔和收笔变细。字体原有笔画保持不变。",
   "mathWritingNeat": "工整",
   "mathWritingLoose": "潦草手写",
   "mathWritingStyleHint": "讲义誊写可选工整，随手演算可选潦草。要统一调整正文和公式的笔画粗细，请打开「字迹滤镜」。",
