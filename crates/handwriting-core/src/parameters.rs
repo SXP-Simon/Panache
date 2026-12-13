@@ -56,6 +56,10 @@ fn default_latin_scale() -> u8 {
 pub struct Parameters {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hand_samples: Option<crate::hand_samples::HandSamples>,
+    /// New captures favor the writer's primary form. Unmarked saved jobs keep
+    /// the original non-repeating sequence and round, constant-width strokes.
+    #[serde(default)]
+    pub sample_blending: bool,
     #[serde(skip)]
     pub png_finish: Option<crate::export_blur::Finish>,
     #[serde(flatten)]
@@ -141,6 +145,7 @@ impl Default for Parameters {
     fn default() -> Self {
         Self {
             hand_samples: None,
+            sample_blending: true,
             png_finish: None,
             camera: Default::default(),
             layout_style: LayoutStyle::Standard,
@@ -319,6 +324,7 @@ impl Parameters {
             .get("hand_samples")
             .map(|s| crate::hand_samples::HandSamples::parse(s.as_bytes()))
             .transpose()?;
+        p.sample_blending = boolean(f, "sample_blending", false)?;
         p.illustration_uses_pen = boolean(f, "illustration_uses_pen", false)?;
         p.transparent_background = boolean(f, "transparent_background", false)?;
         p.fine_edit = boolean(f, "fine_edit", false)?;
@@ -460,6 +466,28 @@ mod tests {
             form.insert("writing_rhythm".into(), raw.into());
             assert!(Parameters::from_form(&form).is_err());
         }
+    }
+
+    #[test]
+    fn sample_blending_requires_an_opt_in_for_old_wire_inputs() {
+        let sample = include_str!("../../../examples/handwriting/demo.panache-hand.json");
+        let mut form = HashMap::from([("hand_samples".into(), sample.into())]);
+        let old = Parameters::from_form(&form).unwrap();
+        assert!(!old.sample_blending);
+        let mut json = serde_json::to_value(&old).unwrap();
+        json.as_object_mut().unwrap().remove("sample_blending");
+        assert!(
+            !serde_json::from_value::<Parameters>(json)
+                .unwrap()
+                .sample_blending
+        );
+        form.insert("sample_blending".into(), "true".into());
+        let new = Parameters::from_form(&form).unwrap();
+        assert!(new.sample_blending);
+        let key = |p| crate::fine_edit::document_key("明田", p);
+        assert_ne!(key(&old), key(&new));
+        form.insert("sample_blending".into(), "bad".into());
+        assert!(Parameters::from_form(&form).is_err());
     }
 
     #[test]

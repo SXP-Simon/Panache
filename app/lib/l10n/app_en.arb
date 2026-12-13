@@ -1,6 +1,6 @@
 {
   "handTitle": "Handwriting samples",
-  "handHint": "Save up to eight forms per Han character. Strokes are saved with the draft and sent to the renderer when using a remote server.",
+  "handHint": "Save up to eight forms per Han character, starting with your usual one. Strokes are saved with the draft and sent to the renderer when using a remote server.",
   "handCount": "{chars} characters, {forms} forms",
   "handImport": "Import pack",
   "handExport": "Export pack",

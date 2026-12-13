@@ -11,7 +11,14 @@ enum MathWritingStyle { neat, loose }
 
 class Settings {
   Settings();
-  HandSamples? handSamples;
+  HandSamples? _handSamples;
+  bool _sampleBlending = false;
+  HandSamples? get handSamples => _handSamples;
+  set handSamples(HandSamples? pack) {
+    _handSamples = pack;
+    _sampleBlending = pack != null;
+  }
+
   PngBlur pngBlur = PngBlur();
 
   /// A portrait exercise-book page sized for comfortable mobile previews.
@@ -113,6 +120,7 @@ class Settings {
 
   Map<String, dynamic> toJson() => {
     if (handSamples != null) 'hand_samples': handSamples!.encoded,
+    if (_sampleBlending) 'sample_blending': true,
     ...values,
     ...camera,
     'pngBlur': pngBlur.toJson(),
@@ -137,7 +145,8 @@ class Settings {
   };
 
   void restore(Map<String, dynamic> json) {
-    handSamples = HandSamples.parse(json['hand_samples']);
+    _handSamples = HandSamples.parse(json['hand_samples']);
+    _sampleBlending = _handSamples != null && json['sample_blending'] == true;
     json = {
       ...json,
       for (final entry in legacyFields.entries)
@@ -249,6 +258,7 @@ class Settings {
     'full_preview': '$fullPreview',
     'ink_layers': 'true',
     if (handSamples != null) 'hand_samples': handSamples!.encoded,
+    if (_sampleBlending) 'sample_blending': 'true',
     'layout_style': layoutStyle,
     'math_writing_style': mathWritingStyle.name,
     'math_pen_dynamics': '$mathPenDynamics',

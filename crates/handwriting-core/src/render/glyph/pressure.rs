@@ -24,6 +24,19 @@ pub(super) fn draw(
     touch: Option<PenGesture>,
     stroke: usize,
 ) -> bool {
+    draw_with_gain(mask, path, local, diameter, touch, stroke, 1.)
+}
+
+/// Captured text uses a lighter touch than deliberately written math symbols.
+pub(super) fn draw_with_gain(
+    mask: &mut GrayImage,
+    path: &[Point],
+    local: impl Fn(Point) -> Point,
+    diameter: f32,
+    touch: Option<PenGesture>,
+    stroke: usize,
+    gain: f32,
+) -> bool {
     let mut distances = Vec::with_capacity(path.len());
     let mut length = 0.;
     distances.push(0.);
@@ -67,7 +80,7 @@ pub(super) fn draw(
         // Touch down firmly, accelerate on straights, brake into a turn and
         // lift through the final few nib widths, even on a long fraction bar.
         let load = 0.22 * (1. - entry) + 0.35 * turn - 0.20 * speed - 0.67 * (1. - exit);
-        let weight = 1. + variation + strength * load;
+        let weight = 1. + variation + strength * load * gain;
         (diameter * weight).clamp(1., diameter * MAX_WEIGHT)
     };
     let mut nib = width(path[0], 0.);
