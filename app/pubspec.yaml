@@ -37,6 +37,7 @@ dependencies:
   super_clipboard: 0.9.1
   pdf: ^3.13.1
   image: ^4.13.1
+  image_picker: ^1.2.3
 
 dev_dependencies:
   flutter_test:
@@ -61,4 +62,6 @@ flutter:
         - asset: assets/fonts/PlayfairDisplay.ttf
   assets:
     - assets/branding/panache.png
+    - assets/hand-profile.html
+    - assets/hand-profile-en.html
     - assets/support/wechat-tip.jpg

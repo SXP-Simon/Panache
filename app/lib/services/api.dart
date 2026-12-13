@@ -88,6 +88,22 @@ class HandwritingApi {
     return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
   }
 
+  Future<Map<String, dynamic>> measureHandwriting(
+    Upload file,
+    Map<String, String> fields,
+  ) async {
+    final response = await multipart('/api/measure_handwriting', fields, {
+      'file': file,
+    });
+    return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+  }
+
+  Future<void> cancelMeasurement(String id) async {
+    await checked(
+      client.post(uri('/api/measure_handwriting/$id/cancel'), headers: headers),
+    );
+  }
+
   Future<Map<String, dynamic>> pdfPage(
     Upload file,
     int pageIndex,
@@ -142,11 +158,16 @@ class HandwritingApi {
   }
 
   bool get supportsCancel => _supportsCancel;
+  bool supportsMeasurement = false;
   bool supportsLocalFonts = false;
   bool supportsFineEdit = false;
   bool supportsPreviewPage = false;
   bool supportsPngBlur = false;
   void configureCapabilities(dynamic info) {
+    supportsMeasurement =
+        info is Map &&
+        info['capabilities'] is Map &&
+        info['capabilities']['measure_handwriting'] == true;
     supportsLocalFonts =
         info is Map &&
         info['capabilities'] is Map &&

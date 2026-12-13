@@ -51,6 +51,11 @@ Future<String> prepareIllustration(Uint8List bytes) async {
   if (bytes.isEmpty || bytes.length > 12 * 1024 * 1024) {
     throw const FormatException('image-size');
   }
+  return 'data:image/png;base64,${base64Encode(await normalizedImagePng(bytes))}';
+}
+
+/// Decode to bounded pixels and strip the source filename and camera metadata.
+Future<Uint8List> normalizedImagePng(Uint8List bytes) async {
   final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
   try {
     final descriptor = await ui.ImageDescriptor.encoded(buffer);
@@ -76,7 +81,7 @@ Future<String> prepareIllustration(Uint8List bytes) async {
           if (png.lengthInBytes > 16 * 1024 * 1024) {
             throw const FormatException('image-size');
           }
-          return 'data:image/png;base64,${base64Encode(png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes))}';
+          return png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes);
         } finally {
           frame.image.dispose();
         }

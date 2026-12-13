@@ -8,15 +8,18 @@ const maxIllustrationImportBytes = 12 * 1024 * 1024;
 
 /// Inspect declared size before opening the stream and enforce the same limit
 /// while reading: cloud providers can report a stale or unknown file size.
-Future<Upload> readIllustrationFile(PlatformFile file) async {
-  if (file.size < 0 || file.size > maxIllustrationImportBytes) {
+Future<Upload> readIllustrationFile(
+  PlatformFile file, {
+  int byteLimit = maxIllustrationImportBytes,
+}) async {
+  if (file.size < 0 || file.size > byteLimit) {
     throw const FormatException('image-size');
   }
   final stream = file.readStream;
   if (stream != null) {
     final builder = BytesBuilder(copy: false);
     await for (final chunk in stream) {
-      if (builder.length + chunk.length > maxIllustrationImportBytes) {
+      if (builder.length + chunk.length > byteLimit) {
         throw const FormatException('image-size');
       }
       builder.add(chunk);
@@ -28,9 +31,7 @@ Future<Upload> readIllustrationFile(PlatformFile file) async {
   // Some adapters already provide bounded bytes. Never fall back to an
   // unbounded file read if a platform cannot supply the requested stream.
   final bytes = file.bytes;
-  if (bytes == null ||
-      bytes.isEmpty ||
-      bytes.length > maxIllustrationImportBytes) {
+  if (bytes == null || bytes.isEmpty || bytes.length > byteLimit) {
     throw const FormatException('image-unreadable');
   }
   return Upload(file.name, bytes);

@@ -65,7 +65,7 @@ class HandSampleControls extends StatelessWidget {
     Future<void> write() async {
       final next = await showDialog<HandSamples>(
         context: context,
-        builder: (_) => _WriteSample(pack),
+        builder: (_) => WriteSampleDialog(pack),
       );
       if (next != null) commit(next);
     }
@@ -124,14 +124,14 @@ class HandSampleControls extends StatelessWidget {
   }
 }
 
-class _WriteSample extends StatefulWidget {
-  const _WriteSample(this.pack);
+class WriteSampleDialog extends StatefulWidget {
+  const WriteSampleDialog(this.pack, {super.key});
   final HandSamples? pack;
   @override
-  State<_WriteSample> createState() => _WriteSampleState();
+  State<WriteSampleDialog> createState() => _WriteSampleState();
 }
 
-class _WriteSampleState extends State<_WriteSample> {
+class _WriteSampleState extends State<WriteSampleDialog> {
   String character = '';
   final HandForm strokes = [];
   bool invalid = false;

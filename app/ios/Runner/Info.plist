@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSCameraUsageDescription</key>
+	<string>拍摄笔迹采集表或笔记以测量书写风格。Photograph handwriting samples to measure writing style.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>选择采集表或笔记照片以分析笔迹。Select a sheet or notebook photo to measure handwriting.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
