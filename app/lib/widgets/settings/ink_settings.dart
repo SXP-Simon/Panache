@@ -9,9 +9,20 @@ List<Widget> inkSettings(
   AppLocalizations l,
   SettingsFields fields,
   Widget? inkControls,
+  VoidCallback? onOpenProfiles,
 ) {
   final settings = fields.settings;
   return [
+    if (onOpenProfiles != null)
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.history_edu_outlined),
+          title: Text(l.myHandwriting),
+          subtitle: Text(l.profileHint),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: fields.locked ? null : onOpenProfiles,
+        ),
+      ),
     if (inkControls case final controls?)
       settingsGroup('ink', l.inkEffects, Icons.tune, [
         controls,

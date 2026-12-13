@@ -15,6 +15,8 @@ import 'dialogs/document_import_dialog.dart';
 import 'dialogs/illustration_dialog.dart';
 import 'dialogs/pdf_import_dialog.dart';
 import 'pdf_workbench.dart';
+import '../models/handwriting_profile.dart';
+import 'handwriting/profiles_page.dart';
 import '../services/pdf_pages.dart';
 import 'dialogs/local_font_dialog.dart';
 import '../services/local_fonts.dart';
@@ -959,6 +961,17 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     locked: editingLocked,
     activeSection: settingsSection,
     onSectionChanged: wide ? null : selectSettingsSection,
+    onOpenProfiles: () async {
+      final selected = await Navigator.of(context).push<HandwritingProfile>(
+        MaterialPageRoute(builder: (_) => ProfilesPage(workspace: w)),
+      );
+      if (mounted && selected != null && !editingLocked) {
+        settingsRevision++;
+        notify(
+          w.applyProfile(selected) ? l.profileApplied : l.profileMissingFont,
+        );
+      }
+    },
     inkControls: InkParameterControls(
       look: w.settings.inkLook,
       onChanged: editingLocked ? null : w.editInk,

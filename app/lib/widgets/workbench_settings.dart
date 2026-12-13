@@ -64,9 +64,11 @@ class WorkbenchSettings extends StatelessWidget {
     this.activeSection,
     this.onSectionChanged,
     this.inkControls,
+    this.onOpenProfiles,
     this.supportsPngBlur = false,
   });
   final Settings settings;
+  final VoidCallback? onOpenProfiles;
   final List<String> fonts;
   final Upload? fontFile, background;
   final int settingsRevision;
@@ -180,7 +182,7 @@ class WorkbenchSettings extends StatelessWidget {
                     onAdjustBackground: onAdjustBackground,
                   ),
                 if (show(SettingsSection.ink))
-                  ...inkSettings(l, fields, inkControls),
+                  ...inkSettings(l, fields, inkControls, onOpenProfiles),
                 if (show(SettingsSection.presets))
                   settingsGroup(
                     'presets',

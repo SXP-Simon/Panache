@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/settings.dart';
+import '../models/handwriting_profile.dart';
 import '../models/ink_page.dart';
 import '../models/fine_edit.dart';
 import '../models/fine_edit_history.dart';
@@ -118,6 +119,50 @@ class Workspace extends ChangeNotifier {
   Upload? _savedFont;
   bool connected = false, disposed = false, initialized = false;
   WorkspaceStorage? storage;
+  static const _profilesKey = 'flutter.handwriting_profiles.v1';
+  List<HandwritingProfile> _profiles = const [];
+  List<HandwritingProfile> get profiles => _profiles;
+  bool profilesDamaged = false;
+  bool _savingProfiles = false;
+
+  /// Publish a new library only after storage confirms the complete write.
+  Future<bool> changeProfile({
+    HandwritingProfile? previous,
+    HandwritingProfile? next,
+  }) async {
+    if (disposed ||
+        profilesDamaged ||
+        _savingProfiles ||
+        (previous == null && next == null)) {
+      return false;
+    }
+    final updated = [..._profiles];
+    if (previous != null && !updated.remove(previous)) return false;
+    if (next != null) {
+      if (updated.any((item) => item.name == next.name)) return false;
+      updated.insert(0, next);
+    }
+    _savingProfiles = true;
+    try {
+      if (!await _write(_profilesKey, jsonEncode(updated))) return false;
+      _profiles = List.unmodifiable(updated);
+      emit();
+      return true;
+    } finally {
+      _savingProfiles = false;
+    }
+  }
+
+  bool applyProfile(HandwritingProfile profile) {
+    if (disposed || (profile.font != null && !fonts.contains(profile.font))) {
+      return false;
+    }
+    if (profile.font != null) fontFile = null;
+    profile.apply(settings);
+    edit();
+    return true;
+  }
+
   Future<void> _writes = Future<void>.value();
   String? _confirmedFineExtension;
   int _connection = 0, _editRevision = 0;
@@ -235,6 +280,18 @@ class Workspace extends ChangeNotifier {
       _initializing = false;
     }
     if (disposed) return;
+    final profiles = storage!.read(_profilesKey);
+    if (profiles != null) {
+      try {
+        final data = jsonDecode(profiles);
+        if (data is! List) throw const FormatException();
+        _profiles = List.unmodifiable(
+          data.map((entry) => HandwritingProfile.parse(jsonEncode(entry))),
+        );
+      } on FormatException {
+        profilesDamaged = true;
+      }
+    }
     final packages = storage!.read('flutter.tex_packages');
     if (packages != null && !_texPackagesDirty) {
       _texPackages.restoreStorageJson(packages);
