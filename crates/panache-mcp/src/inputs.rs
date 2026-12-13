@@ -292,6 +292,9 @@ pub struct Describe {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Tune {
+    /// Apply a pinned handwriting_profiles reference. Explicit changes override it.
+    /// A profile without samples clears prior handwriting samples in this draft.
+    pub profile: Option<crate::profiles::Reference>,
     /// Bind this edit to the pending revise decision returned by advance_rsi_task.
     pub rsi_decision_id: Option<String>,
     /// Request before/after values for up to two variation keys in changes. effective_changes omits keys whose effective value stayed the same.

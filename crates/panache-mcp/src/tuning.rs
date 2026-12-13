@@ -9,6 +9,20 @@ pub fn apply(state: &State, mut input: Tune) -> Result<CallToolResult> {
     let mut draft = state
         .drafts
         .snapshot(&input.draft_id, Some(input.expected_revision))?;
+    if let Some(reference) = &input.profile {
+        let mut inherited = reference.load(&state.drafts)?;
+        inherited
+            .entry("hand_samples")
+            .or_insert(serde_json::Value::Null);
+        if input.hand_samples_path.is_some() {
+            inherited.remove("hand_samples");
+        }
+        if input.font_path.is_some() {
+            inherited.remove("font");
+        }
+        inherited.append(&mut input.changes);
+        input.changes = inherited;
+    }
     if let Some(path) = &input.hand_samples_path {
         use handwriting_core::hand_samples::{HandSamples, MAX_BYTES};
         use std::io::Read;
@@ -168,6 +182,9 @@ pub fn apply(state: &State, mut input: Tune) -> Result<CallToolResult> {
     });
     let paper = input.paper_guides.as_ref().and(draft.paper.as_ref());
     let mut details = json!({"changes":controls::summary(&input.changes),"font":font.as_ref().map(|(name,_)|name),"paper_guides":input.paper_guides,"note":input.note});
+    if let Some(reference) = &input.profile {
+        details["profile"] = json!(reference);
+    }
     if let Some(id) = &input.rsi_decision_id {
         details["rsi_decision_id"] = json!(id);
     }

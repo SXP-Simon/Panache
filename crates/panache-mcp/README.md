@@ -392,6 +392,8 @@ uv run --script crates/panache-mcp/tests/review_pin.py target/release/panache-mc
 - `guided` 接收引导书写生成的同尺寸无格线图片，白底或透明底均可。不要让笔画触碰格子边缘。
 - `notes` 接收浅底、深色、横排的笔记照片。至少两行、六个分开的墨迹组，尽量保持清晰，避开插图和密集连笔。按投影估计行和墨迹区域，不识别文字，也不将墨迹分配给特定汉字。
 
+测量后可用 `handwriting_profiles` 管理命名档案，通过 `tune_handwriting.profile` 按版本应用。详见[档案交换与 MCP](../../docs/profile-exchange.md)。
+
 用本机 `measure_handwriting` 读取用户选定的图片绝对路径 `path`，可传入目标字号 `target_size`（16–180 px，默认 48）。不写草稿、不保留原图。只把结果里的 `changes` 连同已有的 `draft_id` 和 `expected_revision` 交给 `tune_handwriting`。先预览检查行尾、字间留白和纸面墨色。在已有横线或校正过的纸上，可省去 `line_spacing` 以沿用原来的行距。
 
 - `measurements` 返回分析图中的字高、宽高比、框内重心、填充率、近似笔宽、颜色、行列间距与起伏。长边超过 2304 像素的图片先缩小，整页方标校正输出 1200 × 800。`samples` 表示采集格数或有效墨迹组数，`rows` 是行数，`rectified` 表示是否做了几何校正。倾斜与横画上扬来自 ±12° 的投影搜索，正值分别表示上端向右和右端向上。正文只使用角度的波动量。

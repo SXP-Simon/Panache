@@ -9,6 +9,7 @@ mod markdown;
 mod paper;
 mod placement;
 mod preview;
+mod profiles;
 mod replace_text;
 mod review;
 mod rsi;
@@ -390,6 +391,19 @@ impl ServerHandler for Panache {
 
 #[tool_router]
 impl Panache {
+    #[tool(
+        annotations(open_world_hint = false),
+        description = "Manage named local handwriting profiles. Pass operation={action:'list'} or get a profile by id. Create with name and changes from measure_handwriting. Use the returned reference in tune_handwriting.profile. Update, export and delete require that reference. Import or export only a user-selected absolute .panache-profile.json file. Export includes private strokes. Deleting a profile leaves saved drafts unchanged."
+    )]
+    async fn handwriting_profiles(
+        &self,
+        Parameters(input): Parameters<profiles::Manage>,
+    ) -> CallToolResult {
+        let fonts = self.0.fonts.clone();
+        self.storage_task(move |storage, drafts| input.run(drafts, storage, &fonts))
+            .await
+    }
+
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
         description = "Measure a user-selected local PNG or JPEG (absolute path, up to 16 MiB and 16 MP) without saving it. For sheet use the four-marker page or a cropped light grid, four rows of 明月山河天地 in six equal columns. Guided accepts a plain grid rendered from strokes. Notes estimates ink groups and line spacing without OCR. Returns aggregate measurements and up to three bundled font candidates, each with changes for tune_handwriting. Does not change drafts or identify a writer."
