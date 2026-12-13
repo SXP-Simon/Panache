@@ -63,8 +63,10 @@ impl<'a> UnitComposer<'a> {
         if let (Some(pack), [Node::Char(c)]) = (&p.hand_samples, unit)
             && let Some(forms) = pack.glyphs.get(c)
         {
-            let choice = self.choices.pick(*c, forms.len(), node_index, p.seed);
-            glyphs.write_sample(&mut glyph, &forms[choice], size);
+            let choice = self
+                .choices
+                .pick(*c, forms.len(), node_index, p.seed, p.sample_blending);
+            glyphs.write_sample(&mut glyph, &forms[choice], size, p.sample_blending);
         }
         // Proportional text draws the probability for whitespace too, to preserve the seed stream.
         if !p.monospaced

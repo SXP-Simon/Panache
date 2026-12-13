@@ -6,6 +6,7 @@
     "camera_iso": {"type":"integer","min":1,"max":65535,"unit":"ISO","description":"ISO for export metadata when missing from the paper EXIF. Ink appearance is controlled by the ink group."}
   },
   "layout": {
+    "optical_spacing": {"type":"integer","min":0,"max":100,"default":0,"unit":"%","description":"Balance the gaps between Chinese characters, punctuation and Latin text using visible ink contours. Keeps line breaks. Skips monospaced and grid layouts. Zero disables it. Null restores the creation value."},
     "font_size": {"type":"number","min":1,"max":2048,"unit":"px"},
     "line_spacing": {"type":"number","min":1,"max":10000,"unit":"px"},
     "word_spacing": {"type":"number","min":0,"max":10000,"unit":"px"},
@@ -23,7 +24,8 @@
     "english_spacing": {"type":"boolean"}
   },
   "typography": {
-    "hand_samples": {"type":"hand_samples","default":null,"description":"Use tune_handwriting.hand_samples_path for a user-selected .panache-hand.json file, or supply a v1 stroke pack here. Applies only to standalone Han characters. Null removes it. Readback shows counts only."},
+    "hand_samples": {"type":"hand_samples","default":null,"description":"Use tune_handwriting.hand_samples_path for a user-selected .panache-hand.json file, or supply a v1 stroke pack here. Applies only to standalone Han characters. Put each character's habitual form first. Forms may repeat. Null removes the pack. Readback shows counts only."},
+    "math_pen_dynamics": {"type":"boolean","default":false,"description":"Vary pressure on drawn math strokes. Slow turns gain weight and fast strokes taper at lift-off. Font outlines stay unchanged. Null restores the creation setting."},
     "math_writing_style": {"type":"choice","default":"neat","values":["neat","loose"],"description":"Pen shapes for math symbols, operators, Greek letters and radicals. Choose loose for scratch work or hurried lecture notes, neat for handouts or clean copies. Null restores this draft's creation style."},
     "font": {"type":"font"},
     "latin_font": {"type":"choice","default":null,"values":[null,"handlee","patrick_hand","indie_flower","kalam","shadows_into_light"],"description":"Default: follow the main font for ASCII letters, with fallback for missing glyphs. Leave unset unless the user asks for a separate English hand or dislikes the lettering. In an existing draft, omitting this key keeps its current value; null clears the override."},
@@ -42,6 +44,7 @@
     "photo_ink_focus": {"type":"focus_gradient","description":"Requires a paper projection (automatic or from paper_guides). Soften only new ink (including equations, tables, graphs and illustration outlines) in photo pixels. Give from/to anchors {x,y,sigma_px}; x,y are normalized 0..1; sigma_px is 0..2. Match observed near/far focus and keep the sharp end at zero. Null removes the finish."}
   },
   "variation": {
+    "writing_rhythm": {"type":"integer","min":0,"max":100,"default":0,"unit":"%","description":"Add correlated baseline and spacing changes within runs of Chinese characters. Reset at punctuation and line breaks. Keeps line breaks. Skips monospaced and grid layouts. Zero disables it. Null restores the creation value."},
     "line_spacing_sigma": {"type":"number","min":0,"max":100,"unit":"px"},
     "font_size_sigma": {"type":"number","min":0,"max":100,"unit":"px"},
     "word_spacing_sigma": {"type":"number","min":0,"max":100,"unit":"px"},

@@ -10,6 +10,7 @@ mod samples;
 use gesture::PenGesture;
 pub(super) use samples::SampleChoices;
 mod pen;
+mod pressure;
 mod radical;
 mod source;
 mod stroke;
@@ -169,6 +170,7 @@ impl<'a> Glyphs<'a> {
     pub fn with_parameters(book: &'a FontBook, p: &Parameters) -> Result<Self> {
         let mut glyphs = Self::new(book);
         glyphs.math_writing_style = p.math_writing_style;
+        glyphs.pen.dynamics = p.math_pen_dynamics;
         glyphs.latin_font = p
             .latin_font
             .map(crate::fonts::LatinFont::load)

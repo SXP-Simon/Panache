@@ -165,6 +165,7 @@ async def math_writing_sample(client):
     default_key = {"draft_id": saved["draft_id"]}
     described = (await call(client, "describe_controls", **default_key, group="typography")).structuredContent
     assert described["values"][mode] == "neat"
+    assert described["values"]["math_pen_dynamics"] is False
     assert described["controls"][mode]["values"] == ["neat", "loose"]
     neat = png(await call(client, "preview_handwriting", **default_key))
     invalid = await client.call_tool("save_section", arguments(**{mode: "fast"}))
@@ -181,6 +182,17 @@ async def math_writing_sample(client):
     assert png(await call(client, "preview_handwriting", **key)) == loose
     rejected = await client.call_tool("tune_handwriting", {**key, "expected_revision": 3, "changes": {mode: "fast"}})
     assert rejected.isError
+
+    dynamics = (await call(client, "save_section", **arguments(
+        math_writing_style="loose", math_pen_dynamics=True, font_size=72))).structuredContent
+    dynamic_key = {"draft_id": dynamics["draft_id"]}
+    pressure = png(await call(client, "preview_handwriting", **dynamic_key))
+    await call(client, "tune_handwriting", **dynamic_key, expected_revision=1,
+               changes={"typography": {"math_pen_dynamics": False}})
+    assert png(await call(client, "preview_handwriting", **dynamic_key)) != pressure
+    await call(client, "tune_handwriting", **dynamic_key, expected_revision=2,
+               changes={"math_pen_dynamics": None})
+    assert png(await call(client, "preview_handwriting", **dynamic_key)) == pressure
 
     for value in (-2.1, 0.25, 2.1):
         assert (await client.call_tool("save_section", arguments(ink_thickness=value))).isError

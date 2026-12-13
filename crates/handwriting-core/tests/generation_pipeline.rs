@@ -49,6 +49,52 @@ fn request(text: &str) -> RenderRequest {
 }
 
 #[test]
+fn natural_handwriting_keeps_narrow_lines_on_their_pages() {
+    let mut req = request(&"田里的小路弯弯曲曲，小明和我一人记录一人量。\n".repeat(3));
+    req.params.fine_edit = true;
+    req.params.full_preview = true;
+    req.params.preview = false;
+    let cancel = Cancellation::default();
+    let inspect = |req: &RenderRequest| {
+        let count = handwriting_core::render::count_pages(req, &cancel).unwrap();
+        assert!(count > 1);
+        (1..=count)
+            .map(|page| {
+                let (_, glyphs) = fine_edit::inspect_page(req, page, &cancel).unwrap();
+                glyphs
+                    .into_iter()
+                    .map(|g| {
+                        let [x, y, w, h] = g.bounds;
+                        let pad = fine_edit::PAD as i32;
+                        assert!(x + pad >= 0 && x + w - pad <= req.params.width.unwrap() as i32);
+                        assert!(y + pad >= 0 && y + h - pad <= req.params.height.unwrap() as i32);
+                        (g.id, g.source_utf16, g.baseline)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    for width in [108, 156, 239] {
+        req.params.width = Some(width);
+        req.params.hand_samples = None;
+        req.params.math_pen_dynamics = false;
+        req.params.writing_rhythm = 0;
+        req.params.optical_spacing = 0;
+        let before = inspect(&req);
+        req.params.hand_samples = Some(
+            hand_samples::HandSamples::parse(include_bytes!(
+                "../../../examples/handwriting/demo.panache-hand.json"
+            ))
+            .unwrap(),
+        );
+        req.params.math_pen_dynamics = true;
+        req.params.writing_rhythm = 100;
+        req.params.optical_spacing = 100;
+        assert_eq!(before, inspect(&req));
+    }
+}
+
+#[test]
 fn projected_ink_only_keeps_photo_coordinates_and_pdf_paper() {
     use image::{Rgba, RgbaImage};
     let mut req = request("坐标");

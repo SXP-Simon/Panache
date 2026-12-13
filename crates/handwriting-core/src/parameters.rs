@@ -56,6 +56,10 @@ fn default_latin_scale() -> u8 {
 pub struct Parameters {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hand_samples: Option<crate::hand_samples::HandSamples>,
+    /// New captures favor the writer's primary form. Unmarked saved jobs keep
+    /// the original non-repeating sequence and round, constant-width strokes.
+    #[serde(default)]
+    pub sample_blending: bool,
     #[serde(skip)]
     pub png_finish: Option<crate::export_blur::Finish>,
     #[serde(flatten)]
@@ -64,6 +68,8 @@ pub struct Parameters {
     pub layout_style: LayoutStyle,
     #[serde(default)]
     pub math_writing_style: MathWritingStyle,
+    #[serde(default)]
+    pub math_pen_dynamics: bool,
     #[serde(default)]
     pub paper_pattern: Option<PaperPattern>,
     #[serde(default)]
@@ -84,8 +90,12 @@ pub struct Parameters {
     pub top_margin: f32,
     pub bottom_margin: f32,
     pub line_spacing_sigma: f32,
+    #[serde(default)]
+    pub writing_rhythm: u8,
     pub font_size_sigma: f32,
     pub word_spacing_sigma: f32,
+    #[serde(default)]
+    pub optical_spacing: u8,
     pub perturb_x_sigma: f32,
     pub perturb_y_sigma: f32,
     pub perturb_theta_sigma: f32,
@@ -135,10 +145,12 @@ impl Default for Parameters {
     fn default() -> Self {
         Self {
             hand_samples: None,
+            sample_blending: true,
             png_finish: None,
             camera: Default::default(),
             layout_style: LayoutStyle::Standard,
             math_writing_style: MathWritingStyle::Neat,
+            math_pen_dynamics: false,
             paper_pattern: None,
             latin_font: None,
             latin_digits: false,
@@ -153,8 +165,10 @@ impl Default for Parameters {
             top_margin: 50.,
             bottom_margin: 50.,
             line_spacing_sigma: 0.,
+            writing_rhythm: 0,
             font_size_sigma: 2.,
             word_spacing_sigma: 2.,
+            optical_spacing: 0,
             perturb_x_sigma: 3.,
             perturb_y_sigma: 3.,
             perturb_theta_sigma: 0.05,
@@ -203,8 +217,10 @@ impl Parameters {
             top_margin,
             bottom_margin,
             line_spacing_sigma,
+            writing_rhythm,
             font_size_sigma,
             word_spacing_sigma,
+            optical_spacing,
             perturb_x_sigma,
             perturb_y_sigma,
             perturb_theta_sigma,
@@ -228,6 +244,12 @@ impl Parameters {
                 _ => Err(Error::new("invalid_parameter", key)),
             }
         }
+        if p.writing_rhythm > 100 {
+            return Err(Error::new("invalid_parameter", "writing_rhythm"));
+        }
+        if p.optical_spacing > 100 {
+            return Err(Error::new("invalid_parameter", "optical_spacing"));
+        }
         p.camera = crate::export::CameraInput {
             camera_make: f.get("camera_make").cloned(),
             camera_model: f.get("camera_model").cloned(),
@@ -249,6 +271,7 @@ impl Parameters {
             Some("loose") => MathWritingStyle::Loose,
             _ => return Err(Error::new("invalid_parameter", "math_writing_style")),
         };
+        p.math_pen_dynamics = boolean(f, "math_pen_dynamics", false)?;
         p.underlined = boolean(f, "isUnderlined", false)?;
         p.paper_pattern = match f.get("paper_pattern").map(String::as_str) {
             None => None,
@@ -301,6 +324,7 @@ impl Parameters {
             .get("hand_samples")
             .map(|s| crate::hand_samples::HandSamples::parse(s.as_bytes()))
             .transpose()?;
+        p.sample_blending = boolean(f, "sample_blending", false)?;
         p.illustration_uses_pen = boolean(f, "illustration_uses_pen", false)?;
         p.transparent_background = boolean(f, "transparent_background", false)?;
         p.fine_edit = boolean(f, "fine_edit", false)?;
@@ -388,7 +412,9 @@ impl Parameters {
             || !self.line_spacing.is_finite()
             || self.font_size < 1.
             || self.font_size > 2048.
+            || self.writing_rhythm > 100
             || self.line_spacing < self.font_size
+            || self.optical_spacing > 100
             || self.strikethrough_probability > 1.
             || self.word_spacing <= -self.font_size / 2.
         {
@@ -417,6 +443,74 @@ impl Parameters {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optical_spacing_defaults_off_and_accepts_whole_percentages() {
+        let mut form = HashMap::new();
+        assert_eq!(Parameters::from_form(&form).unwrap().optical_spacing, 0);
+        form.insert("optical_spacing".into(), "100".into());
+        assert_eq!(Parameters::from_form(&form).unwrap().optical_spacing, 100);
+        for raw in ["-1", "101", "0.5"] {
+            form.insert("optical_spacing".into(), raw.into());
+            assert!(Parameters::from_form(&form).is_err());
+        }
+    }
+
+    #[test]
+    fn writing_rhythm_defaults_off_and_accepts_whole_percentages() {
+        let mut form = HashMap::new();
+        assert_eq!(Parameters::from_form(&form).unwrap().writing_rhythm, 0);
+        form.insert("writing_rhythm".into(), "100".into());
+        assert_eq!(Parameters::from_form(&form).unwrap().writing_rhythm, 100);
+        for raw in ["-1", "101", "0.5"] {
+            form.insert("writing_rhythm".into(), raw.into());
+            assert!(Parameters::from_form(&form).is_err());
+        }
+    }
+
+    #[test]
+    fn sample_blending_requires_an_opt_in_for_old_wire_inputs() {
+        let sample = include_str!("../../../examples/handwriting/demo.panache-hand.json");
+        let mut form = HashMap::from([("hand_samples".into(), sample.into())]);
+        let old = Parameters::from_form(&form).unwrap();
+        assert!(!old.sample_blending);
+        let mut json = serde_json::to_value(&old).unwrap();
+        json.as_object_mut().unwrap().remove("sample_blending");
+        assert!(
+            !serde_json::from_value::<Parameters>(json)
+                .unwrap()
+                .sample_blending
+        );
+        form.insert("sample_blending".into(), "true".into());
+        let new = Parameters::from_form(&form).unwrap();
+        assert!(new.sample_blending);
+        let key = |p| crate::fine_edit::document_key("明田", p);
+        assert_ne!(key(&old), key(&new));
+        form.insert("sample_blending".into(), "bad".into());
+        assert!(Parameters::from_form(&form).is_err());
+    }
+
+    #[test]
+    fn math_pen_dynamics_is_opt_in_for_forms_and_saved_drafts() {
+        let mut raw = serde_json::to_value(Parameters::default()).unwrap();
+        assert_eq!(
+            raw.as_object_mut()
+                .unwrap()
+                .remove("math_pen_dynamics")
+                .unwrap(),
+            false
+        );
+        let old: Parameters = serde_json::from_value(raw).unwrap();
+        let mut form = HashMap::new();
+        assert!(!Parameters::from_form(&form).unwrap().math_pen_dynamics);
+        form.insert("math_pen_dynamics".into(), "true".into());
+        let enabled = Parameters::from_form(&form).unwrap();
+        assert!(enabled.math_pen_dynamics);
+        let key = |p| crate::fine_edit::document_key("√(a+b)", p);
+        assert_ne!(key(&old), key(&enabled));
+        form.insert("math_pen_dynamics".into(), "1".into());
+        assert!(Parameters::from_form(&form).is_err());
+    }
 
     #[test]
     fn math_style_agrees_across_forms_and_saved_parameters() {
