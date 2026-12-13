@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../models/settings.dart';
+import 'hand_sample_controls.dart';
 import 'settings_fields.dart';
 
 List<Widget> inkSettings(
@@ -15,6 +16,9 @@ List<Widget> inkSettings(
       settingsGroup('ink', l.inkEffects, Icons.tune, [
         controls,
       ], collapsible: false),
+    settingsGroup('samples', l.handTitle, Icons.draw_outlined, [
+      HandSampleControls(fields: fields),
+    ]),
     settingsGroup('variation', l.variation, Icons.gesture, [
       fields.parameterGrid(
         parameters.where(

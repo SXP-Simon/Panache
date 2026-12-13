@@ -544,6 +544,7 @@ impl Panache {
                 let mut effective = serde_json::Map::new();
                 for k in data["controls"].as_object().unwrap().keys() {
                     let val = match k.as_str() {
+                        "hand_samples" => controls::sample_summary(&values[k]),
                         "font" => json!(draft.font_name()),
                         "paper" => draft
                             .controls
@@ -769,7 +770,7 @@ impl Panache {
             )?;
             result["style"] = serde_json::to_value(&draft.style)?;
             if !draft.controls.is_empty() {
-                result["controls"] = json!(draft.controls);
+                result["controls"] = json!(controls::summary(&draft.controls));
             }
             if let Some(layout) = &draft.paper {
                 result["paper"] = layout.summary();

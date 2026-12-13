@@ -295,6 +295,9 @@ pub struct Tune {
     pub paper_guides: Option<Vec<Guide>>,
     /// Import an absolute local TTF/OTF file into this draft. Its bytes are retained across restarts.
     pub font_path: Option<std::path::PathBuf>,
+    /// Import the user's absolute .panache-hand.json path. The draft keeps a snapshot.
+    /// To remove it, pass changes.hand_samples=null instead.
+    pub hand_samples_path: Option<std::path::PathBuf>,
     /// Brief observable issue or user instruction that motivated this edit (max 320 characters).
     pub note: Option<String>,
     pub draft_id: String,
