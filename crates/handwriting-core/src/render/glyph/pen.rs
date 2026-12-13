@@ -55,6 +55,7 @@ pub(super) struct MathPen {
     pub naturalness: f32,
     pub seed: u64,
     pub(super) variable_contact: bool,
+    pub(super) dynamics: bool,
     pub(super) freehand_turns: bool,
     pub(super) legacy_mask: bool,
     pub(super) legacy_shaped_strokes: bool,
@@ -289,6 +290,9 @@ impl MathPen {
     }
 
     pub(super) fn draw(&self, size: f32, advance: f32, paths: &[Vec<(f32, f32)>]) -> Result<Glyph> {
+        if self.dynamics && self.thickness(size) > super::pressure::MIN_NIB {
+            return self.draw_bowed(size, advance, paths);
+        }
         self.draw_with_bow(size, advance, paths, self.naturalness, false)
     }
 
@@ -302,6 +306,10 @@ impl MathPen {
         if variant.is_none() || self.legacy_shaped_strokes {
             return self.draw(size, advance, paths);
         }
+        self.draw_bowed(size, advance, paths)
+    }
+
+    fn draw_bowed(&self, size: f32, advance: f32, paths: &[Vec<(f32, f32)>]) -> Result<Glyph> {
         if self.naturalness == 0. {
             return self.draw_shaped(size, advance, paths);
         }
@@ -352,7 +360,13 @@ impl MathPen {
         // Subpixel writing has little room for modulation. Keep the reference
         // nib (including its font-dependent weight) as the centre of the range.
         let depth = diameter * ((diameter - 0.7) / 0.9).clamp(0., 1.);
-        let radius = (diameter + touch.map_or(0., |_| depth * 0.14) + 1.) * 0.5;
+        let dynamics = self.dynamics && diameter > super::pressure::MIN_NIB;
+        let max_nib = if dynamics {
+            diameter * super::pressure::MAX_WEIGHT
+        } else {
+            diameter + touch.map_or(0., |_| depth * 0.14)
+        };
+        let radius = (max_nib + 1.) * 0.5;
         let mut points = paths.iter().flatten();
         let Some(first) = points.next() else {
             return Ok(Glyph::empty(advance));
@@ -379,6 +393,9 @@ impl MathPen {
                 (0., 0.)
             };
             let local = |(x, y): (f32, f32)| (x - left as f32 + tx, y - top as f32 + ty);
+            if dynamics && super::pressure::draw(&mut mask, path, local, diameter, touch, stroke) {
+                continue;
+            }
             if let Some(touch) = touch {
                 super::stroke::draw_contact_path(
                     &mut mask, path, local, diameter, depth, touch, stroke,
