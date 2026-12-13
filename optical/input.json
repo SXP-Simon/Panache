@@ -1,0 +1,33 @@
+{
+  "markdown": "一二三四五六七八，国田日目回。\n\n四川大学的春天，人人都爱看花。\n\n一二三，一二三。田里有风，国画有山。\n\n中文ABC和英文Panache相遇。\n\n人间四月天，三三两两去踏青。",
+  "style": {
+    "font": "霞鹜文楷.ttf",
+    "font_size": 48,
+    "seed": 58,
+    "ink": "#263955",
+    "paper": "plain"
+  },
+  "changes": {
+    "width": 1050,
+    "height": 505,
+    "line_spacing": 88,
+    "top_margin": 12,
+    "bottom_margin": 18,
+    "left_margin": 40,
+    "right_margin": 39,
+    "font_size_sigma": 0,
+    "perturb_x_sigma": 0,
+    "perturb_y_sigma": 0,
+    "perturb_theta_sigma": 0,
+    "word_spacing": 7,
+    "word_spacing_sigma": 0,
+    "line_spacing_sigma": 0,
+    "ink_depth_sigma": 0
+  },
+  "before": {
+    "optical_spacing": 0
+  },
+  "after": {
+    "optical_spacing": 90
+  }
+}

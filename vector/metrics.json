@@ -1,0 +1,16 @@
+{
+  "mode": "Windows debug CLI, cold start incl two PNGs SVG and JSON, peak polled every 5ms",
+  "elapsed_ms": 352.2883,
+  "peak_working_set_bytes": 8994816,
+  "native_png_bytes": 36312,
+  "replay_png_bytes": 35969,
+  "svg_bytes": 32803,
+  "json_bytes": 36108,
+  "writerstudio": {
+    "revision": "77fb17cbf42161f9f1d576e6669e2195f3179aea",
+    "importer": "import_svg via svgelements, adjusted Y inversion and bbox offset",
+    "strokes": 95,
+    "points": 2219,
+    "max_error_mm": 0.000107654
+  }
+}
