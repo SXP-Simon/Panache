@@ -1,4 +1,5 @@
 mod adjustments;
+pub(crate) mod profile;
 pub(crate) use handwriting_core::export_blur;
 pub(crate) mod font_samples;
 use anyhow::{Context, Result, ensure};
