@@ -1,0 +1,10 @@
+{
+  "markdown": "实验一　伏安法测电阻\n\n一、画出电流表外接的电路图。\n\n\\begin{circuitikz}\n\\draw (0,0) to[battery1,l=$E$] (0,3) to[switch,l=$S$] (3,3) to[ammeter] (6,3) to[R,l_=$R_x$,*-*] (6,0) -- (0,0);\n\\draw (6,3) -- (9,3) to[voltmeter] (9,0) -- (6,0);\n\\end{circuitikz}\n\n二、闭合开关，记录两表的示数。\n\n电压 $U=3.0\\,\\mathrm{V}$，电流 $I=0.20\\,\\mathrm{A}$。\n\n三、忽略电表内阻对测量的影响。\n\n$R_x=\\frac{U}{I}=\\frac{3.0}{0.20}\\,\\Omega=15\\,\\Omega$\n\n若考虑电压表的分流，电流表示数偏大，故测得的电阻偏小。",
+  "style": {
+    "font": "霞鹜文楷.ttf",
+    "font_size": 35,
+    "homework": true,
+    "seed": 17,
+    "ink": "#18385c"
+  }
+}

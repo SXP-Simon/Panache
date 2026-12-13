@@ -1,0 +1,10 @@
+{
+  "markdown": "伏安法测电阻　两种接法的误差\n\n一、电流表外接\n\n\\begin{circuitikz}\n\\draw (0,0) to[battery1,l=$E$] (0,3) to[ammeter] (5,3) to[R,l_=$R_x$,*-*] (5,0) -- (0,0);\n\\draw (5,0) -- (8,0) to[voltmeter] (8,3) -- (5,3);\n\\end{circuitikz}\n\n电压表分流，测量值偏小。\n\n二、电流表内接\n\n\\begin{circuitikz}\n\\draw (0,0) to[battery1,l=$E$] (0,4) -- (4,4) to[ammeter,*-] (4,2) to[R,l_=$R_x$,-*] (4,0) -- (0,0);\n\\draw (4,4) -- (8,4) to[voltmeter] (8,0) -- (4,0);\n\\end{circuitikz}\n\n电流表分压，测量值偏大。",
+  "style": {
+    "font": "华阳手写体.ttf",
+    "font_size": 34,
+    "homework": true,
+    "seed": 45,
+    "ink": "#242d3e"
+  }
+}
