@@ -41,7 +41,11 @@ class _ProfileEditorState extends State<ProfileEditor> {
       return;
     }
     try {
-      final updated = HandwritingProfile.create(name, values);
+      final updated = HandwritingProfile.create(
+        name,
+        values,
+        session: widget.initial.session,
+      );
       setState(() => saving = true);
       final ok = await w.changeProfile(
         previous: widget.previous,

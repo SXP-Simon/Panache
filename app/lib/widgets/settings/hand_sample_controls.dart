@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../models/hand_samples.dart';
+import '../../models/guided_session.dart';
+import '../handwriting_pad.dart';
 import 'settings_fields.dart';
 
 class HandSampleControls extends StatelessWidget {
@@ -133,39 +135,15 @@ class WriteSampleDialog extends StatefulWidget {
 
 class _WriteSampleState extends State<WriteSampleDialog> {
   String character = '';
-  final HandForm strokes = [];
+  final input = HandwritingInput();
   bool invalid = false;
-  int? pointer;
-  int count = 0;
-  void record(Offset local, double width) {
-    final p = [
-      for (final v in [local.dx, local.dy])
-        (v * 1000 / width).round().clamp(0, 1000),
-    ];
-    final path = strokes.last;
-    if (path.isNotEmpty &&
-        (path.last[0] - p[0]).abs() + (path.last[1] - p[1]).abs() < 10) {
-      return;
-    }
-    if (count >= 512) {
-      setState(() => invalid = true);
-      return;
-    }
-    setState(() {
-      path.add(p);
-      count++;
-    });
-  }
-
-  void undo() {
-    setState(() {
-      count -= strokes.removeLast().length;
-      invalid = false;
-    });
-  }
 
   void finish() {
-    final next = HandSamples.add(widget.pack, character.trim(), strokes);
+    final next = HandSamples.add(
+      widget.pack,
+      character.trim(),
+      GuidedSession.path(input.strokes),
+    );
     if (next == null) {
       setState(() => invalid = true);
       return;
@@ -193,50 +171,19 @@ class _WriteSampleState extends State<WriteSampleDialog> {
               }),
               decoration: InputDecoration(labelText: l.handInput),
             ),
-            AspectRatio(
-              aspectRatio: 1,
-              child: Builder(
-                builder: (context) => Listener(
-                  key: const ValueKey('hand-pad'),
-                  behavior: HitTestBehavior.opaque,
-                  onPointerDown: (e) {
-                    if (pointer != null) return;
-                    if (strokes.length >= 40 || count >= 512) {
-                      setState(() => invalid = true);
-                      return;
-                    }
-                    pointer = e.pointer;
-                    strokes.add([]);
-                    record(e.localPosition, context.size!.width);
-                  },
-                  onPointerMove: (e) {
-                    if (pointer == e.pointer) {
-                      record(e.localPosition, context.size!.width);
-                    }
-                  },
-                  onPointerCancel: (e) {
-                    if (pointer == e.pointer) {
-                      pointer = null;
-                      undo();
-                    }
-                  },
-                  onPointerUp: (e) {
-                    if (pointer != e.pointer) return;
-                    record(e.localPosition, context.size!.width);
-                    setState(() => pointer = null);
-                    if (strokes.last.length < 2) undo();
-                  },
-                  child: GestureDetector(
-                    onPanUpdate: (_) {},
-                    child: CustomPaint(painter: _Pad(strokes, colors)),
-                  ),
-                ),
-              ),
+            HandwritingPad(
+              input: input,
+              onChanged: () => setState(() => invalid = input.invalid),
             ),
             if (invalid)
               Text(l.handError, style: TextStyle(color: colors.error)),
             TextButton.icon(
-              onPressed: strokes.isEmpty || pointer != null ? null : undo,
+              onPressed: input.strokes.isEmpty || input.drawing
+                  ? null
+                  : () => setState(() {
+                      input.undo();
+                      invalid = false;
+                    }),
               icon: const Icon(Icons.undo),
               label: Text(l.undo),
             ),
@@ -250,8 +197,9 @@ class _WriteSampleState extends State<WriteSampleDialog> {
         ),
         FilledButton.icon(
           onPressed:
-              strokes.isEmpty ||
-                  pointer != null ||
+              input.strokes.isEmpty ||
+                  input.drawing ||
+                  input.invalid ||
                   !HandSamples.isHan(character.trim())
               ? null
               : finish,
@@ -261,41 +209,4 @@ class _WriteSampleState extends State<WriteSampleDialog> {
       ],
     );
   }
-}
-
-class _Pad extends CustomPainter {
-  _Pad(this.strokes, this.colors);
-  final HandForm strokes;
-  final ColorScheme colors;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final guide = Paint()
-      ..style = PaintingStyle.stroke
-      ..color = colors.outlineVariant;
-    canvas.drawRect(Offset.zero & size, guide);
-    canvas.drawLine(
-      Offset(size.width / 2, 0),
-      Offset(size.width / 2, size.height),
-      guide,
-    );
-    canvas.drawLine(
-      Offset(0, size.height / 2),
-      Offset(size.width, size.height / 2),
-      guide,
-    );
-    canvas.scale(size.width / 1000);
-    final pen = Paint()
-      ..color = colors.onSurface
-      ..strokeWidth = 28
-      ..strokeCap = StrokeCap.round;
-    Offset at(List<int> p) => Offset(p[0].toDouble(), p[1].toDouble());
-    for (final stroke in strokes) {
-      for (var i = 1; i < stroke.length; i++) {
-        canvas.drawLine(at(stroke[i - 1]), at(stroke[i]), pen);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_Pad oldDelegate) => true;
 }

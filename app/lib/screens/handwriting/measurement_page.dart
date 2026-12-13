@@ -19,10 +19,11 @@ class MeasurementPage extends StatefulWidget {
     super.key,
     required this.workspace,
     this.previous,
+    this.guided,
     this.pickImage = pickHandwritingImage,
   });
   final Workspace workspace;
-  final HandwritingProfile? previous;
+  final HandwritingProfile? previous, guided;
   final Future<Uint8List?> Function({required bool camera}) pickImage;
   @override
   State<MeasurementPage> createState() => _MeasurementPageState();
@@ -32,6 +33,18 @@ class _MeasurementPageState extends State<MeasurementPage> {
   Workspace get w => widget.workspace;
   AppLocalizations get l => AppLocalizations.of(context)!;
   SampleSource mode = SampleSource.sheet;
+  bool get guided => widget.guided != null;
+  @override
+  void initState() {
+    super.initState();
+    if (guided) {
+      mode = SampleSource.guided;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) analyze();
+      });
+    }
+  }
+
   MeasurementRequest? request;
   HandwritingMeasurement? report;
   String? error;
@@ -90,7 +103,8 @@ class _MeasurementPageState extends State<MeasurementPage> {
     try {
       bytes = await widget.pickImage(camera: camera);
       if (bytes == null || !mounted) return;
-      if (!await allowProfileUpload(context, w, image: true) || !mounted) {
+      if (!await allowProfileUpload(context, w, image: true, guided: guided) ||
+          !mounted) {
         return;
       }
     } catch (e) {
@@ -121,8 +135,10 @@ class _MeasurementPageState extends State<MeasurementPage> {
         data,
         mode,
         w.fonts,
-        widget.previous?.name ?? '${l.myHandwriting} ${w.profiles.length + 1}',
-        previous: widget.previous,
+        widget.guided?.name ??
+            widget.previous?.name ??
+            '${l.myHandwriting} ${w.profiles.length + 1}',
+        previous: widget.guided ?? widget.previous,
       );
       setState(() {
         report = next;
@@ -160,7 +176,7 @@ class _MeasurementPageState extends State<MeasurementPage> {
         ),
       ),
     );
-    if (saved == true && mounted) Navigator.pop(context);
+    if (saved == true && mounted) Navigator.pop(context, true);
   }
 
   Widget results(HandwritingMeasurement data) {
@@ -271,7 +287,13 @@ class _MeasurementPageState extends State<MeasurementPage> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.previous == null ? l.measureStart : l.measureAgain),
+        title: Text(
+          guided
+              ? l.guidedTitle
+              : widget.previous == null
+              ? l.measureStart
+              : l.measureAgain,
+        ),
       ),
       body: SafeArea(
         child: Center(
@@ -283,76 +305,84 @@ class _MeasurementPageState extends State<MeasurementPage> {
                 if (report case final result?) ...[
                   results(result),
                   TextButton.icon(
-                    onPressed: () => setState(() => report = null),
+                    onPressed: guided
+                        ? () => Navigator.pop(context)
+                        : () => setState(() => report = null),
                     icon: const Icon(Icons.refresh),
                     label: Text(l.measureAgain),
                   ),
                 ] else ...[
-                  SegmentedButton<SampleSource>(
-                    segments: [
-                      ButtonSegment(
-                        value: SampleSource.sheet,
-                        label: Text(l.measureSheet),
-                        icon: const Icon(Icons.grid_on),
-                      ),
-                      ButtonSegment(
-                        value: SampleSource.notes,
-                        label: Text(l.measureNotes),
-                        icon: const Icon(Icons.menu_book_outlined),
-                      ),
-                    ],
-                    selected: {mode},
-                    onSelectionChanged: busy
-                        ? null
-                        : (s) => setState(() {
-                            mode = s.single;
-                            error = null;
-                          }),
-                  ),
-                  const SizedBox(height: 22),
-                  Text(
-                    mode == SampleSource.sheet
-                        ? l.measureSheetHelp
-                        : l.measureNotesHelp,
-                    style: theme.textTheme.titleMedium,
-                  ),
-                  if (mode == SampleSource.sheet)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      child: Table(
-                        border: TableBorder.all(
-                          color: theme.colorScheme.outlineVariant,
+                  if (!guided) ...[
+                    SegmentedButton<SampleSource>(
+                      segments: [
+                        ButtonSegment(
+                          value: SampleSource.sheet,
+                          label: Text(l.measureSheet),
+                          icon: const Icon(Icons.grid_on),
                         ),
-                        children: List.generate(
-                          4,
-                          (_) => TableRow(
-                            children: [
-                              for (final c in '明月山河天地'.split(''))
-                                Padding(
-                                  padding: const EdgeInsets.all(8),
-                                  child: Center(
-                                    child: Text(
-                                      c,
-                                      style: theme.textTheme.titleLarge,
+                        ButtonSegment(
+                          value: SampleSource.notes,
+                          label: Text(l.measureNotes),
+                          icon: const Icon(Icons.menu_book_outlined),
+                        ),
+                      ],
+                      selected: {mode},
+                      onSelectionChanged: busy
+                          ? null
+                          : (s) => setState(() {
+                              mode = s.single;
+                              error = null;
+                            }),
+                    ),
+                    const SizedBox(height: 22),
+                    Text(
+                      mode == SampleSource.sheet
+                          ? l.measureSheetHelp
+                          : l.measureNotesHelp,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    if (mode == SampleSource.sheet)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        child: Table(
+                          border: TableBorder.all(
+                            color: theme.colorScheme.outlineVariant,
+                          ),
+                          children: List.generate(
+                            4,
+                            (_) => TableRow(
+                              children: [
+                                for (final c in '明月山河天地'.split(''))
+                                  Padding(
+                                    padding: const EdgeInsets.all(8),
+                                    child: Center(
+                                      child: Text(
+                                        c,
+                                        style: theme.textTheme.titleLarge,
+                                      ),
                                     ),
                                   ),
-                                ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  if (mode == SampleSource.sheet)
-                    TextButton.icon(
-                      onPressed: busy ? null : saveSheet,
-                      icon: const Icon(Icons.print_outlined),
-                      label: Text(l.measureSaveSheet),
-                    ),
-                  const SizedBox(height: 10),
-                  Text(l.measureHelp),
+                    if (mode == SampleSource.sheet)
+                      TextButton.icon(
+                        onPressed: busy ? null : saveSheet,
+                        icon: const Icon(Icons.print_outlined),
+                        label: Text(l.measureSaveSheet),
+                      ),
+                    const SizedBox(height: 10),
+                    Text(l.measureHelp),
+                  ],
                   const SizedBox(height: 10),
                   Text(
-                    w.managedBackend ? l.measureLocal : l.measureWarning,
+                    w.managedBackend
+                        ? l.measureLocal
+                        : guided
+                        ? l.guidedWarning
+                        : l.measureWarning,
                     style: theme.textTheme.bodySmall,
                   ),
                   const SizedBox(height: 20),
@@ -370,10 +400,14 @@ class _MeasurementPageState extends State<MeasurementPage> {
                   ] else ...[
                     FilledButton.icon(
                       onPressed: busy ? null : analyze,
-                      icon: const Icon(Icons.add_photo_alternate_outlined),
-                      label: Text(l.measureFile),
+                      icon: Icon(
+                        guided
+                            ? Icons.refresh
+                            : Icons.add_photo_alternate_outlined,
+                      ),
+                      label: Text(guided ? l.measureRetry : l.measureFile),
                     ),
-                    if (cameraAvailable)
+                    if (!guided && cameraAvailable)
                       OutlinedButton.icon(
                         onPressed: busy ? null : () => analyze(camera: true),
                         icon: const Icon(Icons.photo_camera_outlined),
