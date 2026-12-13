@@ -1,0 +1,20 @@
+{
+  "before": {
+    "zip_export_seconds": 5.7211,
+    "peak_working_set_bytes": 551084032,
+    "png_bytes": 131073,
+    "zip_bytes": 131181
+  },
+  "after": {
+    "zip_export_seconds": 7.2745,
+    "peak_working_set_bytes": 551530496,
+    "png_bytes": 138284,
+    "zip_bytes": 138392
+  },
+  "baseline": {
+    "zip_export_seconds": 6.267,
+    "peak_working_set_bytes": 551215104,
+    "png_bytes": 131073,
+    "zip_bytes": 131181
+  }
+}

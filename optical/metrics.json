@@ -1,12 +1,12 @@
 {
   "before": {
-    "zip_export_seconds": 3.707353999998304,
-    "peak_working_set_bytes": 551333888,
+    "zip_export_seconds": 3.619607700002234,
+    "peak_working_set_bytes": 551153664,
     "png_bytes": 122285
   },
   "after": {
-    "zip_export_seconds": 3.6972556000000623,
-    "peak_working_set_bytes": 551251968,
-    "png_bytes": 122287
+    "zip_export_seconds": 3.427339599998959,
+    "peak_working_set_bytes": 551510016,
+    "png_bytes": 122276
   }
 }
