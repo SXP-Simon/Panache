@@ -16,7 +16,7 @@ use axum::{
     routing::{get, post},
 };
 use handwriting_core::{
-    Error, Limits, Parameters, Result, document, imaging,
+    Error, Limits, Parameters, Result, document, hand_profile, imaging,
     local_fonts::{FontPage, FontSearch, LocalFonts},
 };
 use std::{
@@ -64,6 +64,7 @@ struct App {
     config: Config,
     store: Mutex<Store>,
     semaphore: Arc<Semaphore>,
+    analyses: hand_profile::Jobs,
     fonts: Vec<String>,
     font_cache: Mutex<HashMap<String, Arc<fontdue::Font>>>,
     local_fonts: Option<LocalFonts>,
@@ -152,6 +153,7 @@ impl Server {
             config,
             store: Mutex::new(store),
             semaphore: Arc::new(Semaphore::new(concurrency)),
+            analyses: hand_profile::Jobs::default(),
             fonts,
             font_cache: Mutex::new(HashMap::new()),
             rates: Mutex::new(HashMap::new()),
@@ -164,6 +166,8 @@ impl Server {
             .route("/version", get(version))
             .route("/textfileprocess", post(textfile))
             .route("/imagefileprocess", post(imagefile))
+            .route("/measure_handwriting", post(measure_handwriting))
+            .route("/measure_handwriting/{id}/cancel", post(cancel_measurement))
             .route("/pdfpageprocess", post(pdfpage))
             .route("/generate_handwriting", post(submit))
             .route("/generate_handwriting/task/{id}", get(status))
@@ -195,6 +199,7 @@ impl Server {
         .with_state(self.clone())
     }
     pub fn cancel_active(&self) {
+        self.0.analyses.cancel_all();
         let mut store = self.0.store.lock().unwrap();
         let ids: Vec<_> = store
             .tasks
@@ -273,7 +278,7 @@ async fn read_local_font(
 }
 async fn version(State(s): State<Server>) -> Json<serde_json::Value> {
     Json(
-        serde_json::json!({"version":s.0.config.version,"capabilities":{"local_fonts":s.0.local_fonts.is_some(),"task_cancellation":true,"task_submission_id":true,"export_blur":true,"preview_page":true,"fine_edit":true}}),
+        serde_json::json!({"version":s.0.config.version,"capabilities":{"local_fonts":s.0.local_fonts.is_some(),"task_cancellation":true,"task_submission_id":true,"export_blur":true,"preview_page":true,"fine_edit":true,"measure_handwriting":true}}),
     )
 }
 struct Upload {
@@ -529,6 +534,54 @@ async fn pdfpage(
     .map_err(|e| Error::new("worker_failed", e.to_string()))??;
     Ok(Json(page))
 }
+async fn measure_handwriting(
+    State(s): State<Server>,
+    Input(mut fields, mut files): Input,
+) -> ApiResult<Json<hand_profile::Analysis>> {
+    let file = files
+        .remove("file")
+        .ok_or_else(|| Error::new("invalid_upload", "缺少 file"))?;
+    let options = hand_profile::Options::from_fields(&fields)?;
+    let permit =
+        s.0.semaphore
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Error::new("queue_full", "工作线程繁忙，请稍后重试"))?;
+    let id = fields
+        .remove("request_id")
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let job = s.0.analyses.start(id)?;
+    // A disconnected HTTP client drops this future while the worker still
+    // owns the registration and semaphore permit.
+    struct OnDrop(handwriting_core::Cancellation);
+    impl Drop for OnDrop {
+        fn drop(&mut self) {
+            self.0.cancel();
+        }
+    }
+    let _guard = OnDrop(job.cancel.clone());
+    let analysis = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        options.analyze(
+            &file.bytes,
+            &s.0.config.font_dir,
+            &s.0.fonts,
+            &s.0.config.limits,
+            &job.cancel,
+        )
+    })
+    .await
+    .map_err(|e| Error::new("worker_failed", e.to_string()))??;
+    Ok(Json(analysis))
+}
+
+async fn cancel_measurement(
+    State(s): State<Server>,
+    Path(id): Path<String>,
+) -> Json<serde_json::Value> {
+    Json(serde_json::json!({"cancelled":s.0.analyses.cancel(&id)}))
+}
+
 async fn imagefile(
     State(s): State<Server>,
     Input(_, mut files): Input,

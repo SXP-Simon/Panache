@@ -1,5 +1,7 @@
 #[path = "../../handwriting-core/tests/support/images.rs"]
 mod image_support;
+#[path = "../../handwriting-core/tests/support/hand_analysis.rs"]
+mod profile;
 use crate::{
     api::{Request, Upload, execute},
     handwriting_bridge_call, handwriting_bridge_free,
@@ -93,6 +95,52 @@ fn imports_complex_word_through_the_mobile_document_command() {
     assert_eq!(response["warnings"], json!(["unsupported_word_image"]));
 }
 
+fn measure_via_c_abi() {
+    let root = tempfile::tempdir().unwrap();
+    let font_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets");
+    let file = root.path().join("private.png");
+    let png = profile::png(&profile::sample());
+    std::fs::write(&file, &png).unwrap();
+    let measure = |mode: &str| {
+        let input = CString::new(
+            json!({
+                "command":"measure_handwriting","data_dir":root.path(),"font_dir":font_dir,
+                "fields":{"mode":mode,"target_size":"44","request_id":"camera-7"},
+                "files":{"file":{"name":"private.png","path":file}}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        bridge_response(Some(&input))
+    };
+    for mode in ["sheet", "guided", "notes"] {
+        let response = measure(mode);
+        assert_eq!(response["ok"], true, "{response}");
+        assert_eq!(response["data"]["measurements"]["samples"], 24);
+        assert_eq!(response["data"]["mode"], mode);
+        assert_eq!(response["data"]["changes"]["font_size"], 44.);
+        assert_eq!(
+            response["data"]["changes"],
+            response["data"]["candidates"][0]["changes"]
+        );
+        assert!(!response.to_string().contains("private.png"));
+    }
+    assert_eq!(measure("unknown")["code"], "invalid_parameter");
+    let cancel = CString::new(
+        json!({
+            "command":"cancel_measure_handwriting","data_dir":root.path(),"font_dir":font_dir,
+            "task_id":"camera-7"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(bridge_response(Some(&cancel))["data"]["cancelled"], false);
+    assert_eq!(std::fs::read(&file).unwrap(), png);
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+    std::fs::write(&file, b"bad").unwrap();
+    assert_eq!(measure("sheet")["code"], "invalid_image");
+}
+
 #[test]
 fn local_engine_lifecycle_and_abi() {
     let root = tempfile::tempdir().unwrap();
@@ -112,6 +160,7 @@ fn local_engine_lifecycle_and_abi() {
     };
     let simple = |cmd: &str, id: &str| call(cmd, HashMap::new(), HashMap::new(), id);
     simple("reset", "").unwrap();
+    measure_via_c_abi();
     imports_complex_word_through_the_mobile_document_command();
     assert_eq!(simple("fonts", "").unwrap()[0], "神韵英子楷书.ttf");
     assert_eq!(

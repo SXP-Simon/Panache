@@ -1,5 +1,5 @@
 mod worker;
-use handwriting_core::{Cancellation, Error, Limits, Result, document, imaging};
+use handwriting_core::{Cancellation, Error, Limits, Result, document, hand_profile, imaging};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -7,7 +7,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, LazyLock, Mutex, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -49,6 +49,7 @@ struct Task {
 }
 static TASKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<Task>>>>> = OnceLock::new();
 static OPERATIONS: Mutex<()> = Mutex::new(());
+static ANALYSES: LazyLock<hand_profile::Jobs> = LazyLock::new(Default::default);
 static NEXT: AtomicU64 = AtomicU64::new(1);
 fn tasks() -> &'static Mutex<HashMap<String, Arc<Mutex<Task>>>> {
     TASKS.get_or_init(Default::default)
@@ -111,7 +112,7 @@ pub fn execute(mut request: Request) -> Result<Value> {
     match request.command.as_str() {
         "reset" => {
             let mut registry = tasks().lock().map_err(io_error)?;
-            let mut active = false;
+            let mut active = ANALYSES.cancel_all() > 0;
             for task in registry.values() {
                 let state = task.lock().map_err(io_error)?;
                 if state.running {
@@ -154,9 +155,10 @@ pub fn execute(mut request: Request) -> Result<Value> {
             include_str!("../../handwriting-core/licenses/handright-LICENSE.txt")
         ))),
         "version" => Ok(
-            json!({"version": handwriting_core::app_version(), "capabilities": {"export_blur": true, "preview_page": true, "fine_edit": true}}),
+            json!({"version": handwriting_core::app_version(), "capabilities": {"export_blur": true, "preview_page": true, "fine_edit": true, "measure_handwriting":true}}),
         ),
-        "import" | "identify" | "pdf_page" => {
+        "cancel_measure_handwriting" => Ok(json!({"cancelled":ANALYSES.cancel(&request.task_id)})),
+        "import" | "identify" | "pdf_page" | "measure_handwriting" => {
             let _operation = OPERATIONS
                 .try_lock()
                 .map_err(|_| Error::new("queue_full", "本地引擎正在处理任务"))?;
@@ -172,6 +174,24 @@ pub fn execute(mut request: Request) -> Result<Value> {
                 .files
                 .get("file")
                 .ok_or_else(|| Error::new("invalid_upload", "缺少文件"))?;
+            if request.command == "measure_handwriting" {
+                let options = hand_profile::Options::from_fields(&request.fields)?;
+                let job = ANALYSES.start(
+                    request
+                        .fields
+                        .get("request_id")
+                        .cloned()
+                        .unwrap_or_else(|| "anonymous".into()),
+                )?;
+                let result = options.analyze(
+                    &read(&upload.path)?,
+                    &request.font_dir,
+                    &fonts(&request.font_dir)?,
+                    &Limits::default(),
+                    &job.cancel,
+                )?;
+                return serde_json::to_value(result).map_err(io_error);
+            }
             let bytes = read(&upload.path)?;
             if request.command == "pdf_page" {
                 serde_json::to_value(handwriting_core::pdf_page::import(
@@ -203,6 +223,7 @@ pub fn execute(mut request: Request) -> Result<Value> {
             Ok(json!({"status":"cancelling"}))
         }
         "cancel_all" => {
+            ANALYSES.cancel_all();
             for task in tasks().lock().map_err(io_error)?.values() {
                 let state = task.lock().map_err(io_error)?;
                 if state.directory.starts_with(&request.data_dir) {

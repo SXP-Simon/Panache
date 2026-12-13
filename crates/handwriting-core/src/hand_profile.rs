@@ -5,9 +5,11 @@ use image::RgbaImage;
 use serde::Serialize;
 
 mod analysis;
+mod jobs;
 mod notes;
 mod paper;
 pub use analysis::{Analysis, Candidate, Mode, Options};
+pub use jobs::Jobs;
 
 pub const LETTERS: [char; 6] = ['明', '月', '山', '河', '天', '地'];
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
