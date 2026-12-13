@@ -83,6 +83,9 @@ pub struct Style {
     /// or hurried lecture notes, neat (default) for a clean copy or handout.
     /// Independent of relaxed_handwriting, which varies overall letter size and tilt.
     pub math_writing_style: handwriting_core::MathWritingStyle,
+    /// Simulate pen pressure along drawn math strokes. Off by default. Font outlines are unchanged.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub math_pen_dynamics: bool,
     /// Use the manuscript pen color, opacity, thickness and softness for embedded illustrations.
     /// New homework enables this by default. Existing labels inside the image keep their drawn shapes.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -107,6 +110,7 @@ impl Default for Style {
             homework: false,
             relaxed_handwriting: None,
             math_writing_style: Default::default(),
+            math_pen_dynamics: false,
             illustration_uses_pen: None,
             seed: u32::from_le_bytes(Uuid::new_v4().as_bytes()[..4].try_into().unwrap()),
         }
