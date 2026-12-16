@@ -1,5 +1,15 @@
 [
   {
+    "id": "school-parabola",
+    "valid": true,
+    "source": "\\begin{circuitikz}\n\\draw[->] (-3,0) -- (3,0) node[right]{x};\n\\draw[->] (0,-2) -- (0,4) node[above]{y};\n\\draw[domain=-2:2] plot (\\x,{\\x^2-1});\n\\draw (0,0) node[above left]{O};\n\\draw (-1,0) node[circ]{} node[below left]{-1};\n\\draw (1,0) node[circ]{} node[below right]{1};\n\\draw (0,-1) node[circ]{} node[below right]{-1};\n\\draw (2,3) node[right]{$y=x^2-1$};\n\\end{circuitikz}"
+  },
+  {
+    "id": "unsupported-plot",
+    "valid": false,
+    "source": "\\begin{circuitikz}\n\\draw[->] (-3,0) -- (3,0);\n\\draw[domain=-2:2] plot (\\x,{1/\\x});\n\\end{circuitikz}"
+  },
+  {
     "id": "rc-lowpass",
     "valid": true,
     "source": "\\begin{circuitikz}\n\\draw (0,0) to[V,l=$U_s$] (0,3) to[R,l=$R_1$] (4,3) to[C,l=$C_1$] (4,0) -- (0,0) node[ground]{};\n\\end{circuitikz}"

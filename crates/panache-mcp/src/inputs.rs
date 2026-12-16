@@ -229,6 +229,11 @@ pub struct Save {
     /// \begin{circuitikz}[flowchart]
     /// \draw (0,0) node[ellipse]{Start}; \draw (0,-2) node[rectangle]{B1};
     /// \draw[->] (0,0) -- (0,-2); \end{circuitikz}
+    /// For a line or parabola use up to eight plots per diagram, with explicit axes and labels:
+    /// \begin{circuitikz}
+    /// \draw[->] (-3,0) -- (3,0) node[right]{x}; \draw[->] (0,-2) -- (0,4) node[above]{y};
+    /// \draw[domain=-2:2] plot (\x,{\x^2-1}); \end{circuitikz}
+    /// Use decimal coefficients with * and distinct powers, e.g. -0.5*\x^2+2*\x+1. Other functions stay literal.
     /// Embedded images remain intact in the source. Pages render them as hand-drawn outlines without their original colors.
     /// If color matters, explain this and offer a preview. Keep the image in the text rather than using it as the paper.
     pub markdown: String,

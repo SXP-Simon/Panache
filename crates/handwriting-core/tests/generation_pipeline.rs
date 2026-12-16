@@ -1235,6 +1235,8 @@ fn saved_diagram_sources_keep_their_original_glyph_ids() {
 Z",
         r"\begin{circuitikz}[flowchart]\draw (0,0) node[ellipse]{Start};\end{circuitikz}
 Z",
+        r"\begin{circuitikz}\draw[domain=-2:2] plot (\x,{\x^2});\end{circuitikz}
+Z",
     ] {
         let mut req = request(text);
         req.params.width = Some(920);

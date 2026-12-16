@@ -172,6 +172,7 @@ impl Adjustments {
 // Fine24 turns flowcharts with ellipse nodes from literal source into one tile.
 // Fine25 gives neat kappa and its cursive variant their own fallback pen strokes.
 // Fine26 writes nabla, partial and h-bar on the paper pen's baseline.
+// Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
@@ -200,6 +201,7 @@ pub(crate) enum LayoutVersion {
     Fine24,
     Fine25,
     Fine26,
+    Fine27,
     Fine28,
 }
 
@@ -233,6 +235,7 @@ impl LayoutVersion {
             Self::Fine24 => b"panache-fine-24\0",
             Self::Fine25 => b"panache-fine-25\0",
             Self::Fine26 => b"panache-fine-26\0",
+            Self::Fine27 => b"panache-fine-27\0",
             Self::Fine28 => b"panache-fine-28\0",
         }
     }
@@ -271,6 +274,7 @@ impl LayoutVersion {
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
                 Self::Fine28,
+                Self::Fine27,
                 Self::Fine26,
                 Self::Fine25,
                 Self::Fine24,
@@ -311,7 +315,10 @@ impl LayoutVersion {
             edition = edition.with_feature(Self::Fine26);
         }
         let may_have_diagram = text.contains(crate::text::circuit::BEGIN)
-            && (text.contains("ammeter") || text.contains("voltmeter") || text.contains("ellipse"));
+            && (text.contains("ammeter")
+                || text.contains("voltmeter")
+                || text.contains("ellipse")
+                || text.contains("plot"));
         if may_have_diagram
             || text.contains(['⟦', '√', '∛', '∜'])
             || has_tex_command(text, &["sqrt"])
@@ -335,6 +342,9 @@ impl LayoutVersion {
                 }
                 if c.decorations.iter().any(|d| d.kind == "ellipse") {
                     edition = edition.with_feature(Self::Fine24);
+                }
+                if !c.plots.is_empty() {
+                    edition = edition.with_feature(Self::Fine27);
                 }
             }
             if edition >= Self::Fine22 {
@@ -528,6 +538,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine23,
             LayoutVersion::Fine24,
             LayoutVersion::Fine26,
+            LayoutVersion::Fine27,
             LayoutVersion::Fine28,
         ]
         .iter()

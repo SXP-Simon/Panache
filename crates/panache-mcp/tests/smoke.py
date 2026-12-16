@@ -150,6 +150,29 @@ async def review_workflow(client, key, guides, font_path):
     return transparent, default, uploaded
 
 
+async def school_plot_sample(client):
+    examples = Path(__file__).resolve().parents[2] / "handwriting-core/tests/fixtures/circuitikz.json"
+    cases = json.loads(examples.read_text(encoding="utf-8"))
+    for case in cases:
+        if case["id"] not in ("school-parabola", "unsupported-plot"):
+            continue
+        saved = (await call(
+            client, "save_section", markdown=case["source"],
+            style={"homework": True, "font_size": 30, "seed": 42},
+        )).structuredContent
+        key = {"draft_id": saved["draft_id"], "revision": saved["revision"]}
+        layout = (await call(
+            client, "preview_handwriting", **key, view="layout", drawings_only=True,
+        )).structuredContent
+        assert layout["total"] == int(case["valid"])
+        if case["valid"]:
+            page = png(await call(client, "preview_handwriting", **key))
+            export = (await call(client, "export_handwriting", **key, format="zip")).structuredContent
+            with ZipFile(export["path"]) as archive:
+                assert archive.namelist() == ["0.png"]
+                assert archive.read("0.png") == page
+
+
 async def mixed_script_sample(client):
     saved = (await call(client, "save_section", markdown="样品 A 的质量为 12.5 g。",
                         style={"font": "李国夫手写体.ttf", "seed": 17})).structuredContent
@@ -585,6 +608,7 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
             )
             assert failed.isError
             await mixed_script_sample(client)
+            await school_plot_sample(client)
             math_key, math_neat = await math_writing_sample(client)
             await handwriting_variation_sample(client)
             await placement_pixels(client)
