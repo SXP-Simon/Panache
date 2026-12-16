@@ -16,7 +16,8 @@ from mcp_client import call, isolated_session
 
 NOTES = "  \n".join([
     r"字形对照　$\kappa \quad \varkappa \quad u \quad x \quad k$",
-    r"热传导　$q=-\kappa \nabla T$",
+    # Use a finite difference so the separate change to ∇ cannot affect this comparison.
+    r"热传导　$q=-\kappa (T_2-T_1)/L$",
     r"变体与下标　$\varkappa_1 + \varkappa_2$　$T_{\kappa} + T_{\varkappa}$",
 ])
 

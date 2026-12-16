@@ -574,6 +574,50 @@ mod layout_version_tests {
     use super::*;
 
     #[test]
+    fn mixed_layout_is_order_independent_and_repeated_features_keep_their_keys() {
+        use LayoutVersion::*;
+        let p = Parameters::default();
+        let cases = [
+            ("⇌⇋", Fine22),
+            (
+                r"\begin{circuitikz}\draw (0,0) to[voltmeter] (2,0);\end{circuitikz}",
+                Fine23,
+            ),
+            (
+                r"\begin{circuitikz}[flowchart]\draw (0,0) node[ellipse]{Start};\end{circuitikz}",
+                Fine24,
+            ),
+            ("κϰ", Fine25),
+            ("∂ℏ∇", Fine26),
+            (
+                r"\begin{circuitikz}\draw[domain=-1:1] plot (\x,{\x^2});\end{circuitikz}",
+                Fine27,
+            ),
+        ];
+        for (left, version) in cases {
+            for (right, other) in cases {
+                let text = format!("{left}\n{right}");
+                let expected = if version == other { version } else { Fine28 };
+                assert!(LayoutVersion::for_document(&text, &p) == expected, "{text}");
+            }
+        }
+        let mut loose = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..p
+        };
+        let text = r#"⟦ matrix: "\u21CC" ; "\u2202" ⟧"#;
+        assert!(LayoutVersion::for_document(text, &loose) == Fine28);
+        for old in [Fine19, Fine21, Fine22, Fine26, Fine28] {
+            loose.fine_edits = Some(Adjustments {
+                key: layout_key(text, &loose, old.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(text, &loose) == old);
+        }
+    }
+
+    #[test]
     fn paired_harpoons_keep_saved_layouts_and_leave_annotated_arrows_alone() {
         for style in [
             crate::MathWritingStyle::Neat,

@@ -1271,6 +1271,70 @@ Z",
 }
 
 #[test]
+fn mixed_math_replays_only_the_diagrams_supported_by_the_saved_edition() {
+    use sha2::{Digest, Sha256};
+
+    let meter = r"\begin{circuitikz}\draw (0,0) to[ammeter] (2,0);\end{circuitikz}";
+    let flow = r"\begin{circuitikz}[flowchart]\draw (0,0) node[ellipse]{Start};\end{circuitikz}";
+    let plot = r"\begin{circuitikz}\draw[domain=-1:1] plot (\x,{\x^2});\end{circuitikz}";
+    let text = format!("{meter}\n{flow}\n{plot}\nZ\n⇌⇋κϰ∇∂ℏ");
+    let mut req = request(&text);
+    req.params.width = Some(1400);
+    req.params.height = Some(1100);
+    req.params.fine_edit = true;
+    req.params.english_spacing = false;
+    let inspect =
+        |req: &RenderRequest| fine_edit::inspect_page(req, 1, &Cancellation::default()).unwrap();
+    let key = |version: u8| {
+        let prefix = format!("panache-fine-{version}\0");
+        format!(
+            "{:x}",
+            Sha256::digest([prefix.as_bytes(), text.as_bytes(), &[0; 3]].concat())
+        )
+    };
+    let diagrams = |tiles: &[fine_edit::GlyphBounds]| {
+        tiles
+            .iter()
+            .filter(|g| g.is_native_diagram)
+            .map(|g| g.id)
+            .collect::<Vec<_>>()
+    };
+    let (mixed, tiles) = inspect(&req);
+    assert_eq!(mixed, key(28));
+    assert_eq!(diagrams(&tiles), [0, 2, 4]);
+    assert_eq!(tiles[3].id, 6);
+    for version in 22..=28 {
+        req.params.fine_edits = Some(fine_edit::Adjustments {
+            key: key(version),
+            glyphs: vec![],
+        });
+        let (saved, replay) = inspect(&req);
+        assert_eq!(saved, key(version));
+        // A supported diagram occupies one node. An unsupported block retains
+        // every source character, so the Z following all three keeps its old id.
+        let mut expected = vec![];
+        let mut z = 0;
+        for (introduced, block) in [(23, meter), (24, flow), (27, plot)] {
+            if version == introduced || version == 28 {
+                expected.push(z);
+                z += 1;
+            } else {
+                z += block.len() as u32;
+            }
+            z += 1; // newline
+        }
+        assert_eq!(diagrams(&replay), expected, "Fine{version}");
+        assert!(
+            replay.iter().any(|g| g.id == z && g.is_text),
+            "Fine{version}"
+        );
+        if version == 28 {
+            assert_eq!(replay[3].bounds, tiles[3].bounds);
+        }
+    }
+}
+
+#[test]
 fn fine7_replays_circuit_source_and_its_adjusted_tail() {
     use sha2::{Digest, Sha256};
 

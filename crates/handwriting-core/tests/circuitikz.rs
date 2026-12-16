@@ -106,6 +106,8 @@ fn meters_keep_their_terminals_labels_and_distinct_source_types() {
         (circuit::Point(3., 3.), circuit::Point(3., 3.))
     );
 }
+
+#[test]
 fn polynomial_plots_keep_separate_paths_and_the_exact_extremum() {
     use circuit::Point;
     let graph = circuit::parse(&env(
