@@ -461,7 +461,8 @@ fn render_planes(
     use text::circuit::LabelSyntax;
     let label_syntax = match edition {
         LayoutVersion::Fine23 => LabelSyntax::Meters,
-        LayoutVersion::Fine28 => LabelSyntax::Meters,
+        LayoutVersion::Fine24 => LabelSyntax::Ellipse,
+        LayoutVersion::Fine28 => LabelSyntax::Combined,
         _ if fine_layout >= LayoutVersion::Fine11 => LabelSyntax::UprightUnits,
         _ if fine_layout >= LayoutVersion::Fine8 => LabelSyntax::ExtendedUnits,
         _ => LabelSyntax::Legacy,

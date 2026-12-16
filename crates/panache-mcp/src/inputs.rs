@@ -227,7 +227,7 @@ pub struct Save {
     /// In a circuitikz environment use to[ammeter] and to[voltmeter] for meters.
     /// V and I are sources. For a flowchart use native source, for example:
     /// \begin{circuitikz}[flowchart]
-    /// \draw (0,0) node[rectangle]{B1}; \draw (0,-2) node[diamond]{B2};
+    /// \draw (0,0) node[ellipse]{Start}; \draw (0,-2) node[rectangle]{B1};
     /// \draw[->] (0,0) -- (0,-2); \end{circuitikz}
     /// Embedded images remain intact in the source. Pages render them as hand-drawn outlines without their original colors.
     /// If color matters, explain this and offer a preview. Keep the image in the text rather than using it as the paper.

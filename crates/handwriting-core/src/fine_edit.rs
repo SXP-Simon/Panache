@@ -169,6 +169,7 @@ impl Adjustments {
 // Fine21 adds font-weighted matrix delimiters and written neat radical/fraction paths.
 // Fine22 writes paired harpoons with the same pen as annotated equilibrium arrows.
 // Fine23 turns circuits with ammeters or voltmeters from literal source into one tile.
+// Fine24 turns flowcharts with ellipse nodes from literal source into one tile.
 // Fine25 gives neat kappa and its cursive variant their own fallback pen strokes.
 // Fine26 writes nabla, partial and h-bar on the paper pen's baseline.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
@@ -196,6 +197,7 @@ pub(crate) enum LayoutVersion {
     Fine21,
     Fine22,
     Fine23,
+    Fine24,
     Fine25,
     Fine26,
     Fine28,
@@ -228,6 +230,7 @@ impl LayoutVersion {
             Self::Fine21 => b"panache-fine-21\0",
             Self::Fine22 => b"panache-fine-22\0",
             Self::Fine23 => b"panache-fine-23\0",
+            Self::Fine24 => b"panache-fine-24\0",
             Self::Fine25 => b"panache-fine-25\0",
             Self::Fine26 => b"panache-fine-26\0",
             Self::Fine28 => b"panache-fine-28\0",
@@ -270,6 +273,7 @@ impl LayoutVersion {
                 Self::Fine28,
                 Self::Fine26,
                 Self::Fine25,
+                Self::Fine24,
                 Self::Fine23,
                 Self::Fine22,
                 Self::Fine21,
@@ -307,7 +311,7 @@ impl LayoutVersion {
             edition = edition.with_feature(Self::Fine26);
         }
         let may_have_diagram = text.contains(crate::text::circuit::BEGIN)
-            && (text.contains("ammeter") || text.contains("voltmeter"));
+            && (text.contains("ammeter") || text.contains("voltmeter") || text.contains("ellipse"));
         if may_have_diagram
             || text.contains(['⟦', '√', '∛', '∜'])
             || has_tex_command(text, &["sqrt"])
@@ -328,6 +332,9 @@ impl LayoutVersion {
                     .any(|s| matches!(s.kind.as_str(), "ammeter" | "voltmeter"))
                 {
                     edition = edition.with_feature(Self::Fine23);
+                }
+                if c.decorations.iter().any(|d| d.kind == "ellipse") {
+                    edition = edition.with_feature(Self::Fine24);
                 }
             }
             if edition >= Self::Fine22 {
@@ -519,6 +526,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine21,
             LayoutVersion::Fine22,
             LayoutVersion::Fine23,
+            LayoutVersion::Fine24,
             LayoutVersion::Fine26,
             LayoutVersion::Fine28,
         ]

@@ -105,7 +105,9 @@ impl Component {
             }
         }
         let kind = kind.unwrap_or("short");
-        if matches!(kind, "ammeter" | "voltmeter") && label_syntax != LabelSyntax::Meters {
+        if matches!(kind, "ammeter" | "voltmeter")
+            && !matches!(label_syntax, LabelSyntax::Meters | LabelSyntax::Combined)
+        {
             return None;
         }
         let labels = pending

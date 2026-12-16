@@ -45,6 +45,8 @@ pub(crate) enum LabelSyntax {
     ExtendedUnits,
     UprightUnits,
     Meters,
+    Ellipse,
+    Combined,
 }
 
 enum Route {
@@ -181,6 +183,15 @@ impl<'a> Parser<'a> {
             ["midway", anchor] | [anchor, "midway"] if ANCHORS.contains(anchor) => {
                 (path_midpoint?, *anchor)
             }
+            ["ellipse"]
+                if self.circuit.flowchart
+                    && matches!(
+                        self.label_syntax,
+                        LabelSyntax::Ellipse | LabelSyntax::Combined
+                    ) =>
+            {
+                (self.current, "ellipse")
+            }
             [kind]
                 if ANCHORS.contains(kind)
                     || (self.circuit.flowchart
@@ -302,7 +313,7 @@ impl<'a> Parser<'a> {
     }
 }
 pub fn parse(source: &str) -> Option<Circuit> {
-    parse_with_label_syntax(source, LabelSyntax::Meters)
+    parse_with_label_syntax(source, LabelSyntax::Combined)
 }
 
 fn parse_with_label_syntax(source: &str, label_syntax: LabelSyntax) -> Option<Circuit> {

@@ -231,11 +231,15 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 
 ```tex
 \begin{circuitikz}[flowchart]
-\draw (0,0) node[rectangle]{B1};
-\draw (0,-2) node[diamond]{B2};
-\draw[->] (0,0) -- (0,-2) node[midway,right]{i≤10};
+\draw (0,0) node[ellipse]{开始};
+\draw (0,-2) node[rectangle]{读取输入};
+\draw (0,-4) node[ellipse]{结束};
+\draw[->] (0,0) -- (0,-2);
+\draw[->] (0,-2) -- (0,-4);
 \end{circuitikz}
 ```
+
+`node[ellipse]` 按正文标签的宽高绘制起止框，斜向连线也按中心坐标连接。带分支的例子见[算法流程图](../../docs/math-support.md#算法流程图)。
 
 照片上的流程图、图标及插图应和正文落在同一纸面上。整页或局部 `view="review"` 的 `diagram_perspective_check` 给出图框当前四角、同位置沿纸面两轴的参考四角、四边的方向差以及底边/顶边宽度比。用 `preview_arguments` 比较原纸与成稿，必要时用 `native_image_arguments` 放大看节点、箭头和标签。沿图上下边比对原纸横线，再沿左右侧比对页边、表格竖线或连续横线的端点。纸面模型可能只校准了旋转；没有足够参照时保留不确定性。根据模型得到的四角不构成四个独立实测点。
 

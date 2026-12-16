@@ -22,9 +22,28 @@ fn shared_circuit_fixtures_are_atomic() {
                 "orthogonal-ports" | "unit-labels" => &["C", "R"],
                 "reverse-led" => &["R", "led"],
                 "node-labels" => &["R"],
+                "flowchart-maximum" => &[],
                 _ => panic!("new fixture requires semantic assertion"),
             };
             let circuit = circuit::parse(source).unwrap();
+            if case["id"] == "flowchart-maximum" {
+                assert!(circuit.flowchart);
+                assert_eq!(circuit.segments.len(), 6);
+                assert!(circuit.segments.iter().all(|edge| edge.end_arrow));
+                let ends: Vec<_> = circuit
+                    .decorations
+                    .iter()
+                    .filter(|node| node.kind == "ellipse")
+                    .map(|node| (node.point, node.text.as_str()))
+                    .collect();
+                assert_eq!(
+                    ends,
+                    [
+                        (circuit::Point(0., 0.), "开始"),
+                        (circuit::Point(0., -9.5), "结束")
+                    ]
+                );
+            }
             let mut actual: Vec<_> = circuit
                 .segments
                 .iter()

@@ -280,7 +280,7 @@ pub(super) fn normalize(source: &str, syntax: LabelSyntax) -> Option<String> {
             chars: s.chars().collect(),
             at: 0,
             upright_units: math
-                && matches!(syntax, LabelSyntax::UprightUnits | LabelSyntax::Meters),
+                && !matches!(syntax, LabelSyntax::Legacy | LabelSyntax::ExtendedUnits),
         }
         .content(0, false)?
     };
