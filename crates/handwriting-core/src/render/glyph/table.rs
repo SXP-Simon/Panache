@@ -83,42 +83,129 @@ impl TableCells {
 
     fn rules(
         &self,
+        glyphs: &Glyphs<'_>,
         table: &Table,
         inset: i32,
         offset: i32,
         size: f32,
         thickness: i32,
-    ) -> Vec<Path> {
+    ) -> (Vec<Path>, Vec<PositionedGlyph>) {
         let dash = (size * 0.12).round().max(3.) as i32;
         let mut paths = Vec::new();
-        let mut draw = |rule, start: (i32, i32), direction: (i32, i32), length| {
-            let point = |v| (start.0 + direction.0 * v, start.1 + direction.1 * v);
-            match rule {
-                TableRule::None if table.kind != TableKind::Grid => (),
-                TableRule::Dashed => {
-                    for at in (0..length).step_by((dash * 2) as usize) {
-                        paths.push((vec![point(at), point((at + dash).min(length))], thickness));
+        let mut written = Vec::new();
+        let rows: Vec<_> = (0..=self.rows.len())
+            .map(|i| i as i32 * self.row_height)
+            .collect();
+        for (horizontal, edges, crossings, rules) in [
+            (false, &self.column_edges, &rows, &table.vertical),
+            (true, &rows, &self.column_edges, &table.horizontal),
+        ] {
+            let length = *crossings.last().unwrap();
+            for (index, (&at, &rule)) in edges.iter().zip(rules).enumerate() {
+                let point = |v| {
+                    if horizontal {
+                        (inset + v, offset + at)
+                    } else {
+                        (inset + at, offset + v)
                     }
+                };
+                match rule {
+                    TableRule::None if table.kind != TableKind::Grid => (),
+                    TableRule::Dashed => {
+                        for v in (0..length).step_by((dash * 2) as usize) {
+                            paths.push((vec![point(v), point((v + dash).min(length))], thickness));
+                        }
+                    }
+                    _ if table.kind == TableKind::Grid && glyphs.hand_drawn_tables => {
+                        let (x, y) = point(0);
+                        let rule = glyphs.written_rule(
+                            horizontal,
+                            index,
+                            edges.len(),
+                            crossings,
+                            size,
+                            thickness,
+                        );
+                        written.push((rule, x, y));
+                    }
+                    _ => paths.push((vec![point(0), point(length)], thickness)),
                 }
-                _ => paths.push((vec![start, point(length)], thickness)),
             }
-        };
-        for (&x, &rule) in self.column_edges.iter().zip(&table.vertical) {
-            draw(rule, (inset + x, offset), (0, 1), self.height());
         }
-        for (row, &rule) in table.horizontal.iter().enumerate() {
-            draw(
-                rule,
-                (inset, offset + row as i32 * self.row_height),
-                (1, 0),
-                self.width(),
-            );
-        }
-        paths
+        (paths, written)
     }
 }
 
 impl Glyphs<'_> {
+    // A single pressure profile spans the entire rule. Between crossings the
+    // wrist can drift, but the nib must return to the exact grid coordinate.
+    fn written_rule(
+        &self,
+        horizontal: bool,
+        index: usize,
+        count: usize,
+        crossings: &[i32],
+        size: f32,
+        thickness: i32,
+    ) -> Glyph {
+        let family = if horizontal { '─' } else { '│' };
+        let touch = |n| self.touch_at(family, ((index as u64) << 8) | n);
+        let reach = (size * 0.055).min(5.);
+        let mut path = vec![(0., 0.)];
+        for (i, pair) in crossings.windows(2).enumerate() {
+            let span = (pair[1] - pair[0]) as f32;
+            let hand = touch(i as u64 + 1);
+            // The two outside edges turn toward the cells to keep the
+            // original crop and rotation pivot even when the nib bends.
+            let bow = match index {
+                0 => 0.75 * hand.entry().abs(),
+                _ if index + 1 == count => -0.75 * hand.entry().abs(),
+                _ => hand.entry(),
+            };
+            for step in 1..=16 {
+                let t = step as f32 / 16.;
+                let turn = bow * (1. + 0.85 * hand.exit() * (2. * t - 1.));
+                // Ease through the crossing so adjacent short cells don't
+                // produce a sharp scallop when the two bows share a sign.
+                let envelope = 4. * t * (1. - t);
+                let drift = reach.min(0.029 * span) * envelope * (0.4 + 0.6 * envelope) * turn;
+                path.push((pair[0] as f32 + t * span, drift));
+            }
+        }
+        // Allocate only the narrow strip swept by the pen, not a second table.
+        let cap = thickness / 2;
+        let nib = self
+            .pen
+            .thickness(size)
+            .clamp(thickness as f32, thickness as f32 + 1.25);
+        let band = (reach * 1.2 + nib * 0.5).ceil() as i32 + 1;
+        let before = if index == 0 { cap } else { band };
+        let after = if index + 1 == count { cap } else { band };
+        let axes = |a, b| if horizontal { (a, b) } else { (b, a) };
+        let (left, top) = axes(-cap, -before);
+        let (width, height) = axes(crossings.last().unwrap() + 2 * cap + 1, before + after + 1);
+        let mut mask = GrayImage::new(width as u32, height as u32);
+        stroke::draw_contact_path(
+            &mut mask,
+            &path,
+            |(x, y)| {
+                let (a, b) = (x + cap as f32, y + before as f32);
+                if horizontal { (a, b) } else { (b, a) }
+            },
+            nib,
+            nib.min(3.),
+            touch(0),
+            index,
+        );
+        Glyph {
+            mask,
+            advance: 0.,
+            left,
+            top,
+            ink: true,
+        }
+    }
+
     pub(super) fn table(&mut self, table: &Table, size: f32, depth: usize) -> Result<Glyph> {
         let cells = TableCells::measure(self, table, size, depth)?;
         let (width, height) = (cells.width(), cells.height());
@@ -137,7 +224,7 @@ impl Glyphs<'_> {
             (inset, paths, None)
         };
         let thickness = (size * 0.025).round().max(1.) as i32;
-        let mut paths = cells.rules(table, inset, offset, size, thickness);
+        let (mut paths, rules) = cells.rules(self, table, inset, offset, size, thickness);
         let reach = (size * 0.105).min(5.) * self.pen.naturalness;
         if table.kind == TableKind::Grid && corner_tails_fit(width, height, thickness, reach) {
             // Draw corner extensions in row order so the pen consumes the same random sequence.
@@ -182,6 +269,7 @@ impl Glyphs<'_> {
         };
         let advance = (width + inset + right + cells.pad) as f32;
         let mut children = cells.positioned(table.kind, inset, offset);
+        children.extend(rules);
         if let Some(delimiters) = written_delimiters {
             children.push((delimiters, 0, offset));
         }
@@ -204,6 +292,67 @@ fn corner_tails_fit(width: i32, height: i32, thickness: i32, reach: f32) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{render::glyph::tests::book, text};
+
+    #[test]
+    fn freehand_grid_preserves_crossings_cell_ink_and_bounds() {
+        let book = book("李国夫手写体");
+        let nodes = text::parse("⟦ 时间 | 10 | 20 ; ── ; 温度 | 26 | 28 ⟧");
+        let [Node::Table(table)] = nodes.as_slice() else {
+            panic!()
+        };
+        let bounds = |g: &Glyph| (g.left, g.top, g.right(), g.bottom(), g.advance);
+        for size in [12., 32., 72., 124.] {
+            let mut glyphs = Glyphs::new(&book);
+            glyphs.pen.naturalness = 1.;
+            let cells = TableCells::measure(&mut glyphs, table, size, 0).unwrap();
+            let straight = glyphs.unit(&nodes, size, 7).unwrap();
+            glyphs.hand_drawn_tables = true;
+            let drawn = glyphs.unit(&nodes, size, 7).unwrap();
+            assert_eq!(bounds(&straight), bounds(&drawn));
+            assert_ne!(straight.mask, drawn.mask);
+            assert_ne!(drawn.mask, glyphs.unit(&nodes, size, 8).unwrap().mask);
+            assert_eq!(drawn.mask, glyphs.unit(&nodes, size, 7).unwrap().mask);
+
+            let top = -cells.height() / 2;
+            for row in 0..=cells.rows.len() {
+                for &x in &cells.column_edges {
+                    let y = top + row as i32 * cells.row_height;
+                    let point = ((x - drawn.left) as u32, (y - drawn.top) as u32);
+                    assert!(drawn.mask[point][0] >= 210, "missing crossing {x}, {y}");
+                }
+            }
+            for (x, y, pixel) in drawn.mask.enumerate_pixels() {
+                let dx = cells
+                    .column_edges
+                    .iter()
+                    .map(|v| (x as i32 + drawn.left - v).abs())
+                    .min()
+                    .unwrap();
+                let dy = (y as i32 + drawn.top - top).rem_euclid(cells.row_height);
+                if dx >= cells.pad && dy.min(cells.row_height - dy) >= cells.pad {
+                    assert_eq!(*pixel, straight.mask[(x, y)]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn freehand_grid_leaves_dashes_and_matrices_unchanged() {
+        let book = book("李国夫手写体");
+        let mut glyphs = Glyphs::new(&book);
+        for source in [
+            "⟦ ╌╌ ; ┆ a ┆ b ┆ ; ╌╌ ; ┆ c ┆ d ┆ ; ╌╌ ⟧",
+            "⟦ bmatrix: 1  0 | a ; 0  1 | b ⟧",
+        ] {
+            let nodes = text::parse(source);
+            assert!(matches!(nodes.as_slice(), [Node::Table(_)]));
+            glyphs.hand_drawn_tables = false;
+            let straight = glyphs.unit(&nodes, 40., 0).unwrap();
+            glyphs.hand_drawn_tables = true;
+            assert_eq!(straight.mask, glyphs.unit(&nodes, 40., 0).unwrap().mask);
+        }
+    }
 
     #[test]
     fn optional_tails_respect_dimension_and_area_budgets() {

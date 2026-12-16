@@ -96,6 +96,8 @@ cargo build --locked --release -p panache-mcp
 
 可以先说「用这段话给我看第一页」，看过后说「字大一点」，再说「就用这一版」。客户端按同一稿件的版本号取预览和导出。查看小样使用 `preview_handwriting(view="image")`，无需创建检查单。
 
+想让 Markdown 表格像徒手画的，可在建稿时传 `style.hand_drawn_tables=true`，或用 `tune_handwriting` 传 `changes={"hand_drawn_tables":true}`。横竖实线的弧度和笔压会随种子变化，交点和单元格位置保持固定。虚线和矩阵沿用原画法。默认关闭，传 `false` 关闭，传 `null` 恢复建稿时的选择。可用 `describe_controls(group="ink", draft_id=...)` 查看当前值。
+
 表格下方的正文会按实际倾斜后的表框避让。整页复查发现表格末行与下方文字可能连在一起时，`preview_handwriting(view="review")` 会在同一次响应里给出 `table_clearance_check` 和原尺寸局部图。直接读末行和后面的文字即可判断是否需要调整间距。
 
 试验性的 `replace_section_text` 可按当前稿件版本替换已有节中的一整行，无需重传节内图片。整节的各块须用空行分隔，每块须为单行正文或已验证的独立内嵌图片。默认模式下，所有正文行只允许字母（含汉字）、数字和行内普通半角空格。即使只想改「春天」，另一段的「踏青真好。」也会因含句号触发下面的重试提示。
@@ -343,6 +345,12 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 
 ```sh
 uv run --script crates/panache-mcp/tests/smoke.py target/release/panache-mcp --out output/pdf
+```
+
+用同一张实验记录表核对手绘开关、历史版本和 ZIP 原图。可加 `--baseline <旧版可执行文件>` 对比默认输出。
+
+```sh
+uv run --script crates/panache-mcp/tests/hand_drawn_tables.py target/release/panache-mcp --output output/tables
 ```
 
 可单独验证 PDF、Word 导入、部分导入确认和手写导出。

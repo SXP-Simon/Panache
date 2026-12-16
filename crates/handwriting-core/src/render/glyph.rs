@@ -119,6 +119,7 @@ pub(super) struct Glyphs<'a> {
     cache_bytes: usize,
     pen: pen::MathPen,
     math_writing_style: crate::MathWritingStyle,
+    hand_drawn_tables: bool,
     layout_version: crate::fine_edit::LayoutVersion,
     drawing_stream: u64,
     pub(super) written_boxes: bool,
@@ -143,6 +144,7 @@ impl<'a> Glyphs<'a> {
             cache_bytes: 0,
             pen: pen::MathPen::sample(book.primary()),
             math_writing_style: crate::MathWritingStyle::Neat,
+            hand_drawn_tables: false,
             layout_version: crate::fine_edit::LayoutVersion::CURRENT,
             drawing_stream: 0,
             written_boxes: false,
@@ -168,6 +170,7 @@ impl<'a> Glyphs<'a> {
     pub fn with_parameters(book: &'a FontBook, p: &Parameters) -> Result<Self> {
         let mut glyphs = Self::new(book);
         glyphs.math_writing_style = p.math_writing_style;
+        glyphs.hand_drawn_tables = p.hand_drawn_tables;
         glyphs.latin_font = p
             .latin_font
             .map(crate::fonts::LatinFont::load)

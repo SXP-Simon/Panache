@@ -87,6 +87,8 @@ pub struct Style {
     /// New homework enables this by default. Existing labels inside the image keep their drawn shapes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub illustration_uses_pen: Option<bool>,
+    /// Draw solid Markdown table rules freehand. Keep intersections fixed. Off by default.
+    pub hand_drawn_tables: bool,
     /// Keep this value to reproduce handwriting variations.
     #[schemars(transform = remove_schema_default)]
     pub seed: u32,
@@ -108,6 +110,7 @@ impl Default for Style {
             relaxed_handwriting: None,
             math_writing_style: Default::default(),
             illustration_uses_pen: None,
+            hand_drawn_tables: false,
             seed: u32::from_le_bytes(Uuid::new_v4().as_bytes()[..4].try_into().unwrap()),
         }
     }

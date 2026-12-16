@@ -100,6 +100,8 @@ pub struct Parameters {
     #[serde(default)]
     pub illustration_uses_pen: bool,
     #[serde(default)]
+    pub hand_drawn_tables: bool,
+    #[serde(default)]
     pub transparent_background: bool,
     #[serde(default)]
     pub fine_edit: bool,
@@ -167,6 +169,7 @@ impl Default for Parameters {
             ink_depth_sigma: 30.,
             ink_layers: false,
             illustration_uses_pen: false,
+            hand_drawn_tables: false,
             transparent_background: false,
             fine_edit: false,
             fine_edits: None,
@@ -300,6 +303,7 @@ impl Parameters {
         p.png_finish = crate::export_blur::finish(uniform, gradient)?;
         p.ink_layers = boolean(f, "ink_layers", false)?;
         p.illustration_uses_pen = boolean(f, "illustration_uses_pen", false)?;
+        p.hand_drawn_tables = boolean(f, "hand_drawn_tables", false)?;
         p.transparent_background = boolean(f, "transparent_background", false)?;
         p.fine_edit = boolean(f, "fine_edit", false)?;
         if p.fine_edit {
@@ -418,6 +422,23 @@ impl Parameters {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hand_drawn_tables_are_opt_in() {
+        let mut saved = serde_json::to_value(Parameters::default()).unwrap();
+        saved.as_object_mut().unwrap().remove("hand_drawn_tables");
+        assert!(
+            !serde_json::from_value::<Parameters>(saved)
+                .unwrap()
+                .hand_drawn_tables
+        );
+        let mut form = HashMap::new();
+        assert!(!Parameters::from_form(&form).unwrap().hand_drawn_tables);
+        form.insert("hand_drawn_tables".into(), "true".into());
+        assert!(Parameters::from_form(&form).unwrap().hand_drawn_tables);
+        form.insert("hand_drawn_tables".into(), "sometimes".into());
+        assert!(Parameters::from_form(&form).is_err());
+    }
 
     #[test]
     fn math_style_agrees_across_forms_and_saved_parameters() {
