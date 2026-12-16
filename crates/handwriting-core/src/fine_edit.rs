@@ -170,6 +170,7 @@ impl Adjustments {
 // Fine22 writes paired harpoons with the same pen as annotated equilibrium arrows.
 // Fine23 turns circuits with ammeters or voltmeters from literal source into one tile.
 // Fine25 gives neat kappa and its cursive variant their own fallback pen strokes.
+// Fine26 writes nabla, partial and h-bar on the paper pen's baseline.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
@@ -196,6 +197,7 @@ pub(crate) enum LayoutVersion {
     Fine22,
     Fine23,
     Fine25,
+    Fine26,
     Fine28,
 }
 
@@ -227,6 +229,7 @@ impl LayoutVersion {
             Self::Fine22 => b"panache-fine-22\0",
             Self::Fine23 => b"panache-fine-23\0",
             Self::Fine25 => b"panache-fine-25\0",
+            Self::Fine26 => b"panache-fine-26\0",
             Self::Fine28 => b"panache-fine-28\0",
         }
     }
@@ -265,6 +268,7 @@ impl LayoutVersion {
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
                 Self::Fine28,
+                Self::Fine26,
                 Self::Fine25,
                 Self::Fine23,
                 Self::Fine22,
@@ -298,6 +302,9 @@ impl LayoutVersion {
                 || escaped(&["03ba", "03f0"]))
         {
             edition = edition.with_feature(Self::Fine25);
+        }
+        if text.contains(['∇', '∂', 'ℏ']) || escaped(&["2207", "2202", "210f"]) {
+            edition = edition.with_feature(Self::Fine26);
         }
         let may_have_diagram = text.contains(crate::text::circuit::BEGIN)
             && (text.contains("ammeter") || text.contains("voltmeter"));
@@ -512,6 +519,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine21,
             LayoutVersion::Fine22,
             LayoutVersion::Fine23,
+            LayoutVersion::Fine26,
             LayoutVersion::Fine28,
         ]
         .iter()
@@ -609,6 +617,39 @@ mod layout_version_tests {
         assert!(LayoutVersion::for_document("Κ k u", &p) == LayoutVersion::Fine11);
         p.math_writing_style = crate::MathWritingStyle::Loose;
         assert!(LayoutVersion::for_document("κ ϰ", &p) == LayoutVersion::Fine19);
+    }
+
+    #[test]
+    fn written_calculus_preserves_saved_glyph_positions() {
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let mut p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Default::default()
+            };
+            for text in ["∇²ψ", "∂x", "ℏω", r#"⟦ matrix: "A\u210F" ; "\u2202" ⟧"#] {
+                assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine26);
+                for old in [
+                    LayoutVersion::current_math(text, &p),
+                    LayoutVersion::Fine20,
+                    LayoutVersion::Fine21,
+                ] {
+                    p.fine_edits = Some(Adjustments {
+                        key: layout_key(text, &p, old.prefix()),
+                        glyphs: vec![],
+                    });
+                    assert!(LayoutVersion::for_document(text, &p) == old);
+                    p.fine_edits = None;
+                }
+            }
+            assert!(
+                LayoutVersion::for_document("Δ δ h", &p)
+                    == LayoutVersion::current_math("Δ δ h", &p)
+            );
+        }
     }
 
     #[test]

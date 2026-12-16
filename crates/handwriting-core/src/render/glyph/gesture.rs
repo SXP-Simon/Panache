@@ -158,6 +158,12 @@ impl Glyphs<'_> {
         // symbols outside these families keep their original hands.
         let previous = self.next_symbol_variant();
         let family = match c {
+            '∂' | '∇' | 'ℏ' if self.written_calculus => {
+                return PenGesture {
+                    hand: previous,
+                    ..self.touch_at(c, ordinal)
+                };
+            }
             '∃' | '∄' => '∃',
             '∛' | '∜' | '√' => '√',
             'Σ' | 'ξ' => c,

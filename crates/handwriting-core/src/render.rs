@@ -494,6 +494,7 @@ fn render_planes(
     glyphs.written_math = edition >= LayoutVersion::Fine21;
     glyphs.written_harpoons = matches!(edition, LayoutVersion::Fine22 | LayoutVersion::Fine28);
     glyphs.written_kappas = matches!(edition, LayoutVersion::Fine25 | LayoutVersion::Fine28);
+    glyphs.written_calculus = matches!(edition, LayoutVersion::Fine26 | LayoutVersion::Fine28);
     glyphs.slash_scripts = edition.slash_scripts();
     let mut pages = Pages {
         canvas: if transparent {

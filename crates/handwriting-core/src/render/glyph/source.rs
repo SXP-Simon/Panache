@@ -24,6 +24,11 @@ impl Glyphs<'_> {
         uses_latin: bool,
         gesture: Option<PenGesture>,
     ) -> Result<Glyph> {
+        if self.written_calculus
+            && let Some(glyph) = self.pen.calculus(c, size, gesture)?
+        {
+            return Ok(glyph);
+        }
         // Greek fast forms have their own recipes; loose operators match a
         // disjoint set. Neither tier attempts a font fallback.
         if let Some(glyph) = self.pen.quick_greek(c, size, gesture)? {
