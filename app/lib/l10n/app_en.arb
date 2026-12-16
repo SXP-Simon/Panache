@@ -395,6 +395,8 @@
   "feedbackHelp": "Feedback opens this project’s GitHub issues, where you can report a problem or suggest a feature.",
   "localDataNote": "Writing and settings are stored on this device. The bundled engine supports offline handwriting generation.",
   "mobileEditor": "Edit",
+  "paneWidth": "Editor and settings pane width",
+  "resizePane": "Drag or use the left and right arrow keys to resize. Double-click or press Enter to reset.",
   "mobilePaper": "Paper",
   "mobilePreview": "Preview",
   "imageUnavailable": "Image unavailable",

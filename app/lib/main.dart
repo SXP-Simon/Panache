@@ -92,6 +92,8 @@ class _HandwritingAppState extends State<HandwritingApp> {
     initialDestination: destination,
     guideUnread: appearance.guideUnread,
     onGuideOpened: appearance.markGuideRead,
+    paneWidth: appearance.paneWidth,
+    onPaneWidthChanged: appearance.setPaneWidth,
     toggleLocale: () => setState(
       () => locale = Locale(locale?.languageCode == 'zh' ? 'en' : 'zh'),
     ),
