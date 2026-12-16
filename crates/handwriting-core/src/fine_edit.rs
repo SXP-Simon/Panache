@@ -169,6 +169,7 @@ impl Adjustments {
 // Fine21 adds font-weighted matrix delimiters and written neat radical/fraction paths.
 // Fine22 writes paired harpoons with the same pen as annotated equilibrium arrows.
 // Fine23 turns circuits with ammeters or voltmeters from literal source into one tile.
+// Fine25 gives neat kappa and its cursive variant their own fallback pen strokes.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
@@ -194,6 +195,7 @@ pub(crate) enum LayoutVersion {
     Fine21,
     Fine22,
     Fine23,
+    Fine25,
     Fine28,
 }
 
@@ -224,6 +226,7 @@ impl LayoutVersion {
             Self::Fine21 => b"panache-fine-21\0",
             Self::Fine22 => b"panache-fine-22\0",
             Self::Fine23 => b"panache-fine-23\0",
+            Self::Fine25 => b"panache-fine-25\0",
             Self::Fine28 => b"panache-fine-28\0",
         }
     }
@@ -262,6 +265,7 @@ impl LayoutVersion {
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
                 Self::Fine28,
+                Self::Fine25,
                 Self::Fine23,
                 Self::Fine22,
                 Self::Fine21,
@@ -287,6 +291,13 @@ impl LayoutVersion {
         };
         if text.contains(['⇌', '⇋']) || escaped(&["21cb", "21cc"]) {
             edition = edition.with_feature(Self::Fine22);
+        }
+        if p.math_writing_style == crate::MathWritingStyle::Neat
+            && (text.contains(['κ', 'ϰ'])
+                || has_tex_command(text, &["kappa", "varkappa"])
+                || escaped(&["03ba", "03f0"]))
+        {
+            edition = edition.with_feature(Self::Fine25);
         }
         let may_have_diagram = text.contains(crate::text::circuit::BEGIN)
             && (text.contains("ammeter") || text.contains("voltmeter"));
@@ -564,6 +575,40 @@ mod layout_version_tests {
             let text = "A⟦ arrow: <=> ; above=Fe ⟧B ↔ C";
             assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::current_math(text, &p));
         }
+    }
+
+    #[test]
+    fn neat_kappas_use_new_layout_only_without_a_saved_key() {
+        let mut p = Parameters {
+            fine_edit: true,
+            ..Default::default()
+        };
+        for text in [
+            "κ",
+            "T_(ϰ)",
+            r#"⟦ matrix: "a\u03BA" ; "b\u03f0" ⟧"#,
+            r"\begin{circuitikz}\draw (0,0) to[R,l=$\varkappa$] (2,0);\end{circuitikz}",
+        ] {
+            assert!(
+                LayoutVersion::for_document(text, &p) == LayoutVersion::Fine25,
+                "{text}"
+            );
+            for version in [
+                LayoutVersion::Fine11,
+                LayoutVersion::Fine20,
+                LayoutVersion::Fine21,
+            ] {
+                p.fine_edits = Some(Adjustments {
+                    key: layout_key(text, &p, version.prefix()),
+                    glyphs: vec![],
+                });
+                assert!(LayoutVersion::for_document(text, &p) == version);
+                p.fine_edits = None;
+            }
+        }
+        assert!(LayoutVersion::for_document("Κ k u", &p) == LayoutVersion::Fine11);
+        p.math_writing_style = crate::MathWritingStyle::Loose;
+        assert!(LayoutVersion::for_document("κ ϰ", &p) == LayoutVersion::Fine19);
     }
 
     #[test]
