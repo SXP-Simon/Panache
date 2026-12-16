@@ -87,6 +87,9 @@ pub struct Parameters {
     pub perturb_x_sigma: f32,
     pub perturb_y_sigma: f32,
     pub perturb_theta_sigma: f32,
+    /// Internal balance of standalone Han characters, in percent.
+    #[serde(default)]
+    pub han_variation: u8,
     pub strikethrough_probability: f32,
     pub strikethrough_length_sigma: f32,
     pub strikethrough_width_sigma: f32,
@@ -155,6 +158,7 @@ impl Default for Parameters {
             perturb_x_sigma: 3.,
             perturb_y_sigma: 3.,
             perturb_theta_sigma: 0.05,
+            han_variation: 0,
             strikethrough_probability: 0.005,
             strikethrough_length_sigma: 2.,
             strikethrough_width_sigma: 2.,
@@ -205,6 +209,7 @@ impl Parameters {
             perturb_x_sigma,
             perturb_y_sigma,
             perturb_theta_sigma,
+            han_variation,
             strikethrough_probability,
             strikethrough_length_sigma,
             strikethrough_width_sigma,
@@ -344,6 +349,12 @@ impl Parameters {
             .is_some_and(|page| page > limits.max_pages)
         {
             return Err(Error::new("page_limit", "页数超出限制"));
+        }
+        if self.han_variation > 100 {
+            return Err(Error::new(
+                "invalid_parameter",
+                "han_variation must be 0..100",
+            ));
         }
         if self.photo_ink_light > 100 {
             return Err(Error::new(

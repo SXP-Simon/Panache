@@ -93,6 +93,13 @@ const parameters = [
   ),
   Parameter('ink_depth_sigma', '墨色扰动', 'Ink variation', 30),
   Parameter(
+    'han_variation',
+    '汉字结构变化（%）',
+    'Han shape variation (%)',
+    0,
+    maximum: 100,
+  ),
+  Parameter(
     'strikethrough_probability',
     '删除线概率',
     'Strikethrough probability',

@@ -145,7 +145,7 @@ impl PenGesture {
 
 // SplitMix64's output permutation disperses adjacent positions. A regular
 // stride (e.g. a letter followed by a space) must not impose a shape cycle.
-fn mix(mut bits: u64) -> u64 {
+pub(super) fn mix(mut bits: u64) -> u64 {
     bits = (bits ^ (bits >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     bits = (bits ^ (bits >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     bits ^ (bits >> 31)

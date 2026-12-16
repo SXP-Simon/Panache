@@ -1,4 +1,5 @@
 {
+  "hanVariationHint": "Vary the width and balance of parts within each Han character. Try 60%, or use 0 to keep the original shapes. Small characters change less.",
   "fontSpecimenLabel": "Live specimen",
   "fontSpecimenEdit": "Edit sample text",
   "fontSampleText": "Sample text",

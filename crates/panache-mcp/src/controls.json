@@ -43,6 +43,7 @@
   "variation": {
     "line_spacing_sigma": {"type":"number","min":0,"max":100,"unit":"px"},
     "font_size_sigma": {"type":"number","min":0,"max":100,"unit":"px"},
+    "han_variation": {"type":"integer","min":0,"max":100,"unit":"%","default":0,"description":"Vary the internal proportions of standalone Han characters without changing their advance. Try 60 with a fixed seed. Very small or narrow glyphs are protected. Zero keeps the original outlines."},
     "word_spacing_sigma": {"type":"number","min":0,"max":100,"unit":"px"},
     "perturb_x_sigma": {"type":"number","min":0,"max":100,"unit":"px"},
     "perturb_y_sigma": {"type":"number","min":0,"max":100,"unit":"px"},

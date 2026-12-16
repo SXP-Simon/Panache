@@ -6,6 +6,7 @@ use std::collections::HashMap;
 mod circled;
 mod fraction;
 mod gesture;
+mod han;
 use gesture::PenGesture;
 mod pen;
 mod radical;
