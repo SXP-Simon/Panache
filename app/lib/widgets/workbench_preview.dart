@@ -25,6 +25,7 @@ class WorkbenchPreview extends StatefulWidget {
     required this.locked,
     required this.onPageChanged,
     required this.onSaveImage,
+    this.onSaveTrimmedPng,
     this.onSaveExport,
     this.onCancel,
     this.copyImage = copyPreviewImage,
@@ -52,7 +53,7 @@ class WorkbenchPreview extends StatefulWidget {
   final bool locked, stale;
   final ValueChanged<int> onPageChanged;
   final VoidCallback onSaveImage;
-  final VoidCallback? onSaveExport, onCancel;
+  final VoidCallback? onSaveTrimmedPng, onSaveExport, onCancel;
   final ImageClipboardWriter copyImage;
   final List<InkPage?> inkPages;
   final InkLook inkLook;
@@ -342,6 +343,15 @@ class _WorkbenchPreviewState extends State<WorkbenchPreview> {
           onPressed: widget.locked ? null : widget.onSaveImage,
           icon: const Icon(Icons.download),
           label: Text(l.saveImage),
+        ),
+      if (widget.pages.isNotEmpty &&
+          !widget.stale &&
+          widget.onSaveTrimmedPng != null)
+        TextButton.icon(
+          key: const ValueKey('save-trimmed-png'),
+          onPressed: widget.locked ? null : widget.onSaveTrimmedPng,
+          icon: const Icon(Icons.crop),
+          label: Text(l.saveTrimmedPng),
         ),
       if (widget.onSaveExport != null)
         TextButton.icon(
