@@ -184,6 +184,35 @@ impl MathPen {
         )?))
     }
 
+    pub(super) fn harpoons(
+        &self,
+        size: f32,
+        w: f32,
+        upper_left: bool,
+        variant: Option<u8>,
+    ) -> Result<Glyph> {
+        let axis = self.axis * size;
+        let h = (self.height * size * 0.33).max(2.5);
+        let head = (size * (self.height + 0.18)).max(6.) * 0.28;
+        let sep = (h * 0.42).max(self.thickness(size) + 1.2);
+        let mut paths = [
+            vec![
+                (0., axis - sep),
+                (w, axis - sep),
+                (w - head, axis - sep - h),
+            ],
+            vec![(w, axis + sep), (0., axis + sep), (head, axis + sep + h)],
+        ];
+        // Reverse the pen trajectories before adding slant and wrist lift.
+        if upper_left {
+            for (x, _) in paths.iter_mut().flatten() {
+                *x = w - *x;
+            }
+        }
+        self.style_paths(size, w, axis, &mut paths, variant);
+        self.draw_variant(size, w + size * 0.08, &paths, variant)
+    }
+
     pub(super) fn arrow(
         &self,
         kind: ArrowKind,
@@ -192,6 +221,9 @@ impl MathPen {
         variant: Option<u8>,
     ) -> Result<Glyph> {
         use ArrowKind::*;
+        if kind == Equilibrium {
+            return self.harpoons(size, w, false, variant);
+        }
         let axis = self.axis * size;
         let h = (self.height * size * 0.33).max(2.5);
         let head = (size * (self.height + 0.18)).max(6.) * 0.28;
@@ -219,17 +251,6 @@ impl MathPen {
                     *x = w - *x;
                 }
             }
-        } else if kind == Equilibrium {
-            paths.push(vec![
-                (0., axis - sep),
-                (w, axis - sep),
-                (w - head, axis - sep - h),
-            ]);
-            paths.push(vec![
-                (w, axis + sep),
-                (0., axis + sep),
-                (head, axis + sep + h),
-            ]);
         } else {
             let left = matches!(kind, Left | Both | DoubleLeft | DoubleBoth);
             let right = matches!(kind, Right | Both | DoubleRight | DoubleBoth);
@@ -722,6 +743,55 @@ mod tests {
             widths.len() >= 3,
             "font sampling must not collapse to a fixed pen width"
         );
+    }
+    #[test]
+    fn paired_harpoons_keep_two_shafts_and_opposite_hooks_in_both_styles() {
+        for name in ["李国夫手写体", "霞鹜文楷", "青叶手写体"] {
+            let font = FontBook::load(
+                &std::fs::read(
+                    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                        .join(format!("../../assets/font_assets/{name}.ttf")),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let mut pen = MathPen::sample(&font);
+            for size in [18., 36., 72.] {
+                for variant in [None, Some(0), Some(1), Some(2), Some(3)] {
+                    for upper_left in [false, true] {
+                        for naturalness in [0., 1.] {
+                            pen.naturalness = naturalness;
+                            let g = pen
+                                .harpoons(size, size * 0.90, upper_left, variant)
+                                .unwrap();
+                            let case =
+                                format!("{name} {size} {variant:?} {upper_left} {naturalness}");
+                            let (w, h) = g.mask.dimensions();
+                            let rows: Vec<_> =
+                                (0..h).filter(|&y| g.mask[(w / 2, y)][0] >= 64).collect();
+                            assert_eq!(rows.chunk_by(|a, b| *b == *a + 1).count(), 2, "{case}");
+                            // A sloping tail can reach the same row as a hook. Only the
+                            // hooked end spans both the shaft and its return in one column.
+                            for (top, left) in [(true, upper_left), (false, !upper_left)] {
+                                let mut span = [0u32; 2];
+                                for x in 0..w {
+                                    let mut ys = (0..h)
+                                        .filter(|&y| (y < h / 2) == top && g.mask[(x, y)][0] >= 48);
+                                    if let (Some(first), Some(last)) = (ys.next(), ys.next_back()) {
+                                        let side = usize::from(x >= w / 2);
+                                        span[side] = span[side].max(last - first);
+                                    }
+                                }
+                                assert!(
+                                    span[usize::from(!left)] > span[usize::from(left)],
+                                    "{case} {top} {span:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     #[test]
     fn greek_units_have_connected_ink_and_distinct_vertical_metrics() {

@@ -58,6 +58,11 @@ impl Glyphs<'_> {
         {
             return Ok(glyph);
         }
+        if self.written_harpoons && matches!(c, '⇌' | '⇋') {
+            return self
+                .pen
+                .harpoons(size, (size * 0.90).max(8.), c == '⇋', variant);
+        }
         if let Some(glyph) = self.pen.symbol(c, size, variant)? {
             return Ok(glyph);
         }

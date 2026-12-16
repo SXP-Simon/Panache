@@ -167,7 +167,9 @@ impl Adjustments {
 // Fine19 keeps the drawn single strokes of loose ξ, ζ and ν together during placement.
 // Fine20 changes only the strokes of handwritten boxes.
 // Fine21 adds font-weighted matrix delimiters and written neat radical/fraction paths.
+// Fine22 writes paired harpoons with the same pen as annotated equilibrium arrows.
 // Fine23 turns circuits with ammeters or voltmeters from literal source into one tile.
+// Fine22–27 were independent branches. Fine28 combines their features on one page.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -190,7 +192,9 @@ pub(crate) enum LayoutVersion {
     Fine19,
     Fine20,
     Fine21,
+    Fine22,
     Fine23,
+    Fine28,
 }
 
 impl LayoutVersion {
@@ -218,7 +222,9 @@ impl LayoutVersion {
             Self::Fine19 => b"panache-fine-19\0",
             Self::Fine20 => b"panache-fine-20\0",
             Self::Fine21 => b"panache-fine-21\0",
+            Self::Fine22 => b"panache-fine-22\0",
             Self::Fine23 => b"panache-fine-23\0",
+            Self::Fine28 => b"panache-fine-28\0",
         }
     }
 
@@ -254,18 +260,37 @@ impl LayoutVersion {
                 ]
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
-            for version in [Self::Fine23, Self::Fine21, Self::Fine20, current_math]
-                .into_iter()
-                .chain(older.iter().copied())
+            for version in [
+                Self::Fine28,
+                Self::Fine23,
+                Self::Fine22,
+                Self::Fine21,
+                Self::Fine20,
+                current_math,
+            ]
+            .into_iter()
+            .chain(older.iter().copied())
             {
                 if edits.key == layout_key(text, p, version.prefix()) {
                     return version;
                 }
             }
         }
-        let may_have_meter = text.contains(crate::text::circuit::BEGIN)
+        let mut edition = current_math;
+        // Quoted table cells and labels can contain JSON-escaped symbols.
+        let escaped = |codes: &[&str]| {
+            text.contains('⟦')
+                && text.split(r"\u").skip(1).any(|tail| {
+                    tail.get(..4)
+                        .is_some_and(|code| codes.iter().any(|c| code.eq_ignore_ascii_case(c)))
+                })
+        };
+        if text.contains(['⇌', '⇋']) || escaped(&["21cb", "21cc"]) {
+            edition = edition.with_feature(Self::Fine22);
+        }
+        let may_have_diagram = text.contains(crate::text::circuit::BEGIN)
             && (text.contains("ammeter") || text.contains("voltmeter"));
-        if may_have_meter
+        if may_have_diagram
             || text.contains(['⟦', '√', '∛', '∜'])
             || has_tex_command(text, &["sqrt"])
             || has_fraction(text)
@@ -276,15 +301,19 @@ impl LayoutVersion {
                 p.first_line_indent || p.monospaced,
             );
             let nodes = crate::text::parse(&prepared);
-            if may_have_meter
-                && nodes.iter().any(|node| {
-                    matches!(node,
-                        crate::text::Node::Circuit(c) if c.segments.iter().any(|s|
-                            matches!(s.kind.as_str(), "ammeter" | "voltmeter"))
-                    )
-                })
-            {
-                return Self::Fine23;
+            for node in &nodes {
+                let crate::text::Node::Circuit(c) = node else {
+                    continue;
+                };
+                if c.segments
+                    .iter()
+                    .any(|s| matches!(s.kind.as_str(), "ammeter" | "voltmeter"))
+                {
+                    edition = edition.with_feature(Self::Fine23);
+                }
+            }
+            if edition >= Self::Fine22 {
+                return edition;
             }
             if contains_written_math(
                 &nodes,
@@ -297,7 +326,17 @@ impl LayoutVersion {
                 return Self::Fine20;
             }
         }
-        current_math
+        edition
+    }
+
+    // Preserve standalone keys. A second distinct feature needs a combined key,
+    // otherwise an older saved edit could silently switch parsers or glyphs.
+    fn with_feature(self, feature: Self) -> Self {
+        if self < Self::Fine22 || self == feature {
+            feature
+        } else {
+            Self::Fine28
+        }
     }
 
     fn current_math(text: &str, p: &Parameters) -> Self {
@@ -460,7 +499,9 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine19,
             LayoutVersion::Fine20,
             LayoutVersion::Fine21,
+            LayoutVersion::Fine22,
             LayoutVersion::Fine23,
+            LayoutVersion::Fine28,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -493,6 +534,37 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
 #[cfg(test)]
 mod layout_version_tests {
     use super::*;
+
+    #[test]
+    fn paired_harpoons_keep_saved_layouts_and_leave_annotated_arrows_alone() {
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let mut p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Default::default()
+            };
+            for text in ["A⇌B", "B⇋A", r#"⟦ matrix: "A\u21CbB" ; "C\u21CCD" ⟧"#] {
+                assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine22);
+                for old in [
+                    LayoutVersion::current_math(text, &p),
+                    LayoutVersion::Fine20,
+                    LayoutVersion::Fine21,
+                ] {
+                    p.fine_edits = Some(Adjustments {
+                        key: layout_key(text, &p, old.prefix()),
+                        glyphs: vec![],
+                    });
+                    assert!(LayoutVersion::for_document(text, &p) == old);
+                    p.fine_edits = None;
+                }
+            }
+            let text = "A⟦ arrow: <=> ; above=Fe ⟧B ↔ C";
+            assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::current_math(text, &p));
+        }
+    }
 
     #[test]
     fn changed_slash_scripts_select_fine21_for_loose_drafts() {
