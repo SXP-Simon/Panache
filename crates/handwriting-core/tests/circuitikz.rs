@@ -17,6 +17,7 @@ fn shared_circuit_fixtures_are_atomic() {
                 "rlc-ac" => &["C", "L", "R", "sV"],
                 "parallel-current" => &["C", "I", "R"],
                 "switch-capacitor" => &["C", "R", "battery1", "switch"],
+                "voltmeter-ammeter" => &["R", "ammeter", "battery1", "switch", "voltmeter"],
                 "diode-bridge" => &["D", "D", "D", "D", "R"],
                 "orthogonal-ports" | "unit-labels" => &["C", "R"],
                 "reverse-led" => &["R", "led"],
@@ -53,6 +54,28 @@ fn shared_circuit_fixtures_are_atomic() {
         }
     }
 }
+#[test]
+fn meters_keep_their_terminals_labels_and_distinct_source_types() {
+    let c = circuit::parse(&env(r"\draw (0,0) to[I] (0,3) to[ammeter=$A_1$,*-o] (3,3)
+            to[voltmeter,l_=$U$] (3,0) to[V] (0,0);"))
+    .unwrap();
+    let [i, a, v, source] = c.segments.as_slice() else {
+        panic!("expected four branches")
+    };
+    assert_eq!(i.kind, "I");
+    assert_eq!(source.kind, "V");
+    assert_eq!(a.kind, "ammeter");
+    assert_eq!(a.marks, ('*', 'o'));
+    assert_eq!(a.labels[0].text, "A_(1)");
+    assert_eq!(v.kind, "voltmeter");
+    assert_eq!(v.labels[0].text, "U");
+    assert_eq!(v.labels[0].side, -1.);
+    assert_eq!(
+        (a.end, v.start),
+        (circuit::Point(3., 3.), circuit::Point(3., 3.))
+    );
+}
+
 #[test]
 fn relative_coordinates_reference_and_named_coordinates_remain_exact() {
     let source =

@@ -47,6 +47,8 @@ fn component_name(name: &str) -> Option<&'static str> {
         "V" | "vsource" => "V",
         "I" | "isource" => "I",
         "sV" | "sinusoidal voltage source" => "sV",
+        "ammeter" => "ammeter",
+        "voltmeter" => "voltmeter",
         "battery" | "battery1" => "battery1",
         "D" | "diode" => "D",
         "led" => "led",
@@ -103,6 +105,9 @@ impl Component {
             }
         }
         let kind = kind.unwrap_or("short");
+        if matches!(kind, "ammeter" | "voltmeter") && label_syntax != LabelSyntax::Meters {
+            return None;
+        }
         let labels = pending
             .into_iter()
             .map(|label| label.resolve(kind))

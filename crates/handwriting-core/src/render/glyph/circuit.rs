@@ -590,6 +590,8 @@ mod tests {
             "V",
             "I",
             "sV",
+            "ammeter",
+            "voltmeter",
             "battery1",
             "D",
             "led",
@@ -610,8 +612,8 @@ mod tests {
         }
     }
     #[test]
-    fn actual_source_ink_keeps_both_leads_connected_to_the_outline() {
-        for kind in ["V", "I", "sV"] {
+    fn round_components_keep_both_leads_connected_to_the_outline() {
+        for kind in ["V", "I", "sV", "ammeter", "voltmeter"] {
             for end in ["4,0", "-4,0", "0,4", "0,-4", "4,4", "-4,4", "4,-4"] {
                 let g = glyph_to(kind, end);
                 let mut mask = g.mask.clone();
@@ -664,11 +666,27 @@ mod tests {
                 }
                 assert!(
                     connected_outline,
-                    "{kind} {end}: a source lead floats off its outline"
+                    "{kind} {end}: a lead floats off its outline"
                 );
             }
         }
     }
+    #[test]
+    fn meter_letters_stay_upright_inside_the_ring() {
+        for kind in ["ammeter", "voltmeter"] {
+            for end in ["4,0", "-4,0", "0,4", "0,-4", "4,4", "-4,4"] {
+                let g = glyph_to(kind, end);
+                let (cx, cy) = (g.mask.width() / 2, g.mask.height() / 2);
+                let ink = |y| (cx - 2..=cx + 2).any(|x| g.mask[(x, y)][0] > 127);
+                // The A has a top vertex and a crossbar. The V has only a bottom vertex.
+                assert_eq!(ink(cy - 10), kind == "ammeter", "{kind} {end}");
+                assert_eq!(ink(cy + 10), kind == "voltmeter", "{kind} {end}");
+                let crossbar = (cy..cy + 5).any(|y| g.mask[(cx, y)][0] > 127);
+                assert_eq!(crossbar, kind == "ammeter", "{kind} {end}");
+            }
+        }
+    }
+
     #[test]
     fn voltage_positive_terminal_follows_the_path_end_with_upright_signs() {
         let g = glyph("V");

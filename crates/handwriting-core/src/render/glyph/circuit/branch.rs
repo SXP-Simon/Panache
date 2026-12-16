@@ -90,7 +90,7 @@ impl BranchFrame {
             ]),
             "C" => self.plates(draw, [(-0.055, h * 1.5), (0.055, h * 1.5)]),
             "L" => self.coil(draw),
-            "V" | "I" | "sV" => self.source(draw, kind),
+            "V" | "I" | "sV" | "ammeter" | "voltmeter" => self.round_symbol(draw, kind),
             "battery1" => self.plates(draw, [(0.055, h * 1.5), (-0.055, h * 0.75)]),
             "D" | "led" => {
                 draw.line(self.point(-half, 0.), self.point(-h, 0.));
@@ -157,13 +157,27 @@ impl BranchFrame {
         draw.path(points);
     }
 
-    fn source(&self, draw: &mut Drawing, kind: &str) {
+    fn round_symbol(&self, draw: &mut Drawing, kind: &str) {
         let (half, h) = (self.half, self.height);
         let radius = 0.32f32.min(half);
         draw.line(self.point(-half, 0.), self.point(-radius, 0.));
         draw.line(self.point(radius, 0.), self.point(half, 0.));
         draw.contact_circle(self.mid, radius, self.uy.atan2(self.ux));
-        if kind == "I" {
+        if matches!(kind, "ammeter" | "voltmeter") {
+            // Leads follow the branch. The letter stays upright even on a reversed branch.
+            let x = radius * 0.4;
+            let y = radius * 0.53 * if kind == "ammeter" { 1. } else { -1. };
+            let Point(cx, cy) = self.mid;
+            draw.path(vec![
+                Point(cx - x, cy - y),
+                Point(cx, cy + y),
+                Point(cx + x, cy - y),
+            ]);
+            if kind == "ammeter" {
+                let bar = cy - y * 0.2;
+                draw.line(Point(cx - x * 0.6, bar), Point(cx + x * 0.6, bar));
+            }
+        } else if kind == "I" {
             draw.arrow(
                 self.point(-radius * 0.55, 0.),
                 self.point(radius * 0.55, 0.),
@@ -212,6 +226,8 @@ impl BranchFrame {
             let occupied = &mut lanes[usize::from(side > 0.)];
             let base = if side > 0. && matches!(kind, "led" | "closing switch" | "opening switch") {
                 0.85
+            } else if matches!(kind, "ammeter" | "voltmeter") {
+                0.60
             } else {
                 0.48
             };

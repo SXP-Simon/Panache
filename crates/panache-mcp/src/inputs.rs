@@ -224,7 +224,8 @@ pub struct Save {
     /// from read_section(view=source), keeping native notation and image payloads intact. Its saved format is retained.
     /// In prose, put a space on both sides of `/` when it separates terms, as in `输入 / 输出` or `input / output`.
     /// For a stacked fraction, write `1/2` or `a/b` with no spaces around `/`.
-    /// For a new labeled diagram use native source, for example:
+    /// In a circuitikz environment use to[ammeter] and to[voltmeter] for meters.
+    /// V and I are sources. For a flowchart use native source, for example:
     /// \begin{circuitikz}[flowchart]
     /// \draw (0,0) node[rectangle]{B1}; \draw (0,-2) node[diamond]{B2};
     /// \draw[->] (0,0) -- (0,-2); \end{circuitikz}

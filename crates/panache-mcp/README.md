@@ -225,6 +225,8 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 
 要核对局部改动，用 `preview_handwriting(view="review", region=…, revision=新版本, compare_revision=旧版本)` 查看同一区域的底纸、改前和改后图。移动字块时还可用 `previous_region` 圈出旧位置。需要保护的文字或页眉可单独圈选复查。区域使用原尺寸成品像素。[局部坐标与测量示例](tool-design.md#局部改动的复查)
 
+画电路题时，将完整的 [CircuiTikZ 电路](../../docs/math-support.md#常见-circuitikz-电路)直接写入 `save_section.markdown`。伏安法测电阻用 `to[ammeter]` 和 `to[voltmeter]` 绘制两块表，`to[V]` 和 `to[I]` 表示电源。通过 `preview_handwriting(view="layout", drawings_only=true)` 定位整图，改接线时编辑该节源码。
+
 在照片上画新的流程图时，把下例直接写入节的 Markdown。节点文字继承稿件的字体，图框和箭头按其笔画绘制。先给分支条件、箭头和节点留够空间，再移动整图。把图缩进小格会连同标签字号一起改变。已有位图的标签保存在像素中，需要改字形时可从已知题意重建节点和连线。
 
 ```tex

@@ -55,6 +55,16 @@
     "source": "\\begin{circuitikz}\n\\draw (0,0) to[V=$U_s$] (0,3) to[R=$R_1$] (4,3) to[C=100 nF] (4,0) -- (0,0);\n\\end{circuitikz}"
   },
   {
+    "id": "voltmeter-ammeter",
+    "valid": true,
+    "source": "\\begin{circuitikz}\n\\draw (0,0) to[battery1,l=$E$] (0,3) to[switch,l=$S$] (3,3) to[ammeter] (6,3) to[R,l_=$R_x$,*-*] (6,0) -- (0,0);\n\\draw (6,3) -- (9,3) to[voltmeter] (9,0) -- (6,0);\n\\end{circuitikz}"
+  },
+  {
+    "id": "conflicting-meter",
+    "valid": false,
+    "source": "\\begin{circuitikz}\n\\draw (0,0) to[ammeter] (3,0) to[V,voltmeter] (6,0);\n\\end{circuitikz}"
+  },
+  {
     "id": "unsupported-opamp",
     "valid": false,
     "source": "\\begin{circuitikz}\n\\draw (0,0) node[op amp] (amp) {};\n\\end{circuitikz}"

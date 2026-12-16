@@ -50,6 +50,25 @@ def png(result):
     )
 
 
+async def meter_circuit(client):
+    fixtures = Path(__file__).resolve().parents[2] / "handwriting-core/tests/fixtures/circuitikz.json"
+    source = next(case["source"] for case in json.loads(fixtures.read_text(encoding="utf-8"))
+                  if case["id"] == "voltmeter-ammeter")
+    markdown = "伏安法测电阻\n\n" + source + "\n\n电流表外接"
+    saved = (await call(client, "save_section", markdown=markdown,
+                        style={"homework": True, "seed": 17})).structuredContent
+    key = {"draft_id": saved["draft_id"], "revision": saved["revision"]}
+    read = (await call(client, "read_section", **key, view="source")).structuredContent
+    assert read["markdown"] == markdown
+    layout = (await call(client, "preview_handwriting", **key, view="layout",
+                         drawings_only=True)).structuredContent
+    assert layout["total"] == 1 and layout["glyphs"][0]["kind"] == "native_diagram"
+    preview = png(await call(client, "preview_handwriting", **key))
+    exported = await call(client, "export_handwriting", **key, format="zip")
+    with ZipFile(exported.structuredContent["path"]) as archive:
+        assert archive.read("0.png") == preview
+
+
 async def review_workflow(client, key, guides, font_path):
     # Revise the same sheet after its source image has moved away.
     guides = [{**g, "left": [g["left"][0]+12, g["left"][1]+9],
@@ -571,6 +590,7 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
             await placement_pixels(client)
             await glyph_target_text(client)
             await coursework_form.exercise(client, Path(temp))
+            await meter_circuit(client)
             await illustration_pen.verify(client)
             await export_blur.verify(client, Path(temp))
             await illustration_ink_check.verify(client, Path(temp))
