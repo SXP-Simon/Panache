@@ -10,6 +10,16 @@
 
 The Art Nouveau workbench comes in Iris, Celadon, and Coral Rose, each in light and dark. Text, typography, paper, strokes, and presets sit on the left; the page preview stays on the right.
 
+## Downloads and platforms
+
+| Platform | How to get it |
+| --- | --- |
+| Windows x64, macOS on Apple silicon, Linux x64 | [Download the desktop app](https://github.com/SXP-Simon/Panache/releases/latest). Works offline and includes the local MCP server |
+| Arch Linux x86_64 | Install and update the community package [`panache-app`](https://aur.archlinux.org/packages/panache-app) via the AUR. With yay, run `yay -S panache-app`, then launch Panache from the applications menu. |
+| Android (arm64-v8a, x86_64) | [Download the APK](https://github.com/SXP-Simon/Panache/releases/latest). Works offline |
+| iOS | Build from source; see the [client notes](app/README.md) |
+| Web | [Self-host with Docker](https://heliannuits.me/Panache/en/self-hosting/docker/) |
+
 ## Writing on your own paper
 
 | Unruled paper on a wooden desk | Paper in shadow beside a flower |
@@ -73,16 +83,6 @@ Once connected, the AI client can:
 - **Run multi-round experiments (experimental)**: set `PANACHE_MCP_RSI=1` before starting the MCP server to record candidates, preview evidence, and choices in one task, then validate an improved policy on new drafts.
 
 A client that passes images to its model can inspect the finished page and review a selected area. In a text-only client, ask for the measurements and open the exported PDF locally to judge the appearance. [MCP tools and configuration](crates/panache-mcp/README.md)
-
-## Downloads and platforms
-
-| Platform | How to get it |
-| --- | --- |
-| Windows x64, macOS on Apple silicon, Linux x64 | [Download the desktop app](https://github.com/SXP-Simon/Panache/releases/latest). Works offline and includes the local MCP server |
-| Arch Linux x86_64 | Install and update [`panache-app`](https://aur.archlinux.org/packages/panache-app) via the AUR. This community package uses the official Linux build. Launch Panache from the applications menu. |
-| Android (arm64-v8a, x86_64) | [Download the APK](https://github.com/SXP-Simon/Panache/releases/latest). Works offline |
-| iOS | Build from source; see the [client notes](app/README.md) |
-| Web | [Self-host with Docker](https://heliannuits.me/Panache/en/self-hosting/docker/) |
 
 ## Contributing
 

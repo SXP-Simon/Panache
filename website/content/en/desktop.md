@@ -12,6 +12,8 @@ Under the latest stable release of `SXP-Simon/Panache`, choose the file for your
 | Most Android phones | `android-arm64-v8a.apk` |
 | x86_64 Android device or emulator | `android-x86_64.apk` |
 
+**Arch Linux x86_64** users can also install and update the community package [`panache-app`](https://aur.archlinux.org/packages/panache-app) via the AUR. With yay, run `yay -S panache-app`, then launch Panache from the applications menu.
+
 ## After installation
 
 Desktop packages contain the client, fonts and Rust engine. Extract the full package and keep the directory together when moving it. macOS packages are ad-hoc signed and may require approval in Privacy & Security on first launch.

@@ -12,6 +12,8 @@
 | 大多数安卓手机 | `android-arm64-v8a.apk` |
 | x86_64 安卓设备或模拟器 | `android-x86_64.apk` |
 
+**Arch Linux x86_64** 用户也可通过 AUR 安装和更新社区维护的 [`panache-app`](https://aur.archlinux.org/packages/panache-app)。使用 yay 时运行 `yay -S panache-app`，再从应用菜单启动 Panache。
+
 ## 安装后
 
 桌面包内有应用、字体和 Rust 引擎。完整解压后从应用入口启动，移动程序时保留整个目录。macOS 包使用 ad-hoc 签名，首次打开可能需要在系统隐私与安全性设置中允许。
