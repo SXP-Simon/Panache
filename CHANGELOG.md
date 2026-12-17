@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 中英文 README 把下载表移到工作台预览下方。Arch Linux 用户可在 README 和发布页找到社区维护的 AUR 包 `panache-app`。
 - 新增「汉字结构变化」，可在笔迹扰动设置或 MCP 中调整正文汉字内部的宽窄与重心。默认关闭。
 - 工作台「笔迹」中的「手绘格线」可为 Markdown 表格的实线添加手绘弧度和笔压变化，保留原有交点和单元格位置。默认关闭，MCP 可用 `hand_drawn_tables` 设置。
 - 伏安法测电阻等电路题可在 CircuiTikZ 中使用 `to[ammeter]` 和 `to[voltmeter]`。手写预览与 MCP 导出中的 A、V 表头随支路接线，字母保持正立。

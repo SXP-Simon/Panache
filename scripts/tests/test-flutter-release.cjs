@@ -6,7 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFileSync, spawnSync } = require("node:child_process");
 const { test } = require("node:test");
-const { planRelease } = require("../release-plan.cjs");
+const { formatReleaseNotes, planRelease } = require("../release-plan.cjs");
 const { REQUIRED_WORKFLOWS, androidVersionCode, verifyAndroidPackage } = require("../flutter-release.cjs");
 
 const repository = "SXP-Simon/Panache";
@@ -72,6 +72,29 @@ test("a release pins exact successful main checks and preserves Android upgrade 
     "android-arm64-v8a",
     manifest,
   ), versionCode);
+});
+
+test("release notes link each package directly and omit Android when unsigned", async () => {
+  const desktop = ["windows-x64.zip", "macos-arm64.zip", "linux-x64.tar.gz"];
+  const mobile = ["android-arm64-v8a.apk", "android-x86_64.apk"];
+  for (const signing of [true, false]) {
+    const { manifest, notes } = await planRelease({ ...input, signing }, fixture());
+    const body = formatReleaseNotes(manifest, notes);
+    const suffixes = signing ? [...desktop, ...mobile] : desktop;
+    const urls = suffixes.map((suffix) =>
+      `https://github.com/SXP-Simon/Panache/releases/download/v1.16.0/Flutter-Panache-1.16.0-${suffix}`);
+    assert.deepEqual([...body.matchAll(/\[下载\]\(([^)]+)\)/gu)].map((match) => match[1]), urls);
+    assert.deepEqual([...body.matchAll(/\[备用下载\]\(([^)]+)\)/gu)].map((match) => match[1]),
+      urls.map((url) => `https://gh-proxy.com/${url}`));
+    assert.ok(body.startsWith("## 按设备下载安装\n"));
+    const install = body.split("## 更新内容")[0];
+    assert.ok(install.includes("[`panache-app`](https://aur.archlinux.org/packages/panache-app)"));
+    assert.ok(install.includes("yay -S panache-app"));
+    assert.ok(body.includes("| 你的设备 | GitHub | 国内备用下载 |"));
+    assert.ok(body.endsWith("\n## 更新内容\n\n" + notes + "\n"));
+    assert.doesNotMatch(body, /Flutter \/ Rust|Windows x64 ·|Source:/u);
+    assert.equal(body.includes("安卓下载后打开 APK 安装"), signing);
+  }
 });
 
 test("missing, fork, old branch, PR, wrong SHA and unsuccessful checks cannot publish", async () => {

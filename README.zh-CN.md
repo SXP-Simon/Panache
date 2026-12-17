@@ -10,6 +10,16 @@
 
 新艺术运动风格的工作台，鸢尾、青瓷和珊瑚玫瑰三套配色，深浅色均可切换。左侧是文字、字体排版、纸张、笔迹和参数预设，右侧随时预览纸上效果。
 
+## 下载与平台
+
+| 平台 | 获取方式 |
+| --- | --- |
+| Windows x64、Apple 芯片 Mac、Linux x64 | [下载桌面版](https://github.com/SXP-Simon/Panache/releases/latest)，离线可用，随附本地 MCP |
+| Arch Linux x86_64 | 通过 AUR 安装和更新社区维护的 [`panache-app`](https://aur.archlinux.org/packages/panache-app)。使用 yay 时运行 `yay -S panache-app`，再从应用菜单启动 Panache。 |
+| Android（arm64-v8a、x86_64） | [下载 APK](https://github.com/SXP-Simon/Panache/releases/latest)，离线可用 |
+| iOS | 需从源码构建，见[客户端说明](app/README.md) |
+| 网页版 | [用 Docker 自行部署](https://heliannuits.me/Panache/self-hosting/docker/) |
+
 ## 写在你拍的纸上
 
 | 斜拍的无横线白纸 | 花影下的白纸 |
@@ -73,15 +83,6 @@
 - **多轮实验（试验功能）**：启动 MCP 前设置 `PANACHE_MCP_RSI=1`，可在一个任务里记录候选稿、预览证据和取舍，再在新稿件上验证改进后的策略。
 
 能向模型传递图片的客户端可以直接检查成品、放大复盘选区。在纯文字客户端中，可让 AI 说明测量结果，再打开导出的本地 PDF 查看实际效果。[MCP 工具与配置说明](crates/panache-mcp/README.md)
-
-## 下载与平台
-
-| 平台 | 获取方式 |
-| --- | --- |
-| Windows x64、Apple 芯片 Mac、Linux x64 | [下载桌面版](https://github.com/SXP-Simon/Panache/releases/latest)，离线可用，随附本地 MCP |
-| Android（arm64-v8a、x86_64） | [下载 APK](https://github.com/SXP-Simon/Panache/releases/latest)，离线可用 |
-| iOS | 需从源码构建，见[客户端说明](app/README.md) |
-| 网页版 | [用 Docker 自行部署](https://heliannuits.me/Panache/self-hosting/docker/) |
 
 ## 参与贡献
 

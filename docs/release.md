@@ -29,7 +29,9 @@ git push origin refs/tags/v1.18.1
 
 发布工作流检查标签指向的提交在 `main` 历史上、版本递增、提交标题与 `VERSION` 和更新记录匹配，并等待该 SHA 的三项验证通过。从对应的更新记录生成 Release 说明；安装包校验与上传完成后公开 Release。实际公开时间见 [GitHub Releases](https://github.com/SXP-Simon/Panache/releases)。发布中断时可以在 Actions 重跑同一次标签运行，继续同一提交的草稿。
 
-安装包包括 Windows x64、Linux x64、macOS arm64 和已配置正式签名时的 Android arm64-v8a / x86_64。历史 Release 和已有下载链接继续保留。旧 Web/Electron 源码可以在 `backup` 查看。
+安装包包括 Windows x64、Linux x64、macOS arm64 和已配置正式签名时的 Android arm64-v8a / x86_64。发布页开头的下载表自动列出本版安装包的 GitHub 直链与第三方 GH-Proxy 备用下载。表下另列 Arch Linux 的社区包 [`panache-app`](https://aur.archlinux.org/packages/panache-app)，其版本由 AUR 维护者更新。`CHANGELOG.md` 只需填写本版更新内容。
+
+历史 Release 和已有下载链接继续保留。旧 Web/Electron 源码可以在 `backup` 查看。
 
 Linux x64 桌面 CI 与标签发布固定使用 Ubuntu 24.04（glibc 2.39）构建，避免随 runner 默认镜像升级而抬高系统要求。标签发布会解开待分发的 tar.gz，用随包 MCP 运行预览和导出测试。
 
