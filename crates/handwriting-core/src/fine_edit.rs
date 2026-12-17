@@ -175,6 +175,7 @@ impl Adjustments {
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 // Fine29 follows the paper font's horizontal stroke on fractions and radical roofs.
+// Fine30 tilts the existing gesture without straightening it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -205,6 +206,7 @@ pub(crate) enum LayoutVersion {
     Fine27,
     Fine28,
     Fine29,
+    Fine30,
 }
 
 impl LayoutVersion {
@@ -240,6 +242,7 @@ impl LayoutVersion {
             Self::Fine27 => b"panache-fine-27\0",
             Self::Fine28 => b"panache-fine-28\0",
             Self::Fine29 => b"panache-fine-29\0",
+            Self::Fine30 => b"panache-fine-30\0",
         }
     }
 
@@ -276,6 +279,7 @@ impl LayoutVersion {
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
+                Self::Fine30,
                 Self::Fine29,
                 Self::Fine28,
                 Self::Fine27,
@@ -335,8 +339,8 @@ impl LayoutVersion {
             );
             let nodes = crate::text::parse(&prepared);
             let written = written_math_version(&nodes);
-            if written == Some(Self::Fine29) {
-                return Self::Fine29;
+            if written == Some(Self::Fine30) {
+                return Self::Fine30;
             }
             for node in &nodes {
                 let crate::text::Node::Circuit(c) = node else {
@@ -450,11 +454,11 @@ fn slash_scripts_change(text: &str, nodes: &[crate::text::Node]) -> bool {
 
 fn written_math_version(nodes: &[crate::text::Node]) -> Option<LayoutVersion> {
     use crate::text::{Node, TableKind};
-    use LayoutVersion::{Fine21, Fine29};
+    use LayoutVersion::{Fine21, Fine30};
     nodes
         .iter()
         .filter_map(|node| match node {
-            Node::Fraction(..) | Node::Radical(..) => Some(Fine29),
+            Node::Fraction(..) | Node::Radical(..) => Some(Fine30),
             Node::Table(table) => {
                 let delimiter =
                     (!matches!(table.kind, TableKind::Grid | TableKind::Matrix)).then_some(Fine21);
@@ -549,6 +553,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine27,
             LayoutVersion::Fine28,
             LayoutVersion::Fine29,
+            LayoutVersion::Fine30,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -738,11 +743,11 @@ mod layout_version_tests {
             r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{$m/(s+t)^{2}$};\end{circuitikz}",
         ] {
             assert!(
-                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine29,
+                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine30,
                 "{source}"
             );
             assert!(
-                LayoutVersion::Fine29.slash_scripts() == crate::text::SlashScripts::Denominator
+                LayoutVersion::Fine30.slash_scripts() == crate::text::SlashScripts::Denominator
             );
             p.fine_edits = Some(Adjustments {
                 key: layout_key(source, &p, LayoutVersion::Fine19.prefix()),
@@ -756,7 +761,7 @@ mod layout_version_tests {
         }
         for source in ["m/s²", "(m/s)^{2}"] {
             assert!(
-                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine29,
+                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine30,
                 "{source}"
             );
         }
@@ -770,7 +775,7 @@ mod layout_version_tests {
 
     #[test]
     fn font_rules_replay_saved_math_editions_in_both_styles() {
-        use LayoutVersion::{Fine21, Fine28, Fine29};
+        use LayoutVersion::{Fine21, Fine28, Fine29, Fine30};
         for style in [
             crate::MathWritingStyle::Loose,
             crate::MathWritingStyle::Neat,
@@ -786,8 +791,8 @@ mod layout_version_tests {
                 ("∇ ⇌ √(x) κ", Fine28),
                 ("(1)/(2) ∇ ⇌", Fine28),
             ] {
-                assert!(LayoutVersion::for_document(text, &p) == Fine29, "{text}");
-                for edition in [original, Fine29] {
+                assert!(LayoutVersion::for_document(text, &p) == Fine30, "{text}");
+                for edition in [original, Fine29, Fine30] {
                     let key = layout_key(text, &p, edition.prefix());
                     p.fine_edits = Some(Adjustments {
                         key: key.clone(),
@@ -855,7 +860,7 @@ mod layout_version_tests {
             (r"\sqrt{x}", LayoutVersion::Fine14),
             (r"\sqrt[3]{x}", LayoutVersion::Fine14),
         ] {
-            assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine29);
+            assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine30);
             let old = layout_key(text, &p, previous.prefix());
             p.fine_edits = Some(Adjustments {
                 key: old.clone(),
@@ -887,7 +892,7 @@ mod layout_version_tests {
             ] {
                 let edition = LayoutVersion::for_document(text, &p);
                 let expected = if text.contains("(1)/(2)") {
-                    LayoutVersion::Fine29
+                    LayoutVersion::Fine30
                 } else {
                     LayoutVersion::Fine20
                 };
@@ -1083,7 +1088,7 @@ mod layout_version_tests {
             let text = "√(x)";
             let old = layout_key(text, &p, previous.prefix());
             let current = document_key(text, &p);
-            assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine29);
+            assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine30);
             assert_ne!(old, current);
             p.fine_edits = Some(Adjustments {
                 key: old.clone(),

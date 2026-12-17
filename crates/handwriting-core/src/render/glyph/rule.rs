@@ -1,7 +1,7 @@
 //! The paper font's 一 supplies the relative widths of a horizontal stroke.
 //! Keep the writer's gesture, borrowing a little of the font's upward sweep.
 use super::{Glyph, Glyphs, PenGesture};
-use crate::Result;
+use crate::{Result, fine_edit::LayoutVersion};
 use fontdue::Font;
 
 pub(super) const MAX_CHANGE: f32 = 0.24;
@@ -9,10 +9,11 @@ pub(super) const MAX_CHANGE: f32 = 0.24;
 pub(super) struct RuleProfile {
     weight: [f32; 9],
     rise: f32,
+    legacy_blend: bool,
 }
 
 impl RuleProfile {
-    fn sample(font: &Font) -> Option<Self> {
+    fn sample(font: &Font, edition: LayoutVersion) -> Option<Self> {
         if font.lookup_glyph_index('一') == 0 {
             return None;
         }
@@ -49,6 +50,7 @@ impl RuleProfile {
         samples.iter().any(|v| v.abs() > 0.08).then_some(Self {
             weight: samples,
             rise,
+            legacy_blend: edition == LayoutVersion::Fine29,
         })
     }
 }
@@ -61,6 +63,44 @@ pub(super) struct RuleStroke<'a> {
 }
 
 impl RuleStroke<'_> {
+    fn tilt(&self, points: &mut [(f32, f32)], size: f32, roof: bool) {
+        let axis = points[0].1;
+        let clearance = (size * 0.08).round().max(2.) - 1.5;
+        let limit = if roof { size * 0.12 } else { 2. * clearance };
+        let pivot = if roof { 0. } else { 0.5 };
+        let rise = (self.span * self.profile.rise).min(limit);
+        let blend = 0.68 * self.strength * (self.profile.rise / 0.10).min(1.);
+        let offset = |x: f32| (x - self.start) / self.span - pivot;
+        if self.profile.legacy_blend {
+            // Fine29 pulled every point towards the chord, reducing the bow.
+            for (x, y) in points {
+                *y += blend * (axis - rise * offset(*x) - *y);
+            }
+            return;
+        }
+
+        // Add one slope to the whole stroke. Its deviation from the chord
+        // then stays intact, including the writer's landing and release.
+        let mut lift = blend * rise;
+        if roof {
+            let end = points.last().unwrap().1;
+            lift = lift.min((limit + end - axis).max(0.));
+        } else {
+            // Limit the slope, never individual points. Even a swept bar
+            // must stay inside the gap reserved by extend_rule.
+            for &(x, y) in points.iter() {
+                let t = offset(x);
+                if t != 0. {
+                    let room = clearance + (y - axis) * t.signum();
+                    lift = lift.min(room.max(0.) / t.abs());
+                }
+            }
+        }
+        for (x, y) in points {
+            *y -= lift * offset(*x);
+        }
+    }
+
     pub(super) fn change(&self, x: f32) -> f32 {
         let t = ((x - self.start) / self.span).clamp(0., 1.);
         let pos = t * 8.;
@@ -74,8 +114,8 @@ impl RuleStroke<'_> {
 }
 
 impl Glyphs<'_> {
-    pub(crate) fn sample_math_rules(&mut self) {
-        self.rule = RuleProfile::sample(self.book.primary());
+    pub(crate) fn sample_math_rules(&mut self, edition: LayoutVersion) {
+        self.rule = RuleProfile::sample(self.book.primary(), edition);
     }
 
     pub(super) fn draw_rule(
@@ -87,7 +127,7 @@ impl Glyphs<'_> {
         join: usize,
         size: f32,
     ) -> Result<Glyph> {
-        let (start, axis) = path[join];
+        let start = path[join].0;
         let span = path.last().expect("rule has an endpoint").0 - start;
         let rule = self
             .rule
@@ -100,20 +140,7 @@ impl Glyphs<'_> {
                 strength: (diameter - 1.5).min(1.),
             });
         if let Some(r) = &rule {
-            // Pivot fractions around their centre, keeping the same clearance
-            // as extend_rule. A roof pivots at the hook and can only lift.
-            let limit = if join == 0 {
-                2. * ((size * 0.08).round().max(2.) - 1.5)
-            } else {
-                size * 0.12
-            };
-            let rise = (span * r.profile.rise).min(limit);
-            let pivot = if join == 0 { 0.5 } else { 0. };
-            let blend = 0.68 * r.strength * (r.profile.rise / 0.10).min(1.);
-            for (x, y) in &mut path[join..] {
-                let t = (*x - start) / span;
-                *y += blend * (axis - rise * (t - pivot) - *y);
-            }
+            r.tilt(&mut path[join..], size, join != 0);
         }
         self.pen
             .draw_paths(diameter, advance, &[path], Some(touch), rule)
@@ -129,10 +156,63 @@ mod tests {
     };
 
     #[test]
+    fn tilt_preserves_the_deviation_of_each_gesture_from_its_chord() {
+        let profile = RuleProfile {
+            weight: [0.; 9],
+            rise: 0.16,
+            legacy_blend: false,
+        };
+        let rule = RuleStroke {
+            profile: &profile,
+            start: 4.,
+            span: 108.,
+            strength: 1.,
+        };
+        for roof in [false, true] {
+            let mut tilted = false;
+            let mut curved = false;
+            for hand in 0..4 {
+                for entry in [-7, -3, 1, 5] {
+                    for exit in [-5, 1, 7] {
+                        let touch = PenGesture { hand, entry, exit };
+                        let mut path = if roof {
+                            vec![(2., 15.), (4., 12.)]
+                        } else {
+                            vec![(4., 12.)]
+                        };
+                        touch.extend_rule(&mut path, 112., 48., true);
+                        let points = &mut path[usize::from(roof)..];
+                        let original = points.to_vec();
+                        rule.tilt(points, 48., roof);
+                        let last = points.len() - 1;
+                        if roof {
+                            assert_eq!(points[0], original[0]);
+                        }
+                        tilted |= points[last].1 < original[last].1 - 0.5;
+                        for (i, &(x, y)) in points.iter().enumerate() {
+                            if !roof {
+                                assert!((y - 12.).abs() <= 2.50001);
+                            }
+                            let t = (x - rule.start) / rule.span;
+                            let bow =
+                                |p: &[(f32, f32)]| p[i].1 - (p[0].1 * (1. - t) + p[last].1 * t);
+                            curved |= bow(&original).abs() > 0.8;
+                            assert!((bow(points) - bow(&original)).abs() < 0.00001);
+                        }
+                    }
+                }
+            }
+            assert!(tilted && curved);
+        }
+    }
+
+    #[test]
     fn sample_respects_the_primary_font_and_ignores_flat_or_missing_strokes() {
-        let kai = RuleProfile::sample(book("神韵英子楷书").primary()).unwrap();
+        let kai =
+            RuleProfile::sample(book("神韵英子楷书").primary(), LayoutVersion::Fine30).unwrap();
         assert!(kai.rise > 0.1 && kai.weight[0] < -0.15 && kai.weight[8] > 0.15);
-        let running = RuleProfile::sample(book("志莽行书").primary()).unwrap();
+        let running =
+            RuleProfile::sample(book("志莽行书").primary(), LayoutVersion::Fine30).unwrap();
         assert!(running.weight[1] > running.weight[5] && running.weight[8] > running.weight[5]);
         let latin = FontBook::new(
             include_bytes!("../../../assets/latin/Handlee-Regular.ttf"),
@@ -140,7 +220,7 @@ mod tests {
         )
         .unwrap();
         for font in [latin, book("霞鹜漫黑"), book("霞鹜文楷")] {
-            assert!(RuleProfile::sample(font.primary()).is_none());
+            assert!(RuleProfile::sample(font.primary(), LayoutVersion::Fine30).is_none());
         }
     }
 
@@ -152,7 +232,7 @@ mod tests {
             let font = book(name);
             for mut gs in [Glyphs::new(&font), loose_glyphs(&font)] {
                 gs.written_math = true;
-                gs.sample_math_rules();
+                gs.sample_math_rules(LayoutVersion::Fine30);
                 for source in ["√(√(1))", "(1)/(1)"] {
                     let nodes = crate::text::parse(source);
                     for size in [24., 36., 48., 72.] {
@@ -189,7 +269,7 @@ mod tests {
                     };
                     gs.written_math = true;
                     if enabled {
-                        gs.sample_math_rules();
+                        gs.sample_math_rules(LayoutVersion::Fine30);
                     }
                     gs.node(node, size).unwrap()
                 };

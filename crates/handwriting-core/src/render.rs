@@ -472,7 +472,9 @@ fn render_planes(
         LayoutVersion::Fine23 => LabelSyntax::Meters,
         LayoutVersion::Fine24 => LabelSyntax::Ellipse,
         LayoutVersion::Fine27 => LabelSyntax::Plots,
-        LayoutVersion::Fine28 | LayoutVersion::Fine29 => LabelSyntax::Combined,
+        LayoutVersion::Fine28 | LayoutVersion::Fine29 | LayoutVersion::Fine30 => {
+            LabelSyntax::Combined
+        }
         _ if fine_layout >= LayoutVersion::Fine11 => LabelSyntax::UprightUnits,
         _ if fine_layout >= LayoutVersion::Fine8 => LabelSyntax::ExtendedUnits,
         _ => LabelSyntax::Legacy,
@@ -507,8 +509,8 @@ fn render_planes(
     glyphs.written_harpoons = combined || edition == LayoutVersion::Fine22;
     glyphs.written_kappas = combined || edition == LayoutVersion::Fine25;
     glyphs.written_calculus = combined || edition == LayoutVersion::Fine26;
-    if edition == LayoutVersion::Fine29 {
-        glyphs.sample_math_rules();
+    if edition >= LayoutVersion::Fine29 {
+        glyphs.sample_math_rules(edition);
     }
     glyphs.slash_scripts = edition.slash_scripts();
     let mut pages = Pages {
