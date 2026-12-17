@@ -371,10 +371,27 @@ impl MathPen {
         paths: &[Vec<(f32, f32)>],
         touch: Option<super::PenGesture>,
     ) -> Result<Glyph> {
+        self.draw_paths(diameter, advance, paths, touch, None)
+    }
+
+    pub(super) fn draw_paths(
+        &self,
+        diameter: f32,
+        advance: f32,
+        paths: &[Vec<(f32, f32)>],
+        touch: Option<super::PenGesture>,
+        rule: Option<super::rule::RuleStroke<'_>>,
+    ) -> Result<Glyph> {
         // Subpixel writing has little room for modulation. Keep the reference
         // nib (including its font-dependent weight) as the centre of the range.
         let depth = diameter * ((diameter - 0.7) / 0.9).clamp(0., 1.);
-        let radius = (diameter + touch.map_or(0., |_| depth * 0.14) + 1.) * 0.5;
+        let radius = (diameter
+            + touch.map_or(0., |_| depth * 0.14)
+            + rule
+                .as_ref()
+                .map_or(0., |_| diameter * super::rule::MAX_CHANGE)
+            + 1.)
+            * 0.5;
         let mut points = paths.iter().flatten();
         let Some(first) = points.next() else {
             return Ok(Glyph::empty(advance));
@@ -402,9 +419,10 @@ impl MathPen {
             };
             let local = |(x, y): (f32, f32)| (x - left as f32 + tx, y - top as f32 + ty);
             if let Some(touch) = touch {
-                super::stroke::draw_contact_path(
-                    &mut mask, path, local, diameter, depth, touch, stroke,
-                );
+                super::stroke::draw_weighted_path(&mut mask, path, local, |t, x| {
+                    let base = diameter + depth * touch.contact(t, stroke);
+                    base + rule.as_ref().map_or(0., |r| r.change(x) * diameter)
+                });
                 continue;
             }
             for pair in path.windows(2) {

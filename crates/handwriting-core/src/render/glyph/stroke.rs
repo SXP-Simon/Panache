@@ -119,6 +119,17 @@ pub(super) fn draw_contact_path(
     touch: super::PenGesture,
     stroke: usize,
 ) {
+    draw_weighted_path(mask, path, local, |t, _| {
+        diameter + depth * touch.contact(t, stroke)
+    });
+}
+
+pub(super) fn draw_weighted_path(
+    mask: &mut GrayImage,
+    path: &[(f32, f32)],
+    local: impl Fn((f32, f32)) -> (f32, f32),
+    width_at: impl Fn(f32, f32) -> f32,
+) {
     // Use distance on the whole pen-down path. In particular the
     // upstroke-to-roof join never starts a second pressure profile.
     let distance = |a: (f32, f32), b: (f32, f32)| (b.0 - a.0).hypot(b.1 - a.1);
@@ -133,12 +144,12 @@ pub(super) fn draw_contact_path(
         // Straight segments can span a whole rule. Sample them too.
         let steps = (16. * span / length).ceil().max(1.) as usize;
         let mut before = local(a);
-        let width = |s: f32| diameter + depth * touch.contact((s / length).min(1.), stroke);
-        let mut nib = width(traveled);
+        let mut nib = width_at((traveled / length).min(1.), a.0);
         for i in 1..=steps {
             let u = i as f32 / steps as f32;
-            let after = local((a.0 + u * (b.0 - a.0), a.1 + u * (b.1 - a.1)));
-            let next = width(traveled + span * u);
+            let x = a.0 + u * (b.0 - a.0);
+            let after = local((x, a.1 + u * (b.1 - a.1)));
+            let next = width_at(((traveled + span * u) / length).min(1.), x);
             contact_segment(mask, before, after, [nib, next], 0., false);
             before = after;
             nib = next;

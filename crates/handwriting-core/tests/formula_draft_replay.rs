@@ -9,21 +9,15 @@ use std::{fs, path::PathBuf};
 
 #[test]
 fn saved_formula_drafts_keep_their_original_edited_pixels_and_bounds() {
-    replay(
-        include_str!("fixtures/formula-draft-ac98831.json"),
-        |source, style| style == MathWritingStyle::Neat || source.contains("bmatrix"),
-    );
+    replay(include_str!("fixtures/formula-draft-ac98831.json"));
 }
 
 #[test]
 fn saved_slash_scripts_keep_their_original_edited_pixels_and_bounds() {
-    replay(
-        include_str!("fixtures/formula-slash-scripts-e8b58234.json"),
-        |_, _| true,
-    );
+    replay(include_str!("fixtures/formula-slash-scripts-e8b58234.json"));
 }
 
-fn replay(fixture: &str, expects_new_key: impl Fn(&str, MathWritingStyle) -> bool) {
+fn replay(fixture: &str) {
     let records: Vec<serde_json::Value> = serde_json::from_str(fixture).unwrap();
     let font_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets");
     let primary = FontBook::load(&fs::read(font_dir.join("云烟体.ttf")).unwrap()).unwrap();
@@ -59,14 +53,11 @@ fn replay(fixture: &str, expects_new_key: impl Fn(&str, MathWritingStyle) -> boo
         let cancel = Cancellation::default();
         let key = record["key"].as_str().unwrap();
         let fresh = fine_edit::inspect_page(&request, 1, &cancel).unwrap().0;
-        if expects_new_key(source, style) {
-            assert_ne!(
-                fresh, key,
-                "new formula rendering requires a new adjustment key: {source}"
-            );
-        } else {
-            assert_eq!(fresh, key, "unaffected loose roots keep their key");
-        }
+        // Both styles now write the roofs and fraction bars in these fixtures.
+        assert_ne!(
+            fresh, key,
+            "new formula rendering requires a new adjustment key: {source}"
+        );
         request.params.fine_edits = Some(Adjustments {
             key: key.into(),
             glyphs: vec![],

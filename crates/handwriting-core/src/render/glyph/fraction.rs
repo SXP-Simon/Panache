@@ -46,9 +46,7 @@ impl Glyphs<'_> {
         if self.written_math && self.math_writing_style == MathWritingStyle::Neat {
             let mut path = vec![start];
             let touch = self.neat_rule(&mut path, end, size, '―');
-            return self
-                .pen
-                .draw_contact(self.pen.thickness(size), advance, &[path], Some(touch));
+            return self.draw_rule(self.pen.thickness(size), advance, path, touch, 0, size);
         }
         if self.math_writing_style == MathWritingStyle::Loose {
             let ordinal = self.symbol_index - self.unit_index;
@@ -61,12 +59,7 @@ impl Glyphs<'_> {
                 let touch = self.touch_at('―', ordinal);
                 touch.extend_rule(&mut path, end, size, self.pen.freehand_turns);
                 if self.pen.variable_contact {
-                    return self.pen.draw_contact(
-                        self.pen.thickness(size),
-                        advance,
-                        &[path],
-                        Some(touch),
-                    );
+                    return self.draw_rule(self.pen.thickness(size), advance, path, touch, 0, size);
                 }
             } else {
                 path.push((end, start.1));

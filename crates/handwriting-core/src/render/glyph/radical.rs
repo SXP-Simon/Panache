@@ -529,17 +529,21 @@ impl Glyphs<'_> {
                 self.pen
                     .root
                     .rounded_neat_hook(size, offset, stem, vertical, Some(right));
+            let join = path.len() - 1;
             let touch = self.neat_rule(&mut path, right as f32, size, '√');
-            return self.pen.draw_contact(
+            return self.draw_rule(
                 pen.diameter,
                 right as f32 + size * 0.08,
-                &[path],
-                Some(touch),
+                path,
+                touch,
+                join,
+                size,
             );
         }
         if let Some(variant) = variant {
             let hand = usize::from(variant.hand);
             let mut path = self.loose_root_hook(size, offset, stem, vertical, variant);
+            let hook_end = path.len() - 1;
             let join = *path.last().expect("hook has an upstroke");
             // The caller reserves this overhang past the last body pixel. A
             // quick lift may use less of it while still covering the radicand.
@@ -567,11 +571,13 @@ impl Glyphs<'_> {
                 );
             }
             if self.pen.variable_contact {
-                return self.pen.draw_contact(
+                return self.draw_rule(
                     pen.diameter,
                     right as f32 + size * 0.08,
-                    &[path],
-                    Some(variant),
+                    path,
+                    variant,
+                    hook_end,
+                    size,
                 );
             }
             if current {
