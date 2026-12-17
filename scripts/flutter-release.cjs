@@ -106,12 +106,19 @@ function digest(file) {
   return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
 
-function stagePackage(input, output, platform, manifest) {
+function packageExtension(platform) {
   if (!PLATFORMS.includes(platform)) throw new Error("Unsupported Flutter release platform.");
-  const extension = platform.startsWith("android") ? ".apk" : platform.startsWith("linux") ? ".tar.gz" : ".zip";
-  if (!input.endsWith(extension) || !fs.statSync(input).isFile()) throw new Error("Unexpected package format.");
+  return platform.startsWith("android") ? ".apk" : platform.startsWith("linux") ? ".tar.gz" : ".zip";
+}
+
+function packageName(manifest, platform) {
+  return `Flutter-${productName(manifest)}-${manifest.version}-${platform}${packageExtension(platform)}`;
+}
+
+function stagePackage(input, output, platform, manifest) {
+  const name = packageName(manifest, platform);
+  if (!input.endsWith(packageExtension(platform)) || !fs.statSync(input).isFile()) throw new Error("Unexpected package format.");
   fs.mkdirSync(output, { recursive: true });
-  const name = `Flutter-${productName(manifest)}-${manifest.version}-${platform}${extension}`;
   const destination = path.join(output, name);
   fs.copyFileSync(input, destination);
   fs.writeFileSync(path.join(output, `${name}.json`), `${JSON.stringify({
@@ -130,8 +137,7 @@ function verifyPackages(directory, manifest, android) {
   for (const file of files.filter((name) => name.endsWith(".json"))) {
     const info = JSON.parse(fs.readFileSync(path.join(directory, file), "utf8"));
     if (productName(info) !== productName(manifest) || info.schema_version !== 1 || info.repository !== manifest.repository || info.release_tag !== manifest.release_tag || info.version !== manifest.version || info.build_number !== manifest.build_number || info.flutter_sha !== manifest.flutter_sha || !PLATFORMS.includes(info.platform) || platforms.has(info.platform)) throw new Error("Package provenance does not match pinned release source.");
-    const extension = info.platform.startsWith("android") ? ".apk" : info.platform.startsWith("linux") ? ".tar.gz" : ".zip";
-    const expected = `Flutter-${productName(manifest)}-${manifest.version}-${info.platform}${extension}`;
+    const expected = packageName(manifest, info.platform);
     if (info.file !== expected || file !== `${expected}.json` || digest(path.join(directory, expected)) !== info.sha256) throw new Error("Package name or checksum does not match provenance.");
     if (info.platform.startsWith("android") && info.android_version_code !== undefined && info.android_version_code !== androidVersionCode(manifest.build_number, info.platform)) throw new Error("APK version code does not match the update contract.");
     platforms.add(info.platform);
@@ -142,7 +148,7 @@ function verifyPackages(directory, manifest, android) {
   return packages;
 }
 
-module.exports = { MANIFEST, REQUIRED_WORKFLOWS, releaseVersion, androidVersionCode, verifyAndroidPackage, sourceSha, validateManifest, approvedRun, stagePackage, verifyPackages, waitForWorkflow };
+module.exports = { MANIFEST, REQUIRED_WORKFLOWS, releaseVersion, androidVersionCode, verifyAndroidPackage, sourceSha, validateManifest, approvedRun, packageName, stagePackage, verifyPackages, waitForWorkflow };
 
 if (require.main === module) {
   const [command, manifestFile, target, value, input] = process.argv.slice(2);

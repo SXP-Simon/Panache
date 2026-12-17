@@ -2,7 +2,7 @@
 
 const fs = require("node:fs");
 const { execFileSync, spawnSync } = require("node:child_process");
-const { MANIFEST, REQUIRED_WORKFLOWS, approvedRun, releaseVersion, sourceSha, validateManifest, waitForWorkflow } = require("./flutter-release.cjs");
+const { MANIFEST, REQUIRED_WORKFLOWS, approvedRun, packageName, releaseVersion, sourceSha, validateManifest, waitForWorkflow } = require("./flutter-release.cjs");
 const { releaseNotes } = require("./prepare-release.cjs");
 
 // The published manifest retains its original build SHA across the main history rewrite.
@@ -63,6 +63,37 @@ async function planRelease({ repository, sha, tag, signing }, io) {
   };
 }
 
+function formatReleaseNotes(manifest, notes) {
+  const devices = [
+    ["Windows 电脑（Intel 或 AMD，64 位）", "windows-x64"],
+    ["Mac（Apple M 系列芯片）", "macos-arm64"],
+    ["Linux 电脑（Intel 或 AMD，64 位）", "linux-x64"],
+  ];
+  const android = manifest.android_initial_status === "release-signing-configured";
+  if (android) {
+    devices.push(
+      ["大多数安卓手机和平板", "android-arm64-v8a"],
+      ["x86_64 安卓设备或模拟器", "android-x86_64"],
+    );
+  }
+  const base = `https://github.com/${manifest.repository}/releases/download/${manifest.release_tag}`;
+  const rows = devices.map(([device, platform]) => {
+    const url = `${base}/${packageName(manifest, platform)}`;
+    return `| ${device} | [下载](${url}) | [备用下载](https://gh-proxy.com/${url}) |`;
+  });
+  return [
+    // Older clients stop reading update bullets at headings starting with 下载 or 安装.
+    "## 按设备下载安装", "",
+    "| 你的设备 | GitHub | 国内备用下载 |",
+    "| --- | --- | --- |",
+    ...rows, "",
+    "Windows、Mac 和 Linux 用户请完整解压后再启动 Panache。" + (android ? "安卓下载后打开 APK 安装。" : ""),
+    "",
+    "**Arch Linux x86_64** 用户也可通过 AUR 安装和更新社区维护的 [`panache-app`](https://aur.archlinux.org/packages/panache-app)。使用 yay 时运行 `yay -S panache-app`，再从应用菜单启动 Panache。",
+    "", "## 更新内容", "", notes, "",
+  ].join("\n");
+}
+
 function github(repository) {
   if (!/^[\w.-]+\/[\w.-]+$/u.test(repository ?? "")) throw new Error("Explicit GitHub repository is required.");
   const api = (route, ...args) => JSON.parse(execFileSync(
@@ -96,13 +127,7 @@ async function main() {
   const manifest = plan.manifest;
   fs.mkdirSync("release-plan", { recursive: true });
   fs.writeFileSync("release-plan/" + MANIFEST, JSON.stringify(manifest, null, 2) + "\n");
-  fs.writeFileSync("release-plan/notes.md", [
-    "## Flutter / Rust", "",
-    plan.notes, "",
-    "Windows x64 · Linux x64 · macOS arm64" + (signing ? " · Android arm64 / x86_64" : ""),
-    "",
-    "Source: " + manifest.flutter_sha,
-  ].join("\n") + "\n");
+  fs.writeFileSync("release-plan/notes.md", formatReleaseNotes(manifest, plan.notes));
   fs.appendFileSync(process.env.GITHUB_OUTPUT, [
     "tag=" + manifest.release_tag,
     "version=" + manifest.version,
@@ -113,5 +138,5 @@ async function main() {
   ].join("\n"));
 }
 
-module.exports = { planRelease, readReleaseCommit };
+module.exports = { planRelease, formatReleaseNotes, readReleaseCommit };
 if (require.main === module) main().catch((error) => { console.error(error.message); process.exitCode = 1; });
