@@ -426,6 +426,8 @@
   "feedbackHelp": "反馈会打开此项目的 GitHub 问题页面，可提交问题或功能建议。",
   "localDataNote": "正文和设置保存在当前设备，手写生成可使用内置离线引擎。",
   "mobileEditor": "文字",
+  "paneWidth": "编辑与设置栏宽度",
+  "resizePane": "拖动或按左右方向键调整栏宽，双击或按 Enter 恢复默认宽度",
   "mobilePaper": "纸张",
   "mobilePreview": "预览",
   "imageUnavailable": "图片无法显示",

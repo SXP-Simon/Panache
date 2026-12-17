@@ -47,7 +47,13 @@ class WorkbenchPanel extends StatelessWidget {
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                     ),
-                    ...actions,
+                    for (final action in actions)
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: bounds.maxWidth * .55,
+                        ),
+                        child: action,
+                      ),
                     if (inline)
                       SizedBox(width: bounds.maxWidth * .76, child: toolbar),
                   ],

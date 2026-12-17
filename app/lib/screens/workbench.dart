@@ -67,6 +67,8 @@ class Workbench extends StatefulWidget {
     this.initialDestination = 0,
     this.guideUnread = false,
     this.onGuideOpened,
+    this.paneWidth,
+    this.onPaneWidthChanged,
     required this.toggleLocale,
     required this.toggleTheme,
   });
@@ -81,6 +83,8 @@ class Workbench extends StatefulWidget {
   final int initialDestination;
   final bool guideUnread;
   final VoidCallback? onGuideOpened;
+  final double? paneWidth;
+  final ValueChanged<double?>? onPaneWidthChanged;
   final VoidCallback toggleLocale, toggleTheme;
   @override
   State<Workbench> createState() => _WorkbenchState();
@@ -748,6 +752,8 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
 
   Widget workspace(bool wide, double width) => WorkbenchLayout(
     wide: wide,
+    paneWidth: widget.paneWidth,
+    onPaneWidthChanged: widget.onPaneWidthChanged,
     fineFullscreen: fineFullscreen,
     keyboardVisible: keyboardVisible,
     width: width,

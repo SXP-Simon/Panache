@@ -15,6 +15,9 @@ class AppearancePreferences extends ChangeNotifier {
   static const modeKey = 'panache.themeMode';
   static const motionKey = 'panache.reduceMotion';
   static const guideReadKey = 'panache.quickStartRead';
+  static const paneWidthKey = 'panache.paneWidth';
+  double? paneWidth;
+  int _paneRevision = 0;
   bool? _guideRead;
   bool get guideUnread => _guideRead == false;
   bool reduceMotion = false;
@@ -37,10 +40,18 @@ class AppearancePreferences extends ChangeNotifier {
     final revision = _revision;
     final modeRevision = _modeRevision;
     final motionRevision = _motionRevision;
+    final paneRevision = _paneRevision;
     final secondaryRevision = _secondaryRevision;
     try {
       final preferences = await _open();
       if (_disposed) return;
+      final width = preferences.get(paneWidthKey);
+      if (_paneRevision == paneRevision &&
+          width is double &&
+          width.isFinite &&
+          width > 0) {
+        paneWidth = width;
+      }
       if (preferences.getBool(guideReadKey) == true) _guideRead = true;
       final (storedPrimary, storedSecondary) = _readPalette(preferences);
       if (modeRevision == _modeRevision) {
@@ -143,6 +154,17 @@ class AppearancePreferences extends ChangeNotifier {
     ++_motionRevision;
     _emit();
     return _save((storage) => storage.setBool(motionKey, value));
+  }
+
+  Future<bool> setPaneWidth(double? value) {
+    paneWidth = value;
+    ++_paneRevision;
+    _emit();
+    return _save(
+      (storage) => value == null
+          ? storage.remove(paneWidthKey)
+          : storage.setDouble(paneWidthKey, value),
+    );
   }
 
   Future<bool> _save(Future<bool> Function(SharedPreferences) write) {

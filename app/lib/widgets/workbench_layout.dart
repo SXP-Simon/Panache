@@ -9,11 +9,14 @@ import 'workbench_motion.dart';
 import 'workbench_navigation.dart';
 import 'workbench_task_status.dart';
 import 'workbench_settings.dart';
+import 'workbench_split.dart';
 
 class WorkbenchLayout extends StatelessWidget {
   const WorkbenchLayout({
     super.key,
     required this.wide,
+    this.paneWidth,
+    this.onPaneWidthChanged,
     this.fineFullscreen = false,
     required this.keyboardVisible,
     required this.width,
@@ -47,6 +50,8 @@ class WorkbenchLayout extends StatelessWidget {
   });
   final bool wide, busy, generating, keyboardVisible, fineFullscreen;
   final double width;
+  final double? paneWidth;
+  final ValueChanged<double?>? onPaneWidthChanged;
   final String error, phase, stage;
   final int? queueWaitSeconds;
   final int pagesCompleted;
@@ -178,41 +183,40 @@ class WorkbenchLayout extends StatelessWidget {
 
   bool get _expanded => WorkbenchWidth.from(width) == WorkbenchWidth.expanded;
   double get _paneGap => _expanded ? 16 : 8;
+  double get _navigationWidth => _expanded ? 134 : 108;
 
   Widget wideWorkspace(BuildContext context) {
     return Padding(
       padding: EdgeInsets.all(_paneGap),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ValueListenableBuilder(
-            valueListenable: fineInspector,
-            builder: (context, inspector, _) => _wideTools(
-              context,
-              inspector?.hasSelection == true ? inspector : null,
-            ),
+      child: WorkbenchSplit(
+        paneWidth: paneWidth,
+        onChanged: onPaneWidthChanged,
+        defaultWidth: (width * .29).clamp(260.0, 430.0),
+        navigationWidth: _navigationWidth + _paneGap,
+        tools: ValueListenableBuilder(
+          valueListenable: fineInspector,
+          builder: (context, inspector, _) => _wideTools(
+            context,
+            inspector?.hasSelection == true ? inspector : null,
           ),
-          SizedBox(width: _paneGap),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: buildPreview(previewActions(context, mobile: false)),
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Wrap(
-                    alignment: WrapAlignment.end,
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: exportButtons(context),
-                  ),
-                ),
-              ],
+        ),
+        preview: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: buildPreview(previewActions(context, mobile: false)),
             ),
-          ),
-        ],
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 6,
+                runSpacing: 4,
+                children: exportButtons(context),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -225,7 +229,7 @@ class WorkbenchLayout extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SizedBox(
-          width: _expanded ? 134 : 108,
+          width: _navigationWidth,
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: colors.brightness == Brightness.dark
@@ -301,8 +305,7 @@ class WorkbenchLayout extends StatelessWidget {
           ),
         ),
         SizedBox(width: _paneGap),
-        SizedBox(
-          width: (width * .29).clamp(260.0, 430.0),
+        Expanded(
           child: RetainedPaneSwitcher(
             index: inspector != null
                 ? 2
