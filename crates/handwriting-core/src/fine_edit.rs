@@ -174,6 +174,8 @@ impl Adjustments {
 // Fine26 writes nabla, partial and h-bar on the paper pen's baseline.
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
+// Fine29 follows the paper font's horizontal stroke on fractions and radical roofs.
+// Fine30 tilts the existing gesture without straightening it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -203,6 +205,8 @@ pub(crate) enum LayoutVersion {
     Fine26,
     Fine27,
     Fine28,
+    Fine29,
+    Fine30,
 }
 
 impl LayoutVersion {
@@ -237,6 +241,8 @@ impl LayoutVersion {
             Self::Fine26 => b"panache-fine-26\0",
             Self::Fine27 => b"panache-fine-27\0",
             Self::Fine28 => b"panache-fine-28\0",
+            Self::Fine29 => b"panache-fine-29\0",
+            Self::Fine30 => b"panache-fine-30\0",
         }
     }
 
@@ -273,6 +279,8 @@ impl LayoutVersion {
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
+                Self::Fine30,
+                Self::Fine29,
                 Self::Fine28,
                 Self::Fine27,
                 Self::Fine26,
@@ -330,6 +338,10 @@ impl LayoutVersion {
                 p.first_line_indent || p.monospaced,
             );
             let nodes = crate::text::parse(&prepared);
+            let written = written_math_version(&nodes);
+            if written == Some(Self::Fine30) {
+                return Self::Fine30;
+            }
             for node in &nodes {
                 let crate::text::Node::Circuit(c) = node else {
                     continue;
@@ -350,11 +362,7 @@ impl LayoutVersion {
             if edition >= Self::Fine22 {
                 return edition;
             }
-            if contains_written_math(
-                &nodes,
-                p.math_writing_style == crate::MathWritingStyle::Neat,
-            ) || slash_scripts_change(&prepared, &nodes)
-            {
+            if written.is_some() || slash_scripts_change(&prepared, &nodes) {
                 return Self::Fine21;
             }
             if crate::text::contains_box(&nodes) {
@@ -444,36 +452,40 @@ fn slash_scripts_change(text: &str, nodes: &[crate::text::Node]) -> bool {
         })
 }
 
-fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
+fn written_math_version(nodes: &[crate::text::Node]) -> Option<LayoutVersion> {
     use crate::text::{Node, TableKind};
-    nodes.iter().any(|node| match node {
-        Node::Fraction(a, b) | Node::Radical(a, b) => {
-            neat || contains_written_math(a, neat) || contains_written_math(b, neat)
-        }
-        Node::Table(table) => {
-            !matches!(table.kind, TableKind::Grid | TableKind::Matrix)
-                || table
+    use LayoutVersion::{Fine21, Fine30};
+    nodes
+        .iter()
+        .filter_map(|node| match node {
+            Node::Fraction(..) | Node::Radical(..) => Some(Fine30),
+            Node::Table(table) => {
+                let delimiter =
+                    (!matches!(table.kind, TableKind::Grid | TableKind::Matrix)).then_some(Fine21);
+                table
                     .rows
                     .iter()
                     .flatten()
-                    .any(|cell| contains_written_math(cell, neat))
-        }
-        Node::Accent(body, _) | Node::Boxed { body, .. } => contains_written_math(body, neat),
-        Node::Scripts { upper, lower } => {
-            contains_written_math(upper, neat) || contains_written_math(lower, neat)
-        }
-        Node::Arrow(arrow) => {
-            contains_written_math(&arrow.above, neat) || contains_written_math(&arrow.below, neat)
-        }
-        Node::Stack { base, above, below } => {
-            contains_written_math(base, neat)
-                || contains_written_math(above, neat)
-                || contains_written_math(below, neat)
-        }
-        Node::Circuit(circuit) => circuit_labels(circuit)
-            .any(|label| contains_written_math(&crate::text::parse(label), neat)),
-        _ => false,
-    })
+                    .filter_map(|cell| written_math_version(cell))
+                    .max()
+                    .max(delimiter)
+            }
+            Node::Accent(body, _) | Node::Boxed { body, .. } => written_math_version(body),
+            Node::Scripts { upper, lower } => {
+                written_math_version(upper).max(written_math_version(lower))
+            }
+            Node::Arrow(arrow) => {
+                written_math_version(&arrow.above).max(written_math_version(&arrow.below))
+            }
+            Node::Stack { base, above, below } => written_math_version(base)
+                .max(written_math_version(above))
+                .max(written_math_version(below)),
+            Node::Circuit(circuit) => circuit_labels(circuit)
+                .filter_map(|label| written_math_version(&crate::text::parse(label)))
+                .max(),
+            _ => None,
+        })
+        .max()
 }
 
 /// Older clients replay the common adjustment fields against their own tile bounds.
@@ -540,6 +552,8 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine26,
             LayoutVersion::Fine27,
             LayoutVersion::Fine28,
+            LayoutVersion::Fine29,
+            LayoutVersion::Fine30,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -716,7 +730,7 @@ mod layout_version_tests {
     }
 
     #[test]
-    fn changed_slash_scripts_select_fine21_for_loose_drafts() {
+    fn changed_slash_scripts_preserve_denominators_and_saved_loose_drafts() {
         let mut p = Parameters {
             fine_edit: true,
             math_writing_style: crate::MathWritingStyle::Loose,
@@ -729,8 +743,11 @@ mod layout_version_tests {
             r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{$m/(s+t)^{2}$};\end{circuitikz}",
         ] {
             assert!(
-                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine21,
+                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine30,
                 "{source}"
+            );
+            assert!(
+                LayoutVersion::Fine30.slash_scripts() == crate::text::SlashScripts::Denominator
             );
             p.fine_edits = Some(Adjustments {
                 key: layout_key(source, &p, LayoutVersion::Fine19.prefix()),
@@ -742,16 +759,50 @@ mod layout_version_tests {
             );
             p.fine_edits = None;
         }
-        for source in [
-            "m/s²",
-            "(m/s)^{2}",
-            "`m/s^{2}`",
-            "https://example.invalid/m/s^{2}",
-        ] {
+        for source in ["m/s²", "(m/s)^{2}"] {
+            assert!(
+                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine30,
+                "{source}"
+            );
+        }
+        for source in ["`m/s^{2}`", "https://example.invalid/m/s^{2}"] {
             assert!(
                 LayoutVersion::for_document(source, &p) == LayoutVersion::Fine19,
                 "{source}"
             );
+        }
+    }
+
+    #[test]
+    fn font_rules_replay_saved_math_editions_in_both_styles() {
+        use LayoutVersion::{Fine21, Fine28, Fine29, Fine30};
+        for style in [
+            crate::MathWritingStyle::Loose,
+            crate::MathWritingStyle::Neat,
+        ] {
+            let mut p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Default::default()
+            };
+            for (text, original) in [
+                ("√(x)", Fine21),
+                ("⟦ bmatrix: (1)/(2)  x ; 3  4 ⟧", Fine21),
+                ("∇ ⇌ √(x) κ", Fine28),
+                ("(1)/(2) ∇ ⇌", Fine28),
+            ] {
+                assert!(LayoutVersion::for_document(text, &p) == Fine30, "{text}");
+                for edition in [original, Fine29, Fine30] {
+                    let key = layout_key(text, &p, edition.prefix());
+                    p.fine_edits = Some(Adjustments {
+                        key: key.clone(),
+                        glyphs: vec![],
+                    });
+                    assert!(LayoutVersion::for_document(text, &p) == edition);
+                    assert_eq!(document_key(text, &p), key);
+                    p.fine_edits = None;
+                }
+            }
         }
     }
 
@@ -809,7 +860,7 @@ mod layout_version_tests {
             (r"\sqrt{x}", LayoutVersion::Fine14),
             (r"\sqrt[3]{x}", LayoutVersion::Fine14),
         ] {
-            assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine21);
+            assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine30);
             let old = layout_key(text, &p, previous.prefix());
             p.fine_edits = Some(Adjustments {
                 key: old.clone(),
@@ -840,9 +891,8 @@ mod layout_version_tests {
                 r#"⟦ stack: x ; above="\u27e6 box: y \u27e7" ⟧"#,
             ] {
                 let edition = LayoutVersion::for_document(text, &p);
-                let expected = if style == crate::MathWritingStyle::Neat && text.contains("(1)/(2)")
-                {
-                    LayoutVersion::Fine21
+                let expected = if text.contains("(1)/(2)") {
+                    LayoutVersion::Fine30
                 } else {
                     LayoutVersion::Fine20
                 };
@@ -1038,12 +1088,7 @@ mod layout_version_tests {
             let text = "√(x)";
             let old = layout_key(text, &p, previous.prefix());
             let current = document_key(text, &p);
-            let expected = if style == Loose {
-                LayoutVersion::Fine19
-            } else {
-                LayoutVersion::Fine21
-            };
-            assert!(LayoutVersion::for_document(text, &p) == expected);
+            assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine30);
             assert_ne!(old, current);
             p.fine_edits = Some(Adjustments {
                 key: old.clone(),

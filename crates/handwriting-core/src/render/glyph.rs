@@ -10,6 +10,7 @@ mod han;
 use gesture::PenGesture;
 mod pen;
 mod radical;
+mod rule;
 mod source;
 mod stroke;
 pub(super) fn is_circled(c: char) -> bool {
@@ -124,6 +125,7 @@ pub(super) struct Glyphs<'a> {
     drawing_stream: u64,
     pub(super) written_boxes: bool,
     pub(super) written_math: bool,
+    rule: Option<rule::RuleProfile>,
     pub(super) written_harpoons: bool,
     pub(super) written_kappas: bool,
     pub(super) written_calculus: bool,
@@ -152,6 +154,7 @@ impl<'a> Glyphs<'a> {
             drawing_stream: 0,
             written_boxes: false,
             written_math: false,
+            rule: None,
             written_harpoons: true,
             written_kappas: true,
             written_calculus: true,
