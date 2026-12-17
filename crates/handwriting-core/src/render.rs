@@ -41,6 +41,7 @@ mod illustration;
 mod ink;
 pub(crate) use ink::coverage::{clipped_rows, sample_coverage};
 mod line;
+mod optical;
 mod paragraph;
 mod rhythm;
 mod units;
@@ -164,6 +165,9 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
         let mut units = std::mem::take(&mut self.line);
         if self.p.writing_rhythm != 0 {
             rhythm::apply(&mut units, self.p);
+        }
+        if self.p.optical_spacing != 0 {
+            optical::apply(&mut units, self.p, self.canvas.width());
         }
         let mut layout = line::LineLayout::fit(
             &mut units,

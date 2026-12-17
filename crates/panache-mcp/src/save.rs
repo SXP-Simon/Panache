@@ -57,6 +57,10 @@ fn validate_options(input: &Save, bundled: &[String]) -> Result<Option<Style>> {
             .unwrap_or_default();
         style.ink_rgba()?;
         ensure!(style.writing_rhythm <= 100, "writing_rhythm must be 0..100");
+        ensure!(
+            style.optical_spacing <= 100,
+            "optical_spacing must be 0..100"
+        );
         if let Some(thickness) = style.ink_thickness {
             ensure!(
                 (-2.0..=2.0).contains(&thickness) && (thickness * 10.).fract() == 0.,
@@ -531,6 +535,28 @@ mod tests {
             } else {
                 assert_eq!(saved?.unwrap().writing_rhythm, level);
                 assert_eq!(tuned?["writing_rhythm"], level);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn optical_spacing_bounds_apply_to_creation_and_tuning() -> Result<()> {
+        use crate::controls;
+        let archived: Style = serde_json::from_value(json!({}))?;
+        assert_eq!(archived.optical_spacing, 0);
+        for level in [0, 80, 100, 101] {
+            let input: Save = serde_json::from_value(
+                json!({"markdown":"手写","style":{"optical_spacing":level}}),
+            )?;
+            let saved = validate(&input, &[]);
+            let patch = serde_json::from_value(json!({"optical_spacing":level}))?;
+            let tuned = controls::merge(&controls::Changes::new(), &patch, &[]);
+            if level > 100 {
+                assert!(saved.is_err() && tuned.is_err());
+            } else {
+                assert_eq!(saved?.unwrap().optical_spacing, level);
+                assert_eq!(tuned?["optical_spacing"], level);
             }
         }
         Ok(())

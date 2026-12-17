@@ -6,6 +6,7 @@
     "camera_iso": {"type":"integer","min":1,"max":65535,"unit":"ISO","description":"ISO for export metadata when missing from the paper EXIF. Ink appearance is controlled by the ink group."}
   },
   "layout": {
+    "optical_spacing": {"type":"integer","min":0,"max":100,"default":0,"unit":"%","description":"Balance the gaps between Chinese characters, punctuation and Latin text using visible ink contours. Keeps line breaks. Skips monospaced and grid layouts. Zero disables it. Null restores the creation value."},
     "font_size": {"type":"number","min":1,"max":2048,"unit":"px"},
     "line_spacing": {"type":"number","min":1,"max":10000,"unit":"px"},
     "word_spacing": {"type":"number","min":0,"max":10000,"unit":"px"},

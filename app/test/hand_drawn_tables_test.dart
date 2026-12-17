@@ -61,6 +61,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('hand-drawn-tables')),
+      );
+      await tester.pumpAndSettle();
       for (final enabled in [true, false]) {
         await tester.tap(find.text(label));
         await tester.pumpAndSettle();
