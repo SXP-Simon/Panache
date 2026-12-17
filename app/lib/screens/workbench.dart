@@ -22,6 +22,7 @@ import 'dialogs/paper_area_dialog.dart';
 import '../utils/editor_literal_text.dart';
 import '../utils/image_data.dart';
 import '../utils/image_markers.dart';
+import '../utils/rgba_png.dart' show trimTransparentPng;
 import 'dialogs/text_tools_dialogs.dart';
 import 'dialogs/tex_packages_dialog.dart';
 import 'dialogs/tex_packages/guide_dialog.dart';
@@ -1111,6 +1112,20 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
             name: 'Panache-${w.page + 1}',
           ),
         ),
+        onSaveTrimmedPng: w.settings.transparentBackground
+            ? () => action(() async {
+                final number = w.page + 1;
+                final bytes = await trimTransparentPng(
+                  await w.currentPreviewImage(),
+                );
+                if (!mounted) return;
+                if (bytes == null) {
+                  notify(l.noVisibleInk);
+                  return;
+                }
+                await saveBytes(bytes, 'png', name: 'Panache-$number-trimmed');
+              })
+            : null,
         onSaveExport: w.exportBytes == null
             ? null
             : () => action(() => saveBytes(w.exportBytes!, w.exportExtension)),

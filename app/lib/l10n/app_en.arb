@@ -280,6 +280,8 @@
   "exportPdf": "Export PDF",
   "exportZip": "Export images ZIP",
   "saveImage": "Save current image",
+  "saveTrimmedPng": "Save trimmed PNG",
+  "noVisibleInk": "There’s no visible ink to crop on this page.",
   "saveExport": "Save generated file",
   "connection": "Backend connection",
   "connected": "Connected",

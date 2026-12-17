@@ -310,6 +310,8 @@
   "exportPdf": "导出 PDF",
   "exportZip": "导出图片 ZIP",
   "saveImage": "保存当前图片",
+  "saveTrimmedPng": "裁去留白另存",
+  "noVisibleInk": "当前页没有可见墨迹，无法裁切。",
   "saveExport": "保存生成文件",
   "connection": "后端连接",
   "connected": "已连接",

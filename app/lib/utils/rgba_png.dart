@@ -39,6 +39,22 @@ Future<Uint8List> encodePagePng(Uint8List pixels, int width, int height) async {
   }
 }
 
+/// Trim the final composite so fine adjustments and translucent edges count.
+Future<Uint8List?> trimTransparentPng(Uint8List png) => compute(_trimPng, png);
+
+Uint8List? _trimPng(Uint8List png) {
+  final page = img.decodePng(png)!;
+  final [x, y, width, height] = img.findTrim(page, padding: 4);
+  if (width == page.width && height == page.height) {
+    // findTrim also returns the full page for an entirely transparent image.
+    return page.any((pixel) => pixel.a != 0) ? png : null;
+  }
+  return img.encodePng(
+    img.copyCrop(page, x: x, y: y, width: width, height: height),
+    level: 1,
+  );
+}
+
 Future<ui.Image> decodeRgbaPixels(Uint8List pixels, int width, int height) {
   final result = Completer<ui.Image>();
   ui.decodeImageFromPixels(
