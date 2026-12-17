@@ -94,6 +94,9 @@ pub struct Parameters {
     /// Internal balance of standalone Han characters, in percent.
     #[serde(default)]
     pub han_variation: u8,
+    /// Shape and movement of standalone ASCII letters and digits, in percent.
+    #[serde(default)]
+    pub latin_flow: u8,
     pub strikethrough_probability: f32,
     pub strikethrough_length_sigma: f32,
     pub strikethrough_width_sigma: f32,
@@ -167,6 +170,7 @@ impl Default for Parameters {
             perturb_y_sigma: 3.,
             perturb_theta_sigma: 0.05,
             han_variation: 0,
+            latin_flow: 0,
             strikethrough_probability: 0.005,
             strikethrough_length_sigma: 2.,
             strikethrough_width_sigma: 2.,
@@ -221,6 +225,7 @@ impl Parameters {
             perturb_y_sigma,
             perturb_theta_sigma,
             han_variation,
+            latin_flow,
             strikethrough_probability,
             strikethrough_length_sigma,
             strikethrough_width_sigma,
@@ -367,6 +372,9 @@ impl Parameters {
             .is_some_and(|page| page > limits.max_pages)
         {
             return Err(Error::new("page_limit", "页数超出限制"));
+        }
+        if self.latin_flow > 100 {
+            return Err(Error::new("invalid_parameter", "latin_flow must be 0..100"));
         }
         if self.han_variation > 100 {
             return Err(Error::new(

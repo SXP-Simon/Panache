@@ -17,6 +17,7 @@ pub(super) struct UnitComposer<'a> {
     page_size: (u32, u32),
     // Captured on the first simulated mistake; repeated mistakes use the same candidate order.
     candidates: Option<Vec<char>>,
+    letters: glyph::flow::Sequence,
 }
 
 impl<'a> UnitComposer<'a> {
@@ -32,6 +33,7 @@ impl<'a> UnitComposer<'a> {
             source,
             page_size,
             candidates: None,
+            letters: Default::default(),
         }
     }
 
@@ -45,7 +47,14 @@ impl<'a> UnitComposer<'a> {
     ) -> Result<PreparedGlyph> {
         let p = self.p;
         let size = (p.font_size + normal(rng, p.font_size_sigma)).clamp(1., 2048.);
-        let (mut glyph, fine_parts) = if p.fine_edit
+        let (mut glyph, fine_parts) = if glyph::flow::enabled(p)
+            && let [Node::Char(c)] = unit
+            && c.is_ascii_alphanumeric()
+        {
+            let run = self.letters.next(*c, node_index, p.seed);
+            let letter = glyphs.write_letter(*c, size, node_index, run, p.latin_flow)?;
+            (letter.compact(size), None)
+        } else if p.fine_edit
             && unit.len() > 1
             && unit.iter().all(|node| matches!(node, Node::Char(_)))
         {
