@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
@@ -122,6 +123,31 @@ void main() {
       await loader.loadPrimaryFont(fontName: 'missing.ttf'),
       'PanachePreview-missing.ttf',
     );
+  });
+
+  test('preview loads the same filenames as the desktop engine', () async {
+    const prefix = 'packages/handwriting_assets/font_assets/';
+    final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+    final keys = manifest.listAssets();
+    final fonts = Directory('../assets/font_assets')
+        .listSync()
+        .whereType<File>()
+        .where((file) => file.path.endsWith('.ttf'));
+    expect(fonts, isNotEmpty);
+    for (final font in fonts) {
+      final name = font.uri.pathSegments.last;
+      expect(keys, contains('$prefix$name'));
+      // WenKai is registered by Flutter, so the preview loader skips its bytes.
+      if (name == '霞鹜文楷.ttf') {
+        final bytes = await rootBundle.load('$prefix$name');
+        expect(bytes.lengthInBytes, font.lengthSync());
+      } else {
+        final family = await FontPreviewLoader.instance.loadPrimaryFont(
+          fontName: name,
+        );
+        expect(family, isNotNull, reason: name);
+      }
+    }
   });
 
   test('real asset bundle contains every Latin typeface and rejects missing or invalid data', () async {
