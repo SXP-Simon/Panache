@@ -59,11 +59,14 @@ List<Widget> inkSettings(
         parameters.where(
           (p) =>
               p.key == 'han_variation' ||
+              p.key == 'latin_flow' ||
               (p.key.endsWith('_sigma') && !p.key.startsWith('strikethrough_')),
         ),
       ),
       const SizedBox(height: 10),
       Text(l.hanVariationHint),
+      const SizedBox(height: 6),
+      Text(l.latinFlowHint),
     ], expanded: false),
     settingsGroup('strike', l.strike, Icons.strikethrough_s, [
       SwitchListTile(

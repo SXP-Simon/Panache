@@ -1,4 +1,5 @@
 {
+  "latinFlowHint": "Let English letters in a word or digits in a number share a slant and rhythm while varying individual shapes. Try 65%, or use 0 to turn it off. Skipped in monospaced and grid layouts.",
   "hanVariationHint": "Vary the width and balance of parts within each Han character. Try 60%, or use 0 to keep the original shapes. Small characters change less.",
   "fontSpecimenLabel": "Live specimen",
   "fontSpecimenEdit": "Edit sample text",

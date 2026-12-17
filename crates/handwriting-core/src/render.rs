@@ -46,11 +46,12 @@ mod paragraph;
 mod rhythm;
 mod units;
 use glyph::{Glyph, Glyphs};
-use ink::{blank_paper, normal, paint_math_unit, paste_mask, perturb};
+use ink::{blank_paper, normal, paint_math_unit, paste_mask};
 use units::{fixed_cell, keeps_grid_cell, layout_units};
 // 2026-10-15：先缓存整行，知道最高根式/最低分母后再统一落笔，避免后出现的公式撞进上一行。
 struct LineUnit {
     letter: Option<char>,
+    motion: Option<[f64; 3]>,
     is_grid_table: bool,
     is_text: bool,
     is_native_diagram: bool,
@@ -77,6 +78,7 @@ where
     canvas: RgbaImage,
     ink_layer: Option<RgbaImage>,
     mask: GrayImage,
+    motion: glyph::flow::MotionMap,
     tiles: Vec<fine_edit::Tile>,
     tile_area: usize,
     p: &'a Parameters,
@@ -109,12 +111,23 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
         if self.p.fine_edit {
             return Ok(());
         }
-        perturb(
+        if !glyph::flow::enabled(self.p) {
+            return ink::perturb(
+                &mut self.mask,
+                self.ink_layer.as_mut().unwrap_or(&mut self.canvas),
+                self.p,
+                &mut self.rng,
+                self.cancel,
+            );
+        }
+        let motion = std::mem::take(&mut self.motion);
+        ink::perturb_with_motion(
             &mut self.mask,
             self.ink_layer.as_mut().unwrap_or(&mut self.canvas),
             self.p,
             &mut self.rng,
             self.cancel,
+            &|center| motion.lookup(center),
         )
     }
 
@@ -165,6 +178,9 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
         let mut units = std::mem::take(&mut self.line);
         if self.p.writing_rhythm != 0 {
             rhythm::apply(&mut units, self.p);
+        }
+        if glyph::flow::enabled(self.p) {
+            glyph::flow::place(&mut units, self.p);
         }
         if self.p.optical_spacing != 0 {
             optical::apply(&mut units, self.p, self.canvas.width());
@@ -255,6 +271,10 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
                     self.cancel,
                 )?;
             } else {
+                if let Some(motion) = u.motion {
+                    self.motion
+                        .record(origin, u.glyph.mask.dimensions(), motion);
+                }
                 paste_mask(&mut self.mask, &u.glyph.mask, origin.0, origin.1);
             }
         }
@@ -520,6 +540,7 @@ fn render_planes(
         } else {
             GrayImage::new(w, h)
         },
+        motion: Default::default(),
         tiles: Vec::new(),
         tile_area: 0,
         p,
@@ -691,6 +712,7 @@ fn render_planes(
                 let advance = g.step(unit, p, extra, compound);
                 pages.x = x + advance;
                 pages.line.push(LineUnit {
+                    motion: None,
                     letter: match unit {
                         [Node::Char(c)] if !compound => Some(*c),
                         _ => None,
@@ -734,6 +756,7 @@ mod ruled_tests {
     pub(super) fn sample_line() -> Vec<LineUnit> {
         vec![LineUnit {
             letter: None,
+            motion: None,
             is_grid_table: false,
             is_text: true,
             is_native_diagram: false,
@@ -808,6 +831,7 @@ mod ruled_tests {
                 canvas: bg,
                 ink_layer: None,
                 mask: GrayImage::new(180, 193),
+                motion: Default::default(),
                 tiles: Vec::new(),
                 tile_area: 0,
                 p: &p,
