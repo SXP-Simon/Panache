@@ -79,6 +79,7 @@
 | 平台 | 获取方式 |
 | --- | --- |
 | Windows x64、Apple 芯片 Mac、Linux x64 | [下载桌面版](https://github.com/SXP-Simon/Panache/releases/latest)，离线可用，随附本地 MCP |
+| Arch Linux x86_64 | 通过 AUR 安装和更新 [`panache-app`](https://aur.archlinux.org/packages/panache-app)。该包由社区维护，使用官方 Linux 构建。安装后从应用菜单启动 Panache。 |
 | Android（arm64-v8a、x86_64） | [下载 APK](https://github.com/SXP-Simon/Panache/releases/latest)，离线可用 |
 | iOS | 需从源码构建，见[客户端说明](app/README.md) |
 | 网页版 | [用 Docker 自行部署](https://heliannuits.me/Panache/self-hosting/docker/) |

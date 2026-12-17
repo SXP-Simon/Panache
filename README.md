@@ -79,6 +79,7 @@ A client that passes images to its model can inspect the finished page and revie
 | Platform | How to get it |
 | --- | --- |
 | Windows x64, macOS on Apple silicon, Linux x64 | [Download the desktop app](https://github.com/SXP-Simon/Panache/releases/latest). Works offline and includes the local MCP server |
+| Arch Linux x86_64 | Install and update [`panache-app`](https://aur.archlinux.org/packages/panache-app) via the AUR. This community package uses the official Linux build. Launch Panache from the applications menu. |
 | Android (arm64-v8a, x86_64) | [Download the APK](https://github.com/SXP-Simon/Panache/releases/latest). Works offline |
 | iOS | Build from source; see the [client notes](app/README.md) |
 | Web | [Self-host with Docker](https://heliannuits.me/Panache/en/self-hosting/docker/) |
