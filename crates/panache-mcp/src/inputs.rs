@@ -79,6 +79,9 @@ pub struct Style {
     /// Slightly vary letter size and tilt. Defaults on for new homework. Use false for the usual, steadier variation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relaxed_handwriting: Option<bool>,
+    /// Add correlated baseline and spacing changes within runs of Chinese characters. Reset at punctuation and line breaks. Off at zero (default).
+    #[schemars(range(min = 0, max = 100))]
+    pub writing_rhythm: u8,
     /// Math symbols, operators, Greek letters and radicals. Choose loose for scratch calculations
     /// or hurried lecture notes, neat (default) for a clean copy or handout.
     /// Independent of relaxed_handwriting, which varies overall letter size and tilt.
@@ -108,6 +111,7 @@ impl Default for Style {
             font_size: 34,
             homework: false,
             relaxed_handwriting: None,
+            writing_rhythm: 0,
             math_writing_style: Default::default(),
             illustration_uses_pen: None,
             hand_drawn_tables: false,

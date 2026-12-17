@@ -95,6 +95,7 @@ pub fn parameters(draft: &Snapshot<'_>, section: u32, changes: &Changes) -> Resu
         height: Some(1123),
         font_size: size,
         line_spacing: (size * 1.65).round(),
+        writing_rhythm: style.writing_rhythm,
         left_margin: 65.,
         right_margin: 65.,
         top_margin: 62.,

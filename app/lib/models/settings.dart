@@ -63,6 +63,7 @@ class Settings {
 
   bool strikethroughEnabled = false;
   bool handDrawnTables = false;
+  int writingRhythm = 0;
   String fill = '(0, 0, 0, 255)';
   String layoutStyle = 'standard';
   MathWritingStyle mathWritingStyle = MathWritingStyle.neat;
@@ -127,6 +128,7 @@ class Settings {
     'full_preview': fullPreview,
     'strikethroughEnabled': strikethroughEnabled,
     'hand_drawn_tables': handDrawnTables,
+    'writing_rhythm': writingRhythm,
   };
 
   void restore(Map<String, dynamic> json) {
@@ -143,6 +145,8 @@ class Settings {
     }
     _restoreStrikethrough(json);
     handDrawnTables = json['hand_drawn_tables'] == true;
+    final level = json['writing_rhythm'];
+    writingRhythm = level is int && level >= 0 && level <= 100 ? level : 0;
     layoutStyle = (json['layoutStyle'] ?? json['layout_style']) == 'homework'
         ? 'homework'
         : 'standard';
@@ -218,6 +222,7 @@ class Settings {
     ...camera,
     if (!strikethroughEnabled) 'strikethrough_probability': '0',
     'hand_drawn_tables': '$handDrawnTables',
+    'writing_rhythm': '$writingRhythm',
     'text': text,
     'fill': fill,
     'font_option': ?font,
