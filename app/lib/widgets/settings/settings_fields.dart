@@ -4,6 +4,7 @@ import '../../l10n/app_localizations.dart';
 import '../../models/settings.dart';
 import '../workbench_controls.dart';
 import '../ink_parameter_controls.dart' show settingsSliderOverlay;
+import 'validation_message.dart';
 
 Widget settingsGroup(
   String id,
@@ -87,6 +88,13 @@ class SettingsFields {
                           value: settings.values[p.key]!,
                           revision: settingsRevision,
                           locked: locked,
+                          validator: (s) => validateParameterField(
+                            AppLocalizations.of(context)!,
+                            Localizations.localeOf(context).languageCode,
+                            settings,
+                            p,
+                            s,
+                          ),
                           onDrag: onDrag,
                           onChanged: (raw) {
                             settings.values[p.key] = raw;
@@ -107,9 +115,13 @@ class SettingsFields {
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
-                          validator: (s) => p.accepts(s)
-                              ? null
-                              : AppLocalizations.of(context)!.validation,
+                          validator: (s) => validateParameterField(
+                            AppLocalizations.of(context)!,
+                            Localizations.localeOf(context).languageCode,
+                            settings,
+                            p,
+                            s,
+                          ),
                           onChanged: (s) {
                             settings.values[p.key] = s;
                             onEdited();
@@ -132,6 +144,7 @@ class _LayoutParameter extends StatefulWidget {
     required this.value,
     required this.revision,
     required this.locked,
+    required this.validator,
     required this.onChanged,
     this.onDrag,
   });
@@ -140,6 +153,7 @@ class _LayoutParameter extends StatefulWidget {
   final String value;
   final int revision;
   final bool locked;
+  final FormFieldValidator<String> validator;
   final ValueChanged<String> onChanged;
   final ValueChanged<bool>? onDrag;
 
@@ -182,8 +196,7 @@ class _LayoutParameterState extends State<_LayoutParameter> {
           controller: _text,
           enabled: !widget.locked,
           keyboardType: TextInputType.number,
-          validator: (s) =>
-              p.accepts(s) ? null : AppLocalizations.of(context)!.validation,
+          validator: widget.validator,
           onChanged: widget.onChanged,
         ),
         settingsSliderOverlay(

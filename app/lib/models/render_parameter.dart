@@ -27,6 +27,7 @@ class Parameter {
   final String key, zh, en;
   final num value, minimum;
   final num? maximum;
+  String label(String languageCode) => languageCode == 'en' ? en : zh;
   bool get integer =>
       !key.startsWith('strikethrough_') &&
       key != 'ink_depth_sigma' &&
@@ -71,27 +72,58 @@ const inkParameters = [
 ];
 
 const parameters = [
-  Parameter('font_size', '字号', 'Font size', 124, minimum: 1),
+  Parameter('font_size', '字号', 'Font size', 124, minimum: 1, maximum: 2048),
   Parameter('line_spacing', '行距', 'Line spacing', 200, minimum: 1),
   Parameter('word_spacing', '字间距', 'Character spacing', 1),
   Parameter('width', '纸张宽度', 'Page width', 2481, minimum: 1),
   Parameter('height', '纸张高度', 'Page height', 3507, minimum: 1),
-  Parameter('top_margin', '上边距', 'Top margin', 50),
-  Parameter('bottom_margin', '下边距', 'Bottom margin', 50),
-  Parameter('left_margin', '左边距', 'Left margin', 50),
-  Parameter('right_margin', '右边距', 'Right margin', 50),
-  Parameter('line_spacing_sigma', '行距扰动', 'Line spacing variation', 0),
-  Parameter('font_size_sigma', '字号扰动', 'Font size variation', 2),
-  Parameter('word_spacing_sigma', '字距扰动', 'Character spacing variation', 2),
-  Parameter('perturb_x_sigma', '水平扰动', 'Horizontal variation', 3),
-  Parameter('perturb_y_sigma', '垂直扰动', 'Vertical variation', 3),
+  Parameter('top_margin', '上边距', 'Top margin', 50, maximum: 10000),
+  Parameter('bottom_margin', '下边距', 'Bottom margin', 50, maximum: 10000),
+  Parameter('left_margin', '左边距', 'Left margin', 50, maximum: 10000),
+  Parameter('right_margin', '右边距', 'Right margin', 50, maximum: 10000),
+  Parameter(
+    'line_spacing_sigma',
+    '行距扰动',
+    'Line spacing variation',
+    0,
+    maximum: 10000,
+  ),
+  Parameter(
+    'font_size_sigma',
+    '字号扰动',
+    'Font size variation',
+    2,
+    maximum: 10000,
+  ),
+  Parameter(
+    'word_spacing_sigma',
+    '字距扰动',
+    'Character spacing variation',
+    2,
+    maximum: 10000,
+  ),
+  Parameter(
+    'perturb_x_sigma',
+    '水平扰动',
+    'Horizontal variation',
+    3,
+    maximum: 10000,
+  ),
+  Parameter(
+    'perturb_y_sigma',
+    '垂直扰动',
+    'Vertical variation',
+    3,
+    maximum: 10000,
+  ),
   Parameter(
     'perturb_theta_sigma',
     '旋转扰动（弧度）',
     'Rotation variation (radians)',
     .05,
+    maximum: 10000,
   ),
-  Parameter('ink_depth_sigma', '墨色扰动', 'Ink variation', 30),
+  Parameter('ink_depth_sigma', '墨色扰动', 'Ink variation', 30, maximum: 10000),
   Parameter(
     'han_variation',
     '汉字结构变化（%）',
@@ -106,24 +138,33 @@ const parameters = [
     .005,
     maximum: 1,
   ),
-  Parameter('strikethrough_width', '删除线宽度', 'Strikethrough width', 8),
+  Parameter(
+    'strikethrough_width',
+    '删除线宽度',
+    'Strikethrough width',
+    8,
+    maximum: 10000,
+  ),
   Parameter(
     'strikethrough_length_sigma',
     '删除线长度扰动',
     'Strikethrough length variation',
     2,
+    maximum: 10000,
   ),
   Parameter(
     'strikethrough_width_sigma',
     '删除线宽度扰动',
     'Strikethrough width variation',
     2,
+    maximum: 10000,
   ),
   Parameter(
     'strikethrough_angle_sigma',
     '删除线角度扰动',
     'Strikethrough angle variation',
     2,
+    maximum: 10000,
   ),
 ];
 
