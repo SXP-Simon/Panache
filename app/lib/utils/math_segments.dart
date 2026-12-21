@@ -260,7 +260,8 @@ MathSegment? _segmentAt(
       start == 0 || RegExp(r'''[\s"'([{:：，；]''').hasMatch(text[start - 1]);
   if (!boundary && !{'h', 'f', r'\', r'$', '!', '['}.contains(c)) return null;
   final tail = text.substring(start, (start + 512).clamp(0, text.length));
-  final literal = _pathEnd(text, start, tail, boundary) ?? links.endAt(start);
+  final literal =
+      _pathEnd(text, start, tail, boundary, braceDepth) ?? links.endAt(start);
   if (literal != null) {
     return MathSegment(start, literal, text.substring(start, literal));
   }
@@ -373,20 +374,37 @@ int _matrixEnd(String text, int start) {
   return end;
 }
 
-int? _pathEnd(String text, int start, String tail, bool boundary) {
+int? _pathEnd(
+  String text,
+  int start,
+  String tail,
+  bool boundary,
+  int braceDepth,
+) {
   final url = RegExp(r'^(?:(?:https?|ftp)://|www\.)').hasMatch(tail);
-  final path =
-      RegExp(r'^[a-zA-Z]:[\\/]|^\\\\[^\s\\/]+[\\/][^\s]').hasMatch(tail) ||
-      (boundary &&
-          RegExp(
-            r'''^(?:/[^\s/]+/|\.{1,2}/)[^\s]|^(?:[\p{L}\p{N}_.-]{2,}[\\/](?=\S)(?!\*\\\*)|[\p{L}\p{N}_.-]+[\\/][^\s<>"']*\.[a-zA-Z0-9]{1,10}(?=$|[\s.,;:)]))''',
-            unicode: true,
-          ).hasMatch(tail));
-  if (url || path) {
+  final rootedPath =
+      RegExp(r'^[a-zA-Z]:[\\/]|^\\\\[^\s\\/]+[\\/][^\s]').hasMatch(tail);
+  final relativePath =
+      !url &&
+      !rootedPath &&
+      boundary &&
+      braceDepth == 0 &&
+      RegExp(
+        r'''^(?:/[^\s/]+/|\.{1,2}/)[^\s]|^(?:[\p{L}\p{N}_.][\p{L}\p{N}_.-]*[\p{L}\p{N}_.]/(?=\S)(?!\*\\\*)|[\p{L}\p{N}_.-]+[\\/][^\s<>"'{}^=]*\.[a-zA-Z0-9]{1,10}(?=$|[\s.,;:)]))''',
+        unicode: true,
+      ).hasMatch(tail);
+  if (url || rootedPath || relativePath) {
     var end = start;
     final stop = url ? RegExp(r'[\s<>，。；：！？]') : RegExp(r'''[\s<>"'，。；：！？]''');
     while (end < text.length && !stop.hasMatch(text[end])) {
       end++;
+    }
+    if (relativePath) {
+      final token = text.substring(start, end);
+      if (RegExp(r'[{}\^=\\]').hasMatch(token) &&
+          !RegExp(r'\.[a-zA-Z0-9]{1,10}[.,;:)]*$').hasMatch(token)) {
+        return null;
+      }
     }
     return end;
   }

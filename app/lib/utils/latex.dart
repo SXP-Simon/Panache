@@ -120,7 +120,7 @@ String _bareLine(String line, {required bool hasNextLine, _Conversion? conversio
 }
 
 final _bareCommand = RegExp(
-  r'\\([a-zA-Z]+|[^a-zA-Z\n])|(?<![\w])(\d*[a-zA-Z]|[0-9])((?:[_^](?:\{[^{}]*\}|[a-zA-Z0-9]))+)|(\()',
+  r'\\([a-zA-Z]+|[^a-zA-Z\n])|(?<![\w])(\d*[a-zA-Z]|[0-9])((?:[_^](?:\{[^{}]*\}|\\[a-zA-Z]+|[a-zA-Z0-9]))+|[_^](?=\{))|(\()',
 );
 
 int _commandArity(String name) {
@@ -175,7 +175,14 @@ int _commandArity(String name) {
   return one.contains(name) ? 1 : 0;
 }
 
+final _limitsModifier = RegExp(r'[ \t]*\\(?:no)?limits(?![a-zA-Z])');
+
 int _scriptsEnd(String line, int end) {
+  final limits = _limitsModifier.matchAsPrefix(line, end);
+  if (limits != null) {
+    final afterLimits = _scriptsEnd(line, limits.end);
+    return afterLimits > limits.end ? afterLimits : limits.end;
+  }
   while (end < line.length && (line[end] == '_' || line[end] == '^')) {
     final after = _argumentEnd(line, end + 1);
     if (after == end + 1) break;
@@ -230,6 +237,16 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       out.write('\n');
       cursor = end;
       continue;
+    }
+    if (match[3] != null) {
+      final afterScripts = _scriptsEnd(line, start + match[2]!.length);
+      if (afterScripts > end) {
+        end = afterScripts;
+      } else if (line[end - 1] == '_' || line[end - 1] == '^') {
+        out.write(line.substring(start, end));
+        cursor = end;
+        continue;
+      }
     }
     if (match[4] != null) {
       final after = _argumentEnd(line, start);

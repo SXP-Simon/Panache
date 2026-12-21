@@ -263,7 +263,11 @@ String _multiscript(MultiscriptsNode n, _Child child) {
   final base = child(n.base);
   final ungrouped =
       _uprightLabel(n.base, base) ||
-      RegExp(r'^(?:lim|max|min|det|sin|cos|tan|log|ln|[|]+)$').hasMatch(base);
+      RegExp(
+        r'^(?:lim|liminf|limsup|max|min|sup|inf|det|sin|cos|tan|cot|sec|csc|'
+        r'arcsin|arccos|arctan|sinh|cosh|tanh|coth|exp|log|ln|lg|arg|deg|dim|'
+        r'gcd|hom|ker|Pr|[|]+)$',
+      ).hasMatch(base);
   return '${ungrouped ? base : _group(base)}${_scripts(n.sub, n.sup, child)}';
 }
 
