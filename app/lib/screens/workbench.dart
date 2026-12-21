@@ -47,6 +47,7 @@ import '../widgets/ink_parameter_controls.dart';
 import '../widgets/workbench_information.dart';
 import '../widgets/workbench_guide.dart';
 import '../widgets/workbench_settings.dart';
+import '../widgets/settings/validation_message.dart';
 import '../widgets/workbench_shell.dart';
 import '../theme/handwriting_theme.dart';
 import '../services/updates/update_controller.dart';
@@ -610,11 +611,21 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     // Recheck before marking a revision. A stale button callback can run
     // after a file picker starts or while a rejected preview is cooling down.
     if (editingLocked || !w.generation.available) return;
-    if (!(form.currentState?.validate() ?? w.settings.valid)) {
-      notify(l.validation);
+    syncEditorText();
+    final formValid = form.currentState?.validate() ?? true;
+    final issue = w.validationIssue(pdf: pdf);
+    if (!formValid || issue != null) {
+      notify(
+        issue == null
+            ? l.validation
+            : formatSettingsIssue(
+                l,
+                Localizations.localeOf(context).languageCode,
+                issue,
+              ),
+      );
       return;
     }
-    syncEditorText();
     // PDF renders the current layout and its keyed fine edits in one request.
     if (!preview && !pdf && w.finePreviewNeedsRefresh) {
       final refreshed = await w.generate(
@@ -751,6 +762,17 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     ),
   );
 
+  String _resolvedError() {
+    if (w.error != 'validation') return w.error;
+    final issue = w.lastValidationIssue ?? w.validationIssue();
+    if (issue == null) return 'validation';
+    return formatSettingsIssue(
+      l,
+      Localizations.localeOf(context).languageCode,
+      issue,
+    );
+  }
+
   Widget workspace(bool wide, double width) => WorkbenchLayout(
     wide: wide,
     paneWidth: widget.paneWidth,
@@ -758,7 +780,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     fineFullscreen: fineFullscreen,
     keyboardVisible: keyboardVisible,
     width: width,
-    error: w.error,
+    error: _resolvedError(),
     queueWaitSeconds: w.generation.queueWaitSeconds,
     busy: editingLocked || !w.generation.available,
     generating: w.busy && !w.generation.sampling,
