@@ -472,10 +472,7 @@ impl Parameters {
         }
         crate::export_blur::finish(None, self.photo_ink_focus)?;
         if !(1. ..=2048.).contains(&self.font_size) {
-            return Err(Error::new(
-                "invalid_parameter",
-                "字号必须在 1 到 2048 之间",
-            ));
+            return Err(Error::new("invalid_parameter", "字号必须在 1 到 2048 之间"));
         }
         if !self.line_spacing.is_finite() {
             return Err(Error::new("invalid_parameter", "行距必须为有效数字"));
