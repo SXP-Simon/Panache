@@ -8,6 +8,8 @@ enum Kind {
     Han,
     Latin,
     Mark,
+    Open,
+    Close,
 }
 
 fn kind(u: &LineUnit) -> Option<Kind> {
@@ -19,6 +21,8 @@ fn kind(u: &LineUnit) -> Option<Kind> {
         Script::Han => Some(Kind::Han),
         Script::Latin => Some(Kind::Latin),
         _ if "，。；：！？、,.!?;:".contains(c) => Some(Kind::Mark),
+        _ if "（“‘《【〔〈「『([{".contains(c) => Some(Kind::Open),
+        _ if "）”’》】〕〉」』)]}".contains(c) => Some(Kind::Close),
         _ => None,
     }
 }
@@ -60,8 +64,14 @@ fn adjustment(a: &LineUnit, b: &LineUnit, p: &Parameters) -> f32 {
     let em = p.font_size;
     let (both_han, target, compression) = match (kind(a), kind(b)) {
         (Some(Kind::Han), Some(Kind::Han)) => (true, 0.34, 0.115),
-        (_, Some(Kind::Mark)) => (false, 0.075, 0.22),
-        (Some(Kind::Mark), _) => (false, 0.25, 0.56),
+        (Some(Kind::Mark | Kind::Close), Some(Kind::Open)) => (false, 0.22, 0.78),
+        (Some(Kind::Mark), Some(Kind::Close)) => (false, 0.10, 0.56),
+        (Some(Kind::Close), Some(Kind::Mark | Kind::Close)) => (false, 0.075, 0.56),
+        (Some(Kind::Open), Some(Kind::Open)) => (false, 0.075, 0.56),
+        (_, Some(Kind::Open)) => (false, 0.20, 0.56),
+        (Some(Kind::Open), _) => (false, 0.075, 0.22),
+        (_, Some(Kind::Mark | Kind::Close)) => (false, 0.075, 0.22),
+        (Some(Kind::Mark | Kind::Close), _) => (false, 0.25, 0.56),
         (Some(Kind::Latin), Some(Kind::Han)) | (Some(Kind::Han), Some(Kind::Latin)) => {
             (false, 0.19, 0.13)
         }
@@ -214,6 +224,44 @@ mod tests {
             let mut line = units("一二三");
             apply(&mut line, &p, 512);
             assert_eq!(line[1].x, 40);
+        }
+    }
+
+    #[test]
+    fn optical_spacing_tightens_opening_and_closing_brackets() {
+        let p = Parameters {
+            font_size: 40.,
+            optical_spacing: 100,
+            ..Default::default()
+        };
+        let mut line: Vec<LineUnit> = "无。（事）宇"
+            .chars()
+            .enumerate()
+            .map(|(i, c)| {
+                let mut u = sample_line().pop().unwrap();
+                u.letter = Some(c);
+                u.id = i as u32;
+                u.x = 40 * i as i32;
+                let (left, width) = match c {
+                    '。' | '）' => (2, 10),
+                    '（' => (28, 10),
+                    _ => (4, 32),
+                };
+                u.glyph.left = left;
+                u.glyph.mask = GrayImage::from_pixel(width, 32, Luma([255]));
+                u
+            })
+            .collect();
+        let gap = |line: &[LineUnit], i: usize| {
+            line[i].x + line[i].glyph.left - (line[i - 1].x + line[i - 1].glyph.right())
+        };
+        let before_period_open = gap(&line, 2);
+        let before_close_han = gap(&line, 5);
+        apply(&mut line, &p, 640);
+        assert!(gap(&line, 2) < before_period_open - 20);
+        assert!(gap(&line, 5) < before_close_han - 10);
+        for i in 1..line.len() {
+            assert!(gap(&line, i) >= 5);
         }
     }
 }
