@@ -15,19 +15,25 @@ pub struct CameraInput {
 
 impl CameraInput {
     pub fn validate(&self) -> Result<()> {
-        for (name, value) in [
-            ("camera_make", &self.camera_make),
-            ("camera_model", &self.camera_model),
-            ("camera_lens", &self.camera_lens),
+        for (label, value) in [
+            ("相机品牌", &self.camera_make),
+            ("相机型号", &self.camera_model),
+            ("镜头型号", &self.camera_lens),
         ] {
             if let Some(value) = value
                 && !valid_label(value.as_bytes())
             {
-                return Err(Error::new("invalid_parameter", name));
+                return Err(Error::new(
+                    "invalid_parameter",
+                    format!("{label}只能包含可见英文或符号，且长度不超过 96 个字符"),
+                ));
             }
         }
         if self.camera_iso == Some(0) {
-            return Err(Error::new("invalid_parameter", "camera_iso"));
+            return Err(Error::new(
+                "invalid_parameter",
+                "相机 ISO 必须是 1 到 65535 之间的整数",
+            ));
         }
         Ok(())
     }

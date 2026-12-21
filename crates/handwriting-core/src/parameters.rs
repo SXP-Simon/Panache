@@ -203,7 +203,20 @@ impl Default for Parameters {
 impl Parameters {
     pub fn from_form(f: &HashMap<String, String>) -> Result<Self> {
         let mut p = Self::default();
-        macro_rules! numbers { ($($key:ident),*) => { $(if let Some(v) = f.get(stringify!($key)) { p.$key = v.parse().map_err(|_| Error::new("invalid_parameter", stringify!($key)))?; })* }; }
+        macro_rules! numbers {
+            ($($key:ident),*) => {
+                $(
+                    if let Some(v) = f.get(stringify!($key)) {
+                        p.$key = v.parse().map_err(|_| {
+                            Error::new(
+                                "invalid_parameter",
+                                format!("{}格式无效，请输入有效数字", field_label(stringify!($key))),
+                            )
+                        })?;
+                    }
+                )*
+            };
+        }
         numbers!(
             font_size,
             line_spacing,
@@ -238,14 +251,23 @@ impl Parameters {
                 None => Ok(default),
                 Some("true") => Ok(true),
                 Some("false") => Ok(false),
-                _ => Err(Error::new("invalid_parameter", key)),
+                _ => Err(Error::new(
+                    "invalid_parameter",
+                    format!("{}参数必须是 true 或 false", field_label(key)),
+                )),
             }
         }
         if p.writing_rhythm > 100 {
-            return Err(Error::new("invalid_parameter", "writing_rhythm"));
+            return Err(Error::new(
+                "invalid_parameter",
+                "连续书写节奏必须在 0 到 100 之间",
+            ));
         }
         if p.optical_spacing > 100 {
-            return Err(Error::new("invalid_parameter", "optical_spacing"));
+            return Err(Error::new(
+                "invalid_parameter",
+                "光学字距必须在 0 到 100 之间",
+            ));
         }
         p.camera = crate::export::CameraInput {
             camera_make: f.get("camera_make").cloned(),
@@ -255,25 +277,42 @@ impl Parameters {
                 .get("camera_iso")
                 .map(|s| s.parse())
                 .transpose()
-                .map_err(|_| Error::new("invalid_parameter", "camera_iso"))?,
+                .map_err(|_| {
+                    Error::new("invalid_parameter", "相机 ISO 必须是 1 到 65535 之间的整数")
+                })?,
         };
         p.camera.validate()?;
         p.layout_style = match f.get("layout_style").map(String::as_str) {
             None | Some("standard") => LayoutStyle::Standard,
             Some("homework") => LayoutStyle::Homework,
-            _ => return Err(Error::new("invalid_parameter", "layout_style")),
+            _ => {
+                return Err(Error::new(
+                    "invalid_parameter",
+                    "排版模式无效，仅支持 standard 或 homework",
+                ));
+            }
         };
         p.math_writing_style = match f.get("math_writing_style").map(String::as_str) {
             None | Some("neat") => MathWritingStyle::Neat,
             Some("loose") => MathWritingStyle::Loose,
-            _ => return Err(Error::new("invalid_parameter", "math_writing_style")),
+            _ => {
+                return Err(Error::new(
+                    "invalid_parameter",
+                    "数学书写风格无效，仅支持 neat 或 loose",
+                ));
+            }
         };
         p.underlined = boolean(f, "isUnderlined", false)?;
         p.paper_pattern = match f.get("paper_pattern").map(String::as_str) {
             None => None,
             Some("grid") => Some(PaperPattern::Grid),
             Some("dots") => Some(PaperPattern::Dots),
-            _ => return Err(Error::new("invalid_parameter", "paper_pattern")),
+            _ => {
+                return Err(Error::new(
+                    "invalid_parameter",
+                    "底纸样式无效，仅支持 grid 或 dots",
+                ));
+            }
         };
         p.latin_font = f
             .get("latin_font_option")
@@ -282,10 +321,18 @@ impl Parameters {
         p.latin_digits = match f.get("digit_font").map(String::as_str) {
             None | Some("primary") => false,
             Some("latin") => true,
-            _ => return Err(Error::new("invalid_parameter", "digit_font")),
+            _ => {
+                return Err(Error::new(
+                    "invalid_parameter",
+                    "数字字体选项无效，仅支持 primary 或 latin",
+                ));
+            }
         };
         if !(50..=150).contains(&p.latin_font_scale) {
-            return Err(Error::new("invalid_parameter", "latin_font_scale"));
+            return Err(Error::new(
+                "invalid_parameter",
+                "英文字号比例必须在 50 到 150 之间",
+            ));
         }
         p.first_line_indent = boolean(f, "first_line_indent", false)?;
         p.monospaced = boolean(f, "monospaced", false)?;
@@ -298,9 +345,18 @@ impl Parameters {
         if let Some(value) = f.get("preview_page") {
             let page: usize = value
                 .parse()
-                .map_err(|_| Error::new("invalid_parameter", "preview_page"))?;
-            if !p.preview || p.pdf_save || !p.full_preview || page == 0 {
-                return Err(Error::new("invalid_parameter", "preview_page"));
+                .map_err(|_| Error::new("invalid_parameter", "预览页码必须是大于 0 的整数"))?;
+            if page == 0 {
+                return Err(Error::new(
+                    "invalid_parameter",
+                    "预览页码必须是大于 0 的整数",
+                ));
+            }
+            if !p.preview || p.pdf_save || !p.full_preview {
+                return Err(Error::new(
+                    "invalid_parameter",
+                    "仅在整稿图片预览模式下支持指定预览页码",
+                ));
             }
             p.preview_page = Some(page);
         }
@@ -308,12 +364,12 @@ impl Parameters {
             .get("export_blur_px")
             .map(|v| v.parse())
             .transpose()
-            .map_err(|_| Error::new("invalid_parameter", "export_blur_px"))?;
+            .map_err(|_| Error::new("invalid_parameter", "柔化半径必须是 0 到 2 之间的数字"))?;
         let gradient = f
             .get("export_blur_gradient")
             .map(|v| serde_json::from_str(v))
             .transpose()
-            .map_err(|_| Error::new("invalid_parameter", "export_blur_gradient"))?;
+            .map_err(|_| Error::new("invalid_parameter", "两点渐变柔化参数格式无效"))?;
         p.png_finish = crate::export_blur::finish(uniform, gradient)?;
         p.ink_layers = boolean(f, "ink_layers", false)?;
         p.illustration_uses_pen = boolean(f, "illustration_uses_pen", false)?;
@@ -327,101 +383,188 @@ impl Parameters {
                 .map(|json| crate::fine_edit::Adjustments::parse(json))
                 .transpose()?;
         }
-        if p.ink_opacity > 100
-            || !(-2. ..=2.).contains(&p.ink_thickness)
-            || !(0. ..=2.).contains(&p.ink_softness)
-            || (p.ink_thickness * 10.).fract() != 0.
-            || (p.ink_softness * 10.).fract() != 0.
-        {
-            return Err(Error::new("invalid_parameter", "ink_effects"));
+        if p.ink_opacity > 100 {
+            return Err(Error::new(
+                "invalid_parameter",
+                "墨色浓淡必须在 0 到 100 之间",
+            ));
+        }
+        if !(-2. ..=2.).contains(&p.ink_thickness) || (p.ink_thickness * 10.).fract() != 0. {
+            return Err(Error::new(
+                "invalid_parameter",
+                "笔画粗细必须在 -2 到 2 之间，且最多保留一位小数",
+            ));
+        }
+        if !(0. ..=2.).contains(&p.ink_softness) || (p.ink_softness * 10.).fract() != 0. {
+            return Err(Error::new(
+                "invalid_parameter",
+                "边缘柔化必须在 0 到 2 之间，且最多保留一位小数",
+            ));
         }
         p.width = f
             .get("width")
             .map(|s| s.parse::<u32>())
             .transpose()
-            .map_err(|_| Error::new("invalid_parameter", "width"))?;
+            .map_err(|_| Error::new("invalid_parameter", "纸张宽度必须是大于 0 的整数"))?;
         p.height = f
             .get("height")
             .map(|s| s.parse::<u32>())
             .transpose()
-            .map_err(|_| Error::new("invalid_parameter", "height"))?;
+            .map_err(|_| Error::new("invalid_parameter", "纸张高度必须是大于 0 的整数"))?;
         if let Some(fill) = f.get("fill") {
             let values: Vec<u8> = fill
                 .trim_matches(|c: char| c == '(' || c == ')' || c == '[' || c == ']')
                 .split(',')
                 .map(|s| s.trim().parse())
                 .collect::<std::result::Result<_, _>>()
-                .map_err(|_| Error::new("invalid_parameter", "fill"))?;
+                .map_err(|_| {
+                    Error::new(
+                        "invalid_parameter",
+                        "墨水颜色格式无效，请使用 (R, G, B) 或 (R, G, B, A)",
+                    )
+                })?;
             match values.as_slice() {
                 [v] => p.fill = [*v, *v, *v, 255],
                 [r, g, b] => p.fill = [*r, *g, *b, 255],
                 [r, g, b, a] => p.fill = [*r, *g, *b, *a],
-                _ => return Err(Error::new("invalid_parameter", "fill")),
+                _ => {
+                    return Err(Error::new(
+                        "invalid_parameter",
+                        "墨水颜色格式无效，请使用 (R, G, B) 或 (R, G, B, A)",
+                    ));
+                }
             }
         }
         Ok(p)
     }
     pub fn validate(&self, width: u32, height: u32, limits: &Limits) -> Result<()> {
-        if self
-            .preview_page
-            .is_some_and(|page| page > limits.max_pages)
+        if let Some(page) = self.preview_page
+            && page > limits.max_pages
         {
-            return Err(Error::new("page_limit", "页数超出限制"));
+            return Err(Error::new(
+                "page_limit",
+                format!("预览页码（{page}）超出上限（最多 {} 页）", limits.max_pages),
+            ));
         }
         if self.han_variation > 100 {
             return Err(Error::new(
                 "invalid_parameter",
-                "han_variation must be 0..100",
+                "汉字结构变化必须在 0 到 100 之间",
             ));
         }
         if self.photo_ink_light > 100 {
             return Err(Error::new(
                 "invalid_parameter",
-                "photo_ink_light must be 0..100",
+                "底纸透光必须在 0 到 100 之间",
+            ));
+        }
+        if self.writing_rhythm > 100 {
+            return Err(Error::new(
+                "invalid_parameter",
+                "连续书写节奏必须在 0 到 100 之间",
+            ));
+        }
+        if self.optical_spacing > 100 {
+            return Err(Error::new(
+                "invalid_parameter",
+                "光学字距必须在 0 到 100 之间",
             ));
         }
         crate::export_blur::finish(None, self.photo_ink_focus)?;
+        if !(1. ..=2048.).contains(&self.font_size) {
+            return Err(Error::new("invalid_parameter", "字号必须在 1 到 2048 之间"));
+        }
+        if !self.line_spacing.is_finite() {
+            return Err(Error::new("invalid_parameter", "行距必须为有效数字"));
+        }
+        if self.line_spacing < self.font_size {
+            return Err(Error::new(
+                "invalid_parameter",
+                format!(
+                    "行距（{}）不能小于字号（{}），请调大行距或减小字号",
+                    format_number(self.line_spacing),
+                    format_number(self.font_size),
+                ),
+            ));
+        }
+        if !self.word_spacing.is_finite() {
+            return Err(Error::new("invalid_parameter", "字间距必须为有效数字"));
+        }
+        if self.word_spacing <= -self.font_size / 2. {
+            return Err(Error::new(
+                "invalid_parameter",
+                format!(
+                    "字间距（{}）过小，必须大于负字号的一半（>{}）",
+                    format_number(self.word_spacing),
+                    format_number(-self.font_size / 2.),
+                ),
+            ));
+        }
+        if !(0. ..=1.).contains(&self.strikethrough_probability) {
+            return Err(Error::new(
+                "invalid_parameter",
+                "删除线概率必须在 0 到 1 之间",
+            ));
+        }
         let nonnegative = [
-            self.left_margin,
-            self.right_margin,
-            self.top_margin,
-            self.bottom_margin,
-            self.line_spacing_sigma,
-            self.font_size_sigma,
-            self.word_spacing_sigma,
-            self.perturb_x_sigma,
-            self.perturb_y_sigma,
-            self.perturb_theta_sigma,
-            self.strikethrough_probability,
-            self.strikethrough_length_sigma,
-            self.strikethrough_width_sigma,
-            self.strikethrough_angle_sigma,
-            self.strikethrough_width,
-            self.ink_depth_sigma,
+            ("左边距", self.left_margin),
+            ("右边距", self.right_margin),
+            ("上边距", self.top_margin),
+            ("下边距", self.bottom_margin),
+            ("行距扰动", self.line_spacing_sigma),
+            ("字号扰动", self.font_size_sigma),
+            ("字距扰动", self.word_spacing_sigma),
+            ("水平扰动", self.perturb_x_sigma),
+            ("垂直扰动", self.perturb_y_sigma),
+            ("旋转扰动", self.perturb_theta_sigma),
+            ("删除线长度扰动", self.strikethrough_length_sigma),
+            ("删除线宽度扰动", self.strikethrough_width_sigma),
+            ("删除线角度扰动", self.strikethrough_angle_sigma),
+            ("删除线宽度", self.strikethrough_width),
+            ("墨色扰动", self.ink_depth_sigma),
         ];
-        if nonnegative
-            .iter()
-            .any(|v| !v.is_finite() || *v < 0. || *v > 10000.)
-            || !self.word_spacing.is_finite()
-            || !self.font_size.is_finite()
-            || !self.line_spacing.is_finite()
-            || self.font_size < 1.
-            || self.font_size > 2048.
-            || self.writing_rhythm > 100
-            || self.line_spacing < self.font_size
-            || self.optical_spacing > 100
-            || self.strikethrough_probability > 1.
-            || self.word_spacing <= -self.font_size / 2.
-        {
-            return Err(Error::new("invalid_parameter", "参数超出范围"));
+        for (label, value) in nonnegative {
+            if !(0. ..=10000.).contains(&value) {
+                return Err(Error::new(
+                    "invalid_parameter",
+                    format!("{label}必须在 0 到 10000 之间"),
+                ));
+            }
         }
-        if width == 0 || height == 0 || u64::from(width) * u64::from(height) > limits.max_pixels {
-            return Err(Error::new("image_limit", "图片尺寸超出限制"));
+        if width == 0 || height == 0 {
+            return Err(Error::new(
+                "image_limit",
+                format!("纸张尺寸（{width}×{height}）必须大于 0"),
+            ));
         }
-        if self.left_margin + self.effective_right_margin() + self.font_size > width as f32
-            || self.top_margin + self.bottom_margin + self.line_spacing > height as f32
-        {
-            return Err(Error::new("invalid_layout", "纸张无法容纳当前字号和边距"));
+        if u64::from(width) * u64::from(height) > limits.max_pixels {
+            return Err(Error::new(
+                "image_limit",
+                format!(
+                    "纸张尺寸（{width}×{height}）超出上限，总像素不能超过 {}",
+                    limits.max_pixels,
+                ),
+            ));
+        }
+        let horizontal_needed = self.left_margin + self.effective_right_margin() + self.font_size;
+        if horizontal_needed > width as f32 {
+            return Err(Error::new(
+                "invalid_layout",
+                format!(
+                    "纸张宽度（{width}）不足，无法容纳当前左右边距与字号（至少需要 {}）",
+                    format_number(horizontal_needed.ceil()),
+                ),
+            ));
+        }
+        let vertical_needed = self.top_margin + self.bottom_margin + self.line_spacing;
+        if vertical_needed > height as f32 {
+            return Err(Error::new(
+                "invalid_layout",
+                format!(
+                    "纸张高度（{height}）不足，无法容纳当前上下边距与行距（至少需要 {}）",
+                    format_number(vertical_needed.ceil()),
+                ),
+            ));
         }
         Ok(())
     }
@@ -432,6 +575,65 @@ impl Parameters {
     // 2026-10-12：保留 Python 入口对右边距的字距补偿。
     pub fn effective_right_margin(&self) -> f32 {
         self.right_margin - self.word_spacing * 2.
+    }
+}
+
+fn format_number(value: f32) -> String {
+    if value == 0. {
+        return "0".to_string();
+    }
+    if value.fract() == 0. {
+        format!("{value:.0}")
+    } else {
+        let text = format!("{value:.3}");
+        text.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+fn field_label(key: &str) -> &str {
+    match key {
+        "font_size" => "字号",
+        "line_spacing" => "行距",
+        "word_spacing" => "字间距",
+        "left_margin" => "左边距",
+        "right_margin" => "右边距",
+        "top_margin" => "上边距",
+        "bottom_margin" => "下边距",
+        "line_spacing_sigma" => "行距扰动",
+        "writing_rhythm" => "连续书写节奏",
+        "font_size_sigma" => "字号扰动",
+        "word_spacing_sigma" => "字距扰动",
+        "optical_spacing" => "光学字距",
+        "perturb_x_sigma" => "水平扰动",
+        "perturb_y_sigma" => "垂直扰动",
+        "perturb_theta_sigma" => "旋转扰动",
+        "han_variation" => "汉字结构变化",
+        "strikethrough_probability" => "删除线概率",
+        "strikethrough_length_sigma" => "删除线长度扰动",
+        "strikethrough_width_sigma" => "删除线宽度扰动",
+        "strikethrough_angle_sigma" => "删除线角度扰动",
+        "strikethrough_width" => "删除线宽度",
+        "ink_depth_sigma" => "墨色扰动",
+        "ink_opacity" => "墨色浓淡",
+        "ink_thickness" => "笔画粗细",
+        "ink_softness" => "边缘柔化",
+        "latin_font_scale" => "英文字号比例",
+        "seed" => "随机种子",
+        "isUnderlined" => "横线开关",
+        "first_line_indent" => "段首空两格",
+        "monospaced" => "中英文等宽",
+        "background_ruled" => "底纸横线",
+        "enableEnglishSpacing" => "英文间距",
+        "grid_layout" => "网格排版",
+        "preview" => "预览模式",
+        "full_preview" => "整稿预览",
+        "pdf_save" => "PDF 导出",
+        "ink_layers" => "墨迹分层",
+        "illustration_uses_pen" => "插图笔迹",
+        "hand_drawn_tables" => "手绘格线",
+        "transparent_background" => "透明背景",
+        "fine_edit" => "精细编辑",
+        other => other,
     }
 }
 
@@ -519,5 +721,64 @@ mod tests {
             Parameters::from_form(&form).unwrap_err().code,
             "invalid_parameter"
         );
+    }
+
+    #[test]
+    fn validate_reports_specific_parameter_and_layout_reasons() {
+        let limits = Limits::default();
+
+        let line_too_small = Parameters {
+            font_size: 124.,
+            line_spacing: 100.,
+            ..Parameters::default()
+        };
+        let err = line_too_small.validate(2481, 3507, &limits).unwrap_err();
+        assert_eq!(err.code, "invalid_parameter");
+        assert!(err.message.contains("行距（100）"), "{}", err.message);
+        assert!(err.message.contains("字号（124）"), "{}", err.message);
+
+        let word_too_small = Parameters {
+            font_size: 100.,
+            word_spacing: -50.,
+            ..Parameters::default()
+        };
+        let err = word_too_small.validate(2481, 3507, &limits).unwrap_err();
+        assert_eq!(err.code, "invalid_parameter");
+        assert!(err.message.contains("字间距"), "{}", err.message);
+
+        let margin_too_large = Parameters {
+            left_margin: 10001.,
+            ..Parameters::default()
+        };
+        let err = margin_too_large.validate(2481, 3507, &limits).unwrap_err();
+        assert_eq!(err.code, "invalid_parameter");
+        assert!(err.message.contains("左边距"), "{}", err.message);
+        assert!(err.message.contains("10000"), "{}", err.message);
+
+        let narrow_page = Parameters {
+            font_size: 120.,
+            left_margin: 200.,
+            right_margin: 200.,
+            ..Parameters::default()
+        };
+        let err = narrow_page.validate(400, 3507, &limits).unwrap_err();
+        assert_eq!(err.code, "invalid_layout");
+        assert!(err.message.contains("纸张宽度（400）"), "{}", err.message);
+
+        let short_page = Parameters {
+            line_spacing: 200.,
+            top_margin: 150.,
+            bottom_margin: 150.,
+            ..Parameters::default()
+        };
+        let err = short_page.validate(2481, 400, &limits).unwrap_err();
+        assert_eq!(err.code, "invalid_layout");
+        assert!(err.message.contains("纸张高度（400）"), "{}", err.message);
+
+        let mut form = HashMap::new();
+        form.insert("ink_thickness".into(), "2.5".into());
+        let err = Parameters::from_form(&form).unwrap_err();
+        assert_eq!(err.code, "invalid_parameter");
+        assert!(err.message.contains("笔画粗细"), "{}", err.message);
     }
 }

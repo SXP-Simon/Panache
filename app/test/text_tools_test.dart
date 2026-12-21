@@ -101,8 +101,39 @@ void main() {
     expect(settings.valid, isTrue);
     settings.values['strikethrough_probability'] = '2';
     expect(settings.valid, isFalse);
+    expect(settings.firstIssue()?.kind, SettingsIssueKind.parameterRange);
+    expect(settings.firstIssue()?.parameter?.key, 'strikethrough_probability');
     settings.values['strikethrough_probability'] = '0';
     settings.values['width'] = '20';
     expect(settings.valid, isFalse);
+    expect(settings.firstIssue()?.kind, SettingsIssueKind.widthTooSmall);
+  });
+  test('参数校验明确区分行距小于字号、范围越界与纸张空间不足', () {
+    final settings = Settings();
+    settings.values['font_size'] = '124';
+    settings.values['line_spacing'] = '100';
+    final lineIssue = settings.firstIssue();
+    expect(lineIssue?.kind, SettingsIssueKind.lineSpacingTooSmall);
+    expect(lineIssue?.actual, 100);
+    expect(lineIssue?.requiredMin, 124);
+    expect(
+      settings
+          .issueForParameter(
+            parameters.singleWhere((p) => p.key == 'line_spacing'),
+            '100',
+          )
+          ?.kind,
+      SettingsIssueKind.lineSpacingTooSmall,
+    );
+
+    settings.values['line_spacing'] = '200';
+    settings.values['font_size'] = '2049';
+    expect(settings.firstIssue()?.kind, SettingsIssueKind.parameterRange);
+    expect(settings.firstIssue()?.parameter?.key, 'font_size');
+
+    settings.values['font_size'] = '124';
+    settings.values['height'] = '250';
+    expect(settings.firstIssue()?.kind, SettingsIssueKind.heightTooSmall);
+    expect(settings.firstIssue(hasBackground: true), isNull);
   });
 }

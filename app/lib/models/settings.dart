@@ -8,6 +8,35 @@ enum PaperStyle { blank, ruled, grid, dots }
 
 enum MathWritingStyle { neat, loose }
 
+enum SettingsIssueKind {
+  emptyText,
+  missingFont,
+  parameterRange,
+  lineSpacingTooSmall,
+  widthTooSmall,
+  heightTooSmall,
+  invalidCamera,
+  invalidPngBlur,
+}
+
+class SettingsValidationIssue {
+  const SettingsValidationIssue(
+    this.kind, {
+    this.parameter,
+    this.fieldKey,
+    this.actual,
+    this.requiredMin,
+    this.available,
+  });
+
+  final SettingsIssueKind kind;
+  final Parameter? parameter;
+  final String? fieldKey;
+  final num? actual;
+  final num? requiredMin;
+  final num? available;
+}
+
 class Settings {
   Settings();
   PngBlur pngBlur = PngBlur();
@@ -210,13 +239,96 @@ class Settings {
     latinDigits = json['digit_font'] == 'latin';
   }
 
-  bool get valid =>
-      camera.entries.every((e) => validCameraValue(e.key, e.value)) &&
-      parameters.every((p) => p.accepts(values[p.key])) &&
-      num.parse(values['left_margin']!) + num.parse(values['right_margin']!) <
-          num.parse(values['width']!) &&
-      num.parse(values['top_margin']!) + num.parse(values['bottom_margin']!) <
-          num.parse(values['height']!);
+  SettingsValidationIssue? firstIssue({bool hasBackground = false}) {
+    for (final entry in camera.entries) {
+      if (!validCameraValue(entry.key, entry.value)) {
+        return SettingsValidationIssue(
+          SettingsIssueKind.invalidCamera,
+          fieldKey: entry.key,
+        );
+      }
+    }
+    for (final p in parameters) {
+      if (!p.accepts(values[p.key])) {
+        return SettingsValidationIssue(
+          SettingsIssueKind.parameterRange,
+          parameter: p,
+        );
+      }
+    }
+    final fontSize = num.parse(values['font_size']!);
+    final lineSpacing = num.parse(values['line_spacing']!);
+    if (lineSpacing < fontSize) {
+      return SettingsValidationIssue(
+        SettingsIssueKind.lineSpacingTooSmall,
+        actual: lineSpacing,
+        requiredMin: fontSize,
+      );
+    }
+    if (!hasBackground) {
+      final width = num.parse(values['width']!);
+      final height = num.parse(values['height']!);
+      final leftMargin = num.parse(values['left_margin']!);
+      final rightMargin = num.parse(values['right_margin']!);
+      final topMargin = num.parse(values['top_margin']!);
+      final bottomMargin = num.parse(values['bottom_margin']!);
+      final wordSpacing = num.parse(values['word_spacing']!);
+      final horizontalNeeded =
+          leftMargin + (rightMargin - wordSpacing * 2) + fontSize;
+      if (leftMargin + rightMargin >= width || horizontalNeeded > width) {
+        final minWidth = horizontalNeeded > leftMargin + rightMargin
+            ? horizontalNeeded.ceil()
+            : (leftMargin + rightMargin).ceil() + 1;
+        return SettingsValidationIssue(
+          SettingsIssueKind.widthTooSmall,
+          available: width,
+          requiredMin: minWidth,
+        );
+      }
+      final verticalNeeded = topMargin + bottomMargin + lineSpacing;
+      if (topMargin + bottomMargin >= height || verticalNeeded > height) {
+        return SettingsValidationIssue(
+          SettingsIssueKind.heightTooSmall,
+          available: height,
+          requiredMin: verticalNeeded.ceil(),
+        );
+      }
+    }
+    return null;
+  }
+
+  SettingsValidationIssue? issueForParameter(Parameter p, String? raw) {
+    if (!p.accepts(raw)) {
+      return SettingsValidationIssue(
+        SettingsIssueKind.parameterRange,
+        parameter: p,
+      );
+    }
+    if (p.key == 'line_spacing') {
+      final fontSize = num.tryParse(values['font_size'] ?? '');
+      final lineSpacing = num.parse(raw!);
+      if (fontSize != null && fontSize >= 1 && lineSpacing < fontSize) {
+        return SettingsValidationIssue(
+          SettingsIssueKind.lineSpacingTooSmall,
+          actual: lineSpacing,
+          requiredMin: fontSize,
+        );
+      }
+    } else if (p.key == 'font_size') {
+      final lineSpacing = num.tryParse(values['line_spacing'] ?? '');
+      final fontSize = num.parse(raw!);
+      if (lineSpacing != null && lineSpacing >= 1 && lineSpacing < fontSize) {
+        return SettingsValidationIssue(
+          SettingsIssueKind.lineSpacingTooSmall,
+          actual: lineSpacing,
+          requiredMin: fontSize,
+        );
+      }
+    }
+    return null;
+  }
+
+  bool get valid => firstIssue() == null;
 
   Map<String, String> form(
     String text, {

@@ -134,10 +134,29 @@ class Workspace extends ChangeNotifier {
   String get phase => generation.phase;
   set phase(String value) => generation.phase = value;
   String get error => generation.error;
+  SettingsValidationIssue? lastValidationIssue;
   set error(String value) {
+    if (value != 'validation') lastValidationIssue = null;
     generation.error = value;
     generation.errorCode = null;
     generation.queueWaitSeconds = null;
+  }
+
+  SettingsValidationIssue? validationIssue({bool pdf = false}) {
+    if (text.trim().isEmpty) {
+      return const SettingsValidationIssue(SettingsIssueKind.emptyText);
+    }
+    if (fontFile == null && settings.font == null) {
+      return const SettingsValidationIssue(SettingsIssueKind.missingFont);
+    }
+    if (settings.firstIssue(hasBackground: background != null)
+        case final issue?) {
+      return issue;
+    }
+    if (!pdf && api.supportsPngBlur && !settings.pngBlur.valid) {
+      return const SettingsValidationIssue(SettingsIssueKind.invalidPngBlur);
+    }
+    return null;
   }
 
   String get taskId => generation.taskId;
@@ -503,16 +522,16 @@ class Workspace extends ChangeNotifier {
         (retryAt != null && DateTime.now().isBefore(retryAt!))) {
       return false;
     }
-    if (text.trim().isEmpty ||
-        !settings.valid ||
-        (!pdf && api.supportsPngBlur && !settings.pngBlur.valid) ||
-        (fontFile == null && settings.font == null)) {
+    final issue = validationIssue(pdf: pdf);
+    if (issue != null) {
       if (!live) {
+        lastValidationIssue = issue;
         error = 'validation';
         emit();
       }
       return false;
     }
+    lastValidationIssue = null;
     final revision = _editRevision;
     final fields = settings.form(
       expandImages(text, images),
