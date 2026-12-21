@@ -54,4 +54,44 @@ void main() {
     expect(cleanMarkdown('正文\n```text\n   - literal\n```'), '正文\n   - literal');
     expect(convertLatex(r'原样：\left(x^2'), r'原样：\left(x²');
   });
+
+  test('裸公式不被误判为路径，支持 limits、命令上下标与常用三角算子幂', () {
+    final samples = <String, String>{
+      r'=\frac{\frac{x}{2x-1}}{1-\frac{x}{2x-1}}':
+          '=((x)/(2x-1))/(1-(x)/(2x-1))',
+      r'(7) \lim\limits_{x\to 2}\frac{\cos\frac{\pi}{x}}{2-\sqrt{2x}}':
+          '(7)lim_(x→2) (cos (π)/(x))/(2-√(2x))',
+      r'2-\sqrt{4+2t}=2-2\sqrt{1+\frac{t}{2}}\sim 2\left(-\frac{t}{4}\right)=-\frac{t}{2}':
+          '2-√(4+2t)=2-2√(1+(t)/(2))~2(-(t)/(4))=-(t)/(2)',
+      r'\text{原式}=\lim_{t\to 0}\frac{\pi t/4}{-t/2}=-\frac{\pi}{2}':
+          '原式=lim_(t→0) (πt/4)/(-t/2)=-(π)/(2)',
+      r'(2) \lim\limits_{x\to 0}(\cos x)^{1+\cot^2 x}':
+          '(2)lim_(x→0)(cos x)^(1+cot² x)',
+      r'解： 1+\cot^2 x=\csc^2 x=\frac{1}{\sin^2 x}，属于 1^\infty 型。':
+          '解： 1+cot² x=csc² x=(1)/(sin² x)，属于 1^(∞) 型。',
+      r'因为 \ln\cos x=\ln[1+(\cos x-1)]\sim \cos x-1\sim -\frac{1}{2}x^2，且 \sin^2 x\sim x^2，所以：':
+          '因为 lncos x=ln[1+(cos x-1)]~ cos x-1~ -½x²，且 sin² x~ x²，所以：',
+      r'=\exp\left(-\frac{1}{2}\right)=e^{-1/2}':
+          '=exp(-½)=e^(-1/2)',
+      r'9. 求极限 \lim\limits_{x\to+\infty}\frac{\ln(1+2^x)}{\ln(1+3^x)}。':
+          '9. 求极限 lim_(x→+∞)(ln(1+2ˣ))/(ln(1+3ˣ))。',
+      r'11. 求极限 \lim\limits_{x\to\infty}\left(\frac{2^x+3^x}{2}\right)^{\frac{1}{x}}。':
+          '11. 求极限 lim_(x→∞)((2ˣ+3ˣ)/(2))^((1)/(x))。',
+      r'(1) y = (x-2\sqrt{x})^4':
+          '(1)y=(x-2√(x))⁴',
+      r"解：y' = 4(x-2\sqrt{x})^3\cdot\left(1-\frac{1}{\sqrt{x}}\right) = \frac{4(\sqrt{x}-1)(x-2\sqrt{x})^3}{\sqrt{x}}":
+          "解：y' = 4(x-2√(x))³·(1-(1)/(√(x))) = (4(√(x)-1)(x-2√(x))³)/(√(x))",
+    };
+    for (final entry in samples.entries) {
+      final converted = convertLatex(entry.key);
+      expect(converted, isNot(contains(r'\')), reason: entry.key);
+      expect(converted, entry.value, reason: entry.key);
+      expect(convertLatex(cleanMarkdown(entry.key)), entry.value, reason: entry.key);
+    }
+    // 常规文件路径继续保留字面，不误转为公式。
+    expect(
+      convertLatex(r'参见 docs\readme.md、src/foo_bar 和 C:\new\alpha.txt'),
+      r'参见 docs\readme.md、src/foo_bar 和 C:\new\alpha.txt',
+    );
+  });
 }
