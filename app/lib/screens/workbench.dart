@@ -892,6 +892,18 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       return true;
     },
     unconvertedTexSpans: _unconvertedTexSpans,
+    onCopyUnconvertedTexAiPrompt: () {
+      final prompt = buildUnconvertedTexAiPrompt(
+        editor.text,
+        _unconvertedTexSpans,
+        chinese: Localizations.localeOf(context).languageCode != 'en',
+      );
+      unawaited(
+        Clipboard.setData(ClipboardData(text: prompt)).then((_) {
+          if (mounted) notify(l.unconvertedTexAiPromptCopied);
+        }),
+      );
+    },
     onJumpToUnconvertedTex: (span) {
       final len = editor.text.length;
       final start = span.start.clamp(0, len);

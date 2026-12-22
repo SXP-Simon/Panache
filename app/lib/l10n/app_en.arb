@@ -1,5 +1,5 @@
 {
-  "unconvertedTexBannerTitle": "{count} unconverted TeX snippet(s) remain — tap a chip to jump and inspect:",
+  "unconvertedTexBannerTitle": "{count} unconverted TeX snippet(s) remain",
   "@unconvertedTexBannerTitle": {
     "placeholders": {
       "count": {
@@ -7,6 +7,13 @@
       }
     }
   },
+  "unconvertedTexCopyAiPrompt": "Copy prompt for AI",
+  "unconvertedTexAiPromptCopied": "Copied fix prompt and context—paste it to your AI assistant, then paste the result back.",
+  "unconvertedTexFixHintPrefix": "Suggested fix: ",
+  "unconvertedTexHintEnv": "replace unsupported environments with aligned / cases or plain lines",
+  "unconvertedTexHintCommand": "expand custom macros into standard LaTeX or readable symbols",
+  "unconvertedTexHintDelimiter": "pair or remove unmatched $ / $$ delimiters",
+  "unconvertedTexChipHint": "Tap a tag to jump to it in the editor:",
   "unconvertedTexDismiss": "Dismiss",
   "unconvertedTexMoreCount": "+{count} more",
   "@unconvertedTexMoreCount": {

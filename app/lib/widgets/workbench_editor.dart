@@ -52,6 +52,7 @@ class WorkbenchEditor extends StatelessWidget {
     this.preparationStopping = false,
     this.onStopPreparation,
     this.unconvertedTexSpans = const [],
+    this.onCopyUnconvertedTexAiPrompt,
     this.onJumpToUnconvertedTex,
     this.onDismissUnconvertedTex,
   });
@@ -72,6 +73,7 @@ class WorkbenchEditor extends StatelessWidget {
   final bool texPackagesLocked;
   final VoidCallback? onOpenTexPackages, onOpenTexGuide;
   final List<UnconvertedTexSpan> unconvertedTexSpans;
+  final VoidCallback? onCopyUnconvertedTexAiPrompt;
   final ValueChanged<UnconvertedTexSpan>? onJumpToUnconvertedTex;
   final VoidCallback? onDismissUnconvertedTex;
 
@@ -79,11 +81,21 @@ class WorkbenchEditor extends StatelessWidget {
     final colors = theme.colorScheme;
     final shown = unconvertedTexSpans.take(6).toList();
     final extra = unconvertedTexSpans.length - shown.length;
+    final kinds = unconvertedTexKinds(unconvertedTexSpans);
+    final hints = <String>[
+      if (kinds.contains(UnconvertedTexKind.unknownEnvironment))
+        l.unconvertedTexHintEnv,
+      if (kinds.contains(UnconvertedTexKind.unknownCommand))
+        l.unconvertedTexHintCommand,
+      if (kinds.contains(UnconvertedTexKind.unmatchedDelimiter))
+        l.unconvertedTexHintDelimiter,
+    ];
+    final sep = l.localeName.startsWith('zh') ? '；' : '; ';
     return Container(
       key: const ValueKey('unconverted-tex-banner'),
       width: double.infinity,
       margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
       decoration: BoxDecoration(
         color: colors.tertiaryContainer.withValues(alpha: 0.52),
         border: Border.all(
@@ -112,7 +124,7 @@ class WorkbenchEditor extends StatelessWidget {
                   l.unconvertedTexBannerTitle(unconvertedTexSpans.length),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: colors.onTertiaryContainer,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
@@ -128,6 +140,35 @@ class WorkbenchEditor extends StatelessWidget {
                 ),
             ],
           ),
+          if (hints.isNotEmpty)
+            Text(
+              '${l.unconvertedTexFixHintPrefix}${hints.join(sep)}',
+              key: const ValueKey('unconverted-tex-fix-hints'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onTertiaryContainer,
+                height: 1.35,
+              ),
+            ),
+          if (onCopyUnconvertedTexAiPrompt != null)
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilledButton.tonalIcon(
+                  key: const ValueKey('copy-unconverted-tex-ai-prompt'),
+                  onPressed: locked ? null : onCopyUnconvertedTexAiPrompt,
+                  icon: const Icon(Icons.auto_awesome_outlined, size: 17),
+                  label: Text(l.unconvertedTexCopyAiPrompt),
+                ),
+                Text(
+                  l.unconvertedTexChipHint,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onTertiaryContainer.withValues(alpha: 0.85),
+                  ),
+                ),
+              ],
+            ),
           Wrap(
             spacing: 6,
             runSpacing: 6,

@@ -141,25 +141,38 @@ void main() {
         theme: handwritingTheme(Brightness.light),
         home: Scaffold(
           body: StatefulBuilder(
-            builder: (context, setState) => WorkbenchEditor(
-              controller: controller,
-              focusNode: focusNode,
-              undo: undo,
-              locked: false,
-              toolbar: const SizedBox(height: 36, child: Text('工具栏')),
-              images: const {},
-              onChanged: (_) {},
-              unconvertedTexSpans: currentSpans,
-              onJumpToUnconvertedTex: (span) {
-                controller.selection = TextSelection(
-                  baseOffset: span.start,
-                  extentOffset: span.end,
-                );
-                focusNode.requestFocus();
-              },
-              onDismissUnconvertedTex: () =>
-                  setState(() => currentSpans = const []),
-            ),
+            builder: (context, setState) {
+              return WorkbenchEditor(
+                controller: controller,
+                focusNode: focusNode,
+                undo: undo,
+                locked: false,
+                toolbar: const SizedBox(height: 36, child: Text('工具栏')),
+                images: const {},
+                onChanged: (_) {},
+                unconvertedTexSpans: currentSpans,
+                onCopyUnconvertedTexAiPrompt: () {
+                  final prompt = buildUnconvertedTexAiPrompt(
+                    controller.text,
+                    currentSpans,
+                  );
+                  expect(prompt, contains(currentSpans.first.snippet));
+                  expect(prompt, contains('标准基础 LaTeX'));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('copied-ai-prompt')),
+                  );
+                },
+                onJumpToUnconvertedTex: (span) {
+                  controller.selection = TextSelection(
+                    baseOffset: span.start,
+                    extentOffset: span.end,
+                  );
+                  focusNode.requestFocus();
+                },
+                onDismissUnconvertedTex: () =>
+                    setState(() => currentSpans = const []),
+              );
+            },
           ),
         ),
       ),
@@ -167,6 +180,16 @@ void main() {
     await t.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('unconverted-tex-banner')), findsOneWidget);
+    expect(find.byKey(const ValueKey('unconverted-tex-fix-hints')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('copy-unconverted-tex-ai-prompt')),
+      findsOneWidget,
+    );
+
+    await t.tap(find.byKey(const ValueKey('copy-unconverted-tex-ai-prompt')));
+    await t.pumpAndSettle();
+    expect(find.text('copied-ai-prompt'), findsOneWidget);
+
     await t.tap(find.byKey(const ValueKey('unconverted-tex-chip-0')));
     await t.pumpAndSettle();
 
@@ -185,6 +208,77 @@ void main() {
     expect(find.byKey(const ValueKey('unconverted-tex-banner')), findsNothing);
   });
 
+  test('buildUnconvertedTexAiPrompt includes categorized rules and context in zh and en', () {
+    const sample =
+        '1. 已知 \\mycustom{a,b} 与 \\begin{unknownenv} x \\end{unknownenv}，多余 \\[ 未闭合。';
+    final spans = findUnconvertedTexSpans(sample);
+    final zh = buildUnconvertedTexAiPrompt(sample, spans, chinese: true);
+    expect(zh, contains(r'\mycustom{a,b}'));
+    expect(zh, contains(r'\begin{unknownenv}'));
+    expect(zh, contains('aligned'));
+    expect(zh, contains('标准基础 LaTeX'));
+    expect(zh, contains('定界符'));
+    expect(zh, contains(sample));
+
+    final en = buildUnconvertedTexAiPrompt(sample, spans, chinese: false);
+    expect(en, contains(r'\mycustom{a,b}'));
+    expect(en, contains('aligned'));
+    expect(en, contains('unmatched math delimiters'));
+    expect(en, contains(sample));
+  });
+
+  testWidgets('unconverted-TeX AI banner fits narrow 320px @ 2.0x text scale without overflow', (t) async {
+    const sample = '结果 \\mycustom{a,b} 与 \\begin{unknownenv} x \\end{unknownenv}';
+    final spans = findUnconvertedTexSpans(sample);
+    final controller = TextEditingController(text: sample);
+    final focusNode = FocusNode();
+    final undo = UndoHistoryController();
+    addTearDown(controller.dispose);
+    addTearDown(focusNode.dispose);
+    addTearDown(undo.dispose);
+
+    t.view.devicePixelRatio = 1.0;
+    t.view.physicalSize = const Size(320, 800);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.view.resetPhysicalSize);
+
+    await t.pumpWidget(
+      MaterialApp(
+        locale: const Locale('zh'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        theme: handwritingTheme(Brightness.light),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: const TextScaler.linear(2.0),
+          ),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: WorkbenchEditor(
+            controller: controller,
+            focusNode: focusNode,
+            undo: undo,
+            locked: false,
+            toolbar: const SizedBox(height: 36),
+            images: const {},
+            onChanged: (_) {},
+            unconvertedTexSpans: spans,
+            onCopyUnconvertedTexAiPrompt: () {},
+            onJumpToUnconvertedTex: (_) {},
+            onDismissUnconvertedTex: () {},
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    expect(
+      find.byKey(const ValueKey('copy-unconverted-tex-ai-prompt')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('capture visual screenshots for Track 7 unconverted-TeX banner', (t) async {
     final outDir = Platform.environment['TRACK7_CAPTURE_DIR'];
     if (outDir == null || outDir.isEmpty) return;
@@ -195,13 +289,14 @@ void main() {
         '1. 已自动转换的常见公式：\n'
         '   (x)/(y) = √(x)，sin² x + cos² x = 1，[x+1]²，dx²，\n'
         '   ∑_(1 ≤ i ≤ n, i ≠ j) aᵢ，⟦ cases: (1)/(x)  x > 0 ; 0  x = 0 ⟧\n\n'
-        '2. 无法自动转换的自定义宏与未知环境（点击上方标签可直接选中定位）：\n'
+        '2. 无法自动转换的自定义宏与未知环境：\n'
         '   结果记作 \\mycustom{a,b}，并在 \\begin{unknownenv} x + y \\end{unknownenv} 中验证。';
     final spans = findUnconvertedTexSpans(sample);
 
-    for (final (name, theme) in [
-      ('track7_banner_light.png', handwritingTheme(Brightness.light)),
-      ('track7_banner_dark.png', handwritingTheme(Brightness.dark)),
+    for (final (name, theme, size) in [
+      ('track7_banner_light.png', handwritingTheme(Brightness.light), const Size(1080, 1080)),
+      ('track7_banner_dark.png', handwritingTheme(Brightness.dark), const Size(1080, 1080)),
+      ('track7_banner_mobile.png', handwritingTheme(Brightness.light), const Size(585, 1170)),
     ]) {
       final controller = TextEditingController(text: sample);
       final focusNode = FocusNode();
@@ -212,7 +307,7 @@ void main() {
       );
       final boundaryKey = GlobalKey();
       t.view.devicePixelRatio = 1.5;
-      t.view.physicalSize = const Size(1080, 960);
+      t.view.physicalSize = size;
       addTearDown(t.view.resetDevicePixelRatio);
       addTearDown(t.view.resetPhysicalSize);
 
@@ -228,7 +323,7 @@ void main() {
             key: boundaryKey,
             child: Scaffold(
               body: Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(14),
                 child: WorkbenchEditor(
                   controller: controller,
                   focusNode: focusNode,
@@ -252,6 +347,7 @@ void main() {
                   images: const {},
                   onChanged: (_) {},
                   unconvertedTexSpans: spans,
+                  onCopyUnconvertedTexAiPrompt: () {},
                   onJumpToUnconvertedTex: (_) {},
                   onDismissUnconvertedTex: () {},
                 ),
@@ -280,3 +376,4 @@ void main() {
     }
   });
 }
+

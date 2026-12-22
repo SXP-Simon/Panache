@@ -1,5 +1,5 @@
 {
-  "unconvertedTexBannerTitle": "还有 {count} 处公式代码未转换，点一下标签可直接定位修改：",
+  "unconvertedTexBannerTitle": "还有 {count} 处公式代码未转换",
   "@unconvertedTexBannerTitle": {
     "placeholders": {
       "count": {
@@ -7,6 +7,13 @@
       }
     }
   },
+  "unconvertedTexCopyAiPrompt": "复制给 AI 修改",
+  "unconvertedTexAiPromptCopied": "已复制修改建议与原文片段，直接粘贴给 AI 改好后再贴回来就行。",
+  "unconvertedTexFixHintPrefix": "修改建议：",
+  "unconvertedTexHintEnv": "把未知环境改写成 aligned / cases 或拆成普通行",
+  "unconvertedTexHintCommand": "把自定义宏或生僻命令展开为常见标准公式或普通文字",
+  "unconvertedTexHintDelimiter": "补齐成对的 $ / $$ 或删掉多余未闭合的符号",
+  "unconvertedTexChipHint": "点下方标签也可直接定位原文：",
   "unconvertedTexDismiss": "知道了",
   "unconvertedTexMoreCount": "其余 {count} 处",
   "@unconvertedTexMoreCount": {
