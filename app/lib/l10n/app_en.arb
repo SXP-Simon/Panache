@@ -1,4 +1,6 @@
 {
+  "latinFlowLabel": "Letter & digit rhythm",
+  "latinFlowHint": "Let English letters in a word or digits in a number share a slant and rhythm while varying repeated shapes. Try 45–65%, or set to 0 to turn off. Skipped in monospaced and grid layouts.",
   "multiPaperAdd": "Add rotation sheet",
   "multiPaperHint": "Upload 2–4 photos of the same notebook to cycle across exported pages so creases and lighting never look cloned.",
   "multiPaperSheetLabel": "Sheet {index}",
