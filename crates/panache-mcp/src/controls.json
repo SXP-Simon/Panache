@@ -47,6 +47,7 @@
     "writing_rhythm": {"type":"integer","min":0,"max":100,"default":0,"unit":"%","description":"Add correlated baseline and spacing changes within runs of Chinese characters. Reset at punctuation and line breaks. Keeps line breaks. Skips monospaced and grid layouts. Zero disables it. Null restores the creation value."},
     "line_spacing_sigma": {"type":"number","min":0,"max":100,"unit":"px"},
     "font_size_sigma": {"type":"number","min":0,"max":100,"unit":"px"},
+    "latin_flow": {"type":"integer","min":0,"max":100,"unit":"%","default":0,"description":"Vary the shapes of ASCII letters and digits with shared slant and movement within words and numbers. Try 65 with a fixed seed. Skips monospaced and grid layouts. Zero disables it."},
     "han_variation": {"type":"integer","min":0,"max":100,"unit":"%","default":0,"description":"Vary the internal proportions of standalone Han characters without changing their advance. Try 60 with a fixed seed. Very small or narrow glyphs are protected. Zero keeps the original outlines."},
     "end_of_line_squeeze": {"type":"integer","min":0,"max":100,"unit":"%","default":0,"description":"Gently tighten trailing character spacing near the right margin to avoid awkward orphan wraps. Skips rigid math, tables, monospaced, and grid layouts. Zero disables it."},
     "word_spacing_sigma": {"type":"number","min":0,"max":100,"unit":"px"},

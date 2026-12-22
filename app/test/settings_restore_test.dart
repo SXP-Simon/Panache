@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/models/settings.dart';
 
 void main() {
-  for (final key in ['han_variation', 'end_of_line_squeeze']) {
+  for (final key in ['han_variation', 'latin_flow', 'end_of_line_squeeze']) {
     test('$key is opt-in, bounded and saved with the draft', () {
       final field = parameters.singleWhere((p) => p.key == key);
       final settings = Settings.notebook()..restore({});

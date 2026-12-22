@@ -4,9 +4,11 @@ use crate::{Error, Parameters, Result, text::Node};
 use image::{GrayImage, Luma};
 use std::collections::HashMap;
 mod circled;
+pub(super) mod flow;
 mod fraction;
 mod gesture;
 mod han;
+mod lettering;
 use gesture::PenGesture;
 mod pen;
 mod pressure;
@@ -195,13 +197,19 @@ impl<'a> Glyphs<'a> {
         if c == '\u{3000}' {
             return Ok(Glyph::empty(size));
         }
+        let (size, uses_latin) = self.glyph_size(c, size);
+        self.glyph_at_size(c, size, uses_latin)
+    }
+    fn glyph_size(&self, c: char, size: f32) -> (f32, bool) {
         let uses_latin = c.is_ascii_alphabetic() || (self.latin_digits && c.is_ascii_digit());
         let size = if uses_latin {
             size * self.latin_scale
         } else {
             size
         };
-        let size = size.clamp(1., 2048.).round();
+        (size.clamp(1., 2048.).round(), uses_latin)
+    }
+    fn glyph_at_size(&mut self, c: char, size: f32, uses_latin: bool) -> Result<Glyph> {
         let gesture = self.character_gesture(c);
         let key = (c, size as u32, gesture);
         if let Some(g) = self.cache.get(&key) {

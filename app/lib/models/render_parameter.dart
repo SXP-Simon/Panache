@@ -132,6 +132,13 @@ const parameters = [
     maximum: 100,
   ),
   Parameter(
+    'latin_flow',
+    '英数字书写节奏（%）',
+    'Letter and digit rhythm (%)',
+    0,
+    maximum: 100,
+  ),
+  Parameter(
     'end_of_line_squeeze',
     '行尾自动挤字（%）',
     'End-of-line squeeze (%)',
