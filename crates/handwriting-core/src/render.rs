@@ -59,7 +59,7 @@ struct LineUnit {
     align_to_rulings: bool,
     x: i32,
     dy: i32,
-    break_after: bool,
+    break_after: homework::BreakPriority,
     id: u32,
     source: Option<[u32; 2]>,
     fine_parts: Option<fine::Parts>,
@@ -659,7 +659,7 @@ fn render_planes(
                     && homework::break_before(unit)
                     && let Some(previous) = pages.line.last_mut()
                 {
-                    previous.break_after = true;
+                    previous.break_after = previous.break_after.max(homework::BreakPriority::Math);
                 }
                 let usable_height = h as f32 - p.top_margin - p.bottom_margin;
                 let cell = fixed_cell(unit, p);
@@ -710,7 +710,11 @@ fn render_planes(
                         && (p.background_ruled || p.underlined || p.paper_pattern.is_some()),
                     x: x.round() as i32,
                     dy,
-                    break_after: homework_mode && homework::break_after(unit),
+                    break_after: if homework_mode {
+                        homework::break_after_priority(&units, i)
+                    } else {
+                        homework::BreakPriority::None
+                    },
                     id: node_index as u32,
                     source: source
                         .as_ref()
@@ -748,7 +752,7 @@ mod ruled_tests {
             align_to_rulings: false,
             x: 10,
             dy: 0,
-            break_after: false,
+            break_after: homework::BreakPriority::None,
             id: 0,
             source: None,
             fine_parts: None,

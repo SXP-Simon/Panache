@@ -19,11 +19,24 @@ pub(super) fn parameters(source: &Parameters, width: u32, height: u32) -> Parame
     p
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
+pub(super) enum BreakPriority {
+    #[default]
+    None = 0,
+    Math = 1,
+    Word = 2,
+    Clause = 3,
+}
+
 fn structural(node: &Node) -> bool {
     matches!(
         node,
         Node::Break | Node::Newline | Node::Image { .. } | Node::Table(_) | Node::Circuit(_)
     )
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(c as u32, 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xf900..=0xfaff | 0x20000..=0x323af)
 }
 
 /// Count base units, keeping scripts attached to their base throughout the bounded lookahead.
@@ -41,6 +54,7 @@ fn cluster_len(units: &[&[Node]]) -> usize {
         _ => '）',
     };
     let mut depth = 1;
+    let mut cjk_count = 0usize;
     for (i, unit) in units.iter().enumerate().skip(1).take(24) {
         match &unit[0] {
             node if structural(node) => break,
@@ -48,9 +62,12 @@ fn cluster_len(units: &[&[Node]]) -> usize {
             Node::Char(c) if *c == close => {
                 depth -= 1;
                 if depth == 0 {
-                    return i + 1;
+                    // Keep CJK prose parentheticals like （瑕点在端点） as individual glyphs so
+                    // word spacing, optical kerning, and natural wrapping still apply.
+                    return if cjk_count >= 2 { 1 } else { i + 1 };
                 }
             }
+            Node::Char(c) if is_cjk(*c) => cjk_count += 1,
             _ => (),
         }
     }
@@ -68,7 +85,7 @@ fn word_groups(mut units: &[&[Node]]) -> impl Iterator<Item = std::ops::Range<us
         // Closing punctuation attaches to the preceding group, up to 64 source nodes.
         if !structural(&first[0]) {
             while end - start < 64
-                && matches!(units.first(), Some(&[Node::Char(c)]) if "，。；：！？、,.!?;:)]）】".contains(*c))
+                && matches!(units.first(), Some(&[Node::Char(c)]) if super::units::closing_punctuation(*c))
             {
                 end += 1;
                 units = &units[1..];
@@ -78,22 +95,53 @@ fn word_groups(mut units: &[&[Node]]) -> impl Iterator<Item = std::ops::Range<us
     })
 }
 
+fn is_whitespace_span(nodes: &[Node]) -> bool {
+    !nodes.is_empty()
+        && nodes
+            .iter()
+            .all(|n| matches!(n, Node::Char(c) if c.is_whitespace()))
+}
+
+fn is_unary_sign(nodes: &[Node]) -> bool {
+    matches!(nodes, [Node::Char('-' | '−' | '+')])
+}
+
+fn is_word_hyphen(prev: Option<&[Node]>, next: Option<&[Node]>) -> bool {
+    let prev_word = prev.is_some_and(|u| {
+        u.len() >= 2 && u.iter().all(|n| matches!(n, Node::Char(c) if c.is_ascii_alphabetic()))
+    });
+    let next_word = next.is_some_and(|u| {
+        u.len() >= 2 && u.iter().all(|n| matches!(n, Node::Char(c) if c.is_ascii_alphabetic()))
+    });
+    prev_word && next_word
+}
+
 pub(super) fn units(nodes: &[Node]) -> Vec<&[Node]> {
     let bases = layout_units(nodes);
     let mut groups = word_groups(&bases).peekable();
-    let mut joined = Vec::new();
+    let mut joined: Vec<&[Node]> = Vec::new();
     while let Some(mut span) = groups.next() {
-        if break_before(&nodes[span.clone()]) {
-            // The relation, any spaces, and its first right-hand group wrap together.
-            while let Some(space) = groups.next_if(|r| {
-                nodes[r.clone()]
-                    .iter()
-                    .all(|n| matches!(n,Node::Char(c) if c.is_whitespace()))
-            }) {
+        let slice = &nodes[span.clone()];
+        let is_hyphen_join = matches!(slice, [Node::Char('-')])
+            && is_word_hyphen(joined.last().copied(), groups.peek().map(|r| &nodes[r.clone()]));
+        if !is_hyphen_join && break_before(slice) {
+            // The relation, any spaces, optional unary sign, and its first right-hand group wrap together.
+            while let Some(space) = groups.next_if(|r| is_whitespace_span(&nodes[r.clone()])) {
                 span.end = space.end;
             }
             if let Some(rhs) = groups.next_if(|r| !structural(&nodes[r.start])) {
+                let unary = is_unary_sign(&nodes[rhs.clone()]);
                 span.end = rhs.end;
+                if unary {
+                    while let Some(space) =
+                        groups.next_if(|r| is_whitespace_span(&nodes[r.clone()]))
+                    {
+                        span.end = space.end;
+                    }
+                    if let Some(operand) = groups.next_if(|r| !structural(&nodes[r.start])) {
+                        span.end = operand.end;
+                    }
+                }
             }
         }
         joined.push(&nodes[span]);
@@ -174,11 +222,120 @@ pub(super) fn paragraph(units: &[&[Node]], font_size: f32) -> Paragraph {
         title,
     }
 }
-pub(super) fn break_before(unit: &[Node]) -> bool {
-    matches!(unit.first(),Some(Node::Char(c)) if "=＝≤≥≠≈∈⇒→+".contains(*c))
+
+fn ascii_word_text(unit: &[Node]) -> Option<String> {
+    let mut s = String::new();
+    for node in unit {
+        match node {
+            Node::Char(c) if c.is_ascii_alphabetic() => s.push(*c),
+            Node::Scripts { .. } => break,
+            _ => return None,
+        }
+    }
+    (!s.is_empty()).then_some(s)
 }
-pub(super) fn break_after(unit: &[Node]) -> bool {
-    matches!(unit.last(),Some(Node::Char(c)) if c.is_whitespace() || "，。；：！？、,.!?;:".contains(*c))
+
+fn is_math_operator_unit(unit: &[Node]) -> bool {
+    if matches!(unit.first(), Some(Node::Char('∫' | '∑' | '∏' | '∮'))) {
+        return true;
+    }
+    ascii_word_text(unit).is_some_and(|word| {
+        matches!(
+            word.as_str(),
+            "sin"
+                | "cos"
+                | "tan"
+                | "cot"
+                | "sec"
+                | "csc"
+                | "ln"
+                | "log"
+                | "lg"
+                | "exp"
+                | "lim"
+                | "arcsin"
+                | "arccos"
+                | "arctan"
+                | "sinh"
+                | "cosh"
+                | "tanh"
+                | "max"
+                | "min"
+                | "det"
+        )
+    })
+}
+
+fn is_differential_unit(unit: &[Node]) -> bool {
+    let mut chars = unit.iter().filter_map(|n| match n {
+        Node::Char(c) if !super::units::closing_punctuation(*c) => Some(*c),
+        _ => None,
+    });
+    matches!(
+        (chars.next(), chars.next(), chars.next()),
+        (Some('d'), Some(v), None) if v.is_ascii_alphabetic() || ('α'..='ω').contains(&v)
+    )
+}
+
+fn is_math_token(unit: &[Node]) -> bool {
+    match unit.first() {
+        Some(
+            Node::Fraction(..) | Node::Radical(..) | Node::Accent(..) | Node::Arrow(_) | Node::Stack { .. },
+        ) => true,
+        Some(Node::Char(c)) => {
+            c.is_ascii_alphanumeric()
+                || "([{+-−√∫∑∏π∞".contains(*c)
+                || ('α'..='ω').contains(c)
+                || ('Α'..='Ω').contains(c)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn break_before(unit: &[Node]) -> bool {
+    matches!(unit.first(), Some(Node::Char(c)) if "=＝≤≥≠≈~∼∈⇒→⇔↔+-−<>".contains(*c))
+}
+
+pub(super) fn break_after_priority(units: &[&[Node]], i: usize) -> BreakPriority {
+    let unit = units[i];
+    let Some(Node::Char(last)) = unit.last() else {
+        return BreakPriority::None;
+    };
+    if "，。；：！？、,.!?;:".contains(*last) {
+        // Keep short variable range annotations like `x: 0 → 1` together.
+        if *last == ':'
+            && unit.len() <= 2
+            && matches!(unit.first(), Some(Node::Char(c)) if c.is_ascii_alphabetic())
+        {
+            return BreakPriority::None;
+        }
+        return BreakPriority::Clause;
+    }
+    if last.is_whitespace() {
+        let prev = i.checked_sub(1).and_then(|p| units.get(p).copied());
+        let next = units.get(i + 1).copied();
+        if let Some(next) = next {
+            if break_before(next) {
+                return BreakPriority::Math;
+            }
+            if prev.is_some_and(is_math_operator_unit) && is_math_token(next) {
+                return BreakPriority::None;
+            }
+            if is_differential_unit(next) && prev.is_some_and(is_math_token) {
+                return BreakPriority::None;
+            }
+            if prev.is_some_and(|p| {
+                p.len() <= 2
+                    && matches!(p.first(), Some(Node::Char(c)) if c.is_ascii_alphabetic())
+                    && matches!(p.last(), Some(Node::Char(':')))
+            }) && is_math_token(next)
+            {
+                return BreakPriority::None;
+            }
+        }
+        return BreakPriority::Word;
+    }
+    BreakPriority::None
 }
 
 #[cfg(test)]
@@ -271,5 +428,50 @@ mod tests {
         let tiny = parameters(&original, 160, 180);
         assert_eq!(tiny.left_margin, original.left_margin);
         assert_eq!(tiny.top_margin, original.top_margin);
+    }
+
+    #[test]
+    fn unary_signs_stay_attached_and_math_spaces_rank_below_clause_and_word_breaks() {
+        let nodes = text::parse("取 x=-1：B=-¼；cos x = (1-t²)/(1+t²)，x dx");
+        let grouped = units(&nodes);
+        assert!(
+            grouped.iter().any(|u| *u == text::parse("=-¼；")),
+            "unary minus and fraction should remain one relation unit: {grouped:?}"
+        );
+        // Space between `cos` and `x` must not be a word break.
+        let cos_idx = grouped
+            .iter()
+            .position(|u| *u == text::parse("cos"))
+            .unwrap();
+        assert_eq!(break_after_priority(&grouped, cos_idx + 1), BreakPriority::None);
+        // Space before `= ...` must rank below Clause/Word breaks.
+        let before_eq = grouped
+            .iter()
+            .position(|u| {
+                matches!(u.first(), Some(Node::Char('=')))
+                    && matches!(u.get(1), Some(Node::Char(' ')))
+            })
+            .unwrap()
+            - 1;
+        assert_eq!(break_after_priority(&grouped, before_eq), BreakPriority::Math);
+        // Space before `dx` must not strand `dx` on a new line.
+        let before_dx = grouped.len() - 2;
+        assert_eq!(break_after_priority(&grouped, before_dx), BreakPriority::None);
+    }
+
+    #[test]
+    fn cjk_parenthetical_prose_stays_unfused_while_math_groups_stay_intact() {
+        let prose_nodes = text::parse("反常积分（瑕点在端点）：");
+        let prose_units = units(&prose_nodes);
+        assert!(
+            prose_units.iter().any(|u| *u == text::parse("瑕")),
+            "CJK prose inside parentheses should remain individual glyphs: {prose_units:?}"
+        );
+        let math_nodes = text::parse("配方 (x-1)²+4");
+        let math_units = units(&math_nodes);
+        assert!(
+            math_units.iter().any(|u| *u == text::parse("(x-1)²")),
+            "short math parentheses should stay grouped: {math_units:?}"
+        );
     }
 }
