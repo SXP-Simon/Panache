@@ -526,6 +526,10 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
     if p.math_pen_dynamics {
         hash.update(b"math-pen-dynamics-1");
     }
+    if p.latin_flow > 0 {
+        hash.update(b"latin-flow-1");
+        hash.update([p.latin_flow]);
+    }
     if p.align_homework_equations {
         hash.update(b"align-homework-eq-1");
     }

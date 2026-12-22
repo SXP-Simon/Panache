@@ -132,6 +132,13 @@ const parameters = [
     maximum: 100,
   ),
   Parameter(
+    'latin_flow',
+    '英数字书写节奏（%）',
+    'Letter and digit rhythm (%)',
+    0,
+    maximum: 100,
+  ),
+  Parameter(
     'strikethrough_probability',
     '删除线概率',
     'Strikethrough probability',

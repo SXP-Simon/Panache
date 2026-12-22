@@ -19,6 +19,7 @@ fn request(text: &str) -> RenderRequest {
         text: text.into(),
         fonts: fonts.clone(),
         background: None,
+        extra_backgrounds: Vec::new(),
         limits: Limits::default(),
         params: Parameters {
             width: Some(440),
