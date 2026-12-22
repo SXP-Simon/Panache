@@ -29,6 +29,7 @@ pub(super) enum Header {
     Arrow,
     Box(BoxStyle),
     Stack,
+    Prescript,
 }
 
 pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
@@ -40,6 +41,7 @@ pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
         ("box[dashed]:", Header::Box(BoxStyle::Dashed)),
         ("box[double]:", Header::Box(BoxStyle::Double)),
         ("stack:", Header::Stack),
+        ("prescript:", Header::Prescript),
     ] {
         if source
             .get(..name.len())
@@ -112,6 +114,10 @@ pub(super) fn parse(
         Header::Stack if nonblank(&above) || nonblank(&below) => {
             let base = expression(first, depth, slash_scripts)?;
             nonblank(&base).then_some(Node::Stack { base, above, below })
+        }
+        Header::Prescript if nonblank(&above) || nonblank(&below) => {
+            let base = expression(first, depth, slash_scripts)?;
+            nonblank(&base).then_some(Node::Prescript { base, above, below })
         }
         _ => None,
     }
@@ -249,5 +255,36 @@ mod tests {
             panic!()
         };
         assert!(matches!(arrow.below.as_slice(), [Node::Image {data: src, ..}] if src == data));
+    }
+
+    #[test]
+    fn prescript_supports_nuclear_scripts_and_rejects_malformed() {
+        assert_eq!(
+            parse("⟦ prescript: U ; above=235 ; below=92 ⟧"),
+            [Node::Prescript {
+                base: parse("U"),
+                above: parse("235"),
+                below: parse("92"),
+            }]
+        );
+        assert_eq!(
+            parse("⟦ prescript: C ; above=14 ⟧"),
+            [Node::Prescript {
+                base: parse("C"),
+                above: parse("14"),
+                below: vec![],
+            }]
+        );
+        for bad in [
+            "⟦ prescript: U ⟧",
+            "⟦ prescript: ; above=14 ⟧",
+            r#"⟦ prescript: U ; above="" ⟧"#,
+        ] {
+            assert_eq!(
+                parse(bad),
+                bad.chars().map(Node::Char).collect::<Vec<_>>(),
+                "{bad}"
+            );
+        }
     }
 }

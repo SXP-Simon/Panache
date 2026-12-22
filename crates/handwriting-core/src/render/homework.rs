@@ -283,6 +283,7 @@ pub(super) fn paragraph(units: &[&[Node]], font_size: f32) -> Paragraph {
                 | Node::Accent(..)
                 | Node::Arrow(_)
                 | Node::Stack { .. }
+                | Node::Prescript { .. }
         )
     );
     let bullet = matches!(text.first(), Some('•' | '·' | '*' | '-'))
@@ -412,7 +413,8 @@ fn is_math_token(unit: &[Node]) -> bool {
             | Node::Radical(..)
             | Node::Accent(..)
             | Node::Arrow(_)
-            | Node::Stack { .. },
+            | Node::Stack { .. }
+            | Node::Prescript { .. },
         ) => true,
         Some(Node::Char(c)) => {
             c.is_ascii_alphanumeric()

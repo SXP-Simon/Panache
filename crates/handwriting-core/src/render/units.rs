@@ -49,6 +49,7 @@ pub(super) fn layout_units(nodes: &[Node]) -> Vec<&[Node]> {
                     | Node::Arrow(_)
                     | Node::Boxed { .. }
                     | Node::Stack { .. }
+                    | Node::Prescript { .. }
             );
         if base {
             while matches!(nodes.get(index), Some(Node::Scripts { .. })) {

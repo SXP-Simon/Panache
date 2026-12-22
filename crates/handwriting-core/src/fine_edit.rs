@@ -174,6 +174,7 @@ impl Adjustments {
 // Fine26 writes nabla, partial and h-bar on the paper pen's baseline.
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
+// Fine29 keeps Fine28's features and renders prescript structures.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -203,6 +204,7 @@ pub(crate) enum LayoutVersion {
     Fine26,
     Fine27,
     Fine28,
+    Fine29,
 }
 
 impl LayoutVersion {
@@ -237,6 +239,7 @@ impl LayoutVersion {
             Self::Fine26 => b"panache-fine-26\0",
             Self::Fine27 => b"panache-fine-27\0",
             Self::Fine28 => b"panache-fine-28\0",
+            Self::Fine29 => b"panache-fine-29\0",
         }
     }
 
@@ -273,6 +276,7 @@ impl LayoutVersion {
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
+                Self::Fine29,
                 Self::Fine28,
                 Self::Fine27,
                 Self::Fine26,
@@ -347,6 +351,9 @@ impl LayoutVersion {
                     edition = edition.with_feature(Self::Fine27);
                 }
             }
+            if crate::text::contains_prescript(&nodes) {
+                edition = edition.with_feature(Self::Fine29);
+            }
             if edition >= Self::Fine22 {
                 return edition;
             }
@@ -367,7 +374,9 @@ impl LayoutVersion {
     // Preserve standalone keys. A second distinct feature needs a combined key,
     // otherwise an older saved edit could silently switch parsers or glyphs.
     fn with_feature(self, feature: Self) -> Self {
-        if self < Self::Fine22 || self == feature {
+        if self == Self::Fine29 || feature == Self::Fine29 {
+            Self::Fine29
+        } else if self < Self::Fine22 || self == feature {
             feature
         } else {
             Self::Fine28
@@ -465,7 +474,7 @@ fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
         Node::Arrow(arrow) => {
             contains_written_math(&arrow.above, neat) || contains_written_math(&arrow.below, neat)
         }
-        Node::Stack { base, above, below } => {
+        Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
             contains_written_math(base, neat)
                 || contains_written_math(above, neat)
                 || contains_written_math(below, neat)
@@ -547,6 +556,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine26,
             LayoutVersion::Fine27,
             LayoutVersion::Fine28,
+            LayoutVersion::Fine29,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -579,6 +589,36 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
 #[cfg(test)]
 mod layout_version_tests {
     use super::*;
+
+    #[test]
+    fn prescript_selects_fine29_and_keeps_old_drafts() {
+        use LayoutVersion::*;
+        let mut p = Parameters {
+            fine_edit: true,
+            ..Parameters::default()
+        };
+        let sample = "⟦ prescript: U ; above=235 ; below=92 ⟧";
+        assert!(LayoutVersion::for_document(sample, &p) == Fine29);
+        let in_circuit = format!(
+            r"\begin{{circuitikz}}[flowchart]\draw (0,0) node[rectangle]{{{sample}}};\end{{circuitikz}}"
+        );
+        assert!(LayoutVersion::for_document(&in_circuit, &p) == Fine29);
+        assert!(LayoutVersion::for_document(&format!("{sample} ⇌ ∂ κ"), &p) == Fine29);
+        for old in [Fine11, Fine21, Fine28] {
+            p.fine_edits = Some(Adjustments {
+                key: layout_key(sample, &p, old.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(sample, &p) == old);
+        }
+        p.fine_edits = None;
+        let loose = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..p
+        };
+        assert!(LayoutVersion::for_document(sample, &loose) == Fine29);
+    }
 
     #[test]
     fn mixed_layout_is_order_independent_and_repeated_features_keep_their_keys() {

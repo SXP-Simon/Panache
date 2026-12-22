@@ -123,11 +123,35 @@ String? _chemicalSpecies(String source) {
     if (!RegExp(r'[1-9]').hasMatch(parts[1])) return null;
     prefix = '\\frac{${parts[0]}}{${parts[1]}}\\,';
   }
-  final body = _chemicalSpeciesBody(value.substring(coefficient?.end ?? 0));
+  var rest = value.substring(coefficient?.end ?? 0);
+  var preSup = '';
+  var preSub = '';
+  for (var i = 0; i < 2; i++) {
+    final match = _isotopePrescript.matchAsPrefix(rest);
+    if (match == null) break;
+    if (match[1] != null) {
+      if (preSup.isNotEmpty) return null;
+      preSup = match[2] ?? match[3]!;
+    } else {
+      if (preSub.isNotEmpty) return null;
+      preSub = match[5] ?? match[6]!;
+    }
+    rest = rest.substring(match.end);
+  }
+  final hasPrescript = preSup.isNotEmpty || preSub.isNotEmpty;
+  final prescript = hasPrescript
+      ? '{}${preSup.isNotEmpty ? '^{$preSup}' : ''}${preSub.isNotEmpty ? '_{$preSub}' : ''}'
+      : '';
+  final body = hasPrescript && rest == 'n' ? 'n' : _chemicalSpeciesBody(rest);
   if (body == null) return null;
-  return '\\mathrm{$prefix$body$charge}$suffix';
+  return hasPrescript
+      ? '$prefix$prescript\\mathrm{$body}$charge$suffix'
+      : '\\mathrm{$prefix$body$charge}$suffix';
 }
 
+final _isotopePrescript = RegExp(
+  r'^(?:(\^)(?:\{([A-Za-z0-9+\-]{1,6})\}|([0-9]{1,4}))|(_)(?:\{([+-]?[0-9]{1,3})\}|([+-]?[0-9]{1,3})))',
+);
 final _elementSymbol = RegExp(r'[A-Z][a-z]?|e');
 final _atomCount = RegExp(r'\d+');
 
@@ -216,7 +240,7 @@ String? _chemicalFormula(String source, bool enableReactionArrows) {
       if (op == null) return null;
       result.add(op);
     } else {
-      final pieces = RegExp(r'^\d+\.\d+\s*[A-Z]').hasMatch(part)
+      final pieces = RegExp(r'^\d+\.\d+\s*[A-Z^_]').hasMatch(part)
           ? [part]
           : part.split(RegExp(r'\s*[*.·]\s*'));
       final converted = <String>[];

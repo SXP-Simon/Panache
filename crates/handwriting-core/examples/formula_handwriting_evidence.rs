@@ -64,6 +64,12 @@ fn node_counts(nodes: &[Node], counts: &mut BTreeMap<String, usize>) {
                 node_counts(below, counts);
                 "stack"
             }
+            Node::Prescript { base, above, below } => {
+                node_counts(base, counts);
+                node_counts(above, counts);
+                node_counts(below, counts);
+                "prescript"
+            }
             Node::Arrow(arrow) => {
                 node_counts(&arrow.above, counts);
                 node_counts(&arrow.below, counts);
