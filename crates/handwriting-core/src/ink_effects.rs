@@ -146,6 +146,66 @@ pub(crate) fn shape(
     Ok(mask)
 }
 
+/// Physically-inspired single-pass blend of dried pen ink onto an opaque paper
+/// substrate: combines reflectance multiply (for colored ink and shadows),
+/// ambient illuminant lift (so black ink tracks warm/cool lighting gradients
+/// instead of staying flat #000000), and subtle fiber/ruling absorption.
+/// Falls back to exact `blend_ink` when disabled or on transparent pixels.
+#[inline]
+pub(crate) fn blend_ink_onto_paper(
+    pixel: &mut Rgba<u8>,
+    ink: Rgba<u8>,
+    paper_ink_blend: u8,
+    photo_ink_light: u8,
+) {
+    if ink[3] == 0 {
+        return;
+    }
+    if pixel[3] == 0 || (paper_ink_blend == 0 && photo_ink_light == 0) {
+        blend_ink(pixel, ink);
+        return;
+    }
+    let blend = f32::from(paper_ink_blend) / 100.;
+    let light = f32::from(photo_ink_light.max(paper_ink_blend)) / 100.;
+    let paper_alpha = f32::from(pixel[3]) / 255.;
+    let mut rgb = [0u8; 3];
+    for c in 0..3 {
+        let p = f32::from(pixel[c]);
+        let mult = f32::from(ink[c]) * (1. - light * paper_alpha * (1. - p / 255.));
+        let lift = 0.16 * blend * paper_alpha * p * (1. - mult / 255.);
+        rgb[c] = (mult + lift).clamp(0., 255.).round() as u8;
+    }
+    let lum =
+        (0.299 * f32::from(pixel[0]) + 0.587 * f32::from(pixel[1]) + 0.114 * f32::from(pixel[2]))
+            / 255.;
+    let absorb = 1. - blend * (0.14 - 0.04 * (1. - lum)) * paper_alpha;
+    let alpha = (f32::from(ink[3]) * absorb).clamp(0., 255.).round() as u8;
+    blend_ink(pixel, Rgba([rgb[0], rgb[1], rgb[2], alpha]));
+}
+
+pub fn composite_layer(
+    paper: &mut RgbaImage,
+    layer: &RgbaImage,
+    p: &Parameters,
+    cancel: &Cancellation,
+) -> Result<()> {
+    for y in 0..paper.height() {
+        cancel.check()?;
+        for x in 0..paper.width() {
+            let ink = layer[(x, y)];
+            if ink[3] != 0 {
+                blend_ink_onto_paper(
+                    &mut paper[(x, y)],
+                    ink,
+                    p.paper_ink_blend,
+                    p.photo_ink_light,
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn composite(
     mut paper: RgbaImage,
     mask: GrayImage,
@@ -153,6 +213,7 @@ pub fn composite(
     cancel: &Cancellation,
 ) -> Result<RgbaImage> {
     let mask = shape(mask, p.ink_thickness, p.ink_softness, cancel)?;
+    let blend_paper = p.paper_ink_blend > 0 || p.photo_ink_light > 0;
     for y in 0..paper.height() {
         cancel.check()?;
         for x in 0..paper.width() {
@@ -160,11 +221,60 @@ pub fn composite(
                 (u32::from(mask[(x, y)][0]) * u32::from(p.ink_opacity) * u32::from(p.fill[3])
                     + 12_750)
                     / 25_500;
-            blend_ink(
-                &mut paper[(x, y)],
-                Rgba([p.fill[0], p.fill[1], p.fill[2], alpha as u8]),
-            );
+            let ink = Rgba([p.fill[0], p.fill[1], p.fill[2], alpha as u8]);
+            if blend_paper {
+                blend_ink_onto_paper(
+                    &mut paper[(x, y)],
+                    ink,
+                    p.paper_ink_blend,
+                    p.photo_ink_light,
+                );
+            } else {
+                blend_ink(&mut paper[(x, y)], ink);
+            }
         }
     }
     Ok(paper)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paper_ink_blend_off_matches_source_over_and_keeps_transparent_exact() {
+        let mut a = Rgba([220, 210, 195, 255]);
+        let mut b = a;
+        let ink = Rgba([15, 30, 80, 210]);
+        blend_ink(&mut a, ink);
+        blend_ink_onto_paper(&mut b, ink, 0, 0);
+        assert_eq!(a, b);
+
+        let mut clear_a = Rgba([0, 0, 0, 0]);
+        let mut clear_b = clear_a;
+        blend_ink(&mut clear_a, ink);
+        blend_ink_onto_paper(&mut clear_b, ink, 85, 85);
+        assert_eq!(clear_a, clear_b);
+    }
+
+    #[test]
+    fn paper_ink_blend_adapts_black_and_blue_ink_to_paper_lighting() {
+        let mut bright_paper = Rgba([238, 230, 212, 255]);
+        let mut shadow_paper = Rgba([115, 108, 98, 255]);
+        let black = Rgba([0, 0, 0, 255]);
+        blend_ink_onto_paper(&mut bright_paper, black, 70, 0);
+        blend_ink_onto_paper(&mut shadow_paper, black, 70, 0);
+        // Black ink reflects more ambient light in bright areas and stays deeper in shadows,
+        // while keeping warm paper tint (R > B).
+        assert!(bright_paper[0] > shadow_paper[0] + 15);
+        assert!(bright_paper[0] > bright_paper[2]);
+        assert!(bright_paper[0] < 80);
+
+        let mut blue_on_bright = Rgba([240, 240, 240, 255]);
+        let mut blue_on_shadow = Rgba([120, 115, 110, 255]);
+        let blue = Rgba([25, 70, 200, 255]);
+        blend_ink_onto_paper(&mut blue_on_bright, blue, 70, 0);
+        blend_ink_onto_paper(&mut blue_on_shadow, blue, 70, 0);
+        assert!(blue_on_shadow[2] + 30 < blue_on_bright[2]);
+    }
 }

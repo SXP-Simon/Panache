@@ -117,6 +117,9 @@ pub struct Parameters {
     /// Projected photo only: percent of the ink color modulated by the photographed substrate.
     #[serde(default)]
     pub photo_ink_light: u8,
+    /// Percent of paper lighting, warm cast, and fiber absorption blended into ink on opaque paper.
+    #[serde(default)]
+    pub paper_ink_blend: u8,
     /// Native photo-pixel focus gradient applied to the projected ink plane.
     #[serde(default)]
     pub photo_ink_focus: Option<crate::export_blur::Gradient>,
@@ -183,6 +186,7 @@ impl Default for Parameters {
             ink_thickness: 0.,
             ink_softness: 0.,
             photo_ink_light: 0,
+            paper_ink_blend: 0,
             photo_ink_focus: None,
             fill: [0, 0, 0, 255],
             underlined: false,
@@ -243,6 +247,8 @@ impl Parameters {
             ink_opacity,
             ink_thickness,
             ink_softness,
+            photo_ink_light,
+            paper_ink_blend,
             latin_font_scale,
             seed
         );
@@ -458,6 +464,12 @@ impl Parameters {
                 "底纸透光必须在 0 到 100 之间",
             ));
         }
+        if self.paper_ink_blend > 100 {
+            return Err(Error::new(
+                "invalid_parameter",
+                "纸面墨迹融合必须在 0 到 100 之间",
+            ));
+        }
         if self.writing_rhythm > 100 {
             return Err(Error::new(
                 "invalid_parameter",
@@ -617,6 +629,8 @@ fn field_label(key: &str) -> &str {
         "ink_opacity" => "墨色浓淡",
         "ink_thickness" => "笔画粗细",
         "ink_softness" => "边缘柔化",
+        "photo_ink_light" => "底纸透光",
+        "paper_ink_blend" => "纸面墨迹融合",
         "latin_font_scale" => "英文字号比例",
         "seed" => "随机种子",
         "isUnderlined" => "横线开关",
@@ -640,6 +654,27 @@ fn field_label(key: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paper_ink_blend_and_photo_ink_light_are_opt_in_percentages() {
+        let mut form = HashMap::new();
+        let default = Parameters::from_form(&form).unwrap();
+        assert_eq!(default.paper_ink_blend, 0);
+        assert_eq!(default.photo_ink_light, 0);
+        form.insert("paper_ink_blend".into(), "75".into());
+        form.insert("photo_ink_light".into(), "40".into());
+        let parsed = Parameters::from_form(&form).unwrap();
+        assert_eq!(parsed.paper_ink_blend, 75);
+        assert_eq!(parsed.photo_ink_light, 40);
+        assert!(parsed.validate(1000, 1000, &Limits::default()).is_ok());
+        for bad in ["-1", "101", "12.5"] {
+            let mut bad_form = HashMap::new();
+            bad_form.insert("paper_ink_blend".into(), bad.into());
+            let res = Parameters::from_form(&bad_form)
+                .and_then(|p| p.validate(1000, 1000, &Limits::default()));
+            assert!(res.is_err());
+        }
+    }
 
     #[test]
     fn hand_drawn_tables_are_opt_in() {
