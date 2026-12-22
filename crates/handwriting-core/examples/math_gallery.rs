@@ -43,6 +43,7 @@ fn request(
         text: text.to_owned(),
         fonts: fonts.clone(),
         background: None,
+        extra_backgrounds: Vec::new(),
         limits: Limits::default(),
         params: Parameters {
             font_size: size,

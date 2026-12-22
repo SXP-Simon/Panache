@@ -209,6 +209,7 @@ impl Engine {
             text: section.text,
             params,
             background,
+            extra_backgrounds: Vec::new(),
             fonts,
             limits: Limits::default(),
         })

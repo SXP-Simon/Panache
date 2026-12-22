@@ -9,6 +9,7 @@ mod gesture;
 mod han;
 use gesture::PenGesture;
 mod pen;
+mod pressure;
 mod radical;
 mod source;
 mod stroke;
@@ -177,6 +178,7 @@ impl<'a> Glyphs<'a> {
         let mut glyphs = Self::new(book);
         glyphs.math_writing_style = p.math_writing_style;
         glyphs.hand_drawn_tables = p.hand_drawn_tables;
+        glyphs.pen.dynamics = p.math_pen_dynamics;
         glyphs.latin_font = p
             .latin_font
             .map(crate::fonts::LatinFont::load)

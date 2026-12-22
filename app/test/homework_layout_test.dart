@@ -48,6 +48,7 @@ void main() {
       final background = workspace.background;
       workspace.settings.layoutStyle = 'homework';
       workspace.settings.mathWritingStyle = MathWritingStyle.loose;
+      workspace.settings.mathPenDynamics = true;
       workspace.edit();
       await workspace.persistDraft();
       expect(workspace.settings.values, before);
@@ -60,6 +61,7 @@ void main() {
         ..restore(saved['settings'] as Map<String, dynamic>);
       expect(restored.layoutStyle, 'homework');
       expect(restored.mathWritingStyle, MathWritingStyle.loose);
+      expect(restored.mathPenDynamics, isTrue);
       expect(restored.font, '云烟体.ttf');
       expect(
         restored.form(
@@ -73,10 +75,12 @@ void main() {
       final exported = documents.exportPreset();
       workspace.settings.layoutStyle = 'standard';
       workspace.settings.mathWritingStyle = MathWritingStyle.neat;
+      workspace.settings.mathPenDynamics = false;
       workspace.settings.values['ink_thickness'] = '0.7';
       documents.importPreset(Upload('preset.json', exported));
       expect(workspace.settings.layoutStyle, 'homework');
       expect(workspace.settings.mathWritingStyle, MathWritingStyle.loose);
+      expect(workspace.settings.mathPenDynamics, isTrue);
       expect(workspace.settings.values, before);
     },
   );
@@ -85,6 +89,7 @@ void main() {
     () {
       final settings = Settings()
         ..mathWritingStyle = MathWritingStyle.loose
+        ..mathPenDynamics = true
         ..values['ink_thickness'] = '-0.4'
         ..smallPreset();
       for (final (preview, pdf) in [
@@ -94,6 +99,7 @@ void main() {
       ]) {
         final form = settings.form('∃ξ∈Σ', preview: preview, pdf: pdf);
         expect(form['math_writing_style'], 'loose');
+        expect(form['math_pen_dynamics'], 'true');
         expect(form['ink_thickness'], '-0.4');
       }
       for (final preset in [
@@ -103,6 +109,7 @@ void main() {
         settings.mathWritingStyle = MathWritingStyle.loose;
         settings.restore(preset);
         expect(settings.mathWritingStyle, MathWritingStyle.neat);
+        expect(settings.mathPenDynamics, isFalse);
       }
     },
   );

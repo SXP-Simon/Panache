@@ -24,6 +24,7 @@
     "english_spacing": {"type":"boolean"}
   },
   "typography": {
+    "math_pen_dynamics": {"type":"boolean","default":false,"description":"Vary pressure on drawn math strokes. Slow turns gain weight and fast strokes taper at lift-off. Font outlines stay unchanged. Null restores the creation setting."},
     "math_writing_style": {"type":"choice","default":"neat","values":["neat","loose"],"description":"Pen shapes for math symbols, operators, Greek letters and radicals. Choose loose for scratch work or hurried lecture notes, neat for handouts or clean copies. Null restores this draft's creation style."},
     "font": {"type":"font"},
     "latin_font": {"type":"choice","default":null,"values":[null,"handlee","patrick_hand","indie_flower","kalam","shadows_into_light"],"description":"Default: follow the main font for ASCII letters, with fallback for missing glyphs. Leave unset unless the user asks for a separate English hand or dislikes the lettering. In an existing draft, omitting this key keeps its current value; null clears the override."},

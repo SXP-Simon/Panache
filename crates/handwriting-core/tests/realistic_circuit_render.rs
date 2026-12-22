@@ -43,6 +43,7 @@ fn realistic_networks_preserve_components_and_export_every_page_inside_margins()
                 text: text.clone(),
                 fonts: fonts.clone(),
                 background: None,
+                extra_backgrounds: Vec::new(),
                 limits: Limits::default(),
                 params: Parameters {
                     font_size: 46.,

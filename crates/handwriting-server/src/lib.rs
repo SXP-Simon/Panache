@@ -186,7 +186,7 @@ impl Server {
             );
         }
         app.layer(DefaultBodyLimit::max(
-            self.0.config.limits.max_file_bytes.saturating_mul(3),
+            self.0.config.limits.max_file_bytes.saturating_mul(6),
         ))
         .layer(middleware::from_fn_with_state(
             self.clone(),
@@ -273,7 +273,7 @@ async fn read_local_font(
 }
 async fn version(State(s): State<Server>) -> Json<serde_json::Value> {
     Json(
-        serde_json::json!({"version":s.0.config.version,"capabilities":{"local_fonts":s.0.local_fonts.is_some(),"task_cancellation":true,"task_submission_id":true,"export_blur":true,"preview_page":true,"fine_edit":true}}),
+        serde_json::json!({"version":s.0.config.version,"capabilities":{"local_fonts":s.0.local_fonts.is_some(),"task_cancellation":true,"task_submission_id":true,"export_blur":true,"preview_page":true,"fine_edit":true,"multi_background":true}}),
     )
 }
 struct Upload {

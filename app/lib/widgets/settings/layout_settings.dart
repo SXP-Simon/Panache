@@ -211,6 +211,15 @@ Widget fontSettings(
         if (value != null) settings.mathWritingStyle = value;
       }),
     ),
+    SwitchListTile(
+      key: const ValueKey('math-pen-dynamics'),
+      contentPadding: EdgeInsets.zero,
+      secondary: const Icon(Icons.draw_outlined),
+      title: Text(l.mathPenDynamics),
+      subtitle: Text(l.mathPenDynamicsHint),
+      value: settings.mathPenDynamics,
+      onChanged: fields.edited((value) => settings.mathPenDynamics = value),
+    ),
     if (showInkColor)
       Align(
         alignment: AlignmentDirectional.centerStart,
