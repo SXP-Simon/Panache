@@ -736,6 +736,24 @@ mod tests {
     }
 
     #[test]
+    fn latin_flow_updates_fine_edit_layout_key_only_when_enabled() {
+        let off = Parameters::default();
+        let on_45 = Parameters {
+            latin_flow: 45,
+            ..Parameters::default()
+        };
+        let on_65 = Parameters {
+            latin_flow: 65,
+            ..Parameters::default()
+        };
+        let k_off = crate::fine_edit::document_key("Hello 2026", &off);
+        let k_45 = crate::fine_edit::document_key("Hello 2026", &on_45);
+        let k_65 = crate::fine_edit::document_key("Hello 2026", &on_65);
+        assert_ne!(k_off, k_45);
+        assert_ne!(k_45, k_65);
+    }
+
+    #[test]
     fn validate_reports_specific_parameter_and_layout_reasons() {
         let limits = Limits::default();
 
