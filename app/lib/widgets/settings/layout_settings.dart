@@ -211,6 +211,17 @@ Widget fontSettings(
         if (value != null) settings.mathWritingStyle = value;
       }),
     ),
+    SwitchListTile(
+      key: const ValueKey('auto-math-stroke-weight'),
+      contentPadding: EdgeInsets.zero,
+      secondary: const Icon(Icons.line_weight_outlined),
+      title: Text(l.autoMathStrokeWeight),
+      subtitle: Text(l.autoMathStrokeWeightHint),
+      value: settings.autoMathStrokeWeight,
+      onChanged: fields.edited(
+        (enabled) => settings.autoMathStrokeWeight = enabled,
+      ),
+    ),
     if (showInkColor)
       Align(
         alignment: AlignmentDirectional.centerStart,
