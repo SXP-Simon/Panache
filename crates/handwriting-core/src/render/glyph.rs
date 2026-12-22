@@ -187,6 +187,16 @@ impl<'a> Glyphs<'a> {
             .transpose()?;
         glyphs.latin_digits = p.latin_digits;
         glyphs.latin_scale = f32::from(p.latin_font_scale) / 100.;
+        if p.auto_math_stroke_weight {
+            let primary_px = circuit::text_pen_width(book.primary(), 96., 2.);
+            let calibrated_px = if let Some(latin) = glyphs.latin_font {
+                let latin_px = circuit::text_pen_width(latin, 96. * glyphs.latin_scale, 2.);
+                primary_px * 0.6 + latin_px * 0.4
+            } else {
+                primary_px
+            };
+            glyphs.pen.width = (calibrated_px / 96.).clamp(0.009, 0.075);
+        }
         glyphs.pen.naturalness =
             ((p.perturb_theta_sigma / 0.05 + (p.perturb_x_sigma + p.perturb_y_sigma) / 6.) / 2.)
                 .clamp(0., 1.);
