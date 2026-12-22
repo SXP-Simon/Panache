@@ -1,4 +1,4 @@
-use super::{Node, SlashScripts, parse_inline, table::split_top};
+use super::{EvalSyntax, Node, SlashScripts, parse_inline, table::split_top};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arrow {
@@ -29,6 +29,7 @@ pub(super) enum Header {
     Arrow,
     Box(BoxStyle),
     Stack,
+    Eval { double: bool },
 }
 
 pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
@@ -40,6 +41,8 @@ pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
         ("box[dashed]:", Header::Box(BoxStyle::Dashed)),
         ("box[double]:", Header::Box(BoxStyle::Double)),
         ("stack:", Header::Stack),
+        ("eval:", Header::Eval { double: false }),
+        ("eval[double]:", Header::Eval { double: true }),
     ] {
         if source
             .get(..name.len())
@@ -51,7 +54,12 @@ pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
     None
 }
 
-fn expression(value: &str, depth: usize, slash_scripts: SlashScripts) -> Option<Vec<Node>> {
+fn expression(
+    value: &str,
+    depth: usize,
+    slash_scripts: SlashScripts,
+    eval_syntax: EvalSyntax,
+) -> Option<Vec<Node>> {
     let value = value.trim();
     let decoded;
     let value = if value.starts_with('"') {
@@ -63,7 +71,7 @@ fn expression(value: &str, depth: usize, slash_scripts: SlashScripts) -> Option<
     if value.chars().any(char::is_control) {
         return None;
     }
-    Some(parse_inline(value, depth + 1, slash_scripts))
+    Some(parse_inline(value, depth + 1, slash_scripts, eval_syntax))
 }
 
 pub(super) fn parse(
@@ -71,12 +79,40 @@ pub(super) fn parse(
     fields: &[char],
     depth: usize,
     slash_scripts: SlashScripts,
+    eval_syntax: EvalSyntax,
 ) -> Option<Node> {
-    if fields.len() > 16_000 || depth > 24 || fields.iter().any(|c| c.is_control()) {
+    if fields.len() > 16_000 || depth >= 24 || fields.iter().any(|c| c.is_control()) {
         return None;
     }
     let parts = split_top(fields, ';')?;
     let (first, labels) = parts.split_first()?;
+    if let Header::Eval { double } = header {
+        if eval_syntax != EvalSyntax::General {
+            return None;
+        }
+        let mut lower = None;
+        let mut upper = None;
+        for label in labels {
+            let (key, value) = label.split_once('=')?;
+            let slot = match key.trim() {
+                "lower" if lower.is_none() => &mut lower,
+                "upper" if upper.is_none() => &mut upper,
+                _ => return None,
+            };
+            *slot = Some(expression(value, depth, slash_scripts, eval_syntax)?);
+        }
+        let body = expression(first, depth, slash_scripts, eval_syntax)?;
+        let lower = lower.unwrap_or_default();
+        let upper = upper.unwrap_or_default();
+        return (nonblank(&body) && (nonblank(&lower) || nonblank(&upper))).then_some(
+            Node::EvalBar {
+                body,
+                lower,
+                upper,
+                double,
+            },
+        );
+    }
     let mut above = None;
     let mut below = None;
     for label in labels {
@@ -86,7 +122,7 @@ pub(super) fn parse(
             "below" if below.is_none() => &mut below,
             _ => return None,
         };
-        *slot = Some(expression(value, depth, slash_scripts)?);
+        *slot = Some(expression(value, depth, slash_scripts, eval_syntax)?);
     }
     let above = above.unwrap_or_default();
     let below = below.unwrap_or_default();
@@ -106,11 +142,11 @@ pub(super) fn parse(
             below,
         })),
         Header::Box(style) if labels.is_empty() => {
-            let body = expression(first, depth, slash_scripts)?;
+            let body = expression(first, depth, slash_scripts, eval_syntax)?;
             nonblank(&body).then_some(Node::Boxed { body, style })
         }
         Header::Stack if nonblank(&above) || nonblank(&below) => {
-            let base = expression(first, depth, slash_scripts)?;
+            let base = expression(first, depth, slash_scripts, eval_syntax)?;
             nonblank(&base).then_some(Node::Stack { base, above, below })
         }
         _ => None,
@@ -249,5 +285,68 @@ mod tests {
             panic!()
         };
         assert!(matches!(arrow.below.as_slice(), [Node::Image {data: src, ..}] if src == data));
+    }
+
+    #[test]
+    fn eval_bar_protocol_parses_single_double_and_rejects_legacy_or_malformed() {
+        assert_eq!(
+            parse("⟦ eval: (x³)/(3) ; lower=0 ; upper=1 ⟧"),
+            [Node::EvalBar {
+                body: parse("(x³)/(3)"),
+                lower: parse("0"),
+                upper: parse("1"),
+                double: false,
+            }]
+        );
+        assert_eq!(
+            parse("⟦ eval[double]: (u²+1)/(u) ; lower=1 ; upper=e ⟧"),
+            [Node::EvalBar {
+                body: parse("(u²+1)/(u)"),
+                lower: parse("1"),
+                upper: parse("e"),
+                double: true,
+            }]
+        );
+        assert_eq!(
+            parse("⟦ eval: (df)/(dx) ; lower=x=0 ⟧"),
+            [Node::EvalBar {
+                body: parse("(df)/(dx)"),
+                lower: parse("x=0"),
+                upper: vec![],
+                double: false,
+            }]
+        );
+        assert_eq!(
+            parse("⟦ eval: F(x) ; upper=b ⟧"),
+            [Node::EvalBar {
+                body: parse("F(x)"),
+                lower: vec![],
+                upper: parse("b"),
+                double: false,
+            }]
+        );
+        for invalid in [
+            "⟦ eval: F(x) ⟧",
+            "⟦ eval: ; lower=0 ; upper=1 ⟧",
+            "⟦ eval: F(x) ; lower=0 ; lower=1 ⟧",
+            "⟦ eval: F(x) ; above=1 ⟧",
+            "⟦ eval: F(x) ; lower=\"\" ⟧",
+            "⟦ eval[triple]: F(x) ; lower=0 ⟧",
+        ] {
+            assert_eq!(
+                parse(invalid),
+                invalid.chars().map(Node::Char).collect::<Vec<_>>(),
+                "{invalid}"
+            );
+        }
+        let legacy_src = "⟦ eval: F(x) ; lower=a ; upper=b ⟧";
+        assert_eq!(
+            crate::text::parse_with_syntax(
+                legacy_src,
+                SlashScripts::Denominator,
+                EvalSyntax::Legacy
+            ),
+            legacy_src.chars().map(Node::Char).collect::<Vec<_>>()
+        );
     }
 }

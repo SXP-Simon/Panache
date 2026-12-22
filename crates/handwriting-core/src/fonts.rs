@@ -110,6 +110,13 @@ fn rendered_characters(source: &str) -> Vec<char> {
                     collect(above, chars);
                     collect(below, chars);
                 }
+                Node::EvalBar {
+                    body, lower, upper, ..
+                } => {
+                    collect(body, chars);
+                    collect(lower, chars);
+                    collect(upper, chars);
+                }
                 // 2026-10-22：表格也可能独占某个希腊字母或工程符号，递归收集嵌套公式。
                 Node::Circuit(circuit) => {
                     for segment in &circuit.segments {
@@ -142,6 +149,7 @@ fn rendered_characters(source: &str) -> Vec<char> {
                 &normalized,
                 text::circuit::LabelSyntax::Legacy,
                 text::SlashScripts::Legacy,
+                text::EvalSyntax::Legacy,
             ),
             &mut chars,
         );

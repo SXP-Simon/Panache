@@ -521,15 +521,25 @@ fn render_planes(
         LayoutVersion::Fine23 => LabelSyntax::Meters,
         LayoutVersion::Fine24 => LabelSyntax::Ellipse,
         LayoutVersion::Fine27 => LabelSyntax::Plots,
-        LayoutVersion::Fine28 => LabelSyntax::Combined,
+        LayoutVersion::Fine28 | LayoutVersion::Fine29 => LabelSyntax::Combined,
         _ if fine_layout >= LayoutVersion::Fine11 => LabelSyntax::UprightUnits,
         _ if fine_layout >= LayoutVersion::Fine8 => LabelSyntax::ExtendedUnits,
         _ => LabelSyntax::Legacy,
     };
     let nodes = if fine_layout >= fine_edit::LayoutVersion::Fine10 {
-        text::parse_with_literal_frames(&normalized, label_syntax, edition.slash_scripts())
+        text::parse_with_literal_frames(
+            &normalized,
+            label_syntax,
+            edition.slash_scripts(),
+            edition.eval_syntax(),
+        )
     } else {
-        text::parse_with_circuit_labels(&normalized, label_syntax, edition.slash_scripts())
+        text::parse_with_circuit_labels(
+            &normalized,
+            label_syntax,
+            edition.slash_scripts(),
+            edition.eval_syntax(),
+        )
     };
     let source = p
         .fine_edit
@@ -552,10 +562,20 @@ fn render_planes(
     glyphs.set_layout_version(fine_layout);
     glyphs.written_boxes = edition >= LayoutVersion::Fine20;
     glyphs.written_math = edition >= LayoutVersion::Fine21;
-    glyphs.written_harpoons = matches!(edition, LayoutVersion::Fine22 | LayoutVersion::Fine28);
-    glyphs.written_kappas = matches!(edition, LayoutVersion::Fine25 | LayoutVersion::Fine28);
-    glyphs.written_calculus = matches!(edition, LayoutVersion::Fine26 | LayoutVersion::Fine28);
+    glyphs.written_harpoons = matches!(
+        edition,
+        LayoutVersion::Fine22 | LayoutVersion::Fine28 | LayoutVersion::Fine29
+    );
+    glyphs.written_kappas = matches!(
+        edition,
+        LayoutVersion::Fine25 | LayoutVersion::Fine28 | LayoutVersion::Fine29
+    );
+    glyphs.written_calculus = matches!(
+        edition,
+        LayoutVersion::Fine26 | LayoutVersion::Fine28 | LayoutVersion::Fine29
+    );
     glyphs.slash_scripts = edition.slash_scripts();
+    glyphs.eval_syntax = edition.eval_syntax();
     let canvas = if transparent {
         std::mem::take(&mut background)
     } else {

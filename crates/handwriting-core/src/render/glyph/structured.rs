@@ -59,6 +59,129 @@ impl Glyphs<'_> {
         )
     }
 
+    pub(super) fn eval_bar(
+        &mut self,
+        body: &[Node],
+        lower: &[Node],
+        upper: &[Node],
+        double: bool,
+        size: f32,
+        depth: usize,
+    ) -> Result<Glyph> {
+        let body = self.math_sequence_at(body, size, depth + 1)?;
+        let limit_size = (size * 0.58).round().max(8.).min(size);
+        let upper = self.math_sequence_at(upper, limit_size, depth + 1)?;
+        let lower = self.math_sequence_at(lower, limit_size, depth + 1)?;
+
+        let pad_y = (size * 0.12).max(3.);
+        let bar_top = (body.top as f32 - pad_y).min(-size * 0.82);
+        let bar_bottom = (body.bottom() as f32 + pad_y)
+            .max(size * 0.30)
+            .max(bar_top + size * 1.12);
+        let height = bar_bottom - bar_top;
+
+        let stroke = self.pen.thickness(size);
+        let side = (size * 0.08).round().max(1.);
+        let side_i = side as i32;
+        let pre_gap = (size * 0.135).max(stroke + 2.0);
+        let post_gap = (size * 0.09).round().max(2.) as i32;
+        let bar_sep = if double {
+            (size * 0.11).max(stroke + 2.0)
+        } else {
+            0.
+        };
+        let loose = self.math_writing_style == crate::MathWritingStyle::Loose;
+        let ordinal = self.delimiter_index;
+        self.delimiter_index += 1;
+        let touch = loose.then(|| self.touch_at('|', ordinal));
+        let mut motion = if let Some(t) = touch {
+            let mut rule = vec![(0., 0.)];
+            t.extend_rule(&mut rule, height, size, self.pen.freehand_turns);
+            rule
+        } else {
+            let index = if self.pen.naturalness == 0. {
+                (self.pen.seed & 1) as usize
+            } else {
+                ordinal as usize
+            };
+            self.pen
+                .bowed_segment(
+                    size,
+                    self.pen.naturalness.max(0.25),
+                    index,
+                    (0., 0.),
+                    (0., height),
+                )
+                .map(|(x, y)| (y, x))
+                .collect()
+        };
+        let drift = motion.last().map_or(0., |point| point.1);
+        for (pos, off) in &mut motion {
+            *off -= *pos / height.max(1.) * drift;
+        }
+        let excursion = motion.iter().map(|p| p.1.abs()).fold(0., f32::max);
+        let limit = 2.0_f32.min(size * 0.05);
+        let sway_scale = (limit / excursion.max(limit)).min(1.);
+        let bar_pad = stroke.ceil() + limit.ceil() + 2.;
+        let xs: &[f32] = if double {
+            &[bar_pad, bar_pad + bar_sep]
+        } else {
+            &[bar_pad]
+        };
+        let paths: Vec<Vec<(f32, f32)>> = xs
+            .iter()
+            .map(|&bx| {
+                (0..=32)
+                    .map(|step| {
+                        let local_y = height * step as f32 / 32.;
+                        let next = motion
+                            .partition_point(|pt| pt.0 < local_y)
+                            .min(motion.len() - 1);
+                        let a = motion[next.saturating_sub(1)];
+                        let b = motion[next];
+                        let t = ((local_y - a.0) / (b.0 - a.0).max(f32::EPSILON)).clamp(0., 1.);
+                        let off = (a.1 + (b.1 - a.1) * t) * sway_scale;
+                        (bx + off, bar_top + local_y)
+                    })
+                    .collect()
+            })
+            .collect();
+        let bar_canvas_w = bar_pad * 2. + bar_sep;
+        let bar = self.pen.draw_contact(stroke, bar_canvas_w, &paths, touch)?;
+
+        let body_x = side_i - body.left;
+        let bar_x = side_i + body.mask.width() as i32 + pre_gap.round() as i32 - bar.left;
+        let bar_right = bar_x + bar.right();
+        let limit_x = bar_right + post_gap;
+        let ux = limit_x - upper.left;
+        let lx = limit_x - lower.left;
+        let mut uy = bar_top.round() as i32 + (upper.mask.height() as i32 * 2 / 5) - upper.bottom();
+        let mut ly = bar_bottom.round() as i32 - (lower.mask.height() as i32 * 2 / 5) - lower.top;
+        if upper.ink && lower.ink {
+            let min_gap = (size * 0.16).round().max(3.) as i32;
+            let current_gap = (ly + lower.top) - (uy + upper.bottom());
+            if current_gap < min_gap {
+                let push = (min_gap - current_gap + 1) / 2;
+                uy -= push;
+                ly += push;
+            }
+        }
+        let limit_w = (if upper.ink { upper.mask.width() } else { 0 }).max(if lower.ink {
+            lower.mask.width()
+        } else {
+            0
+        }) as i32;
+        let advance = (limit_x + limit_w + side_i) as f32;
+        let mut children = vec![(body, body_x, 0), (bar, bar_x, 0)];
+        if upper.ink {
+            children.push((upper, ux, uy));
+        }
+        if lower.ink {
+            children.push((lower, lx, ly));
+        }
+        Self::compose_structure(advance, children)
+    }
+
     pub(super) fn boxed(
         &mut self,
         nodes: &[Node],

@@ -1,5 +1,5 @@
 //! 行内根式与分式。识别失败时由调用方按原位置继续匹配。
-use super::{Node, SlashScripts, nodes, script_char, token};
+use super::{EvalSyntax, Node, SlashScripts, nodes, script_char, token};
 
 pub(super) fn radical(
     chars: &[char],
@@ -7,14 +7,19 @@ pub(super) fn radical(
     start: usize,
     depth: usize,
     slash_scripts: SlashScripts,
+    eval_syntax: EvalSyntax,
 ) -> Option<(Node, usize)> {
-    let (index, after_sign) = radical_prefix(chars, pairs, start, depth, slash_scripts)?;
+    let (index, after_sign) =
+        radical_prefix(chars, pairs, start, depth, slash_scripts, eval_syntax)?;
     let body = skip_spaces(chars, after_sign);
     if matches!(chars.get(body), Some('(' | '{'))
         && let Some(close) = pairs[body]
     {
         return Some((
-            Node::Radical(nodes(&chars[body + 1..close], depth, slash_scripts), index),
+            Node::Radical(
+                nodes(&chars[body + 1..close], depth, slash_scripts, eval_syntax),
+                index,
+            ),
             close + 1,
         ));
     }
@@ -27,7 +32,10 @@ pub(super) fn radical(
     }
     let end = body + count;
     Some((
-        Node::Radical(nodes(&chars[body..end], depth, slash_scripts), index),
+        Node::Radical(
+            nodes(&chars[body..end], depth, slash_scripts, eval_syntax),
+            index,
+        ),
         end,
     ))
 }
@@ -38,6 +46,7 @@ fn radical_prefix(
     start: usize,
     depth: usize,
     slash_scripts: SlashScripts,
+    eval_syntax: EvalSyntax,
 ) -> Option<(Vec<Node>, usize)> {
     const ROOT_DIGITS: &str = "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ";
     match chars[start] {
@@ -54,7 +63,12 @@ fn radical_prefix(
                 && let Some(close) = pairs[index_start]
             {
                 return Some((
-                    nodes(&chars[index_start + 1..close], depth, slash_scripts),
+                    nodes(
+                        &chars[index_start + 1..close],
+                        depth,
+                        slash_scripts,
+                        eval_syntax,
+                    ),
                     close + 1,
                 ));
             }
@@ -115,6 +129,7 @@ pub(super) fn slash_fraction(
     start: usize,
     depth: usize,
     slash_scripts: SlashScripts,
+    eval_syntax: EvalSyntax,
 ) -> Option<(Node, usize)> {
     if token(chars[start]) && start > 0 && token(chars[start - 1]) {
         return None;
@@ -153,8 +168,8 @@ pub(super) fn slash_fraction(
     }
     Some((
         Node::Fraction(
-            nodes(numerator, depth, slash_scripts),
-            nodes(denominator, depth, slash_scripts),
+            nodes(numerator, depth, slash_scripts, eval_syntax),
+            nodes(denominator, depth, slash_scripts, eval_syntax),
         ),
         end,
     ))
