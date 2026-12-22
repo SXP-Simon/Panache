@@ -423,7 +423,137 @@ class Settings {
     opticalSpacing = snapshot.opticalSpacing;
     values['han_variation'] = snapshot.hanVariation;
   }
+
+  /// Captures the non-geometric layout, ink, spacing, and paper style fields
+  /// modified by [applyScenarioPreset] so users can undo in one tap.
+  ScenarioPresetSnapshot scenarioPresetSnapshot() => (
+    layoutStyle: layoutStyle,
+    mathWritingStyle: mathWritingStyle,
+    inkOpacity: values['ink_opacity']!,
+    inkSoftness: values['ink_softness']!,
+    writingRhythm: writingRhythm,
+    opticalSpacing: opticalSpacing,
+    hanVariation: values['han_variation']!,
+    englishSpacing: englishSpacing,
+    monospaced: monospaced,
+    paperStyle: paperStyle,
+  );
+
+  /// Applies one of the built-in handwriting scenario presets without altering
+  /// paper dimensions, aligned margins, line spacing, font size, font choice,
+  /// or camera/blur settings.
+  void applyScenarioPreset(
+    ScenarioPreset preset, {
+    bool hasBackground = false,
+  }) {
+    switch (preset) {
+      case ScenarioPreset.photoHomework:
+        layoutStyle = 'homework';
+        values['ink_opacity'] = '82';
+        values['ink_softness'] = '0.6';
+        writingRhythm = 40;
+        opticalSpacing = 50;
+        values['han_variation'] = '55';
+        englishSpacing = false;
+        monospaced = false;
+      case ScenarioPreset.stemExercises:
+        layoutStyle = 'homework';
+        mathWritingStyle = MathWritingStyle.loose;
+        values['ink_opacity'] = '88';
+        values['ink_softness'] = '0.4';
+        writingRhythm = 35;
+        opticalSpacing = 45;
+        values['han_variation'] = '45';
+        englishSpacing = false;
+        monospaced = false;
+      case ScenarioPreset.englishEssay:
+        layoutStyle = 'standard';
+        values['ink_opacity'] = '86';
+        values['ink_softness'] = '0.4';
+        writingRhythm = 55;
+        opticalSpacing = 60;
+        values['han_variation'] = '20';
+        englishSpacing = true;
+        monospaced = false;
+      case ScenarioPreset.gridNotes:
+        layoutStyle = 'standard';
+        values['ink_opacity'] = '90';
+        values['ink_softness'] = '0.3';
+        writingRhythm = 20;
+        opticalSpacing = 30;
+        values['han_variation'] = '30';
+        englishSpacing = false;
+        monospaced = true;
+        if (!hasBackground) paperStyle = PaperStyle.grid;
+    }
+  }
+
+  void restoreScenarioPresetSnapshot(ScenarioPresetSnapshot snapshot) {
+    layoutStyle = snapshot.layoutStyle;
+    mathWritingStyle = snapshot.mathWritingStyle;
+    values['ink_opacity'] = snapshot.inkOpacity;
+    values['ink_softness'] = snapshot.inkSoftness;
+    writingRhythm = snapshot.writingRhythm;
+    opticalSpacing = snapshot.opticalSpacing;
+    values['han_variation'] = snapshot.hanVariation;
+    englishSpacing = snapshot.englishSpacing;
+    monospaced = snapshot.monospaced;
+    paperStyle = snapshot.paperStyle;
+  }
+
+  bool matchesScenarioPreset(
+    ScenarioPreset preset, {
+    bool hasBackground = false,
+  }) {
+    bool closeSoftness(String expected) =>
+        ((double.tryParse(values['ink_softness'] ?? '') ?? -1) -
+                double.parse(expected))
+            .abs() <
+        0.01;
+    return switch (preset) {
+      ScenarioPreset.photoHomework =>
+        layoutStyle == 'homework' &&
+            values['ink_opacity'] == '82' &&
+            closeSoftness('0.6') &&
+            writingRhythm == 40 &&
+            opticalSpacing == 50 &&
+            values['han_variation'] == '55' &&
+            !englishSpacing &&
+            !monospaced,
+      ScenarioPreset.stemExercises =>
+        layoutStyle == 'homework' &&
+            mathWritingStyle == MathWritingStyle.loose &&
+            values['ink_opacity'] == '88' &&
+            closeSoftness('0.4') &&
+            writingRhythm == 35 &&
+            opticalSpacing == 45 &&
+            values['han_variation'] == '45' &&
+            !englishSpacing &&
+            !monospaced,
+      ScenarioPreset.englishEssay =>
+        layoutStyle == 'standard' &&
+            values['ink_opacity'] == '86' &&
+            closeSoftness('0.4') &&
+            writingRhythm == 55 &&
+            opticalSpacing == 60 &&
+            values['han_variation'] == '20' &&
+            englishSpacing &&
+            !monospaced,
+      ScenarioPreset.gridNotes =>
+        layoutStyle == 'standard' &&
+            values['ink_opacity'] == '90' &&
+            closeSoftness('0.3') &&
+            writingRhythm == 20 &&
+            opticalSpacing == 30 &&
+            values['han_variation'] == '30' &&
+            !englishSpacing &&
+            monospaced &&
+            (hasBackground || paperStyle == PaperStyle.grid),
+    };
+  }
 }
+
+enum ScenarioPreset { photoHomework, stemExercises, englishEssay, gridNotes }
 
 typedef PhotoHomeworkSnapshot = ({
   String layoutStyle,
@@ -433,4 +563,18 @@ typedef PhotoHomeworkSnapshot = ({
   int opticalSpacing,
   String hanVariation,
 });
+
+typedef ScenarioPresetSnapshot = ({
+  String layoutStyle,
+  MathWritingStyle mathWritingStyle,
+  String inkOpacity,
+  String inkSoftness,
+  int writingRhythm,
+  int opticalSpacing,
+  String hanVariation,
+  bool englishSpacing,
+  bool monospaced,
+  PaperStyle paperStyle,
+});
+
 
