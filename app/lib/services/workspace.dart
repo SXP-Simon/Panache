@@ -103,8 +103,13 @@ class Workspace extends ChangeNotifier {
     ++_backgroundRevision;
     final previous = background;
     if (!identical(value, previous)) backgroundRuled = false;
-    _backgrounds.clear();
-    if (value != null) _backgrounds.add(value);
+    if (value == null) {
+      _backgrounds.clear();
+    } else if (_backgrounds.isEmpty) {
+      _backgrounds.add(value);
+    } else {
+      _backgrounds[0] = value;
+    }
   }
 
   void addBackground(Upload sheet) {
@@ -112,6 +117,18 @@ class Workspace extends ChangeNotifier {
     ++_backgroundRevision;
     if (_backgrounds.isEmpty) backgroundRuled = false;
     _backgrounds.add(sheet);
+  }
+
+  int addBackgrounds(Iterable<Upload> sheets) {
+    var added = 0;
+    for (final sheet in sheets) {
+      if (_backgrounds.length >= maxBackgrounds) break;
+      if (_backgrounds.isEmpty) backgroundRuled = false;
+      _backgrounds.add(sheet);
+      added++;
+    }
+    if (added > 0) ++_backgroundRevision;
+    return added;
   }
 
   void removeBackgroundAt(int index) {

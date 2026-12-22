@@ -10,6 +10,7 @@
     }
   },
   "multiPaperRemoveTooltip": "移除这张底纸",
+  "multiPaperPrimaryChanged": "主底纸已换为下一张；如果横线位置不同，点「对齐横线与区域」微调一下就行。",
   "hanVariationHint": "汉字结构变化可微调偏旁宽窄与上下重心。试试 60%，设为 0 保留原字形。小字会自动减弱效果。",
   "fontSpecimenLabel": "实时笔迹样张",
   "fontSpecimenEdit": "编辑试写文字",
