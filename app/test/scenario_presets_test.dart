@@ -182,6 +182,7 @@ void main() {
       expect(settings.latinDigits, isTrue);
       expect(settings.layoutStyle, 'homework');
       expect(settings.values['ink_opacity'], '82');
+      expect(settings.values['latin_flow'], '45');
       expect(settings.matchesScenarioPreset(ScenarioPreset.photoHomework), isTrue);
       expectGeometryUnchanged();
 
@@ -193,6 +194,7 @@ void main() {
       expect(settings.latinFont, 'kalam');
       expect(settings.mathWritingStyle, MathWritingStyle.loose);
       expect(settings.mathPenDynamics, isTrue);
+      expect(settings.values['latin_flow'], '35');
       expect(settings.matchesScenarioPreset(ScenarioPreset.stemExercises), isTrue);
       expectGeometryUnchanged();
 
@@ -203,6 +205,7 @@ void main() {
       expect(settings.font, '青叶手写体.ttf');
       expect(settings.latinFont, 'handlee');
       expect(settings.englishSpacing, isTrue);
+      expect(settings.values['latin_flow'], '60');
       expect(settings.matchesScenarioPreset(ScenarioPreset.englishEssay), isTrue);
       expectGeometryUnchanged();
 
@@ -215,6 +218,7 @@ void main() {
       expect(settings.font, '云烟体.ttf');
       expect(settings.latinFont, 'patrick_hand');
       expect(settings.monospaced, isTrue);
+      expect(settings.values['latin_flow'], '0');
       expect(settings.paperStyle, PaperStyle.ruled);
       expectGeometryUnchanged();
 
@@ -236,6 +240,7 @@ void main() {
       expect(settings.layoutStyle, initial.layoutStyle);
       expect(settings.mathWritingStyle, initial.mathWritingStyle);
       expect(settings.values['ink_opacity'], initial.inkOpacity);
+      expect(settings.values['latin_flow'], initial.latinFlow);
       expect(settings.paperStyle, initial.paperStyle);
     });
   });

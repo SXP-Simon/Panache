@@ -442,6 +442,7 @@ class Settings {
     writingRhythm: writingRhythm,
     opticalSpacing: opticalSpacing,
     hanVariation: values['han_variation']!,
+    latinFlow: values['latin_flow']!,
     englishSpacing: englishSpacing,
     monospaced: monospaced,
     paperStyle: paperStyle,
@@ -476,6 +477,7 @@ class Settings {
         writingRhythm = 40;
         opticalSpacing = 50;
         values['han_variation'] = '55';
+        values['latin_flow'] = '45';
         englishSpacing = false;
         monospaced = false;
       case ScenarioPreset.stemExercises:
@@ -487,6 +489,7 @@ class Settings {
         writingRhythm = 35;
         opticalSpacing = 45;
         values['han_variation'] = '45';
+        values['latin_flow'] = '35';
         englishSpacing = false;
         monospaced = false;
       case ScenarioPreset.englishEssay:
@@ -496,6 +499,7 @@ class Settings {
         writingRhythm = 55;
         opticalSpacing = 60;
         values['han_variation'] = '20';
+        values['latin_flow'] = '60';
         englishSpacing = true;
         monospaced = false;
       case ScenarioPreset.gridNotes:
@@ -506,6 +510,7 @@ class Settings {
         writingRhythm = 20;
         opticalSpacing = 30;
         values['han_variation'] = '30';
+        values['latin_flow'] = '0';
         englishSpacing = false;
         monospaced = true;
         if (!hasBackground) paperStyle = PaperStyle.grid;
@@ -521,6 +526,7 @@ class Settings {
     writingRhythm = snapshot.writingRhythm;
     opticalSpacing = snapshot.opticalSpacing;
     values['han_variation'] = snapshot.hanVariation;
+    values['latin_flow'] = snapshot.latinFlow;
     englishSpacing = snapshot.englishSpacing;
     monospaced = snapshot.monospaced;
     paperStyle = snapshot.paperStyle;
@@ -546,6 +552,7 @@ class Settings {
             writingRhythm == 40 &&
             opticalSpacing == 50 &&
             values['han_variation'] == '55' &&
+            values['latin_flow'] == '45' &&
             !englishSpacing &&
             !monospaced,
       ScenarioPreset.stemExercises =>
@@ -557,6 +564,7 @@ class Settings {
             writingRhythm == 35 &&
             opticalSpacing == 45 &&
             values['han_variation'] == '45' &&
+            values['latin_flow'] == '35' &&
             !englishSpacing &&
             !monospaced,
       ScenarioPreset.englishEssay =>
@@ -566,6 +574,7 @@ class Settings {
             writingRhythm == 55 &&
             opticalSpacing == 60 &&
             values['han_variation'] == '20' &&
+            values['latin_flow'] == '60' &&
             englishSpacing &&
             !monospaced,
       ScenarioPreset.gridNotes =>
@@ -575,6 +584,7 @@ class Settings {
             writingRhythm == 20 &&
             opticalSpacing == 30 &&
             values['han_variation'] == '30' &&
+            values['latin_flow'] == '0' &&
             !englishSpacing &&
             monospaced &&
             (hasBackground || paperStyle == PaperStyle.grid),
@@ -626,6 +636,7 @@ typedef ScenarioPresetSnapshot = ({
   int writingRhythm,
   int opticalSpacing,
   String hanVariation,
+  String latinFlow,
   bool englishSpacing,
   bool monospaced,
   PaperStyle paperStyle,
