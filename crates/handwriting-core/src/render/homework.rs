@@ -113,10 +113,14 @@ fn is_unary_sign(nodes: &[Node]) -> bool {
 
 fn is_word_hyphen(prev: Option<&[Node]>, next: Option<&[Node]>) -> bool {
     let prev_word = prev.is_some_and(|u| {
-        u.len() >= 2 && u.iter().all(|n| matches!(n, Node::Char(c) if c.is_ascii_alphabetic()))
+        u.len() >= 2
+            && u.iter()
+                .all(|n| matches!(n, Node::Char(c) if c.is_ascii_alphabetic()))
     });
     let next_word = next.is_some_and(|u| {
-        u.len() >= 2 && u.iter().all(|n| matches!(n, Node::Char(c) if c.is_ascii_alphabetic()))
+        u.len() >= 2
+            && u.iter()
+                .all(|n| matches!(n, Node::Char(c) if c.is_ascii_alphabetic()))
     });
     prev_word && next_word
 }
@@ -128,7 +132,10 @@ pub(super) fn units(nodes: &[Node]) -> Vec<&[Node]> {
     while let Some(mut span) = groups.next() {
         let slice = &nodes[span.clone()];
         let is_hyphen_join = matches!(slice, [Node::Char('-')])
-            && is_word_hyphen(joined.last().copied(), groups.peek().map(|r| &nodes[r.clone()]));
+            && is_word_hyphen(
+                joined.last().copied(),
+                groups.peek().map(|r| &nodes[r.clone()]),
+            );
         if !is_hyphen_join && break_before(slice) {
             // The relation, any spaces, optional unary sign, and its first right-hand group wrap together.
             while let Some(space) = groups.next_if(|r| is_whitespace_span(&nodes[r.clone()])) {
@@ -401,7 +408,11 @@ fn is_differential_unit(unit: &[Node]) -> bool {
 fn is_math_token(unit: &[Node]) -> bool {
     match unit.first() {
         Some(
-            Node::Fraction(..) | Node::Radical(..) | Node::Accent(..) | Node::Arrow(_) | Node::Stack { .. },
+            Node::Fraction(..)
+            | Node::Radical(..)
+            | Node::Accent(..)
+            | Node::Arrow(_)
+            | Node::Stack { .. },
         ) => true,
         Some(Node::Char(c)) => {
             c.is_ascii_alphanumeric()
@@ -564,7 +575,10 @@ mod tests {
             .iter()
             .position(|u| *u == text::parse("cos"))
             .unwrap();
-        assert_eq!(break_after_priority(&grouped, cos_idx + 1), BreakPriority::None);
+        assert_eq!(
+            break_after_priority(&grouped, cos_idx + 1),
+            BreakPriority::None
+        );
         // Space before `= ...` must rank below Clause/Word breaks.
         let before_eq = grouped
             .iter()
@@ -574,10 +588,16 @@ mod tests {
             })
             .unwrap()
             - 1;
-        assert_eq!(break_after_priority(&grouped, before_eq), BreakPriority::Math);
+        assert_eq!(
+            break_after_priority(&grouped, before_eq),
+            BreakPriority::Math
+        );
         // Space before `dx` must not strand `dx` on a new line.
         let before_dx = grouped.len() - 2;
-        assert_eq!(break_after_priority(&grouped, before_dx), BreakPriority::None);
+        assert_eq!(
+            break_after_priority(&grouped, before_dx),
+            BreakPriority::None
+        );
     }
 
     #[test]
@@ -597,7 +617,8 @@ mod tests {
     }
 
     #[test]
-    fn homework_recognizes_exercise_headings_solutions_and_derivations_without_math_false_positives() {
+    fn homework_recognizes_exercise_headings_solutions_and_derivations_without_math_false_positives()
+     {
         for (source, kind, indent_positive, heading) in [
             ("习题 5-7 反常积分", ParagraphKind::Heading, false, true),
             ("例1 求极限", ParagraphKind::Heading, false, true),

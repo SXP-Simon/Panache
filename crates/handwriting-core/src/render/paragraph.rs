@@ -56,10 +56,8 @@ impl<'a> ParagraphLayout<'a> {
             let style = homework::paragraph(&self.units[i..], p.font_size);
             let available = self.right - p.left_margin;
             let starts_with_space = matches!(node, Node::Char(c) if c.is_whitespace());
-            let starts_with_closing_phrase = matches!(
-                self.units[i].first(),
-                Some(Node::Char('证' | '故' | '综'))
-            );
+            let starts_with_closing_phrase =
+                matches!(self.units[i].first(), Some(Node::Char('证' | '故' | '综')));
             match style.kind {
                 homework::ParagraphKind::Bullet if !indent_first => {
                     self.bullet_indent = style.indent.min(available * 0.15);
