@@ -139,6 +139,20 @@ const parameters = [
     maximum: 100,
   ),
   Parameter(
+    'line_start_drift',
+    '行首微偏移（%）',
+    'Line-start drift (%)',
+    0,
+    maximum: 100,
+  ),
+  Parameter(
+    'line_ink_variation',
+    '行间墨色起伏（%）',
+    'Line-to-line ink flow (%)',
+    0,
+    maximum: 100,
+  ),
+  Parameter(
     'strikethrough_probability',
     '删除线概率',
     'Strikethrough probability',

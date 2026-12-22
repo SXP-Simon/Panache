@@ -64,6 +64,26 @@ List<Widget> inkSettings(
         ),
       ),
     ], collapsible: false),
+    settingsGroup('writing_habits', l.writingHabits, Icons.auto_awesome_outlined, [
+      mutedHint(l.writingHabitsHint, const ValueKey('writing-habits-hint')),
+      for (final (key, label) in [
+        ('line_start_drift', l.lineStartDriftLabel),
+        ('line_ink_variation', l.lineInkVariationLabel),
+      ])
+        NumericSlider(
+          label: label,
+          id: key,
+          unit: '%',
+          value: (double.tryParse(settings.values[key] ?? '0') ?? 0).clamp(
+            0,
+            100,
+          ),
+          parameter: parameters.singleWhere((p) => p.key == key),
+          onChanged: fields.edited<double>(
+            (value) => settings.values[key] = '${value.round()}',
+          ),
+        ),
+    ], collapsible: false),
     settingsGroup('optical_spacing', l.opticalSpacing, Icons.format_size, [
       Text(l.opticalSpacingHint),
       NumericSlider(

@@ -99,6 +99,12 @@ pub struct Parameters {
     /// Shape and movement of standalone ASCII letters and digits, in percent.
     #[serde(default)]
     pub latin_flow: u8,
+    /// Gentle correlated horizontal drift of line starts across a page, in percent.
+    #[serde(default)]
+    pub line_start_drift: u8,
+    /// Smooth line-to-line ink flow density variation across a page, in percent.
+    #[serde(default)]
+    pub line_ink_variation: u8,
     pub strikethrough_probability: f32,
     pub strikethrough_length_sigma: f32,
     pub strikethrough_width_sigma: f32,
@@ -174,6 +180,8 @@ impl Default for Parameters {
             perturb_theta_sigma: 0.05,
             han_variation: 0,
             latin_flow: 0,
+            line_start_drift: 0,
+            line_ink_variation: 0,
             strikethrough_probability: 0.005,
             strikethrough_length_sigma: 2.,
             strikethrough_width_sigma: 2.,
@@ -242,6 +250,8 @@ impl Parameters {
             perturb_theta_sigma,
             han_variation,
             latin_flow,
+            line_start_drift,
+            line_ink_variation,
             strikethrough_probability,
             strikethrough_length_sigma,
             strikethrough_width_sigma,
@@ -467,6 +477,18 @@ impl Parameters {
                 "汉字结构变化必须在 0 到 100 之间",
             ));
         }
+        if self.line_start_drift > 100 {
+            return Err(Error::new(
+                "invalid_parameter",
+                "行首偏移必须在 0 到 100 之间",
+            ));
+        }
+        if self.line_ink_variation > 100 {
+            return Err(Error::new(
+                "invalid_parameter",
+                "行间墨色起伏必须在 0 到 100 之间",
+            ));
+        }
         if self.photo_ink_light > 100 {
             return Err(Error::new(
                 "invalid_parameter",
@@ -624,6 +646,8 @@ fn field_label(key: &str) -> &str {
         "perturb_theta_sigma" => "旋转扰动",
         "han_variation" => "汉字结构变化",
         "latin_flow" => "英数字书写节奏",
+        "line_start_drift" => "行首偏移",
+        "line_ink_variation" => "行间墨色起伏",
         "strikethrough_probability" => "删除线概率",
         "strikethrough_length_sigma" => "删除线长度扰动",
         "strikethrough_width_sigma" => "删除线宽度扰动",

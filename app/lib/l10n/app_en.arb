@@ -1,4 +1,8 @@
 {
+  "writingHabits": "Page margin & ink flow",
+  "writingHabitsHint": "Simulate natural full-page variation: gentle left-margin drift across lines and smooth line-to-line ink flow. Set to 0 to turn off.",
+  "lineStartDriftLabel": "Line-start drift",
+  "lineInkVariationLabel": "Line-to-line ink flow",
   "latinFlowLabel": "Letter & digit rhythm",
   "latinFlowHint": "Let English letters in a word or digits in a number share a slant and rhythm while varying repeated shapes. Try 45–65%, or set to 0 to turn off. Skipped in monospaced and grid layouts.",
   "multiPaperAdd": "Add rotation sheet",
