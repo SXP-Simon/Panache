@@ -398,6 +398,7 @@ class Settings {
     layoutStyle: layoutStyle,
     inkOpacity: values['ink_opacity']!,
     inkSoftness: values['ink_softness']!,
+    paperInkBlend: values['paper_ink_blend']!,
     writingRhythm: writingRhythm,
     opticalSpacing: opticalSpacing,
     hanVariation: values['han_variation']!,
@@ -410,6 +411,7 @@ class Settings {
     layoutStyle = 'homework';
     values['ink_opacity'] = '82';
     values['ink_softness'] = '0.6';
+    values['paper_ink_blend'] = '65';
     writingRhythm = 40;
     opticalSpacing = 50;
     values['han_variation'] = '55';
@@ -419,6 +421,7 @@ class Settings {
     layoutStyle = snapshot.layoutStyle;
     values['ink_opacity'] = snapshot.inkOpacity;
     values['ink_softness'] = snapshot.inkSoftness;
+    values['paper_ink_blend'] = snapshot.paperInkBlend;
     writingRhythm = snapshot.writingRhythm;
     opticalSpacing = snapshot.opticalSpacing;
     values['han_variation'] = snapshot.hanVariation;
@@ -429,6 +432,7 @@ typedef PhotoHomeworkSnapshot = ({
   String layoutStyle,
   String inkOpacity,
   String inkSoftness,
+  String paperInkBlend,
   int writingRhythm,
   int opticalSpacing,
   String hanVariation,

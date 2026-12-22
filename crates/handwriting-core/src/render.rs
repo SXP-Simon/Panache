@@ -351,9 +351,21 @@ pub(crate) fn render_output<F: FnMut(usize, RgbaImage) -> Result<()>>(
             Some(PageInk::Flat(ink)) => ink_effects::composite(paper, ink, &r.params, cancel)?,
             Some(PageInk::Fine(tiles)) => {
                 let mut paper = paper;
-                for tile in tiles {
-                    let adjustment = edits.get(&tile.id).copied();
-                    fine_edit::paint(&mut paper, tile, &r.params, adjustment, cancel)?;
+                if photo.is_none()
+                    && !transparent
+                    && (r.params.paper_ink_blend > 0 || r.params.photo_ink_light > 0)
+                {
+                    let mut layer = RgbaImage::new(paper.width(), paper.height());
+                    for tile in tiles {
+                        let adjustment = edits.get(&tile.id).copied();
+                        fine_edit::paint(&mut layer, tile, &r.params, adjustment, cancel)?;
+                    }
+                    ink_effects::composite_layer(&mut paper, &layer, &r.params, cancel)?;
+                } else {
+                    for tile in tiles {
+                        let adjustment = edits.get(&tile.id).copied();
+                        fine_edit::paint(&mut paper, tile, &r.params, adjustment, cancel)?;
+                    }
                 }
                 paper
             }

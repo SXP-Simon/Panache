@@ -58,6 +58,7 @@ void main() {
       expect(settings.layoutStyle, 'homework');
       expect(settings.values['ink_opacity'], '82');
       expect(settings.values['ink_softness'], '0.6');
+      expect(settings.values['paper_ink_blend'], '65');
       expect(settings.writingRhythm, 40);
       expect(settings.opticalSpacing, 50);
       expect(settings.values['han_variation'], '55');
@@ -79,6 +80,7 @@ void main() {
       expect(settings.layoutStyle, 'standard');
       expect(settings.values['ink_opacity'], '100');
       expect(settings.values['ink_softness'], '0');
+      expect(settings.values['paper_ink_blend'], '0');
       expect(settings.writingRhythm, 0);
       expect(settings.opticalSpacing, 0);
       expect(settings.values['han_variation'], '0');
