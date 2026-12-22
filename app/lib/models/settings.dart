@@ -428,11 +428,12 @@ class Settings {
     values['han_variation'] = snapshot.hanVariation;
   }
 
-  /// Captures the non-geometric layout, ink, spacing, and paper style fields
-  /// modified by [applyScenarioPreset] so users can undo in one tap.
+  /// Captures the non-geometric layout, ink, spacing, font, and paper style
+  /// fields modified by [applyScenarioPreset] so users can undo in one tap.
   ScenarioPresetSnapshot scenarioPresetSnapshot() => (
     layoutStyle: layoutStyle,
     mathWritingStyle: mathWritingStyle,
+    mathPenDynamics: mathPenDynamics,
     inkOpacity: values['ink_opacity']!,
     inkSoftness: values['ink_softness']!,
     writingRhythm: writingRhythm,
@@ -441,15 +442,29 @@ class Settings {
     englishSpacing: englishSpacing,
     monospaced: monospaced,
     paperStyle: paperStyle,
+    font: font,
+    latinFont: latinFont,
+    latinDigits: latinDigits,
   );
 
   /// Applies one of the built-in handwriting scenario presets without altering
-  /// paper dimensions, aligned margins, line spacing, font size, font choice,
-  /// or camera/blur settings.
+  /// paper dimensions, aligned margins, line spacing, font size, or blur.
+  /// When [applyRecommendedFont] is true (default), switches to the scenario's
+  /// handwritten primary and Latin fonts.
   void applyScenarioPreset(
     ScenarioPreset preset, {
     bool hasBackground = false,
+    bool applyRecommendedFont = true,
+    List<String> availableFonts = const [],
   }) {
+    if (applyRecommendedFont) {
+      if (availableFonts.isEmpty ||
+          availableFonts.contains(preset.recommendedFont)) {
+        font = preset.recommendedFont;
+      }
+      latinFont = preset.recommendedLatinFont;
+      latinDigits = preset.recommendedLatinDigits;
+    }
     switch (preset) {
       case ScenarioPreset.photoHomework:
         layoutStyle = 'homework';
@@ -463,6 +478,7 @@ class Settings {
       case ScenarioPreset.stemExercises:
         layoutStyle = 'homework';
         mathWritingStyle = MathWritingStyle.loose;
+        mathPenDynamics = true;
         values['ink_opacity'] = '88';
         values['ink_softness'] = '0.4';
         writingRhythm = 35;
@@ -481,6 +497,7 @@ class Settings {
         monospaced = false;
       case ScenarioPreset.gridNotes:
         layoutStyle = 'standard';
+        mathPenDynamics = false;
         values['ink_opacity'] = '90';
         values['ink_softness'] = '0.3';
         writingRhythm = 20;
@@ -495,6 +512,7 @@ class Settings {
   void restoreScenarioPresetSnapshot(ScenarioPresetSnapshot snapshot) {
     layoutStyle = snapshot.layoutStyle;
     mathWritingStyle = snapshot.mathWritingStyle;
+    mathPenDynamics = snapshot.mathPenDynamics;
     values['ink_opacity'] = snapshot.inkOpacity;
     values['ink_softness'] = snapshot.inkSoftness;
     writingRhythm = snapshot.writingRhythm;
@@ -503,6 +521,9 @@ class Settings {
     englishSpacing = snapshot.englishSpacing;
     monospaced = snapshot.monospaced;
     paperStyle = snapshot.paperStyle;
+    font = snapshot.font;
+    latinFont = snapshot.latinFont;
+    latinDigits = snapshot.latinDigits;
   }
 
   bool matchesScenarioPreset(
@@ -527,6 +548,7 @@ class Settings {
       ScenarioPreset.stemExercises =>
         layoutStyle == 'homework' &&
             mathWritingStyle == MathWritingStyle.loose &&
+            mathPenDynamics &&
             values['ink_opacity'] == '88' &&
             closeSoftness('0.4') &&
             writingRhythm == 35 &&
@@ -559,6 +581,29 @@ class Settings {
 
 enum ScenarioPreset { photoHomework, stemExercises, englishEssay, gridNotes }
 
+extension ScenarioPresetMeta on ScenarioPreset {
+  String get recommendedFont => switch (this) {
+    ScenarioPreset.photoHomework => '华阳手写体.ttf',
+    ScenarioPreset.stemExercises => '李国夫手写体.ttf',
+    ScenarioPreset.englishEssay => '青叶手写体.ttf',
+    ScenarioPreset.gridNotes => '云烟体.ttf',
+  };
+
+  String get recommendedLatinFont => switch (this) {
+    ScenarioPreset.photoHomework => 'kalam',
+    ScenarioPreset.stemExercises => 'kalam',
+    ScenarioPreset.englishEssay => 'handlee',
+    ScenarioPreset.gridNotes => 'patrick_hand',
+  };
+
+  bool get recommendedLatinDigits => switch (this) {
+    ScenarioPreset.photoHomework => true,
+    ScenarioPreset.stemExercises => true,
+    ScenarioPreset.englishEssay => true,
+    ScenarioPreset.gridNotes => false,
+  };
+}
+
 typedef PhotoHomeworkSnapshot = ({
   String layoutStyle,
   String inkOpacity,
@@ -571,6 +616,7 @@ typedef PhotoHomeworkSnapshot = ({
 typedef ScenarioPresetSnapshot = ({
   String layoutStyle,
   MathWritingStyle mathWritingStyle,
+  bool mathPenDynamics,
   String inkOpacity,
   String inkSoftness,
   int writingRhythm,
@@ -579,6 +625,9 @@ typedef ScenarioPresetSnapshot = ({
   bool englishSpacing,
   bool monospaced,
   PaperStyle paperStyle,
+  String? font,
+  String? latinFont,
+  bool latinDigits,
 });
 
 

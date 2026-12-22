@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../models/settings.dart';
+import '../../services/font_preview_loader.dart' show formatFontDisplayName;
 import 'settings_fields.dart';
 
 String scenarioPresetTitle(AppLocalizations l, ScenarioPreset preset) =>
@@ -28,6 +29,12 @@ String _scenarioPresetTags(AppLocalizations l, ScenarioPreset preset) =>
       ScenarioPreset.gridNotes => l.scenarioGridNotesTags,
     };
 
+String _scenarioFontPair(ScenarioPreset preset) {
+  final primary = formatFontDisplayName(preset.recommendedFont);
+  final latin = latinFonts[preset.recommendedLatinFont];
+  return latin == null ? primary : '$primary + $latin';
+}
+
 IconData _scenarioPresetIcon(ScenarioPreset preset) => switch (preset) {
   ScenarioPreset.photoHomework => Icons.photo_camera_outlined,
   ScenarioPreset.stemExercises => Icons.functions,
@@ -35,14 +42,17 @@ IconData _scenarioPresetIcon(ScenarioPreset preset) => switch (preset) {
   ScenarioPreset.gridNotes => Icons.grid_on_outlined,
 };
 
-/// One-tap scenario cards shown inside the Presets settings section.
-/// Preserves aligned paper geometry and chosen fonts while tuning layout & ink.
+/// One-tap scenario cards shown first inside the Presets settings section.
+/// Applies matched handwritten fonts (when enabled, default on) and layout/ink
+/// settings without altering aligned paper geometry or font size.
 Widget scenarioPresetsGroup(
   AppLocalizations l, {
   required Settings settings,
   required bool hasBackground,
   required bool locked,
   required ValueChanged<ScenarioPreset> onApply,
+  bool applyRecommendedFont = true,
+  ValueChanged<bool>? onApplyRecommendedFontChanged,
 }) => settingsGroup(
   'scenario-presets',
   l.scenarioPresetsTitle,
@@ -64,6 +74,26 @@ Widget scenarioPresetsGroup(
                 color: colors.onSurfaceVariant,
               ),
             ),
+            if (onApplyRecommendedFontChanged != null)
+              SwitchListTile(
+                key: const ValueKey('scenario-apply-recommended-font'),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(
+                  l.scenarioApplyRecommendedFont,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  l.scenarioApplyRecommendedFontHint,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                value: applyRecommendedFont,
+                onChanged: locked ? null : onApplyRecommendedFontChanged,
+              ),
             LayoutBuilder(
               builder: (context, constraints) {
                 final twoColumns =
@@ -80,6 +110,7 @@ Widget scenarioPresetsGroup(
                             preset,
                             hasBackground: hasBackground,
                           ),
+                          showRecommendedFont: applyRecommendedFont,
                           locked: locked,
                           onTap: () => onApply(preset),
                         ),
@@ -106,6 +137,7 @@ Widget scenarioPresetsGroup(
                                     presets[j],
                                     hasBackground: hasBackground,
                                   ),
+                                  showRecommendedFont: applyRecommendedFont,
                                   locked: locked,
                                   onTap: () => onApply(presets[j]),
                                 ),
@@ -129,12 +161,14 @@ class _ScenarioPresetCard extends StatelessWidget {
   const _ScenarioPresetCard({
     required this.preset,
     required this.active,
+    required this.showRecommendedFont,
     required this.locked,
     required this.onTap,
   });
 
   final ScenarioPreset preset;
   final bool active;
+  final bool showRecommendedFont;
   final bool locked;
   final VoidCallback onTap;
 
@@ -232,6 +266,30 @@ class _ScenarioPresetCard extends StatelessWidget {
                   height: 1.35,
                 ),
               ),
+              if (showRecommendedFont)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 4,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: Icon(
+                        Icons.font_download_outlined,
+                        size: 13,
+                        color: colors.secondary,
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        l.scenarioPresetFontLabel(_scenarioFontPair(preset)),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colors.secondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(

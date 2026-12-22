@@ -81,6 +81,12 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('open-paper')));
         await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('settings-section')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('settings-section-layout')).last,
+        );
+        await tester.pumpAndSettle();
         final scrollable = find
             .descendant(
               of: find.byType(WorkbenchSettings),

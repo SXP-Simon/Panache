@@ -106,7 +106,8 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   final form = GlobalKey<FormState>();
   final undo = UndoHistoryController();
   int destination = 0, mobileTab = 0;
-  SettingsSection settingsSection = SettingsSection.layout;
+  SettingsSection settingsSection = SettingsSection.presets;
+  bool applyScenarioRecommendedFont = true;
   late final LivePreviewScheduler livePreview;
   bool fineFullscreen = false;
   bool composing = false;
@@ -756,7 +757,14 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
 
   void applyScenarioPreset(ScenarioPreset preset) {
     final previous = w.settings.scenarioPresetSnapshot();
-    w.settings.applyScenarioPreset(preset, hasBackground: w.background != null);
+    final previousFontFile = w.fontFile;
+    w.settings.applyScenarioPreset(
+      preset,
+      hasBackground: w.background != null,
+      applyRecommendedFont: applyScenarioRecommendedFont,
+      availableFonts: w.fonts,
+    );
+    if (applyScenarioRecommendedFont) w.fontFile = null;
     settingsRevision++;
     w.edit();
     if (!mounted) return;
@@ -772,6 +780,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
             label: l.photoWorkflowAppliedUndo,
             onPressed: () {
               w.settings.restoreScenarioPresetSnapshot(previous);
+              w.fontFile = previousFontFile;
               settingsRevision++;
               w.edit();
               if (mounted) notify(l.scenarioPresetRestored);
@@ -1149,6 +1158,9 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       w.edit();
     },
     onApplyScenarioPreset: applyScenarioPreset,
+    applyScenarioRecommendedFont: applyScenarioRecommendedFont,
+    onApplyScenarioRecommendedFontChanged: (value) =>
+        setState(() => applyScenarioRecommendedFont = value),
     onSavePreset: () => action(() async {
       if (await w.savePreset()) notify(l.saved);
     }),

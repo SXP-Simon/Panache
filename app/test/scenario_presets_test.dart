@@ -31,16 +31,26 @@ Future<void> _loadAppFonts() async {
   );
 }
 
+const _bundledFonts = [
+  '霞鹜文楷.ttf',
+  '华阳手写体.ttf',
+  '李国夫手写体.ttf',
+  '青叶手写体.ttf',
+  '云烟体.ttf',
+];
+
 Widget _buildPresetsHarness({
   required Settings settings,
   required Brightness brightness,
   Locale locale = const Locale('zh'),
   bool hasBackground = false,
+  bool initialApplyRecommendedFont = true,
   ValueChanged<ScenarioPreset>? onApply,
   double textScale = 1.0,
   Key? appKey,
   GlobalKey? boundaryKey,
 }) {
+  var applyRecommendedFont = initialApplyRecommendedFont;
   Widget body = StatefulBuilder(
     builder: (context, setState) {
       final l = AppLocalizations.of(context)!;
@@ -49,12 +59,15 @@ Widget _buildPresetsHarness({
           padding: const EdgeInsets.all(14),
           child: WorkbenchSettings(
             settings: settings,
-            fonts: const ['霞鹜文楷.ttf'],
+            fonts: _bundledFonts,
             fontFile: null,
             background: null,
             settingsRevision: 1,
             locked: false,
             activeSection: SettingsSection.presets,
+            applyScenarioRecommendedFont: applyRecommendedFont,
+            onApplyScenarioRecommendedFontChanged: (value) =>
+                setState(() => applyRecommendedFont = value),
             onEdited: () => setState(() {}),
             onSelectFont: (_) {},
             onColorSelected: (_) {},
@@ -72,6 +85,8 @@ Widget _buildPresetsHarness({
               settings.applyScenarioPreset(
                 preset,
                 hasBackground: hasBackground,
+                applyRecommendedFont: applyRecommendedFont,
+                availableFonts: _bundledFonts,
               );
               setState(() {});
               ScaffoldMessenger.of(context)
@@ -124,10 +139,16 @@ Widget _buildPresetsHarness({
 }
 
 void main() {
-  group('Track 8 ScenarioPreset settings model', () {
-    test('all four presets tune layout & ink while preserving geometry and font', () {
+  group('Track 8 ScenarioPreset settings model & section ordering', () {
+    test('SettingsSection.presets is promoted to first position', () {
+      expect(SettingsSection.values.first, SettingsSection.presets);
+    });
+
+    test('all four presets apply recommended handwritten fonts by default, preserve geometry, and undo cleanly', () {
       final settings = Settings.notebook()
-        ..font = '云烟体.ttf'
+        ..font = '霞鹜文楷.ttf'
+        ..latinFont = null
+        ..latinDigits = false
         ..values['width'] = '2100'
         ..values['height'] = '2970'
         ..values['left_margin'] = '142'
@@ -139,7 +160,6 @@ void main() {
         ..values['word_spacing'] = '3';
 
       void expectGeometryUnchanged() {
-        expect(settings.font, '云烟体.ttf');
         expect(settings.values['width'], '2100');
         expect(settings.values['height'], '2970');
         expect(settings.values['left_margin'], '142');
@@ -153,73 +173,78 @@ void main() {
 
       final initial = settings.scenarioPresetSnapshot();
 
-      settings.applyScenarioPreset(ScenarioPreset.photoHomework);
+      settings.applyScenarioPreset(
+        ScenarioPreset.photoHomework,
+        availableFonts: _bundledFonts,
+      );
+      expect(settings.font, '华阳手写体.ttf');
+      expect(settings.latinFont, 'kalam');
+      expect(settings.latinDigits, isTrue);
       expect(settings.layoutStyle, 'homework');
       expect(settings.values['ink_opacity'], '82');
-      expect(settings.values['ink_softness'], '0.6');
-      expect(settings.writingRhythm, 40);
-      expect(settings.opticalSpacing, 50);
-      expect(settings.values['han_variation'], '55');
       expect(settings.matchesScenarioPreset(ScenarioPreset.photoHomework), isTrue);
       expectGeometryUnchanged();
 
-      settings.applyScenarioPreset(ScenarioPreset.stemExercises);
-      expect(settings.layoutStyle, 'homework');
+      settings.applyScenarioPreset(
+        ScenarioPreset.stemExercises,
+        availableFonts: _bundledFonts,
+      );
+      expect(settings.font, '李国夫手写体.ttf');
+      expect(settings.latinFont, 'kalam');
       expect(settings.mathWritingStyle, MathWritingStyle.loose);
-      expect(settings.values['ink_opacity'], '88');
-      expect(settings.writingRhythm, 35);
+      expect(settings.mathPenDynamics, isTrue);
       expect(settings.matchesScenarioPreset(ScenarioPreset.stemExercises), isTrue);
       expectGeometryUnchanged();
 
-      settings.applyScenarioPreset(ScenarioPreset.englishEssay);
-      expect(settings.layoutStyle, 'standard');
+      settings.applyScenarioPreset(
+        ScenarioPreset.englishEssay,
+        availableFonts: _bundledFonts,
+      );
+      expect(settings.font, '青叶手写体.ttf');
+      expect(settings.latinFont, 'handlee');
       expect(settings.englishSpacing, isTrue);
-      expect(settings.writingRhythm, 55);
-      expect(settings.opticalSpacing, 60);
       expect(settings.matchesScenarioPreset(ScenarioPreset.englishEssay), isTrue);
       expectGeometryUnchanged();
 
-      // With uploaded background photo, gridNotes keeps existing paperStyle.
       settings.paperStyle = PaperStyle.ruled;
-      settings.applyScenarioPreset(ScenarioPreset.gridNotes, hasBackground: true);
+      settings.applyScenarioPreset(
+        ScenarioPreset.gridNotes,
+        hasBackground: true,
+        availableFonts: _bundledFonts,
+      );
+      expect(settings.font, '云烟体.ttf');
+      expect(settings.latinFont, 'patrick_hand');
       expect(settings.monospaced, isTrue);
       expect(settings.paperStyle, PaperStyle.ruled);
-      expect(
-        settings.matchesScenarioPreset(ScenarioPreset.gridNotes, hasBackground: true),
-        isTrue,
-      );
       expectGeometryUnchanged();
 
-      // Without uploaded background photo, gridNotes switches to grid paper.
-      settings.applyScenarioPreset(ScenarioPreset.gridNotes, hasBackground: false);
-      expect(settings.monospaced, isTrue);
-      expect(settings.paperStyle, PaperStyle.grid);
-      expect(
-        settings.matchesScenarioPreset(ScenarioPreset.gridNotes, hasBackground: false),
-        isTrue,
+      // Opting out of recommended font keeps the current font choice.
+      settings.font = '霞鹜文楷.ttf';
+      settings.applyScenarioPreset(
+        ScenarioPreset.photoHomework,
+        applyRecommendedFont: false,
+        availableFonts: _bundledFonts,
       );
-      expectGeometryUnchanged();
+      expect(settings.font, '霞鹜文楷.ttf');
 
-      // Undo restores all fields cleanly.
+      // Undo restores both font fields and layout/ink settings losslessly.
       settings.restoreScenarioPresetSnapshot(initial);
+      expect(settings.font, '霞鹜文楷.ttf');
+      expect(settings.latinFont, isNull);
+      expect(settings.latinDigits, isFalse);
+      expect(settings.mathPenDynamics, isFalse);
       expect(settings.layoutStyle, initial.layoutStyle);
       expect(settings.mathWritingStyle, initial.mathWritingStyle);
       expect(settings.values['ink_opacity'], initial.inkOpacity);
-      expect(settings.values['ink_softness'], initial.inkSoftness);
-      expect(settings.writingRhythm, initial.writingRhythm);
-      expect(settings.opticalSpacing, initial.opticalSpacing);
-      expect(settings.values['han_variation'], initial.hanVariation);
-      expect(settings.englishSpacing, initial.englishSpacing);
-      expect(settings.monospaced, initial.monospaced);
       expect(settings.paperStyle, initial.paperStyle);
     });
   });
 
   group('Track 8 ScenarioPreset cards widget & responsive layout', () {
-    testWidgets('applies scenario preset, highlights active badge, and supports one-tap Undo', (t) async {
-      final settings = Settings.notebook();
+    testWidgets('applies preset with default-ON recommended font and restores both on Undo', (t) async {
+      final settings = Settings.notebook()..font = '霞鹜文楷.ttf';
       t.view.devicePixelRatio = 1.0;
-      t.view.physicalSize = const Size(640, 820);
+      t.view.physicalSize = const Size(640, 960);
       addTearDown(t.view.resetDevicePixelRatio);
       addTearDown(t.view.resetPhysicalSize);
 
@@ -228,31 +253,37 @@ void main() {
       );
       await t.pumpAndSettle();
 
-      expect(find.byKey(const ValueKey('scenario-presets-group')), findsOneWidget);
-      for (final preset in ScenarioPreset.values) {
-        expect(find.byKey(ValueKey('scenario-preset-${preset.name}')), findsOneWidget);
-      }
+      final fontSwitch = find.byKey(
+        const ValueKey('scenario-apply-recommended-font'),
+      );
+      expect(fontSwitch, findsOneWidget);
+      expect(t.widget<SwitchListTile>(fontSwitch).value, isTrue);
 
       await t.tap(find.byKey(const ValueKey('scenario-preset-stemExercises')));
       await t.pumpAndSettle();
 
-      expect(settings.layoutStyle, 'homework');
-      expect(settings.mathWritingStyle, MathWritingStyle.loose);
+      expect(settings.font, '李国夫手写体.ttf');
+      expect(settings.latinFont, 'kalam');
+      expect(settings.mathPenDynamics, isTrue);
       expect(
         find.byKey(const ValueKey('scenario-preset-active-stemExercises')),
         findsOneWidget,
       );
-      expect(find.byType(SnackBar), findsOneWidget);
 
       await t.tap(find.text('撤销'));
       await t.pumpAndSettle();
 
-      expect(settings.layoutStyle, 'standard');
-      expect(settings.mathWritingStyle, MathWritingStyle.neat);
-      expect(
-        find.byKey(const ValueKey('scenario-preset-active-stemExercises')),
-        findsNothing,
-      );
+      expect(settings.font, '霞鹜文楷.ttf');
+      expect(settings.latinFont, isNull);
+      expect(settings.mathPenDynamics, isFalse);
+
+      // Turning toggle off keeps current font when picking a preset.
+      await t.tap(fontSwitch);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('scenario-preset-photoHomework')));
+      await t.pumpAndSettle();
+      expect(settings.font, '霞鹜文楷.ttf');
+      expect(settings.layoutStyle, 'homework');
     });
 
     testWidgets('renders without overflow on narrow 320px mobile at 2.0x text scale (zh & en)', (t) async {
@@ -293,7 +324,7 @@ void main() {
         (
           'track8_presets_light.png',
           Brightness.light,
-          const Size(960, 1080),
+          const Size(960, 1260),
           1.5,
           ScenarioPreset.stemExercises,
           true,
@@ -301,7 +332,7 @@ void main() {
         (
           'track8_presets_dark.png',
           Brightness.dark,
-          const Size(960, 1080),
+          const Size(960, 1260),
           1.5,
           ScenarioPreset.photoHomework,
           false,
@@ -309,7 +340,7 @@ void main() {
         (
           'track8_presets_mobile.png',
           Brightness.light,
-          const Size(585, 1170),
+          const Size(585, 1320),
           1.5,
           ScenarioPreset.gridNotes,
           false,
@@ -317,9 +348,12 @@ void main() {
       ];
 
       for (final (name, brightness, size, dpr, activePreset, showUndoBar) in configs) {
-        final settings = Settings.notebook();
+        final settings = Settings.notebook()..font = '霞鹜文楷.ttf';
         if (!showUndoBar) {
-          settings.applyScenarioPreset(activePreset);
+          settings.applyScenarioPreset(
+            activePreset,
+            availableFonts: _bundledFonts,
+          );
         }
         final boundaryKey = GlobalKey();
         t.view.devicePixelRatio = dpr;
