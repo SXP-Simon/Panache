@@ -1,4 +1,28 @@
 {
+  "unconvertedTexBannerTitle": "{count} unconverted TeX snippet(s) remain",
+  "@unconvertedTexBannerTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "unconvertedTexCopyAiPrompt": "Copy prompt for AI",
+  "unconvertedTexAiPromptCopied": "Copied fix prompt and context—paste it to your AI assistant, then paste the result back.",
+  "unconvertedTexFixHintPrefix": "Suggested fix: ",
+  "unconvertedTexHintEnv": "replace unsupported environments with aligned / cases or plain lines",
+  "unconvertedTexHintCommand": "expand custom macros into standard LaTeX or readable symbols",
+  "unconvertedTexHintDelimiter": "pair or remove unmatched $ / $$ delimiters",
+  "unconvertedTexChipHint": "Tap a tag to jump to it in the editor:",
+  "unconvertedTexDismiss": "Dismiss",
+  "unconvertedTexMoreCount": "+{count} more",
+  "@unconvertedTexMoreCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "latinFlowLabel": "Letter & digit rhythm",
   "latinFlowHint": "Let English letters in a word or digits in a number share a slant and rhythm while varying repeated shapes. Try 45–65%, or set to 0 to turn off. Skipped in monospaced and grid layouts.",
   "multiPaperAdd": "Add rotation sheet",

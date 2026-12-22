@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../l10n/app_localizations.dart';
 import '../models/engine_failure.dart';
+import '../utils/unconverted_tex.dart';
 import 'dialogs/connection_dialog.dart';
 import 'dialogs/document_import_dialog.dart';
 import 'dialogs/illustration_dialog.dart';
@@ -119,6 +120,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   bool recoveryShown = false;
   UpdatePromptCoordinator? updatePrompts;
   late final EditorPreparation preparation;
+  List<UnconvertedTexSpan> _unconvertedTexSpans = const [];
   WorkspaceDocuments get documents => WorkspaceDocuments(w);
   AppLocalizations get l => AppLocalizations.of(context)!;
   bool get english => Localizations.localeOf(context).languageCode == 'en';
@@ -943,7 +945,31 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       replace(text, keepPreparation: true);
       return true;
     },
+    unconvertedTexSpans: _unconvertedTexSpans,
+    onCopyUnconvertedTexAiPrompt: () {
+      final prompt = buildUnconvertedTexAiPrompt(
+        editor.text,
+        _unconvertedTexSpans,
+        chinese: Localizations.localeOf(context).languageCode != 'en',
+      );
+      unawaited(
+        Clipboard.setData(ClipboardData(text: prompt)).then((_) {
+          if (mounted) notify(l.unconvertedTexAiPromptCopied);
+        }),
+      );
+    },
+    onJumpToUnconvertedTex: (span) {
+      final len = editor.text.length;
+      final start = span.start.clamp(0, len);
+      final end = span.end.clamp(start, len);
+      editor.selection = TextSelection(baseOffset: start, extentOffset: end);
+      editorFocus.requestFocus();
+    },
+    onDismissUnconvertedTex: () => setState(() => _unconvertedTexSpans = const []),
     onChanged: (_) {
+      if (_unconvertedTexSpans.isNotEmpty) {
+        setState(() => _unconvertedTexSpans = const []);
+      }
       preparation.forgetFormatting();
       syncEditorText(collapseIllustrations: true);
       w.edit();
@@ -1334,6 +1360,9 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       english: english,
       packages: w.activeTexPackages,
     );
+    if (mounted) {
+      setState(() => _unconvertedTexSpans = findUnconvertedTexSpans(editor.text));
+    }
   }
 
   Future<void> letterDialog() async {

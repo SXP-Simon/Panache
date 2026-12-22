@@ -87,7 +87,7 @@ final _spacingArgument = RegExp(
 final _slashRun = RegExp(r'\\+');
 final _controlLetter = RegExp(r'[a-zA-Z]');
 final _rowEnvironment = RegExp(
-  r'\\begin\{(?:aligned|cases|[pbBvV]?matrix|array)\}',
+  r'\\begin\{(?:aligned|align\*?|gather\*?|gathered|split|multline\*?|flalign\*?|cases|dcases\*?|rcases\*?|[pbBvV]?matrix|array)\}',
 );
 final _copiedAlignedRow = RegExp(r'(?<!\\)\\{3}[ \t]+&');
 final _copiedSubscript = RegExp(
