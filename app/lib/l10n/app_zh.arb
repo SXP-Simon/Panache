@@ -1,4 +1,6 @@
 {
+  "smartStrikethrough": "拟真错字与手写涂改",
+  "smartStrikethroughHint": "只在正文汉字/英文处触发，自动避开数字、标点和公式；从上下文挑同类错字，并用双斜线、双横线或 Z 字涂抹。",
   "latinFlowLabel": "英数字书写节奏",
   "latinFlowHint": "让同一个单词里的字母和连续数字有相近的倾斜与起伏，重复字形也不会一模一样。可从 45%–65% 试起，设为 0 关闭。等宽排版和方格纸上不生效。",
   "multiPaperAdd": "添加轮换底纸",

@@ -1,4 +1,6 @@
 {
+  "smartStrikethrough": "Natural mistake & hand-scribble",
+  "smartStrikethroughHint": "Applies only to prose words (skipping digits, punctuation, and math), picking nearby same-script mistakes crossed out with natural double-slashes, bars, or zigzags.",
   "latinFlowLabel": "Letter & digit rhythm",
   "latinFlowHint": "Let English letters in a word or digits in a number share a slant and rhythm while varying repeated shapes. Try 45–65%, or set to 0 to turn off. Skipped in monospaced and grid layouts.",
   "multiPaperAdd": "Add rotation sheet",

@@ -164,6 +164,9 @@ impl<'a> Glyphs<'a> {
     pub(super) fn legacy_mask(&self) -> bool {
         self.pen.legacy_mask
     }
+    pub(super) fn pen_thickness(&self, size: f32) -> f32 {
+        self.pen.thickness(size)
+    }
     pub(super) fn set_layout_version(&mut self, version: crate::fine_edit::LayoutVersion) {
         if self.layout_version != version {
             self.cache.clear();

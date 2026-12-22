@@ -108,6 +108,16 @@ List<Widget> inkSettings(
           (enabled) => settings.setStrikethroughEnabled(enabled),
         ),
       ),
+      SwitchListTile(
+        key: const ValueKey('smart-strikethrough'),
+        contentPadding: EdgeInsets.zero,
+        title: Text(l.smartStrikethrough),
+        subtitle: Text(l.smartStrikethroughHint),
+        value: settings.smartStrikethrough,
+        onChanged: fields.edited(
+          (enabled) => settings.smartStrikethrough = enabled,
+        ),
+      ),
       fields.parameterGrid(
         parameters.where((p) => p.key.startsWith('strikethrough_')),
       ),
