@@ -291,6 +291,7 @@ mod tests {
                 text: text.to_owned(),
                 fonts: fonts.clone(),
                 background: None,
+                extra_backgrounds: Vec::new(),
                 limits: Limits::default(),
                 params: Parameters {
                     latin_flow: strength,
@@ -352,6 +353,7 @@ mod tests {
                 text: "1. Solve little = 2026 and Building 1111.".to_owned(),
                 fonts: fonts.clone(),
                 background: None,
+                extra_backgrounds: Vec::new(),
                 limits: Limits::default(),
                 params: Parameters {
                     layout_style: crate::LayoutStyle::Homework,
