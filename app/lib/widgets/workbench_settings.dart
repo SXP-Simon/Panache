@@ -6,6 +6,7 @@ import '../models/upload.dart';
 import 'settings/ink_settings.dart';
 import 'settings/layout_settings.dart';
 import 'settings/paper_settings.dart';
+import 'settings/scenario_preset_cards.dart';
 import 'settings/settings_fields.dart';
 import 'workbench_controls.dart';
 
@@ -53,6 +54,7 @@ class WorkbenchSettings extends StatelessWidget {
     required this.onRemoveFont,
     required this.onDefaultPreset,
     required this.onSmallPreset,
+    this.onApplyScenarioPreset,
     required this.onSavePreset,
     required this.onLoadPreset,
     required this.onExportPreset,
@@ -85,6 +87,7 @@ class WorkbenchSettings extends StatelessWidget {
       onUploadBackground,
       onDetectBackground,
       onRemoveBackground;
+  final ValueChanged<ScenarioPreset>? onApplyScenarioPreset;
   final ValueChanged<bool>? onLayoutDrag;
   final ValueChanged<String?> onSelectFont;
   final ValueChanged<Color> onColorSelected;
@@ -193,7 +196,15 @@ class WorkbenchSettings extends StatelessWidget {
                   ),
                 if (show(SettingsSection.ink))
                   ...inkSettings(l, fields, inkControls),
-                if (show(SettingsSection.presets))
+                if (show(SettingsSection.presets)) ...[
+                  if (onApplyScenarioPreset case final applyScenario?)
+                    scenarioPresetsGroup(
+                      l,
+                      settings: settings,
+                      hasBackground: background != null,
+                      locked: locked,
+                      onApply: applyScenario,
+                    ),
                   settingsGroup(
                     'presets',
                     l.presets,
@@ -219,6 +230,7 @@ class WorkbenchSettings extends StatelessWidget {
                     ],
                     collapsible: false,
                   ),
+                ],
               ],
             ),
           ),

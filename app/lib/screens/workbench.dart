@@ -46,7 +46,9 @@ import '../widgets/workbench_layout.dart';
 import '../widgets/ink_parameter_controls.dart';
 import '../widgets/workbench_information.dart';
 import '../widgets/workbench_guide.dart';
+import '../models/settings.dart' show ScenarioPreset;
 import '../widgets/workbench_settings.dart';
+import '../widgets/settings/scenario_preset_cards.dart' show scenarioPresetTitle;
 import '../widgets/settings/validation_message.dart';
 import '../widgets/workbench_shell.dart';
 import '../theme/handwriting_theme.dart';
@@ -736,6 +738,33 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       );
   }
 
+  void applyScenarioPreset(ScenarioPreset preset) {
+    final previous = w.settings.scenarioPresetSnapshot();
+    w.settings.applyScenarioPreset(preset, hasBackground: w.background != null);
+    settingsRevision++;
+    w.edit();
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            l.scenarioPresetApplied(scenarioPresetTitle(l, preset)),
+          ),
+          action: SnackBarAction(
+            label: l.photoWorkflowAppliedUndo,
+            onPressed: () {
+              w.settings.restoreScenarioPresetSnapshot(previous);
+              settingsRevision++;
+              w.edit();
+              if (mounted) notify(l.scenarioPresetRestored);
+            },
+          ),
+        ),
+      );
+  }
+
   void openPaperAreaFromGuide() {
     openGuideTarget(GuideTarget.paper);
     unawaited(adjustPaperArea());
@@ -1102,6 +1131,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       w.fontFile = null;
       w.edit();
     },
+    onApplyScenarioPreset: applyScenarioPreset,
     onSavePreset: () => action(() async {
       if (await w.savePreset()) notify(l.saved);
     }),
