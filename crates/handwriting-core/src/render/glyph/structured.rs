@@ -59,6 +59,68 @@ impl Glyphs<'_> {
         )
     }
 
+    pub(super) fn horizontal_brace(
+        &mut self,
+        over: bool,
+        body: &[Node],
+        label: &[Node],
+        size: f32,
+        depth: usize,
+    ) -> Result<Glyph> {
+        let body = self.math_sequence_at(body, size, depth + 1)?;
+        let label_size = (size * 0.62).round().max(8.).min(size);
+        let label = if label.is_empty() {
+            Glyph::empty(0.)
+        } else {
+            self.math_sequence_at(label, label_size, depth + 1)?
+        };
+        let span = (body.mask.width() as f32).max((size * 0.72).max(14.));
+        let bh = (size * 0.21).clamp(3.5, 14.);
+        let stroke = self.pen.thickness(size);
+        let loose = self.math_writing_style == crate::MathWritingStyle::Loose;
+        // touch_at distinguishes braces from boxes by its '⏞' family key.
+        let gesture = (self.pen.naturalness > 0.).then(|| self.touch_at('⏞', self.box_index));
+        self.box_index += 1;
+        let tilt = gesture.map(|t| bh * 0.10 * t.entry()).unwrap_or(0.);
+        let shift = gesture
+            .map(|t| (span * 0.025).min(size * 0.14).min(6.) * t.exit())
+            .unwrap_or(0.);
+        let mut path = horizontal_brace_curve(span, bh, over, shift, tilt);
+        path.dedup_by(|a, b| (a.0 - b.0).hypot(a.1 - b.1) < 0.01);
+        let brace = self
+            .pen
+            .draw_contact(stroke, span, &[path], gesture.filter(|_| loose))?;
+        let side = (size * 0.10).round().max(1.) as i32;
+        let gap = (size * 0.07).round().max(2.) as i32;
+        let label_gap = (size * 0.06).round().max(2.) as i32;
+        let width = body
+            .mask
+            .width()
+            .max(brace.mask.width())
+            .max(label.mask.width());
+        let centered = |g: &Glyph| side + ((width - g.mask.width()) / 2) as i32 - g.left;
+        let bx = centered(&body);
+        let brx = centered(&brace);
+        let bry = if over {
+            body.top - gap - brace.bottom()
+        } else {
+            body.bottom() + gap - brace.top
+        };
+        let brace_top = brace.top;
+        let brace_bottom = brace.bottom();
+        let mut children = vec![(body, bx, 0), (brace, brx, bry)];
+        if label.ink {
+            let lx = centered(&label);
+            let ly = if over {
+                bry + brace_top - label_gap - label.bottom()
+            } else {
+                bry + brace_bottom + label_gap - label.top
+            };
+            children.push((label, lx, ly));
+        }
+        Self::compose_structure(width as f32 + (2 * side) as f32, children)
+    }
+
     pub(super) fn boxed(
         &mut self,
         nodes: &[Node],
@@ -237,4 +299,103 @@ fn written_border(
         paths.push(outline);
     }
     paths
+}
+
+fn horizontal_brace_curve(
+    span: f32,
+    bh: f32,
+    over: bool,
+    shift: f32,
+    tilt: f32,
+) -> Vec<(f32, f32)> {
+    let hook = (bh * 1.1).min(span * 0.22);
+    let mid = (span * 0.5 + shift).clamp(hook * 1.2, (span - hook * 1.2).max(hook * 1.2));
+    let base_y = if over { bh } else { 0. };
+    let peak_y = if over { 0. } else { bh };
+    let shoulder = bh * 0.46;
+    let curves = [
+        [
+            (0., base_y),
+            (0., shoulder),
+            (hook * 0.35, shoulder),
+            (hook, shoulder),
+        ],
+        [
+            (hook, shoulder),
+            ((mid - hook * 0.9).max(hook), shoulder),
+            (mid - hook * 0.14, shoulder),
+            (mid, peak_y),
+        ],
+        [
+            (mid, peak_y),
+            (mid + hook * 0.14, shoulder),
+            ((mid + hook * 0.9).min(span - hook), shoulder),
+            (span - hook, shoulder),
+        ],
+        [
+            (span - hook, shoulder),
+            (span - hook * 0.35, shoulder),
+            (span, shoulder),
+            (span, base_y),
+        ],
+    ];
+    curves
+        .into_iter()
+        .flat_map(|curve| {
+            (0..=10).map(move |step| {
+                let t = step as f32 / 10.;
+                let factors = [
+                    (1. - t).powi(3),
+                    3. * (1. - t).powi(2) * t,
+                    3. * (1. - t) * t * t,
+                    t.powi(3),
+                ];
+                let x = curve.iter().zip(factors).map(|(p, f)| p.0 * f).sum::<f32>();
+                let y = curve.iter().zip(factors).map(|(p, f)| p.1 * f).sum::<f32>();
+                (x, y + tilt * (x / span.max(1.) - 0.5))
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        render::glyph::{
+            Glyphs,
+            tests::{book, loose_glyphs},
+        },
+        text,
+    };
+
+    #[test]
+    fn horizontal_braces_keep_body_baseline_and_label_clearance() {
+        let fonts = book("云烟体");
+        for mut glyphs in [Glyphs::new(&fonts), loose_glyphs(&fonts)] {
+            for (source, over) in [
+                ("⟦ brace[over]: x+y ; above=2 ⟧", true),
+                ("⟦ brace[over]: x²+2xy+y² ; above=完全平方 ⟧", true),
+                ("⟦ brace[under]: a+a+···+a ; below=n 个 ⟧", false),
+                ("⟦ brace[under]: \"[0,1)\" ; below=I ⟧", false),
+                ("⟦ brace[over]: x ⟧", true),
+                ("⟦ brace[over]: y+g ; above=说明文字较宽 ⟧", true),
+            ] {
+                let nodes = text::parse(source);
+                let body_nodes = match &nodes[0] {
+                    text::Node::HorizontalBrace { body, .. } => body,
+                    other => panic!("expected HorizontalBrace, got {other:?}"),
+                };
+                let body = glyphs.math_sequence_at(body_nodes, 36., 0).unwrap();
+                let full = glyphs.unit(&nodes, 36., 0).unwrap();
+                assert!(full.ink, "{source}");
+                assert!(full.mask.width() >= body.mask.width(), "{source}");
+                assert!(full.mask.height() > body.mask.height(), "{source}");
+                if over {
+                    assert!(full.top < body.top, "{source}");
+                } else {
+                    assert!(full.bottom() > body.bottom(), "{source}");
+                }
+            }
+        }
+    }
 }

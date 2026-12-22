@@ -158,6 +158,7 @@ int _commandArity(String name) {
     'tbinom',
     'overset',
     'underset',
+    'stackrel',
     'SI',
     'qty',
   };

@@ -212,12 +212,12 @@
   [
     "underbrace retains expression and grouping",
     "$\\underbrace{x+y}_{n}$",
-    "(x+y)ₙ"
+    "⟦ brace[under]: x+y ; below=n ⟧"
   ],
   [
     "overset retains annotation structure",
     "$\\overset{!}{=}$",
-    "=^(!)"
+    "⟦ stack: \"=\" ; above=! ⟧"
   ],
   [
     "operator name",

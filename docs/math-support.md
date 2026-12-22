@@ -77,7 +77,8 @@ uv run --script crates/panache-mcp/tests/set_symbols.py /path/to/baseline-mcp /p
 
 - 不带条件的 `\ce{N2 + 3H2 <=> 2NH3}`、`\rightleftharpoons` 与直接输入 ⇌ 都把朝右的半箭头写在上方，`\leftrightharpoons` 与 ⇋ 则把朝左的半箭头写在上方。两种写法沿用带条件平衡箭头的笔路，跟随数学符号笔形。
 - 默认启用的化学反应箭头包支持 `\ce{A <=>[H2O][OH-] B}`。`->`、`<-`、`<->`、`<=>` 后的两个方括号依次给出上、下条件，也可只写上条件。单个条件最多 256 个 UTF-16 单元，条件中含 `\SI`、控制字符或括号未闭合时保留原式。用绘图命令 `\xrightarrow[b]{a}` 时，可选方括号写下条件。
-- 启用「手写边框与堆叠」后，`\boxed{x}`、`\dashedbox{x}`、`\doublebox{x}` 分别绘制实线、虚线、双线方框。`\stackop{A}{n}{i}` 把 `n` 和 `i` 放在主体上下方。箭头、方框和堆叠均可嵌套；Rust 按主体和标注的实际尺寸排版。
+- 启用「手写边框与堆叠」后，`\boxed{x}`、`\dashedbox{x}`、`\doublebox{x}` 分别绘制实线、虚线、双线方框，`\stackop{A}{n}{i}` 把 `n` 和 `i` 放在主体上下方。箭头、方框、堆叠和水平花括号均可嵌套；Rust 按主体和标注的实际尺寸排版。
+- 标准命令 `\overset`、`\stackrel`、`\underset`（双侧嵌套自动合并，简单 `\lim` 保留既有格式）始终输出 `⟦ stack: ... ⟧`。`\overbrace{x+y}^{2}`、`\underbrace{a+\cdots+a}_{n}` 始终输出 `⟦ brace[over]: ... ; above=... ⟧`、`⟦ brace[under]: ... ; below=... ⟧`，按正文实际墨迹宽度绘制手写水平花括号；字段含未配对括号（如 `[0,1)`）或协议分隔符时自动加引号保护。
 
 ## 可重复验证
 

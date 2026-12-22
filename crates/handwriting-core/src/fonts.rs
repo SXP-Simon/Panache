@@ -110,6 +110,10 @@ fn rendered_characters(source: &str) -> Vec<char> {
                     collect(above, chars);
                     collect(below, chars);
                 }
+                Node::HorizontalBrace { body, label, .. } => {
+                    collect(body, chars);
+                    collect(label, chars);
+                }
                 // 2026-10-22：表格也可能独占某个希腊字母或工程符号，递归收集嵌套公式。
                 Node::Circuit(circuit) => {
                     for segment in &circuit.segments {

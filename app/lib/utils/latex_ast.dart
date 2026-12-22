@@ -127,9 +127,7 @@ String renderLatexNode(
   if (n is FunctionNode) return _function(n, child);
   if (n is AccentNode) return _accent(n, child);
   if (n is AccentUnderNode) return _underAccent(n, child);
-  if (n is OverNode) {
-    return '${_group(child(n.base))}${_script(child(n.above), true)}';
-  }
+  if (n is OverNode) return _over(n, child);
   if (n is UnderNode) return _under(n, child);
   if (n is StretchyOpNode) {
     return '${_symbol(n.symbol)}${_scripts(n.below, n.above, child)}';
@@ -271,7 +269,69 @@ String _multiscript(MultiscriptsNode n, _Child child) {
   return '${ungrouped ? base : _group(base)}${_scripts(n.sub, n.sup, child)}';
 }
 
+bool _hasBalancedDelimiters(String value) {
+  final stack = <String>[];
+  for (var i = 0; i < value.length; i++) {
+    switch (value[i]) {
+      case '(':
+        stack.add(')');
+      case '[':
+        stack.add(']');
+      case '{':
+        stack.add('}');
+      case '⟦':
+        stack.add('⟧');
+      case ')' || ']' || '}' || '⟧':
+        if (stack.isEmpty || stack.removeLast() != value[i]) return false;
+    }
+  }
+  return stack.isEmpty;
+}
+
+String _encodeStructuredField(String value) =>
+    value.trim() != value ||
+            RegExp(r'[;⟦⟧"\\=]').hasMatch(value) ||
+            !_hasBalancedDelimiters(value)
+        ? jsonEncode(value)
+        : value;
+
+GreenNode? _unwrapSingle(GreenNode? node) {
+  while (node is EquationRowNode && node.children.length == 1) {
+    node = node.children.single;
+  }
+  return node;
+}
+
+String _formatBrace({required bool over, required String body, String? label}) {
+  if (body.trim().isEmpty) {
+    throw const FormatException('Empty horizontal brace body');
+  }
+  final kind = over ? 'over' : 'under';
+  final slot = over ? 'above' : 'below';
+  final bodyField = _encodeStructuredField(body);
+  if (label == null || label.trim().isEmpty) {
+    return '⟦ brace[$kind]: $bodyField ⟧';
+  }
+  return '⟦ brace[$kind]: $bodyField ; $slot=${_encodeStructuredField(label)} ⟧';
+}
+
+String _formatStack(String base, {String? above, String? below}) {
+  if (base.trim().isEmpty) {
+    throw const FormatException('Empty stack base');
+  }
+  final hasAbove = above != null && above.trim().isNotEmpty;
+  final hasBelow = below != null && below.trim().isNotEmpty;
+  if (!hasAbove && !hasBelow) return base;
+  final fields = <String>['stack: ${_encodeStructuredField(base)}'];
+  if (hasAbove) fields.add('above=${_encodeStructuredField(above)}');
+  if (hasBelow) fields.add('below=${_encodeStructuredField(below)}');
+  return '⟦ ${fields.join(' ; ')} ⟧';
+}
+
 String _accent(AccentNode n, _Child child) {
+  if (n.label == '⏞') {
+    return _formatBrace(over: true, body: child(n.base));
+  }
   final mark = const {
     '¯': '\u0304',
     '^': '\u0302',
@@ -283,8 +343,6 @@ String _accent(AccentNode n, _Child child) {
     '´': '\u0301',
     '`': '\u0300',
     'ˇ': '\u030c',
-    '⏞': '',
-    '⏟': '',
   }[n.label];
   if (mark == null) throw FormatException('Unsupported accent ${n.label}');
   final base = child(n.base);
@@ -292,16 +350,72 @@ String _accent(AccentNode n, _Child child) {
 }
 
 String _underAccent(AccentUnderNode n, _Child child) {
-  if (n.label != '¯' && n.label != '⏟') {
+  if (n.label == '⏟') {
+    return _formatBrace(over: false, body: child(n.base));
+  }
+  if (n.label != '¯') {
     throw const FormatException('Unsupported under accent');
   }
   final base = child(n.base);
-  return n.label == '⏟' ? base : '${_group(base)}\u0332';
+  return '${_group(base)}\u0332';
+}
+
+String _over(OverNode n, _Child child) {
+  final base = _unwrapSingle(n.base);
+  final above = child(n.above);
+  if (base is AccentNode && base.label == '⏞') {
+    return _formatBrace(over: true, body: child(base.base), label: above);
+  }
+  if (above.trim().isEmpty) return child(n.base);
+  if (base is UnderNode) {
+    final inner = _unwrapSingle(base.base);
+    if (inner is AccentUnderNode && inner.label == '⏟') {
+      return _formatStack(
+        _formatBrace(
+          over: false,
+          body: child(inner.base),
+          label: child(base.below),
+        ),
+        above: above,
+      );
+    }
+    return _formatStack(
+      child(base.base),
+      above: above,
+      below: child(base.below),
+    );
+  }
+  return _formatStack(child(n.base), above: above);
 }
 
 String _under(UnderNode n, _Child child) {
-  final base = child(n.base);
-  return '${base == 'lim' ? base : _group(base)}${_script(child(n.below), false)}';
+  final base = _unwrapSingle(n.base);
+  final below = child(n.below);
+  if (base is AccentUnderNode && base.label == '⏟') {
+    return _formatBrace(over: false, body: child(base.base), label: below);
+  }
+  if (below.trim().isEmpty) return child(n.base);
+  if (base is OverNode) {
+    final inner = _unwrapSingle(base.base);
+    if (inner is AccentNode && inner.label == '⏞') {
+      return _formatStack(
+        _formatBrace(
+          over: true,
+          body: child(inner.base),
+          label: child(base.above),
+        ),
+        below: below,
+      );
+    }
+    return _formatStack(
+      child(base.base),
+      above: child(base.above),
+      below: below,
+    );
+  }
+  final baseText = child(n.base);
+  if (baseText == 'lim') return '$baseText${_script(below, false)}';
+  return _formatStack(baseText, below: below);
 }
 
 String _enclosure(EnclosureNode n, _Child child) {

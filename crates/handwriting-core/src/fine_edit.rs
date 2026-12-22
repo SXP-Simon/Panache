@@ -470,6 +470,9 @@ fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
                 || contains_written_math(above, neat)
                 || contains_written_math(below, neat)
         }
+        Node::HorizontalBrace { body, label, .. } => {
+            contains_written_math(body, neat) || contains_written_math(label, neat)
+        }
         Node::Circuit(circuit) => circuit_labels(circuit)
             .any(|label| contains_written_math(&crate::text::parse(label), neat)),
         _ => false,
