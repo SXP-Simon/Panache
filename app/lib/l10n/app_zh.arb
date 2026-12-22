@@ -1,4 +1,9 @@
 {
+  "writingHabits": "整页手写习惯",
+  "writingHabitsHint": "模拟真人写满一页纸的宏观习惯：每行开头微微错落、快到右边时稍微挤一挤少留孤字、不同行的出墨深浅有自然起伏。设为 0 关闭。",
+  "lineStartDriftLabel": "行首微偏移",
+  "endOfLineSqueezeLabel": "行尾自动挤字",
+  "lineInkVariationLabel": "行间墨色起伏",
   "hanVariationHint": "汉字结构变化可微调偏旁宽窄与上下重心。试试 60%，设为 0 保留原字形。小字会自动减弱效果。",
   "fontSpecimenLabel": "实时笔迹样张",
   "fontSpecimenEdit": "编辑试写文字",

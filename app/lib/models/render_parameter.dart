@@ -132,6 +132,27 @@ const parameters = [
     maximum: 100,
   ),
   Parameter(
+    'line_start_drift',
+    '行首偏移（%）',
+    'Line start drift (%)',
+    0,
+    maximum: 100,
+  ),
+  Parameter(
+    'end_of_line_squeeze',
+    '行尾紧缩（%）',
+    'End-of-line squeeze (%)',
+    0,
+    maximum: 100,
+  ),
+  Parameter(
+    'line_ink_variation',
+    '行间墨色起伏（%）',
+    'Line-to-line ink flow (%)',
+    0,
+    maximum: 100,
+  ),
+  Parameter(
     'strikethrough_probability',
     '删除线概率',
     'Strikethrough probability',
