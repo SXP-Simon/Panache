@@ -8,8 +8,10 @@ use image::GrayImage;
 impl Glyphs<'_> {
     pub(super) fn character_gesture(&mut self, c: char) -> Option<PenGesture> {
         if self.math_writing_style == MathWritingStyle::Loose
-            && matches!(c, '+' | '=' | '<' | '>' | '{' | '}' | '±' | 'µ' | '×' | '÷' | '¬' |
+            && (matches!(c, '+' | '=' | '<' | '>' | '{' | '}' | '±' | 'µ' | '×' | '÷' | '¬' |
                 '\u{0370}'..='\u{03ff}' | '\u{2100}'..='\u{22ff}' | '\u{2a00}'..='\u{2aff}')
+                || (self.written_brackets
+                    && matches!(c, '\u{2308}'..='\u{230b}' | '\u{27e8}'..='\u{27e9}')))
         {
             Some(self.symbol_gesture(c))
         } else {
@@ -26,6 +28,11 @@ impl Glyphs<'_> {
     ) -> Result<Glyph> {
         if self.written_calculus
             && let Some(glyph) = self.pen.calculus(c, size, gesture)?
+        {
+            return Ok(glyph);
+        }
+        if self.written_brackets
+            && let Some(glyph) = self.pen.bracket(c, size, gesture)?
         {
             return Ok(glyph);
         }
