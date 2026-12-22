@@ -128,7 +128,12 @@ String renderLatexNode(
   if (n is AccentNode) return _accent(n, child);
   if (n is AccentUnderNode) return _underAccent(n, child);
   if (n is OverNode) {
-    return '${_group(child(n.base))}${_script(child(n.above, 'script'), true)}';
+    final base = child(n.base);
+    final raw = _unwrapSingle(n.base);
+    final ungrouped = raw is UnderNode
+        ? _isUngroupedScriptBase(raw.base, child(raw.base))
+        : _isUngroupedScriptBase(n.base, base);
+    return '${ungrouped ? base : _group(base)}${_script(child(n.above, 'script'), true)}';
   }
   if (n is UnderNode) return _under(n, child);
   if (n is StretchyOpNode) {
@@ -256,18 +261,78 @@ String _scripts(GreenNode? sub, GreenNode? sup, _Child child) {
   return '$lower$upper';
 }
 
+final _operatorBase = RegExp(
+  r'^(?:lim(?:\s+(?:inf|sup))?|liminf|limsup|arg(?:\s+(?:min|max))?|argmin|'
+  r'argmax|plim|max|min|sup|inf|det|sin|cos|tan|cot|sec|csc|arcsin|arccos|'
+  r'arctan|sinh|cosh|tanh|coth|exp|log|ln|lg|deg|dim|gcd|hom|ker|Pr|'
+  r'[|]+)$',
+);
+
+bool _isAccentedNode(GreenNode? node) => switch (node) {
+  AccentNode(:final label) => label != '⏞' && label != '⏟',
+  AccentUnderNode(:final label) => label == '¯',
+  EquationRowNode() when node.children.length == 1 => _isAccentedNode(
+    node.children.single,
+  ),
+  StyleNode() when node.children.length == 1 => _isAccentedNode(
+    node.children.single,
+  ),
+  _ => false,
+};
+
+bool _isUngroupedScriptBase(GreenNode? node, String base) =>
+    _uprightLabel(node, base) ||
+    _isAccentedNode(node) ||
+    _operatorBase.hasMatch(base);
+
+GreenNode? _unwrapSingle(GreenNode? node) =>
+    node is EquationRowNode && node.children.length == 1
+    ? node.children.single
+    : node;
+
+bool _isOperatorNameNode(GreenNode? node) => switch (_unwrapSingle(node)) {
+  StyleNode(:final optionsDiff) =>
+    optionsDiff.mathFontOptions?.fontFamily == 'Main' &&
+        optionsDiff.mathFontOptions?.fontShape == FontStyle.normal,
+  OverNode(:final base) => _isOperatorNameNode(base),
+  UnderNode(:final base) => _isOperatorNameNode(base),
+  MultiscriptsNode(:final base) => _isOperatorNameNode(base),
+  _ => false,
+};
+
 String _multiscript(MultiscriptsNode n, _Child child) {
   if (n.presub != null || n.presup != null) {
     throw const FormatException('Prescripts');
   }
+  // flutter_math_fork parses \operatorname(*) (including \limsup/\liminf/
+  // \argmin/\argmax/\plim) via parseGroup rather than parseAtom, attaching the
+  // operand's scripts outside FunctionNode. Only reparent those operators so
+  // explicitly braced standard functions like {\sin x}^2 keep their grouping.
+  // Note: {\operatorname{tr} A}^2 is indistinguishable from \operatorname{tr} A^2
+  // in the parsed GreenNode tree.
+  final rawBase = _unwrapSingle(n.base);
+  if (rawBase is FunctionNode &&
+      rawBase.argument.children.isNotEmpty &&
+      _isOperatorNameNode(rawBase.functionName)) {
+    final argWithScripts = EquationRowNode(
+      children: [
+        MultiscriptsNode(
+          base: rawBase.argument,
+          sub: n.sub,
+          sup: n.sup,
+        ),
+      ],
+    );
+    return _function(
+      FunctionNode(
+        functionName: rawBase.functionName,
+        argument: argWithScripts,
+      ),
+      child,
+    );
+  }
   final base = child(n.base);
-  final ungrouped =
-      _uprightLabel(n.base, base) ||
-      RegExp(
-        r'^(?:lim|liminf|limsup|max|min|sup|inf|det|sin|cos|tan|cot|sec|csc|'
-        r'arcsin|arccos|arctan|sinh|cosh|tanh|coth|exp|log|ln|lg|arg|deg|dim|'
-        r'gcd|hom|ker|Pr|[|]+)$',
-      ).hasMatch(base);
+  final ungrouped = _isUngroupedScriptBase(n.base, base);
   return '${ungrouped ? base : _group(base)}${_scripts(n.sub, n.sup, child)}';
 }
 
@@ -288,7 +353,9 @@ String _accent(AccentNode n, _Child child) {
   }[n.label];
   if (mark == null) throw FormatException('Unsupported accent ${n.label}');
   final base = child(n.base);
-  return mark.isEmpty ? base : '${_group(base)}$mark';
+  return mark.isEmpty
+      ? base
+      : '${_isAccentedNode(n.base) ? base : _group(base)}$mark';
 }
 
 String _underAccent(AccentUnderNode n, _Child child) {
@@ -296,12 +363,18 @@ String _underAccent(AccentUnderNode n, _Child child) {
     throw const FormatException('Unsupported under accent');
   }
   final base = child(n.base);
-  return n.label == '⏟' ? base : '${_group(base)}\u0332';
+  return n.label == '⏟'
+      ? base
+      : '${_isAccentedNode(n.base) ? base : _group(base)}\u0332';
 }
 
 String _under(UnderNode n, _Child child) {
   final base = child(n.base);
-  return '${base == 'lim' ? base : _group(base)}${_script(child(n.below, 'script'), false)}';
+  final raw = _unwrapSingle(n.base);
+  final ungrouped = raw is OverNode
+      ? _isUngroupedScriptBase(raw.base, child(raw.base))
+      : _isUngroupedScriptBase(n.base, base);
+  return '${ungrouped ? base : _group(base)}${_script(child(n.below, 'script'), false)}';
 }
 
 String _enclosure(EnclosureNode n, _Child child) {

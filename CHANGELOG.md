@@ -2,6 +2,10 @@
 
 ## 未发布
 
+### 数学与书写
+
+- **重音上下标去括号与 `limsup`/`liminf`/`\operatorname` 下标修复**：去除单字符重音基底带上下标时的多余括号（如 `\hat{\theta}_{\mathrm{MLE}}` → `θ̂_(MLE)`、`\bar{X}_n` → `X̄ₙ`、`\vec{v}_0` → `v⃗₀`、`\dot{\vec{r}}_0` → `r⃗̇₀`，保留多字符 `\overline{AB}_1` 与 `\underbrace{a+b}_n` 分组）；修复 `flutter_math_fork` 将 `\limsup_{k\to\infty} a_k`、`\liminf`、`\argmin` 与 `\operatorname{Var} X_i^2` 后续操作数上下标错误挂到整个算子外侧的问题（同时保留 `{\sin x}^2`、`{\ln x}^2`、`{\det A}^2` 等显式花括号分组），并消除 `lim sup`/`lim inf`/`arg min` 与 `\max` 等算子的多余括号。
+
 ## v1.28.0 (2026-12-22)
 
 ### 新手引导与实拍纸体验
