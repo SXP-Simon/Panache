@@ -132,6 +132,13 @@ const parameters = [
     maximum: 100,
   ),
   Parameter(
+    'end_of_line_squeeze',
+    '行尾自动挤字（%）',
+    'End-of-line squeeze (%)',
+    0,
+    maximum: 100,
+  ),
+  Parameter(
     'strikethrough_probability',
     '删除线概率',
     'Strikethrough probability',

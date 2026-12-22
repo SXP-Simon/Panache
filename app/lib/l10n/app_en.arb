@@ -1,4 +1,6 @@
 {
+  "endOfLineSqueezeLabel": "End-of-line squeeze",
+  "endOfLineSqueezeHint": "When a character barely overflows the right margin, gently tighten the last few gaps to fit it cleanly without overlapping. Skips math, tables, and grid layouts. Set to 0 to turn off.",
   "multiPaperAdd": "Add rotation sheet",
   "multiPaperHint": "Upload 2–4 photos of the same notebook to cycle across exported pages so creases and lighting never look cloned.",
   "multiPaperSheetLabel": "Sheet {index}",

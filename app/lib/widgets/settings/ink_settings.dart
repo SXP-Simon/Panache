@@ -69,6 +69,19 @@ List<Widget> inkSettings(
           (value) => settings.opticalSpacing = value.round(),
         ),
       ),
+      const SizedBox(height: 10),
+      Text(l.endOfLineSqueezeHint),
+      NumericSlider(
+        label: l.endOfLineSqueezeLabel,
+        id: 'end_of_line_squeeze',
+        unit: '%',
+        value: (double.tryParse(settings.values['end_of_line_squeeze'] ?? '0') ?? 0)
+            .clamp(0, 100),
+        parameter: parameters.singleWhere((p) => p.key == 'end_of_line_squeeze'),
+        onChanged: fields.edited<double>(
+          (value) => settings.values['end_of_line_squeeze'] = '${value.round()}',
+        ),
+      ),
     ], collapsible: false),
     settingsGroup('variation', l.variation, Icons.gesture, [
       Padding(

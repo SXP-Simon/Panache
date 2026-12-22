@@ -1,4 +1,6 @@
 {
+  "endOfLineSqueezeLabel": "行尾自动挤字",
+  "endOfLineSqueezeHint": "快写到右边界只差一点放不下时，轻轻收紧行尾几个字的字距塞进去，少留孤零零的换行字；自动避开公式、表格与方格纸。设为 0 关闭。",
   "multiPaperAdd": "添加轮换底纸",
   "multiPaperHint": "可多传 2–4 张同本作业纸照片，多页导出时会按顺序轮换，避免每页纸纹折痕一模一样。",
   "multiPaperSheetLabel": "第 {index} 张",
