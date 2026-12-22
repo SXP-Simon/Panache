@@ -174,6 +174,7 @@ impl Adjustments {
 // Fine26 writes nabla, partial and h-bar on the paper pen's baseline.
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
+// Fine29 keeps Fine28's features and enables elementary function plots and dashed paths.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -203,6 +204,7 @@ pub(crate) enum LayoutVersion {
     Fine26,
     Fine27,
     Fine28,
+    Fine29,
 }
 
 impl LayoutVersion {
@@ -237,6 +239,7 @@ impl LayoutVersion {
             Self::Fine26 => b"panache-fine-26\0",
             Self::Fine27 => b"panache-fine-27\0",
             Self::Fine28 => b"panache-fine-28\0",
+            Self::Fine29 => b"panache-fine-29\0",
         }
     }
 
@@ -273,6 +276,7 @@ impl LayoutVersion {
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
+                Self::Fine29,
                 Self::Fine28,
                 Self::Fine27,
                 Self::Fine26,
@@ -318,7 +322,8 @@ impl LayoutVersion {
             && (text.contains("ammeter")
                 || text.contains("voltmeter")
                 || text.contains("ellipse")
-                || text.contains("plot"));
+                || text.contains("plot")
+                || text.contains("dashed"));
         if may_have_diagram
             || text.contains(['⟦', '√', '∛', '∜'])
             || has_tex_command(text, &["sqrt"])
@@ -343,7 +348,12 @@ impl LayoutVersion {
                 if c.decorations.iter().any(|d| d.kind == "ellipse") {
                     edition = edition.with_feature(Self::Fine24);
                 }
-                if !c.plots.is_empty() {
+                if c.elementary_plots
+                    || c.plot_dashes.iter().any(|d| d.is_dashed())
+                    || c.segments.iter().any(|s| s.dash.is_dashed())
+                {
+                    edition = edition.with_feature(Self::Fine29);
+                } else if !c.plots.is_empty() {
                     edition = edition.with_feature(Self::Fine27);
                 }
             }
@@ -367,7 +377,9 @@ impl LayoutVersion {
     // Preserve standalone keys. A second distinct feature needs a combined key,
     // otherwise an older saved edit could silently switch parsers or glyphs.
     fn with_feature(self, feature: Self) -> Self {
-        if self < Self::Fine22 || self == feature {
+        if self == Self::Fine29 || feature == Self::Fine29 {
+            Self::Fine29
+        } else if self < Self::Fine22 || self == feature {
             feature
         } else {
             Self::Fine28
@@ -547,6 +559,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine26,
             LayoutVersion::Fine27,
             LayoutVersion::Fine28,
+            LayoutVersion::Fine29,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -579,6 +592,44 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
 #[cfg(test)]
 mod layout_version_tests {
     use super::*;
+
+    #[test]
+    fn elementary_plots_and_dashed_paths_select_fine29_and_keep_old_drafts() {
+        use LayoutVersion::*;
+        let mut p = Parameters {
+            fine_edit: true,
+            ..Parameters::default()
+        };
+        let quad = r"\begin{circuitikz}\draw[domain=-2:2] plot (\x,{\x^2-1});\end{circuitikz}";
+        let trig = r"\begin{circuitikz}\draw[domain=-pi:pi] plot (\x,{sin(\x)});\end{circuitikz}";
+        let dashed_line = r"\begin{circuitikz}\draw[dashed] (0,0) -- (2,0);\end{circuitikz}";
+        let dashed_plot =
+            r"\begin{circuitikz}\draw[dashed, domain=-1:1] plot (\x,{\x^2});\end{circuitikz}";
+        let styled_plot =
+            r"\begin{circuitikz}\draw[domain=0:1, thin] plot (\x,{\x^2});\end{circuitikz}";
+        assert!(LayoutVersion::for_document(quad, &p) == Fine27);
+        for sample in [trig, dashed_line, dashed_plot, styled_plot] {
+            assert!(
+                LayoutVersion::for_document(sample, &p) == Fine29,
+                "{sample}"
+            );
+            for old in [Fine11, Fine27, Fine28] {
+                p.fine_edits = Some(Adjustments {
+                    key: layout_key(sample, &p, old.prefix()),
+                    glyphs: vec![],
+                });
+                assert!(LayoutVersion::for_document(sample, &p) == old, "{sample}");
+            }
+            p.fine_edits = None;
+        }
+        assert!(LayoutVersion::for_document(&format!("{trig}\n⇌ ∂ κ"), &p) == Fine29);
+        let loose = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Parameters::default()
+        };
+        assert!(LayoutVersion::for_document(trig, &loose) == Fine29);
+    }
 
     #[test]
     fn mixed_layout_is_order_independent_and_repeated_features_keep_their_keys() {
