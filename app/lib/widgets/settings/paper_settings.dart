@@ -135,41 +135,43 @@ List<Widget> paperSettings(
                     ],
                   ),
                   Text(l.photoWorkflowSummary, style: theme.textTheme.bodySmall),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      if (onApplyPhotoHomework != null)
-                        FilledButton.tonalIcon(
-                          key: const ValueKey('apply-photo-homework-preset'),
-                          onPressed: fields.locked
-                              ? null
-                              : onApplyPhotoHomework,
-                          icon: const Icon(
-                            Icons.auto_fix_high_outlined,
-                            size: 18,
+                  if (onApplyPhotoHomework != null)
+                    FilledButton.tonalIcon(
+                      key: const ValueKey('apply-photo-homework-preset'),
+                      onPressed: fields.locked ? null : onApplyPhotoHomework,
+                      icon: const Icon(Icons.auto_fix_high_outlined, size: 18),
+                      label: Text(l.photoWorkflowApply),
+                    ),
+                  if (onOpenLayout != null || onOpenInk != null)
+                    Wrap(
+                      spacing: 4,
+                      runSpacing: 2,
+                      children: [
+                        if (onOpenLayout != null)
+                          TextButton.icon(
+                            key: const ValueKey('photo-workflow-go-layout'),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: onOpenLayout,
+                            icon: const Icon(
+                              Icons.font_download_outlined,
+                              size: 16,
+                            ),
+                            label: Text(l.photoWorkflowGoLayout),
                           ),
-                          label: Text(l.photoWorkflowApply),
-                        ),
-                      if (onOpenLayout != null)
-                        OutlinedButton.icon(
-                          key: const ValueKey('photo-workflow-go-layout'),
-                          onPressed: onOpenLayout,
-                          icon: const Icon(
-                            Icons.font_download_outlined,
-                            size: 18,
+                        if (onOpenInk != null)
+                          TextButton.icon(
+                            key: const ValueKey('photo-workflow-go-ink'),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: onOpenInk,
+                            icon: const Icon(Icons.gesture, size: 16),
+                            label: Text(l.photoWorkflowGoInk),
                           ),
-                          label: Text(l.photoWorkflowGoLayout),
-                        ),
-                      if (onOpenInk != null)
-                        OutlinedButton.icon(
-                          key: const ValueKey('photo-workflow-go-ink'),
-                          onPressed: onOpenInk,
-                          icon: const Icon(Icons.gesture, size: 18),
-                          label: Text(l.photoWorkflowGoInk),
-                        ),
-                    ],
-                  ),
+                      ],
+                    ),
                 ],
               ),
             );

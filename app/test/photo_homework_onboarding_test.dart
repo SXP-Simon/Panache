@@ -552,18 +552,128 @@ void main() {
           await t.pumpAndSettle();
           await capture('ui-ink-tuned');
 
-          // 3. Beginner Guide scrolled to the 5-step photo homework typical case.
+          // 3. Beginner Guide showing the 5-step photo homework card at top.
           ScaffoldMessenger.of(
             t.element(find.byType(Scaffold)),
           ).hideCurrentSnackBar();
           await t.tap(find.byKey(const ValueKey('open-guide')));
           await t.pumpAndSettle();
-          final caseCard = find.byKey(
-            const ValueKey('guide-photo-homework-card'),
-          );
-          await t.ensureVisible(caseCard);
-          await t.pumpAndSettle();
           await capture('ui-guide-photo-case');
+        }
+        await t.pumpWidget(const SizedBox());
+      }
+
+      // 4. Mobile (375x812) visual audit across editor, guide, paper, ink, preview.
+      t.view.physicalSize = const Size(375, 812);
+      for (final brightness in Brightness.values) {
+        final workspace =
+            Workspace(api: ControlledApi(), storage: MemoryStorage())
+              ..background = Upload('aligned-paper.png', paperBytes)
+              ..backgroundRuled = true
+              ..fonts = ['云烟体.ttf', '华阳手写体.ttf', '李国夫手写体.ttf']
+              ..connected = true
+              ..initialized = true;
+        workspace.settings
+          ..font = '云烟体.ttf'
+          ..values['width'] = '1200'
+          ..values['height'] = '1650'
+          ..values['left_margin'] = '110'
+          ..values['right_margin'] = '100'
+          ..values['top_margin'] = '250'
+          ..values['bottom_margin'] = '140'
+          ..values['line_spacing'] = '76'
+          ..values['font_size'] = '54';
+        addTearDown(workspace.dispose);
+
+        final boundary = GlobalKey();
+        await t.pumpWidget(
+          MaterialApp(
+            debugShowCheckedModeBanner: false,
+            locale: const Locale('zh'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            theme: handwritingTheme(brightness),
+            home: RepaintBoundary(
+              key: boundary,
+              child: Workbench(
+                workspace: workspace,
+                guideUnread: true,
+                toggleLocale: () {},
+                toggleTheme: () {},
+              ),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        await t.runAsync(
+          () => precacheImage(
+            MemoryImage(paperBytes),
+            t.element(find.byType(Workbench)),
+          ),
+        );
+        await t.pumpAndSettle();
+
+        Future<void> captureMobile(String name) async {
+          await t.runAsync(() async {
+            final image =
+                await (boundary.currentContext!.findRenderObject()!
+                        as RenderRepaintBoundary)
+                    .toImage();
+            final bytes = await image.toByteData(
+              format: ui.ImageByteFormat.png,
+            );
+            await File('${dir.path}/$name-${brightness.name}.png')
+                .writeAsBytes(bytes!.buffer.asUint8List());
+            image.dispose();
+          });
+        }
+
+        if (brightness == Brightness.light) {
+          // Cold-start mobile editor with prominent guide button.
+          await captureMobile('ui-mobile-editor');
+          // Tap cold-start guide button -> 5-step walkthrough immediately visible.
+          await t.tap(find.byKey(const ValueKey('open-beginner-guide')));
+          await t.pumpAndSettle();
+          await captureMobile('ui-mobile-guide');
+          // Tap Step 1 -> Paper panel with uploaded sheet & workflow card.
+          await t.tap(find.byKey(const ValueKey('guide-photo-step-1')));
+          await t.pumpAndSettle();
+          await captureMobile('ui-mobile-paper');
+          // Scroll down slightly to inspect workflow card + transparent PNG hint.
+          final scrollable = find
+              .descendant(
+                of: find.byType(WorkbenchSettings),
+                matching: find.byType(Scrollable),
+              )
+              .first;
+          await t.drag(scrollable, const Offset(0, -240));
+          await t.pumpAndSettle();
+          await captureMobile('ui-mobile-paper-card');
+          // Tap Ink shortcut -> Ink panel with plain hint.
+          final goInk = find.byKey(const ValueKey('photo-workflow-go-ink'));
+          await t.ensureVisible(goInk);
+          await t.pumpAndSettle();
+          await t.tap(goInk);
+          await t.pumpAndSettle();
+          await captureMobile('ui-mobile-ink');
+          // Open Preview tab -> loaded paper ready hint + Align button.
+          await t.tap(find.byKey(const ValueKey('open-preview')));
+          await t.pumpAndSettle();
+          await captureMobile('ui-mobile-preview');
+        } else {
+          await t.tap(find.byKey(const ValueKey('open-beginner-guide')));
+          await t.pumpAndSettle();
+          await t.tap(find.byKey(const ValueKey('guide-photo-step-1')));
+          await t.pumpAndSettle();
+          final scrollable = find
+              .descendant(
+                of: find.byType(WorkbenchSettings),
+                matching: find.byType(Scrollable),
+              )
+              .first;
+          await t.drag(scrollable, const Offset(0, -220));
+          await t.pumpAndSettle();
+          await captureMobile('ui-mobile-paper-card');
         }
         await t.pumpWidget(const SizedBox());
       }

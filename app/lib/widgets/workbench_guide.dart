@@ -274,6 +274,8 @@ class WorkbenchGuide extends StatelessWidget {
                 emblem: const NouveauIconSeal(Icons.menu_book_outlined),
               ),
               const SizedBox(height: 16),
+              _photoCaseCard(theme, l),
+              const SizedBox(height: 16),
               WorkbenchCard(
                 margin: EdgeInsets.zero,
                 clipBehavior: Clip.antiAlias,
@@ -307,8 +309,6 @@ class WorkbenchGuide extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
-              _photoCaseCard(theme, l),
               if (onOpenTexPackages != null ||
                   onOpenTexPlayground != null ||
                   onOpenTexGuide != null) ...[

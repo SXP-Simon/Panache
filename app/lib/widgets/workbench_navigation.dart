@@ -32,15 +32,30 @@ List<Widget> workbenchAppActions(
   final compact = size == WorkbenchWidth.compact;
   return [
     if (!compact) ...[
-      IconButton(
-        key: const ValueKey('open-guide'),
-        tooltip: guideUnread ? '${l.guide} · ${l.guideUnread}' : l.guide,
-        onPressed: () => onDestinationSelected(1),
-        icon: GuideUnreadBadge(
-          unread: guideUnread,
-          child: const Icon(Icons.menu_book_outlined),
+      if (size == WorkbenchWidth.expanded)
+        Semantics(
+          hint: guideUnread ? l.guideUnread : null,
+          child: TextButton.icon(
+            key: const ValueKey('open-guide'),
+            style: TextButton.styleFrom(foregroundColor: foreground),
+            onPressed: () => onDestinationSelected(1),
+            icon: GuideUnreadBadge(
+              unread: guideUnread,
+              child: const Icon(Icons.menu_book_outlined),
+            ),
+            label: Text(l.guideBeginner),
+          ),
+        )
+      else
+        IconButton(
+          key: const ValueKey('open-guide'),
+          tooltip: guideUnread ? '${l.guide} · ${l.guideUnread}' : l.guide,
+          onPressed: () => onDestinationSelected(1),
+          icon: GuideUnreadBadge(
+            unread: guideUnread,
+            child: const Icon(Icons.menu_book_outlined),
+          ),
         ),
-      ),
       IconButton(
         tooltip: l.about,
         onPressed: () => onDestinationSelected(2),
