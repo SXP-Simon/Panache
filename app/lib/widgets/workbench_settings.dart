@@ -41,6 +41,7 @@ class WorkbenchSettings extends StatelessWidget {
     required this.fonts,
     required this.fontFile,
     required this.background,
+    this.backgrounds = const [],
     required this.settingsRevision,
     required this.locked,
     required this.onEdited,
@@ -58,6 +59,8 @@ class WorkbenchSettings extends StatelessWidget {
     required this.onExportPreset,
     required this.onImportPreset,
     required this.onUploadBackground,
+    this.onAddBackground,
+    this.onRemoveBackgroundAt,
     required this.onDetectBackground,
     this.onAdjustBackground,
     this.onApplyPhotoHomework,
@@ -71,6 +74,7 @@ class WorkbenchSettings extends StatelessWidget {
   final Settings settings;
   final List<String> fonts;
   final Upload? fontFile, background;
+  final List<Upload> backgrounds;
   final int settingsRevision;
   final bool locked;
   final VoidCallback onEdited,
@@ -88,7 +92,9 @@ class WorkbenchSettings extends StatelessWidget {
   final ValueChanged<bool>? onLayoutDrag;
   final ValueChanged<String?> onSelectFont;
   final ValueChanged<Color> onColorSelected;
-  final VoidCallback? onAdjustBackground,
+  final ValueChanged<int>? onRemoveBackgroundAt;
+  final VoidCallback? onAddBackground,
+      onAdjustBackground,
       onApplyPhotoHomework,
       onBrowseLocalFonts;
   final SettingsSection? activeSection;
@@ -178,8 +184,11 @@ class WorkbenchSettings extends StatelessWidget {
                     l,
                     fields,
                     background: background,
+                    backgrounds: backgrounds,
                     supportsPngBlur: supportsPngBlur,
                     onUploadBackground: onUploadBackground,
+                    onAddBackground: onAddBackground,
+                    onRemoveBackgroundAt: onRemoveBackgroundAt,
                     onRemoveBackground: onRemoveBackground,
                     onDetectBackground: onDetectBackground,
                     onAdjustBackground: onAdjustBackground,

@@ -21,6 +21,7 @@ fn circuits_fit_narrow_pages_and_png_roundtrips() {
                     text,
                     fonts: fonts.clone(),
                     background: None,
+                    extra_backgrounds: Vec::new(),
                     limits: Limits::default(),
                     params: Parameters {
                         font_size: 54.,

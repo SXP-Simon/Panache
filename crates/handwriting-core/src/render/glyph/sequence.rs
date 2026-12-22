@@ -64,6 +64,43 @@ impl Glyphs<'_> {
         }
         Ok((x, children))
     }
+    pub(in crate::render) fn flow_sequence_parts(
+        &mut self,
+        nodes: &[Node],
+        size: f32,
+        node_index: usize,
+        letters: &mut flow::Sequence,
+        p: &Parameters,
+    ) -> Result<(f32, Vec<PositionedGlyph>)> {
+        let mut x: f32 = 0.;
+        let mut children: Vec<PositionedGlyph> = Vec::new();
+        let mut child_bytes = 0usize;
+        for (offset, node) in nodes.iter().enumerate() {
+            let mut glyph = match *node {
+                Node::Char(c) if c.is_ascii_alphanumeric() => {
+                    let run = letters.next(c, node_index + offset, p.seed);
+                    self.write_letter(c, size, node_index + offset, run, p.latin_flow)?
+                }
+                _ => self.node_at(node, size, 1)?,
+            };
+            if matches!(node, Node::Char(_))
+                && !super::super::units::keeps_grid_cell(std::slice::from_ref(node))
+            {
+                glyph = glyph.compact(size);
+            }
+            let at = x.round() as i32;
+            child_bytes = child_bytes.saturating_add(glyph.mask.len());
+            if child_bytes > 16_000_000 {
+                return Err(Error::new("invalid_layout", "数学子结构超过内存预算"));
+            }
+            x = at as f32 + glyph.advance;
+            children.push((glyph, at, 0));
+            if x > 32768. {
+                return Err(Error::new("invalid_layout", "数学结构过宽"));
+            }
+        }
+        Ok((x, children))
+    }
     pub(super) fn scripts(
         &mut self,
         upper: &[Node],

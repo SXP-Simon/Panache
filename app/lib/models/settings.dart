@@ -97,6 +97,7 @@ class Settings {
   String fill = '(0, 0, 0, 255)';
   String layoutStyle = 'standard';
   MathWritingStyle mathWritingStyle = MathWritingStyle.neat;
+  bool mathPenDynamics = false;
   String? font;
   String? latinFont;
   int latinScale = 100;
@@ -145,6 +146,7 @@ class Settings {
     'fill': fill,
     'layoutStyle': layoutStyle,
     'math_writing_style': mathWritingStyle.name,
+    'math_pen_dynamics': mathPenDynamics,
     'font_option': font,
     'latin_font_option': latinFont,
     'latin_font_scale': latinScale,
@@ -190,6 +192,7 @@ class Settings {
         ? MathWritingStyle.loose
         : MathWritingStyle.neat;
     _restoreInkAndFont(json);
+    mathPenDynamics = json['math_pen_dynamics'] == true;
     firstLineIndent = json['first_line_indent'] == true;
     monospaced = json['monospaced'] == true;
     _paperPattern = switch (json['paper_pattern']) {
@@ -359,6 +362,7 @@ class Settings {
     'ink_layers': 'true',
     'layout_style': layoutStyle,
     'math_writing_style': mathWritingStyle.name,
+    'math_pen_dynamics': '$mathPenDynamics',
     'isUnderlined': '$underlined',
     'enableEnglishSpacing': '$englishSpacing',
   };
@@ -401,6 +405,7 @@ class Settings {
     writingRhythm: writingRhythm,
     opticalSpacing: opticalSpacing,
     hanVariation: values['han_variation']!,
+    latinFlow: values['latin_flow']!,
   );
 
   /// Applies recommended layout and ink realism defaults for photographed
@@ -413,6 +418,7 @@ class Settings {
     writingRhythm = 40;
     opticalSpacing = 50;
     values['han_variation'] = '55';
+    values['latin_flow'] = '45';
   }
 
   void restorePhotoHomeworkSnapshot(PhotoHomeworkSnapshot snapshot) {
@@ -422,6 +428,7 @@ class Settings {
     writingRhythm = snapshot.writingRhythm;
     opticalSpacing = snapshot.opticalSpacing;
     values['han_variation'] = snapshot.hanVariation;
+    values['latin_flow'] = snapshot.latinFlow;
   }
 }
 
@@ -432,5 +439,6 @@ typedef PhotoHomeworkSnapshot = ({
   int writingRhythm,
   int opticalSpacing,
   String hanVariation,
+  String latinFlow,
 });
 

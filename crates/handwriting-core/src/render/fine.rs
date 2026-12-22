@@ -197,12 +197,15 @@ fn capture_one(
             ink::paste_mask(&mut padded, &raw, radius as i32, radius as i32);
             raw = padded;
         }
-        let perturb = if legacy_mask {
-            ink::legacy_perturb
+        if legacy_mask {
+            ink::legacy_perturb(&mut raw, &mut rendered, p, &mut rng, cancel)?;
+        } else if unit.motion.is_some() {
+            ink::perturb_with_motion(&mut raw, &mut rendered, p, &mut rng, cancel, &|_| {
+                unit.motion
+            })?;
         } else {
-            ink::perturb
-        };
-        perturb(&mut raw, &mut rendered, p, &mut rng, cancel)?;
+            ink::perturb(&mut raw, &mut rendered, p, &mut rng, cancel)?;
+        }
     }
     let raw = ink_effects::coverage(&rendered);
     if raw.is_empty() {

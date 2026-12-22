@@ -69,6 +69,7 @@ fn every_dart_symbol_resolves_to_real_glyph_and_renders_visible_ink() {
             text: symbol.to_string(),
             fonts: book.clone(),
             background: None,
+            extra_backgrounds: Vec::new(),
             limits: Limits::default(),
             params: Parameters {
                 width: Some(180),

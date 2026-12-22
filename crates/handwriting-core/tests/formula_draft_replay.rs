@@ -40,6 +40,7 @@ fn replay(fixture: &str, expects_new_key: impl Fn(&str, MathWritingStyle) -> boo
             text: source.into(),
             fonts,
             background: None,
+            extra_backgrounds: Vec::new(),
             limits: Limits::default(),
             params: Parameters {
                 fine_edit: true,
