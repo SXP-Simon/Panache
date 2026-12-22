@@ -1,4 +1,21 @@
 {
+  "unconvertedTexBannerTitle": "还有 {count} 处公式代码未转换，点一下标签可直接定位修改：",
+  "@unconvertedTexBannerTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "unconvertedTexDismiss": "知道了",
+  "unconvertedTexMoreCount": "其余 {count} 处",
+  "@unconvertedTexMoreCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "hanVariationHint": "汉字结构变化可微调偏旁宽窄与上下重心。试试 60%，设为 0 保留原字形。小字会自动减弱效果。",
   "fontSpecimenLabel": "实时笔迹样张",
   "fontSpecimenEdit": "编辑试写文字",
