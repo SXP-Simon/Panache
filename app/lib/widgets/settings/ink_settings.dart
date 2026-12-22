@@ -11,9 +11,25 @@ List<Widget> inkSettings(
   Widget? inkControls,
 ) {
   final settings = fields.settings;
+  Widget mutedHint(String text, Key key) => Builder(
+    builder: (context) {
+      final theme = Theme.of(context);
+      return Text(
+        text,
+        key: key,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      );
+    },
+  );
   return [
     if (inkControls case final controls?)
       settingsGroup('ink', l.inkEffects, Icons.tune, [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: mutedHint(l.inkEffectsHint, const ValueKey('ink-effects-hint')),
+        ),
         controls,
       ], collapsible: false),
     settingsGroup('writing_rhythm', l.writingRhythm, Icons.draw_outlined, [
@@ -55,6 +71,10 @@ List<Widget> inkSettings(
       ),
     ], collapsible: false),
     settingsGroup('variation', l.variation, Icons.gesture, [
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: mutedHint(l.variationHint, const ValueKey('variation-hint')),
+      ),
       fields.parameterGrid(
         parameters.where(
           (p) =>

@@ -684,15 +684,61 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       destination = 0;
       mobileTab = switch (target) {
         GuideTarget.editor => 0,
-        GuideTarget.layout => 1,
+        GuideTarget.layout || GuideTarget.paper || GuideTarget.ink => 1,
         GuideTarget.preview => 2,
       };
-      if (target == GuideTarget.layout) {
-        settingsSection = SettingsSection.layout;
+      switch (target) {
+        case GuideTarget.layout:
+          settingsSection = SettingsSection.layout;
+        case GuideTarget.paper:
+          settingsSection = SettingsSection.paper;
+        case GuideTarget.ink:
+          settingsSection = SettingsSection.ink;
+        case GuideTarget.editor || GuideTarget.preview:
+          break;
       }
       navigationRevision++;
     });
     livePreview.refresh();
+  }
+
+  void applyPhotoHomeworkSuggestion({bool fromGuide = false}) {
+    final previous = w.settings.photoHomeworkSnapshot();
+    w.settings.applyPhotoHomeworkStyle();
+    settingsRevision++;
+    if (fromGuide) {
+      fineInspector.value?.close();
+      destination = 0;
+      mobileTab = 1;
+      settingsSection = w.background == null
+          ? SettingsSection.paper
+          : SettingsSection.ink;
+      navigationRevision++;
+    }
+    w.edit();
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(l.photoWorkflowApplied),
+          action: SnackBarAction(
+            label: l.photoWorkflowAppliedUndo,
+            onPressed: () {
+              w.settings.restorePhotoHomeworkSnapshot(previous);
+              settingsRevision++;
+              w.edit();
+              if (mounted) notify(l.photoWorkflowRestored);
+            },
+          ),
+        ),
+      );
+  }
+
+  void openPaperAreaFromGuide() {
+    openGuideTarget(GuideTarget.paper);
+    unawaited(adjustPaperArea());
   }
 
   void selectSettingsSection(SettingsSection section) {
@@ -988,6 +1034,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     locked: editingLocked,
     activeSection: settingsSection,
     onSectionChanged: wide ? null : selectSettingsSection,
+    onOpenSection: selectSettingsSection,
     inkControls: InkParameterControls(
       look: w.settings.inkLook,
       onChanged: editingLocked ? null : w.editInk,
@@ -1086,6 +1133,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     }),
     onDetectBackground: () => action(detectPaper),
     onAdjustBackground: adjustPaperArea,
+    onApplyPhotoHomework: applyPhotoHomeworkSuggestion,
     onRemoveBackground: () {
       w.background = null;
       w.pages = [];
@@ -1277,6 +1325,11 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   Widget information() => destination == 1
       ? WorkbenchGuide(
           onOpen: openGuideTarget,
+          hasPaperBackground: w.background != null,
+          onAdjustPaperArea: openPaperAreaFromGuide,
+          onApplyPhotoHomework: editingLocked
+              ? null
+              : () => applyPhotoHomeworkSuggestion(fromGuide: true),
           activeTexPackageCount: w.activeTexPackages.length,
           onOpenTexPackages: () => openTexPackagesFromGuide(),
           onOpenTexPlayground: () =>

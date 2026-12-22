@@ -50,9 +50,11 @@ class SettingsFields {
     bool value,
     ValueChanged<bool> change, {
     IconData? icon,
+    String? subtitle,
   }) => SwitchListTile(
     contentPadding: EdgeInsets.zero,
     title: Text(title),
+    subtitle: subtitle == null ? null : Text(subtitle),
     secondary: icon == null ? null : Icon(icon),
     value: value,
     onChanged: edited(change),

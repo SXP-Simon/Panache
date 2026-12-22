@@ -6,7 +6,7 @@ import '../l10n/app_localizations.dart';
 import '../theme/nouveau_ornament.dart';
 import 'workbench_chapter_heading.dart';
 
-enum GuideTarget { editor, layout, preview }
+enum GuideTarget { editor, layout, paper, ink, preview }
 
 class GuideUnreadBadge extends StatelessWidget {
   const GuideUnreadBadge({
@@ -33,6 +33,9 @@ class WorkbenchGuide extends StatelessWidget {
   const WorkbenchGuide({
     super.key,
     required this.onOpen,
+    this.hasPaperBackground = false,
+    this.onAdjustPaperArea,
+    this.onApplyPhotoHomework,
     this.activeTexPackageCount = 0,
     this.onOpenTexPackages,
     this.onOpenTexPlayground,
@@ -40,8 +43,130 @@ class WorkbenchGuide extends StatelessWidget {
   });
 
   final ValueChanged<GuideTarget> onOpen;
+  final bool hasPaperBackground;
+  final VoidCallback? onAdjustPaperArea, onApplyPhotoHomework;
   final int activeTexPackageCount;
   final VoidCallback? onOpenTexPackages, onOpenTexPlayground, onOpenTexGuide;
+
+  Widget _photoCaseCard(ThemeData theme, AppLocalizations l) {
+    final steps = [
+      (
+        l.guidePhotoStep1Title,
+        l.guidePhotoStep1Hint,
+        () => onOpen(GuideTarget.paper),
+      ),
+      (
+        l.guidePhotoStep2Title,
+        l.guidePhotoStep2Hint,
+        () => hasPaperBackground && onAdjustPaperArea != null
+            ? onAdjustPaperArea!()
+            : onOpen(GuideTarget.paper),
+      ),
+      (
+        l.guidePhotoStep3Title,
+        l.guidePhotoStep3Hint,
+        () => onOpen(GuideTarget.layout),
+      ),
+      (
+        l.guidePhotoStep4Title,
+        l.guidePhotoStep4Hint,
+        () => onOpen(GuideTarget.ink),
+      ),
+      (
+        l.guidePhotoStep5Title,
+        l.guidePhotoStep5Hint,
+        () => onOpen(GuideTarget.preview),
+      ),
+    ];
+
+    return WorkbenchCard(
+      key: const ValueKey('guide-photo-homework-card'),
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 10,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 10,
+                  children: [
+                    const NouveauIconSeal(Icons.photo_camera_outlined),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 6,
+                        children: [
+                          Text(
+                            l.guidePhotoCaseTitle,
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          Badge(
+                            backgroundColor:
+                                theme.colorScheme.secondaryContainer,
+                            textColor: theme.colorScheme.onSecondaryContainer,
+                            label: Text(l.guidePhotoCaseBadge),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                Text(l.guidePhotoCaseIntro, style: theme.textTheme.bodyMedium),
+              ],
+            ),
+          ),
+          const NouveauWaveDivider(height: 8),
+          for (final (index, (title, hint, action)) in steps.indexed) ...[
+            if (index > 0) const NouveauWaveDivider(height: 8),
+            ListTile(
+              key: ValueKey('guide-photo-step-${index + 1}'),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 2,
+              ),
+              leading: CircleAvatar(
+                radius: 15,
+                backgroundColor: theme.colorScheme.secondaryContainer,
+                foregroundColor: theme.colorScheme.onSecondaryContainer,
+                child: Text(
+                  '${index + 1}',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: theme.colorScheme.onSecondaryContainer,
+                  ),
+                ),
+              ),
+              title: Text(title),
+              subtitle: Text(hint),
+              trailing: const Icon(Icons.chevron_right, size: 20),
+              onTap: action,
+            ),
+          ],
+          if (onApplyPhotoHomework != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.tonalIcon(
+                    key: const ValueKey('guide-apply-photo-homework'),
+                    onPressed: onApplyPhotoHomework,
+                    icon: const Icon(Icons.auto_fix_high_outlined),
+                    label: Text(l.guidePhotoCaseAction),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   Widget _texPackagesCard(ThemeData theme, AppLocalizations l) => WorkbenchCard(
     key: const ValueKey('guide-tex-packages-card'),
@@ -182,6 +307,8 @@ class WorkbenchGuide extends StatelessWidget {
                   ],
                 ),
               ),
+              const SizedBox(height: 16),
+              _photoCaseCard(theme, l),
               if (onOpenTexPackages != null ||
                   onOpenTexPlayground != null ||
                   onOpenTexGuide != null) ...[

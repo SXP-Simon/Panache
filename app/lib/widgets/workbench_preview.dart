@@ -254,7 +254,26 @@ class _WorkbenchPreviewState extends State<WorkbenchPreview> {
   Widget _emptyPreview(AppLocalizations l, ThemeData theme) {
     final background = widget.backgroundBytes;
     if (background != null) {
-      return Image.memory(background, fit: BoxFit.contain);
+      return Column(
+        children: [
+          Expanded(
+            child: Center(
+              child: Image.memory(background, fit: BoxFit.contain),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: Text(
+              l.previewPaperReadyHint,
+              key: const ValueKey('preview-paper-ready-hint'),
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      );
     }
     return LayoutBuilder(
       builder: (context, space) => Center(
