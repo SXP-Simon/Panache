@@ -197,6 +197,9 @@ int _commandArity(String name) {
     'sqrt',
     'boxed',
     'fbox',
+    'cancel',
+    'bcancel',
+    'xcancel',
     'text',
     'textrm',
     'textbf',
@@ -392,7 +395,9 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       prevConvertedEnd = -1;
       prevEndedWithAlphaWord = false;
     } else {
-      final operand = const {'frac', 'dfrac', 'tfrac', 'sqrt'}.contains(name) ||
+      final operand =
+          const {'frac', 'dfrac', 'tfrac', 'sqrt', 'cancel', 'bcancel', 'xcancel'}
+              .contains(name) ||
           (scriptPart != null && (value.contains('^(') || value.contains('_(')));
       final rendered =
           operand ? groupDivisionOperand(line, start, end, value) : value;

@@ -174,6 +174,7 @@ impl Adjustments {
 // Fine26 writes nabla, partial and h-bar on the paper pen's baseline.
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
+// Fine29 adds ⟦ cancel: ... ⟧ handwritten cancellation strokes.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -203,6 +204,7 @@ pub(crate) enum LayoutVersion {
     Fine26,
     Fine27,
     Fine28,
+    Fine29,
 }
 
 impl LayoutVersion {
@@ -237,6 +239,7 @@ impl LayoutVersion {
             Self::Fine26 => b"panache-fine-26\0",
             Self::Fine27 => b"panache-fine-27\0",
             Self::Fine28 => b"panache-fine-28\0",
+            Self::Fine29 => b"panache-fine-29\0",
         }
     }
 
@@ -273,6 +276,7 @@ impl LayoutVersion {
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
+                Self::Fine29,
                 Self::Fine28,
                 Self::Fine27,
                 Self::Fine26,
@@ -347,6 +351,9 @@ impl LayoutVersion {
                     edition = edition.with_feature(Self::Fine27);
                 }
             }
+            if cancel_syntax_changes(&prepared, &nodes) {
+                return Self::Fine29;
+            }
             if edition >= Self::Fine22 {
                 return edition;
             }
@@ -403,6 +410,14 @@ impl LayoutVersion {
             crate::text::SlashScripts::Legacy
         }
     }
+
+    pub(crate) fn cancel_syntax(self) -> crate::text::CancelSyntax {
+        if self >= Self::Fine29 {
+            crate::text::CancelSyntax::General
+        } else {
+            crate::text::CancelSyntax::Legacy
+        }
+    }
 }
 
 pub(crate) fn document_key(text: &str, p: &Parameters) -> String {
@@ -444,6 +459,27 @@ fn slash_scripts_change(text: &str, nodes: &[crate::text::Node]) -> bool {
         })
 }
 
+fn cancel_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
+    use crate::text::{self as parser, CancelSyntax, Node, SlashScripts};
+    let escaped = text.contains('⟦') && text.contains(r"\u");
+    let candidate = escaped || text.contains("cancel");
+    (candidate
+        && nodes
+            != parser::parse_with_syntax(text, SlashScripts::Denominator, CancelSyntax::Legacy))
+        || nodes.iter().any(|node| match node {
+            Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
+                (label.contains("cancel") || (label.contains('⟦') && label.contains(r"\u")))
+                    && parser::parse(label)
+                        != parser::parse_with_syntax(
+                            label,
+                            SlashScripts::Denominator,
+                            CancelSyntax::Legacy,
+                        )
+            }),
+            _ => false,
+        })
+}
+
 fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
     use crate::text::{Node, TableKind};
     nodes.iter().any(|node| match node {
@@ -458,7 +494,9 @@ fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
                     .flatten()
                     .any(|cell| contains_written_math(cell, neat))
         }
-        Node::Accent(body, _) | Node::Boxed { body, .. } => contains_written_math(body, neat),
+        Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => {
+            contains_written_math(body, neat)
+        }
         Node::Scripts { upper, lower } => {
             contains_written_math(upper, neat) || contains_written_math(lower, neat)
         }
@@ -547,6 +585,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine26,
             LayoutVersion::Fine27,
             LayoutVersion::Fine28,
+            LayoutVersion::Fine29,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -760,6 +799,70 @@ mod layout_version_tests {
                 "{source}"
             );
         }
+    }
+
+    #[test]
+    fn changed_cancel_syntax_selects_fine29_and_replays_legacy_drafts() {
+        let mut p = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Default::default()
+        };
+        for source in [
+            "⟦ cancel: x-1 ⟧",
+            "⟦ cancel[back]: s ⟧",
+            "⟦ cancel[cross]: 0 ⟧",
+            r#"⟦ matrix: "⟦ \u0063ancel: x ⟧" ; "1" ⟧"#,
+            r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{⟦ cancel: x ⟧};\end{circuitikz}",
+        ] {
+            assert!(
+                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine29,
+                "{source}"
+            );
+            p.fine_edits = Some(Adjustments {
+                key: layout_key(source, &p, LayoutVersion::Fine19.prefix()),
+                glyphs: vec![],
+            });
+            assert!(
+                LayoutVersion::for_document(source, &p).cancel_syntax()
+                    == crate::text::CancelSyntax::Legacy
+            );
+            p.fine_edits = Some(Adjustments {
+                key: layout_key(source, &p, LayoutVersion::Fine28.prefix()),
+                glyphs: vec![],
+            });
+            assert!(
+                LayoutVersion::for_document(source, &p).cancel_syntax()
+                    == crate::text::CancelSyntax::Legacy
+            );
+            p.fine_edits = None;
+        }
+        assert!(LayoutVersion::for_document("cancel: x", &p) == LayoutVersion::Fine19);
+        let mut spaced = Parameters {
+            fine_edit: true,
+            english_spacing: true,
+            ..Default::default()
+        };
+        let spaced_src = "x ⟦ cancel: a b ⟧ y";
+        assert!(LayoutVersion::for_document(spaced_src, &spaced) == LayoutVersion::Fine29);
+        spaced.fine_edits = Some(Adjustments {
+            key: layout_key(spaced_src, &spaced, LayoutVersion::Fine28.prefix()),
+            glyphs: vec![],
+        });
+        let replay = LayoutVersion::for_document(spaced_src, &spaced);
+        assert!(replay.cancel_syntax() == crate::text::CancelSyntax::Legacy);
+        assert_eq!(
+            crate::text::normalize_prepared_with_syntax(
+                spaced_src,
+                true,
+                false,
+                replay.cancel_syntax(),
+            ),
+            "x ⟦ cancel:  a  b ⟧ y"
+        );
+        let neat = Parameters::default();
+        assert!(LayoutVersion::for_document("⇌ √(x)", &neat) == LayoutVersion::Fine22);
+        assert!(LayoutVersion::for_document("⇌ ⟦ cancel: x ⟧", &neat) == LayoutVersion::Fine29);
     }
 
     #[test]

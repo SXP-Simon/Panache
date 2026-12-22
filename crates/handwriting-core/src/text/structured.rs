@@ -1,4 +1,4 @@
-use super::{Node, SlashScripts, parse_inline, table::split_top};
+use super::{CancelSyntax, Node, SlashScripts, parse_inline, table::split_top};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arrow {
@@ -25,13 +25,24 @@ pub enum BoxStyle {
     Double,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CancelStyle {
+    Slash,
+    Backslash,
+    Cross,
+}
+
 pub(super) enum Header {
     Arrow,
     Box(BoxStyle),
     Stack,
+    Cancel(CancelStyle),
 }
 
-pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
+pub(super) fn header_with_syntax(
+    source: &[char],
+    cancel_syntax: CancelSyntax,
+) -> Option<(Header, &[char])> {
     let source = &source[source.iter().position(|c| !c.is_ascii_whitespace())?..];
     for (name, header) in [
         ("arrow:", Header::Arrow),
@@ -48,10 +59,29 @@ pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
             return Some((header, &source[name.len()..]));
         }
     }
+    if cancel_syntax == CancelSyntax::General {
+        for (name, header) in [
+            ("cancel:", Header::Cancel(CancelStyle::Slash)),
+            ("cancel[back]:", Header::Cancel(CancelStyle::Backslash)),
+            ("cancel[cross]:", Header::Cancel(CancelStyle::Cross)),
+        ] {
+            if source
+                .get(..name.len())
+                .is_some_and(|s| s.iter().copied().eq(name.chars()))
+            {
+                return Some((header, &source[name.len()..]));
+            }
+        }
+    }
     None
 }
 
-fn expression(value: &str, depth: usize, slash_scripts: SlashScripts) -> Option<Vec<Node>> {
+fn expression(
+    value: &str,
+    depth: usize,
+    slash_scripts: SlashScripts,
+    cancel_syntax: CancelSyntax,
+) -> Option<Vec<Node>> {
     let value = value.trim();
     let decoded;
     let value = if value.starts_with('"') {
@@ -63,7 +93,7 @@ fn expression(value: &str, depth: usize, slash_scripts: SlashScripts) -> Option<
     if value.chars().any(char::is_control) {
         return None;
     }
-    Some(parse_inline(value, depth + 1, slash_scripts))
+    Some(parse_inline(value, depth + 1, slash_scripts, cancel_syntax))
 }
 
 pub(super) fn parse(
@@ -71,8 +101,13 @@ pub(super) fn parse(
     fields: &[char],
     depth: usize,
     slash_scripts: SlashScripts,
+    cancel_syntax: CancelSyntax,
 ) -> Option<Node> {
-    if fields.len() > 16_000 || depth > 24 || fields.iter().any(|c| c.is_control()) {
+    if fields.len() > 16_000
+        || depth > 24
+        || (matches!(header, Header::Cancel(_)) && depth >= 24)
+        || fields.iter().any(|c| c.is_control())
+    {
         return None;
     }
     let parts = split_top(fields, ';')?;
@@ -86,7 +121,7 @@ pub(super) fn parse(
             "below" if below.is_none() => &mut below,
             _ => return None,
         };
-        *slot = Some(expression(value, depth, slash_scripts)?);
+        *slot = Some(expression(value, depth, slash_scripts, cancel_syntax)?);
     }
     let above = above.unwrap_or_default();
     let below = below.unwrap_or_default();
@@ -106,12 +141,16 @@ pub(super) fn parse(
             below,
         })),
         Header::Box(style) if labels.is_empty() => {
-            let body = expression(first, depth, slash_scripts)?;
+            let body = expression(first, depth, slash_scripts, cancel_syntax)?;
             nonblank(&body).then_some(Node::Boxed { body, style })
         }
         Header::Stack if nonblank(&above) || nonblank(&below) => {
-            let base = expression(first, depth, slash_scripts)?;
+            let base = expression(first, depth, slash_scripts, cancel_syntax)?;
             nonblank(&base).then_some(Node::Stack { base, above, below })
+        }
+        Header::Cancel(style) if labels.is_empty() => {
+            let body = expression(first, depth, slash_scripts, cancel_syntax)?;
+            nonblank(&body).then_some(Node::Cancel { body, style })
         }
         _ => None,
     }
@@ -126,7 +165,7 @@ fn nonblank(nodes: &[Node]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::{normalize_for_layout, parse};
+    use crate::text::{normalize_for_layout, parse, parse_with_syntax};
 
     #[test]
     fn arrows_decode_kinds_and_optional_labels() {
@@ -210,6 +249,10 @@ mod tests {
             "⟦ box: ⟧",
             "⟦ box[dotted]: x² ⟧",
             r#"⟦ box: " " ⟧"#,
+            "⟦ cancel: ⟧",
+            r#"⟦ cancel: " " ⟧"#,
+            "⟦ cancel[horizontal]: x ⟧",
+            "⟦ cancel: x ; above=y ⟧",
         ] {
             assert_eq!(
                 parse(source),
@@ -220,17 +263,93 @@ mod tests {
     }
 
     #[test]
+    fn cancel_variants_decode_nested_and_quoted_children_and_respect_legacy() {
+        for (head, style) in [
+            ("cancel", CancelStyle::Slash),
+            ("cancel[back]", CancelStyle::Backslash),
+            ("cancel[cross]", CancelStyle::Cross),
+        ] {
+            assert_eq!(
+                parse(&format!("⟦ {head}: (x-1) ⟧")),
+                [Node::Cancel {
+                    body: parse("(x-1)"),
+                    style,
+                }]
+            );
+            let nested = "⟦ cancel[back]: Na⁺ ⟧";
+            assert_eq!(
+                parse(&format!("⟦ {head}: {nested} ⟧")),
+                [Node::Cancel {
+                    body: parse(nested),
+                    style,
+                }]
+            );
+            assert_eq!(
+                parse(&format!(r#"⟦ {head}: "a;b" ⟧"#)),
+                [Node::Cancel {
+                    body: parse("a;b"),
+                    style,
+                }]
+            );
+        }
+        for legacy_src in ["⟦ cancel: x ⟧", "⟦ cancel[back]: x ⟧"] {
+            assert_eq!(
+                parse_with_syntax(legacy_src, SlashScripts::Denominator, CancelSyntax::Legacy),
+                legacy_src.chars().map(Node::Char).collect::<Vec<_>>(),
+                "{legacy_src}"
+            );
+        }
+        let unclosed_legacy = parse_with_syntax(
+            "⟦ cancel: x/y",
+            SlashScripts::Denominator,
+            CancelSyntax::Legacy,
+        );
+        assert!(unclosed_legacy.iter().any(|n| matches!(n, Node::Char('⟦'))));
+        assert!(
+            unclosed_legacy
+                .iter()
+                .any(|n| matches!(n, Node::Fraction(..)))
+        );
+        assert!(
+            !unclosed_legacy
+                .iter()
+                .any(|n| matches!(n, Node::Cancel { .. }))
+        );
+    }
+
+    #[test]
     fn structured_labels_keep_their_spacing() {
         for block in [
             "⟦ arrow: -> ; above=hot water ⟧",
             "⟦ box: hello world ⟧",
             "⟦ stack: a b ; below=\"not hot\" ⟧",
+            "⟦ cancel: a b ⟧",
+            "⟦ cancel[back]: a b ⟧",
+            "⟦ cancel[cross]: a b ⟧",
         ] {
             assert_eq!(
                 normalize_for_layout(&format!("a b {block} c d"), true, false),
                 format!("a  b {block} c  d")
             );
         }
+        assert_eq!(
+            crate::text::normalize_for_layout_with_syntax(
+                "a b ⟦ cancel: c d ⟧ e f",
+                true,
+                false,
+                CancelSyntax::Legacy,
+            ),
+            "a  b ⟦ cancel:  c  d ⟧ e  f"
+        );
+        assert_eq!(
+            crate::text::normalize_for_layout_with_syntax(
+                "a b ⟦ cancel: c d",
+                true,
+                false,
+                CancelSyntax::Legacy,
+            ),
+            "a  b ⟦ cancel:  c  d"
+        );
     }
 
     #[test]

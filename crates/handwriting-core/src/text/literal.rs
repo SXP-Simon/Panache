@@ -163,7 +163,9 @@ fn restore(nodes: Vec<Node>, chunks: &HashMap<char, &str>) -> Vec<Node> {
                 children(upper);
                 children(lower);
             }
-            Node::Accent(body, _) | Node::Boxed { body, .. } => children(body),
+            Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => {
+                children(body)
+            }
             Node::Arrow(arrow) => {
                 children(&mut arrow.above);
                 children(&mut arrow.below);
@@ -191,7 +193,7 @@ fn restore(nodes: Vec<Node>, chunks: &HashMap<char, &str>) -> Vec<Node> {
 mod tests {
     use super::*;
     use crate::text::{
-        SlashScripts, circuit, normalize_prepared, parse, parse_with_circuit_labels,
+        CancelSyntax, SlashScripts, circuit, normalize_prepared, parse, parse_with_circuit_labels,
     };
 
     fn frame(body: &str) -> String {
@@ -266,13 +268,18 @@ mod tests {
                 parse_with_circuit_labels(
                     &source,
                     circuit::LabelSyntax::Legacy,
-                    SlashScripts::Legacy
+                    SlashScripts::Legacy,
+                    CancelSyntax::Legacy,
                 ) != nodes
             );
         }
         let old = format!("{circuit}\n```tex\n{circuit}\n```\n{circuit}");
-        let legacy =
-            parse_with_circuit_labels(&old, circuit::LabelSyntax::Legacy, SlashScripts::Legacy);
+        let legacy = parse_with_circuit_labels(
+            &old,
+            circuit::LabelSyntax::Legacy,
+            SlashScripts::Legacy,
+            CancelSyntax::Legacy,
+        );
         assert!(!legacy.iter().any(|n| matches!(n, Node::Circuit(_))));
     }
 
@@ -290,6 +297,7 @@ mod tests {
                 &source,
                 circuit::LabelSyntax::ExtendedUnits,
                 SlashScripts::Legacy,
+                CancelSyntax::Legacy,
             );
             let mut new = parse(&source);
             let mut diagrams = new.iter_mut().filter_map(|node| match node {
@@ -317,6 +325,7 @@ mod tests {
                 &source,
                 circuit::LabelSyntax::Legacy,
                 SlashScripts::Legacy,
+                CancelSyntax::Legacy,
             );
             let new = parse(&source);
             assert!(old.iter().any(|node| matches!(node, Node::Radical(..))));
@@ -344,6 +353,19 @@ mod tests {
         assert_eq!(
             parse(&format!("{original}{}", frame("a"))),
             vec![Node::Char(original), Node::Char('a')]
+        );
+    }
+
+    #[test]
+    fn literal_frames_inside_cancel_are_restored() {
+        let code = r"\frac{a}{b}";
+        let nodes = parse(&format!("⟦ cancel: {} ⟧", frame(code)));
+        assert_eq!(
+            nodes,
+            vec![Node::Cancel {
+                body: code.chars().map(Node::Char).collect(),
+                style: crate::text::CancelStyle::Slash,
+            }]
         );
     }
 }

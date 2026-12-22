@@ -58,6 +58,10 @@ fn node_counts(nodes: &[Node], counts: &mut BTreeMap<String, usize>) {
                 node_counts(body, counts);
                 "box"
             }
+            Node::Cancel { body, .. } => {
+                node_counts(body, counts);
+                "cancel"
+            }
             Node::Stack { base, above, below } => {
                 node_counts(base, counts);
                 node_counts(above, counts);

@@ -1,7 +1,7 @@
 use super::{Glyph, Glyphs, PenGesture, PositionedGlyph};
 use crate::{
     Error, Result,
-    text::{Arrow, BoxStyle, Node},
+    text::{Arrow, BoxStyle, CancelStyle, Node},
 };
 
 impl Glyphs<'_> {
@@ -113,6 +113,61 @@ impl Glyphs<'_> {
         };
         let x = (side + gap + px).round() as i32 - body.left;
         Self::compose_structure(advance, vec![(body, x, 0), (frame, 0, 0)])
+    }
+
+    pub(super) fn cancel(
+        &mut self,
+        nodes: &[Node],
+        style: CancelStyle,
+        size: f32,
+        depth: usize,
+    ) -> Result<Glyph> {
+        let body = self.math_sequence_at(nodes, size, depth + 1)?;
+        if !body.ink {
+            return Ok(body);
+        }
+        let stroke = (self.pen.thickness(size) * 0.80).max(0.95);
+        let ox = (size * 0.08).max(2.0);
+        let oy = (size * 0.05).max(1.2);
+        let ink_w = body.mask.width() as f32;
+        let min_span = (size * 0.28).max(6.0);
+        let pad_x = ox + ((min_span - (ink_w + 2.0 * ox)).max(0.0)) * 0.5;
+        let side = (stroke * 0.5 + 1.0).ceil();
+        let body_left = (side + pad_x).round();
+        let body_x = body_left as i32 - body.left;
+        let x0 = side;
+        let x1 = body_left + ink_w + pad_x;
+        let y0 = body.top as f32 - oy;
+        let raw_bottom = body.bottom() as f32;
+        let effective_bottom = if raw_bottom > 0. && raw_bottom <= size * 0.38 {
+            raw_bottom * 0.55
+        } else {
+            raw_bottom
+        };
+        let y1 = effective_bottom + oy;
+        let advance = x1 + side;
+        let loose = self.math_writing_style == crate::MathWritingStyle::Loose;
+        let naturalness = self.pen.naturalness.max(if loose { 0.45 } else { 0.22 });
+        let gesture = loose.then(|| self.touch_at('/', self.box_index));
+        let bow_index = self.box_index as usize;
+        self.box_index += if style == CancelStyle::Cross { 2 } else { 1 };
+        let mut paths = Vec::with_capacity(2);
+        if matches!(style, CancelStyle::Slash | CancelStyle::Cross) {
+            paths.push(
+                self.pen
+                    .bowed_segment(size, naturalness, bow_index, (x0, y1), (x1, y0))
+                    .collect(),
+            );
+        }
+        if matches!(style, CancelStyle::Backslash | CancelStyle::Cross) {
+            paths.push(
+                self.pen
+                    .bowed_segment(size, naturalness, bow_index + 1, (x0, y0), (x1, y1))
+                    .collect(),
+            );
+        }
+        let strike = self.pen.draw_contact(stroke, advance, &paths, gesture)?;
+        Self::compose_structure(advance, vec![(body, body_x, 0), (strike, 0, 0)])
     }
 
     fn compose_structure(advance: f32, children: Vec<PositionedGlyph>) -> Result<Glyph> {

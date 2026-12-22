@@ -178,7 +178,7 @@ void main() {
     r'$\begin{circuitikz}\draw (0,0) to[R] (1,0);\end{circuitikz}$',
     r'$\def\foo{\foo}\foo$',
     r'$\unknownphysics{x}+\alpha$',
-    r'$\cancel{x}+1$',
+    r'$\sout{x}+1$',
     r'$\frac{a}{b$',
     r'$\sqrt[3{x}$',
   ]) {

@@ -370,9 +370,9 @@
     "Before $\\unknown{x}$ after x²."
   ],
   [
-    "preserves unsupported/literal $\\cancel{x}$",
+    "converts \\cancel{x} to handwritten strike protocol",
     "$\\cancel{x}$",
-    "$\\cancel{x}$"
+    "⟦ cancel: x ⟧"
   ],
   [
     "calligraphic set preserves script style",

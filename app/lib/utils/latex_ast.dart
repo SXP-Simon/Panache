@@ -147,10 +147,10 @@ typedef _Child = String Function(GreenNode?, [String?]);
 // Match the same unspaced operands as the Rust slash parser. For a bare TeX
 // command the neighboring structured operand may still be in source notation.
 const _operandChars = r'\p{L}\p{N}.%⁺⁻⁼⁽⁾₊₋₌₍₎';
-final _afterCompactSlash = RegExp('(?<=[$_operandChars)}]/)', unicode: true);
+final _afterCompactSlash = RegExp('(?<=[$_operandChars)}⟧]/)', unicode: true);
 final _beforeCompactSlash = RegExp(
-  '/(?:[$_operandChars(√∛∜]|'
-  r'\\(?:[dt]?frac|sqrt)(?![A-Za-z]))',
+  '/(?:[$_operandChars(√∛∜⟦]|'
+  r'\\(?:[dt]?frac|sqrt|[bx]?cancel)(?![A-Za-z]))',
   unicode: true,
 );
 final _afterDenominator = RegExp('(?<=/[$_operandChars]*)', unicode: true);
@@ -165,7 +165,7 @@ String groupDivisionOperand(String source, int start, int end, String value) {
   // denominator when a/b is immediately followed by (c)/(d).
   final needsBoundary =
       (start > 0 && source[start - 1] == '/') ||
-      value.startsWith('(') ||
+      operand.startsWith('(') ||
       _fractions.containsValue(value);
   return needsBoundary && _afterDenominator.matchAsPrefix(source, start) != null
       ? ' $operand'
@@ -174,6 +174,7 @@ String groupDivisionOperand(String source, int start, int end, String value) {
 
 bool _structuredOperand(GreenNode? node, String value) => switch (node) {
   FracNode() || SqrtNode() => true,
+  EnclosureNode() => value.startsWith('⟦ cancel'),
   MultiscriptsNode() =>
     value.contains('^(') ||
         value.contains('_(') ||
@@ -188,6 +189,49 @@ bool _structuredOperand(GreenNode? node, String value) => switch (node) {
   ),
   _ => false,
 };
+
+bool _needsStructuredQuotes(String value) {
+  if (value.trim() != value ||
+      RegExp(r'["\\]|[\x00-\x1f\x7f-\x9f]').hasMatch(value)) {
+    return true;
+  }
+  final stack = <String>[];
+  for (var i = 0; i < value.length; i++) {
+    switch (value[i]) {
+      case '(':
+        stack.add(')');
+      case '[':
+        stack.add(']');
+      case '{':
+        stack.add('}');
+      case '⟦':
+        stack.add('⟧');
+      case ')' || ']' || '}' || '⟧':
+        if (stack.isEmpty || stack.removeLast() != value[i]) return true;
+      case ';':
+        if (stack.isEmpty) return true;
+    }
+  }
+  return stack.isNotEmpty;
+}
+
+String _encodeStructuredField(String value) =>
+    _needsStructuredQuotes(value) ? jsonEncode(value) : value;
+
+String _buildCancelProtocol(String rawBody, String header) {
+  final body = rawBody.trim();
+  if (body.isEmpty) {
+    throw const FormatException('Empty cancel argument');
+  }
+  if (RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(body)) {
+    throw const FormatException('Control character in cancel');
+  }
+  final fields = '$header: ${_encodeStructuredField(body)}';
+  if (fields.length > 16000) {
+    throw const FormatException('Cancel exceeds protocol limit');
+  }
+  return '⟦ $fields ⟧';
+}
 
 List<String> _rowParts(List<GreenNode?> items, _Child child) {
   final parts = items.map(child).toList();
@@ -256,6 +300,19 @@ String _scripts(GreenNode? sub, GreenNode? sup, _Child child) {
   return '$lower$upper';
 }
 
+bool _isCancelNode(GreenNode? node, String value) => switch (node) {
+  EnclosureNode() => value.startsWith('⟦ cancel'),
+  EquationRowNode() when node.children.length == 1 => _isCancelNode(
+    node.children.single,
+    value,
+  ),
+  StyleNode() when node.children.length == 1 => _isCancelNode(
+    node.children.single,
+    value,
+  ),
+  _ => false,
+};
+
 String _multiscript(MultiscriptsNode n, _Child child) {
   if (n.presub != null || n.presup != null) {
     throw const FormatException('Prescripts');
@@ -263,6 +320,7 @@ String _multiscript(MultiscriptsNode n, _Child child) {
   final base = child(n.base);
   final ungrouped =
       _uprightLabel(n.base, base) ||
+      _isCancelNode(n.base, base) ||
       RegExp(
         r'^(?:lim|liminf|limsup|max|min|sup|inf|det|sin|cos|tan|cot|sec|csc|'
         r'arcsin|arccos|arctan|sinh|cosh|tanh|coth|exp|log|ln|lg|arg|deg|dim|'
@@ -305,10 +363,26 @@ String _under(UnderNode n, _Child child) {
 }
 
 String _enclosure(EnclosureNode n, _Child child) {
-  if (n.notation.isNotEmpty) {
-    throw const FormatException('Mathematical strike enclosure');
+  final tokens = {
+    for (final entry in n.notation)
+      for (final token in entry.split(','))
+        if (token.trim().isNotEmpty) token.trim(),
+  };
+  if (tokens.isEmpty) {
+    return child(n.base);
   }
-  return child(n.base);
+  if (tokens.length == 1 && tokens.contains('updiagonalstrike')) {
+    return _buildCancelProtocol(child(n.base), 'cancel');
+  }
+  if (tokens.length == 1 && tokens.contains('downdiagonalstrike')) {
+    return _buildCancelProtocol(child(n.base), 'cancel[back]');
+  }
+  if (tokens.length == 2 &&
+      tokens.contains('updiagonalstrike') &&
+      tokens.contains('downdiagonalstrike')) {
+    return _buildCancelProtocol(child(n.base), 'cancel[cross]');
+  }
+  throw const FormatException('Mathematical strike enclosure');
 }
 
 String _space(SpaceNode n, String mode) {
