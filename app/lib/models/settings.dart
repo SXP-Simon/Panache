@@ -391,4 +391,46 @@ class Settings {
     });
     paperStyle = PaperStyle.ruled;
   }
+
+  /// Captures the non-geometric layout and ink realism fields modified by
+  /// [applyPhotoHomeworkStyle] so users can undo the one-click suggestion.
+  PhotoHomeworkSnapshot photoHomeworkSnapshot() => (
+    layoutStyle: layoutStyle,
+    inkOpacity: values['ink_opacity']!,
+    inkSoftness: values['ink_softness']!,
+    writingRhythm: writingRhythm,
+    opticalSpacing: opticalSpacing,
+    hanVariation: values['han_variation']!,
+  );
+
+  /// Applies recommended layout and ink realism defaults for photographed
+  /// homework paper while preserving paper dimensions, margins, line spacing,
+  /// font size, font selection, and camera/blur settings.
+  void applyPhotoHomeworkStyle() {
+    layoutStyle = 'homework';
+    values['ink_opacity'] = '82';
+    values['ink_softness'] = '0.6';
+    writingRhythm = 40;
+    opticalSpacing = 50;
+    values['han_variation'] = '55';
+  }
+
+  void restorePhotoHomeworkSnapshot(PhotoHomeworkSnapshot snapshot) {
+    layoutStyle = snapshot.layoutStyle;
+    values['ink_opacity'] = snapshot.inkOpacity;
+    values['ink_softness'] = snapshot.inkSoftness;
+    writingRhythm = snapshot.writingRhythm;
+    opticalSpacing = snapshot.opticalSpacing;
+    values['han_variation'] = snapshot.hanVariation;
+  }
 }
+
+typedef PhotoHomeworkSnapshot = ({
+  String layoutStyle,
+  String inkOpacity,
+  String inkSoftness,
+  int writingRhythm,
+  int opticalSpacing,
+  String hanVariation,
+});
+

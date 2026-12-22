@@ -160,8 +160,15 @@ class WorkbenchEditor extends StatelessWidget {
         if (controller.text.isEmpty && onOpenGuide != null)
           Semantics(
             hint: guideUnread ? l.guideUnread : null,
-            child: TextButton.icon(
+            child: FilledButton.tonalIcon(
               key: const ValueKey('open-beginner-guide'),
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+              ),
               onPressed: onOpenGuide,
               icon: GuideUnreadBadge(
                 unread: guideUnread,

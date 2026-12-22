@@ -60,9 +60,11 @@ class WorkbenchSettings extends StatelessWidget {
     required this.onUploadBackground,
     required this.onDetectBackground,
     this.onAdjustBackground,
+    this.onApplyPhotoHomework,
     required this.onRemoveBackground,
     this.activeSection,
     this.onSectionChanged,
+    this.onOpenSection,
     this.inkControls,
     this.supportsPngBlur = false,
   });
@@ -86,9 +88,11 @@ class WorkbenchSettings extends StatelessWidget {
   final ValueChanged<bool>? onLayoutDrag;
   final ValueChanged<String?> onSelectFont;
   final ValueChanged<Color> onColorSelected;
-  final VoidCallback? onAdjustBackground, onBrowseLocalFonts;
+  final VoidCallback? onAdjustBackground,
+      onApplyPhotoHomework,
+      onBrowseLocalFonts;
   final SettingsSection? activeSection;
-  final ValueChanged<SettingsSection>? onSectionChanged;
+  final ValueChanged<SettingsSection>? onSectionChanged, onOpenSection;
   final Widget? inkControls, layoutPreview;
   final bool supportsPngBlur;
 
@@ -96,6 +100,7 @@ class WorkbenchSettings extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context)!;
     final fields = SettingsFields(settings, settingsRevision, locked, onEdited);
+    final openSection = onOpenSection ?? onSectionChanged;
     bool show(SettingsSection group) =>
         activeSection == null || activeSection == group;
     return WorkbenchPanel(
@@ -178,6 +183,13 @@ class WorkbenchSettings extends StatelessWidget {
                     onRemoveBackground: onRemoveBackground,
                     onDetectBackground: onDetectBackground,
                     onAdjustBackground: onAdjustBackground,
+                    onApplyPhotoHomework: onApplyPhotoHomework,
+                    onOpenLayout: openSection == null
+                        ? null
+                        : () => openSection(SettingsSection.layout),
+                    onOpenInk: openSection == null
+                        ? null
+                        : () => openSection(SettingsSection.ink),
                   ),
                 if (show(SettingsSection.ink))
                   ...inkSettings(l, fields, inkControls),

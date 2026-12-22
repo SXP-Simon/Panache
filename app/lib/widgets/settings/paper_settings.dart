@@ -17,6 +17,9 @@ List<Widget> paperSettings(
   required VoidCallback onRemoveBackground,
   required VoidCallback onDetectBackground,
   required VoidCallback? onAdjustBackground,
+  VoidCallback? onApplyPhotoHomework,
+  VoidCallback? onOpenLayout,
+  VoidCallback? onOpenInk,
 }) {
   final settings = fields.settings;
   return [
@@ -48,6 +51,22 @@ List<Widget> paperSettings(
           overflow: TextOverflow.ellipsis,
         ),
       ),
+      if (background == null)
+        Builder(
+          builder: (context) {
+            final theme = Theme.of(context);
+            return Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                l.paperUploadTip,
+                key: const ValueKey('paper-upload-tip'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            );
+          },
+        ),
       if (background != null)
         Wrap(
           spacing: 6,
@@ -72,11 +91,98 @@ List<Widget> paperSettings(
             ),
           ],
         ),
+      if (background != null &&
+          (onApplyPhotoHomework != null ||
+              onOpenLayout != null ||
+              onOpenInk != null))
+        Builder(
+          builder: (context) {
+            final theme = Theme.of(context);
+            final colors = theme.colorScheme;
+            return Container(
+              key: const ValueKey('photo-homework-workflow-card'),
+              margin: const EdgeInsets.only(top: 8, bottom: 4),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: colors.secondaryContainer.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: colors.outlineVariant.withValues(alpha: 0.5),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 8,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 8,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Icon(
+                          Icons.auto_fix_high_outlined,
+                          size: 18,
+                          color: colors.secondary,
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          l.photoWorkflowTitle,
+                          style: theme.textTheme.titleSmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Text(l.photoWorkflowSummary, style: theme.textTheme.bodySmall),
+                  if (onApplyPhotoHomework != null)
+                    FilledButton.tonalIcon(
+                      key: const ValueKey('apply-photo-homework-preset'),
+                      onPressed: fields.locked ? null : onApplyPhotoHomework,
+                      icon: const Icon(Icons.auto_fix_high_outlined, size: 18),
+                      label: Text(l.photoWorkflowApply),
+                    ),
+                  if (onOpenLayout != null || onOpenInk != null)
+                    Wrap(
+                      spacing: 4,
+                      runSpacing: 2,
+                      children: [
+                        if (onOpenLayout != null)
+                          TextButton.icon(
+                            key: const ValueKey('photo-workflow-go-layout'),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: onOpenLayout,
+                            icon: const Icon(
+                              Icons.font_download_outlined,
+                              size: 16,
+                            ),
+                            label: Text(l.photoWorkflowGoLayout),
+                          ),
+                        if (onOpenInk != null)
+                          TextButton.icon(
+                            key: const ValueKey('photo-workflow-go-ink'),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: onOpenInk,
+                            icon: const Icon(Icons.gesture, size: 16),
+                            label: Text(l.photoWorkflowGoInk),
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            );
+          },
+        ),
       fields.settingSwitch(
         l.transparentPng,
         settings.transparentBackground,
         (value) => settings.transparentBackground = value,
         icon: Icons.texture,
+        subtitle: l.transparentPngHint,
       ),
       if (background != null) _paperCamera(l, fields, background),
     ], collapsible: false),
