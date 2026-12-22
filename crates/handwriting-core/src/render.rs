@@ -45,6 +45,7 @@ mod line;
 mod optical;
 mod paragraph;
 mod rhythm;
+mod squeeze;
 mod units;
 use glyph::{Glyph, Glyphs};
 use ink::{blank_paper, normal, paint_math_unit, paste_mask};
