@@ -1,4 +1,6 @@
 {
+  "alignHomeworkEquations": "Align equation chains vertically",
+  "alignHomeworkEquationsHint": "In Homework mode, continuation lines starting with =, ≈, or ⇒ align vertically under the first relation sign.",
   "hanVariationHint": "Vary the width and balance of parts within each Han character. Try 60%, or use 0 to keep the original shapes. Small characters change less.",
   "fontSpecimenLabel": "Live specimen",
   "fontSpecimenEdit": "Edit sample text",

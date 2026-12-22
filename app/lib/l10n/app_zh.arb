@@ -1,4 +1,6 @@
 {
+  "alignHomeworkEquations": "连续推导等号纵向对齐",
+  "alignHomeworkEquationsHint": "作业模式下，以 =、≈、⇒ 开头的后续推导行会自动向首行等号下方靠齐，解题步骤更整齐。",
   "hanVariationHint": "汉字结构变化可微调偏旁宽窄与上下重心。试试 60%，设为 0 保留原字形。小字会自动减弱效果。",
   "fontSpecimenLabel": "实时笔迹样张",
   "fontSpecimenEdit": "编辑试写文字",
