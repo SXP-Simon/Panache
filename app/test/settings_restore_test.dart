@@ -2,16 +2,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/models/settings.dart';
 
 void main() {
-  test('Han variation is opt-in, bounded and saved with the draft', () {
-    final field = parameters.singleWhere((p) => p.key == 'han_variation');
-    final settings = Settings.notebook()..restore({});
-    expect(settings.values[field.key], '0');
-    for (final invalid in ['-1', '40.5', '101']) {
-      expect(field.accepts(invalid), isFalse);
-    }
-    settings.values[field.key] = '60';
-    expect((Settings()..restore(settings.toJson())).values[field.key], '60');
-  });
+  for (final key in [
+    'han_variation',
+    'line_start_drift',
+    'line_ink_variation',
+  ]) {
+    test('$key is opt-in, bounded and saved with the draft', () {
+      final field = parameters.singleWhere((p) => p.key == key);
+      final settings = Settings.notebook()..restore({});
+      expect(settings.values[field.key], '0');
+      for (final invalid in ['-1', '40.5', '101']) {
+        expect(field.accepts(invalid), isFalse);
+      }
+      settings.values[field.key] = '60';
+      expect((Settings()..restore(settings.toJson())).values[field.key], '60');
+    });
+  }
 
   test('legacy values win and malformed fields preserve notebook defaults', () {
     final settings = Settings.notebook();

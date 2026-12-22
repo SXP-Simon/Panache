@@ -1,4 +1,8 @@
 {
+  "writingHabits": "整页行首与墨色起伏",
+  "writingHabitsHint": "模拟真人写满一页纸时的自然起伏：每行开头微微错落、不同行的出墨深浅有柔和波动。设为 0 关闭。",
+  "lineStartDriftLabel": "行首微偏移",
+  "lineInkVariationLabel": "行间墨色起伏",
   "hanVariationHint": "汉字结构变化可微调偏旁宽窄与上下重心。试试 60%，设为 0 保留原字形。小字会自动减弱效果。",
   "fontSpecimenLabel": "实时笔迹样张",
   "fontSpecimenEdit": "编辑试写文字",
