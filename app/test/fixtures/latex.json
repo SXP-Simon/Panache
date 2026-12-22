@@ -177,12 +177,12 @@
   [
     "binomial is not division",
     "$\\binom{n}{k}$",
-    "C(n, k)"
+    "⟦ binom: n ; k ⟧"
   ],
   [
     "binomial mixed with sum",
     "$\\sum_{k=0}^{n}\\binom{n}{k}$",
-    "∑ₖ₌₀ⁿC(n, k)"
+    "∑ₖ₌₀ⁿ⟦ binom: n ; k ⟧"
   ],
   [
     "sets in blackboard font",

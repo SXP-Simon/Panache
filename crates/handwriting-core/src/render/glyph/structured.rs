@@ -59,6 +59,49 @@ impl Glyphs<'_> {
         )
     }
 
+    pub(super) fn binomial(
+        &mut self,
+        upper: &[Node],
+        lower: &[Node],
+        size: f32,
+        depth: usize,
+    ) -> Result<Glyph> {
+        let item_size = (size * 0.72).round().max(10.).min(size);
+        let upper = self.math_sequence_at(upper, item_size, depth + 1)?;
+        let lower = self.math_sequence_at(lower, item_size, depth + 1)?;
+        let x_glyph = self.glyph('x', size)?;
+        let axis = (x_glyph.top + x_glyph.bottom()) / 2;
+        let v_gap = (size * 0.16).round().max(3.) as i32;
+        let uy = axis - v_gap / 2 - upper.bottom();
+        let ly = axis + (v_gap - v_gap / 2) - lower.top;
+        let pad_y = (size * 0.08).round().max(2.) as i32;
+        let raw_top = uy + upper.top - pad_y;
+        let raw_bottom = ly + lower.bottom() + pad_y;
+        let min_h = (size * 1.12).round() as i32;
+        let paren_h = (raw_bottom - raw_top).max(min_h);
+        let offset = (raw_top + raw_bottom) / 2 - paren_h / 2;
+        let inner_w =
+            (upper.mask.width().max(lower.mask.width()) as i32).max((size * 0.34).round() as i32);
+        let (inset, delimiters) = self.handwritten_delimiters(
+            crate::text::TableKind::Parentheses,
+            inner_w,
+            paren_h,
+            size,
+        )?;
+        let side_i = (size * 0.06).round().max(1.) as i32;
+        let ux = side_i + inset + (inner_w - upper.mask.width() as i32) / 2 - upper.left;
+        let lx = side_i + inset + (inner_w - lower.mask.width() as i32) / 2 - lower.left;
+        let advance = (side_i * 2 + inner_w + inset * 2) as f32;
+        Self::compose_structure(
+            advance,
+            vec![
+                (upper, ux, uy),
+                (lower, lx, ly),
+                (delimiters, side_i, offset),
+            ],
+        )
+    }
+
     pub(super) fn boxed(
         &mut self,
         nodes: &[Node],

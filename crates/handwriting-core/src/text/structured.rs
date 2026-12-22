@@ -1,4 +1,4 @@
-use super::{Node, SlashScripts, parse_inline, table::split_top};
+use super::{BinomSyntax, Node, SlashScripts, parse_inline, table::split_top};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arrow {
@@ -29,6 +29,7 @@ pub(super) enum Header {
     Arrow,
     Box(BoxStyle),
     Stack,
+    Binom,
 }
 
 pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
@@ -40,6 +41,7 @@ pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
         ("box[dashed]:", Header::Box(BoxStyle::Dashed)),
         ("box[double]:", Header::Box(BoxStyle::Double)),
         ("stack:", Header::Stack),
+        ("binom:", Header::Binom),
     ] {
         if source
             .get(..name.len())
@@ -51,7 +53,12 @@ pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
     None
 }
 
-fn expression(value: &str, depth: usize, slash_scripts: SlashScripts) -> Option<Vec<Node>> {
+fn expression(
+    value: &str,
+    depth: usize,
+    slash_scripts: SlashScripts,
+    binom_syntax: BinomSyntax,
+) -> Option<Vec<Node>> {
     let value = value.trim();
     let decoded;
     let value = if value.starts_with('"') {
@@ -63,7 +70,7 @@ fn expression(value: &str, depth: usize, slash_scripts: SlashScripts) -> Option<
     if value.chars().any(char::is_control) {
         return None;
     }
-    Some(parse_inline(value, depth + 1, slash_scripts))
+    Some(parse_inline(value, depth + 1, slash_scripts, binom_syntax))
 }
 
 pub(super) fn parse(
@@ -71,12 +78,22 @@ pub(super) fn parse(
     fields: &[char],
     depth: usize,
     slash_scripts: SlashScripts,
+    binom_syntax: BinomSyntax,
 ) -> Option<Node> {
-    if fields.len() > 16_000 || depth > 24 || fields.iter().any(|c| c.is_control()) {
+    if fields.len() > 16_000 || depth >= 24 || fields.iter().any(|c| c.is_control()) {
         return None;
     }
     let parts = split_top(fields, ';')?;
     let (first, labels) = parts.split_first()?;
+    if matches!(header, Header::Binom) {
+        if binom_syntax != BinomSyntax::General {
+            return None;
+        }
+        let [second] = labels else { return None };
+        let upper = expression(first, depth, slash_scripts, binom_syntax)?;
+        let lower = expression(second, depth, slash_scripts, binom_syntax)?;
+        return (nonblank(&upper) && nonblank(&lower)).then_some(Node::Binomial(upper, lower));
+    }
     let mut above = None;
     let mut below = None;
     for label in labels {
@@ -86,7 +103,7 @@ pub(super) fn parse(
             "below" if below.is_none() => &mut below,
             _ => return None,
         };
-        *slot = Some(expression(value, depth, slash_scripts)?);
+        *slot = Some(expression(value, depth, slash_scripts, binom_syntax)?);
     }
     let above = above.unwrap_or_default();
     let below = below.unwrap_or_default();
@@ -106,11 +123,11 @@ pub(super) fn parse(
             below,
         })),
         Header::Box(style) if labels.is_empty() => {
-            let body = expression(first, depth, slash_scripts)?;
+            let body = expression(first, depth, slash_scripts, binom_syntax)?;
             nonblank(&body).then_some(Node::Boxed { body, style })
         }
         Header::Stack if nonblank(&above) || nonblank(&below) => {
-            let base = expression(first, depth, slash_scripts)?;
+            let base = expression(first, depth, slash_scripts, binom_syntax)?;
             nonblank(&base).then_some(Node::Stack { base, above, below })
         }
         _ => None,
@@ -249,5 +266,50 @@ mod tests {
             panic!()
         };
         assert!(matches!(arrow.below.as_slice(), [Node::Image {data: src, ..}] if src == data));
+    }
+
+    #[test]
+    fn binomial_protocol_parses_pairs_and_rejects_legacy_or_malformed() {
+        assert_eq!(
+            parse("⟦ binom: n ; k ⟧"),
+            [Node::Binomial(parse("n"), parse("k"))]
+        );
+        assert_eq!(
+            parse("⟦ binom: N-M ; n-k ⟧"),
+            [Node::Binomial(parse("N-M"), parse("n-k"))]
+        );
+        assert_eq!(
+            parse("⟦ binom: ⟦ binom: n ; r ⟧ ; k ⟧"),
+            [Node::Binomial(
+                vec![Node::Binomial(parse("n"), parse("r"))],
+                parse("k"),
+            )]
+        );
+        assert_eq!(
+            parse("⟦ binom: a=1 ; b=2 ⟧"),
+            [Node::Binomial(parse("a=1"), parse("b=2"))]
+        );
+        for invalid in [
+            "⟦ binom: n ⟧",
+            "⟦ binom: n ; k ; m ⟧",
+            "⟦ binom: ; k ⟧",
+            "⟦ binom: n ; \"\" ⟧",
+            "⟦ binom: \" \" ; k ⟧",
+        ] {
+            assert_eq!(
+                parse(invalid),
+                invalid.chars().map(Node::Char).collect::<Vec<_>>(),
+                "{invalid}"
+            );
+        }
+        let legacy_src = "⟦ binom: n ; k ⟧";
+        assert_eq!(
+            crate::text::parse_with_syntax(
+                legacy_src,
+                SlashScripts::Denominator,
+                BinomSyntax::Legacy
+            ),
+            legacy_src.chars().map(Node::Char).collect::<Vec<_>>()
+        );
     }
 }

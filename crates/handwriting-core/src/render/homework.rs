@@ -280,6 +280,7 @@ pub(super) fn paragraph(units: &[&[Node]], font_size: f32) -> Paragraph {
         Some(
             Node::Fraction(..)
                 | Node::Radical(..)
+                | Node::Binomial(..)
                 | Node::Accent(..)
                 | Node::Arrow(_)
                 | Node::Stack { .. }
@@ -410,6 +411,7 @@ fn is_math_token(unit: &[Node]) -> bool {
         Some(
             Node::Fraction(..)
             | Node::Radical(..)
+            | Node::Binomial(..)
             | Node::Accent(..)
             | Node::Arrow(_)
             | Node::Stack { .. },

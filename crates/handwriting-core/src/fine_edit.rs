@@ -174,6 +174,7 @@ impl Adjustments {
 // Fine26 writes nabla, partial and h-bar on the paper pen's baseline.
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
+// Fine29 adds ⟦ binom: upper ; lower ⟧ stacked binomial coefficients.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -203,6 +204,7 @@ pub(crate) enum LayoutVersion {
     Fine26,
     Fine27,
     Fine28,
+    Fine29,
 }
 
 impl LayoutVersion {
@@ -237,6 +239,7 @@ impl LayoutVersion {
             Self::Fine26 => b"panache-fine-26\0",
             Self::Fine27 => b"panache-fine-27\0",
             Self::Fine28 => b"panache-fine-28\0",
+            Self::Fine29 => b"panache-fine-29\0",
         }
     }
 
@@ -273,6 +276,7 @@ impl LayoutVersion {
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
+                Self::Fine29,
                 Self::Fine28,
                 Self::Fine27,
                 Self::Fine26,
@@ -347,6 +351,9 @@ impl LayoutVersion {
                     edition = edition.with_feature(Self::Fine27);
                 }
             }
+            if binom_syntax_changes(&prepared, &nodes) {
+                return Self::Fine29;
+            }
             if edition >= Self::Fine22 {
                 return edition;
             }
@@ -403,6 +410,14 @@ impl LayoutVersion {
             crate::text::SlashScripts::Legacy
         }
     }
+
+    pub(crate) fn binom_syntax(self) -> crate::text::BinomSyntax {
+        if self >= Self::Fine29 {
+            crate::text::BinomSyntax::General
+        } else {
+            crate::text::BinomSyntax::Legacy
+        }
+    }
 }
 
 pub(crate) fn document_key(text: &str, p: &Parameters) -> String {
@@ -444,10 +459,30 @@ fn slash_scripts_change(text: &str, nodes: &[crate::text::Node]) -> bool {
         })
 }
 
+fn binom_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
+    use crate::text::{self as parser, BinomSyntax, Node, SlashScripts};
+    let escaped = text.contains('⟦') && text.contains(r"\u");
+    let candidate = escaped || text.contains("binom:");
+    (candidate
+        && nodes != parser::parse_with_syntax(text, SlashScripts::Denominator, BinomSyntax::Legacy))
+        || nodes.iter().any(|node| match node {
+            Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
+                (label.contains("binom:") || (label.contains('⟦') && label.contains(r"\u")))
+                    && parser::parse(label)
+                        != parser::parse_with_syntax(
+                            label,
+                            SlashScripts::Denominator,
+                            BinomSyntax::Legacy,
+                        )
+            }),
+            _ => false,
+        })
+}
+
 fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
     use crate::text::{Node, TableKind};
     nodes.iter().any(|node| match node {
-        Node::Fraction(a, b) | Node::Radical(a, b) => {
+        Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
             neat || contains_written_math(a, neat) || contains_written_math(b, neat)
         }
         Node::Table(table) => {
@@ -547,6 +582,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine26,
             LayoutVersion::Fine27,
             LayoutVersion::Fine28,
+            LayoutVersion::Fine29,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -760,6 +796,46 @@ mod layout_version_tests {
                 "{source}"
             );
         }
+    }
+
+    #[test]
+    fn changed_binom_syntax_selects_fine29_and_replays_legacy_drafts() {
+        let mut p = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Default::default()
+        };
+        for source in [
+            "⟦ binom: n ; k ⟧",
+            r#"⟦ matrix: "⟦ \u0062inom: n ; k ⟧" ; "1" ⟧"#,
+            r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{⟦ binom: n ; k ⟧};\end{circuitikz}",
+        ] {
+            assert!(
+                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine29,
+                "{source}"
+            );
+            p.fine_edits = Some(Adjustments {
+                key: layout_key(source, &p, LayoutVersion::Fine19.prefix()),
+                glyphs: vec![],
+            });
+            assert!(
+                LayoutVersion::for_document(source, &p).binom_syntax()
+                    == crate::text::BinomSyntax::Legacy
+            );
+            p.fine_edits = Some(Adjustments {
+                key: layout_key(source, &p, LayoutVersion::Fine28.prefix()),
+                glyphs: vec![],
+            });
+            assert!(
+                LayoutVersion::for_document(source, &p).binom_syntax()
+                    == crate::text::BinomSyntax::Legacy
+            );
+            p.fine_edits = None;
+        }
+        assert!(LayoutVersion::for_document("C(n, k)", &p) == LayoutVersion::Fine19);
+        let neat = Parameters::default();
+        assert!(LayoutVersion::for_document("⇌ √(x)", &neat) == LayoutVersion::Fine22);
+        assert!(LayoutVersion::for_document("⇌ ⟦ binom: n ; k ⟧", &neat) == LayoutVersion::Fine29);
     }
 
     #[test]

@@ -131,6 +131,7 @@ pub(super) struct Glyphs<'a> {
     pub(super) written_kappas: bool,
     pub(super) written_calculus: bool,
     pub(super) slash_scripts: crate::text::SlashScripts,
+    pub(super) binom_syntax: crate::text::BinomSyntax,
 }
 type Path = (Vec<(i32, i32)>, i32);
 pub(super) type PositionedGlyph = (Glyph, i32, i32);
@@ -159,6 +160,7 @@ impl<'a> Glyphs<'a> {
             written_kappas: true,
             written_calculus: true,
             slash_scripts: crate::text::SlashScripts::Denominator,
+            binom_syntax: crate::text::BinomSyntax::General,
         }
     }
     pub(super) fn legacy_mask(&self) -> bool {
@@ -403,6 +405,7 @@ impl<'a> Glyphs<'a> {
             Node::Circuit(circuit) => self.circuit(circuit, size, depth + 1),
             Node::Fraction(num, den) => self.fraction(num, den, size, depth),
             Node::Radical(body, index) => self.radical(body, index, size, depth),
+            Node::Binomial(upper, lower) => self.binomial(upper, lower, size, depth),
             Node::Scripts { upper, lower } => {
                 let base = self.glyph('x', size)?;
                 self.scripts(upper, lower, size, &base, depth)

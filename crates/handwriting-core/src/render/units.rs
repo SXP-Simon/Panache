@@ -45,6 +45,7 @@ pub(super) fn layout_units(nodes: &[Node]) -> Vec<&[Node]> {
                 &nodes[start],
                 Node::Fraction(..)
                     | Node::Radical(..)
+                    | Node::Binomial(..)
                     | Node::Accent(..)
                     | Node::Arrow(_)
                     | Node::Boxed { .. }

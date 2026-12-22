@@ -379,7 +379,8 @@ impl Glyphs<'_> {
         }
         let label_size = if circuit.flowchart { size } else { size * 0.69 };
         for (text, p, anchor) in labels {
-            let nodes = crate::text::parse_with_slash_scripts(&text, self.slash_scripts);
+            let nodes =
+                crate::text::parse_with_syntax(&text, self.slash_scripts, self.binom_syntax);
             let g = self.sequence_at(&nodes, label_size, depth + 1)?;
             let (x, y) = draw.point(p);
             let x = match anchor {

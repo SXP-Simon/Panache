@@ -2,6 +2,10 @@
 
 ## 未发布
 
+### 数学公式与排版
+
+- **二项式系数上下堆叠圆括号排版**：新增 `Node::Binomial` 及 `⟦ binom: upper ; lower ⟧` 结构语法，将 `\binom`、`\dbinom`、`\tbinom` 与 `{n \choose k}` 由编程式 `C(n, k)` 改为复用手绘伸缩圆括号的上下堆叠居中排版（无分数线），并通过 `LayoutVersion::Fine29` 隔离既有 `fine_edits` 回放键。
+
 ## v1.28.0 (2026-12-22)
 
 ### 新手引导与实拍纸体验
