@@ -10,6 +10,7 @@ pub(super) struct ParagraphLayout<'a> {
     continuation: f32,
     group_start: usize,
     section_line_start: usize,
+    bullet_indent: f32,
 }
 
 impl<'a> ParagraphLayout<'a> {
@@ -21,6 +22,7 @@ impl<'a> ParagraphLayout<'a> {
             continuation: left,
             group_start: 0,
             section_line_start: 0,
+            bullet_indent: 0.,
         }
     }
 
@@ -53,8 +55,34 @@ impl<'a> ParagraphLayout<'a> {
         } else {
             let style = homework::paragraph(&self.units[i..], p.font_size);
             let available = self.right - p.left_margin;
+            let starts_with_space = matches!(node, Node::Char(c) if c.is_whitespace());
+            let starts_with_closing_phrase = matches!(
+                self.units[i].first(),
+                Some(Node::Char('证' | '故' | '综'))
+            );
+            match style.kind {
+                homework::ParagraphKind::Bullet if !indent_first => {
+                    self.bullet_indent = style.indent.min(available * 0.15);
+                }
+                homework::ParagraphKind::Heading
+                | homework::ParagraphKind::SubItem
+                | homework::ParagraphKind::Solution => {
+                    self.bullet_indent = 0.;
+                }
+                homework::ParagraphKind::Body if starts_with_closing_phrase => {
+                    self.bullet_indent = 0.;
+                }
+                _ => {}
+            }
             let indent = if indent_first {
                 (2. * p.font_size).min(available - p.font_size)
+            } else if style.kind == homework::ParagraphKind::Derivation {
+                (self.bullet_indent + style.indent).min(available * 0.18)
+            } else if style.kind == homework::ParagraphKind::Body
+                && self.bullet_indent > 0.
+                && !starts_with_space
+            {
+                self.bullet_indent
             } else {
                 style.indent.min(available * 0.15)
             };
@@ -72,7 +100,7 @@ impl<'a> ParagraphLayout<'a> {
                 } else {
                     glyphs.unit(&prefix, p.font_size, i)?.advance + p.word_spacing
                 };
-                p.left_margin + indent + hanging.min(available * 0.25)
+                p.left_margin + indent + hanging.min(available * 0.20)
             };
             pages.x = p.left_margin + indent;
             if style.gap_before {
@@ -80,6 +108,7 @@ impl<'a> ParagraphLayout<'a> {
                     && pages.dirty
                     && i >= 2
                     && !matches!(self.units[i - 2][0], Node::Newline | Node::Break)
+                    && pages.y < pages.previous_bottom + p.line_spacing * 1.4
                 {
                     pages.y += p.line_spacing;
                 }

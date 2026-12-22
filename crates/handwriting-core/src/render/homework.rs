@@ -9,12 +9,17 @@ pub(super) fn parameters(source: &Parameters, width: u32, height: u32) -> Parame
         return p;
     }
     let available = width as f32 - p.left_margin - p.effective_right_margin();
-    let inset = (available * 0.06).min(((available - p.font_size * 4.) / 2.).max(0.));
+    let inset = (available * 0.03).min(((available - p.font_size * 4.) / 2.).max(0.));
     p.left_margin += inset;
     p.right_margin += inset;
     if height as f32 - p.top_margin - p.bottom_margin >= p.line_spacing * 6. {
-        p.top_margin += p.line_spacing;
-        p.bottom_margin += p.line_spacing;
+        // Only add a phase-preserving breathing row when the page's own margin is tight.
+        if p.top_margin < p.line_spacing * 0.75 {
+            p.top_margin += p.line_spacing;
+        }
+        if p.bottom_margin < p.line_spacing * 0.75 {
+            p.bottom_margin += p.line_spacing;
+        }
     }
     p
 }
@@ -148,13 +153,59 @@ pub(super) fn units(nodes: &[Node]) -> Vec<&[Node]> {
     }
     joined
 }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum ParagraphKind {
+    #[default]
+    Body,
+    Heading,
+    SubItem,
+    Bullet,
+    Solution,
+    Derivation,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Paragraph {
     pub indent: f32,
     pub prefix_chars: usize,
     pub gap_before: bool,
     pub title: bool,
+    pub kind: ParagraphKind,
 }
+
+fn solution_prefix_len(text: &[char]) -> usize {
+    for prefix in [
+        &['解', '：'][..],
+        &['解', ':'],
+        &['答', '：'],
+        &['答', ':'],
+        &['证', '明', '：'],
+        &['证', '明', ':'],
+        &['分', '析', '：'],
+        &['分', '析', ':'],
+    ] {
+        if text.starts_with(prefix) {
+            return prefix.len();
+        }
+    }
+    0
+}
+
+fn looks_like_math_term_after_minus(rest: &[char]) -> bool {
+    let Some(first) = rest.iter().find(|c| !c.is_whitespace()) else {
+        return false;
+    };
+    first.is_ascii_digit()
+        || "([{√∫∑∏½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞".contains(*first)
+        || ('α'..='ω').contains(first)
+        || (first.is_ascii_alphabetic()
+            && rest
+                .iter()
+                .skip_while(|c| c.is_whitespace())
+                .nth(1)
+                .is_none_or(|c| !c.is_ascii_alphabetic()))
+}
+
 pub(super) fn paragraph(units: &[&[Node]], font_size: f32) -> Paragraph {
     let chars: Vec<char> = units
         .iter()
@@ -175,22 +226,72 @@ pub(super) fn paragraph(units: &[&[Node]], font_size: f32) -> Paragraph {
     let digits = text.iter().take_while(|c| numeric(c)).count();
     let decimal = matches!(text.get(digits), Some('.' | '．'))
         && text.get(digits + 1).is_some_and(char::is_ascii_digit);
-    let top = digits > 0 && matches!(text.get(digits), Some('.' | '、' | '．')) && !decimal;
-    let title = text.first() == Some(&'第') && text.iter().take(12).any(|c| *c == '题');
+    let paired_numeral = digits == 1
+        && text[0] == '一'
+        && text.get(1) == Some(&'、')
+        && matches!(text.get(2), Some('二' | '三'));
+    let top = digits > 0
+        && matches!(text.get(digits), Some('.' | '、' | '．'))
+        && !decimal
+        && !paired_numeral;
+    let exercise_title = (text.starts_with(&['习', '题']) || text.starts_with(&['练', '习']))
+        && text
+            .get(2..)
+            .and_then(|rest| rest.iter().find(|c| !c.is_whitespace()))
+            .is_some_and(numeric);
+    let example_title = text.first() == Some(&'例')
+        && text
+            .get(1..)
+            .and_then(|rest| rest.iter().find(|c| !c.is_whitespace()))
+            .is_some_and(numeric);
+    let title = (text.first() == Some(&'第') && text.iter().take(12).any(|c| *c == '题'))
+        || exercise_title
+        || example_title;
     let marker_end = text.iter().take(8).position(|c| matches!(c, ')' | '）'));
     let parenthesized = matches!(text.first(), Some('(' | '（'))
         && marker_end.is_some_and(|end| {
-            end > 1
-                && (text[1..end].iter().all(numeric) || (end == 2 && text[1].is_ascii_alphabetic()))
+            let numeric_marker = end > 1 && text[1..end].iter().all(numeric);
+            let alpha_marker = end == 2
+                && text[1].is_ascii_alphabetic()
+                && text
+                    .get(end + 1)
+                    .is_some_and(|c| c.is_whitespace() || is_cjk(*c) || "：:、.".contains(*c));
+            (numeric_marker || alpha_marker)
                 && !text
                     .iter()
                     .skip(end + 1)
                     .find(|c| !c.is_whitespace())
                     .is_some_and(|c| "=＝+-*/∈≤≥≠≈⇒→↔⇔∧∨".contains(*c))
         });
+    let next_node_after_minus = units
+        .iter()
+        .flat_map(|u| u.iter())
+        .skip(leading + 1)
+        .find(|n| !matches!(n, Node::Char(c) if c.is_whitespace()));
+    let math_node_after_minus = matches!(
+        next_node_after_minus,
+        Some(
+            Node::Fraction(..)
+                | Node::Radical(..)
+                | Node::Accent(..)
+                | Node::Arrow(_)
+                | Node::Stack { .. }
+        )
+    );
     let bullet = matches!(text.first(), Some('•' | '·' | '*' | '-'))
-        && text.get(1).is_some_and(|c| c.is_whitespace());
+        && text.get(1).is_some_and(|c| c.is_whitespace())
+        && !(text.first() == Some(&'-')
+            && (math_node_after_minus || looks_like_math_term_after_minus(&text[1..])));
     let letter = text.first().is_some_and(|c| c.is_ascii_alphabetic()) && text.get(1) == Some(&')');
+    let solution = solution_prefix_len(text);
+    let derivation = leading == 0
+        && !top
+        && !title
+        && !parenthesized
+        && !bullet
+        && !letter
+        && solution == 0
+        && matches!(text.first(), Some('=' | '＝' | '≈' | '⇒' | '⇔'));
     let prefix = if top {
         digits + 1
     } else if parenthesized {
@@ -199,6 +300,10 @@ pub(super) fn paragraph(units: &[&[Node]], font_size: f32) -> Paragraph {
         1
     } else if letter {
         2
+    } else if solution > 0 {
+        solution
+    } else if derivation {
+        1
     } else {
         0
     };
@@ -207,9 +312,24 @@ pub(super) fn paragraph(units: &[&[Node]], font_size: f32) -> Paragraph {
         .skip(prefix)
         .take_while(|c| c.is_whitespace())
         .count();
+    let kind = if top || title {
+        ParagraphKind::Heading
+    } else if bullet {
+        ParagraphKind::Bullet
+    } else if parenthesized || letter {
+        ParagraphKind::SubItem
+    } else if solution > 0 {
+        ParagraphKind::Solution
+    } else if derivation {
+        ParagraphKind::Derivation
+    } else {
+        ParagraphKind::Body
+    };
     Paragraph {
         indent: if (parenthesized || bullet || letter) && leading == 0 {
             font_size
+        } else if derivation {
+            font_size * 0.8
         } else {
             0.
         },
@@ -220,6 +340,7 @@ pub(super) fn paragraph(units: &[&[Node]], font_size: f32) -> Paragraph {
         },
         gap_before: top || title,
         title,
+        kind,
     }
 }
 
@@ -473,5 +594,40 @@ mod tests {
             math_units.iter().any(|u| *u == text::parse("(x-1)²")),
             "short math parentheses should stay grouped: {math_units:?}"
         );
+    }
+
+    #[test]
+    fn homework_recognizes_exercise_headings_solutions_and_derivations_without_math_false_positives() {
+        for (source, kind, indent_positive, heading) in [
+            ("习题 5-7 反常积分", ParagraphKind::Heading, false, true),
+            ("例1 求极限", ParagraphKind::Heading, false, true),
+            ("解：先做带余除法：", ParagraphKind::Solution, false, false),
+            ("证明：由题设知", ParagraphKind::Solution, false, false),
+            ("=exp(-½)", ParagraphKind::Derivation, true, false),
+            ("- ½x²", ParagraphKind::Body, false, false),
+            ("一、二两式相加", ParagraphKind::Body, false, false),
+            ("(x)dx", ParagraphKind::Body, false, false),
+        ] {
+            let nodes = text::parse(source);
+            let grouped = units(&nodes);
+            let style = paragraph(&grouped, 30.);
+            assert_eq!(style.kind, kind, "{source}");
+            assert_eq!(style.indent > 0., indent_positive, "{source}");
+            assert_eq!(style.gap_before, heading, "{source}");
+        }
+        let roomy = Parameters {
+            font_size: 66.,
+            line_spacing: 110.,
+            left_margin: 100.,
+            right_margin: 100.,
+            top_margin: 140.,
+            bottom_margin: 140.,
+            ..Parameters::default()
+        };
+        let adjusted = parameters(&roomy, 1600, 2200);
+        assert_eq!(adjusted.top_margin, roomy.top_margin);
+        assert_eq!(adjusted.bottom_margin, roomy.bottom_margin);
+        assert!(adjusted.left_margin > roomy.left_margin);
+        assert!(adjusted.left_margin - roomy.left_margin < 50.);
     }
 }
