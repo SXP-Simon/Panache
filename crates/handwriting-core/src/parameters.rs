@@ -63,6 +63,8 @@ pub struct Parameters {
     #[serde(default)]
     pub math_writing_style: MathWritingStyle,
     #[serde(default)]
+    pub math_pen_dynamics: bool,
+    #[serde(default)]
     pub paper_pattern: Option<PaperPattern>,
     #[serde(default)]
     pub latin_font: Option<LatinFont>,
@@ -145,6 +147,7 @@ impl Default for Parameters {
             camera: Default::default(),
             layout_style: LayoutStyle::Standard,
             math_writing_style: MathWritingStyle::Neat,
+            math_pen_dynamics: false,
             paper_pattern: None,
             latin_font: None,
             latin_digits: false,
@@ -302,6 +305,7 @@ impl Parameters {
                 ));
             }
         };
+        p.math_pen_dynamics = boolean(f, "math_pen_dynamics", false)?;
         p.underlined = boolean(f, "isUnderlined", false)?;
         p.paper_pattern = match f.get("paper_pattern").map(String::as_str) {
             None => None,
@@ -631,6 +635,7 @@ fn field_label(key: &str) -> &str {
         "ink_layers" => "墨迹分层",
         "illustration_uses_pen" => "插图笔迹",
         "hand_drawn_tables" => "手绘格线",
+        "math_pen_dynamics" => "模拟数学笔压",
         "transparent_background" => "透明背景",
         "fine_edit" => "精细编辑",
         other => other,
@@ -655,6 +660,28 @@ mod tests {
         form.insert("hand_drawn_tables".into(), "true".into());
         assert!(Parameters::from_form(&form).unwrap().hand_drawn_tables);
         form.insert("hand_drawn_tables".into(), "sometimes".into());
+        assert!(Parameters::from_form(&form).is_err());
+    }
+
+    #[test]
+    fn math_pen_dynamics_is_opt_in_for_forms_and_saved_drafts() {
+        let mut raw = serde_json::to_value(Parameters::default()).unwrap();
+        assert_eq!(
+            raw.as_object_mut()
+                .unwrap()
+                .remove("math_pen_dynamics")
+                .unwrap(),
+            false
+        );
+        let old: Parameters = serde_json::from_value(raw).unwrap();
+        let mut form = HashMap::new();
+        assert!(!Parameters::from_form(&form).unwrap().math_pen_dynamics);
+        form.insert("math_pen_dynamics".into(), "true".into());
+        let enabled = Parameters::from_form(&form).unwrap();
+        assert!(enabled.math_pen_dynamics);
+        let key = |p| crate::fine_edit::document_key("√(a+b)", p);
+        assert_ne!(key(&old), key(&enabled));
+        form.insert("math_pen_dynamics".into(), "1".into());
         assert!(Parameters::from_form(&form).is_err());
     }
 

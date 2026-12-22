@@ -559,6 +559,8 @@
   "fontAndLayout": "Font & layout",
   "fontChoices": "Font selection",
   "mathWritingStyle": "Math handwriting",
+  "mathPenDynamics": "Simulate pen pressure in math",
+  "mathPenDynamicsHint": "Drawn roots, integrals and other symbols settle lightly at turns and soften gently on lift-off like a gel pen. Font outlines stay unchanged.",
   "mathWritingNeat": "Neat",
   "mathWritingLoose": "Loose handwriting",
   "mathWritingStyleHint": "Choose Neat for a handout or Loose for scratch work. Use Ink effects to adjust stroke thickness for both text and math.",

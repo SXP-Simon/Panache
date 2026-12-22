@@ -70,6 +70,18 @@ pub(super) fn contact_segment(
     offset: f32,
     thin_wire: bool,
 ) {
+    contact_segment_alpha(mask, a, b, diameters, [1., 1.], offset, thin_wire);
+}
+
+pub(super) fn contact_segment_alpha(
+    mask: &mut GrayImage,
+    a: (f32, f32),
+    b: (f32, f32),
+    diameters: [f32; 2],
+    opacities: [f32; 2],
+    offset: f32,
+    thin_wire: bool,
+) {
     let steep = (b.1 - a.1).abs() > (b.0 - a.0).abs();
     let axes = |(x, y)| if steep { (y, x) } else { (x, y) };
     let (ax, ay) = axes(a);
@@ -96,8 +108,10 @@ pub(super) fn contact_segment(
             let t = ((px * dx + py * dy) / length_sq).clamp(0., 1.);
             let distance = (px - t * dx).hypot(py - t * dy);
             let diameter = diameters[0] + t * (diameters[1] - diameters[0]);
-            let alpha = (((diameter + 1.) * 0.5 - distance).clamp(0., diameter.min(1.)) * 255.)
-                .round() as u8;
+            let opacity = (opacities[0] + t * (opacities[1] - opacities[0])).clamp(0., 1.);
+            let alpha =
+                (((diameter + 1.) * 0.5 - distance).clamp(0., diameter.min(1.)) * opacity * 255.)
+                    .round() as u8;
             let alpha = if thin_wire && diameter < 1. && distance <= 0.5 {
                 alpha.max(128)
             } else {
