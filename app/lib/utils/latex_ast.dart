@@ -413,11 +413,13 @@ String _equationArray(EquationArrayNode n, String mode, _Child child) {
   if (n.hlines.any((v) => v != MatrixSeparatorStyle.none)) {
     throw const FormatException('Equation rules');
   }
-  final rows = n.body.map(
-    (row) => mode == 'cases'
-        ? _casesRow(row.children, child)
-        : _alignedRow(row.children, child),
-  );
+  final rows = n.body
+      .map(
+        (row) => mode == 'cases'
+            ? _casesRow(row.children, child)
+            : _alignedRow(row.children, child),
+      )
+      .where((row) => mode == 'cases' || row.trim().isNotEmpty);
   return mode == 'cases' ? '⟦ cases: ${rows.join(' ; ')} ⟧' : rows.join('\n');
 }
 
