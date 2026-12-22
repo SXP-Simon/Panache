@@ -132,6 +132,13 @@ const parameters = [
     maximum: 100,
   ),
   Parameter(
+    'paper_ink_blend',
+    '纸面墨迹融合（%）',
+    'Paper ink blending (%)',
+    0,
+    maximum: 100,
+  ),
+  Parameter(
     'strikethrough_probability',
     '删除线概率',
     'Strikethrough probability',

@@ -31,6 +31,20 @@ List<Widget> inkSettings(
           child: mutedHint(l.inkEffectsHint, const ValueKey('ink-effects-hint')),
         ),
         controls,
+        const SizedBox(height: 8),
+        mutedHint(l.paperInkBlendHint, const ValueKey('paper-ink-blend-hint')),
+        NumericSlider(
+          label: l.paperInkBlendLabel,
+          id: 'paper_ink_blend',
+          unit: '%',
+          value: (double.tryParse(settings.values['paper_ink_blend'] ?? '0') ??
+                  0)
+              .clamp(0, 100),
+          parameter: parameters.singleWhere((p) => p.key == 'paper_ink_blend'),
+          onChanged: fields.edited<double>(
+            (value) => settings.values['paper_ink_blend'] = '${value.round()}',
+          ),
+        ),
       ], collapsible: false),
     settingsGroup('writing_rhythm', l.writingRhythm, Icons.draw_outlined, [
       Text(l.writingRhythmHint),
