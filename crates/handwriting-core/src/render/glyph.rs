@@ -131,6 +131,7 @@ pub(super) struct Glyphs<'a> {
     pub(super) written_kappas: bool,
     pub(super) written_calculus: bool,
     pub(super) slash_scripts: crate::text::SlashScripts,
+    pub(super) root_syntax: crate::text::RootSyntax,
 }
 type Path = (Vec<(i32, i32)>, i32);
 pub(super) type PositionedGlyph = (Glyph, i32, i32);
@@ -159,6 +160,7 @@ impl<'a> Glyphs<'a> {
             written_kappas: true,
             written_calculus: true,
             slash_scripts: crate::text::SlashScripts::Denominator,
+            root_syntax: crate::text::RootSyntax::General,
         }
     }
     pub(super) fn legacy_mask(&self) -> bool {

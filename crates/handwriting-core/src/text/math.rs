@@ -1,5 +1,5 @@
 //! 行内根式与分式。识别失败时由调用方按原位置继续匹配。
-use super::{Node, SlashScripts, nodes, script_char, token};
+use super::{Node, RootSyntax, SlashScripts, nodes, script_char, token};
 
 pub(super) fn radical(
     chars: &[char],
@@ -7,14 +7,19 @@ pub(super) fn radical(
     start: usize,
     depth: usize,
     slash_scripts: SlashScripts,
+    root_syntax: RootSyntax,
 ) -> Option<(Node, usize)> {
-    let (index, after_sign) = radical_prefix(chars, pairs, start, depth, slash_scripts)?;
+    let (index, after_sign) =
+        radical_prefix(chars, pairs, start, depth, slash_scripts, root_syntax)?;
     let body = skip_spaces(chars, after_sign);
     if matches!(chars.get(body), Some('(' | '{'))
         && let Some(close) = pairs[body]
     {
         return Some((
-            Node::Radical(nodes(&chars[body + 1..close], depth, slash_scripts), index),
+            Node::Radical(
+                nodes(&chars[body + 1..close], depth, slash_scripts, root_syntax),
+                index,
+            ),
             close + 1,
         ));
     }
@@ -27,7 +32,10 @@ pub(super) fn radical(
     }
     let end = body + count;
     Some((
-        Node::Radical(nodes(&chars[body..end], depth, slash_scripts), index),
+        Node::Radical(
+            nodes(&chars[body..end], depth, slash_scripts, root_syntax),
+            index,
+        ),
         end,
     ))
 }
@@ -38,8 +46,12 @@ fn radical_prefix(
     start: usize,
     depth: usize,
     slash_scripts: SlashScripts,
+    root_syntax: RootSyntax,
 ) -> Option<(Vec<Node>, usize)> {
-    const ROOT_DIGITS: &str = "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ";
+    let root_digits = match root_syntax {
+        RootSyntax::Legacy => "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ",
+        RootSyntax::General => "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿⁱˣʸᵏᵐ",
+    };
     match chars[start] {
         '√' => Some((vec![], start + 1)),
         '∛' => Some((vec![Node::Char('3')], start + 1)),
@@ -54,17 +66,29 @@ fn radical_prefix(
                 && let Some(close) = pairs[index_start]
             {
                 return Some((
-                    nodes(&chars[index_start + 1..close], depth, slash_scripts),
+                    nodes(
+                        &chars[index_start + 1..close],
+                        depth,
+                        slash_scripts,
+                        root_syntax,
+                    ),
                     close + 1,
                 ));
             }
             Some((vec![], index_start))
         }
-        c if ROOT_DIGITS.contains(c) => {
+        c if root_digits.contains(c) => {
+            // Preserve x³ in x³√(x) and a²³ in a²³√(b) as superscripts on their own base.
+            if root_syntax == RootSyntax::General
+                && start > 0
+                && matches!(chars[start - 1], prev if prev.is_alphanumeric() || ")]}|".contains(prev) || script_char(prev).is_some())
+            {
+                return None;
+            }
             let end = start
                 + chars[start..]
                     .iter()
-                    .take_while(|&&c| ROOT_DIGITS.contains(c))
+                    .take_while(|&&c| root_digits.contains(c))
                     .count();
             if chars.get(end) != Some(&'√') {
                 return None;
@@ -115,6 +139,7 @@ pub(super) fn slash_fraction(
     start: usize,
     depth: usize,
     slash_scripts: SlashScripts,
+    root_syntax: RootSyntax,
 ) -> Option<(Node, usize)> {
     if token(chars[start]) && start > 0 && token(chars[start - 1]) {
         return None;
@@ -153,8 +178,8 @@ pub(super) fn slash_fraction(
     }
     Some((
         Node::Fraction(
-            nodes(numerator, depth, slash_scripts),
-            nodes(denominator, depth, slash_scripts),
+            nodes(numerator, depth, slash_scripts, root_syntax),
+            nodes(denominator, depth, slash_scripts, root_syntax),
         ),
         end,
     ))

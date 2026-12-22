@@ -189,23 +189,91 @@ bool _structuredOperand(GreenNode? node, String value) => switch (node) {
   _ => false,
 };
 
+bool _needsStructuredQuotes(String value) {
+  if (value.trim() != value ||
+      RegExp(r'["\\]|[\x00-\x1f\x7f-\x9f]').hasMatch(value)) {
+    return true;
+  }
+  final stack = <String>[];
+  for (var i = 0; i < value.length; i++) {
+    switch (value[i]) {
+      case '(':
+        stack.add(')');
+      case '[':
+        stack.add(']');
+      case '{':
+        stack.add('}');
+      case '⟦':
+        stack.add('⟧');
+      case ')' || ']' || '}' || '⟧':
+        if (stack.isEmpty || stack.removeLast() != value[i]) return true;
+      case ';':
+        if (stack.isEmpty) return true;
+    }
+  }
+  return stack.isNotEmpty;
+}
+
+String _encodeStructuredField(String value) =>
+    _needsStructuredQuotes(value) ? jsonEncode(value) : value;
+
+final _baseBeforeRadical = RegExp(
+  r'[\p{L}\p{N})\]}|⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ⁺⁻⁼⁽⁾ⁱˣʸᵏᵐ₊₋₌₍₎]$',
+  unicode: true,
+);
+final _unicodeIndexedRadicalStart = RegExp(r'^[⁰¹²³⁴⁵⁶⁷⁸⁹ⁿⁱˣʸᵏᵐ]+√');
+
+bool needsSpaceBeforeUnicodeRadical(String previous, String next) =>
+    previous.isNotEmpty &&
+    _baseBeforeRadical.hasMatch(previous) &&
+    _unicodeIndexedRadicalStart.hasMatch(next);
+
+bool _isIndexedUnicodeRadical(GreenNode? node, String value) {
+  while (true) {
+    if (node is EquationRowNode && node.children.length == 1) {
+      node = node.children.single;
+    } else if (node is StyleNode && node.children.length == 1) {
+      node = node.children.single;
+    } else if (node is MultiscriptsNode) {
+      node = node.base;
+    } else {
+      break;
+    }
+  }
+  return node is SqrtNode &&
+      node.index != null &&
+      _unicodeIndexedRadicalStart.hasMatch(value);
+}
+
 List<String> _rowParts(List<GreenNode?> items, _Child child) {
   final parts = items.map(child).toList();
-  if (!parts.any((part) => part.contains('/'))) return parts;
-  // Alignment markers are invisible here but split independent cells.
-  final spans = [
-    for (var i = 0; i < items.length; i++)
-      if (items[i] case SpaceNode(alignerOrSpacer: true)) ' ' else parts[i],
-  ];
-  final source = spans.join();
-  var offset = 0;
-  for (var i = 0; i < parts.length; i++) {
-    final value = parts[i];
-    final end = offset + spans[i].length;
-    if (_structuredOperand(items[i], value)) {
-      parts[i] = groupDivisionOperand(source, offset, end, value);
+  if (parts.any((part) => part.contains('/'))) {
+    // Alignment markers are invisible here but split independent cells.
+    final spans = [
+      for (var i = 0; i < items.length; i++)
+        if (items[i] case SpaceNode(alignerOrSpacer: true)) ' ' else parts[i],
+    ];
+    final source = spans.join();
+    var offset = 0;
+    for (var i = 0; i < parts.length; i++) {
+      final value = parts[i];
+      final end = offset + spans[i].length;
+      if (_structuredOperand(items[i], value)) {
+        parts[i] = groupDivisionOperand(source, offset, end, value);
+      }
+      offset = end;
     }
-    offset = end;
+  }
+  for (var i = 1; i < parts.length; i++) {
+    if (!_isIndexedUnicodeRadical(items[i], parts[i])) continue;
+    for (var j = i - 1; j >= 0; j--) {
+      if (items[j] case SpaceNode(alignerOrSpacer: true)) break;
+      if (parts[j].isEmpty) continue;
+      if (_baseBeforeRadical.hasMatch(parts[j])) {
+        parts[i] = ' ${parts[i]}';
+      }
+      break;
+    }
   }
   return parts;
 }
@@ -232,11 +300,28 @@ String _fraction(FracNode n, _Child child) {
 }
 
 String _root(SqrtNode n, _Child child) {
-  final index = n.index == null ? '' : _script(child(n.index), true);
-  if (index.startsWith('^')) {
-    throw const FormatException('Unsupported root index');
+  final body = child(n.base);
+  if (n.index == null) return '√($body)';
+  final rawIndex = child(n.index).trim();
+  if (rawIndex.isEmpty) {
+    throw const FormatException('Empty root index');
   }
-  return '$index√(${child(n.base)})';
+  if (body.trim().isEmpty) {
+    throw const FormatException('Empty radical body');
+  }
+  if (RegExp(r'^[0-9n]+$').hasMatch(rawIndex)) {
+    return '${_script(rawIndex, true)}√($body)';
+  }
+  if (RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(body) ||
+      RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(rawIndex)) {
+    throw const FormatException('Control character in root');
+  }
+  final fields =
+      'root: ${_encodeStructuredField(body)} ; index=${_encodeStructuredField(rawIndex)}';
+  if (fields.length > 16000) {
+    throw const FormatException('Root exceeds protocol limit');
+  }
+  return '⟦ $fields ⟧';
 }
 
 String _function(FunctionNode n, _Child child) {

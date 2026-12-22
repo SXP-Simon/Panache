@@ -1,4 +1,4 @@
-use super::{Node, SlashScripts, parse_inline, table::split_top};
+use super::{Node, RootSyntax, SlashScripts, parse_inline, table::split_top};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arrow {
@@ -29,6 +29,7 @@ pub(super) enum Header {
     Arrow,
     Box(BoxStyle),
     Stack,
+    Root,
 }
 
 pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
@@ -40,6 +41,7 @@ pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
         ("box[dashed]:", Header::Box(BoxStyle::Dashed)),
         ("box[double]:", Header::Box(BoxStyle::Double)),
         ("stack:", Header::Stack),
+        ("root:", Header::Root),
     ] {
         if source
             .get(..name.len())
@@ -51,7 +53,12 @@ pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
     None
 }
 
-fn expression(value: &str, depth: usize, slash_scripts: SlashScripts) -> Option<Vec<Node>> {
+fn expression(
+    value: &str,
+    depth: usize,
+    slash_scripts: SlashScripts,
+    root_syntax: RootSyntax,
+) -> Option<Vec<Node>> {
     let value = value.trim();
     let decoded;
     let value = if value.starts_with('"') {
@@ -63,7 +70,7 @@ fn expression(value: &str, depth: usize, slash_scripts: SlashScripts) -> Option<
     if value.chars().any(char::is_control) {
         return None;
     }
-    Some(parse_inline(value, depth + 1, slash_scripts))
+    Some(parse_inline(value, depth + 1, slash_scripts, root_syntax))
 }
 
 pub(super) fn parse(
@@ -71,12 +78,26 @@ pub(super) fn parse(
     fields: &[char],
     depth: usize,
     slash_scripts: SlashScripts,
+    root_syntax: RootSyntax,
 ) -> Option<Node> {
-    if fields.len() > 16_000 || depth > 24 || fields.iter().any(|c| c.is_control()) {
+    if fields.len() > 16_000 || depth >= 24 || fields.iter().any(|c| c.is_control()) {
         return None;
     }
     let parts = split_top(fields, ';')?;
     let (first, labels) = parts.split_first()?;
+    if matches!(header, Header::Root) {
+        if root_syntax != RootSyntax::General {
+            return None;
+        }
+        let [label] = labels else { return None };
+        let (key, value) = label.split_once('=')?;
+        if key.trim() != "index" {
+            return None;
+        }
+        let body = expression(first, depth, slash_scripts, root_syntax)?;
+        let index = expression(value, depth, slash_scripts, root_syntax)?;
+        return (nonblank(&body) && nonblank(&index)).then_some(Node::Radical(body, index));
+    }
     let mut above = None;
     let mut below = None;
     for label in labels {
@@ -86,7 +107,7 @@ pub(super) fn parse(
             "below" if below.is_none() => &mut below,
             _ => return None,
         };
-        *slot = Some(expression(value, depth, slash_scripts)?);
+        *slot = Some(expression(value, depth, slash_scripts, root_syntax)?);
     }
     let above = above.unwrap_or_default();
     let below = below.unwrap_or_default();
@@ -106,11 +127,11 @@ pub(super) fn parse(
             below,
         })),
         Header::Box(style) if labels.is_empty() => {
-            let body = expression(first, depth, slash_scripts)?;
+            let body = expression(first, depth, slash_scripts, root_syntax)?;
             nonblank(&body).then_some(Node::Boxed { body, style })
         }
         Header::Stack if nonblank(&above) || nonblank(&below) => {
-            let base = expression(first, depth, slash_scripts)?;
+            let base = expression(first, depth, slash_scripts, root_syntax)?;
             nonblank(&base).then_some(Node::Stack { base, above, below })
         }
         _ => None,
@@ -249,5 +270,88 @@ mod tests {
             panic!()
         };
         assert!(matches!(arrow.below.as_slice(), [Node::Image {data: src, ..}] if src == data));
+    }
+
+    #[test]
+    fn root_protocol_parses_general_indices_and_preserves_preceding_powers() {
+        assert_eq!(
+            parse("⟦ root: |aₖ| ; index=k ⟧"),
+            [Node::Radical(parse("|aₖ|"), parse("k"))]
+        );
+        assert_eq!(
+            parse("⟦ root: xₙ ; index=n+1 ⟧"),
+            [Node::Radical(parse("xₙ"), parse("n+1"))]
+        );
+        for invalid in [
+            "⟦ root: x ⟧",
+            "⟦ root: ; index=k ⟧",
+            "⟦ root: x ; index=\"\" ⟧",
+            "⟦ root: x ; above=k ⟧",
+        ] {
+            assert_eq!(
+                parse(invalid),
+                invalid.chars().map(Node::Char).collect::<Vec<_>>(),
+                "{invalid}"
+            );
+        }
+        assert_eq!(
+            parse("x³√(x)"),
+            [
+                Node::Char('x'),
+                Node::Scripts {
+                    upper: vec![Node::Char('3')],
+                    lower: vec![],
+                },
+                Node::Radical(vec![Node::Char('x')], vec![]),
+            ]
+        );
+        assert_eq!(
+            parse("x ³√(x)"),
+            [
+                Node::Char('x'),
+                Node::Char(' '),
+                Node::Radical(vec![Node::Char('x')], vec![Node::Char('3')]),
+            ]
+        );
+        assert_eq!(
+            parse("a² ³√(b)"),
+            [
+                Node::Char('a'),
+                Node::Scripts {
+                    upper: vec![Node::Char('2')],
+                    lower: vec![],
+                },
+                Node::Char(' '),
+                Node::Radical(vec![Node::Char('b')], vec![Node::Char('3')]),
+            ]
+        );
+        assert_eq!(
+            parse("ᵏ√(x)"),
+            [Node::Radical(vec![Node::Char('x')], vec![Node::Char('k')])]
+        );
+        let legacy =
+            |s| crate::text::parse_with_syntax(s, SlashScripts::Denominator, RootSyntax::Legacy);
+        let legacy_root = "⟦ root: |aₖ| ; index=k ⟧";
+        assert_eq!(
+            legacy(legacy_root),
+            legacy_root.chars().map(Node::Char).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            legacy("x³√(x)"),
+            [
+                Node::Char('x'),
+                Node::Radical(vec![Node::Char('x')], vec![Node::Char('3')]),
+            ]
+        );
+        assert_eq!(
+            legacy("ᵏ√(x)"),
+            [
+                Node::Scripts {
+                    upper: vec![Node::Char('k')],
+                    lower: vec![],
+                },
+                Node::Radical(vec![Node::Char('x')], vec![]),
+            ]
+        );
     }
 }
