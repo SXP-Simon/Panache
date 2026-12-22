@@ -36,6 +36,7 @@ pub struct RenderRequest {
 mod composition;
 mod fine;
 mod glyph;
+mod habits;
 mod homework;
 mod illustration;
 mod ink;
@@ -88,6 +89,7 @@ where
     fine_layout: fine_edit::LayoutVersion,
     table_edge: Vec<i32>,
     written_lines: usize,
+    page_lines: usize,
     line: Vec<LineUnit>,
     dirty: bool,
     count: usize,
@@ -142,6 +144,7 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
         };
         (self.emit)(self.count, canvas, alpha)?;
         self.count += 1;
+        self.page_lines = 0;
         self.stopped = end_of_document
             || self.count >= self.stop_after
             || (self.p.preview && !self.p.full_preview && !self.p.pdf_save);
@@ -198,6 +201,27 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
         if layout.overflows(anchor) {
             anchor = layout.fit_empty_page(&mut units);
         }
+        if self.p.line_start_drift != 0 {
+            habits::apply_line_start_drift(
+                &mut units,
+                self.p,
+                self.canvas.width(),
+                self.count,
+                self.page_lines,
+            );
+        }
+        let ink_factor = habits::line_ink_factor(self.p, self.count, self.page_lines);
+        let vary_ink = self.p.line_ink_variation != 0 && ink_factor < 0.999;
+        let line_params = if vary_ink && !self.p.fine_edit {
+            let mut tuned = self.p.clone();
+            tuned.fill[3] = (f32::from(tuned.fill[3]) * ink_factor)
+                .round()
+                .clamp(1., 255.) as u8;
+            Some(tuned)
+        } else {
+            None
+        };
+        let active_p = line_params.as_ref().unwrap_or(self.p);
         let line_tile_start = self.tiles.len();
         for u in units {
             let origin = (
@@ -250,7 +274,7 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
                             &mut []
                         },
                     },
-                    self.p,
+                    active_p,
                     &mut self.rng,
                     self.cancel,
                 )?;
@@ -259,7 +283,27 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
             }
         }
         layout.settle_tiles(&mut self.tiles[line_tile_start..], anchor);
+        if vary_ink {
+            if self.p.fine_edit {
+                for tile in &mut self.tiles[line_tile_start..] {
+                    for px in tile.mask.pixels_mut() {
+                        if px[0] > 0 {
+                            px[0] = (f32::from(px[0]) * ink_factor).round().clamp(1., 255.) as u8;
+                        }
+                    }
+                }
+            } else {
+                perturb(
+                    &mut self.mask,
+                    self.ink_layer.as_mut().unwrap_or(&mut self.canvas),
+                    active_p,
+                    &mut self.rng,
+                    self.cancel,
+                )?;
+            }
+        }
         self.written_lines += 1;
+        self.page_lines += 1;
         self.previous_bottom = layout.ink_bottom(anchor);
         self.y = anchor + self.p.line_spacing;
         self.x = self.p.left_margin;
@@ -531,6 +575,7 @@ fn render_planes(
         fine_layout,
         table_edge: Vec::new(),
         written_lines: 0,
+        page_lines: 0,
         line: Vec::new(),
         dirty: false,
         count: 0,
@@ -823,6 +868,7 @@ mod ruled_tests {
                 fine_layout: fine_edit::LayoutVersion::CURRENT,
                 table_edge: Vec::new(),
                 written_lines: 0,
+                page_lines: 0,
                 line: vec![],
                 dirty: false,
                 count: 0,

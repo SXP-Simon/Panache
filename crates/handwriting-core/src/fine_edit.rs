@@ -526,6 +526,10 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
     if p.math_pen_dynamics {
         hash.update(b"math-pen-dynamics-1");
     }
+    if p.line_start_drift > 0 || p.line_ink_variation > 0 {
+        hash.update(b"page-line-habits-1");
+        hash.update([p.line_start_drift, p.line_ink_variation]);
+    }
     if p.math_writing_style == crate::MathWritingStyle::Loose {
         if [
             LayoutVersion::Fine13,
