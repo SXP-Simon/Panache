@@ -19,6 +19,7 @@ fn render_import(source: &str) -> Vec<image::RgbaImage> {
         text: source.to_owned(),
         fonts,
         background: None,
+        extra_backgrounds: Vec::new(),
         limits: Limits::default(),
         params: Parameters {
             layout_style: LayoutStyle::Homework,

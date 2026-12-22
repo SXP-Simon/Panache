@@ -318,6 +318,22 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     return Upload(file.name, file.bytes!);
   }
 
+  Future<List<Upload>> pickMultiple(List<String> extensions) async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: extensions,
+      allowMultiple: true,
+      withData: true,
+    );
+    if (result == null) return const [];
+    final uploads = <Upload>[];
+    for (final file in result.files) {
+      if (file.bytes == null) throw StateError('Unable to read file');
+      uploads.add(Upload(file.name, file.bytes!));
+    }
+    return uploads;
+  }
+
   Future<void> saveBytes(
     Uint8List bytes,
     String extension, {
@@ -1029,6 +1045,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     fonts: w.fonts,
     fontFile: w.fontFile,
     background: w.background,
+    backgrounds: w.backgrounds,
     settingsRevision: settingsRevision,
     supportsPngBlur: w.api.supportsPngBlur,
     locked: editingLocked,
@@ -1131,6 +1148,24 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       }
       await detectPaper();
     }),
+    onAddBackground: () => action(() async {
+      final files = await pickMultiple(['png', 'jpg', 'jpeg']);
+      if (files.isEmpty || !mounted) return;
+      try {
+        await documents.addPaperBackgrounds(files);
+      } on EngineFailure catch (error) {
+        if (error.code != 'image_limit') rethrow;
+        if (mounted) notify(l.paperImageTooLarge);
+      }
+    }),
+    onRemoveBackgroundAt: (index) {
+      final promotedNext = index == 0 && w.backgrounds.length > 1;
+      w.removeBackgroundAt(index);
+      w.pages = [];
+      w.page = 0;
+      w.edit();
+      if (promotedNext && mounted) notify(l.multiPaperPrimaryChanged);
+    },
     onDetectBackground: () => action(detectPaper),
     onAdjustBackground: adjustPaperArea,
     onApplyPhotoHomework: applyPhotoHomeworkSuggestion,

@@ -49,6 +49,12 @@ uv run --script crates/panache-mcp/tests/math_writing_samples.py /path/to/baseli
 
 可用 `$i\hbar\frac{\partial\psi}{\partial t}=-\frac{\hbar^2}{2m}\nabla^2\psi$` 比较两种笔形。运行 `uv run --script crates/panache-mcp/tests/calculus_samples.py <旧版 MCP> <新版 MCP> app/web/prepare-text-worker.js <输出目录>` 导出两版算式并复核旧稿。
 
+## 模拟数学笔压
+
+在「字体选择」中打开「模拟数学笔压」，可用 `$\sqrt{a^2+b^2}$` 与 `$\int_0^\pi \sin x\,dx$` 对照。引擎沿每条手写轨迹按行程和转弯程度模拟中性笔/签字笔手感：落笔与转折微微加重，直行略微收轻，收笔末端柔和收细并伴随墨色轻提淡出，避免生硬尖刺。工整和潦草模式均可使用，默认关闭，细笔、短点和直接取自字体的轮廓保留原样。切换会改变部分字框，已有精调稿请沿用保存时的开关状态。
+
+MCP 建稿传 `save_section.style.math_pen_dynamics=true`，改稿传 `tune_handwriting.changes.math_pen_dynamics=true`。在 `describe_controls(group="typography", draft_id=…)` 查看当前值。默认关闭，改稿传 `null` 可恢复建稿值。
+
 ## 集合记号的手写字形
 
 正文与 LaTeX 转写得到相同字符时使用同一字形。引擎优先保留主字体的可见笔迹，缺字时按它的笔宽、字高和倾斜补绘。随包李国夫手写体对下列字符统一补绘。带有效 Fine2–Fine6 精调键的稿件沿用原字形与位置。

@@ -261,6 +261,7 @@ fn paint_band(
     p: &Parameters,
     rng: &mut ChaCha8Rng,
     cancel: &Cancellation,
+    motion: &dyn Fn((f64, f64)) -> Option<[f64; 3]>,
 ) -> Result<()> {
     let (owners, strokes) = stroke_owners(mask, band, cancel)?;
     if p.perturb_x_sigma == 0. && p.perturb_y_sigma == 0. && p.perturb_theta_sigma == 0. {
@@ -310,15 +311,23 @@ fn paint_band(
             }
         }
         let stamp = GrayImage::from_raw(stride as u32, stamp_height as u32 + 2, scratch).unwrap();
+        let center = (
+            stroke.center.0 + f64::from(band.left),
+            stroke.center.1 + f64::from(band.top),
+        );
+        let mut sample = Motion::sample(p, rng);
+        if let Some([dx, dy, angle]) = motion(center) {
+            let k = crate::render::glyph::flow::movement(p);
+            sample.dx += k * (dx - sample.dx * 0.78);
+            sample.dy += k * (dy - sample.dy * 0.72);
+            sample.angle += k * (angle - sample.angle * 0.68);
+        }
         paint_stroke(
             canvas,
             &stamp,
             (band.left + b.left, band.top + b.top),
-            (
-                stroke.center.0 + f64::from(band.left),
-                stroke.center.1 + f64::from(band.top),
-            ),
-            Motion::sample(p, rng),
+            center,
+            sample,
             cancel,
         )?;
         scratch = stamp.into_raw();
@@ -356,6 +365,17 @@ pub(in crate::render) fn perturb(
     rng: &mut ChaCha8Rng,
     cancel: &Cancellation,
 ) -> Result<()> {
+    perturb_with_motion(mask, canvas, p, rng, cancel, &|_| None)
+}
+
+pub(in crate::render) fn perturb_with_motion(
+    mask: &mut GrayImage,
+    canvas: &mut RgbaImage,
+    p: &Parameters,
+    rng: &mut ChaCha8Rng,
+    cancel: &Cancellation,
+    motion: &dyn Fn((f64, f64)) -> Option<[f64; 3]>,
+) -> Result<()> {
     if mask.is_empty() {
         return Ok(());
     }
@@ -386,11 +406,11 @@ pub(in crate::render) fn perturb(
             bounds.right = bounds.right.max(right as u32);
             bounds.bottom = y;
         } else if let Some(bounds) = band.take() {
-            paint_band(mask, canvas, bounds, p, rng, cancel)?;
+            paint_band(mask, canvas, bounds, p, rng, cancel, motion)?;
         }
     }
     if let Some(bounds) = band {
-        paint_band(mask, canvas, bounds, p, rng, cancel)?;
+        paint_band(mask, canvas, bounds, p, rng, cancel, motion)?;
     }
     Ok(())
 }

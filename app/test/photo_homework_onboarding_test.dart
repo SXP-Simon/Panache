@@ -61,6 +61,7 @@ void main() {
       expect(settings.writingRhythm, 40);
       expect(settings.opticalSpacing, 50);
       expect(settings.values['han_variation'], '55');
+      expect(settings.values['latin_flow'], '45');
 
       // Aligned paper geometry and chosen font must remain untouched.
       expect(settings.font, '云烟体.ttf');
@@ -82,6 +83,7 @@ void main() {
       expect(settings.writingRhythm, 0);
       expect(settings.opticalSpacing, 0);
       expect(settings.values['han_variation'], '0');
+      expect(settings.values['latin_flow'], '0');
     },
   );
 

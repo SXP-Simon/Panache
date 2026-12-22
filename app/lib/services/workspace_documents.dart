@@ -92,6 +92,31 @@ class WorkspaceDocuments {
     return true;
   }
 
+  Future<int> addPaperBackgrounds(List<Upload> files) async {
+    final remaining = Workspace.maxBackgrounds - workspace.backgrounds.length;
+    if (remaining <= 0 || files.isEmpty) return 0;
+    final api = workspace.api;
+    final prepared = <Upload>[];
+    for (final file in files.take(remaining)) {
+      final paper = api.usesMobilePaperLimits
+          ? (await preparePaperBackground(
+              file,
+              mobile: true,
+              readPaperExif: api.readPaperExif,
+            )).file
+          : file;
+      if (workspace.disposed || !identical(workspace.api, api)) return 0;
+      prepared.add(paper);
+    }
+    final added = workspace.addBackgrounds(prepared);
+    if (added > 0) {
+      workspace.pages = [];
+      workspace.page = 0;
+      workspace.edit();
+    }
+    return added;
+  }
+
   Future<bool> detectBackground() async {
     final background = workspace.background;
     if (background == null) return false;

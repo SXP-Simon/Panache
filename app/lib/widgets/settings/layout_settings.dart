@@ -212,6 +212,15 @@ Widget fontSettings(
       }),
     ),
     SwitchListTile(
+      key: const ValueKey('math-pen-dynamics'),
+      contentPadding: EdgeInsets.zero,
+      secondary: const Icon(Icons.draw_outlined),
+      title: Text(l.mathPenDynamics),
+      subtitle: Text(l.mathPenDynamicsHint),
+      value: settings.mathPenDynamics,
+      onChanged: fields.edited((value) => settings.mathPenDynamics = value),
+    ),
+    SwitchListTile(
       key: const ValueKey('auto-math-stroke-weight'),
       contentPadding: EdgeInsets.zero,
       secondary: const Icon(Icons.line_weight_outlined),

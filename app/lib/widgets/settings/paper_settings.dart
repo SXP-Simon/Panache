@@ -12,8 +12,11 @@ List<Widget> paperSettings(
   AppLocalizations l,
   SettingsFields fields, {
   required Upload? background,
+  List<Upload> backgrounds = const [],
   required bool supportsPngBlur,
   required VoidCallback onUploadBackground,
+  VoidCallback? onAddBackground,
+  ValueChanged<int>? onRemoveBackgroundAt,
   required VoidCallback onRemoveBackground,
   required VoidCallback onDetectBackground,
   required VoidCallback? onAdjustBackground,
@@ -22,6 +25,7 @@ List<Widget> paperSettings(
   VoidCallback? onOpenInk,
 }) {
   final settings = fields.settings;
+  final sheets = backgrounds.isNotEmpty ? backgrounds : [?background];
   return [
     settingsGroup('paper', l.paperBackground, Icons.description_outlined, [
       if (background == null) ...[
@@ -67,7 +71,7 @@ List<Widget> paperSettings(
             );
           },
         ),
-      if (background != null)
+      if (background != null) ...[
         Wrap(
           spacing: 6,
           runSpacing: 4,
@@ -91,6 +95,116 @@ List<Widget> paperSettings(
             ),
           ],
         ),
+        if (onAddBackground != null || sheets.length > 1)
+          Builder(
+            builder: (context) {
+              final theme = Theme.of(context);
+              final colors = theme.colorScheme;
+              return Padding(
+                key: const ValueKey('multi-paper-strip'),
+                padding: const EdgeInsets.only(top: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 6,
+                  children: [
+                    Text(
+                      l.multiPaperHint,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        for (var i = 0; i < sheets.length; i++)
+                          Container(
+                            key: ValueKey('multi-paper-sheet-$i'),
+                            width: 68,
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: colors.surfaceContainerLow,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: i == 0
+                                    ? colors.primary.withValues(alpha: 0.65)
+                                    : colors.outlineVariant,
+                              ),
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Stack(
+                                  children: [
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: Image.memory(
+                                        sheets[i].bytes,
+                                        width: 58,
+                                        height: 62,
+                                        fit: BoxFit.cover,
+                                      ),
+                                    ),
+                                    if (onRemoveBackgroundAt != null &&
+                                        sheets.length > 1)
+                                      Positioned(
+                                        top: 0,
+                                        right: 0,
+                                        child: Material(
+                                          color: colors.surface.withValues(
+                                            alpha: 0.85,
+                                          ),
+                                          shape: const CircleBorder(),
+                                          child: InkWell(
+                                            key: ValueKey(
+                                              'remove-paper-sheet-$i',
+                                            ),
+                                            customBorder: const CircleBorder(),
+                                            onTap: fields.locked
+                                                ? null
+                                                : () => onRemoveBackgroundAt(i),
+                                            child: Tooltip(
+                                              message:
+                                                  l.multiPaperRemoveTooltip,
+                                              child: const Padding(
+                                                padding: EdgeInsets.all(2),
+                                                child: Icon(
+                                                  Icons.close,
+                                                  size: 14,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  l.multiPaperSheetLabel(i + 1),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                        if (onAddBackground != null && sheets.length < 4)
+                          OutlinedButton.icon(
+                            key: const ValueKey('add-rotation-paper'),
+                            onPressed: fields.locked ? null : onAddBackground,
+                            icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
+                            label: Text('${l.multiPaperAdd} (${sheets.length}/4)'),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+      ],
       if (background != null &&
           (onApplyPhotoHomework != null ||
               onOpenLayout != null ||

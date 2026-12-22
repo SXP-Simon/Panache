@@ -1,6 +1,20 @@
 {
   "autoMathStrokeWeight": "公式笔画跟随正文字重",
   "autoMathStrokeWeightHint": "自动测量当前正文字体的笔画粗细，让手绘根号、分式线、积分号与正文粗细协调，不再细得突兀。",
+  "latinFlowLabel": "英数字书写节奏",
+  "latinFlowHint": "让同一个单词里的字母和连续数字有相近的倾斜与起伏，重复字形也不会一模一样。可从 45%–65% 试起，设为 0 关闭。等宽排版和方格纸上不生效。",
+  "multiPaperAdd": "添加轮换底纸",
+  "multiPaperHint": "可多传 2–4 张同本作业纸照片，多页导出时会按顺序轮换，避免每页纸纹折痕一模一样。",
+  "multiPaperSheetLabel": "第 {index} 张",
+  "@multiPaperSheetLabel": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "multiPaperRemoveTooltip": "移除这张底纸",
+  "multiPaperPrimaryChanged": "主底纸已换为下一张；如果横线位置不同，点「对齐横线与区域」微调一下就行。",
   "hanVariationHint": "汉字结构变化可微调偏旁宽窄与上下重心。试试 60%，设为 0 保留原字形。小字会自动减弱效果。",
   "fontSpecimenLabel": "实时笔迹样张",
   "fontSpecimenEdit": "编辑试写文字",
@@ -599,6 +613,8 @@
   "fontAndLayout": "字体排版",
   "fontChoices": "字体选择",
   "mathWritingStyle": "数学符号笔形",
+  "mathPenDynamics": "模拟数学笔压",
+  "mathPenDynamicsHint": "手写根号、积分等符号时，转折略重、收笔轻提淡出，更接近中性笔手感；不影响普通字体。",
   "mathWritingNeat": "工整",
   "mathWritingLoose": "潦草手写",
   "mathWritingStyleHint": "讲义誊写可选工整，随手演算可选潦草。要统一调整正文和公式的笔画粗细，请打开「字迹滤镜」。",
