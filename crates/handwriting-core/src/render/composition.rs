@@ -8,6 +8,7 @@ pub(super) struct PreparedGlyph {
     pub(super) glyph: Glyph,
     pub(super) compound: bool,
     pub(super) fine_parts: Option<fine::Parts>,
+    pub(super) flow_parts: Option<Vec<glyph::PositionedGlyph>>,
 }
 
 pub(super) struct UnitComposer<'a> {
@@ -17,6 +18,7 @@ pub(super) struct UnitComposer<'a> {
     page_size: (u32, u32),
     // Captured on the first simulated mistake; repeated mistakes use the same candidate order.
     candidates: Option<Vec<char>>,
+    letters: glyph::flow::Sequence,
 }
 
 impl<'a> UnitComposer<'a> {
@@ -32,6 +34,7 @@ impl<'a> UnitComposer<'a> {
             source,
             page_size,
             candidates: None,
+            letters: Default::default(),
         }
     }
 
@@ -45,7 +48,29 @@ impl<'a> UnitComposer<'a> {
     ) -> Result<PreparedGlyph> {
         let p = self.p;
         let size = (p.font_size + normal(rng, p.font_size_sigma)).clamp(1., 2048.);
-        let (mut glyph, fine_parts) = if p.fine_edit
+        let (mut glyph, fine_parts, flow_parts) = if glyph::flow::enabled(p)
+            && let [Node::Char(c)] = unit
+            && c.is_ascii_alphanumeric()
+        {
+            let run = self.letters.next(*c, node_index, p.seed);
+            let letter = glyphs.write_letter(*c, size, node_index, run, p.latin_flow)?;
+            (letter.compact(size), None, None)
+        } else if glyph::flow::enabled(p)
+            && unit.len() > 1
+            && unit.iter().all(|node| matches!(node, Node::Char(_)))
+            && unit
+                .iter()
+                .any(|node| matches!(node, Node::Char(c) if c.is_ascii_alphanumeric()))
+        {
+            glyphs.begin_unit(index);
+            let (advance, children) =
+                glyphs.flow_sequence_parts(unit, size, node_index, &mut self.letters, p)?;
+            let glyph = Glyphs::compose(advance, children.clone(), vec![])?;
+            let fine_parts = p
+                .fine_edit
+                .then(|| fine::Parts::new(&glyph, children.clone(), node_index, self.source));
+            (glyph, fine_parts, Some(children))
+        } else if p.fine_edit
             && unit.len() > 1
             && unit.iter().all(|node| matches!(node, Node::Char(_)))
         {
@@ -53,9 +78,9 @@ impl<'a> UnitComposer<'a> {
             let (advance, children) = glyphs.sequence_parts(unit, size, 0, false)?;
             let glyph = Glyphs::compose(advance, children.clone(), vec![])?;
             let parts = fine::Parts::new(&glyph, children, node_index, self.source);
-            (glyph, Some(parts))
+            (glyph, Some(parts), None)
         } else {
-            (glyphs.unit(unit, size, index)?, None)
+            (glyphs.unit(unit, size, index)?, None, None)
         };
         let node = &unit[0];
         if p.han_variation != 0
@@ -80,6 +105,7 @@ impl<'a> UnitComposer<'a> {
                         glyph: smart_cross_out(wrong, glyph, p, pen_px, rng, glyphs.legacy_mask())?,
                         compound: true,
                         fine_parts: None,
+                        flow_parts: None,
                     });
                 }
             } else if let Some(c) = self.wrong_character(rng) {
@@ -88,6 +114,7 @@ impl<'a> UnitComposer<'a> {
                     glyph: cross_out(wrong, glyph, p, self.page_size, rng, glyphs.legacy_mask())?,
                     compound: true,
                     fine_parts: None,
+                    flow_parts: None,
                 });
             }
         }
@@ -98,6 +125,7 @@ impl<'a> UnitComposer<'a> {
             glyph,
             compound,
             fine_parts,
+            flow_parts,
         })
     }
 

@@ -105,6 +105,7 @@ pub fn parameters(draft: &Snapshot<'_>, section: u32, changes: &Changes) -> Resu
         ink_thickness: style.ink_thickness.unwrap_or_default(),
         transparent_background: style.transparent_background,
         math_writing_style: style.math_writing_style,
+        math_pen_dynamics: style.math_pen_dynamics,
         illustration_uses_pen: style.illustration_uses_pen.unwrap_or(false),
         hand_drawn_tables: style.hand_drawn_tables,
         strikethrough_probability: 0.,

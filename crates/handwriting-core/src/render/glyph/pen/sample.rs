@@ -46,6 +46,7 @@ impl MathPen {
             legacy_mask: false,
             legacy_shaped_strokes: false,
             variable_contact: true,
+            dynamics: false,
             freehand_turns: true,
         }
     }

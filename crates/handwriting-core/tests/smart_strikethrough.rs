@@ -14,6 +14,7 @@ fn render_one(text: &str, font: &str, params: Parameters) -> image::RgbaImage {
         text: text.to_owned(),
         params,
         background: None,
+        extra_backgrounds: Vec::new(),
         fonts: book(font),
         limits: Limits::default(),
     };

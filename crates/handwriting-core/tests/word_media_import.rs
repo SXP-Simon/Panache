@@ -383,6 +383,7 @@ fn imported_diagram_renders_as_visible_handdrawn_ink() {
         text: source,
         fonts: FontBook::from_fonts(font, vec![]),
         background: None,
+        extra_backgrounds: Vec::new(),
         limits: Limits::default(),
         params: Parameters {
             font_size: 24.,

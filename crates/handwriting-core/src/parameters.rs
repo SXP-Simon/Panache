@@ -63,6 +63,8 @@ pub struct Parameters {
     #[serde(default)]
     pub math_writing_style: MathWritingStyle,
     #[serde(default)]
+    pub math_pen_dynamics: bool,
+    #[serde(default)]
     pub paper_pattern: Option<PaperPattern>,
     #[serde(default)]
     pub latin_font: Option<LatinFont>,
@@ -94,6 +96,9 @@ pub struct Parameters {
     /// Internal balance of standalone Han characters, in percent.
     #[serde(default)]
     pub han_variation: u8,
+    /// Shape and movement of standalone ASCII letters and digits, in percent.
+    #[serde(default)]
+    pub latin_flow: u8,
     pub strikethrough_probability: f32,
     pub strikethrough_length_sigma: f32,
     pub strikethrough_width_sigma: f32,
@@ -147,6 +152,7 @@ impl Default for Parameters {
             camera: Default::default(),
             layout_style: LayoutStyle::Standard,
             math_writing_style: MathWritingStyle::Neat,
+            math_pen_dynamics: false,
             paper_pattern: None,
             latin_font: None,
             latin_digits: false,
@@ -169,6 +175,7 @@ impl Default for Parameters {
             perturb_y_sigma: 3.,
             perturb_theta_sigma: 0.05,
             han_variation: 0,
+            latin_flow: 0,
             strikethrough_probability: 0.005,
             strikethrough_length_sigma: 2.,
             strikethrough_width_sigma: 2.,
@@ -237,6 +244,7 @@ impl Parameters {
             perturb_y_sigma,
             perturb_theta_sigma,
             han_variation,
+            latin_flow,
             strikethrough_probability,
             strikethrough_length_sigma,
             strikethrough_width_sigma,
@@ -305,6 +313,7 @@ impl Parameters {
                 ));
             }
         };
+        p.math_pen_dynamics = boolean(f, "math_pen_dynamics", false)?;
         p.underlined = boolean(f, "isUnderlined", false)?;
         p.paper_pattern = match f.get("paper_pattern").map(String::as_str) {
             None => None,
@@ -448,6 +457,12 @@ impl Parameters {
             return Err(Error::new(
                 "page_limit",
                 format!("预览页码（{page}）超出上限（最多 {} 页）", limits.max_pages),
+            ));
+        }
+        if self.latin_flow > 100 {
+            return Err(Error::new(
+                "invalid_parameter",
+                "英数字书写节奏必须在 0 到 100 之间",
             ));
         }
         if self.han_variation > 100 {
@@ -612,6 +627,7 @@ fn field_label(key: &str) -> &str {
         "perturb_y_sigma" => "垂直扰动",
         "perturb_theta_sigma" => "旋转扰动",
         "han_variation" => "汉字结构变化",
+        "latin_flow" => "英数字书写节奏",
         "strikethrough_probability" => "删除线概率",
         "strikethrough_length_sigma" => "删除线长度扰动",
         "strikethrough_width_sigma" => "删除线宽度扰动",
@@ -635,6 +651,7 @@ fn field_label(key: &str) -> &str {
         "ink_layers" => "墨迹分层",
         "illustration_uses_pen" => "插图笔迹",
         "hand_drawn_tables" => "手绘格线",
+        "math_pen_dynamics" => "模拟数学笔压",
         "smart_strikethrough" => "自然涂改",
         "transparent_background" => "透明背景",
         "fine_edit" => "精细编辑",
@@ -660,6 +677,28 @@ mod tests {
         form.insert("hand_drawn_tables".into(), "true".into());
         assert!(Parameters::from_form(&form).unwrap().hand_drawn_tables);
         form.insert("hand_drawn_tables".into(), "sometimes".into());
+        assert!(Parameters::from_form(&form).is_err());
+    }
+
+    #[test]
+    fn math_pen_dynamics_is_opt_in_for_forms_and_saved_drafts() {
+        let mut raw = serde_json::to_value(Parameters::default()).unwrap();
+        assert_eq!(
+            raw.as_object_mut()
+                .unwrap()
+                .remove("math_pen_dynamics")
+                .unwrap(),
+            false
+        );
+        let old: Parameters = serde_json::from_value(raw).unwrap();
+        let mut form = HashMap::new();
+        assert!(!Parameters::from_form(&form).unwrap().math_pen_dynamics);
+        form.insert("math_pen_dynamics".into(), "true".into());
+        let enabled = Parameters::from_form(&form).unwrap();
+        assert!(enabled.math_pen_dynamics);
+        let key = |p| crate::fine_edit::document_key("√(a+b)", p);
+        assert_ne!(key(&old), key(&enabled));
+        form.insert("math_pen_dynamics".into(), "1".into());
         assert!(Parameters::from_form(&form).is_err());
     }
 
@@ -726,6 +765,24 @@ mod tests {
             Parameters::from_form(&form).unwrap_err().code,
             "invalid_parameter"
         );
+    }
+
+    #[test]
+    fn latin_flow_updates_fine_edit_layout_key_only_when_enabled() {
+        let off = Parameters::default();
+        let on_45 = Parameters {
+            latin_flow: 45,
+            ..Parameters::default()
+        };
+        let on_65 = Parameters {
+            latin_flow: 65,
+            ..Parameters::default()
+        };
+        let k_off = crate::fine_edit::document_key("Hello 2026", &off);
+        let k_45 = crate::fine_edit::document_key("Hello 2026", &on_45);
+        let k_65 = crate::fine_edit::document_key("Hello 2026", &on_65);
+        assert_ne!(k_off, k_45);
+        assert_ne!(k_45, k_65);
     }
 
     #[test]

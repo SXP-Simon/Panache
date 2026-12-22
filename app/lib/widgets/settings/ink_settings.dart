@@ -50,6 +50,19 @@ List<Widget> inkSettings(
           (value) => settings.writingRhythm = value.round(),
         ),
       ),
+      const SizedBox(height: 10),
+      Text(l.latinFlowHint),
+      NumericSlider(
+        label: l.latinFlowLabel,
+        id: 'latin_flow',
+        unit: '%',
+        value: (double.tryParse(settings.values['latin_flow'] ?? '0') ?? 0)
+            .clamp(0, 100),
+        parameter: parameters.singleWhere((p) => p.key == 'latin_flow'),
+        onChanged: fields.edited<double>(
+          (value) => settings.values['latin_flow'] = '${value.round()}',
+        ),
+      ),
     ], collapsible: false),
     settingsGroup('optical_spacing', l.opticalSpacing, Icons.format_size, [
       Text(l.opticalSpacingHint),

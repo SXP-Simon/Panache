@@ -24,6 +24,7 @@
     "english_spacing": {"type":"boolean"}
   },
   "typography": {
+    "math_pen_dynamics": {"type":"boolean","default":false,"description":"Vary pressure on drawn math strokes. Slow turns gain weight and fast strokes taper at lift-off. Font outlines stay unchanged. Null restores the creation setting."},
     "math_writing_style": {"type":"choice","default":"neat","values":["neat","loose"],"description":"Pen shapes for math symbols, operators, Greek letters and radicals. Choose loose for scratch work or hurried lecture notes, neat for handouts or clean copies. Null restores this draft's creation style."},
     "font": {"type":"font"},
     "latin_font": {"type":"choice","default":null,"values":[null,"handlee","patrick_hand","indie_flower","kalam","shadows_into_light"],"description":"Default: follow the main font for ASCII letters, with fallback for missing glyphs. Leave unset unless the user asks for a separate English hand or dislikes the lettering. In an existing draft, omitting this key keeps its current value; null clears the override."},
@@ -46,6 +47,7 @@
     "writing_rhythm": {"type":"integer","min":0,"max":100,"default":0,"unit":"%","description":"Add correlated baseline and spacing changes within runs of Chinese characters. Reset at punctuation and line breaks. Keeps line breaks. Skips monospaced and grid layouts. Zero disables it. Null restores the creation value."},
     "line_spacing_sigma": {"type":"number","min":0,"max":100,"unit":"px"},
     "font_size_sigma": {"type":"number","min":0,"max":100,"unit":"px"},
+    "latin_flow": {"type":"integer","min":0,"max":100,"unit":"%","default":0,"description":"Vary the shapes of ASCII letters and digits with shared slant and movement within words and numbers. Try 65 with a fixed seed. Skips monospaced and grid layouts. Zero disables it."},
     "han_variation": {"type":"integer","min":0,"max":100,"unit":"%","default":0,"description":"Vary the internal proportions of standalone Han characters without changing their advance. Try 60 with a fixed seed. Very small or narrow glyphs are protected. Zero keeps the original outlines."},
     "word_spacing_sigma": {"type":"number","min":0,"max":100,"unit":"px"},
     "perturb_x_sigma": {"type":"number","min":0,"max":100,"unit":"px"},
