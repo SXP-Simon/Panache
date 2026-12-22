@@ -84,6 +84,15 @@ pub struct Parameters {
     pub line_spacing_sigma: f32,
     #[serde(default)]
     pub writing_rhythm: u8,
+    /// Gentle line-by-line horizontal left-margin drift (0..=100).
+    #[serde(default)]
+    pub line_start_drift: u8,
+    /// Natural end-of-line character squeezing to avoid awkward orphans (0..=100).
+    #[serde(default)]
+    pub end_of_line_squeeze: u8,
+    /// Smooth line-to-line pen ink flow density fluctuation (0..=100).
+    #[serde(default)]
+    pub line_ink_variation: u8,
     pub font_size_sigma: f32,
     pub word_spacing_sigma: f32,
     #[serde(default)]
@@ -160,6 +169,9 @@ impl Default for Parameters {
             bottom_margin: 50.,
             line_spacing_sigma: 0.,
             writing_rhythm: 0,
+            line_start_drift: 0,
+            end_of_line_squeeze: 0,
+            line_ink_variation: 0,
             font_size_sigma: 2.,
             word_spacing_sigma: 2.,
             optical_spacing: 0,
@@ -227,6 +239,9 @@ impl Parameters {
             bottom_margin,
             line_spacing_sigma,
             writing_rhythm,
+            line_start_drift,
+            end_of_line_squeeze,
+            line_ink_variation,
             font_size_sigma,
             word_spacing_sigma,
             optical_spacing,
@@ -464,6 +479,24 @@ impl Parameters {
                 "连续书写节奏必须在 0 到 100 之间",
             ));
         }
+        if self.line_start_drift > 100 {
+            return Err(Error::new(
+                "invalid_parameter",
+                "行首偏移必须在 0 到 100 之间",
+            ));
+        }
+        if self.end_of_line_squeeze > 100 {
+            return Err(Error::new(
+                "invalid_parameter",
+                "行尾紧缩必须在 0 到 100 之间",
+            ));
+        }
+        if self.line_ink_variation > 100 {
+            return Err(Error::new(
+                "invalid_parameter",
+                "行间墨色起伏必须在 0 到 100 之间",
+            ));
+        }
         if self.optical_spacing > 100 {
             return Err(Error::new(
                 "invalid_parameter",
@@ -601,6 +634,9 @@ fn field_label(key: &str) -> &str {
         "bottom_margin" => "下边距",
         "line_spacing_sigma" => "行距扰动",
         "writing_rhythm" => "连续书写节奏",
+        "line_start_drift" => "行首偏移",
+        "end_of_line_squeeze" => "行尾紧缩",
+        "line_ink_variation" => "行间墨色起伏",
         "font_size_sigma" => "字号扰动",
         "word_spacing_sigma" => "字距扰动",
         "optical_spacing" => "光学字距",

@@ -144,12 +144,25 @@ impl<'a> ParagraphLayout<'a> {
                     pages.x = right;
                     return Ok(None);
                 }
-                pages.homework_wrap(self.continuation, right, footprint)?;
-                x = origin(pages.x);
-                if !pages.line.is_empty() && x + footprint > right {
-                    pages.finish_line()?;
-                    pages.x = self.continuation;
+                if cell.is_none()
+                    && let Some(squeezed) = super::habits::try_end_of_line_squeeze(
+                        &mut pages.line,
+                        p,
+                        x,
+                        footprint,
+                        right,
+                        self.usable_width(),
+                    )
+                {
+                    x = squeezed;
+                } else {
+                    pages.homework_wrap(self.continuation, right, footprint)?;
                     x = origin(pages.x);
+                    if !pages.line.is_empty() && x + footprint > right {
+                        pages.finish_line()?;
+                        pages.x = self.continuation;
+                        x = origin(pages.x);
+                    }
                 }
             }
         } else {
@@ -173,11 +186,25 @@ impl<'a> ParagraphLayout<'a> {
                     pages.x = right;
                     return Ok(None);
                 }
-                let split = self.standard_split(&pages.line, p.left_margin, x + footprint, closing);
-                let bearing = split.map_or(0, |at| pages.line[at].glyph.left.min(0));
-                pages.wrap_at(split, p.left_margin - bearing as f32)?;
-                self.group_start = 0;
-                x = origin(pages.x);
+                if cell.is_none()
+                    && let Some(squeezed) = super::habits::try_end_of_line_squeeze(
+                        &mut pages.line,
+                        p,
+                        x,
+                        footprint,
+                        right,
+                        self.usable_width(),
+                    )
+                {
+                    x = squeezed;
+                } else {
+                    let split =
+                        self.standard_split(&pages.line, p.left_margin, x + footprint, closing);
+                    let bearing = split.map_or(0, |at| pages.line[at].glyph.left.min(0));
+                    pages.wrap_at(split, p.left_margin - bearing as f32)?;
+                    self.group_start = 0;
+                    x = origin(pages.x);
+                }
             }
         }
         if pages.stopped {
