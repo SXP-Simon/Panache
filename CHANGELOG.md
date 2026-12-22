@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- **CircuiTikZ 可调元件、受控源与独立命名节点**：新增可调电阻（`vR` / `variable resistor`）、可调电容（`vC` / `variable capacitor`）、菱形受控电压源（`cV` / `cvsource` / `controlled voltage source` / `american controlled voltage source`）与受控电流源（`cI` / `cisource` / `controlled current source` / `american controlled current source`），以及顶层 `\node[...] (可选名称) at (x,y) {标签};` 与路径内可选命名节点 `node[...] (名称) {标签}`，支持在电路与流程图中直接按节点名连线；相关语法归入 `LayoutVersion::Fine29` 以保留历史精调草稿（`Fine28` 及更早版本）。
+
 ## v1.28.0 (2026-12-22)
 
 ### 新手引导与实拍纸体验

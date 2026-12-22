@@ -13,12 +13,13 @@ fn shared_circuit_fixtures_are_atomic() {
         assert_eq!(circuit::parse(source).is_some(), valid, "{}", case["id"]);
         if valid {
             let expected: &[&str] = match case["id"].as_str().unwrap() {
-                "school-parabola" | "flowchart-maximum" => &[],
+                "school-parabola" | "flowchart-maximum" | "flowchart-named-nodes" => &[],
                 "rc-lowpass" | "named-relative" | "component-shorthand" => &["C", "R", "V"],
                 "rlc-ac" => &["C", "L", "R", "sV"],
                 "parallel-current" => &["C", "I", "R"],
                 "switch-capacitor" => &["C", "R", "battery1", "switch"],
                 "voltmeter-ammeter" => &["R", "ammeter", "battery1", "switch", "voltmeter"],
+                "dependent-source-amplifier" => &["cI", "cV", "vC", "vR"],
                 "diode-bridge" => &["D", "D", "D", "D", "R"],
                 "orthogonal-ports" | "unit-labels" => &["C", "R"],
                 "reverse-led" => &["R", "led"],
@@ -26,6 +27,23 @@ fn shared_circuit_fixtures_are_atomic() {
                 _ => panic!("new fixture requires semantic assertion"),
             };
             let circuit = circuit::parse(source).unwrap();
+            if case["id"] == "dependent-source-amplifier" {
+                assert!(circuit.american);
+                assert!(circuit.extended_nodes && circuit.positioned_nodes);
+                assert_eq!(circuit.decorations.len(), 1);
+                assert_eq!(circuit.decorations[0].point, circuit::Point(6., 3.));
+                assert_eq!(circuit.decorations[0].kind, "above");
+            }
+            if case["id"] == "flowchart-named-nodes" {
+                assert!(circuit.flowchart && circuit.extended_nodes && circuit.positioned_nodes);
+                assert_eq!(circuit.decorations.len(), 3);
+                assert_eq!(circuit.segments.len(), 2);
+                assert!(circuit.segments.iter().all(|edge| edge.end_arrow));
+                assert_eq!(circuit.segments[0].start, circuit::Point(0., 0.));
+                assert_eq!(circuit.segments[0].end, circuit::Point(0., -2.5));
+                assert_eq!(circuit.segments[1].start, circuit::Point(0., -2.5));
+                assert_eq!(circuit.segments[1].end, circuit::Point(0., -5.));
+            }
             if case["id"] == "flowchart-maximum" {
                 assert!(circuit.flowchart);
                 assert_eq!(circuit.segments.len(), 6);

@@ -174,6 +174,7 @@ impl Adjustments {
 // Fine26 writes nabla, partial and h-bar on the paper pen's baseline.
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
+// Fine29 keeps Fine28's features and enables variable/controlled circuit symbols and named/standalone nodes.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -203,6 +204,7 @@ pub(crate) enum LayoutVersion {
     Fine26,
     Fine27,
     Fine28,
+    Fine29,
 }
 
 impl LayoutVersion {
@@ -237,6 +239,7 @@ impl LayoutVersion {
             Self::Fine26 => b"panache-fine-26\0",
             Self::Fine27 => b"panache-fine-27\0",
             Self::Fine28 => b"panache-fine-28\0",
+            Self::Fine29 => b"panache-fine-29\0",
         }
     }
 
@@ -273,6 +276,7 @@ impl LayoutVersion {
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
+                Self::Fine29,
                 Self::Fine28,
                 Self::Fine27,
                 Self::Fine26,
@@ -318,7 +322,17 @@ impl LayoutVersion {
             && (text.contains("ammeter")
                 || text.contains("voltmeter")
                 || text.contains("ellipse")
-                || text.contains("plot"));
+                || text.contains("plot")
+                || text.contains("vR")
+                || text.contains("vC")
+                || text.contains("cV")
+                || text.contains("cI")
+                || text.contains("cvsource")
+                || text.contains("cisource")
+                || text.contains("variable ")
+                || text.contains("controlled ")
+                || text.contains("\\node")
+                || (text.contains("node") && text.contains('(')));
         if may_have_diagram
             || text.contains(['⟦', '√', '∛', '∜'])
             || has_tex_command(text, &["sqrt"])
@@ -346,6 +360,13 @@ impl LayoutVersion {
                 if !c.plots.is_empty() {
                     edition = edition.with_feature(Self::Fine27);
                 }
+                if c.extended_nodes
+                    || c.segments
+                        .iter()
+                        .any(|s| matches!(s.kind.as_str(), "vR" | "vC" | "cV" | "cI"))
+                {
+                    edition = edition.with_feature(Self::Fine29);
+                }
             }
             if edition >= Self::Fine22 {
                 return edition;
@@ -367,7 +388,9 @@ impl LayoutVersion {
     // Preserve standalone keys. A second distinct feature needs a combined key,
     // otherwise an older saved edit could silently switch parsers or glyphs.
     fn with_feature(self, feature: Self) -> Self {
-        if self < Self::Fine22 || self == feature {
+        if self == Self::Fine29 || feature == Self::Fine29 {
+            Self::Fine29
+        } else if self < Self::Fine22 || self == feature {
             feature
         } else {
             Self::Fine28
@@ -547,6 +570,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine26,
             LayoutVersion::Fine27,
             LayoutVersion::Fine28,
+            LayoutVersion::Fine29,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -622,6 +646,40 @@ mod layout_version_tests {
             });
             assert!(LayoutVersion::for_document(text, &loose) == old);
         }
+    }
+
+    #[test]
+    fn extended_circuit_selects_fine29_and_keeps_old_drafts() {
+        use LayoutVersion::*;
+        let cases = [
+            r"\begin{circuitikz}\draw (0,0) to[vR,l=$R_p$] (3,0);\end{circuitikz}",
+            r"\begin{circuitikz}\draw (0,0) to[variable resistor] (3,0);\end{circuitikz}",
+            r"\begin{circuitikz}\draw (0,0) to[vC,l=$C_v$] (3,0);\end{circuitikz}",
+            r"\begin{circuitikz}\draw (0,0) to[cV,l=$\mu U_1$] (3,0);\end{circuitikz}",
+            r"\begin{circuitikz}\draw (0,0) to[cI,l=$\beta I_b$] (3,0);\end{circuitikz}",
+            r"\begin{circuitikz}\draw (0,0) to[controlled current source] (3,0);\end{circuitikz}",
+            r"\begin{circuitikz}\draw (0,0) to[R] (2,0) node[ocirc] (tap) {};\draw (tap) to[C] (2,-2);\end{circuitikz}",
+            r"\begin{circuitikz}\draw (0,0) to[R] (2,0);\node[above] at (2,0) {$U_o$};\end{circuitikz}",
+            r"\begin{circuitikz}[flowchart]\node[ellipse] (s) at (0,0) {开始};\node[rectangle] (t) at (0,-2) {结束};\draw[->] (s) -- (t);\end{circuitikz}",
+        ];
+        for text in cases {
+            let mut p = Parameters {
+                fine_edit: true,
+                ..Parameters::default()
+            };
+            assert!(LayoutVersion::for_document(text, &p) == Fine29, "{text}");
+            p.fine_edits = Some(Adjustments {
+                key: layout_key(text, &p, Fine28.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(text, &p) == Fine28, "{text}");
+        }
+        // Combining Fine29 with an earlier feature (e.g., harpoons/calculus) stays on Fine29.
+        let mixed = format!("⇌\n∂\n{}", cases[2]);
+        assert!(LayoutVersion::for_document(&mixed, &Parameters::default()) == Fine29);
+        // Plain legacy circuits stay off Fine29.
+        let legacy = r"\begin{circuitikz}\draw (0,0) to[R,l=$R$] (2,0);\end{circuitikz}";
+        assert!(LayoutVersion::for_document(legacy, &Parameters::default()) < Fine29);
     }
 
     #[test]
