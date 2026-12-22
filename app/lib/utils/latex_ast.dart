@@ -128,7 +128,7 @@ String renderLatexNode(
   if (n is AccentNode) return _accent(n, child);
   if (n is AccentUnderNode) return _underAccent(n, child);
   if (n is OverNode) {
-    return '${_group(child(n.base))}${_script(child(n.above), true)}';
+    return '${_group(child(n.base))}${_script(child(n.above, 'script'), true)}';
   }
   if (n is UnderNode) return _under(n, child);
   if (n is StretchyOpNode) {
@@ -251,8 +251,8 @@ String _function(FunctionNode n, _Child child) {
 }
 
 String _scripts(GreenNode? sub, GreenNode? sup, _Child child) {
-  final lower = sub == null ? '' : _script(child(sub), false);
-  final upper = sup == null ? '' : _script(child(sup), true);
+  final lower = sub == null ? '' : _script(child(sub, 'script'), false);
+  final upper = sup == null ? '' : _script(child(sup, 'script'), true);
   return '$lower$upper';
 }
 
@@ -301,7 +301,7 @@ String _underAccent(AccentUnderNode n, _Child child) {
 
 String _under(UnderNode n, _Child child) {
   final base = child(n.base);
-  return '${base == 'lim' ? base : _group(base)}${_script(child(n.below), false)}';
+  return '${base == 'lim' ? base : _group(base)}${_script(child(n.below, 'script'), false)}';
 }
 
 String _enclosure(EnclosureNode n, _Child child) {
@@ -400,6 +400,9 @@ String _matrix(MatrixNode n, String mode, _Child child) {
     }
     lines.add(cells.toString());
   }
+  if (mode == 'script' && !ruled && n.body.every((row) => row.length == 1)) {
+    return lines.map((line) => line.trim()).where((line) => line.isNotEmpty).join(', ');
+  }
   final rows = lines.join(' ; ');
   if (mode == 'standalone') return ruled ? '⟦ $rows ⟧' : '⟦ matrix: $rows ⟧';
   if (mode.endsWith('matrix') || mode == 'cases') return '⟦ $mode: $rows ⟧';
@@ -424,12 +427,15 @@ String _equationArray(EquationArrayNode n, String mode, _Child child) {
 }
 
 String _casesRow(List<GreenNode?> items, _Child child) {
-  final parts = _rowParts(items, child);
+  final unwrapped = items.length == 1 && items.single is StyleNode
+      ? (items.single as StyleNode).children
+      : items;
+  final parts = _rowParts(unwrapped, child);
   final cells = <String>[];
   var cell = StringBuffer();
   var inside = false;
-  for (var i = 0; i < items.length; i++) {
-    final item = items[i];
+  for (var i = 0; i < unwrapped.length; i++) {
+    final item = unwrapped[i];
     if (item is SpaceNode && item.alignerOrSpacer) {
       if (inside) {
         cells.add(cell.toString());
