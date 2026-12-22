@@ -523,6 +523,12 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
     ]);
     // Existing keys end in a boolean. Preserve them for old drafts, and keep
     // adjustments anchored to the glyph bounds of their original math style.
+    if p.auto_math_stroke_weight {
+        hash.update(b"auto-math-stroke-1");
+    }
+    if p.align_homework_equations {
+        hash.update(b"align-homework-eq-1");
+    }
     if p.math_writing_style == crate::MathWritingStyle::Loose {
         if [
             LayoutVersion::Fine13,

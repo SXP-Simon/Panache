@@ -45,7 +45,7 @@ fn quadratic_stroke(stroke: &[(i16, i16)], height: f32) -> Vec<(f32, f32)> {
 }
 
 pub(super) struct MathPen {
-    width: f32,
+    pub(super) width: f32,
     axis: f32,
     height: f32,
     lower: f32,
