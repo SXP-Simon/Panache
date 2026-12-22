@@ -563,6 +563,12 @@ void main() {
           keyed(narrow ? 'open-paper' : 'workspace-tool-layout'),
         );
         await tester.pumpAndSettle();
+        if (narrow) {
+          await tester.tap(keyed('settings-section'));
+          await tester.pumpAndSettle();
+          await tester.tap(keyed('settings-section-layout').last);
+          await tester.pumpAndSettle();
+        }
         final slider = keyed('word_spacing-slider');
         await tester.scrollUntilVisible(
           slider,
@@ -1048,6 +1054,10 @@ void main() {
     final l = labels(tester);
     final before = Map<String, String>.of(workspace.settings.values);
     await tester.tap(find.byKey(const ValueKey('open-paper')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings-section')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l.fontAndLayout).last);
     await tester.pumpAndSettle();
     final group = find.byKey(const PageStorageKey('settings-layout'));
     final settingsList = find
