@@ -92,6 +92,7 @@ class Settings {
 
   bool strikethroughEnabled = false;
   bool handDrawnTables = false;
+  bool smartStrikethrough = false;
   int writingRhythm = 0;
   int opticalSpacing = 0;
   String fill = '(0, 0, 0, 255)';
@@ -158,6 +159,7 @@ class Settings {
     'full_preview': fullPreview,
     'strikethroughEnabled': strikethroughEnabled,
     'hand_drawn_tables': handDrawnTables,
+    'smart_strikethrough': smartStrikethrough,
     'writing_rhythm': writingRhythm,
     'optical_spacing': opticalSpacing,
   };
@@ -176,6 +178,7 @@ class Settings {
     }
     _restoreStrikethrough(json);
     handDrawnTables = json['hand_drawn_tables'] == true;
+    smartStrikethrough = json['smart_strikethrough'] == true;
     final level = json['writing_rhythm'];
     writingRhythm = level is int && level >= 0 && level <= 100 ? level : 0;
     final spacingLevel = json['optical_spacing'];
@@ -341,6 +344,7 @@ class Settings {
     ...camera,
     if (!strikethroughEnabled) 'strikethrough_probability': '0',
     'hand_drawn_tables': '$handDrawnTables',
+    'smart_strikethrough': '$smartStrikethrough',
     'writing_rhythm': '$writingRhythm',
     'optical_spacing': '$opticalSpacing',
     'text': text,

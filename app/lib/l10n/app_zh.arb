@@ -1,4 +1,6 @@
 {
+  "smartStrikethrough": "拟真错字与手写涂改",
+  "smartStrikethroughHint": "只在正文汉字/英文处触发，自动避开数字、标点和公式；从上下文挑同类错字，并用双斜线、双横线或 Z 字涂抹。",
   "hanVariationHint": "汉字结构变化可微调偏旁宽窄与上下重心。试试 60%，设为 0 保留原字形。小字会自动减弱效果。",
   "fontSpecimenLabel": "实时笔迹样张",
   "fontSpecimenEdit": "编辑试写文字",
