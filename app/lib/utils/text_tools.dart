@@ -236,7 +236,13 @@ String cleanMarkdown(
       .join('\n')
       .trim();
   // Keep literal code masked until both cleanup stages have finished.
-  s = transformMath?.call(s) ?? s;
+  if (transformMath != null) {
+    s = transformMath(s)
+        .split('\n')
+        .where((line) => line.trim().isNotEmpty)
+        .join('\n')
+        .trim();
+  }
   s = scriptStars.restore(s);
   return preparedCode
       .restore(code.restore(bodyCode.restore(s)))
@@ -260,7 +266,11 @@ String _cleanLines(String source, String tableMode, bool english) {
     }
     flush();
     if (line.trim().isEmpty) listContinuation = false;
-    final listItem = RegExp(r'^[ \t]*(?:>[ \t]*)*[-*+][ \t]+').hasMatch(line);
+    final mathSignLine = RegExp(
+      '^[ \\t]*[+-][ \\t]+(?:\\\\|${RegExp.escape(markdownTokenStart)}HW)',
+    ).hasMatch(line);
+    final listItem =
+        !mathSignLine && RegExp(r'^[ \t]*(?:>[ \t]*)*[-*+][ \t]+').hasMatch(line);
     if (listItem) listContinuation = true;
     if (listContinuation && RegExp(r'^[ \t]+').hasMatch(line)) {
       line = line.trimLeft();
@@ -272,8 +282,11 @@ String _cleanLines(String source, String tableMode, bool english) {
     }
     line = line
         .replaceFirst(RegExp(r'^\s*#{1,6}\s+'), '')
-        .replaceFirst(RegExp(r'^\s*[-*+]\s+\[[ xX]\]\s+'), '')
-        .replaceFirst(RegExp(r'^\s*[-*+]\s+'), '');
+        .replaceFirst(RegExp(r'^\s*[-*+]\s+\[[ xX]\]\s+'), '');
+    if (!mathSignLine) {
+      line = line.replaceFirst(RegExp(r'^\s*[-*+]\s+'), '');
+    }
+    line = line.replaceFirst(RegExp(r'^\s*(?:\[图片\]\s*)+'), '');
     if (RegExp(r'^\s*([*_\-]\s*){3,}\s*$').hasMatch(line)) line = '---';
     output.add(line.trimRight());
   }

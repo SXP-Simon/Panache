@@ -1,6 +1,6 @@
 //! Vertical placement of buffered ink, including formulas spanning multiple paper rulings.
 use super::LineUnit;
-use crate::{LayoutStyle, Parameters, fine_edit};
+use crate::{Parameters, fine_edit};
 
 pub(super) struct LineLayout {
     top: f32,
@@ -49,11 +49,11 @@ impl LineLayout {
             }
             min_y -= raise;
             max_y -= raise;
-        } else if ruled && p.layout_style == LayoutStyle::Standard {
+        } else if ruled {
             gap = gap.min((p.line_spacing - p.font_size).max(2.));
             let height = (p.line_spacing - gap).floor() as i32;
             let descent = (p.font_size * 0.30).round() as i32;
-            if fit_standard_ruled_row(units, min_y, max_y, height, descent, legacy) {
+            if fit_ruled_row(units, min_y, max_y, height, descent, legacy) {
                 (min_y, max_y) = ink_bounds(units);
             }
         }
@@ -215,7 +215,7 @@ fn scale_units(
     }
 }
 
-fn fit_standard_ruled_row(
+fn fit_ruled_row(
     units: &mut [LineUnit],
     min_y: i32,
     max_y: i32,

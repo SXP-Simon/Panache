@@ -54,9 +54,9 @@ String? _formula(String source) {
 bool _isBare(String text) {
   if (!RegExp(r'[\\^_]').hasMatch(text)) return false;
   final rest = text
-      .replaceAll(RegExp(r'\\(?:text|operatorname|mathrm)\s*\{[^{}]*\}'), '')
-      .replaceAll(RegExp(r'\\[a-zA-Z]+|\\.'), '')
-      .replaceAll(RegExp(r'\b(?:sin|cos|tan|log|ln|lim|max|min|det)\b'), '');
+      .replaceAll(RegExp(r'\\(?:text|operatorname|mathrm)\s*\{[^{}]*\}'), ' ')
+      .replaceAll(RegExp(r'\\[a-zA-Z]+|\\.'), ' ')
+      .replaceAll(RegExp(r'\b(?:sin|cos|tan|log|ln|lim|max|min|det)\b'), ' ');
   return !RegExp(r'[a-zA-Z]{2,}').hasMatch(rest) &&
       rest.runes.every((r) => r <= 127);
 }
@@ -96,6 +96,7 @@ String _bareText(String text, [_Conversion? conversion]) {
 }
 
 final _lineBreak = RegExp(r'\\\\[ \t]*(?:\[[^\]]*\])?[ \t]*$');
+final _bareItemPrefix = RegExp(r'^([ \t]*\([0-9]+\)[ \t]+)(.+)$');
 
 String _bareLine(String line, {required bool hasNextLine, _Conversion? conversion}) {
   if (!withinMathBudget(line)) return line;
@@ -107,6 +108,16 @@ String _bareLine(String line, {required bool hasNextLine, _Conversion? conversio
   if (_lineBreak.hasMatch(line)) {
     final prefix = line.replaceFirst(_lineBreak, '');
     return '${_bareText(prefix, conversion)}${hasNextLine ? '' : '\n'}';
+  }
+  final item = _bareItemPrefix.firstMatch(line);
+  if (item != null && _isBare(item[2]!.trim())) {
+    var converted = (conversion?.formula ?? _formula)(item[2]!.trim());
+    if (converted != null) {
+      if (hasNextLine && converted.endsWith('\n')) {
+        converted = converted.substring(0, converted.length - 1);
+      }
+      return '${item[1]}$converted${RegExp(r'\s*$').firstMatch(line)![0]}';
+    }
   }
   if (_isBare(line.trim())) {
     var converted = (conversion?.formula ?? _formula)(line.trim());
@@ -120,8 +131,22 @@ String _bareLine(String line, {required bool hasNextLine, _Conversion? conversio
 }
 
 final _bareCommand = RegExp(
-  r'\\([a-zA-Z]+|[^a-zA-Z\n])|(?<![\w])(\d*[a-zA-Z]|[0-9])((?:[_^](?:\{[^{}]*\}|\\[a-zA-Z]+|[a-zA-Z0-9]))+|[_^](?=\{))|(\()',
+  r'\\([a-zA-Z]+|[^a-zA-Z\n])|'
+  r'(?:(?<![\w])(\d*[a-zA-Z]|[0-9])((?:[_^](?:\{[^{}]*\}|\\[a-zA-Z]+|[a-zA-Z0-9]|[+-](?![a-zA-Z0-9])))+|[_^](?=\{)))|'
+  r'([a-zA-Z0-9])([_^](?=\{))|'
+  r'(\()',
 );
+
+const _thinSpaceCommands = {
+  ',',
+  ';',
+  ':',
+  ' ',
+  'thinspace',
+  'medspace',
+  'thickspace',
+};
+const _wideSpaceCommands = {'quad', 'qquad', 'enspace'};
 
 int _commandArity(String name) {
   const two = {
@@ -225,30 +250,45 @@ int _commandEnd(String line, int end, String name, int arity, CompiledTexPackage
 
 String _convertBareTokens(String line, _Conversion? conversion) {
   var cursor = 0;
+  var prevConvertedEnd = -1;
+  var prevEndedWithAlphaWord = false;
+  var lastOutChar = '';
   final out = StringBuffer();
+  void writeOut(String text) {
+    if (text.isEmpty) return;
+    out.write(text);
+    lastOutChar = text[text.length - 1];
+  }
+
   while (cursor < line.length) {
     final match = _bareCommand.firstMatch(line.substring(cursor));
     if (match == null) break;
     final start = cursor + match.start;
     var end = cursor + match.end;
-    out.write(line.substring(cursor, start));
+    writeOut(line.substring(cursor, start));
     final name = match[1];
     if (name == r'\') {
-      out.write('\n');
+      writeOut('\n');
       cursor = end;
+      prevConvertedEnd = -1;
+      prevEndedWithAlphaWord = false;
       continue;
     }
-    if (match[3] != null) {
-      final afterScripts = _scriptsEnd(line, start + match[2]!.length);
+    final scriptBase = match[2] ?? match[4];
+    final scriptPart = match[3] ?? match[5];
+    if (scriptPart != null) {
+      final afterScripts = _scriptsEnd(line, start + scriptBase!.length);
       if (afterScripts > end) {
         end = afterScripts;
       } else if (line[end - 1] == '_' || line[end - 1] == '^') {
-        out.write(line.substring(start, end));
+        writeOut(line.substring(start, end));
         cursor = end;
+        prevConvertedEnd = -1;
+        prevEndedWithAlphaWord = false;
         continue;
       }
     }
-    if (match[4] != null) {
+    if (match[6] != null) {
       final after = _argumentEnd(line, start);
       if (after > start &&
           after < line.length &&
@@ -264,8 +304,10 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       final arity = conversion?.packages.commandArity(name) ?? _commandArity(name);
       if (arity > 0 &&
           RegExp(r'\s+[a-zA-Z]').matchAsPrefix(line, end) != null) {
-        out.write(line.substring(start, end));
+        writeOut(line.substring(start, end));
         cursor = end;
+        prevConvertedEnd = -1;
+        prevEndedWithAlphaWord = false;
         continue;
       }
       end = _commandEnd(line, end, name, arity, conversion?.packages);
@@ -273,15 +315,50 @@ String _convertBareTokens(String line, _Conversion? conversion) {
     final raw = line.substring(start, end);
     final value = (conversion?.formula ?? _formula)(raw);
     if (value == null) {
-      out.write(raw);
+      writeOut(raw);
+      prevConvertedEnd = -1;
+      prevEndedWithAlphaWord = false;
+    } else if (name != null &&
+        value == ' ' &&
+        (_thinSpaceCommands.contains(name) ||
+            _wideSpaceCommands.contains(name))) {
+      final prevSpace = lastOutChar == ' ' || lastOutChar == '\t';
+      final nextSpace = end < line.length && (line[end] == ' ' || line[end] == '\t');
+      if (_thinSpaceCommands.contains(name)) {
+        if (prevSpace && nextSpace) {
+          end++;
+        } else if (!prevSpace && !nextSpace) {
+          writeOut(' ');
+        }
+      } else {
+        if (!prevSpace || !nextSpace) {
+          writeOut(' ');
+        }
+      }
+      prevConvertedEnd = -1;
+      prevEndedWithAlphaWord = false;
     } else {
       final operand = const {'frac', 'dfrac', 'tfrac', 'sqrt'}.contains(name) ||
-          (match[3] != null && (value.contains('^(') || value.contains('_(')));
-      out.write(operand ? groupDivisionOperand(line, start, end, value) : value);
+          (scriptPart != null && (value.contains('^(') || value.contains('_(')));
+      final rendered =
+          operand ? groupDivisionOperand(line, start, end, value) : value;
+      if (prevConvertedEnd == start &&
+          prevEndedWithAlphaWord &&
+          name != null &&
+          RegExp(r'^[a-zA-Z]+$').hasMatch(name) &&
+          RegExp(r'^[a-zA-Z]').hasMatch(rendered)) {
+        writeOut(' ');
+      }
+      writeOut(rendered);
+      prevConvertedEnd = end;
+      prevEndedWithAlphaWord =
+          name != null &&
+          RegExp(r'^[a-zA-Z]{2,}$').hasMatch(name) &&
+          RegExp(r'[a-zA-Z]$').hasMatch(rendered);
     }
     cursor = end;
   }
-  out.write(line.substring(cursor));
+  writeOut(line.substring(cursor));
   return out.toString();
 }
 

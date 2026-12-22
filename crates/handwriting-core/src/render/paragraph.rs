@@ -10,6 +10,7 @@ pub(super) struct ParagraphLayout<'a> {
     continuation: f32,
     group_start: usize,
     section_line_start: usize,
+    bullet_indent: f32,
 }
 
 impl<'a> ParagraphLayout<'a> {
@@ -21,6 +22,7 @@ impl<'a> ParagraphLayout<'a> {
             continuation: left,
             group_start: 0,
             section_line_start: 0,
+            bullet_indent: 0.,
         }
     }
 
@@ -53,8 +55,32 @@ impl<'a> ParagraphLayout<'a> {
         } else {
             let style = homework::paragraph(&self.units[i..], p.font_size);
             let available = self.right - p.left_margin;
+            let starts_with_space = matches!(node, Node::Char(c) if c.is_whitespace());
+            let starts_with_closing_phrase =
+                matches!(self.units[i].first(), Some(Node::Char('证' | '故' | '综')));
+            match style.kind {
+                homework::ParagraphKind::Bullet if !indent_first => {
+                    self.bullet_indent = style.indent.min(available * 0.15);
+                }
+                homework::ParagraphKind::Heading
+                | homework::ParagraphKind::SubItem
+                | homework::ParagraphKind::Solution => {
+                    self.bullet_indent = 0.;
+                }
+                homework::ParagraphKind::Body if starts_with_closing_phrase => {
+                    self.bullet_indent = 0.;
+                }
+                _ => {}
+            }
             let indent = if indent_first {
                 (2. * p.font_size).min(available - p.font_size)
+            } else if style.kind == homework::ParagraphKind::Derivation {
+                (self.bullet_indent + style.indent).min(available * 0.18)
+            } else if style.kind == homework::ParagraphKind::Body
+                && self.bullet_indent > 0.
+                && !starts_with_space
+            {
+                self.bullet_indent
             } else {
                 style.indent.min(available * 0.15)
             };
@@ -72,7 +98,7 @@ impl<'a> ParagraphLayout<'a> {
                 } else {
                     glyphs.unit(&prefix, p.font_size, i)?.advance + p.word_spacing
                 };
-                p.left_margin + indent + hanging.min(available * 0.25)
+                p.left_margin + indent + hanging.min(available * 0.20)
             };
             pages.x = p.left_margin + indent;
             if style.gap_before {
@@ -80,6 +106,7 @@ impl<'a> ParagraphLayout<'a> {
                     && pages.dirty
                     && i >= 2
                     && !matches!(self.units[i - 2][0], Node::Newline | Node::Break)
+                    && pages.y < pages.previous_bottom + p.line_spacing * 1.4
                 {
                     pages.y += p.line_spacing;
                 }
@@ -113,12 +140,17 @@ impl<'a> ParagraphLayout<'a> {
 
         if p.layout_style == LayoutStyle::Homework {
             if !pages.line.is_empty() && x + footprint > right {
-                pages.homework_wrap(self.continuation, right)?;
-                if !pages.line.is_empty() && pages.x + glyph.right() as f32 > right {
+                if matches!(self.units[i], [Node::Char(' ' | '\t')]) {
+                    pages.x = right;
+                    return Ok(None);
+                }
+                pages.homework_wrap(self.continuation, right, footprint)?;
+                x = origin(pages.x);
+                if !pages.line.is_empty() && x + footprint > right {
                     pages.finish_line()?;
                     pages.x = self.continuation;
+                    x = origin(pages.x);
                 }
-                x = origin(pages.x);
             }
         } else {
             if pages.line.is_empty() || units::starts_wrap_group(self.units, i) {
@@ -189,19 +221,46 @@ impl<'a> ParagraphLayout<'a> {
 
 impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
     // 2026-10-24：将末尾短语整体移至续行，已渲染的结构化公式保持原子性。
-    fn homework_wrap(&mut self, continuation: f32, right: f32) -> Result<()> {
-        let cutoff = self.p.left_margin + (right - self.p.left_margin) * 0.4;
-        let split = self
-            .line
-            .iter()
-            .enumerate()
-            .rev()
-            .find(|(i, u)| u.break_after && *i + 1 < self.line.len() && u.x as f32 >= cutoff)
-            .map(|(i, _)| i + 1);
+    // 优先在子句标点或中文/词边界断行，仅在单个公式过长时才在运算关系符号处拆行。
+    fn homework_wrap(&mut self, continuation: f32, right: f32, next_width: f32) -> Result<()> {
+        let body = (right - self.p.left_margin).max(1.);
+        let line_budget = (right - continuation).max(1.);
+        let fits_with_next = |at: usize| {
+            let trimmed = self.line[at..]
+                .iter()
+                .position(|u| !matches!(u.letter, Some(c) if c.is_whitespace()))
+                .map(|offset| at + offset);
+            trimmed.is_some_and(|first_idx| {
+                let tail_width = (self.x - self.line[first_idx].x as f32).max(0.);
+                tail_width + next_width <= line_budget
+            })
+        };
+        let find_break = |min_priority: homework::BreakPriority, ratio: f32| {
+            let cutoff = self.p.left_margin + body * ratio;
+            self.line
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(i, u)| {
+                    u.break_after >= min_priority
+                        && *i + 1 < self.line.len()
+                        && u.x as f32 >= cutoff
+                        && fits_with_next(i + 1)
+                })
+                .map(|(i, _)| i + 1)
+        };
+        let split = find_break(homework::BreakPriority::Clause, 0.35)
+            .or_else(|| find_break(homework::BreakPriority::Word, 0.45))
+            .or_else(|| find_break(homework::BreakPriority::Math, 0.35));
         self.wrap_at(split, continuation)
     }
     fn wrap_at(&mut self, split: Option<usize>, continuation: f32) -> Result<()> {
         let mut tail = split.map(|at| self.line.split_off(at)).unwrap_or_default();
+        if self.p.layout_style == LayoutStyle::Homework {
+            while matches!(tail.first().and_then(|u| u.letter), Some(c) if c.is_whitespace()) {
+                tail.remove(0);
+            }
+        }
         let old_cursor = self.x;
         self.finish_line()?;
         if let Some(first) = tail.first() {

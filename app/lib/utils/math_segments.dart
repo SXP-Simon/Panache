@@ -1,3 +1,5 @@
+import 'markdown_literals.dart';
+
 class MathSegment {
   const MathSegment(
     this.start,
@@ -323,11 +325,20 @@ class _LinkDelimiters {
     if (!image && text[start] != '[') return null;
     final bracket = nextBracket(start + (image ? 2 : 1));
     if (bracket == null) return null;
+    if (!image && text.substring(start + 1, bracket).contains('\n')) {
+      return null;
+    }
     var end = bracket + 1;
     if (end < text.length && text[end] == '(') {
-      end = _index.ends[end] ?? text.length;
+      final close = _index.ends[end];
+      if (!image) {
+        if (close == null) return null;
+        final dest = text.substring(end + 1, close - 1);
+        if (!isMarkdownLinkDestination(dest)) return null;
+      }
+      end = close ?? text.length;
     }
-    return image || text[end - 1] == ')' ? end : null;
+    return image || (end > bracket + 1 && text[end - 1] == ')') ? end : null;
   }
 }
 

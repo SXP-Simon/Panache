@@ -197,6 +197,37 @@ Iterable<(RegExpMatch, RegExpMatch)> _pairedRuns(List<RegExpMatch> runs) sync* {
   return (text: result.toString(), restore: values.restore);
 }
 
+/// True when `(...)` after `[...]` looks like a Markdown link target rather
+/// than a parenthesized question number or math factor such as `(7)` or `(x+1)`.
+bool isMarkdownLinkDestination(String destination) {
+  var target = destination.trim();
+  if (target.isEmpty) return false;
+  if (target.startsWith('<') && target.endsWith('>') && target.length > 2) {
+    target = target.substring(1, target.length - 1).trim();
+  }
+  final titleBreak =
+      RegExp(r'''\s+(?:"[^"]*"|'[^']*')\s*$''').firstMatch(target);
+  if (titleBreak != null) {
+    target = target.substring(0, titleBreak.start).trim();
+  }
+  if (target.isEmpty || RegExp(r'\s').hasMatch(target)) return false;
+  if (RegExp(
+    r'^(?:(?:https?|ftp)://|mailto:|tel:|data:|img:|www\.|#|\.{1,2}/|/)',
+    caseSensitive: false,
+  ).hasMatch(target)) {
+    return true;
+  }
+  if (RegExp(r'[\\/]').hasMatch(target)) {
+    return RegExp(
+          r'(?:^|[\\/])[^\\/\s]+\.[a-zA-Z][a-zA-Z0-9]{0,9}(?:[?#].*)?$',
+        ).hasMatch(target) ||
+        RegExp(r'^[a-zA-Z0-9_.-]{2,}/').hasMatch(target);
+  }
+  return RegExp(
+    r'^[^\s()]+?\.[a-zA-Z][a-zA-Z0-9]{0,9}(?:[?#].*)?$',
+  ).hasMatch(target);
+}
+
 String stripMarkdownLinks(String source) {
   final output = StringBuffer();
   final closes = <int, int>{};
@@ -215,12 +246,15 @@ String stripMarkdownLinks(String source) {
     }
   }
   var cursor = 0;
-  for (final match in RegExp(r'!?\[([^\]\n]*)\]\(').allMatches(source)) {
+  for (final match in RegExp(r'(!?)\[([^\]\n]*)\]\(').allMatches(source)) {
     if (match.start < cursor) continue;
     final end = closes[match.end - 1];
     if (end == null) continue;
+    final isImage = match[1] == '!';
+    final dest = source.substring(match.end, end - 1);
+    if (!isImage && !isMarkdownLinkDestination(dest)) continue;
     output.write(source.substring(cursor, match.start));
-    output.write(match[1]);
+    output.write(match[2]);
     cursor = end;
   }
   output.write(source.substring(cursor));
