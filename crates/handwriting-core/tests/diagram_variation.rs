@@ -125,6 +125,7 @@ fn ink(
         fonts: font.clone(),
         limits: Limits::default(),
         background: None,
+        extra_backgrounds: Vec::new(),
         params: Parameters {
             width: Some(width),
             height: Some(680),

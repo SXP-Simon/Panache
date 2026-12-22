@@ -33,6 +33,7 @@ fn transparent_page_preserves_font_coverage_through_each_render_path() {
                 text: "湖".into(),
                 fonts: fonts.clone(),
                 background: None,
+                extra_backgrounds: Vec::new(),
                 limits: Limits::default(),
                 params: Parameters {
                     width: Some(320),

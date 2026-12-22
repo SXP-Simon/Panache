@@ -78,6 +78,7 @@ pub fn request(text: &str, fonts: &FontBook, size: f32, width: u32, grid: bool) 
         text: text.into(),
         fonts: fonts.clone(),
         background: None,
+        extra_backgrounds: Vec::new(),
         limits: Limits::default(),
         params: Parameters {
             font_size: size,

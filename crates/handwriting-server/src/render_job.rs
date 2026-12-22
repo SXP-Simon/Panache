@@ -93,10 +93,26 @@ impl Server {
                 Ok(None)
             }
         })?;
+        let background = files.remove("background_image").map(|f| f.bytes);
+        let mut indexed: Vec<(usize, Vec<u8>)> = Vec::new();
+        for (key, upload) in files {
+            if let Some(suffix) = key.strip_prefix("background_image_")
+                && let Ok(index) = suffix.parse::<usize>()
+                && index >= 1
+            {
+                indexed.push((index, upload.bytes));
+            }
+        }
+        indexed.sort_by_key(|(index, _)| *index);
+        if indexed.len() > 15 {
+            return Err(Error::new("upload_limit", "轮换底纸数量不能超过 16 张"));
+        }
+        let extra_backgrounds = indexed.into_iter().map(|(_, bytes)| bytes).collect();
         Ok(RenderRequest {
             text,
             params: p,
-            background: files.remove("background_image").map(|f| f.bytes),
+            background,
+            extra_backgrounds,
             fonts,
             limits: self.0.config.limits.clone(),
         })
