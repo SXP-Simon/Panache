@@ -30,6 +30,7 @@ pub struct RenderRequest {
     pub text: String,
     pub params: Parameters,
     pub background: Option<Vec<u8>>,
+    pub extra_backgrounds: Vec<Vec<u8>>,
     pub fonts: FontBook,
     pub limits: Limits,
 }
@@ -73,8 +74,9 @@ struct Pages<'a, F>
 where
     F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>,
 {
-    // Transparent pages can start with a zeroed canvas of the same size.
-    background: Option<RgbaImage>,
+    // Transparent pages keep this empty and start each page with a zeroed canvas.
+    // Opaque pages cycle across `backgrounds[count % backgrounds.len()]`.
+    backgrounds: Vec<RgbaImage>,
     canvas: RgbaImage,
     ink_layer: Option<RgbaImage>,
     mask: GrayImage,
@@ -159,10 +161,11 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
             || self.count >= self.stop_after
             || (self.p.preview && !self.p.full_preview && !self.p.pdf_save);
         if !self.stopped {
-            self.canvas = self
-                .background
-                .clone()
-                .unwrap_or_else(|| RgbaImage::new(width, height));
+            self.canvas = if self.backgrounds.is_empty() {
+                RgbaImage::new(width, height)
+            } else {
+                self.backgrounds[self.count % self.backgrounds.len()].clone()
+            };
         }
         self.x = self.p.left_margin;
         self.y = self.p.top_margin + self.p.line_spacing;
@@ -421,6 +424,7 @@ fn render_planes(
     if p.fine_edit && p.fine_edits.as_ref().is_some_and(|edits| !edits.valid()) {
         return Err(Error::new("invalid_parameter", "fine_edits"));
     }
+    let mut extra_papers: Vec<RgbaImage> = Vec::new();
     let mut background = match (p.width, p.height) {
         (Some(w), Some(h)) => {
             p.validate(w, h, &r.limits)?;
@@ -440,6 +444,25 @@ fn render_planes(
             .to_rgba8();
             if transparent {
                 paper.as_mut().fill(0);
+            } else if !r.extra_backgrounds.is_empty() {
+                if r.extra_backgrounds.len() > 15 {
+                    return Err(Error::new("upload_limit", "轮换底纸数量不能超过 16 张"));
+                }
+                let (pw, ph) = paper.dimensions();
+                extra_papers.reserve(r.extra_backgrounds.len());
+                for raw in &r.extra_backgrounds {
+                    cancel.check()?;
+                    let mut extra = imaging::decode(raw, &r.limits)?.to_rgba8();
+                    if extra.dimensions() != (pw, ph) {
+                        extra = image::imageops::resize(
+                            &extra,
+                            pw,
+                            ph,
+                            image::imageops::FilterType::Lanczos3,
+                        );
+                    }
+                    extra_papers.push(extra);
+                }
             }
             paper
         }
@@ -462,13 +485,19 @@ fn render_planes(
         // The generated mask stores concentration, independent of the selected tint.
         layout.fill = [0, 0, 0, 255];
         if !transparent {
-            for pixel in background.pixels_mut() {
-                let opacity = u16::from(pixel[3]);
-                for channel in &mut pixel.0[..3] {
-                    *channel =
-                        ((u16::from(*channel) * opacity + 255 * (255 - opacity) + 127) / 255) as u8;
+            let flatten = |img: &mut RgbaImage| {
+                for pixel in img.pixels_mut() {
+                    let opacity = u16::from(pixel[3]);
+                    for channel in &mut pixel.0[..3] {
+                        *channel = ((u16::from(*channel) * opacity + 255 * (255 - opacity) + 127)
+                            / 255) as u8;
+                    }
+                    pixel[3] = 255;
                 }
-                pixel[3] = 255;
+            };
+            flatten(&mut background);
+            for extra in &mut extra_papers {
+                flatten(extra);
             }
         }
     }
@@ -527,14 +556,23 @@ fn render_planes(
     glyphs.written_kappas = matches!(edition, LayoutVersion::Fine25 | LayoutVersion::Fine28);
     glyphs.written_calculus = matches!(edition, LayoutVersion::Fine26 | LayoutVersion::Fine28);
     glyphs.slash_scripts = edition.slash_scripts();
+    let canvas = if transparent {
+        std::mem::take(&mut background)
+    } else {
+        background.clone()
+    };
+    let backgrounds = if transparent {
+        Vec::new()
+    } else {
+        let mut list = Vec::with_capacity(1 + extra_papers.len());
+        list.push(background);
+        list.extend(extra_papers);
+        list
+    };
     let mut pages = Pages {
-        canvas: if transparent {
-            std::mem::take(&mut background)
-        } else {
-            background.clone()
-        },
+        canvas,
         ink_layer: (p.ink_layers && !p.fine_edit).then(|| RgbaImage::new(w, h)),
-        background: (!transparent).then_some(background),
+        backgrounds,
         mask: if p.fine_edit {
             GrayImage::new(0, 0)
         } else {
@@ -875,7 +913,7 @@ mod ruled_tests {
             let cancel = Cancellation::default();
             let bg = blank_paper(180, 193, &p);
             let mut pages = Pages {
-                background: Some(bg.clone()),
+                backgrounds: vec![bg.clone()],
                 canvas: bg,
                 ink_layer: None,
                 mask: GrayImage::new(180, 193),
@@ -935,5 +973,65 @@ mod ruled_tests {
                 .unwrap();
             assert!(painted_top >= p.top_margin as u32);
         }
+    }
+
+    #[test]
+    fn extra_backgrounds_cycle_across_pages_and_resize_to_primary() {
+        let font_bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/font_assets/霞鹜文楷.ttf"
+        ))
+        .unwrap();
+        let fonts = FontBook::new(&font_bytes, &[]).unwrap();
+        let encode_solid = |w: u32, h: u32, rgba: [u8; 4]| {
+            let img = RgbaImage::from_pixel(w, h, image::Rgba(rgba));
+            crate::export::png(&img).unwrap()
+        };
+        let sheet0 = encode_solid(240, 220, [250, 220, 220, 255]);
+        let sheet1 = encode_solid(200, 180, [220, 250, 220, 255]); // deliberately different dims
+        let sheet2 = encode_solid(240, 220, [220, 220, 250, 255]);
+        let text = (1..=12)
+            .map(|n| format!("第{n}行内容"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let req = RenderRequest {
+            text,
+            params: Parameters {
+                width: None,
+                height: None,
+                font_size: 32.,
+                line_spacing: 50.,
+                top_margin: 30.,
+                bottom_margin: 30.,
+                left_margin: 30.,
+                right_margin: 30.,
+                preview: false,
+                strikethrough_probability: 0.,
+                ..Parameters::default()
+            },
+            background: Some(sheet0),
+            extra_backgrounds: vec![sheet1, sheet2],
+            fonts,
+            limits: Limits::default(),
+        };
+        let mut rendered = Vec::new();
+        render(&req, &Cancellation::default(), |_, img| {
+            rendered.push(img);
+            Ok(())
+        })
+        .unwrap();
+        assert!(
+            rendered.len() >= 4,
+            "expected >=4 pages, got {}",
+            rendered.len()
+        );
+        for page in &rendered {
+            assert_eq!(page.dimensions(), (240, 220));
+        }
+        // Corner (0, 0) is inside the margin so it carries each rotated sheet's exact tone.
+        assert_eq!(rendered[0][(0, 0)], image::Rgba([250, 220, 220, 255]));
+        assert_eq!(rendered[1][(0, 0)], image::Rgba([220, 250, 220, 255]));
+        assert_eq!(rendered[2][(0, 0)], image::Rgba([220, 220, 250, 255]));
+        assert_eq!(rendered[3][(0, 0)], image::Rgba([250, 220, 220, 255]));
     }
 }

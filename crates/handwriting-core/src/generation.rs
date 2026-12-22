@@ -45,8 +45,20 @@ pub fn generate(
     cancel.check()?;
     progress(Event::Rendering)?;
     cancel.check()?;
-    let camera =
-        export::CameraMetadata::from_paper(request.background.as_deref(), &request.params.camera)?;
+    let mut cameras = Vec::with_capacity(1 + request.extra_backgrounds.len());
+    cameras.push(export::CameraMetadata::from_paper(
+        request.background.as_deref(),
+        &request.params.camera,
+    )?);
+    if request.params.width.is_none() && request.params.height.is_none() {
+        for extra in &request.extra_backgrounds {
+            cameras.push(export::CameraMetadata::from_paper(
+                Some(extra.as_slice()),
+                &request.params.camera,
+            )?);
+        }
+    }
+    let camera_for = |index: usize| &cameras[index % cameras.len()];
     let finish_png = |image: image::RgbaImage| match request.params.png_finish {
         Some(finish) if finish.active() => finish.apply(&image, cancel),
         _ => Ok(image),
@@ -60,7 +72,7 @@ pub fn generate(
                     return Ok(());
                 }
                 cancel.check()?;
-                let bytes = camera.png(&finish_png(image)?)?;
+                let bytes = camera_for(index).png(&finish_png(image)?)?;
                 cancel.check()?;
                 emit(if target.is_some() { 0 } else { index }, bytes)?;
                 progress(Event::PageReady(index + 1))?;
@@ -97,6 +109,7 @@ pub fn generate(
                             )?),
                         ),
                     };
+                let camera = camera_for(index);
                 emit(
                     if target.is_some() { 0 } else { index },
                     EncodedInkPage {
@@ -126,14 +139,14 @@ pub fn generate(
             progress(Event::Exporting)?;
             cancel.check()?;
             writer
-                .write_all(&pdf.finish_with_camera(&camera))
+                .write_all(&pdf.finish_with_camera(&cameras[0]))
                 .map_err(|e| Error::new("storage_failed", e.to_string()))?;
         }
         Output::Zip(writer) => {
             let mut zip = export::ZipExport::new(writer);
             render::render(request, cancel, |index, image| {
                 cancel.check()?;
-                zip.add_with_camera(index, &finish_png(image)?, &camera)?;
+                zip.add_with_camera(index, &finish_png(image)?, camera_for(index))?;
                 progress(Event::PageReady(index + 1))?;
                 cancel.check()
             })?;

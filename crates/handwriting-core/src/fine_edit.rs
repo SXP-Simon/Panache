@@ -523,6 +523,9 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
     ]);
     // Existing keys end in a boolean. Preserve them for old drafts, and keep
     // adjustments anchored to the glyph bounds of their original math style.
+    if p.math_pen_dynamics {
+        hash.update(b"math-pen-dynamics-1");
+    }
     if p.latin_flow > 0 {
         hash.update(b"latin-flow-1");
         hash.update([p.latin_flow]);

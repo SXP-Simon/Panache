@@ -222,6 +222,13 @@ void main() {
           await tester.tap(find.text(l.mathWritingLoose).last);
           await tester.pumpAndSettle();
           expect(settings.mathWritingStyle, MathWritingStyle.loose);
+          final pressure = find.text(l.mathPenDynamics);
+          await tester.ensureVisible(pressure);
+          await tester.pumpAndSettle();
+          expect(settings.mathPenDynamics, isFalse);
+          await tester.tap(pressure);
+          await tester.pumpAndSettle();
+          expect(settings.mathPenDynamics, isTrue);
           final layout = find.text(l.sizeSpacing);
           await tester.scrollUntilVisible(
             layout,

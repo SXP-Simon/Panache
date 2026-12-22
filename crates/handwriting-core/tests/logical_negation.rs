@@ -29,6 +29,7 @@ fn original_proof_renders_with_all_negations_in_both_layouts_and_bundled_fonts()
                 text: PROOF.into(),
                 fonts: fonts.clone(),
                 background: None,
+                extra_backgrounds: Vec::new(),
                 limits: Limits::default(),
                 params: Parameters {
                     layout_style: style,

@@ -1,6 +1,18 @@
 {
   "latinFlowLabel": "Letter & digit rhythm",
   "latinFlowHint": "Let English letters in a word or digits in a number share a slant and rhythm while varying repeated shapes. Try 45–65%, or set to 0 to turn off. Skipped in monospaced and grid layouts.",
+  "multiPaperAdd": "Add rotation sheet",
+  "multiPaperHint": "Upload 2–4 photos of the same notebook to cycle across exported pages so creases and lighting never look cloned.",
+  "multiPaperSheetLabel": "Sheet {index}",
+  "@multiPaperSheetLabel": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "multiPaperRemoveTooltip": "Remove sheet",
+  "multiPaperPrimaryChanged": "The next sheet is now your main paper. If its line positions differ, tap Align lines & area to adjust.",
   "hanVariationHint": "Vary the width and balance of parts within each Han character. Try 60%, or use 0 to keep the original shapes. Small characters change less.",
   "fontSpecimenLabel": "Live specimen",
   "fontSpecimenEdit": "Edit sample text",
@@ -561,6 +573,8 @@
   "fontAndLayout": "Font & layout",
   "fontChoices": "Font selection",
   "mathWritingStyle": "Math handwriting",
+  "mathPenDynamics": "Simulate pen pressure in math",
+  "mathPenDynamicsHint": "Drawn roots, integrals and other symbols settle lightly at turns and soften gently on lift-off like a gel pen. Font outlines stay unchanged.",
   "mathWritingNeat": "Neat",
   "mathWritingLoose": "Loose handwriting",
   "mathWritingStyleHint": "Choose Neat for a handout or Loose for scratch work. Use Ink effects to adjust stroke thickness for both text and math.",
