@@ -188,7 +188,7 @@ fn draw_paper_pattern(paper: &mut RgbaImage, p: &Parameters, pattern: PaperPatte
 
 pub(crate) mod coverage;
 mod text;
-pub(super) use text::perturb;
+pub(super) use text::{perturb, perturb_with_motion};
 
 mod rigid;
 pub(super) use rigid::{RigidPlacement, legacy_paint_math_unit, paint_math_unit};

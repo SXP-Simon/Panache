@@ -25,6 +25,7 @@ fn request(text: &str, style: LayoutStyle, width: u32) -> RenderRequest {
         text: text.into(),
         fonts: FontBook::from_fonts(font, vec![]),
         background: None,
+        extra_backgrounds: Vec::new(),
         limits: Limits::default(),
         params: Parameters {
             layout_style: style,

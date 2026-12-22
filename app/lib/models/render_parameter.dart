@@ -132,6 +132,13 @@ const parameters = [
     maximum: 100,
   ),
   Parameter(
+    'latin_flow',
+    '英数字书写节奏（%）',
+    'Letter and digit rhythm (%)',
+    0,
+    maximum: 100,
+  ),
+  Parameter(
     'line_start_drift',
     '行首微偏移（%）',
     'Line-start drift (%)',

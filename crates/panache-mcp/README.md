@@ -46,6 +46,18 @@ cargo build --locked --release -p panache-mcp
 
 开发构建从仓库读取字体和生成的 `app/web/prepare-text-worker.js`。移动可执行文件时，可将 `font_assets/` 和 `prepare-text-worker.js` 放在程序旁，或用 `PANACHE_FONT_DIR`、`PANACHE_MARKDOWN_WORKER` 指定位置。字体保留各自的[许可记录](../../assets/licenses/FONT-LICENSES.md)。
 
+### 英数字书写节奏
+
+保存稿件后，用 `tune_handwriting` 传入 `changes={"latin_flow":65}`，在 `describe_controls(group="variation")` 中查看强度。参数为 0 到 100 的整数，默认 0，关闭后恢复原效果。
+固定种子，比较 `little letter 2026 2026` 中相邻字母的倾斜和重复数字的字形。仅作用于正文中的独立 ASCII 字母和数字。空格、标点和英数切换会打断节奏。等宽和方格排版、分式内部和上下标组合保持原样。
+
+下图使用相同文本、字体和随机种子。英文保留位置和旋转扰动，数字关闭这两项扰动，便于观察字形。
+
+| 样例 | 关闭 | 65% |
+| --- | --- | --- |
+| Handlee | ![英文原样](../../docs/assets/images/latin-flow-letters-0.png) | ![英文节奏](../../docs/assets/images/latin-flow-letters-65.png) |
+| 神韵英子楷书 | ![数字原样](../../docs/assets/images/latin-flow-digits-0.png) | ![数字节奏](../../docs/assets/images/latin-flow-digits-65.png) |
+
 ### 汉字结构变化
 
 保存稿件后，在 `describe_controls(group="variation")` 查看 `han_variation`。

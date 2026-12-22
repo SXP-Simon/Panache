@@ -4,6 +4,7 @@ import 'package:handwriting_app/models/settings.dart';
 void main() {
   for (final key in [
     'han_variation',
+    'latin_flow',
     'line_start_drift',
     'line_ink_variation',
   ]) {

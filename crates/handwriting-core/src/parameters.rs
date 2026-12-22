@@ -96,6 +96,9 @@ pub struct Parameters {
     /// Internal balance of standalone Han characters, in percent.
     #[serde(default)]
     pub han_variation: u8,
+    /// Shape and movement of standalone ASCII letters and digits, in percent.
+    #[serde(default)]
+    pub latin_flow: u8,
     /// Gentle correlated horizontal drift of line starts across a page, in percent.
     #[serde(default)]
     pub line_start_drift: u8,
@@ -176,6 +179,7 @@ impl Default for Parameters {
             perturb_y_sigma: 3.,
             perturb_theta_sigma: 0.05,
             han_variation: 0,
+            latin_flow: 0,
             line_start_drift: 0,
             line_ink_variation: 0,
             strikethrough_probability: 0.005,
@@ -245,6 +249,7 @@ impl Parameters {
             perturb_y_sigma,
             perturb_theta_sigma,
             han_variation,
+            latin_flow,
             line_start_drift,
             line_ink_variation,
             strikethrough_probability,
@@ -460,6 +465,12 @@ impl Parameters {
                 format!("预览页码（{page}）超出上限（最多 {} 页）", limits.max_pages),
             ));
         }
+        if self.latin_flow > 100 {
+            return Err(Error::new(
+                "invalid_parameter",
+                "英数字书写节奏必须在 0 到 100 之间",
+            ));
+        }
         if self.han_variation > 100 {
             return Err(Error::new(
                 "invalid_parameter",
@@ -634,6 +645,7 @@ fn field_label(key: &str) -> &str {
         "perturb_y_sigma" => "垂直扰动",
         "perturb_theta_sigma" => "旋转扰动",
         "han_variation" => "汉字结构变化",
+        "latin_flow" => "英数字书写节奏",
         "line_start_drift" => "行首偏移",
         "line_ink_variation" => "行间墨色起伏",
         "strikethrough_probability" => "删除线概率",
@@ -772,6 +784,24 @@ mod tests {
             Parameters::from_form(&form).unwrap_err().code,
             "invalid_parameter"
         );
+    }
+
+    #[test]
+    fn latin_flow_updates_fine_edit_layout_key_only_when_enabled() {
+        let off = Parameters::default();
+        let on_45 = Parameters {
+            latin_flow: 45,
+            ..Parameters::default()
+        };
+        let on_65 = Parameters {
+            latin_flow: 65,
+            ..Parameters::default()
+        };
+        let k_off = crate::fine_edit::document_key("Hello 2026", &off);
+        let k_45 = crate::fine_edit::document_key("Hello 2026", &on_45);
+        let k_65 = crate::fine_edit::document_key("Hello 2026", &on_65);
+        assert_ne!(k_off, k_45);
+        assert_ne!(k_45, k_65);
     }
 
     #[test]
