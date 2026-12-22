@@ -116,15 +116,18 @@ pub(super) fn slash_fraction(
     depth: usize,
     slash_scripts: SlashScripts,
 ) -> Option<(Node, usize)> {
-    if token(chars[start]) && start > 0 && token(chars[start - 1]) {
+    if slash_token(chars[start], slash_scripts)
+        && start > 0
+        && slash_token(chars[start - 1], slash_scripts)
+    {
         return None;
     }
-    let (numerator, slash) = operand(chars, pairs, start)?;
+    let (numerator, slash) = operand(chars, pairs, start, slash_scripts)?;
     if chars.get(slash) != Some(&'/') {
         return None;
     }
     let denominator_start = slash + 1;
-    let (mut denominator, mut end) = operand(chars, pairs, denominator_start)?;
+    let (mut denominator, mut end) = operand(chars, pairs, denominator_start, slash_scripts)?;
     if chars[denominator_start] != '('
         && chars.get(end) == Some(&'(')
         && let Some(close) = pairs[end]
@@ -132,7 +135,10 @@ pub(super) fn slash_fraction(
         end = close + 1;
         denominator = &chars[denominator_start..end];
     }
-    if slash_scripts == SlashScripts::Denominator {
+    if matches!(
+        slash_scripts,
+        SlashScripts::Denominator | SlashScripts::NonCjkDenominator
+    ) {
         let operand_end = end;
         loop {
             if chars.get(end).is_some_and(|&c| script_char(c).is_some()) {
@@ -160,15 +166,23 @@ pub(super) fn slash_fraction(
     ))
 }
 
+fn slash_token(c: char, slash_scripts: SlashScripts) -> bool {
+    token(c) && !(slash_scripts == SlashScripts::NonCjkDenominator && super::is_cjk_prose_char(c))
+}
+
 fn operand<'a>(
     chars: &'a [char],
     pairs: &[Option<usize>],
     start: usize,
+    slash_scripts: SlashScripts,
 ) -> Option<(&'a [char], usize)> {
     if chars.get(start) == Some(&'(') {
         let close = pairs[start]?;
         return Some((&chars[start + 1..close], close + 1));
     }
-    let count = chars[start..].iter().take_while(|&&c| token(c)).count();
+    let count = chars[start..]
+        .iter()
+        .take_while(|&&c| slash_token(c, slash_scripts))
+        .count();
     (count > 0).then_some((&chars[start..start + count], start + count))
 }

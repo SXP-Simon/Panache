@@ -174,6 +174,7 @@ impl Adjustments {
 // Fine26 writes nabla, partial and h-bar on the paper pen's baseline.
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
+// Fine29 keeps Fine28's feature set and enables NonCjkDenominator slash parsing.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -203,6 +204,7 @@ pub(crate) enum LayoutVersion {
     Fine26,
     Fine27,
     Fine28,
+    Fine29,
 }
 
 impl LayoutVersion {
@@ -237,6 +239,7 @@ impl LayoutVersion {
             Self::Fine26 => b"panache-fine-26\0",
             Self::Fine27 => b"panache-fine-27\0",
             Self::Fine28 => b"panache-fine-28\0",
+            Self::Fine29 => b"panache-fine-29\0",
         }
     }
 
@@ -273,6 +276,7 @@ impl LayoutVersion {
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
+                Self::Fine29,
                 Self::Fine28,
                 Self::Fine27,
                 Self::Fine26,
@@ -347,6 +351,9 @@ impl LayoutVersion {
                     edition = edition.with_feature(Self::Fine27);
                 }
             }
+            if cjk_slash_changes(&prepared, &nodes) {
+                edition = edition.with_feature(Self::Fine29);
+            }
             if edition >= Self::Fine22 {
                 return edition;
             }
@@ -367,7 +374,9 @@ impl LayoutVersion {
     // Preserve standalone keys. A second distinct feature needs a combined key,
     // otherwise an older saved edit could silently switch parsers or glyphs.
     fn with_feature(self, feature: Self) -> Self {
-        if self < Self::Fine22 || self == feature {
+        if self == Self::Fine29 || feature == Self::Fine29 {
+            Self::Fine29
+        } else if self < Self::Fine22 || self == feature {
             feature
         } else {
             Self::Fine28
@@ -397,7 +406,9 @@ impl LayoutVersion {
     }
 
     pub(crate) fn slash_scripts(self) -> crate::text::SlashScripts {
-        if self >= Self::Fine21 {
+        if self >= Self::Fine29 {
+            crate::text::SlashScripts::NonCjkDenominator
+        } else if self >= Self::Fine21 {
             crate::text::SlashScripts::Denominator
         } else {
             crate::text::SlashScripts::Legacy
@@ -421,6 +432,23 @@ fn circuit_labels(circuit: &crate::text::circuit::Circuit) -> impl Iterator<Item
                 .flat_map(|segment| &segment.labels)
                 .map(|label| label.text.as_str()),
         )
+}
+
+fn cjk_slash_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
+    use crate::text::{self as parser, Node, SlashScripts};
+    let escaped = text.contains('⟦') && text.contains(r"\u");
+    let candidate =
+        escaped || (has_compact_slash(text) && text.chars().any(parser::is_cjk_prose_char));
+    (candidate && nodes != parser::parse_with_slash_scripts(text, SlashScripts::Denominator))
+        || nodes.iter().any(|node| match node {
+            Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
+                has_compact_slash(label)
+                    && label.chars().any(parser::is_cjk_prose_char)
+                    && parser::parse(label)
+                        != parser::parse_with_slash_scripts(label, SlashScripts::Denominator)
+            }),
+            _ => false,
+        })
 }
 
 fn slash_scripts_change(text: &str, nodes: &[crate::text::Node]) -> bool {
@@ -547,6 +575,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine26,
             LayoutVersion::Fine27,
             LayoutVersion::Fine28,
+            LayoutVersion::Fine29,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -579,6 +608,150 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
 #[cfg(test)]
 mod layout_version_tests {
     use super::*;
+
+    #[test]
+    fn cjk_slash_guards_prose_while_preserving_fractions_and_old_drafts() {
+        use crate::text::{Node, SlashScripts, parse};
+        fn count_fractions(nodes: &[Node]) -> usize {
+            nodes
+                .iter()
+                .map(|n| match n {
+                    Node::Fraction(a, b) => 1 + count_fractions(a) + count_fractions(b),
+                    Node::Radical(a, b) => count_fractions(a) + count_fractions(b),
+                    Node::Scripts { upper, lower } => {
+                        count_fractions(upper) + count_fractions(lower)
+                    }
+                    Node::Accent(body, _) | Node::Boxed { body, .. } => count_fractions(body),
+                    Node::Arrow(arrow) => {
+                        count_fractions(&arrow.above) + count_fractions(&arrow.below)
+                    }
+                    Node::Stack { base, above, below } => {
+                        count_fractions(base) + count_fractions(above) + count_fractions(below)
+                    }
+                    Node::Table(table) => table
+                        .rows
+                        .iter()
+                        .flat_map(|row| row.iter())
+                        .map(|cell| count_fractions(cell))
+                        .sum(),
+                    Node::Circuit(_) => 0,
+                    _ => 0,
+                })
+                .sum()
+        }
+
+        for prose in [
+            "烯烃/炔烃加成与自由基取代机理",
+            "输入/输出",
+            "输入/输出/关闭",
+            "10元/kg",
+            "60km/小时",
+            "（路程）/（时间）",
+            "ａ/ｂ",
+            "１/２",
+        ] {
+            assert_eq!(count_fractions(&parse(prose)), 0, "{prose}");
+        }
+        for (expr, expected) in [
+            ("(路程)/(时间)", 1),
+            ("(路程)/(时间)ᵢ", 1),
+            ("(路程)/(时间)^(2)", 1),
+            ("斜率为1/2，求x/2的值", 2),
+            ("系数为x/2", 1),
+            ("V/R的比值", 1),
+            ("a/b/c", 1),
+        ] {
+            assert_eq!(count_fractions(&parse(expr)), expected, "{expr}");
+        }
+
+        let mut p = Parameters {
+            fine_edit: true,
+            ..Parameters::default()
+        };
+        assert!(LayoutVersion::for_document("输入/输出", &p) == LayoutVersion::Fine29);
+        assert!(LayoutVersion::for_document("输入/输出 ⇌ ∂", &p) == LayoutVersion::Fine29);
+        assert!(LayoutVersion::for_document("纯文本测试", &p) == LayoutVersion::Fine11);
+        assert!(LayoutVersion::for_document("指数 ½，正文 a/b", &p) == LayoutVersion::Fine21);
+        assert!(LayoutVersion::for_document("m/s²", &p) == LayoutVersion::Fine21);
+        assert!(
+            LayoutVersion::for_document("输入/输出", &p).slash_scripts()
+                == SlashScripts::NonCjkDenominator
+        );
+        for nested in [
+            r#"⟦ matrix: "\u8f93\u5165\u002f\u8f93\u51fa" ; "a" ⟧"#,
+            r#"⟦ stack: "输入/输出" ; above="上/下" ⟧"#,
+            r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{输入/输出};\end{circuitikz}",
+        ] {
+            assert!(
+                LayoutVersion::for_document(nested, &p) == LayoutVersion::Fine29,
+                "{nested}"
+            );
+        }
+        for (extra, old_feature) in [
+            ("⇌⇋", LayoutVersion::Fine22),
+            (
+                r"\begin{circuitikz}\draw (0,0) to[voltmeter] (2,0);\end{circuitikz}",
+                LayoutVersion::Fine23,
+            ),
+            (
+                r"\begin{circuitikz}[flowchart]\draw (0,0) node[ellipse]{开始};\end{circuitikz}",
+                LayoutVersion::Fine24,
+            ),
+            ("κϰ", LayoutVersion::Fine25),
+            ("∂ℏ∇", LayoutVersion::Fine26),
+            (
+                r"\begin{circuitikz}\draw[domain=-1:1] plot (\x,{\x^2});\end{circuitikz}",
+                LayoutVersion::Fine27,
+            ),
+        ] {
+            let combined = format!("输入/输出\n{extra}");
+            assert!(
+                LayoutVersion::for_document(&combined, &p) == LayoutVersion::Fine29,
+                "{combined}"
+            );
+            let mut replay = p.clone();
+            replay.fine_edits = Some(Adjustments {
+                key: layout_key(&combined, &replay, old_feature.prefix()),
+                glyphs: vec![],
+            });
+            assert!(
+                LayoutVersion::for_document(&combined, &replay) == old_feature,
+                "{combined}"
+            );
+        }
+        for (old, expected_mode) in [
+            (LayoutVersion::Fine11, SlashScripts::Legacy),
+            (LayoutVersion::Fine21, SlashScripts::Denominator),
+            (LayoutVersion::Fine28, SlashScripts::Denominator),
+        ] {
+            p.fine_edits = Some(Adjustments {
+                key: layout_key("输入/输出", &p, old.prefix()),
+                glyphs: vec![],
+            });
+            let resolved = LayoutVersion::for_document("输入/输出", &p);
+            assert!(resolved == old);
+            assert!(resolved.slash_scripts() == expected_mode);
+        }
+        let mut loose = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Parameters::default()
+        };
+        assert!(LayoutVersion::for_document("输入/输出", &loose) == LayoutVersion::Fine29);
+        for (old, expected_mode) in [
+            (LayoutVersion::Fine19, SlashScripts::Legacy),
+            (LayoutVersion::Fine21, SlashScripts::Denominator),
+            (LayoutVersion::Fine28, SlashScripts::Denominator),
+        ] {
+            loose.fine_edits = Some(Adjustments {
+                key: layout_key("输入/输出", &loose, old.prefix()),
+                glyphs: vec![],
+            });
+            let resolved = LayoutVersion::for_document("输入/输出", &loose);
+            assert!(resolved == old);
+            assert!(resolved.slash_scripts() == expected_mode);
+        }
+    }
 
     #[test]
     fn mixed_layout_is_order_independent_and_repeated_features_keep_their_keys() {

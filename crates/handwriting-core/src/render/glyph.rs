@@ -158,7 +158,7 @@ impl<'a> Glyphs<'a> {
             written_harpoons: true,
             written_kappas: true,
             written_calculus: true,
-            slash_scripts: crate::text::SlashScripts::Denominator,
+            slash_scripts: crate::text::SlashScripts::NonCjkDenominator,
         }
     }
     pub(super) fn legacy_mask(&self) -> bool {
