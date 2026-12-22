@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- **黑板粗体 BMP 常用数集补字**：`FontBook::with_text_fallbacks` 与新增的 `with_request_fallbacks` 现在将 7 个 BMP 字母样符号（`ℂ ℍ ℕ ℙ ℚ ℝ ℤ`）与 19 个增补区黑板大写（`U+1D538`–`U+1D550`，跳过 6 个未分配空洞）共 26 个黑板粗体大写统一交由内部 AMS 子集 `HandwritingMathSymbols.ttf` 补字（仍优先保留用户所选主字体如 `悠哉手写体.ttf` 的已有可见字形）；这 7 个黑板字符本身不再在其余 8/9 随包字体（含 `李国夫手写体.ttf` 空轮廓 cmap 项）下绕过内部子集冷加载全部 4 个外部大字体（约 45.6 MiB），也消除 `ℙ`/`ℝ` 与 `𝔼`/`𝔻` 风格割裂。同时引入 `LayoutVersion::Fine29` 并接入 `handwriting-bridge`、`handwriting-server`、`panache-mcp`，保证已保存的 `Fine28` 及更早 `fine_edit` 精调草稿沿用原有回退字形与锚点。
+
 ## v1.28.0 (2026-12-22)
 
 ### 新手引导与实拍纸体验

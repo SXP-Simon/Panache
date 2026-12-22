@@ -174,6 +174,7 @@ impl Adjustments {
 // Fine26 writes nabla, partial and h-bar on the paper pen's baseline.
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
+// Fine29 keeps Fine28's features and routes BMP blackboard capitals to the embedded AMS subset.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -203,6 +204,7 @@ pub(crate) enum LayoutVersion {
     Fine26,
     Fine27,
     Fine28,
+    Fine29,
 }
 
 impl LayoutVersion {
@@ -237,6 +239,7 @@ impl LayoutVersion {
             Self::Fine26 => b"panache-fine-26\0",
             Self::Fine27 => b"panache-fine-27\0",
             Self::Fine28 => b"panache-fine-28\0",
+            Self::Fine29 => b"panache-fine-29\0",
         }
     }
 
@@ -273,6 +276,7 @@ impl LayoutVersion {
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
+                Self::Fine29,
                 Self::Fine28,
                 Self::Fine27,
                 Self::Fine26,
@@ -313,6 +317,11 @@ impl LayoutVersion {
         }
         if text.contains(['∇', '∂', 'ℏ']) || escaped(&["2207", "2202", "210f"]) {
             edition = edition.with_feature(Self::Fine26);
+        }
+        if text.contains(['ℂ', 'ℍ', 'ℕ', 'ℙ', 'ℚ', 'ℝ', 'ℤ'])
+            || escaped(&["2102", "210d", "2115", "2119", "211a", "211d", "2124"])
+        {
+            edition = edition.with_feature(Self::Fine29);
         }
         let may_have_diagram = text.contains(crate::text::circuit::BEGIN)
             && (text.contains("ammeter")
@@ -367,7 +376,9 @@ impl LayoutVersion {
     // Preserve standalone keys. A second distinct feature needs a combined key,
     // otherwise an older saved edit could silently switch parsers or glyphs.
     fn with_feature(self, feature: Self) -> Self {
-        if self < Self::Fine22 || self == feature {
+        if self == Self::Fine29 || feature == Self::Fine29 {
+            Self::Fine29
+        } else if self < Self::Fine22 || self == feature {
             feature
         } else {
             Self::Fine28
@@ -403,6 +414,17 @@ impl LayoutVersion {
             crate::text::SlashScripts::Legacy
         }
     }
+}
+
+pub(crate) fn uses_bmp_blackboard_subset(text: &str, p: &Parameters) -> bool {
+    !(p.fine_edit
+        && p.fine_edits.is_some()
+        && LayoutVersion::for_document(text, p) < LayoutVersion::Fine29)
+}
+
+#[cfg(test)]
+pub(crate) fn key_for_version(text: &str, p: &Parameters, version: LayoutVersion) -> String {
+    layout_key(text, p, version.prefix())
 }
 
 pub(crate) fn document_key(text: &str, p: &Parameters) -> String {
@@ -547,6 +569,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine26,
             LayoutVersion::Fine27,
             LayoutVersion::Fine28,
+            LayoutVersion::Fine29,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -622,6 +645,40 @@ mod layout_version_tests {
             });
             assert!(LayoutVersion::for_document(text, &loose) == old);
         }
+    }
+
+    #[test]
+    fn bmp_blackboard_selects_fine29_and_replays_old_drafts() {
+        use crate::MathWritingStyle::{Loose, Neat};
+        use LayoutVersion::*;
+        let cases = [
+            "ℂ ℍ ℕ ℙ ℚ ℝ ℤ",
+            r#"⟦ matrix: "\u211d" ; "\u2102" ⟧"#,
+            "⇌\n∂\nℝ",
+        ];
+        for (style, olds) in [
+            (Neat, [Fine11, Fine28].as_slice()),
+            (Loose, [Fine11, Fine19, Fine28].as_slice()),
+        ] {
+            for text in cases {
+                let mut p = Parameters {
+                    fine_edit: true,
+                    math_writing_style: style,
+                    ..Parameters::default()
+                };
+                assert!(LayoutVersion::for_document(text, &p) == Fine29, "{text}");
+                assert!(uses_bmp_blackboard_subset(text, &p), "{text}");
+                for &old in olds {
+                    p.fine_edits = Some(Adjustments {
+                        key: layout_key(text, &p, old.prefix()),
+                        glyphs: vec![],
+                    });
+                    assert!(LayoutVersion::for_document(text, &p) == old, "{text}");
+                    assert!(!uses_bmp_blackboard_subset(text, &p), "{text}");
+                }
+            }
+        }
+        assert!(LayoutVersion::for_document("x + y", &Parameters::default()) < Fine29);
     }
 
     #[test]

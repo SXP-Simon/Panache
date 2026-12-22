@@ -134,23 +134,91 @@ fn fallback_loading_is_lazy_ordered_and_keeps_selected_primary() {
 
 #[test]
 fn blackboard_capitals_have_real_ink_without_loading_large_handwriting_fonts() {
-    let text = "𝔸𝔹ℂ𝔻𝔼𝔽𝔾ℍ𝕀𝕁𝕂𝕃𝕄ℕ𝕆ℙℚℝ𝕊𝕋𝕌𝕍𝕎𝕏𝕐ℤ";
-    let book = FontBook::with_text_fallbacks(fonts()["云烟体.ttf"].clone(), text, |name| {
+    let text = BLACKBOARD_CAPITALS;
+    assert_eq!(text.chars().count(), 26);
+    assert_eq!(BTreeSet::from_iter(text.chars()).len(), 26);
+    let bmp = "ℂℍℕℙℚℝℤ";
+    for sample in [text, "ℝ", bmp, "ℝ𝔼", "⟦ ℝ | ℂ ; ── ; ℙ | ℤ ⟧"] {
+        let book = FontBook::with_text_fallbacks(fonts()["云烟体.ttf"].clone(), sample, |_| {
+            panic!(
+                "known internal blackboard capitals must not load large handwriting fonts: {sample}"
+            )
+        })
+        .unwrap();
+        for c in sample.chars().filter(|c| BLACKBOARD_CAPITALS.contains(*c)) {
+            assert!(
+                visible_glyph(book.for_char(c), c),
+                "blackboard {c} disappeared in {sample}"
+            );
+        }
+        if sample == "ℝ𝔼" {
+            assert!(std::ptr::eq(book.for_char('ℝ'), book.for_char('𝔼')));
+        }
+    }
+    // Primary font priority stays intact when the chosen font has visible BMP glyphs (悠哉手写体.ttf).
+    let youzai = fonts()["悠哉手写体.ttf"].clone();
+    let book = FontBook::with_text_fallbacks(youzai.clone(), bmp, |_| {
+        panic!("covered primary glyph must not load fallbacks")
+    })
+    .unwrap();
+    for c in bmp.chars() {
+        assert!(std::ptr::eq(book.for_char(c), youzai.as_ref()), "{c}");
+    }
+    // 李国夫手写体.ttf maps all 7 BMP blackboard chars to empty outlines, so all fall back internally.
+    let li_guofu = fonts()["李国夫手写体.ttf"].clone();
+    let book = FontBook::with_text_fallbacks(li_guofu.clone(), bmp, |_| {
+        panic!("empty primary outline must use internal AMS subset without loading large fonts")
+    })
+    .unwrap();
+    for c in bmp.chars() {
+        assert!(visible_glyph(book.for_char(c), c), "{c}");
+        assert!(!std::ptr::eq(book.for_char(c), li_guofu.as_ref()), "{c}");
+    }
+}
+
+#[test]
+fn request_fallbacks_isolate_legacy_bmp_blackboard_drafts() {
+    use crate::fine_edit::{Adjustments, LayoutVersion, document_key, key_for_version};
+    let bmp = "ℂℍℕℙℚℝℤ";
+    let primary = fonts()["云烟体.ttf"].clone();
+    let youzai = fonts()["悠哉手写体.ttf"].clone();
+    let mut params = Parameters {
+        fine_edit: true,
+        ..Parameters::default()
+    };
+    // New fine_edit document and saved Fine29 draft both avoid external font loads.
+    let fresh = FontBook::with_request_fallbacks(primary.clone(), bmp, &params, |_| {
+        panic!("new fine_edit document must use embedded AMS subset")
+    })
+    .unwrap();
+    params.fine_edits = Some(Adjustments {
+        key: document_key(bmp, &params),
+        glyphs: vec![],
+    });
+    let fine29 = FontBook::with_request_fallbacks(primary.clone(), bmp, &params, |_| {
+        panic!("Fine29 draft must use embedded AMS subset")
+    })
+    .unwrap();
+    for c in bmp.chars() {
+        assert!(std::ptr::eq(fresh.for_char(c), fine29.for_char(c)), "{c}");
+    }
+    // Legacy < Fine29 draft preserves external fallback resolution for BMP blackboard chars
+    // while keeping supplementary 𝔼 on the internal AMS subset.
+    let sample = "ℝ𝔼";
+    params.fine_edits = Some(Adjustments {
+        key: key_for_version(sample, &params, LayoutVersion::Fine11),
+        glyphs: vec![],
+    });
+    let mut loaded = Vec::new();
+    let legacy = FontBook::with_request_fallbacks(primary, sample, &params, |name| {
+        loaded.push(name.to_owned());
         Ok(fonts().get(name).cloned())
     })
     .unwrap();
-    for c in text.chars() {
-        assert!(
-            visible_glyph(book.for_char(c), c),
-            "blackboard {c} disappeared"
-        );
-    }
-    let only_expectation =
-        FontBook::with_text_fallbacks(fonts()["云烟体.ttf"].clone(), "𝔼", |_| {
-            panic!("a known internal math character must not load large handwriting fonts")
-        })
-        .unwrap();
-    assert!(visible_glyph(only_expectation.for_char('𝔼'), '𝔼'));
+    assert_eq!(loaded, FALLBACK_FONT_NAMES);
+    assert!(std::ptr::eq(legacy.for_char('ℝ'), youzai.as_ref()));
+    assert!(!std::ptr::eq(legacy.for_char('𝔼'), youzai.as_ref()));
+    assert!(visible_glyph(legacy.for_char('𝔼'), '𝔼'));
 }
 
 #[test]

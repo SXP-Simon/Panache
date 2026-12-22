@@ -16,6 +16,7 @@ pub const FALLBACK_FONT_NAMES: [&str; 4] = [
     "悠哉手写体.ttf",
 ];
 const CALLIGRAPHIC_CAPITALS: &str = "𝒜ℬ𝒞𝒟ℰℱ𝒢ℋℐ𝒥𝒦ℒℳ𝒩𝒪𝒫𝒬ℛ𝒮𝒯𝒰𝒱𝒲𝒳𝒴𝒵";
+const BLACKBOARD_CAPITALS: &str = "𝔸𝔹ℂ𝔻𝔼𝔽𝔾ℍ𝕀𝕁𝕂𝕃𝕄ℕ𝕆ℙℚℝ𝕊𝕋𝕌𝕍𝕎𝕏𝕐ℤ";
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -171,6 +172,27 @@ impl FontBook {
     pub fn with_text_fallbacks(
         primary: Arc<Font>,
         text: &str,
+        load: impl FnMut(&str) -> Result<Option<Arc<Font>>>,
+    ) -> Result<Self> {
+        Self::with_blackboard_mode(primary, text, true, load)
+    }
+    pub fn with_request_fallbacks(
+        primary: Arc<Font>,
+        text: &str,
+        params: &crate::Parameters,
+        load: impl FnMut(&str) -> Result<Option<Arc<Font>>>,
+    ) -> Result<Self> {
+        Self::with_blackboard_mode(
+            primary,
+            text,
+            crate::fine_edit::uses_bmp_blackboard_subset(text, params),
+            load,
+        )
+    }
+    fn with_blackboard_mode(
+        primary: Arc<Font>,
+        text: &str,
+        bmp_blackboard: bool,
         mut load: impl FnMut(&str) -> Result<Option<Arc<Font>>>,
     ) -> Result<Self> {
         let mut missing = rendered_characters(text);
@@ -205,11 +227,17 @@ impl FontBook {
             });
             fallbacks.push(font);
         }
-        if missing
-            .iter()
-            .any(|c| ('\u{1d538}'..='\u{1d551}').contains(c))
-        {
-            // 2026-10-15：此区段的黑板大写使用内部 AMS 子集，避免冷加载多个无此字形的大字体。
+        let is_blackboard = |c: char| {
+            if bmp_blackboard {
+                BLACKBOARD_CAPITALS.contains(c)
+            } else {
+                ('\u{1d538}'..='\u{1d551}').contains(&c)
+            }
+        };
+        if missing.iter().any(|c| is_blackboard(*c)) {
+            // 2026-10-15：7 个 BMP 字母样符号（ℂℍℕℙℚℝℤ）与 19 个增补区黑板大写
+            // （U+1D538–U+1D550，跳过 6 个未分配空洞）共 26 个均由内部 AMS 子集补字，
+            // 避免绕过子集冷加载多个大字体；< Fine29 旧精调稿保留原有回退行为。
             static MATH: OnceLock<std::result::Result<Arc<Font>, String>> = OnceLock::new();
             let font = MATH
                 .get_or_init(|| {
@@ -220,7 +248,7 @@ impl FontBook {
                 .map(Arc::clone)
                 .map_err(|message| Error::new("invalid_font", message.clone()))?;
             missing.retain(|c| {
-                if ('\u{1d538}'..='\u{1d551}').contains(c) && visible_glyph(&font, *c) {
+                if is_blackboard(*c) && visible_glyph(&font, *c) {
                     coverage.insert(*c, fallbacks.len() + 1);
                     false
                 } else {
