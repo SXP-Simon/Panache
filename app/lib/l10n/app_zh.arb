@@ -1,4 +1,6 @@
 {
+  "latinFlowLabel": "英数字书写节奏",
+  "latinFlowHint": "让同一个单词里的字母和连续数字有相近的倾斜与起伏，重复字形也不会一模一样。可从 45%–65% 试起，设为 0 关闭。等宽排版和方格纸上不生效。",
   "hanVariationHint": "汉字结构变化可微调偏旁宽窄与上下重心。试试 60%，设为 0 保留原字形。小字会自动减弱效果。",
   "fontSpecimenLabel": "实时笔迹样张",
   "fontSpecimenEdit": "编辑试写文字",

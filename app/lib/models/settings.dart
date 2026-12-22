@@ -401,6 +401,7 @@ class Settings {
     writingRhythm: writingRhythm,
     opticalSpacing: opticalSpacing,
     hanVariation: values['han_variation']!,
+    latinFlow: values['latin_flow']!,
   );
 
   /// Applies recommended layout and ink realism defaults for photographed
@@ -413,6 +414,7 @@ class Settings {
     writingRhythm = 40;
     opticalSpacing = 50;
     values['han_variation'] = '55';
+    values['latin_flow'] = '45';
   }
 
   void restorePhotoHomeworkSnapshot(PhotoHomeworkSnapshot snapshot) {
@@ -422,6 +424,7 @@ class Settings {
     writingRhythm = snapshot.writingRhythm;
     opticalSpacing = snapshot.opticalSpacing;
     values['han_variation'] = snapshot.hanVariation;
+    values['latin_flow'] = snapshot.latinFlow;
   }
 }
 
@@ -432,5 +435,6 @@ typedef PhotoHomeworkSnapshot = ({
   int writingRhythm,
   int opticalSpacing,
   String hanVariation,
+  String latinFlow,
 });
 
