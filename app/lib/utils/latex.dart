@@ -97,23 +97,41 @@ int _argumentEnd(String text, int start) {
   return token == null ? start : cursor + token[0]!.length;
 }
 
-String _bareText(String text, [_Conversion? conversion]) {
+String _bareText(
+  String text, [
+  _Conversion? conversion,
+  bool physicsNormalized = false,
+]) {
   final lines = text.split('\n');
   return [
     for (var i = 0; i < lines.length; i++)
-      _bareLine(lines[i], hasNextLine: i < lines.length - 1, conversion: conversion),
+      _bareLine(
+        lines[i],
+        hasNextLine: i < lines.length - 1,
+        conversion: conversion,
+        physicsNormalized: physicsNormalized,
+      ),
   ].join('\n');
 }
 
 final _lineBreak = RegExp(r'\\\\[ \t]*(?:\[[^\]]*\])?[ \t]*$');
 final _bareItemPrefix = RegExp(r'^([ \t]*\([0-9]+\)[ \t]+)(.+)$');
 
-String _bareLine(String line, {required bool hasNextLine, _Conversion? conversion}) {
+String _bareLine(
+  String line, {
+  required bool hasNextLine,
+  _Conversion? conversion,
+  bool physicsNormalized = false,
+}) {
   if (!withinMathBudget(line)) return line;
   // Keep all physics arguments in view before the generic token scanner.
-  if (RegExp(r'\\(?:dv|pdv|abs|norm)(?![A-Za-z])').hasMatch(line)) {
-    final normalized = normalizePhysicsLatex(line);
-    return normalized == line ? line : _bareText(normalized, conversion);
+  if (!physicsNormalized &&
+      RegExp(
+        r'\\(?:dv|pdv|abs|norm|braket|expval|ketbra|mel|matrixel|comm|acomm|va|vb|vu)(?![A-Za-z])',
+      ).hasMatch(line)) {
+    final normalized = tryNormalizePhysicsLatex(line);
+    if (normalized == null) return line;
+    if (normalized != line) return _bareText(normalized, conversion, true);
   }
   if (_lineBreak.hasMatch(line)) {
     final prefix = line.replaceFirst(_lineBreak, '');
