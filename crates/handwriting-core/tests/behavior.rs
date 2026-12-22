@@ -24,6 +24,7 @@ fn request(text: &str) -> RenderRequest {
         text: text.into(),
         fonts: FontBook::from_fonts(font, vec![]),
         background: None,
+        extra_backgrounds: Vec::new(),
         limits: Limits::default(),
         params: Parameters {
             font_size: 24.,

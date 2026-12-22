@@ -92,6 +92,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             text,
             fonts,
             background: Some(corrected),
+            extra_backgrounds: Vec::new(),
             limits: Limits::default(),
             params: Parameters {
                 width: None,

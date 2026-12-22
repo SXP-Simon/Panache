@@ -42,6 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             text: source.into(),
             fonts: fonts.clone(),
             background: None,
+            extra_backgrounds: Vec::new(),
             limits: Limits::default(),
             params: Parameters {
                 width: Some(1650),

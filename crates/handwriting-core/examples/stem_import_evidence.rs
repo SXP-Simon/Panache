@@ -54,6 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         params,
         fonts,
         background: None,
+        extra_backgrounds: Vec::new(),
         limits: Limits::default(),
     };
     let mut pages = Vec::new();

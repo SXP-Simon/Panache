@@ -24,6 +24,7 @@ fn page(source: &str, font: &FontBook, style: MathWritingStyle, size: f32) -> Rg
         text: source.into(),
         fonts: font.clone(),
         background: None,
+        extra_backgrounds: Vec::new(),
         limits: Limits::default(),
         params: Parameters {
             width: Some(900),
