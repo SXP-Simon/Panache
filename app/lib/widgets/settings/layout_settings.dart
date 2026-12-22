@@ -211,6 +211,17 @@ Widget fontSettings(
         if (value != null) settings.mathWritingStyle = value;
       }),
     ),
+    SwitchListTile(
+      key: const ValueKey('auto-math-stroke-weight'),
+      contentPadding: EdgeInsets.zero,
+      secondary: const Icon(Icons.line_weight_outlined),
+      title: Text(l.autoMathStrokeWeight),
+      subtitle: Text(l.autoMathStrokeWeightHint),
+      value: settings.autoMathStrokeWeight,
+      onChanged: fields.edited(
+        (enabled) => settings.autoMathStrokeWeight = enabled,
+      ),
+    ),
     if (showInkColor)
       Align(
         alignment: AlignmentDirectional.centerStart,
@@ -292,6 +303,17 @@ Widget layoutPresetSettings(
         style: Theme.of(context).textTheme.bodySmall,
       ),
     ),
+    if (settings.layoutStyle == 'homework')
+      SwitchListTile(
+        key: const ValueKey('align-homework-equations'),
+        contentPadding: EdgeInsets.zero,
+        title: Text(l.alignHomeworkEquations),
+        subtitle: Text(l.alignHomeworkEquationsHint),
+        value: settings.alignHomeworkEquations,
+        onChanged: fields.edited(
+          (enabled) => settings.alignHomeworkEquations = enabled,
+        ),
+      ),
   ], collapsible: false);
 }
 

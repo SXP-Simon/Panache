@@ -1,4 +1,10 @@
 {
+  "autoMathStrokeWeight": "数学笔画粗细自适应",
+  "autoMathStrokeWeightHint": "自动测量当前字体的真实笔画粗细来画根号、积分和分数线，换细字或粗字时公式不再违和。",
+  "smartStrikethrough": "自然手写涂改",
+  "smartStrikethroughHint": "只对普通正文涂改，避免划掉公式和数字；用同语种邻近错字与双斜线/Z 字涂抹替代生硬斜杠。",
+  "alignHomeworkEquations": "作业等号纵向对齐",
+  "alignHomeworkEquationsHint": "连续多步推导以等号（= / ≈ / ⇒）开头时，自动对齐到上一行等号位置，更像工整的数学作业。",
   "hanVariationHint": "汉字结构变化可微调偏旁宽窄与上下重心。试试 60%，设为 0 保留原字形。小字会自动减弱效果。",
   "fontSpecimenLabel": "实时笔迹样张",
   "fontSpecimenEdit": "编辑试写文字",

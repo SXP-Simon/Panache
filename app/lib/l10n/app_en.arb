@@ -1,4 +1,10 @@
 {
+  "autoMathStrokeWeight": "Adaptive math stroke weight",
+  "autoMathStrokeWeightHint": "Measure the active font's true stroke width for roots, integrals, and fraction bars so thin and bold fonts stay balanced.",
+  "smartStrikethrough": "Natural hand-drawn cross-out",
+  "smartStrikethroughHint": "Only cross out prose words (skipping digits and math), using nearby same-script mistakes and double-slash or Z-scribbles.",
+  "alignHomeworkEquations": "Align homework equations",
+  "alignHomeworkEquationsHint": "Line up multi-step derivation lines starting with =, ≈, or ⇒ under the previous line's relation sign.",
   "hanVariationHint": "Vary the width and balance of parts within each Han character. Try 60%, or use 0 to keep the original shapes. Small characters change less.",
   "fontSpecimenLabel": "Live specimen",
   "fontSpecimenEdit": "Edit sample text",
