@@ -94,4 +94,22 @@ void main() {
       r'参见 docs\readme.md、src/foo_bar 和 C:\new\alpha.txt',
     );
   });
+
+  test('非链接括号题号不被误当 Markdown 链接剥离，且清理行首复制的 [图片] 占位符', () {
+    expect(
+      cleanMarkdown(
+        '[图片]2. 已知 f(x)=1\n[图片](7) 求极限\n[图片](2) 计算\n[图片]\n[注](1) 说明\n[控制](https://x/Control_(theory)) 与 [文档](guide.md)',
+      ),
+      '2. 已知 f(x)=1\n(7) 求极限\n(2) 计算\n[注](1) 说明\n控制 与 文档',
+    );
+    expect(
+      convertLatex(cleanMarkdown(r'[图片](7) \lim\limits_{x\to 2}\frac{\cos\frac{\pi}{x}}{2-\sqrt{2x}}')),
+      '(7)lim_(x→2) (cos (π)/(x))/(2-√(2x))',
+    );
+    expect(
+      convertLatex(cleanMarkdown(r'系数 [\frac{1}{2}](x+1) 与 `[图片]` 原样')),
+      '系数 [½](x+1) 与 [图片] 原样',
+    );
+    expect(cleanMarkdown('`[图片]` 保留'), '[图片] 保留');
+  });
 }

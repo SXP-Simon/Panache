@@ -273,7 +273,8 @@ String _cleanLines(String source, String tableMode, bool english) {
     line = line
         .replaceFirst(RegExp(r'^\s*#{1,6}\s+'), '')
         .replaceFirst(RegExp(r'^\s*[-*+]\s+\[[ xX]\]\s+'), '')
-        .replaceFirst(RegExp(r'^\s*[-*+]\s+'), '');
+        .replaceFirst(RegExp(r'^\s*[-*+]\s+'), '')
+        .replaceFirst(RegExp(r'^\s*(?:\[图片\]\s*)+'), '');
     if (RegExp(r'^\s*([*_\-]\s*){3,}\s*$').hasMatch(line)) line = '---';
     output.add(line.trimRight());
   }
