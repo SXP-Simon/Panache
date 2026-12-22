@@ -11,6 +11,7 @@ pub(super) struct ParagraphLayout<'a> {
     group_start: usize,
     section_line_start: usize,
     bullet_indent: f32,
+    prev_relation_x: Option<f32>,
 }
 
 impl<'a> ParagraphLayout<'a> {
@@ -23,6 +24,46 @@ impl<'a> ParagraphLayout<'a> {
             group_start: 0,
             section_line_start: 0,
             bullet_indent: 0.,
+            prev_relation_x: None,
+        }
+    }
+
+    pub(super) fn clear_relation(&mut self) {
+        self.prev_relation_x = None;
+    }
+
+    pub(super) fn observe_line(&mut self, line: &[LineUnit], p: &crate::Parameters) {
+        if !p.align_homework_equations || p.layout_style != LayoutStyle::Homework {
+            return;
+        }
+        if line.is_empty() {
+            self.prev_relation_x = None;
+            return;
+        }
+        let is_relation = |c: char| matches!(c, '=' | '＝' | '≈' | '⇒' | '⇔');
+        for (idx, unit) in line.iter().enumerate() {
+            let start = unit.id as usize;
+            let end = line
+                .get(idx + 1)
+                .map(|next| next.id as usize)
+                .unwrap_or(self.nodes.len())
+                .min(self.nodes.len());
+            if start >= end {
+                continue;
+            }
+            if let Some(offset) = self.nodes[start..end]
+                .iter()
+                .position(|n| matches!(n, Node::Char(c) if is_relation(*c)))
+            {
+                let span = (end - start).max(1) as f32;
+                let rel_x = if offset == 0 {
+                    unit.x as f32
+                } else {
+                    unit.x as f32 + unit.glyph.advance * (offset as f32 / span)
+                };
+                self.prev_relation_x = Some(rel_x);
+                return;
+            }
         }
     }
 
@@ -61,19 +102,36 @@ impl<'a> ParagraphLayout<'a> {
             match style.kind {
                 homework::ParagraphKind::Bullet if !indent_first => {
                     self.bullet_indent = style.indent.min(available * 0.15);
+                    self.prev_relation_x = None;
                 }
                 homework::ParagraphKind::Heading
                 | homework::ParagraphKind::SubItem
                 | homework::ParagraphKind::Solution => {
                     self.bullet_indent = 0.;
+                    self.prev_relation_x = None;
                 }
                 homework::ParagraphKind::Body if starts_with_closing_phrase => {
                     self.bullet_indent = 0.;
+                    self.prev_relation_x = None;
                 }
                 _ => {}
             }
+            let aligned_rel = (p.align_homework_equations
+                && !p.guided_rows
+                && style.kind == homework::ParagraphKind::Derivation
+                && matches!(node, Node::Char('=' | '＝' | '≈' | '⇒' | '⇔')))
+            .then_some(self.prev_relation_x)
+            .flatten()
+            .map(|rel_x| {
+                rel_x.clamp(
+                    p.left_margin + self.bullet_indent,
+                    p.left_margin + available * 0.48,
+                )
+            });
             let indent = if indent_first {
                 (2. * p.font_size).min(available - p.font_size)
+            } else if let Some(target_x) = aligned_rel {
+                (target_x - p.left_margin).max(0.)
             } else if style.kind == homework::ParagraphKind::Derivation {
                 (self.bullet_indent + style.indent).min(available * 0.18)
             } else if style.kind == homework::ParagraphKind::Body
@@ -86,6 +144,8 @@ impl<'a> ParagraphLayout<'a> {
             };
             self.continuation = if p.guided_rows {
                 p.left_margin
+            } else if let Some(target_x) = aligned_rel {
+                target_x
             } else {
                 let prefix: Vec<_> = self.units[i..]
                     .iter()

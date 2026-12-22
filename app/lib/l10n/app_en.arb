@@ -1,4 +1,6 @@
 {
+  "alignHomeworkEquations": "Align equation chains vertically",
+  "alignHomeworkEquationsHint": "In Homework mode, continuation lines starting with =, ≈, or ⇒ align vertically under the first relation sign.",
   "latinFlowLabel": "Letter & digit rhythm",
   "latinFlowHint": "Let English letters in a word or digits in a number share a slant and rhythm while varying repeated shapes. Try 45–65%, or set to 0 to turn off. Skipped in monospaced and grid layouts.",
   "multiPaperAdd": "Add rotation sheet",
