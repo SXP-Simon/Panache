@@ -108,6 +108,8 @@ pub struct Parameters {
     #[serde(default)]
     pub hand_drawn_tables: bool,
     #[serde(default)]
+    pub align_homework_equations: bool,
+    #[serde(default)]
     pub transparent_background: bool,
     #[serde(default)]
     pub fine_edit: bool,
@@ -179,6 +181,7 @@ impl Default for Parameters {
             ink_layers: false,
             illustration_uses_pen: false,
             hand_drawn_tables: false,
+            align_homework_equations: false,
             transparent_background: false,
             fine_edit: false,
             fine_edits: None,
@@ -378,6 +381,7 @@ impl Parameters {
         p.ink_layers = boolean(f, "ink_layers", false)?;
         p.illustration_uses_pen = boolean(f, "illustration_uses_pen", false)?;
         p.hand_drawn_tables = boolean(f, "hand_drawn_tables", false)?;
+        p.align_homework_equations = boolean(f, "align_homework_equations", false)?;
         p.transparent_background = boolean(f, "transparent_background", false)?;
         p.fine_edit = boolean(f, "fine_edit", false)?;
         if p.fine_edit {
@@ -635,6 +639,7 @@ fn field_label(key: &str) -> &str {
         "ink_layers" => "墨迹分层",
         "illustration_uses_pen" => "插图笔迹",
         "hand_drawn_tables" => "手绘格线",
+        "align_homework_equations" => "作业等号对齐",
         "math_pen_dynamics" => "模拟数学笔压",
         "transparent_background" => "透明背景",
         "fine_edit" => "精细编辑",

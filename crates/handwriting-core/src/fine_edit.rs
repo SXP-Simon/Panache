@@ -526,6 +526,9 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
     if p.math_pen_dynamics {
         hash.update(b"math-pen-dynamics-1");
     }
+    if p.align_homework_equations {
+        hash.update(b"align-homework-eq-1");
+    }
     if p.math_writing_style == crate::MathWritingStyle::Loose {
         if [
             LayoutVersion::Fine13,

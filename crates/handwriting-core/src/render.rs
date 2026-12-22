@@ -551,8 +551,14 @@ fn render_planes(
         next_node_index += unit.len();
         paragraph.begin_unit(&mut pages, &mut glyphs, i)?;
         match &unit[0] {
-            Node::Break => pages.flush(false)?,
-            Node::Newline => pages.newline()?,
+            Node::Break => {
+                paragraph.clear_relation();
+                pages.flush(false)?;
+            }
+            Node::Newline => {
+                paragraph.observe_line(&pages.line, p);
+                pages.newline()?;
+            }
             Node::RightAlign => {
                 let rest = units[i + 1..]
                     .iter()
