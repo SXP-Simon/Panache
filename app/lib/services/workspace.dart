@@ -92,15 +92,33 @@ class Workspace extends ChangeNotifier {
   final generation = GenerationViewModel();
   List<String> fonts = [];
   Map<String, String> images = {};
-  Upload? _background;
+  static const maxBackgrounds = 4;
+  final List<Upload> _backgrounds = [];
   int _backgroundRevision = 0;
   int get backgroundRevision => _backgroundRevision;
   bool backgroundRuled = false;
-  Upload? get background => _background;
+  Upload? get background => _backgrounds.isEmpty ? null : _backgrounds.first;
+  List<Upload> get backgrounds => List.unmodifiable(_backgrounds);
   set background(Upload? value) {
     ++_backgroundRevision;
-    if (!identical(value, _background)) backgroundRuled = false;
-    _background = value;
+    final previous = background;
+    if (!identical(value, previous)) backgroundRuled = false;
+    _backgrounds.clear();
+    if (value != null) _backgrounds.add(value);
+  }
+
+  void addBackground(Upload sheet) {
+    if (_backgrounds.length >= maxBackgrounds) return;
+    ++_backgroundRevision;
+    if (_backgrounds.isEmpty) backgroundRuled = false;
+    _backgrounds.add(sheet);
+  }
+
+  void removeBackgroundAt(int index) {
+    if (index < 0 || index >= _backgrounds.length) return;
+    ++_backgroundRevision;
+    if (index == 0) backgroundRuled = false;
+    _backgrounds.removeAt(index);
   }
 
   Upload? _fontFile;
@@ -569,6 +587,8 @@ class Workspace extends ChangeNotifier {
     final request = GenerationRequest(fields, {
       'font_file': ?fontFile,
       'background_image': ?background,
+      for (var i = 1; i < _backgrounds.length; i++)
+        'background_image_$i': _backgrounds[i],
     });
     return generation.generate(
       request,

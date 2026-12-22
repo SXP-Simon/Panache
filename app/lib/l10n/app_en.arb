@@ -1,4 +1,15 @@
 {
+  "multiPaperAdd": "Add rotation sheet",
+  "multiPaperHint": "Upload 2–4 photos of the same notebook to cycle across exported pages so creases and lighting never look cloned.",
+  "multiPaperSheetLabel": "Sheet {index}",
+  "@multiPaperSheetLabel": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "multiPaperRemoveTooltip": "Remove sheet",
   "hanVariationHint": "Vary the width and balance of parts within each Han character. Try 60%, or use 0 to keep the original shapes. Small characters change less.",
   "fontSpecimenLabel": "Live specimen",
   "fontSpecimenEdit": "Edit sample text",

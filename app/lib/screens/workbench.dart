@@ -1029,6 +1029,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     fonts: w.fonts,
     fontFile: w.fontFile,
     background: w.background,
+    backgrounds: w.backgrounds,
     settingsRevision: settingsRevision,
     supportsPngBlur: w.api.supportsPngBlur,
     locked: editingLocked,
@@ -1131,6 +1132,18 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       }
       await detectPaper();
     }),
+    onAddBackground: () => action(() async {
+      final file = await pick(['png', 'jpg', 'jpeg']);
+      if (file == null || !mounted) return;
+      w.addBackground(file);
+      w.edit();
+    }),
+    onRemoveBackgroundAt: (index) {
+      w.removeBackgroundAt(index);
+      w.pages = [];
+      w.page = 0;
+      w.edit();
+    },
     onDetectBackground: () => action(detectPaper),
     onAdjustBackground: adjustPaperArea,
     onApplyPhotoHomework: applyPhotoHomeworkSuggestion,
