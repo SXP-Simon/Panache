@@ -50,6 +50,7 @@ pub(crate) enum LabelSyntax {
     Ellipse,
     Plots,
     Combined,
+    MidwayAnchors,
 }
 
 enum Route {
@@ -190,7 +191,7 @@ impl<'a> Parser<'a> {
                 if self.circuit.flowchart
                     && matches!(
                         self.label_syntax,
-                        LabelSyntax::Ellipse | LabelSyntax::Combined
+                        LabelSyntax::Ellipse | LabelSyntax::Combined | LabelSyntax::MidwayAnchors
                     ) =>
             {
                 (self.current, "ellipse")
@@ -247,7 +248,7 @@ impl<'a> Parser<'a> {
             if let Some(domain) = styles.trim().strip_prefix("domain=") {
                 if !matches!(
                     self.label_syntax,
-                    LabelSyntax::Plots | LabelSyntax::Combined
+                    LabelSyntax::Plots | LabelSyntax::Combined | LabelSyntax::MidwayAnchors
                 ) || self.circuit.flowchart
                     || self.circuit.plots.len() >= 8
                     || !self.eat("plot")
@@ -310,7 +311,8 @@ impl<'a> Parser<'a> {
                 Route::VerticalFirst => Some(Point(self.current.0, end.1)),
                 Route::HorizontalFirst => Some(Point(end.0, self.current.1)),
             };
-            path_midpoint = (component.kind == "short").then(|| {
+            let allow_component_midway = self.label_syntax == LabelSyntax::MidwayAnchors;
+            path_midpoint = (allow_component_midway || component.kind == "short").then(|| {
                 middle.unwrap_or(Point(
                     (self.current.0 + end.0) / 2.,
                     (self.current.1 + end.1) / 2.,
@@ -330,7 +332,7 @@ impl<'a> Parser<'a> {
     }
 }
 pub fn parse(source: &str) -> Option<Circuit> {
-    parse_with_label_syntax(source, LabelSyntax::Combined)
+    parse_with_label_syntax(source, LabelSyntax::MidwayAnchors)
 }
 
 fn parse_with_label_syntax(source: &str, label_syntax: LabelSyntax) -> Option<Circuit> {

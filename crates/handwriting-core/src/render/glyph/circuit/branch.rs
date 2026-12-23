@@ -7,7 +7,8 @@ pub(super) fn draw(
     draw: &mut Drawing,
     segment: &Segment,
     american: bool,
-    labels: &mut Vec<(String, Point, i32)>,
+    outward: bool,
+    labels: &mut Vec<(String, Point, i32, i32)>,
 ) -> Result<()> {
     let a = segment.start;
     let b = segment.end;
@@ -31,7 +32,7 @@ pub(super) fn draw(
             draw.dot(point, mark == 'o');
         }
     }
-    frame.annotate(draw, segment, labels);
+    frame.annotate(draw, segment, outward, labels);
     Ok(())
 }
 
@@ -41,6 +42,16 @@ struct BranchFrame {
     uy: f32,
     half: f32,
     height: f32,
+}
+
+pub(super) fn horizontal_clearance(kind: &str, positive_side: bool) -> f32 {
+    if positive_side && matches!(kind, "led" | "closing switch" | "opening switch") {
+        0.72
+    } else if matches!(kind, "V" | "I" | "sV" | "ammeter" | "voltmeter") {
+        0.50
+    } else {
+        0.34
+    }
 }
 
 impl BranchFrame {
@@ -212,10 +223,12 @@ impl BranchFrame {
         &self,
         draw: &mut Drawing,
         segment: &Segment,
-        labels: &mut Vec<(String, Point, i32)>,
+        outward: bool,
+        labels: &mut Vec<(String, Point, i32, i32)>,
     ) {
         let kind = segment.kind.as_str();
         let half = self.half;
+        let horizontal = outward && self.uy.abs() <= 0.5;
         let mut lanes = [0usize; 2];
         for label in &segment.labels {
             let side = if label.kind == 'a' {
@@ -224,27 +237,36 @@ impl BranchFrame {
                 label.side
             };
             let occupied = &mut lanes[usize::from(side > 0.)];
-            let base = if side > 0. && matches!(kind, "led" | "closing switch" | "opening switch") {
+            let base = if horizontal {
+                horizontal_clearance(kind, side > 0.)
+            } else if side > 0. && matches!(kind, "led" | "closing switch" | "opening switch") {
                 0.85
             } else if matches!(kind, "ammeter" | "voltmeter") {
                 0.60
             } else {
                 0.48
             };
-            let offset = base + *occupied as f32 * 0.55;
+            let step = if horizontal { 0.62 } else { 0.55 };
+            let offset = base + *occupied as f32 * step;
             *occupied += 1;
             let has_arrow = matches!(label.kind, 'i' | 'v');
             let pos = if has_arrow {
-                self.point(0., (offset + 0.34) * side)
+                let arrow_gap = if horizontal { 0.18 } else { 0.34 };
+                self.point(0., (offset + arrow_gap) * side)
             } else {
                 self.point(0., offset * side)
             };
-            let anchor = if self.uy.abs() > 0.5 {
+            let h_anchor = if self.uy.abs() > 0.5 {
                 if -self.uy * side < 0. { -1 } else { 1 }
             } else {
                 0
             };
-            labels.push((label.text.clone(), pos, anchor));
+            let v_anchor = if horizontal {
+                if self.ux * side > 0. { -1 } else { 1 }
+            } else {
+                0
+            };
+            labels.push((label.text.clone(), pos, h_anchor, v_anchor));
             if has_arrow {
                 draw.arrow(
                     self.point(-half * 1.1 * label.direction, (offset + 0.05) * side),

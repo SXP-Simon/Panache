@@ -2,6 +2,10 @@
 
 ## 未发布
 
+### 电路图与标注排版
+
+- **CircuiTikZ 支路 `node[midway]` 与垂直向外锚定**：支持在 `to[open]`、`to[R]`、`to[C]`、`to[L]` 等非 `short` 元件支路后紧跟 `node[midway]`（及方位锚点）而不导致整块电路解析失败；为 `node[above]`/`node[below]`（含 `above left`/`above right`/`below left`/`below right`）与水平/缓斜支路标签（`l=`/`a=`/`v=`/`i=`）引入垂直向外锚定（底边/顶边朝远离导线或元件方向生长），避免高分式与双层下标压线穿板，并通过 `LayoutVersion::Fine29` 隔离旧版已保存电路精调稿。
+
 ## v1.28.0 (2026-12-22)
 
 ### 新手引导与实拍纸体验
