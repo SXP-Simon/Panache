@@ -49,6 +49,8 @@ uv run --script crates/panache-mcp/tests/math_writing_samples.py /path/to/baseli
 
 可用 `$i\hbar\frac{\partial\psi}{\partial t}=-\frac{\hbar^2}{2m}\nabla^2\psi$` 比较两种笔形。运行 `uv run --script crates/panache-mcp/tests/calculus_samples.py <旧版 MCP> <新版 MCP> app/web/prepare-text-worker.js <输出目录>` 导出两版算式并复核旧稿。
 
+当所选主字体缺字（或使用随包李国夫手写体的空白/印刷占位）时，`⨁`、`⨂`、`⨀`、`⨿`、`∐`、`⌣`、`⌢`、`↦`、`⟼` 在工整模式下采样主字体笔宽与字高进行手写补绘，避免纸面出现缺字空白；潦草模式下统一使用手写笔路（其中 `∐` 沿用既有 `loose_operator` 笔路）。`\longmapsto` 与直接输入的 Unicode 字符 `⟼` 均绘制为长映射箭头。有效 `Fine28` 及更早精调稿沿用保存时的字形与布局键。
+
 ## 模拟数学笔压
 
 在「字体选择」中打开「模拟数学笔压」，可用 `$\sqrt{a^2+b^2}$` 与 `$\int_0^\pi \sin x\,dx$` 对照。引擎沿每条手写轨迹按行程和转弯程度模拟中性笔/签字笔手感：落笔与转折微微加重，直行略微收轻，收笔末端柔和收细并伴随墨色轻提淡出，避免生硬尖刺。工整和潦草模式均可使用，默认关闭，细笔、短点和直接取自字体的轮廓保留原样。切换会改变部分字框，已有精调稿请沿用保存时的开关状态。
