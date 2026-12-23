@@ -7,9 +7,11 @@ import 'course_latex.dart';
 import 'latex_ast.dart';
 import 'math_segments.dart';
 import 'physics_latex.dart';
+import 'tabular_latex.dart';
 
 String? _formula(String source) {
   if (!withinMathBudget(source)) return null;
+  source = normalizeTabularLatex(source);
   // The upstream AST retains only one separator per edge. Keep formulas with
   // repeated rules verbatim rather than silently losing an augmented group.
   if (RegExp(

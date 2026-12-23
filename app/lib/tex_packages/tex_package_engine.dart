@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../utils/course_latex.dart';
+import '../utils/tabular_latex.dart';
 import 'tex_package.dart';
 import 'tex_package_syntax.dart';
 import 'tex_package_validator.dart';
@@ -132,6 +133,8 @@ class _Expansion {
       source = out.toString();
       _budget(source.length);
     }
+    source = normalizeTabularLatex(source);
+    _budget(source.length);
     final expanded = expand(source, 0);
     final output = render == null ? normalizeCourseLatex(expanded) : renderSlot(expanded);
     _budget(output.length);

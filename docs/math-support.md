@@ -18,7 +18,8 @@ Rust 引擎负责分式、根式、上下标、重音、二维手写表格和纸
   常用工程单位（含 `\m`、`\s`、`\celsius`、`\GHz`、`\uF`、`\kohm`、`\GPa` 等简写宏、显式 `+-`/`\pm` 不确定度及 `\qty{0.10}{mol/L}` 等有界斜线字面单位；不含括号不确定度 `\num{1.23(4)}` 与点号单位 `m.s^{-2}`）、部分 `mhchem` 反应式（含紧邻箭头的单/双条件与带空格的方括号配合物、有机单/双/三键 `-`/`=`/`#`、物种开头后接元素或括号的 `cis-`/`trans-`/`sec-`/`tert-` 前缀——手写渲染统一为正体——及中性自由基点 `^.`/`^{.}`；自由基离子如 `O2^.-` 与核素前置上下标暂留原文）、有限 CircuiTikZ 电路以及定向环路与高重积分（`\ointclockwise`/`\varointclockwise`、`\ointctrclockwise`/`\varointctrclockwise`、`\iiiint`、`\idotsint`）、扩展冒号定义与近似（`\coloneq`、`\eqcolon`、`\Coloneqq`/`\Coloneq`、`\Eqqcolon`/`\Eqcolon`、`\colonapprox`/`\Colonapprox`、`\colonsim`/`\Colonsim`；其中冒号定义按 `txfonts`/`newtxmath`/`unicode-math` 约定输出 `≔`/`≕`/`∷=`/`=∷`，覆盖 `flutter_math_fork` 的 `colonequals`/`mathtools` 映射，如需 `∹` 可继续使用 `\minuscolon`）、对应与冠等关系及态射/反对角省略号（`\corresponds`/`\wedgeq`、`\veeeq`、`\stareq`、`\eqdef`、`\origof`、`\imageof`、`\iddots`/`\adots`）有专门处理。任意 `siunitx` 选项和完整 TikZ/TeX 扩展仍不在支持范围。
 - 普通矩阵和多行环境转为文本化结构，不保证复现 TeX 的所有对齐、字号和装饰效果。
 - 带明确分隔线的独立 `array`、分布律转为可编辑表格结构，生成时按真实字形测量共同列宽及行基线，绘制二维手写单元格与分隔线。省略花括号的分数和外层 `boxed` 一并转写；过宽表格整体缩小、换页时不拆散单元格。表格结构标记与矩阵本来的方括号区分，生成时不绘制结构标记。
-- 重复分隔线若被第三方解析器合并则保留整段源码，避免改变增广列等含义。Markdown 清洗本身不执行 LaTeX 转换。
+- 常见 LaTeX 表格环境 `\begin{tabular}`、`\begin{tabular*}`、`\begin{tabularx}` 与 `\begin{table}`/`\begin{table*}`（支持 `\centering`、`\label`、`\caption`）、`booktabs` 三线规则（`\toprule`、`\midrule`、`\bottomrule`、整行 `\cmidrule`/`\cline`/`\cdashline`、`\addlinespace`、`\specialrule`）以及扩展列声明（`*{N}{cols}`、`p`/`m`/`b`/`w`/`W`/`X`/`S`、空白 `@{}`、成对 `>{$}...<{$}` 和单列 `\multicolumn{1}{...}`）会归一化为上述 `array` 子集；单元格支持混排文本、行内公式、`\ce`/`\SI`/`\si`/`\num` 与 `\verb`。当前 Rust 渲染器对 `TableKind::Grid` 统一绘制完整横竖网格线，暂不区分无竖线三线表；同一表格若同时混用未识别自定义文本宏与带条件 `\ce` 反应箭头，预览态会保守保留原表。
+- 重复分隔线若被第三方解析器合并则保留整段源码，避免改变增广列等含义；跨多列合并（`\multicolumn{k}` 且 `k > 1`）、局部 `\cmidrule`/`\cline`/`\cdashline`、可见 `@` 分隔符、单行带线表格、未识别的浮动体内容或输入/输出超过 16,000 字符、超出 32×32 行列限制的表格均保持原样。Markdown 清洗本身不执行 LaTeX 转换。
 
 ## 选择数学符号笔形
 
