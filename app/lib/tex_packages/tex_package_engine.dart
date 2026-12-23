@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../utils/course_latex.dart';
 import 'tex_package.dart';
+import 'tex_package_operators.dart';
 import 'tex_package_syntax.dart';
 import 'tex_package_validator.dart';
 
@@ -54,6 +55,11 @@ class CompiledTexPackages {
   int? commandArity(String name) => macros[texCommand(name)]?.args ?? drawings[texCommand(name)]?.args;
   bool hasOptionalArg(String name) => (macros[texCommand(name)]?.optionalArgDefault ??
       drawings[texCommand(name)]?.optionalArgDefault) != null;
+  int? unbracedOperatorCallEnd(String source, int offset, String name) {
+    final macro = macros[texCommand(name)];
+    if (macro == null) return null;
+    return matchBuiltInOperatorCall(source, offset, macro)?.callEnd;
+  }
 
   String prepareFormulaForPreview(String formula) {
     try {
@@ -261,10 +267,27 @@ class _Expansion {
       }
       while (args.length < arity) {
         final arg = readTexArgument(source, end);
-        if (arg == null) _fail('missing_argument', 'Expected a braced argument', command);
+        if (arg == null) {
+          if (macro != null && optional == null && args.isEmpty) {
+            final unbraced = matchBuiltInOperatorCall(source, end, macro);
+            if (unbraced != null) {
+              writeRaw(source.substring(cursor, token.start));
+              writeExpanded(
+                expand(unbraced.replacement, depth + 1),
+                unbraced.resumeAt,
+              );
+              _budget(out.length);
+              cursor = unbraced.resumeAt;
+              end = -1;
+              break;
+            }
+          }
+          _fail('missing_argument', 'Expected a braced argument', command);
+        }
         args.add(arg.body);
         end = arg.end;
       }
+      if (end < 0) continue;
       String fill(String template) => substitute(
         template,
         parameter,

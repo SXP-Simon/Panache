@@ -4,6 +4,8 @@
 
 ### 数学与书写
 
+- **内置算子与分布宏的无花括号写法**：默认内置包中的 `\expect`、`\Var`、`\Cov`、`\Prob`、`\Normal`、`\Uniform`、`\Binom`、`\Pois`、`\Exp`、`\Bern`、`\tr`、`\rank`、`\diag`、`\spanop`、`\kerop`、`\imop`、`\proj`、`\dd`、`\Res`、`\powerset`、`\bigO`、`\bigOmega`、`\bigTheta`、`\sinc`、`\rect`、`\stepfn`、`\impfn` 在未被用户覆写时支持标准函数调用、上下标与前缀操作数写法（如 `\Var(X + Y)`、`\Cov(X, Y)`、`\expect_{P}[X \mid Y]`、`\dd x`、`\dd[3]{r}`、`\Res_{z=0}\frac{\sin z}{z^2}`、`\bigO(n\log n)`），并同步兼容混合裸公式整理。
+
 
 
 

@@ -265,7 +265,13 @@ int _commandEnd(String line, int end, String name, int arity, CompiledTexPackage
     }
     for (var i = 0; i < arity; i++) {
       final arg = readTexArgument(line, end);
-      if (arg == null) return end;
+      if (arg == null) {
+        if (i == 0 && !packages.hasOptionalArg(name)) {
+          final callEnd = packages.unbracedOperatorCallEnd(line, end, name);
+          if (callEnd != null) return _scriptsEnd(line, callEnd);
+        }
+        return end;
+      }
       end = arg.end;
     }
     return _scriptsEnd(line, end);
@@ -438,7 +444,12 @@ extension TexPackageScanning on CompiledTexPackages {
       return readTexArgument(source, token.end)?.end ?? start;
     }
     final arity = commandArity(name);
-    return arity == null ? start : _commandEnd(source, token.end, name, arity, this);
+    if (arity == null) return start;
+    if (arity > 0 &&
+        RegExp(r'\s+[a-zA-Z]{2,}').matchAsPrefix(source, token.end) != null) {
+      return start;
+    }
+    return _commandEnd(source, token.end, name, arity, this);
   }
 }
 

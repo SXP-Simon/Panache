@@ -84,6 +84,7 @@ uv run --script crates/panache-mcp/tests/set_symbols.py /path/to/baseline-mcp /p
 - 不带条件的 `\ce{N2 + 3H2 <=> 2NH3}`、`\rightleftharpoons` 与直接输入 ⇌ 都把朝右的半箭头写在上方，`\leftrightharpoons` 与 ⇋ 则把朝左的半箭头写在上方。两种写法沿用带条件平衡箭头的笔路，跟随数学符号笔形。
 - 默认启用的化学反应箭头包支持 `\ce{A <=>[H2O][OH-] B}`。紧邻 `->`、`<-`、`<->`、`<=>`（无空格）的两个方括号依次给出上、下条件，也可只写上条件；箭头后带空格的方括号按配合物物种解析。单个条件最多 256 个 UTF-16 单元，条件中含 `\SI`、控制字符、多余的第三组方括号或括号未闭合时保留原式。用绘图命令 `\xrightarrow[b]{a}` 时，可选方括号写下条件。
 - 启用「手写边框与堆叠」后，`\boxed{x}`、`\dashedbox{x}`、`\doublebox{x}` 分别绘制实线、虚线、双线方框。`\stackop{A}{n}{i}` 把 `n` 和 `i` 放在主体上下方。箭头、方框和堆叠均可嵌套；Rust 按主体和标注的实际尺寸排版。
+- 默认内置包中未被覆写的算子、分布、微分与复杂度宏（`\expect`、`\Var`、`\Cov`、`\Prob`、`\Normal`、`\Uniform`、`\Binom`、`\Pois`、`\Exp`、`\Bern`、`\tr`、`\rank`、`\diag`、`\spanop`、`\kerop`、`\imop`、`\proj`、`\dd`、`\Res`、`\powerset`、`\bigO`、`\bigOmega`、`\bigTheta`、`\sinc`、`\rect`、`\stepfn`、`\impfn`）除花括号写法外也接受标准函数调用与前缀写法（如 `\Var(X + Y)`、`\Cov(X, Y)`、`\expect_{P}[X]`、`\dd x`、`\dd[3]{r}`、`\Res_{z=0}\frac{\sin z}{z^2}`、`\bigO(n\log n)`）。
 
 ## 可重复验证
 
