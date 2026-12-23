@@ -348,10 +348,140 @@ String? normalizeSiQuantity(String numberSource, String unitSource) {
   final number = normalizeSiNumber(numberSource);
   final unit = normalizeSiUnit(unitSource);
   if (number == null || unit == null) return null;
-  final wrapped = number.contains(r'\pm') && !number.startsWith('(')
-      ? '($number)'
-      : number;
-  return '$wrapped\\,$unit';
+  return '${_wrapUncertainty(number)}\\,$unit';
+}
+
+const _maxSiInputLength = 1024;
+const _maxSiListItems = 32;
+final _dmsPart = RegExp(r'^([+-])?(\d+(?:\.\d*)?|\.\d+)$');
+final _productSeparator = RegExp(r'\\times(?![A-Za-z])|x');
+
+String _wrapUncertainty(String value) =>
+    value.contains(r'\pm') && !value.startsWith('(') ? '($value)' : value;
+
+String _wrapRangeEndpoint(String value, {required bool isSecond}) {
+  if (value.contains(r'\pm') && !value.startsWith('(')) return '($value)';
+  if (isSecond && (value.startsWith('-') || value.startsWith('+'))) {
+    return '($value)';
+  }
+  return value;
+}
+
+String? normalizeSiAngle(String source) {
+  if (source.length > _maxSiInputLength) return null;
+  if (!source.contains(';')) {
+    final number = normalizeSiNumber(source);
+    if (number == null) return null;
+    final wrapped = _wrapUncertainty(number);
+    return number.contains('10^{')
+        ? '$wrapped{}^{\\circ}'
+        : '$wrapped^{\\circ}';
+  }
+  final parts = source.split(';');
+  if (parts.length < 2 || parts.length > 3) return null;
+  const markers = [r'^{\circ}', r'^{\prime}', r'^{\prime\prime}'];
+  final out = StringBuffer();
+  var hasComponent = false;
+  for (var i = 0; i < parts.length; i++) {
+    final part = parts[i].trim();
+    if (part.isEmpty) continue;
+    final match = _dmsPart.firstMatch(part);
+    if (match == null) return null;
+    if (match[1] != null && hasComponent) return null;
+    if (match[2]!.contains('.') &&
+        parts.skip(i + 1).any((p) => p.trim().isNotEmpty)) {
+      return null;
+    }
+    out.write('$part${markers[i]}');
+    hasComponent = true;
+  }
+  return hasComponent ? out.toString() : null;
+}
+
+String? normalizeSiNumberRange(String firstSource, String secondSource) {
+  if (firstSource.length > _maxSiInputLength ||
+      secondSource.length > _maxSiInputLength) {
+    return null;
+  }
+  final first = normalizeSiNumber(firstSource);
+  final second = normalizeSiNumber(secondSource);
+  if (first == null || second == null) return null;
+  return '${_wrapRangeEndpoint(first, isSecond: false)}\\text{–}'
+      '${_wrapRangeEndpoint(second, isSecond: true)}';
+}
+
+String? normalizeSiQuantityRange(
+  String firstSource,
+  String secondSource,
+  String unitSource,
+) {
+  if (unitSource.length > _maxSiInputLength) return null;
+  final range = normalizeSiNumberRange(firstSource, secondSource);
+  final unit = normalizeSiUnit(unitSource);
+  if (range == null || unit == null) return null;
+  return '$range\\,$unit';
+}
+
+List<String>? _normalizeSiNumberSequence(String source, Pattern separator) {
+  if (source.length > _maxSiInputLength) return null;
+  final parts = source.split(separator);
+  if (parts.isEmpty || parts.length > _maxSiListItems) return null;
+  final result = <String>[];
+  for (final raw in parts) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final number = normalizeSiNumber(trimmed);
+    if (number == null) return null;
+    result.add(number);
+  }
+  return result;
+}
+
+String? normalizeSiNumberList(String listSource) {
+  final items = _normalizeSiNumberSequence(listSource, ';');
+  return items?.join(r',\ ');
+}
+
+String? normalizeSiQuantityList(String listSource, String unitSource) {
+  if (unitSource.length > _maxSiInputLength) return null;
+  final items = _normalizeSiNumberSequence(listSource, ';');
+  final unit = normalizeSiUnit(unitSource);
+  if (items == null || unit == null) return null;
+  return items.map((n) => '${_wrapUncertainty(n)}\\,$unit').join(r',\ ');
+}
+
+List<String>? _normalizeSiProductFactors(String productSource) {
+  if (productSource.length > _maxSiInputLength ||
+      RegExp(r'(?:^|[^0-9.])0x').hasMatch(productSource)) {
+    return null;
+  }
+  return _normalizeSiNumberSequence(productSource, _productSeparator);
+}
+
+String? normalizeSiNumberProduct(String productSource) {
+  final factors = _normalizeSiProductFactors(productSource);
+  if (factors == null) return null;
+  return [
+    for (var i = 0; i < factors.length; i++)
+      _wrapRangeEndpoint(factors[i], isSecond: i > 0),
+  ].join(r' \times ');
+}
+
+String? normalizeSiQuantityProduct(String productSource, String unitSource) {
+  if (unitSource.length > _maxSiInputLength) return null;
+  final factors = _normalizeSiProductFactors(productSource);
+  final unit = normalizeSiUnit(unitSource);
+  if (factors == null || unit == null) return null;
+  return [
+    for (var i = 0; i < factors.length; i++)
+      () {
+        final wrapped = _wrapUncertainty(factors[i]);
+        final qty = '$wrapped\\,$unit';
+        return i > 0 && (qty.startsWith('-') || qty.startsWith('+'))
+            ? '($qty)'
+            : qty;
+      }(),
+  ].join(r' \times ');
 }
 
 String? normalizeSiUnit(String source) {

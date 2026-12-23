@@ -4,8 +4,7 @@
 
 ### 数学与书写
 
-
-
+- **工程单位角度、区间、列表与乘积量转写**：支持 `siunitx` 的度分秒与科学计数法角度（`\ang`）、带宏单位与负端点的数值及量纲区间（`\numrange` / `\SIrange` / `\qtyrange`）、多值列表（`\numlist` / `\SIlist` / `\qtylist`）及尺寸乘积量（`\numproduct` / `\SIproduct` / `\qtyproduct`），并让 `\qtyerr` 复用同一套单位解析以支持宏单位和简写单位；消除 `30;15;45°` 等生硬硬转与源码泄漏。
 
 ## v1.28.0 (2026-12-22)
 
