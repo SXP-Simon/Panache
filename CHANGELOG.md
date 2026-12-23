@@ -6,6 +6,7 @@
 
 - **环路曲面积分、复变基数、几何态射与对角省略号手写补字**：在 `crates/handwriting-core` 的 `LayoutVersion::Fine29` 中为 18 个随包字体高缺失符号（`∯ ∰ ∲ ∳`、`℘ ℜ ℑ ℶ ℷ ℸ`、`∟ ⊿ ⊶ ⊷ ⊸ ⊹ ⋰ ⋱`）提供按主字体笔宽、字高、轴线与斜率绘制的手写补字及潦草变体；工整模式保留悠哉手写体原生 18/18、霞鹜文楷 6/18 与霞鹜漫黑 4/18 可见字形，补齐云烟体等 0/18 缺字字体及随包李国夫手写体；有效旧版精调稿完整保留原有字形与布局键。
 - **定向环路与重积分、扩展冒号定义、对应关系与反对角省略号宏**：在 `normalizeCourseLatex` 中支持 25 个常用无参宏——定向环路与高重积分 `\ointclockwise`/`\varointclockwise`（`∲`）、`\ointctrclockwise`/`\varointctrclockwise`（`∳`）、`\iiiint`（`∬∬`）、`\idotsint`（`∫···∫`），扩展冒号定义与近似 `\coloneq`（`≔`）、`\eqcolon`（`≕`，有意覆盖 `flutter_math_fork` 沿用 `colonequals`/`mathtools` 的 `∹` 映射，如需 `∹` 可继续使用 `\minuscolon`）、`\Coloneqq`/`\Coloneq`（`∷=`）、`\Eqqcolon`/`\Eqcolon`（`=∷`）、`\colonapprox`（`:≈`）、`\Colonapprox`（`∷≈`）、`\colonsim`（`:~`）、`\Colonsim`（`∷~`）（统一采用 `txfonts`/`newtxmath`/`unicode-math` 冒号约定），以及对应关系、冠等、态射与反对角省略号 `\corresponds`/`\wedgeq`（`≙`）、`\veeeq`（`≚`）、`\stareq`（`≛`）、`\eqdef`（`≜`）、`\origof`（`⊶`）、`\imageof`（`⊷`）、`\iddots`/`\adots`（`⋰`）；积分宏按后续是否紧跟 `\limits`/`\nolimits`/上下标保留极限附着与单参 `\overset` 结构，并保护新增宏与课程宏（`\ce`/`\num`/`\si`/`\qty`）不受 `\verb`/`\verb*` 与 `\text`/`\textrm`/`\texttt`/`\mbox`/`\fbox` 等字面文本命令误改写。
+- **电化学原电池图示、罗马数字氧化态与扩展相态记号**：`mhchem` `\ce{...}` 转换支持顶层相界竖线 `|`、盐桥双竖线 `||` 与共相逗号 `,`，元素级花括号罗马数字/零价氧化态（`^{0}`、`^{[+-]?I..IX}`，并兼容络合物尾随电荷），以及 `cr`/`cd`/`fl`/`lc`/`vit`/`am`/`sln`/`ads`/`mon`/`pol`/`sat.`/`conc.`/`dil.`/`graphite`/`diamond` 等扩展相态与带浓度、压强、温度和 pH 参数的相态修饰；液接界 `:`/`⋮`、自由基离子 `O2^.-`、偏置平衡箭头 `<=>>`/`<<=>` 与核素前置上下标仍保守保留原文。
 
 ## v1.28.0 (2026-12-22)
 
