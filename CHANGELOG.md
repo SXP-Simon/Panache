@@ -4,8 +4,7 @@
 
 ### 数学与书写
 
-
-
+- **定向环路与重积分、扩展冒号定义、对应关系与反对角省略号宏**：在 `normalizeCourseLatex` 中支持 25 个常用无参宏——定向环路与高重积分 `\ointclockwise`/`\varointclockwise`（`∲`）、`\ointctrclockwise`/`\varointctrclockwise`（`∳`）、`\iiiint`（`∬∬`）、`\idotsint`（`∫···∫`），扩展冒号定义与近似 `\coloneq`（`≔`）、`\eqcolon`（`≕`，有意覆盖 `flutter_math_fork` 沿用 `colonequals`/`mathtools` 的 `∹` 映射，如需 `∹` 可继续使用 `\minuscolon`）、`\Coloneqq`/`\Coloneq`（`∷=`）、`\Eqqcolon`/`\Eqcolon`（`=∷`）、`\colonapprox`（`:≈`）、`\Colonapprox`（`∷≈`）、`\colonsim`（`:~`）、`\Colonsim`（`∷~`）（统一采用 `txfonts`/`newtxmath`/`unicode-math` 冒号约定），以及对应关系、冠等、态射与反对角省略号 `\corresponds`/`\wedgeq`（`≙`）、`\veeeq`（`≚`）、`\stareq`（`≛`）、`\eqdef`（`≜`）、`\origof`（`⊶`）、`\imageof`（`⊷`）、`\iddots`/`\adots`（`⋰`）；积分宏按后续是否紧跟 `\limits`/`\nolimits`/上下标保留极限附着与单参 `\overset` 结构，并保护新增宏与课程宏（`\ce`/`\num`/`\si`/`\qty`）不受 `\verb`/`\verb*` 与 `\text`/`\textrm`/`\texttt`/`\mbox`/`\fbox` 等字面文本命令误改写。
 
 ## v1.28.0 (2026-12-22)
 
