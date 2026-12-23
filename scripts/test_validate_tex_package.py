@@ -74,10 +74,17 @@ class PackageValidatorTest(unittest.TestCase):
         self.assertEqual(self.codes(package(drawings=[dynamic]), 0), [])
 
     def test_cycles_in_protected_arguments_and_defaults(self):
-        text = r"\text{nested{\a}\}}\begin{\a}\end{\a}\ce{\a}\\a"
+        text = (
+            r"\verb|\a|\verb*+\a+\text{nested{\a}\}}"
+            r"\mbox{\a}\hbox{\a}\textnormal{\a}\textsf{\a}\textup{\a}"
+            r"\textmd{\a}\textsl{\a}\textsc{\a}\emph{\a}"
+            r"\begin{\a}\end{\a}\ce{\a}\\a"
+        )
         first = package(macros=[macro("a", text)])
         self.assertEqual(self.codes(first, 0), [])
         self.assertEqual(self.codes([first, package("chem", capabilities=["mhchem-reaction-arrows"])]),
+                         ["macro_cycle"])
+        self.assertEqual(self.codes(package(macros=[macro("a", "\\verb\U0001F600\\a\U0001F600")])),
                          ["macro_cycle"])
         self.assertEqual(self.codes(package(macros=[
             macro("a", "#1", args=1, optionalArgDefault=r"\b"), macro("b", r"\a")

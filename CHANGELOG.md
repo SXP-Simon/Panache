@@ -4,8 +4,7 @@
 
 ### 数学与书写
 
-
-
+- **文本盒、字体变体命令与 `\verb` 字面量保护**：支持 `\mbox`、`\hbox`、`\emph`、`\textsl` 与 `\textsc`（ASCII 字母转大写并保留内嵌数学模式与 `\verb` 大小写）转写，补齐裸公式中的无外层花括号文本样式上下标解析（如 `A^\textup{T}`、`\sigma_\textsf{eff}^2`、`x_\mbox{max}`）；将 `\textsf`、`\textnormal`、`\textup`、`\textmd`、`\textsl`、`\textsc`、`\emph`、`\mbox`、`\hbox` 及同行定界符形式的 `\verb`/`\verb*` 统一纳入物理/课程归一化、公式 `&` 转义、Markdown 表格切分与 TeX 扩展包循环校验的字面量保护范围，避免字面量内的宏被误展开或表格列被竖线拆裂。
 
 ## v1.28.0 (2026-12-22)
 

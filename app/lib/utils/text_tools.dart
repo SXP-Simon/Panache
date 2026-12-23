@@ -2,6 +2,114 @@ import 'math_segments.dart';
 import 'image_data.dart';
 import 'image_markers.dart';
 import 'markdown_literals.dart';
+import 'verb_literal.dart';
+
+// Single-pass left-to-right protection ("first open wins") for inline backtick
+// spans and top-level non-math `\verb` / `\verb*` literals. Math and safe
+// literal segments protect embedded `\verb` spans from being rewritten.
+({String text, String Function(String) restore}) _protectInlineCodeAndVerbs(
+  String source, {
+  String Function(String)? encodeLiteral,
+  bool texSafeToken = false,
+}) {
+  if (!source.contains('`') && !source.contains(r'\verb')) {
+    return (text: source, restore: (value) => value);
+  }
+  final tokenStart = texSafeToken ? tableCodeTokenStart : markdownTokenStart;
+  var prefix = '${tokenStart}CODE';
+  while (source.contains(prefix)) {
+    prefix += tokenStart;
+  }
+  final values = MarkdownPlaceholders(
+    prefix,
+    texSafeToken ? '\u2421' : '\uE111',
+  );
+  String save(String value) => values.save(
+    value.isNotEmpty && encodeLiteral != null ? encodeLiteral(value) : value,
+  );
+
+  // Track exact math/safe-literal spans so `\verb` inside formulas stays raw.
+  final mathRanges = source.contains(r'\verb')
+      ? <({int start, int end})>[
+          for (final segment in scanMathSegments(source))
+            if (segment.math || segment.safeMathLiteral)
+              (start: segment.start, end: segment.end),
+        ]
+      : const <({int start, int end})>[];
+
+  final out = StringBuffer();
+  final unmatchedLengths = <int>{};
+  var rangeIndex = 0;
+  var cursor = 0;
+  while (cursor < source.length) {
+    while (rangeIndex < mathRanges.length &&
+        mathRanges[rangeIndex].end <= cursor) {
+      rangeIndex++;
+    }
+    final active =
+        rangeIndex < mathRanges.length &&
+            cursor >= mathRanges[rangeIndex].start &&
+            cursor < mathRanges[rangeIndex].end
+        ? mathRanges[rangeIndex]
+        : null;
+    final ch = source.codeUnitAt(cursor);
+    if (ch == 92) {
+      // '\'
+      final verb = matchVerbLiteral(source, cursor);
+      if (verb != null) {
+        out.write(active != null ? source.substring(cursor, verb.end) : save(verb.body));
+        cursor = verb.end;
+        continue;
+      }
+      out.writeCharCode(ch);
+      cursor++;
+      continue;
+    }
+    if (ch == 96) {
+      // '`'
+      var openEnd = cursor + 1;
+      while (openEnd < source.length && source.codeUnitAt(openEnd) == 96) {
+        openEnd++;
+      }
+      final length = openEnd - cursor;
+      var closeStart = -1;
+      if (!unmatchedLengths.contains(length)) {
+        var scan = openEnd;
+        while (scan < source.length) {
+          final nextTick = source.indexOf('`', scan);
+          if (nextTick < 0) break;
+          var runEnd = nextTick + 1;
+          while (runEnd < source.length && source.codeUnitAt(runEnd) == 96) {
+            runEnd++;
+          }
+          if (runEnd - nextTick == length) {
+            closeStart = nextTick;
+            break;
+          }
+          scan = runEnd;
+        }
+        if (closeStart < 0) unmatchedLengths.add(length);
+      }
+      if (closeStart >= 0) {
+        var body = source.substring(openEnd, closeStart).replaceAll('\n', ' ');
+        if (body.startsWith(' ') &&
+            body.endsWith(' ') &&
+            body.trim().isNotEmpty) {
+          body = body.substring(1, body.length - 1);
+        }
+        out.write(save(body));
+        cursor = closeStart + length;
+        continue;
+      }
+      out.write(source.substring(cursor, openEnd));
+      cursor = openEnd;
+      continue;
+    }
+    out.writeCharCode(ch);
+    cursor++;
+  }
+  return (text: out.toString(), restore: values.restore);
+}
 
 String expandImages(String text, Map<String, String> images) {
   if (images.isEmpty || !text.contains('![')) return text;
@@ -134,9 +242,13 @@ String cleanMarkdown(
         : null,
   );
 
-  // Hide code before converting tables so cells keep the same literal boundary.
+  // Hide code and top-level `\verb` before converting tables so cells keep the same literal boundary.
   final earlyCode = carryLiteralCode
-      ? protectMarkdownCode(s, encodeLiteral: encodeLiteral, texSafeToken: true)
+      ? _protectInlineCodeAndVerbs(
+          s,
+          encodeLiteral: encodeLiteral,
+          texSafeToken: true,
+        )
       : null;
   s = earlyCode?.text ?? s;
   if (tableMode == 'latex') {
@@ -149,14 +261,17 @@ String cleanMarkdown(
     // Links and images retain the existing Markdown extraction rules.
     if (source.startsWith('![') ||
         source.startsWith('[') ||
-        source.startsWith('`')) {
+        source.startsWith('`') ||
+        (!segment.math &&
+            source.startsWith(r'\verb') &&
+            matchVerbLiteral(source, 0)?.end == source.length)) {
       return null;
     }
     final fenced = RegExp(r'^(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\1$')
         .firstMatch(source);
     return protected.save(fenced?[2] ?? source);
   });
-  final bodyCode = earlyCode ?? protectMarkdownCode(s);
+  final bodyCode = earlyCode ?? _protectInlineCodeAndVerbs(s);
   if (earlyCode == null) s = bodyCode.text;
   // Converted script stars must not become Markdown emphasis on a second cleanup.
   s = s.replaceAllMapped(
@@ -412,7 +527,9 @@ final _tableTokens = RegExp(r'\\.|`+|[$|]', dotAll: true);
 
 Iterable<int> _tableSeparators(String row) sync* {
   String? codeFence, mathEnd;
+  var skipUntil = 0;
   for (final match in _tableTokens.allMatches(row)) {
+    if (match.start < skipUntil) continue;
     final token = match[0]!;
     if (codeFence != null) {
       if (token == codeFence) codeFence = null;
@@ -425,6 +542,13 @@ Iterable<int> _tableSeparators(String row) sync* {
     if (mathEnd != null) {
       if (token == mathEnd) mathEnd = null;
       continue;
+    }
+    if (token == r'\v') {
+      final verb = matchVerbLiteral(row, match.start);
+      if (verb != null) {
+        skipUntil = verb.end;
+        continue;
+      }
     }
     switch (token) {
       case r'\(':
@@ -480,7 +604,7 @@ String _tableLatexCell(String cell) {
 
 String _tableText(String value) {
   if (value.isEmpty) return '';
-  final code = protectMarkdownCode(value);
+  final code = _protectInlineCodeAndVerbs(value);
   value = stripMarkdownLinks(code.text).replaceAll(r'\|', '|');
   for (final marker in ['***', '___', '**', '__', '~~']) {
     value = value.replaceAllMapped(

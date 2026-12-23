@@ -1,4 +1,5 @@
 import 'markdown_literals.dart';
+import 'verb_literal.dart';
 
 class MathSegment {
   const MathSegment(
@@ -271,6 +272,12 @@ MathSegment? _segmentAt(
       text.startsWith(r'\\', start) ||
       _escaped(text, start)) {
     return null;
+  }
+  if (c == r'\') {
+    final verb = matchVerbLiteral(text, start);
+    if (verb != null) {
+      return MathSegment(start, verb.end, text.substring(start, verb.end));
+    }
   }
   final enclosure = RegExp(r'^\\(?:boxed|fbox)\s*\{').firstMatch(tail);
   if (enclosure != null) return _enclosure(text, start, start + enclosure.end);

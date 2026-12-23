@@ -1,6 +1,40 @@
 import '../tex_packages/tex_package_syntax.dart';
 import 'physics_latex.dart';
 import 'siunitx_latex.dart';
+import 'verb_literal.dart';
+
+const _maxTextBoxDepth = 16;
+final _textBoxCommand = RegExp(r'\\([A-Za-z]+|.)');
+final _needsTextBoxRewrite = RegExp(
+  r'\\(?:mbox|hbox|emph|textsl|textsc)(?![A-Za-z])',
+);
+const _preserveFirstArgCommands = {
+  'ce',
+  'si',
+  'unit',
+  'num',
+  'color',
+  'textcolor',
+  'colorbox',
+  'label',
+  'ref',
+  'eqref',
+  'cite',
+  'url',
+  'href',
+  'mathrm',
+  'mathit',
+  'mathbf',
+  'mathsf',
+  'mathtt',
+  'mathbb',
+  'mathcal',
+  'mathfrak',
+  'operatorname',
+  'begin',
+  'end',
+};
+const _preserveTwoArgCommands = {'SI', 'qty'};
 
 String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) {
   source = normalizePhysicsLatex(source);
@@ -11,14 +45,21 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
       out.write(source[cursor++]);
       continue;
     }
-    final command = RegExp(r'^\\([A-Za-z]+|.)')
-        .firstMatch(source.substring(cursor));
+    final command = _textBoxCommand.matchAsPrefix(source, cursor);
     if (command == null) {
       out.write(source[cursor++]);
       continue;
     }
     final name = command[1]!;
-    final end = cursor + command[0]!.length;
+    final end = command.end;
+    if (name == 'verb') {
+      final verbEnd = skipProtectedVerbEnd(source, cursor);
+      if (verbEnd != null) {
+        out.write(source.substring(cursor, verbEnd));
+        cursor = verbEnd;
+        continue;
+      }
+    }
     final first = _argument(source, end);
     if (first == null) {
       out.write(command[0]);
@@ -28,8 +69,10 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
     var consumed = first.end;
     final String? replacement;
     switch (name) {
-      case 'text' || 'textrm' || 'textbf' || 'textit' || 'texttt' || 'verb':
+      case 'verb':
         replacement = null;
+      case _ when latexTextBoxCommands.contains(name):
+        replacement = _normalizeTextBox(name, first.body);
       case 'ce':
         replacement = _chemicalFormula(first.body, enableReactionArrows);
       case 'num':
@@ -53,14 +96,198 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
   return out.toString();
 }
 
+String? _normalizeTextBox(
+  String name,
+  String body, {
+  int depth = 0,
+  bool uppercase = false,
+  String? original,
+}) {
+  if (depth > _maxTextBoxDepth) return null;
+  final mapped = switch (name) {
+    'mbox' || 'hbox' => 'text',
+    'emph' || 'textsl' => 'textit',
+    'textsc' => 'textrm',
+    _ => name,
+  };
+  final applyUppercase =
+      name == 'textsc' ||
+      (uppercase && name != 'textnormal' && name != 'textrm' && name != 'texttt');
+  final inner = !applyUppercase && !_needsTextBoxRewrite.hasMatch(body)
+      ? body
+      : _normalizeTextBody(body, depth: depth, uppercase: applyUppercase);
+  if (inner == null) return null;
+  if (mapped == name && inner == body) return original;
+  return '\\$mapped{$inner}';
+}
+
+int? _findClosingInlineMath(String body, int start, {required bool display}) {
+  for (var i = start + (display ? 2 : 1); i < body.length; i++) {
+    final c = body[i];
+    if (!display && (c == '\n' || c == '\r')) return null;
+    if (c == r'\') {
+      final verbEnd = skipProtectedVerbEnd(body, i);
+      if (verbEnd != null) {
+        i = verbEnd - 1;
+        continue;
+      }
+      i++;
+      continue;
+    }
+    if (display) {
+      if (c == r'$' &&
+          i + 1 < body.length &&
+          body[i + 1] == r'$' &&
+          !isOddPrecedingBackslashes(body, i)) {
+        return i + 2;
+      }
+    } else if (c == r'$' &&
+        !isOddPrecedingBackslashes(body, i) &&
+        !(i + 1 < body.length && body[i + 1] == r'$')) {
+      return i + 1;
+    }
+  }
+  return null;
+}
+
+int _skipOptionalBracketArg(String source, int start) {
+  while (start < source.length && _whitespace.hasMatch(source[start])) {
+    start++;
+  }
+  if (start >= source.length || source[start] != '[') return start;
+  var depth = 1;
+  for (var i = start + 1; i < source.length; i++) {
+    if (source[i] == r'\') {
+      final verbEnd = skipProtectedVerbEnd(source, i);
+      if (verbEnd != null) {
+        i = verbEnd - 1;
+        continue;
+      }
+      i++;
+      continue;
+    }
+    if (source[i] == '[') depth++;
+    if (source[i] == ']' && --depth == 0) return i + 1;
+  }
+  return start;
+}
+
+String? _normalizeTextBody(
+  String body, {
+  required int depth,
+  required bool uppercase,
+}) {
+  final out = StringBuffer();
+  var cursor = 0;
+  while (cursor < body.length) {
+    final ch = body[cursor];
+    if (ch == r'\') {
+      final verbEnd = skipProtectedVerbEnd(body, cursor);
+      if (verbEnd != null) {
+        out.write(body.substring(cursor, verbEnd));
+        cursor = verbEnd;
+        continue;
+      }
+      if (cursor + 1 < body.length && body[cursor + 1] == '(') {
+        var end = cursor + 2;
+        var found = false;
+        while (end + 1 < body.length) {
+          if (body[end] == r'\') {
+            final nestedVerb = skipProtectedVerbEnd(body, end);
+            if (nestedVerb != null) {
+              end = nestedVerb;
+              continue;
+            }
+            if (body[end + 1] == ')' &&
+                !isOddPrecedingBackslashes(body, end)) {
+              end += 2;
+              found = true;
+              break;
+            }
+            end += 2;
+            continue;
+          }
+          end++;
+        }
+        if (found) {
+          out.write(body.substring(cursor, end));
+          cursor = end;
+          continue;
+        }
+      }
+      final command = _textBoxCommand.matchAsPrefix(body, cursor);
+      if (command != null) {
+        final cmdName = command[1]!;
+        final cmdEnd = command.end;
+        if (latexTextBoxCommands.contains(cmdName)) {
+          final arg = _argument(body, cmdEnd);
+          if (arg != null) {
+            final child = _normalizeTextBox(
+              cmdName,
+              arg.body,
+              depth: depth + 1,
+              uppercase: uppercase,
+              original: body.substring(cursor, arg.end),
+            );
+            if (child == null) return null;
+            out.write(child);
+            cursor = arg.end;
+            continue;
+          }
+        }
+        if (uppercase &&
+            (_preserveFirstArgCommands.contains(cmdName) ||
+                _preserveTwoArgCommands.contains(cmdName))) {
+          var preserveEnd = _skipOptionalBracketArg(body, cmdEnd);
+          final argCount = _preserveTwoArgCommands.contains(cmdName) ? 2 : 1;
+          for (var i = 0; i < argCount; i++) {
+            final arg = _argument(body, preserveEnd);
+            if (arg == null) break;
+            preserveEnd = arg.end;
+          }
+          if (preserveEnd > cmdEnd) {
+            out.write(body.substring(cursor, preserveEnd));
+            cursor = preserveEnd;
+            continue;
+          }
+        }
+        out.write(command[0]!);
+        cursor = cmdEnd;
+        continue;
+      }
+    } else if (ch == r'$') {
+      final isDisplay = cursor + 1 < body.length && body[cursor + 1] == r'$';
+      final close = _findClosingInlineMath(body, cursor, display: isDisplay);
+      if (close != null) {
+        out.write(body.substring(cursor, close));
+        cursor = close;
+        continue;
+      }
+    }
+    final codeUnit = ch.codeUnitAt(0);
+    if (uppercase && codeUnit >= 97 && codeUnit <= 122) {
+      out.writeCharCode(codeUnit - 32);
+    } else {
+      out.write(ch);
+    }
+    cursor++;
+  }
+  return out.toString();
+}
+
 ({String body, int end})? _argument(String source, int start) {
-  while (start < source.length && RegExp(r'\s').hasMatch(source[start])) {
+  while (start < source.length && _whitespace.hasMatch(source[start])) {
     start++;
   }
   if (start >= source.length || source[start] != '{') return null;
   var depth = 1;
   for (var i = start + 1; i < source.length; i++) {
     if (source[i] == r'\') {
+      final verbEnd = skipProtectedVerbEnd(source, i);
+      if (verbEnd != null) {
+        i = verbEnd - 1;
+        continue;
+      }
       i++;
       continue;
     }
