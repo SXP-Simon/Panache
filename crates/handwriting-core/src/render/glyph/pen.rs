@@ -5,6 +5,7 @@ use crate::text::ArrowKind;
 use image::GrayImage;
 
 mod calculus;
+mod definitions;
 pub(super) mod greek;
 mod loose;
 mod sample;
