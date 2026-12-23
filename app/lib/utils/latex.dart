@@ -7,6 +7,7 @@ import 'course_latex.dart';
 import 'latex_ast.dart';
 import 'math_segments.dart';
 import 'physics_latex.dart';
+import 'preamble_latex.dart';
 
 String? _formula(String source) {
   if (!withinMathBudget(source)) return null;
@@ -416,13 +417,37 @@ String _convertBareTokens(String line, _Conversion? conversion) {
   return out.toString();
 }
 
-String convertLatex(String text, {Iterable<TexPackage> packages = const []}) =>
-    packages.isEmpty ? _convertText(text) : convertLatexDetailed(text, packages: packages).output;
+String convertLatex(String text, {Iterable<TexPackage> packages = const []}) {
+  final preamble = extractLatexPreamble(text, basePackages: packages);
+  return convertLatexWithoutPreamble(
+    preamble.body,
+    packages: preamble.packages,
+  );
+}
+
+/// Converts LaTeX formulas without running document preamble extraction again.
+String convertLatexWithoutPreamble(
+  String text, {
+  Iterable<TexPackage> packages = const [],
+}) => packages.isEmpty
+    ? _convertText(text)
+    : _convertLatexDetailed(text, packages).output;
 
 String prepareFormulaForPreview(String formula, {Iterable<TexPackage> packages = const []}) =>
     CompiledTexPackages.compile(packages).prepareFormulaForPreview(formula);
 
 TexConversionReport convertLatexDetailed(String text, {Iterable<TexPackage> packages = const []}) {
+  final preamble = extractLatexPreamble(text, basePackages: packages);
+  return _convertLatexDetailed(preamble.body, preamble.packages);
+}
+
+/// Detailed counterpart of [convertLatexWithoutPreamble].
+TexConversionReport convertLatexDetailedWithoutPreamble(
+  String text, {
+  Iterable<TexPackage> packages = const [],
+}) => _convertLatexDetailed(text, packages);
+
+TexConversionReport _convertLatexDetailed(String text, Iterable<TexPackage> packages) {
   final conversion = _Conversion(CompiledTexPackages.compile(packages));
   return TexConversionReport(output: _convertText(text, conversion),
       diagnostics: conversion.diagnostics, usedCommands: conversion.used,

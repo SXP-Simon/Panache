@@ -19,6 +19,7 @@ Rust 引擎负责分式、根式、上下标、重音、二维手写表格和纸
 - 普通矩阵和多行环境转为文本化结构，不保证复现 TeX 的所有对齐、字号和装饰效果。
 - 带明确分隔线的独立 `array`、分布律转为可编辑表格结构，生成时按真实字形测量共同列宽及行基线，绘制二维手写单元格与分隔线。省略花括号的分数和外层 `boxed` 一并转写；过宽表格整体缩小、换页时不拆散单元格。表格结构标记与矩阵本来的方括号区分，生成时不绘制结构标记。
 - 重复分隔线若被第三方解析器合并则保留整段源码，避免改变增广列等含义。Markdown 清洗本身不执行 LaTeX 转换。
+- 文档级 `\newcommand`/`\renewcommand`/`\providecommand`（最多 64 条、单次验证上限 128 次，支持 0–9 参数、星号、无花括号目标与首个可选默认参数）、`\DeclareMathOperator`/`\DeclareMathOperator*` 通过 `extractLatexPreamble` 单次转为临时 `TexPackage` 供全文公式复用（避免 `prepareHandwritingText` 二次提取）；`\documentclass`/`\usepackage`/`\RequirePackage` 按声明剥离，成对顶层 `\begin{document}`/`\end{document}` 与（存在成对文档环境或 `\maketitle` 时的）`\title`/`\author`/`\date`/`\maketitle` 一并解包。公式内/数学环境内局部 `\newcommand`、代码块、`\verb`/`\verb*`、字面文本命令与注释行不受影响；`\newcommand` 仅拒绝同导言区内的冲突重复定义（允许覆盖基础宏包如内置 `\R`），循环定义、越界占位符、保留命令、超限或未闭合 `document` 环境保守保留原文。
 
 ## 选择数学符号笔形
 
