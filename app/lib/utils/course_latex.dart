@@ -82,8 +82,20 @@ String? _zeroArgCourseMacro(String source, String name, int end) =>
       'origof' => '{⊶}',
       'imageof' => '{⊷}',
       'iddots' || 'adots' => '{⋰}',
+      'varliminf' => _wrapLimitOp(source, end, r'\mathop{\underline{\mathrm{lim}}}'),
+      'varlimsup' => _wrapLimitOp(source, end, r'\mathop{\overline{\mathrm{lim}}}'),
+      'injlim' => _wrapLimitOp(source, end, r'\mathop{\mathrm{inj\,lim}}'),
+      'projlim' => _wrapLimitOp(source, end, r'\mathop{\mathrm{proj\,lim}}'),
+      'varinjlim' => _wrapLimitOp(source, end, r'\mathop{\underset{\rightarrow}{\mathrm{lim}}}'),
+      'varprojlim' => _wrapLimitOp(source, end, r'\mathop{\underset{\leftarrow}{\mathrm{lim}}}'),
       _ => null,
     };
+
+String _wrapLimitOp(String source, int end, String op) =>
+    _limitsAfterOp.matchAsPrefix(source, end) != null ||
+            _scriptAfterOp.matchAsPrefix(source, end) != null
+        ? op
+        : '{$op}';
 
 String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) {
   source = normalizePhysicsLatex(source);

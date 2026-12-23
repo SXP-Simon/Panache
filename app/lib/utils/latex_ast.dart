@@ -128,7 +128,9 @@ String renderLatexNode(
   if (n is AccentNode) return _accent(n, child);
   if (n is AccentUnderNode) return _underAccent(n, child);
   if (n is OverNode) {
-    return '${_group(child(n.base))}${_script(child(n.above, 'script'), true)}';
+    final base = child(n.base);
+    final ungrouped = _isExtendedLimScriptBase(n.base);
+    return '${ungrouped ? base : _group(base)}${_script(child(n.above, 'script'), true)}';
   }
   if (n is UnderNode) return _under(n, child);
   if (n is StretchyOpNode) {
@@ -214,7 +216,9 @@ String _styled(StyleNode n, _Child child) {
   final body = _rowParts(n.children, child).join();
   final family = n.optionsDiff.mathFontOptions?.fontFamily;
   if (family == 'AMS') return _blackboard(body);
-  if (family == 'Caligraphic') return calligraphicCapitals(body);
+  if (family == 'Caligraphic' || family == 'Script') {
+    return calligraphicCapitals(body);
+  }
   if (family != null &&
       !{'Main', 'Math', 'SansSerif', 'Typewriter'}.contains(family)) {
     throw const FormatException('Unsupported math font');
@@ -256,6 +260,53 @@ String _scripts(GreenNode? sub, GreenNode? sup, _Child child) {
   return '$lower$upper';
 }
 
+GreenNode? _unwrapSingleNode(GreenNode? node) {
+  var current = node;
+  while (current is EquationRowNode && current.children.length == 1) {
+    current = current.children.single;
+  }
+  return current;
+}
+
+bool _isPureLimNode(GreenNode? node) {
+  final raw = _unwrapSingleNode(node);
+  final List<GreenNode?>? children = switch (raw) {
+    StyleNode(:final children) => children,
+    EquationRowNode(:final children) => children,
+    _ => null,
+  };
+  if (children == null) return false;
+  final letters = StringBuffer();
+  for (final item in children) {
+    if (item is! SymbolNode) return false;
+    letters.write(item.symbol);
+  }
+  return letters.toString() == 'lim';
+}
+
+bool _isLimArrowBelow(GreenNode? node) {
+  final raw = _unwrapSingleNode(node);
+  return raw is SymbolNode &&
+      (_symbol(raw.symbol) == '→' || _symbol(raw.symbol) == '←');
+}
+
+bool _isExtendedLimScriptBase(GreenNode? node) {
+  final raw = _unwrapSingleNode(node);
+  if (raw == null) return false;
+  if (raw is AccentNode && raw.label == '¯') return _isPureLimNode(raw.base);
+  if (raw is AccentUnderNode && raw.label == '¯') {
+    return _isPureLimNode(raw.base);
+  }
+  if (raw is UnderNode) {
+    if (_isPureLimNode(raw.base) && _isLimArrowBelow(raw.below)) return true;
+    return _isExtendedLimScriptBase(raw.base);
+  }
+  if (raw is OverNode) {
+    return _isExtendedLimScriptBase(raw.base);
+  }
+  return false;
+}
+
 String _multiscript(MultiscriptsNode n, _Child child) {
   if (n.presub != null || n.presup != null) {
     throw const FormatException('Prescripts');
@@ -263,6 +314,7 @@ String _multiscript(MultiscriptsNode n, _Child child) {
   final base = child(n.base);
   final ungrouped =
       _uprightLabel(n.base, base) ||
+      _isExtendedLimScriptBase(n.base) ||
       RegExp(
         r'^(?:lim|liminf|limsup|max|min|sup|inf|det|sin|cos|tan|cot|sec|csc|'
         r'arcsin|arccos|arctan|sinh|cosh|tanh|coth|exp|log|ln|lg|arg|deg|dim|'
@@ -301,7 +353,8 @@ String _underAccent(AccentUnderNode n, _Child child) {
 
 String _under(UnderNode n, _Child child) {
   final base = child(n.base);
-  return '${base == 'lim' ? base : _group(base)}${_script(child(n.below, 'script'), false)}';
+  final ungrouped = base == 'lim' || _isExtendedLimScriptBase(n.base);
+  return '${ungrouped ? base : _group(base)}${_script(child(n.below, 'script'), false)}';
 }
 
 String _enclosure(EnclosureNode n, _Child child) {
