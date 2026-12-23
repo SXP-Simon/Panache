@@ -206,29 +206,50 @@ String cleanMarkdown(
       );
   s = s.replaceAllMapped(RegExp(r'~~~[^\n]*\n([\s\S]*?)~~~'), (m) => m[1]!);
   s = stripMarkdownLinks(s);
-  if (hasCopiedMath) {
-    // Chat exports also escape headings, paired bold and hard line breaks.
+  s = s.replaceAll(RegExp(r'&#(?:x0*20|0*32);', caseSensitive: false), ' ');
+  final beforeEscaped = s;
+  s = s.replaceAllMapped(
+    RegExp(r'^([ \t]*)\\(#{1,6})(?=[ \t])', multiLine: true),
+    (m) => '${m[1]}${m[2]}',
+  );
+  for (final (escaped, plain) in [
+    (r'\*\*\*', '***'),
+    (r'\_\_\_', '___'),
+    (r'\*\*', '**'),
+    (r'\_\_', '__'),
+  ]) {
+    s = _replacePairedUnescaped(s, escaped, plain, singleLine: true);
+  }
+  final hasEscapedMarkdown = s != beforeEscaped;
+  if (hasCopiedMath || hasEscapedMarkdown) {
+    // Chat exports also escape hard line breaks alongside escaped Markdown or math.
     // At this point math, code, paths and embedded images are masked.
-    s = s.replaceAll(RegExp(r'&#(?:x0*20|0*32);', caseSensitive: false), ' ')
-        .replaceAllMapped(RegExp(r'^\\(#{1,6})(?=[ \t])', multiLine: true), (m) => m[1]!)
-        .replaceAllMapped(RegExp(r'\\\*\\\*(.+?)\\\*\\\*'), (m) => '**${m[1]}**')
-        .replaceAll(RegExp(r'(?<!\\)\\(?=\n|$)'), '');
+    s = s.replaceAllMapped(
+      RegExp(r'\\(?=\n|$)'),
+      (m) => _hasEvenSlashes(s, m.start) ? '' : m[0]!,
+    );
   }
   s = _cleanLines(s, tableMode, english);
   for (final marker in ['***', '___', '**', '__', '~~', '==']) {
-    s = s.replaceAllMapped(
-      RegExp('${RegExp.escape(marker)}(.+?)${RegExp.escape(marker)}'),
-      (m) => m[1]!,
-    );
+    s = _stripPairedMarker(s, marker);
   }
+  s = _stripSingleEmphasis(s, '*');
+  s = _stripSingleEmphasis(s, '_');
+  // Unescape Markdown literal \*; unescape \_ only where it cannot become a bare TeX subscript.
   s = s.replaceAllMapped(
-    RegExp(r'(^|[^\w*])\*([^\s*][^*\n]*?)\*(?=[^\w*]|$)'),
-    (m) => '${m[1]}${m[2]}',
+    RegExp(r'\\\*'),
+    (m) => _hasEvenSlashes(s, m.start) ? '*' : m[0]!,
   );
-  s = s.replaceAllMapped(
-    RegExp(r'(^|[^\w_])_([^\s_][^_\n]*?)_(?=[^\w_]|$)'),
-    (m) => '${m[1]}${m[2]}',
-  );
+  s = s.replaceAllMapped(RegExp(r'\\_'), (m) {
+    if (!_hasEvenSlashes(s, m.start)) return m[0]!;
+    final before =
+        m.start > 0 && RegExp(r'[a-zA-Z0-9]').hasMatch(s[m.start - 1]);
+    final after =
+        m.end < s.length &&
+        RegExp(r'^(?:\{|\\[a-zA-Z]+|[a-zA-Z0-9]|[+-])')
+            .hasMatch(s.substring(m.end));
+    return (before && after) ? r'\_' : '_';
+  });
   s = protected.restore(s);
   s = s
       .split('\n')
@@ -248,6 +269,116 @@ String cleanMarkdown(
       .restore(code.restore(bodyCode.restore(s)))
       .replaceAll(quotedStart, markdownTokenStart)
       .replaceAll(quotedTableStart, tableCodeTokenStart);
+}
+
+bool _hasEvenSlashes(String text, int index) {
+  var count = 0;
+  while (index > 0 && text[--index] == r'\') {
+    count++;
+  }
+  return count.isEven;
+}
+
+// Replace non-empty paired tokens whose opening and closing slashes are unescaped.
+String _replacePairedUnescaped(
+  String text,
+  String marker,
+  String replacement, {
+  bool singleLine = true,
+}) {
+  final out = StringBuffer();
+  var cursor = 0;
+  while (cursor < text.length) {
+    final open = text.indexOf(marker, cursor);
+    if (open < 0) break;
+    if (!_hasEvenSlashes(text, open)) {
+      out.write(text.substring(cursor, open + 1));
+      cursor = open + 1;
+      continue;
+    }
+    var search = open + marker.length;
+    var close = -1;
+    while (search < text.length) {
+      final candidate = text.indexOf(marker, search);
+      if (candidate < 0) break;
+      if (singleLine && text.substring(open, candidate).contains('\n')) break;
+      if (candidate > open + marker.length &&
+          _hasEvenSlashes(text, candidate)) {
+        close = candidate;
+        break;
+      }
+      search = candidate + 1;
+    }
+    if (close < 0) {
+      out.write(text.substring(cursor, open + marker.length));
+      cursor = open + marker.length;
+      continue;
+    }
+    out
+      ..write(text.substring(cursor, open))
+      ..write(replacement)
+      ..write(text.substring(open + marker.length, close))
+      ..write(replacement);
+    cursor = close + marker.length;
+  }
+  out.write(text.substring(cursor));
+  return out.toString();
+}
+
+String _stripPairedMarker(String text, String marker) =>
+    _replacePairedUnescaped(text, marker, '');
+
+String _stripSingleEmphasis(String text, String mark) {
+  final wordOrMark = RegExp('[\\w${RegExp.escape(mark)}]');
+  final out = StringBuffer();
+  var cursor = 0;
+  while (cursor < text.length) {
+    final open = text.indexOf(mark, cursor);
+    if (open < 0) break;
+    final prevOk = open == 0 || !wordOrMark.hasMatch(text[open - 1]);
+    final next = open + 1 < text.length ? text[open + 1] : '';
+    final startOk =
+        next.isNotEmpty &&
+        next != '\n' &&
+        next.trim().isNotEmpty &&
+        next != mark;
+    if (!prevOk || !startOk || !_hasEvenSlashes(text, open)) {
+      out.write(text.substring(cursor, open + 1));
+      cursor = open + 1;
+      continue;
+    }
+    var search = open + 1;
+    var close = -1;
+    while (search < text.length) {
+      final candidate = text.indexOf(mark, search);
+      if (candidate < 0 || text.substring(open, candidate).contains('\n')) {
+        break;
+      }
+      final afterOk =
+          candidate + 1 >= text.length ||
+          !wordOrMark.hasMatch(text[candidate + 1]);
+      final innerLast = text[candidate - 1];
+      if (candidate > open + 1 &&
+          innerLast.trim().isNotEmpty &&
+          afterOk &&
+          _hasEvenSlashes(text, candidate)) {
+        close = candidate;
+        break;
+      }
+      search = candidate + 1;
+    }
+    if (close < 0) {
+      out.write(text.substring(cursor, open + 1));
+      cursor = open + 1;
+      continue;
+    }
+    out
+      ..write(text.substring(cursor, open))
+      ..write(text.substring(open + 1, close));
+    cursor = close + 1;
+  }
+  out.write(text.substring(cursor));
+  return out.toString();
 }
 
 String _cleanLines(String source, String tableMode, bool english) {
