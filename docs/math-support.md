@@ -82,7 +82,7 @@ uv run --script crates/panache-mcp/tests/set_symbols.py /path/to/baseline-mcp /p
 在工作台启用扩展包后，公式预览与手写转换共用同一组宏、正则变换和绘图定义。编写规则、导入包和检查冲突见[TeX 扩展包指南](tex-packages.md)。
 
 - 不带条件的 `\ce{N2 + 3H2 <=> 2NH3}`、`\rightleftharpoons` 与直接输入 ⇌ 都把朝右的半箭头写在上方，`\leftrightharpoons` 与 ⇋ 则把朝左的半箭头写在上方。两种写法沿用带条件平衡箭头的笔路，跟随数学符号笔形。
-- 默认启用的化学反应箭头包支持 `\ce{A <=>[H2O][OH-] B}`。`->`、`<-`、`<->`、`<=>` 后的两个方括号依次给出上、下条件，也可只写上条件。单个条件最多 256 个 UTF-16 单元，条件中含 `\SI`、控制字符或括号未闭合时保留原式。用绘图命令 `\xrightarrow[b]{a}` 时，可选方括号写下条件。
+- 默认启用的化学反应箭头包支持 `\ce{A <=>[H2O][OH-] B}`。`->`、`<-`、`<->`、`<=>` 后的两个方括号依次给出上、下条件，也可只写上条件。单个条件最多 256 个 UTF-16 单元，条件中含 `\SI`、控制字符或括号未闭合时保留原式。用绘图命令 `\xrightarrow[b]{a}`、`\xleftrightharpoons[b]{a}`、`\xmapsto[b]{a}`、`\xhookrightarrow[b]{a}`、`\xhookleftarrow[b]{a}`、`\xlongequal[b]{a}` 等时，可选方括号写下条件。
 - 启用「手写边框与堆叠」后，`\boxed{x}`、`\dashedbox{x}`、`\doublebox{x}` 分别绘制实线、虚线、双线方框。`\stackop{A}{n}{i}` 把 `n` 和 `i` 放在主体上下方。箭头、方框和堆叠均可嵌套；Rust 按主体和标注的实际尺寸排版。
 
 ## 可重复验证

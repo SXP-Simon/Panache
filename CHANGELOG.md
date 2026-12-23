@@ -2,6 +2,10 @@
 
 ## 未发布
 
+### 数学符号与扩展包
+
+- **可扩展长箭头与长等号**：在 `panache.mhchem-arrows` 内置包、扩展包 Schema/校验脚本与 Rust 引擎 `ArrowKind` 中新增 `\xleftrightharpoons`（`rev<=>`）、`\xmapsto`（`|->`）、`\xhookrightarrow`（`hook->`）、`\xhookleftarrow`（`<-hook`）与 `\xlongequal`（`==`），支持可选上下标注、裸文本参数扫描、工整/潦草手写笔迹与公式预览；同步在 `latex_ast.dart` 补齐 `\longmapsto`（`⟼` → `↦`），无包模式仍保持既有退化行为。
+
 ## v1.28.0 (2026-12-22)
 
 ### 新手引导与实拍纸体验
