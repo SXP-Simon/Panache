@@ -25,7 +25,7 @@ String? _formula(String source) {
     );
     normalized = normalized.replaceAllMapped(
       RegExp(
-        r'\\(begin|end)\{(align\*?|gather\*?|gathered|split|multline\*?|flalign\*?)\}',
+        r'\\(begin|end)\{(equation\*?|align\*?|gather\*?|gathered|split|multline\*?|flalign\*?)\}',
       ),
       (m) => '\\${m[1]}{aligned}',
     );
@@ -215,6 +215,7 @@ int _commandArity(String name) {
     'mathsf',
     'mathtt',
     'operatorname',
+    'tag',
     'bar',
     'overline',
     'underline',
@@ -273,6 +274,10 @@ int _commandEnd(String line, int end, String name, int arity, CompiledTexPackage
   if (name == 'sqrt') {
     final next = _spaces.matchAsPrefix(line, end)!.end;
     if (next < line.length && line[next] == '[') end = _argumentEnd(line, next);
+  }
+  if (name == 'tag') {
+    final next = _spaces.matchAsPrefix(line, end)!.end;
+    if (next < line.length && line[next] == '*') end = next + 1;
   }
   for (var i = 0; i < arity; i++) {
     final next = _spaces.matchAsPrefix(line, end)!.end;

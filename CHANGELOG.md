@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- **公式环境 `equation`/`equation*` 与编号标签**：补齐 `\begin{equation}` / `\begin{equation*}` 映射（含双反斜线复制识别），在 `normalizeCourseLatex` 中将 `\tag{...}` / `\tag*{...}` 转为带上下文间距的 `\text{(...)}` / `\text{...}`（转义内部未转义 `&` 防拆列），剥离 `\nonumber`、`\notag` 与 `\label{...}` 并跳过 `\verb`/`\verb*` 与 `\text` 等字面文本段；若剥离后公式为空（如独立 `$\nonumber$`、`$\label{eq:1}$` 或空 `equation`/`align`）则保留源码不变。同时在裸公式扫描中补齐 `\tag`/`\tag*` 参数识别。
+
 ## v1.28.0 (2026-12-22)
 
 ### 新手引导与实拍纸体验

@@ -2,10 +2,66 @@ import '../tex_packages/tex_package_syntax.dart';
 import 'physics_latex.dart';
 import 'siunitx_latex.dart';
 
+int? _verbEnd(String source, int end) {
+  final verbStart = end < source.length && source[end] == '*' ? end + 1 : end;
+  if (verbStart >= source.length) return null;
+  final close = source.indexOf(source[verbStart], verbStart + 1);
+  return close == -1 ? null : close + 1;
+}
+
+final _spacingSuffix = RegExp(
+  r'(?:\\(?:q?quad|enspace|thinspace|medspace|thickspace|[,;: ])|~)\s*$',
+);
+final _spacingPrefix = RegExp(
+  r'^(?:\\(?:q?quad|enspace|thinspace|medspace|thickspace|[,;: ])|~)',
+);
+final _styleDeclaration = RegExp(
+  r'\\(?:displaystyle|textstyle|scriptstyle|scriptscriptstyle)(?![A-Za-z])',
+);
+final _verbCommand = RegExp(r'(?<!\\)\\verb(?![A-Za-z])');
+final _emptyResidue = RegExp(
+  r'\\(?:begin|end)\{(?:equation\*?|aligned|align\*?|gather\*?|gathered|split|multline\*?|flalign\*?)\}'
+  r'|\\(?:mathrm|mathbf|mathit|mathsf|mathtt)\{\s*\}'
+  r'|\\(?:displaystyle|textstyle|scriptstyle|scriptscriptstyle)(?![A-Za-z])'
+  r'|\\(?:q?quad|enspace|thinspace|medspace|thickspace)(?![A-Za-z])'
+  r'|\\[,;:! ]|\\\\|(?<!\\)\\cr(?![A-Za-z])|[&~]',
+);
+
+int _skipSpaces(String source, int offset) {
+  while (offset < source.length && RegExp(r'\s').hasMatch(source[offset])) {
+    offset++;
+  }
+  return offset;
+}
+
+int _skipTagMetadata(String source, int start) {
+  var pos = _skipSpaces(source, start);
+  while (pos < source.length && source[pos] == r'\') {
+    final m = RegExp(r'^\\([A-Za-z]+)').firstMatch(source.substring(pos));
+    if (m == null) break;
+    final name = m[1]!;
+    final end = pos + m[0]!.length;
+    if (name == 'nonumber' || name == 'notag') {
+      pos = _skipSpaces(source, end);
+      continue;
+    }
+    if (name == 'label') {
+      final arg = _argument(source, end);
+      if (arg != null && !_verbCommand.hasMatch(arg.body)) {
+        pos = _skipSpaces(source, arg.end);
+        continue;
+      }
+    }
+    break;
+  }
+  return pos;
+}
+
 String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) {
   source = normalizePhysicsLatex(source);
   final out = StringBuffer();
   var cursor = 0;
+  var strippedDirective = false;
   while (cursor < source.length) {
     if (source[cursor] != r'\') {
       out.write(source[cursor++]);
@@ -19,6 +75,59 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
     }
     final name = command[1]!;
     final end = cursor + command[0]!.length;
+    if (name == 'verb') {
+      final verbEnd = _verbEnd(source, end);
+      if (verbEnd != null) {
+        out.write(source.substring(cursor, verbEnd));
+        cursor = verbEnd;
+        continue;
+      }
+      out.write(source.substring(cursor));
+      break;
+    }
+    if (name == 'nonumber' || name == 'notag') {
+      strippedDirective = true;
+      cursor = end;
+      continue;
+    }
+    if (name == 'tag') {
+      var argPos = _skipSpaces(source, end);
+      var star = false;
+      if (argPos < source.length && source[argPos] == '*') {
+        star = true;
+        argPos++;
+      }
+      final tagArg = _argument(source, argPos);
+      if (tagArg == null || _verbCommand.hasMatch(tagArg.body)) {
+        out.write(command[0]);
+        cursor = end;
+        continue;
+      }
+      final safeTag = tagArg.body.replaceAllMapped(
+        RegExp(r'(\\.)|&', dotAll: true),
+        (x) => x[1] ?? r'\&',
+      );
+      final renderedTag = star ? '\\text{$safeTag}' : '\\text{($safeTag)}';
+      final prefix = out.toString();
+      final prefixNoStyles = prefix.replaceAll(_styleDeclaration, '');
+      final hasBefore =
+          prefixNoStyles.trim().isNotEmpty &&
+          !RegExp(r'(?:\\begin\{[A-Za-z0-9*]+\}|\\\\|(?<!\\)\\cr|\{)\s*$')
+              .hasMatch(prefixNoStyles);
+      final alreadySpaced = _spacingSuffix.hasMatch(prefixNoStyles);
+      final afterPos = _skipTagMetadata(source, tagArg.end);
+      final afterTail = source.substring(afterPos);
+      final hasAfter =
+          afterPos < source.length &&
+          !_spacingPrefix.hasMatch(afterTail) &&
+          !RegExp(r'^(?:\\\\|(?<!\\)\\cr(?![A-Za-z])|\\end\{|\}|&)')
+              .hasMatch(afterTail);
+      out.write(
+        '${hasBefore && !alreadySpaced ? r'\quad ' : ''}$renderedTag${hasAfter ? r'\quad ' : ''}',
+      );
+      cursor = tagArg.end;
+      continue;
+    }
     final first = _argument(source, end);
     if (first == null) {
       out.write(command[0]);
@@ -28,7 +137,14 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
     var consumed = first.end;
     final String? replacement;
     switch (name) {
-      case 'text' || 'textrm' || 'textbf' || 'textit' || 'texttt' || 'verb':
+      case 'text' || 'textrm' || 'textbf' || 'textit' || 'texttt':
+        replacement = null;
+      case 'label':
+        if (!_verbCommand.hasMatch(first.body)) {
+          strippedDirective = true;
+          cursor = first.end;
+          continue;
+        }
         replacement = null;
       case 'ce':
         replacement = _chemicalFormula(first.body, enableReactionArrows);
@@ -50,7 +166,18 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
     out.write(replacement ?? source.substring(cursor, consumed));
     cursor = consumed;
   }
-  return out.toString();
+  final result = out.toString();
+  if (strippedDirective) {
+    var residual = result;
+    String next;
+    do {
+      next = residual.replaceAll(_emptyResidue, '');
+      if (next == residual) break;
+      residual = next;
+    } while (true);
+    if (residual.trim().isEmpty) return source;
+  }
+  return result;
 }
 
 ({String body, int end})? _argument(String source, int start) {
