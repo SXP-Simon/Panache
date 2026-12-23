@@ -109,12 +109,20 @@ String? _chemicalSpecies(String source) {
     suffix = '\\mathrm{${state[0]}}$suffix';
     value = value.substring(0, state.start);
   }
+  var radical = '';
+  final dot = RegExp(r'\^(?:\{\.\}|\.)$').firstMatch(value);
+  if (dot != null) {
+    radical = r'{\bullet}';
+    value = value.substring(0, dot.start);
+  }
   var charge = '';
-  final ion = RegExp(r'(?:\^(?:\{(\d{0,3}[+-])\}|(\d{0,3}[+-]))|([+-]))$')
-      .firstMatch(value);
-  if (ion != null) {
-    charge = '^{${ion[1] ?? ion[2] ?? ion[3]}}';
-    value = value.substring(0, ion.start);
+  if (radical.isEmpty) {
+    final ion = RegExp(r'(?:\^(?:\{(\d{0,3}[+-])\}|(\d{0,3}[+-]))|([+-]))$')
+        .firstMatch(value);
+    if (ion != null) {
+      charge = '^{${ion[1] ?? ion[2] ?? ion[3]}}';
+      value = value.substring(0, ion.start);
+    }
   }
   final coefficient = RegExp(r'^(\d+\/\d+|\d+(?:\.\d+)?)\s*').firstMatch(value);
   var prefix = coefficient?[1] ?? '';
@@ -125,17 +133,24 @@ String? _chemicalSpecies(String source) {
   }
   final body = _chemicalSpeciesBody(value.substring(coefficient?.end ?? 0));
   if (body == null) return null;
-  return '\\mathrm{$prefix$body$charge}$suffix';
+  return '\\mathrm{$prefix$body$charge}$radical$suffix';
 }
 
 final _elementSymbol = RegExp(r'[A-Z][a-z]?|e');
 final _atomCount = RegExp(r'\d+');
+final _stereoPrefix = RegExp(r'^(cis|trans|sec|tert)-(?=[A-Z(\[])');
 
 String? _chemicalSpeciesBody(String value) {
   final result = StringBuffer();
   final closingBrackets = <String>[];
   var canEndGroup = false;
-  for (var cursor = 0; cursor < value.length;) {
+  var cursor = 0;
+  final stereo = _stereoPrefix.firstMatch(value);
+  if (stereo != null) {
+    result.write('\\mathit{${stereo[1]}}-');
+    cursor = stereo.end;
+  }
+  while (cursor < value.length) {
     final element = _elementSymbol.matchAsPrefix(value, cursor);
     if (element != null) {
       result.write(element[0]);
@@ -151,6 +166,12 @@ String? _chemicalSpeciesBody(String value) {
       continue;
     }
     final char = value[cursor];
+    if (canEndGroup && (char == '-' || char == '=' || char == '#')) {
+      result.write(char == '#' ? r'{\equiv}' : char);
+      canEndGroup = false;
+      cursor++;
+      continue;
+    }
     if (char == '(' || char == '[') {
       if (closingBrackets.length >= 8) return null;
       closingBrackets.add(char == '(' ? ')' : ']');
@@ -169,6 +190,38 @@ String? _chemicalSpeciesBody(String value) {
   }
   if (!canEndGroup || closingBrackets.isNotEmpty) return null;
   return result.toString();
+}
+
+final _whitespace = RegExp(r'\s');
+
+List<String> _splitAdducts(String part) {
+  final trimmed = part.trim();
+  final decimalPrefix = RegExp(r'^\d+\.\d+\s*[A-Z]').matchAsPrefix(trimmed);
+  final decimalDot = decimalPrefix == null ? -1 : trimmed.indexOf('.');
+  final pieces = <String>[];
+  var start = 0;
+  var depth = 0;
+  for (var i = 0; i < trimmed.length; i++) {
+    final ch = trimmed[i];
+    if (ch == '{' || ch == '(' || ch == '[') {
+      depth++;
+    } else if ((ch == '}' || ch == ')' || ch == ']') && depth > 0) {
+      depth--;
+    } else if (depth == 0) {
+      final isAdductSep =
+          ch == '*' ||
+          ch == '·' ||
+          (ch == '.' &&
+              i != decimalDot &&
+              (i == 0 || (trimmed[i - 1] != '^' && trimmed[i - 1] != '.')));
+      if (isAdductSep) {
+        pieces.add(trimmed.substring(start, i));
+        start = i + 1;
+      }
+    }
+  }
+  pieces.add(trimmed.substring(start));
+  return pieces;
 }
 
 String? _chemicalFormula(String source, bool enableReactionArrows) {
@@ -190,19 +243,27 @@ String? _chemicalFormula(String source, bool enableReactionArrows) {
     parts.add(match[1] ?? match[2]!);
     cursor = match.end;
     if (enableReactionArrows && match[1] != null) {
+      final arrowEnd = value.indexOf(match[1]!, match.start) + match[1]!.length;
       final labels = <String>[];
-      while (labels.length < 2 && value.startsWith('[', cursor)) {
-        final arg = readTexArgument(value, cursor, optional: true);
+      var condCursor = arrowEnd;
+      while (labels.length < 2 && value.startsWith('[', condCursor)) {
+        final arg = readTexArgument(value, condCursor, optional: true);
         if (arg == null || arg.body.length > 256 ||
             RegExp(r'\\SI(?![A-Za-z])|[\x00-\x1f\x7f]').hasMatch(arg.body)) {
           return null;
         }
         labels.add(_chemicalSpecies(arg.body) ?? arg.body);
-        cursor = arg.end;
+        condCursor = arg.end;
       }
+      if (labels.length == 2 && value.startsWith('[', condCursor)) return null;
       if (labels.isNotEmpty) {
         final above = labels.first, below = labels.elementAtOrNull(1) ?? '';
         conditions[parts.length - 1] = '\\cearrow{${match[1]}}{$above}{$below}';
+        while (condCursor < value.length &&
+            _whitespace.hasMatch(value[condCursor])) {
+          condCursor++;
+        }
+        cursor = condCursor;
       }
     }
   }
@@ -216,9 +277,7 @@ String? _chemicalFormula(String source, bool enableReactionArrows) {
       if (op == null) return null;
       result.add(op);
     } else {
-      final pieces = RegExp(r'^\d+\.\d+\s*[A-Z]').hasMatch(part)
-          ? [part]
-          : part.split(RegExp(r'\s*[*.·]\s*'));
+      final pieces = _splitAdducts(part);
       final converted = <String>[];
       for (final piece in pieces) {
         final formula = _chemicalSpecies(piece);
