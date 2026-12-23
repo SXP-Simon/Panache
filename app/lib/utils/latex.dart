@@ -348,9 +348,19 @@ String _convertBareTokens(String line, _Conversion? conversion) {
     }
     if (name != null) {
       if (_delimSizingCommands.contains(name)) {
-        final delim = _delimToken.firstMatch(line.substring(end));
-        if (delim != null) {
-          end = _scriptsEnd(line, end + delim[0]!.length);
+        var next = end;
+        while (next < line.length &&
+            (line[next] == ' ' || line[next] == '\t')) {
+          next++;
+        }
+        if (next < line.length && line[next] == '{') {
+          final after = _argumentEnd(line, next);
+          if (after > next) end = _scriptsEnd(line, after);
+        } else {
+          final delim = _delimToken.firstMatch(line.substring(end));
+          if (delim != null) {
+            end = _scriptsEnd(line, end + delim[0]!.length);
+          }
         }
       } else {
         final arity =

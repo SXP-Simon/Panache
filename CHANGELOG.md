@@ -4,8 +4,7 @@
 
 ### 数学与书写
 
-
-
+- **双中括号协议防碰撞与扩展定界符尺寸支持**：将 `\llbracket` / `\rrbracket` 输出从会与内部结构协议冲突的 `⟦` / `⟧`（`U+27E6`/`U+27E7`）改映射为 `〚` / `〛`（`U+301A`/`U+301B`），不影响 `⟦ matrix: ... ⟧` 等结构协议；新增 `\llangle` / `\rrangle` → `⟪` / `⟫`；支持 `\llbracket`、`\rrbracket`、`\llangle`、`\rrangle`、`\ulcorner`、`\urcorner`、`\llcorner`、`\lrcorner` 8 个扩展定界符搭配 `\left` / `\middle` / `\right` 与 `\big`..`\Bigg`（含 `l`/`r`/`m` 变体），保留 `\verb`/`\verb*` 与文本模式参数原文，并在 `_group` 中识别上述配对括号以避免多余外层圆括号。
 
 ## v1.28.0 (2026-12-22)
 
