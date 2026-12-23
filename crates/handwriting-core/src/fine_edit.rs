@@ -174,6 +174,7 @@ impl Adjustments {
 // Fine26 writes nabla, partial and h-bar on the paper pen's baseline.
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
+// Fine29 stacks derivative prime marks with subscripts in one shared column and anchors prime-adjacent subscripts to the baseline.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -203,6 +204,7 @@ pub(crate) enum LayoutVersion {
     Fine26,
     Fine27,
     Fine28,
+    Fine29,
 }
 
 impl LayoutVersion {
@@ -237,6 +239,7 @@ impl LayoutVersion {
             Self::Fine26 => b"panache-fine-26\0",
             Self::Fine27 => b"panache-fine-27\0",
             Self::Fine28 => b"panache-fine-28\0",
+            Self::Fine29 => b"panache-fine-29\0",
         }
     }
 
@@ -273,6 +276,7 @@ impl LayoutVersion {
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
+                Self::Fine29,
                 Self::Fine28,
                 Self::Fine27,
                 Self::Fine26,
@@ -319,7 +323,15 @@ impl LayoutVersion {
                 || text.contains("voltmeter")
                 || text.contains("ellipse")
                 || text.contains("plot"));
+        let may_have_prime_script = (text.contains(['\'', '′', '″', '‴', '⁗'])
+            || escaped(&["0027", "2032", "2033", "2034", "2057"]))
+            && (text.contains(['_', '^'])
+                || text
+                    .chars()
+                    .any(|c| !c.is_ascii() && crate::text::script_char(c).is_some())
+                || (text.contains('⟦') && text.contains(r"\u")));
         if may_have_diagram
+            || may_have_prime_script
             || text.contains(['⟦', '√', '∛', '∜'])
             || has_tex_command(text, &["sqrt"])
             || has_fraction(text)
@@ -330,6 +342,9 @@ impl LayoutVersion {
                 p.first_line_indent || p.monospaced,
             );
             let nodes = crate::text::parse(&prepared);
+            if may_have_prime_script && contains_prime_script(&nodes) {
+                edition = edition.with_feature(Self::Fine29);
+            }
             for node in &nodes {
                 let crate::text::Node::Circuit(c) = node else {
                     continue;
@@ -366,9 +381,12 @@ impl LayoutVersion {
 
     // Preserve standalone keys. A second distinct feature needs a combined key,
     // otherwise an older saved edit could silently switch parsers or glyphs.
+    // Fine29 is a superset of Fine22–28 so any combination with Fine29 stays on Fine29.
     fn with_feature(self, feature: Self) -> Self {
         if self < Self::Fine22 || self == feature {
             feature
+        } else if self == Self::Fine29 || feature == Self::Fine29 {
+            Self::Fine29
         } else {
             Self::Fine28
         }
@@ -476,6 +494,56 @@ fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
     })
 }
 
+fn contains_prime_script(nodes: &[crate::text::Node]) -> bool {
+    use crate::render::units::{is_prime_char, is_prime_script_base, is_unicode_prime};
+    use crate::text::Node;
+    for i in 0..nodes.len() {
+        let post_prime = is_prime_script_base(&nodes[i])
+            && matches!(
+                nodes.get(i + 1),
+                Some(Node::Scripts { upper, lower }) if upper.is_empty() && !lower.is_empty()
+            )
+            && matches!(nodes.get(i + 2), Some(Node::Char(c)) if is_unicode_prime(*c));
+        let pre_prime = matches!(nodes[i], Node::Char(c) if is_prime_char(c))
+            && matches!(
+                nodes.get(i + 1),
+                Some(Node::Scripts { lower, .. }) if !lower.is_empty()
+            );
+        if post_prime || pre_prime {
+            return true;
+        }
+        let nested = match &nodes[i] {
+            Node::Fraction(a, b) | Node::Radical(a, b) => {
+                contains_prime_script(a) || contains_prime_script(b)
+            }
+            Node::Accent(body, _) | Node::Boxed { body, .. } => contains_prime_script(body),
+            Node::Scripts { upper, lower } => {
+                contains_prime_script(upper) || contains_prime_script(lower)
+            }
+            Node::Arrow(arrow) => {
+                contains_prime_script(&arrow.above) || contains_prime_script(&arrow.below)
+            }
+            Node::Stack { base, above, below } => {
+                contains_prime_script(base)
+                    || contains_prime_script(above)
+                    || contains_prime_script(below)
+            }
+            Node::Table(table) => table
+                .rows
+                .iter()
+                .flatten()
+                .any(|cell| contains_prime_script(cell)),
+            Node::Circuit(circuit) => circuit_labels(circuit)
+                .any(|label| contains_prime_script(&crate::text::parse(label))),
+            _ => false,
+        };
+        if nested {
+            return true;
+        }
+    }
+    false
+}
+
 /// Older clients replay the common adjustment fields against their own tile bounds.
 pub(crate) fn draft_keys(text: &str, p: &Parameters) -> (String, Option<String>) {
     let version = LayoutVersion::for_document(text, p);
@@ -547,6 +615,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine26,
             LayoutVersion::Fine27,
             LayoutVersion::Fine28,
+            LayoutVersion::Fine29,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -1078,6 +1147,107 @@ mod layout_version_tests {
             });
             assert!(LayoutVersion::for_document(text, &params) == LayoutVersion::Fine11);
             assert_eq!(document_key(text, &params), saved);
+        }
+    }
+
+    #[test]
+    fn prime_scripts_select_fine29_and_preserve_saved_keys() {
+        use LayoutVersion::*;
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Parameters::default()
+            };
+            for text in [
+                "y₀′",
+                "fₙ₊₁′(xₙ)",
+                "y″₀",
+                "f'_(n+1)",
+                "′₀",
+                r#"⟦ matrix: "y\u2080\u2032" ⟧"#,
+                r"\begin{circuitikz}\draw (0,0) to[R, l=u₀′] (2,0);\end{circuitikz}",
+            ] {
+                assert!(
+                    LayoutVersion::for_document(text, &p) == Fine29,
+                    "{style:?} {text}"
+                );
+            }
+            for text in ["f′(x)", "don't forget x₂", "'x₂'", "f′²"] {
+                assert!(
+                    LayoutVersion::for_document(text, &p) != Fine29,
+                    "{style:?} {text} should not select Fine29"
+                );
+            }
+            for other in [
+                "⇌⇋",
+                r"\begin{circuitikz}\draw (0,0) to[voltmeter] (2,0);\end{circuitikz}",
+                r"\begin{circuitikz}[flowchart]\draw (0,0) node[ellipse]{Start};\end{circuitikz}",
+                "κϰ",
+                "∂ℏ∇",
+                r"\begin{circuitikz}\draw[domain=-1:1] plot (\x,{\x^2});\end{circuitikz}",
+            ] {
+                let forward = format!("y₀′\n{other}");
+                let backward = format!("{other}\nf'_(n+1)");
+                assert!(
+                    LayoutVersion::for_document(&forward, &p) == Fine29,
+                    "{style:?} {forward}"
+                );
+                assert!(
+                    LayoutVersion::for_document(&backward, &p) == Fine29,
+                    "{style:?} {backward}"
+                );
+            }
+            let sample = "y₀′ + fₙ₊₁′(xₙ) + y″₀ + f′_(0)^(2)";
+            let old_versions: &[LayoutVersion] = if style == crate::MathWritingStyle::Neat {
+                &[
+                    Fine11, Fine20, Fine21, Fine22, Fine23, Fine24, Fine25, Fine26, Fine27, Fine28,
+                ]
+            } else {
+                &[Fine19, Fine21, Fine22, Fine26, Fine28]
+            };
+            for &old in old_versions {
+                let saved = layout_key(sample, &p, old.prefix());
+                let with_saved = Parameters {
+                    fine_edits: Some(Adjustments {
+                        key: saved.clone(),
+                        glyphs: vec![],
+                    }),
+                    ..p.clone()
+                };
+                assert!(
+                    LayoutVersion::for_document(sample, &with_saved) == old,
+                    "{style:?} failed to preserve saved key"
+                );
+                assert_eq!(document_key(sample, &with_saved), saved);
+            }
+            if style == crate::MathWritingStyle::Neat {
+                let radical_sample = "√(x) + y₀′";
+                let saved = layout_key(radical_sample, &p, Fine14.prefix());
+                let with_saved = Parameters {
+                    fine_edits: Some(Adjustments {
+                        key: saved.clone(),
+                        glyphs: vec![],
+                    }),
+                    ..p.clone()
+                };
+                assert!(LayoutVersion::for_document(radical_sample, &with_saved) == Fine14);
+                assert_eq!(document_key(radical_sample, &with_saved), saved);
+            }
+            let fine29_saved = layout_key(sample, &p, Fine29.prefix());
+            let with_fine29 = Parameters {
+                fine_edits: Some(Adjustments {
+                    key: fine29_saved.clone(),
+                    glyphs: vec![],
+                }),
+                ..p.clone()
+            };
+            assert!(LayoutVersion::for_document(sample, &with_fine29) == Fine29);
+            assert_eq!(document_key(sample, &with_fine29), fine29_saved);
+            assert!(with_fine29.math_writing_style == style);
         }
     }
 }

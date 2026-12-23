@@ -34,25 +34,79 @@ pub(super) fn starts_wrap_group(units: &[&[Node]], i: usize) -> bool {
     i == 0 || !word_part(units, i - 1) || !word_part(units, i)
 }
 
-pub(super) fn layout_units(nodes: &[Node]) -> Vec<&[Node]> {
+pub(crate) fn is_unicode_prime(c: char) -> bool {
+    matches!(c, '′' | '″' | '‴' | '⁗')
+}
+
+pub(crate) fn is_prime_char(c: char) -> bool {
+    c == '\'' || is_unicode_prime(c)
+}
+
+pub(crate) fn is_prime_script_base(node: &Node) -> bool {
+    matches!(node, Node::Char(c) if !c.is_whitespace() && !is_prime_char(*c) && !matches!(c,
+        '(' | '[' | '{' | '（' | '【' | '〔'
+            | '=' | '+' | '-' | '−' | '±' | '×' | '÷' | '·' | '<' | '>'
+            | ',' | ';' | ':' | '，' | '。' | '；' | '：' | '、' | '！' | '？' | '!' | '?'
+    )) || matches!(
+        node,
+        Node::Fraction(..)
+            | Node::Radical(..)
+            | Node::Accent(..)
+            | Node::Arrow(_)
+            | Node::Boxed { .. }
+            | Node::Stack { .. }
+    )
+}
+
+pub(super) fn layout_units_with_prime_scripts(nodes: &[Node], prime_scripts: bool) -> Vec<&[Node]> {
     let mut units = Vec::new();
     let mut index = 0;
     while index < nodes.len() {
         let start = index;
         index += 1;
-        let base = matches!(&nodes[start], Node::Char(c) if !c.is_whitespace())
-            || matches!(
-                &nodes[start],
-                Node::Fraction(..)
-                    | Node::Radical(..)
-                    | Node::Accent(..)
-                    | Node::Arrow(_)
-                    | Node::Boxed { .. }
-                    | Node::Stack { .. }
-            );
+        let prime_base = is_prime_script_base(&nodes[start]);
+        let base = prime_base || matches!(&nodes[start], Node::Char(c) if !c.is_whitespace());
         if base {
+            let mut prime_run = 0;
+            if prime_scripts && prime_base {
+                let run = nodes[index..]
+                    .iter()
+                    .take_while(|n| matches!(n, Node::Char(c) if is_prime_char(*c)))
+                    .count();
+                if run > 0
+                    && matches!(
+                        nodes.get(index + run),
+                        Some(Node::Scripts { lower, .. }) if !lower.is_empty()
+                    )
+                {
+                    prime_run = run;
+                    index += run;
+                }
+            }
+            let scripts_start = index;
             while matches!(nodes.get(index), Some(Node::Scripts { .. })) {
                 index += 1;
+            }
+            if prime_scripts
+                && prime_base
+                && prime_run == 0
+                && index == scripts_start + 1
+                && matches!(
+                    nodes.get(scripts_start),
+                    Some(Node::Scripts { upper, lower }) if upper.is_empty() && !lower.is_empty()
+                )
+            {
+                let before_primes = index;
+                while matches!(nodes.get(index), Some(Node::Char(c)) if is_unicode_prime(*c)) {
+                    index += 1;
+                }
+                if index > before_primes {
+                    // Keep any scripts immediately following the absorbed Unicode prime(s)
+                    // attached so inputs like f₀′² or f₀′₂ never split off an orphaned script unit.
+                    while matches!(nodes.get(index), Some(Node::Scripts { .. })) {
+                        index += 1;
+                    }
+                }
             }
         }
         units.push(&nodes[start..index]);
