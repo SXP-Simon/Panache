@@ -2,6 +2,10 @@
 
 ## 未发布
 
+### 函数图与几何图形
+
+- **CircuiTikZ `plot coordinates`、`rectangle` 与 `circle`**：在非 `[flowchart]` 的 `circuitikz` 环境中支持 `\draw plot coordinates { (x1,y1) (x2,y2) ... };`（2–128 点、绝对值不超过 1000、每图最多 16 条曲线或圆）、`(x1,y1) rectangle (x2,y2)` 矩形路径与 `(cx,cy) circle (r)` / `circle[radius=r]` 圆形路径（半径 `0.05`–`500`、圆周极值不超过 1000、64 段闭合折线且当前点留在圆心），并通过 `LayoutVersion::Fine29` 隔离旧版已保存电路精调稿。
+
 ## v1.28.0 (2026-12-22)
 
 ### 新手引导与实拍纸体验

@@ -770,4 +770,42 @@ mod tests {
                 .all(|x| { (y - 3..=y + 3).any(|row| g.mask[(x, row)][0] > 0) })
         );
     }
+
+    #[test]
+    fn shapes_and_coordinates_render_ink_and_stay_rejected_in_combined() {
+        let coords = r"\draw plot coordinates { (0,0) (1,2) (2,1) (3,3) };";
+        let rect = r"\draw (0,0) rectangle (3,2);";
+        let circle = r"\draw (0,0) circle (1.5);";
+        for body in [coords, rect, circle] {
+            let g = diagram(body);
+            assert!(
+                g.ink && g.mask.pixels().filter(|p| p[0] > 127).count() > 100,
+                "{body}"
+            );
+            let full = format!(
+                "{}{body}{}",
+                crate::text::circuit::BEGIN,
+                crate::text::circuit::END
+            );
+            let combined = crate::text::parse_with_literal_frames(
+                &full,
+                crate::text::circuit::LabelSyntax::Combined,
+                crate::text::SlashScripts::Denominator,
+            );
+            assert!(
+                !combined
+                    .iter()
+                    .any(|n| matches!(n, crate::text::Node::Circuit(_))),
+                "Combined must reject {body}"
+            );
+        }
+        let ring = diagram(circle).mask;
+        let (w, h) = ring.dimensions();
+        let near = |x: u32, y: u32| {
+            ring.enumerate_pixels()
+                .any(|(i, j, p)| i.abs_diff(x) <= 8 && j.abs_diff(y) <= 8 && p[0] > 127)
+        };
+        assert!(near(0, h / 2) && near(w, h / 2) && near(w / 2, 0) && near(w / 2, h));
+        assert!(!near(w / 2, h / 2), "circle center should be empty");
+    }
 }

@@ -50,6 +50,7 @@ pub(crate) enum LabelSyntax {
     Ellipse,
     Plots,
     Combined,
+    ShapesAndCoordinates,
 }
 
 enum Route {
@@ -66,6 +67,7 @@ struct Parser<'a> {
     current: Point,
     relative: Point,
     rp: bool,
+    domain_plots: usize,
     label_syntax: LabelSyntax,
 }
 impl<'a> Parser<'a> {
@@ -190,7 +192,9 @@ impl<'a> Parser<'a> {
                 if self.circuit.flowchart
                     && matches!(
                         self.label_syntax,
-                        LabelSyntax::Ellipse | LabelSyntax::Combined
+                        LabelSyntax::Ellipse
+                            | LabelSyntax::Combined
+                            | LabelSyntax::ShapesAndCoordinates
                     ) =>
             {
                 (self.current, "ellipse")
@@ -247,15 +251,17 @@ impl<'a> Parser<'a> {
             if let Some(domain) = styles.trim().strip_prefix("domain=") {
                 if !matches!(
                     self.label_syntax,
-                    LabelSyntax::Plots | LabelSyntax::Combined
+                    LabelSyntax::Plots | LabelSyntax::Combined | LabelSyntax::ShapesAndCoordinates
                 ) || self.circuit.flowchart
-                    || self.circuit.plots.len() >= 8
+                    || self.domain_plots >= 8
+                    || self.circuit.plots.len() >= 16
                     || !self.eat("plot")
                 {
                     return None;
                 }
                 let coordinates = self.group('(', ')')?;
                 self.circuit.plots.push(plot::sample(domain, &coordinates)?);
+                self.domain_plots += 1;
                 return self.eat(";").then_some(());
             }
             for style in split_options(&styles)? {
@@ -265,6 +271,19 @@ impl<'a> Parser<'a> {
                     _ => return None,
                 }
             }
+        }
+        if self.eat("plot") {
+            if self.label_syntax != LabelSyntax::ShapesAndCoordinates
+                || self.circuit.flowchart
+                || end_arrow
+                || self.circuit.plots.len() >= 16
+                || !self.eat("coordinates")
+            {
+                return None;
+            }
+            let body = self.group('{', '}')?;
+            self.circuit.plots.push(plot::coordinates(&body)?);
+            return self.eat(";").then_some(());
         }
         self.current = self.point()?;
         let first = self.current;
@@ -284,6 +303,54 @@ impl<'a> Parser<'a> {
             if self.eat("node") {
                 self.node(path_midpoint)?;
                 continue;
+            }
+            if self.label_syntax == LabelSyntax::ShapesAndCoordinates && !self.circuit.flowchart {
+                if self.eat("rectangle") {
+                    if end_arrow || self.circuit.segments.len() + 4 > 128 {
+                        return None;
+                    }
+                    let start_pt = self.current;
+                    let end = self.point()?;
+                    if (end.0 - start_pt.0).abs() <= 1e-4 || (end.1 - start_pt.1).abs() <= 1e-4 {
+                        return None;
+                    }
+                    let corners = [
+                        Point(end.0, start_pt.1),
+                        end,
+                        Point(start_pt.0, end.1),
+                        start_pt,
+                    ];
+                    for corner in corners {
+                        self.segment(Component::wire(), corner)?;
+                    }
+                    self.current = end;
+                    path_midpoint = None;
+                    continue;
+                }
+                if self.eat("circle") {
+                    if end_arrow || self.circuit.plots.len() >= 16 {
+                        return None;
+                    }
+                    self.space();
+                    let raw_radius = if self.source[self.at..].starts_with('[') {
+                        let options = self.group('[', ']')?;
+                        let items = split_options(&options)?;
+                        let [item] = items.as_slice() else {
+                            return None;
+                        };
+                        let (key, value) = item.split_once('=')?;
+                        if key.trim() != "radius" {
+                            return None;
+                        }
+                        value.trim().to_owned()
+                    } else {
+                        self.group('(', ')')?
+                    };
+                    let radius = plot::decimal(raw_radius.trim())?;
+                    self.circuit.plots.push(plot::circle(self.current, radius)?);
+                    path_midpoint = None;
+                    continue;
+                }
             }
             let (component, route) = if self.eat("--") {
                 (Component::wire(), Route::Direct)
@@ -330,7 +397,7 @@ impl<'a> Parser<'a> {
     }
 }
 pub fn parse(source: &str) -> Option<Circuit> {
-    parse_with_label_syntax(source, LabelSyntax::Combined)
+    parse_with_label_syntax(source, LabelSyntax::ShapesAndCoordinates)
 }
 
 fn parse_with_label_syntax(source: &str, label_syntax: LabelSyntax) -> Option<Circuit> {
@@ -352,6 +419,7 @@ fn parse_with_label_syntax(source: &str, label_syntax: LabelSyntax) -> Option<Ci
         current: Point(0., 0.),
         relative: Point(0., 0.),
         rp: false,
+        domain_plots: 0,
         label_syntax,
     };
     p.space();

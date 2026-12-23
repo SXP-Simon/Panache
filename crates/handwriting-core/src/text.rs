@@ -164,7 +164,11 @@ pub fn parse(text: &str) -> Vec<Node> {
 }
 
 pub(crate) fn parse_with_slash_scripts(text: &str, slash_scripts: SlashScripts) -> Vec<Node> {
-    parse_with_literal_frames(text, circuit::LabelSyntax::Combined, slash_scripts)
+    parse_with_literal_frames(
+        text,
+        circuit::LabelSyntax::ShapesAndCoordinates,
+        slash_scripts,
+    )
 }
 
 pub(crate) fn contains_box(nodes: &[Node]) -> bool {
