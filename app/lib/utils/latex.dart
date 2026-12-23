@@ -192,6 +192,7 @@ int _commandArity(String name) {
     'underset',
     'SI',
     'qty',
+    'Call',
   };
   const one = {
     'sqrt',
@@ -235,6 +236,9 @@ int _commandArity(String name) {
     'si',
     'unit',
     'num',
+    'phase',
+    'smashoperator',
+    'textproc',
   };
   if (two.contains(name)) return 2;
   return one.contains(name) ? 1 : 0;
@@ -257,6 +261,7 @@ int _scriptsEnd(String line, int end) {
 }
 
 final _spaces = RegExp(r'\s*');
+final _bareAlphaCommand = RegExp(r'\\[a-zA-Z]+');
 int _commandEnd(String line, int end, String name, int arity, CompiledTexPackages? packages) {
   if (packages?.commandArity(name) != null) {
     if (packages!.hasOptionalArg(name)) {
@@ -270,7 +275,25 @@ int _commandEnd(String line, int end, String name, int arity, CompiledTexPackage
     }
     return _scriptsEnd(line, end);
   }
-  if (name == 'sqrt') {
+  if (name == 'sideset') {
+    for (var i = 0; i < 2; i++) {
+      final next = _spaces.matchAsPrefix(line, end)!.end;
+      if (next >= line.length || line[next] != '{') return line.length;
+      final after = _argumentEnd(line, next);
+      if (after == next) return line.length;
+      end = after;
+    }
+    final next = _spaces.matchAsPrefix(line, end)!.end;
+    if (next < line.length && line[next] == '{') {
+      final after = _argumentEnd(line, next);
+      if (after > next) end = after;
+    } else {
+      final op = _bareAlphaCommand.matchAsPrefix(line, next);
+      if (op != null) end = op.end;
+    }
+    return _scriptsEnd(line, end);
+  }
+  if (name == 'sqrt' || name == 'smashoperator') {
     final next = _spaces.matchAsPrefix(line, end)!.end;
     if (next < line.length && line[next] == '[') end = _argumentEnd(line, next);
   }
