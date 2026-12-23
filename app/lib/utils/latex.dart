@@ -30,7 +30,7 @@ String? _formula(String source) {
       (m) => '\\${m[1]}{aligned}',
     );
     normalized = normalized.replaceAllMapped(
-      RegExp(r'\\(begin|end)\{dcases\*?\}'),
+      RegExp(r'\\(begin|end)\{dcases\}'),
       (m) => '\\${m[1]}{cases}',
     );
     normalized = normalized.replaceAllMapped(
@@ -195,6 +195,9 @@ int _commandArity(String name) {
   };
   const one = {
     'sqrt',
+    'mathclap',
+    'mathllap',
+    'mathrlap',
     'boxed',
     'fbox',
     'text',

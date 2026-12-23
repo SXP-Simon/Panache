@@ -2,6 +2,10 @@
 
 ## 未发布
 
+### 数学与书写
+
+- **mathtools 小矩阵、星号对齐矩阵、文本条件分段与重叠下标**：支持 `psmallmatrix`/`bsmallmatrix`/`Bsmallmatrix`/`vsmallmatrix`/`Vsmallmatrix`、带可选 `[l|c|r]` 对齐参数的 `smallmatrix*` 与 `[pbBvV]?matrix*`、第二列为文本模式并支持内嵌 `$...$`/`\(...\)` 公式的 `cases*`/`dcases*`，以及 `\mathclap`/`\mathllap`/`\mathrlap`；行内单 `$` 定界符扫描追踪花括号与环境深度，避免拆分 `$\begin{dcases*} ... $x \ge 0$ ... \end{dcases*}$` 与 `$\text{当 $x>0$ 时}$`。非法列对齐选项与三列 `cases*` 保留源码回退。
+
 ## v1.28.0 (2026-12-22)
 
 ### 新手引导与实拍纸体验

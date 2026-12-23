@@ -19,6 +19,7 @@ Rust 引擎负责分式、根式、上下标、重音、二维手写表格和纸
 - 普通矩阵和多行环境转为文本化结构，不保证复现 TeX 的所有对齐、字号和装饰效果。
 - 带明确分隔线的独立 `array`、分布律转为可编辑表格结构，生成时按真实字形测量共同列宽及行基线，绘制二维手写单元格与分隔线。省略花括号的分数和外层 `boxed` 一并转写；过宽表格整体缩小、换页时不拆散单元格。表格结构标记与矩阵本来的方括号区分，生成时不绘制结构标记。
 - 重复分隔线若被第三方解析器合并则保留整段源码，避免改变增广列等含义。Markdown 清洗本身不执行 LaTeX 转换。
+- 支持 `mathtools` 的定界小矩阵（`psmallmatrix`、`bsmallmatrix`、`Bsmallmatrix`、`vsmallmatrix`、`Vsmallmatrix`）、带可选 `[l|c|r]` 列对齐的星号矩阵（`matrix*`、`pmatrix*`、`bmatrix*`、`Bmatrix*`、`vmatrix*`、`Vmatrix*` 与 `smallmatrix*` 系列）、第二列按文本模式处理的 `cases*`/`dcases*`（支持内嵌 `$...$`/`\(...\)` 与中文条件），以及 `\mathclap`/`\mathllap`/`\mathrlap`；非法列对齐、环境失配与超过两列的 `cases*` 保留源码。
 
 ## 选择数学符号笔形
 
