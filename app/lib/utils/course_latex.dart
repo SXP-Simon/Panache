@@ -2,8 +2,88 @@ import '../tex_packages/tex_package_syntax.dart';
 import 'physics_latex.dart';
 import 'siunitx_latex.dart';
 
-String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) {
-  source = normalizePhysicsLatex(source);
+String normalizeCourseLatex(
+  String source, {
+  bool enableReactionArrows = false,
+  bool forPreview = false,
+}) => _normalizeCourseLatex(
+  source,
+  enableReactionArrows: enableReactionArrows,
+  forPreview: forPreview,
+  depth: 0,
+);
+
+final _courseLatexCommand = RegExp(r'\\([A-Za-z]+|.)');
+final _leadingSpace = RegExp(r'\s*');
+const _textMacroNames = {
+  'text',
+  'textrm',
+  'textbf',
+  'textit',
+  'texttt',
+  'textsf',
+  'textup',
+  'textnormal',
+  'mbox',
+  'hbox',
+};
+const _accentArgDisallowedCommands = {
+  'end',
+  'right',
+  'middle',
+  'left',
+  'begin',
+  'hline',
+  'hdashline',
+  'limits',
+  'nolimits',
+  'tag',
+};
+const _accentPrefixModifiers = {
+  'hat',
+  'widehat',
+  'bar',
+  'overline',
+  'underline',
+  'vec',
+  'overrightarrow',
+  'overleftarrow',
+  'overleftrightarrow',
+  'tilde',
+  'widetilde',
+  'dot',
+  'ddot',
+  'dddot',
+  'ddddot',
+  'mathring',
+  'r',
+  'breve',
+  'acute',
+  'grave',
+  'check',
+  'widecheck',
+  'mathrm',
+  'mathbf',
+  'mathit',
+  'mathcal',
+  'mathbb',
+  'mathfrak',
+  'mathsf',
+  'mathtt',
+  'boldsymbol',
+  'bm',
+};
+
+String _normalizeCourseLatex(
+  String source, {
+  required bool enableReactionArrows,
+  required bool forPreview,
+  required int depth,
+}) {
+  if (depth > 32) return source;
+  if (depth == 0) {
+    source = normalizePhysicsLatex(source);
+  }
   final out = StringBuffer();
   var cursor = 0;
   while (cursor < source.length) {
@@ -11,14 +91,57 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
       out.write(source[cursor++]);
       continue;
     }
-    final command = RegExp(r'^\\([A-Za-z]+|.)')
-        .firstMatch(source.substring(cursor));
+    final command = _courseLatexCommand.matchAsPrefix(source, cursor);
     if (command == null) {
       out.write(source[cursor++]);
       continue;
     }
     final name = command[1]!;
-    final end = cursor + command[0]!.length;
+    final end = command.end;
+    if (name == 'verb') {
+      final verbEnd = _skipVerb(source, end);
+      if (verbEnd != null) {
+        out.write(source.substring(cursor, verbEnd));
+        cursor = verbEnd;
+        continue;
+      }
+    }
+    if (name == 'AA') {
+      out.write(r'{\mathring{\mathrm{A}}}');
+      cursor = end;
+      continue;
+    }
+    if (name == 'aa') {
+      out.write(r'{\mathring{\mathrm{a}}}');
+      cursor = end;
+      continue;
+    }
+    if (name == 'r' || name == 'dddot' || name == 'ddddot') {
+      final arg = _singleOrBracedArgument(source, end);
+      if (arg == null) {
+        out.write(command[0]);
+        cursor = end;
+        continue;
+      }
+      final inner = _normalizeCourseLatex(
+        arg.body,
+        enableReactionArrows: enableReactionArrows,
+        forPreview: forPreview,
+        depth: depth + 1,
+      );
+      final replacement = switch (name) {
+        'r' => '\\mathring{\\mathrm{$inner}}',
+        'dddot' => forPreview
+            ? '\\overset{\\scriptscriptstyle\\cdots}{$inner}'
+            : '\\dot{\\ddot{$inner}}',
+        _ => forPreview
+            ? '\\overset{\\scriptscriptstyle\\cdots\\!\\cdot}{$inner}'
+            : '\\ddot{\\ddot{$inner}}',
+      };
+      out.write(replacement);
+      cursor = arg.end;
+      continue;
+    }
     final first = _argument(source, end);
     if (first == null) {
       out.write(command[0]);
@@ -28,7 +151,12 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
     var consumed = first.end;
     final String? replacement;
     switch (name) {
-      case 'text' || 'textrm' || 'textbf' || 'textit' || 'texttt' || 'verb':
+      case final macro when _textMacroNames.contains(macro):
+        final normalizedText = _normalizeTextAccents(first.body);
+        replacement = normalizedText == first.body
+            ? null
+            : '\\$macro{$normalizedText}';
+      case 'verb':
         replacement = null;
       case 'ce':
         replacement = _chemicalFormula(first.body, enableReactionArrows);
@@ -51,6 +179,115 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
     cursor = consumed;
   }
   return out.toString();
+}
+
+int? _skipVerb(String source, int afterCommand) {
+  var pos = afterCommand;
+  if (pos < source.length && source[pos] == '*') pos++;
+  if (pos >= source.length) return null;
+  final delimiter = source[pos];
+  if (delimiter == '\n' || delimiter == '\r' || delimiter.trim().isEmpty) {
+    return null;
+  }
+  final close = source.indexOf(delimiter, pos + 1);
+  return close < 0 ? source.length : close + 1;
+}
+
+String _normalizeTextAccents(String text, [int depth = 0]) {
+  if (depth > 32 || !text.contains(r'\')) return text;
+  final out = StringBuffer();
+  var cursor = 0;
+  var changed = false;
+  while (cursor < text.length) {
+    if (text[cursor] != r'\') {
+      out.write(text[cursor++]);
+      continue;
+    }
+    final command = _courseLatexCommand.matchAsPrefix(text, cursor);
+    if (command == null) {
+      out.write(text[cursor++]);
+      continue;
+    }
+    final name = command[1]!;
+    if (name == r'\') {
+      out.write(command[0]);
+      cursor = command.end;
+      continue;
+    }
+    if (name == 'verb') {
+      final verbEnd = _skipVerb(text, command.end);
+      if (verbEnd != null) {
+        out.write(text.substring(cursor, verbEnd));
+        cursor = verbEnd;
+        continue;
+      }
+    }
+    if (name == 'AA') {
+      out.write(r'{\r{A}}');
+      changed = true;
+      cursor = command.end;
+      continue;
+    }
+    if (name == 'aa') {
+      out.write(r'{\r{a}}');
+      changed = true;
+      cursor = command.end;
+      continue;
+    }
+    if (_textMacroNames.contains(name)) {
+      final nested = _argument(text, command.end);
+      if (nested != null) {
+        final inner = _normalizeTextAccents(nested.body, depth + 1);
+        if (inner != nested.body) changed = true;
+        out.write('\\$name{$inner}');
+        cursor = nested.end;
+        continue;
+      }
+    }
+    out.write(command[0]);
+    cursor = command.end;
+  }
+  return changed ? out.toString() : text;
+}
+
+({String body, int end})? _singleOrBracedArgument(
+  String source,
+  int start, [
+  int chainDepth = 0,
+]) {
+  final pos = _leadingSpace.matchAsPrefix(source, start)!.end;
+  if (pos >= source.length) return null;
+  final char = source[pos];
+  if (char == '{') return _argument(source, pos);
+  if (char == r'\') {
+    final command = _courseLatexCommand.matchAsPrefix(source, pos);
+    if (command == null) return null;
+    final name = command[1]!;
+    if (name.length == 1 && !RegExp(r'[A-Za-z]').hasMatch(name)) {
+      return null;
+    }
+    if (_accentArgDisallowedCommands.contains(name)) return null;
+    if (_accentPrefixModifiers.contains(name) && chainDepth < 8) {
+      final nested = _singleOrBracedArgument(
+        source,
+        command.end,
+        chainDepth + 1,
+      );
+      if (nested == null) return null;
+      return (body: source.substring(pos, nested.end), end: nested.end);
+    }
+    return (body: command[0]!, end: command.end);
+  }
+  if ('}&#%^_'.contains(char)) return null;
+  final codeUnit = source.codeUnitAt(pos);
+  final step = (codeUnit >= 0xd800 &&
+          codeUnit <= 0xdbff &&
+          pos + 1 < source.length &&
+          source.codeUnitAt(pos + 1) >= 0xdc00 &&
+          source.codeUnitAt(pos + 1) <= 0xdfff)
+      ? 2
+      : 1;
+  return (body: source.substring(pos, pos + step), end: pos + step);
 }
 
 ({String body, int end})? _argument(String source, int start) {

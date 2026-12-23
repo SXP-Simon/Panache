@@ -108,7 +108,7 @@ class _Expansion {
       _budget(source.length);
     }
     final expanded = expand(source, 0);
-    final output = render == null ? normalizeCourseLatex(expanded) : renderSlot(expanded);
+    final output = render == null ? normalizeCourseLatex(expanded, forPreview: true) : renderSlot(expanded);
     _budget(output.length);
     return output;
   }
@@ -171,7 +171,11 @@ class _Expansion {
         }
         final body = expand(arg.body, depth + 1);
         final reaction = '\\ce{$body}';
-        final normalized = normalizeCourseLatex(reaction, enableReactionArrows: true);
+        final normalized = normalizeCourseLatex(
+          reaction,
+          enableReactionArrows: true,
+          forPreview: render == null,
+        );
         if (normalized == reaction) _fail('invalid_chemistry', 'Unsupported chemical formula', command);
         out.write(source.substring(cursor, token.start));
         out.write(expand(normalized, depth + 1));

@@ -271,13 +271,33 @@ String _multiscript(MultiscriptsNode n, _Child child) {
   return '${ungrouped ? base : _group(base)}${_scripts(n.sub, n.sup, child)}';
 }
 
+String _accentGroup(String s) => s.runes.length <= 1 ? s : '($s)';
+
+GreenNode? _unwrapSingleRow(GreenNode? node) {
+  while (node is EquationRowNode && node.children.length == 1) {
+    node = node.children.single;
+  }
+  return node;
+}
+
 String _accent(AccentNode n, _Child child) {
+  final inner = _unwrapSingleRow(n.base);
+  if (inner is AccentNode && inner.label == '¨') {
+    if (n.label == '˙' || n.label == '¨') {
+      final base = child(inner.base);
+      final mark = n.label == '˙' ? '\u20db' : '\u20dc';
+      return base.isEmpty ? '' : '${_accentGroup(base)}$mark';
+    }
+  }
   final mark = const {
     '¯': '\u0304',
     '^': '\u0302',
     '→': '\u20d7',
+    '←': '\u20d6',
+    '↔': '\u20e1',
     '˙': '\u0307',
     '¨': '\u0308',
+    '˚': '\u030a',
     '~': '\u0303',
     '˘': '\u0306',
     '´': '\u0301',
@@ -288,7 +308,8 @@ String _accent(AccentNode n, _Child child) {
   }[n.label];
   if (mark == null) throw FormatException('Unsupported accent ${n.label}');
   final base = child(n.base);
-  return mark.isEmpty ? base : '${_group(base)}$mark';
+  if (mark.isEmpty) return base;
+  return base.isEmpty ? '' : '${_accentGroup(base)}$mark';
 }
 
 String _underAccent(AccentUnderNode n, _Child child) {
@@ -296,7 +317,8 @@ String _underAccent(AccentUnderNode n, _Child child) {
     throw const FormatException('Unsupported under accent');
   }
   final base = child(n.base);
-  return n.label == '⏟' ? base : '${_group(base)}\u0332';
+  if (n.label == '⏟') return base;
+  return base.isEmpty ? '' : '${_accentGroup(base)}\u0332';
 }
 
 String _under(UnderNode n, _Child child) {

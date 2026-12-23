@@ -93,6 +93,8 @@ pub(crate) fn normalize_for_layout(
             '∶' => s.push(':'),
             // 2026-10-15：部分手写字体的 U+2212 无墨迹；使用实际手写连字符保住减法语义。
             '−' => s.push('-'),
+            '\u{212b}' | '\u{00c5}' => s.push_str("A\u{030a}"),
+            '\u{00e5}' => s.push_str("a\u{030a}"),
             _ => s.push(c),
         }
     }
@@ -387,7 +389,7 @@ pub(crate) fn script_char(c: char) -> Option<(char, bool)> {
     None
 }
 fn accent(c: char) -> bool {
-    "\u{0304}\u{0305}\u{0302}\u{20d7}\u{0307}\u{0308}\u{0303}\u{0332}\u{0306}\u{0301}\u{0300}\u{030c}".contains(c)
+    "\u{0304}\u{0305}\u{0302}\u{20d7}\u{20d6}\u{20e1}\u{0307}\u{0308}\u{030a}\u{20db}\u{20dc}\u{0303}\u{0332}\u{0306}\u{0301}\u{0300}\u{030c}".contains(c)
 }
 fn protected_end(cs: &[char], pairs: &[Option<usize>], start: usize) -> Option<usize> {
     if cs[start] == '`' {
