@@ -1,3 +1,4 @@
+import 'algorithm_latex.dart';
 import 'math_segments.dart';
 import 'image_data.dart';
 import 'image_markers.dart';
@@ -118,6 +119,13 @@ String cleanMarkdown(
     encodeLiteral: carryLiteralCode ? encodeLiteral : null,
   );
   s = code.text;
+  final algPrefixes = MarkdownPlaceholders(
+    '${markdownTokenStart}HWALG',
+    '\uE101',
+  );
+  if (transformMath != null) {
+    s = normalizeAlgorithmLatex(s, protectLinePrefix: algPrefixes.save);
+  }
   final protected = MarkdownPlaceholders('${markdownTokenStart}HW', '\uE101');
   final scriptStars = MarkdownPlaceholders(
     '${markdownTokenStart}HWSTAR',
@@ -230,24 +238,48 @@ String cleanMarkdown(
     (m) => '${m[1]}${m[2]}',
   );
   s = protected.restore(s);
-  s = s
-      .split('\n')
-      .where((line) => line.trim().isNotEmpty && line.trim() != '---')
-      .join('\n')
-      .trim();
+  s = _trimKeepIdeographic(
+    s
+        .split('\n')
+        .where((line) => line.trim().isNotEmpty && line.trim() != '---')
+        .join('\n'),
+  );
   // Keep literal code masked until both cleanup stages have finished.
   if (transformMath != null) {
-    s = transformMath(s)
-        .split('\n')
-        .where((line) => line.trim().isNotEmpty)
-        .join('\n')
-        .trim();
+    s = _trimKeepIdeographic(
+      transformMath(s)
+          .split('\n')
+          .where((line) => line.trim().isNotEmpty)
+          .join('\n'),
+    );
   }
-  s = scriptStars.restore(s);
+  s = algPrefixes.restore(scriptStars.restore(s));
   return preparedCode
       .restore(code.restore(bodyCode.restore(s)))
       .replaceAll(quotedStart, markdownTokenStart)
       .replaceAll(quotedTableStart, tableCodeTokenStart);
+}
+
+String _trimKeepIdeographic(String value) {
+  var start = 0;
+  while (start < value.length) {
+    final ch = value[start];
+    if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+      start++;
+    } else {
+      break;
+    }
+  }
+  var end = value.length;
+  while (end > start) {
+    final ch = value[end - 1];
+    if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+      end--;
+    } else {
+      break;
+    }
+  }
+  return value.substring(start, end);
 }
 
 String _cleanLines(String source, String tableMode, bool english) {

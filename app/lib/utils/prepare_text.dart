@@ -14,7 +14,8 @@ String prepareHandwritingText(
   tableMode: tableMode,
   carryLiteralCode: true,
   english: english,
-  transformMath: (text) => convertLatex(text, packages: packages),
+  transformMath: (text) =>
+      convertLatex(text, packages: packages, normalizeAlgorithms: false),
 );
 
 TexConversionReport prepareHandwritingTextDetailed(
@@ -30,7 +31,11 @@ TexConversionReport prepareHandwritingTextDetailed(
     english: english,
     carryLiteralCode: true,
     transformMath: (text) {
-      report = convertLatexDetailed(text, packages: packages);
+      report = convertLatexDetailed(
+        text,
+        packages: packages,
+        normalizeAlgorithms: false,
+      );
       return report.output;
     },
   );
