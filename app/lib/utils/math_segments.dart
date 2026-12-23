@@ -1,3 +1,4 @@
+import 'commutative_diagram_latex.dart';
 import 'markdown_literals.dart';
 
 class MathSegment {
@@ -274,6 +275,19 @@ MathSegment? _segmentAt(
   }
   final enclosure = RegExp(r'^\\(?:boxed|fbox)\s*\{').firstMatch(tail);
   if (enclosure != null) return _enclosure(text, start, start + enclosure.end);
+  final xy = xymatrixCommandSpan(text, start);
+  if (xy != null) {
+    final body = text.substring(start, xy.end);
+    final valid = withinMathBudget(body);
+    return MathSegment(
+      start,
+      xy.end,
+      body,
+      math: valid,
+      display: !xy.inline,
+      safeMathLiteral: !valid,
+    );
+  }
   final env = _env.firstMatch(tail);
   if (env != null && env[1] == 'begin') return _environment(text, start, env);
   final delimiter = _Delimiter.at(text, start);

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../utils/commutative_diagram_latex.dart';
 import '../utils/course_latex.dart';
 import 'tex_package.dart';
 import 'tex_package_syntax.dart';
@@ -116,6 +117,13 @@ class _Expansion {
   String run(String source) {
     original = source;
     _budget(source.length);
+    // Normalize commutative diagrams before expansion so built-in arrow rules
+    // turn emitted \xrightarrow/\xleftarrow commands into stretched arrows,
+    // while letting explicit custom \xymatrix macros override the default.
+    if (packages.commandArity('xymatrix') == null) {
+      source = normalizeCommutativeDiagramLatex(source);
+      _budget(source.length);
+    }
     for (var i = 0; i < packages.transforms.length; i++) {
       final replacement = packages.transforms[i].replacement;
       final out = StringBuffer();
