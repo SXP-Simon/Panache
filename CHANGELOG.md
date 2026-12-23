@@ -2,6 +2,10 @@
 
 ## 未发布
 
+### 数学与书写
+
+- **试卷填空题空白下划线与薄横线手写渲染**：支持 `\underline{\hspace{...}}`、`\underline{\hspace*{...}}`、`\underline{\quad...}`、`\underline{\ \ \ }`、`\underline{~~~}`、`\underline{\text{   }}`/`\underline{\text{　　}}`、`\underline{\phantom{...}}`、`\underline{\rule[shift]{w}{h}}` 及独立薄横线 `\rule[shift]{w}{h}`（行内与裸公式均可），按实际长度换算为等比例手写下划线；Rust 引擎修复无墨迹空白基底的 `Node::Accent` 坍缩为 1 像素点的问题，按 `body.advance` 与 `'x'` 字形基线绘制连续手写下划线。粗实心矩形（如 `\rule{1cm}{1cm}`）、大幅位移横线及含未知命令的 `\phantom` 保留源码回退。
+
 ## v1.28.0 (2026-12-22)
 
 ### 新手引导与实拍纸体验

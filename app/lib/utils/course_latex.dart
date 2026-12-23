@@ -19,6 +19,25 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
     }
     final name = command[1]!;
     final end = cursor + command[0]!.length;
+    if (name == 'verb') {
+      var v = end;
+      if (v < source.length && source[v] == '*') v++;
+      if (v < source.length && !RegExp(r'\s').hasMatch(source[v])) {
+        final close = source.indexOf(source[v], v + 1);
+        final stop = close < 0 ? source.length : close + 1;
+        out.write(source.substring(cursor, stop));
+        cursor = stop;
+        continue;
+      }
+    }
+    if (name == 'hspace') {
+      final star = RegExp(r'^\s*\*').firstMatch(source.substring(end));
+      if (star != null && _argument(source, end + star.end) != null) {
+        out.write(r'\hspace');
+        cursor = end + star.end;
+        continue;
+      }
+    }
     final first = _argument(source, end);
     if (first == null) {
       out.write(command[0]);
