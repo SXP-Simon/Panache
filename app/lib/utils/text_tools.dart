@@ -1,6 +1,7 @@
 import 'math_segments.dart';
 import 'image_data.dart';
 import 'image_markers.dart';
+import 'inference_latex.dart';
 import 'markdown_literals.dart';
 
 String expandImages(String text, Map<String, String> images) {
@@ -158,10 +159,9 @@ String cleanMarkdown(
   });
   final bodyCode = earlyCode ?? protectMarkdownCode(s);
   if (earlyCode == null) s = bodyCode.text;
-  // Converted script stars must not become Markdown emphasis on a second cleanup.
-  s = s.replaceAllMapped(
-    RegExp(r'[_^](?:\(\*\)|\{\*\}|\*)'),
-    (match) => scriptStars.save(match[0]!),
+  final inferenceProtected = MarkdownPlaceholders(
+    '${markdownTokenStart}HWINF',
+    '\uE101',
   );
   final bareMath = StringBuffer();
   var cursor = 0;
@@ -174,7 +174,27 @@ String cleanMarkdown(
     cursor = end;
   }
   bareMath.write(s.substring(cursor));
-  final unprotectedImages = bareMath.toString();
+  var unprotectedImages = bareMath.toString();
+  final bareInference = StringBuffer();
+  cursor = 0;
+  for (final match in RegExp(r'\\(?:inferrule|infer)(?![A-Za-z])')
+      .allMatches(unprotectedImages)) {
+    if (match.start < cursor) continue;
+    final end = bareInferenceSpanEnd(unprotectedImages, match.start);
+    if (end == null || end <= match.start) continue;
+    bareInference.write(unprotectedImages.substring(cursor, match.start));
+    bareInference.write(
+      inferenceProtected.save(unprotectedImages.substring(match.start, end)),
+    );
+    cursor = end;
+  }
+  bareInference.write(unprotectedImages.substring(cursor));
+  // Converted script stars must not become Markdown emphasis on a second cleanup,
+  // while bare inference rules keep raw ^*/* inside inferenceProtected.
+  unprotectedImages = bareInference.toString().replaceAllMapped(
+    RegExp(r'[_^](?:\(\*\)|\{\*\}|\*)'),
+    (match) => scriptStars.save(match[0]!),
+  );
   s = _replaceEmbeddedImages(
     unprotectedImages,
     (match, end) =>
@@ -229,7 +249,7 @@ String cleanMarkdown(
     RegExp(r'(^|[^\w_])_([^\s_][^_\n]*?)_(?=[^\w_]|$)'),
     (m) => '${m[1]}${m[2]}',
   );
-  s = protected.restore(s);
+  s = protected.restore(inferenceProtected.restore(s));
   s = s
       .split('\n')
       .where((line) => line.trim().isNotEmpty && line.trim() != '---')

@@ -1,4 +1,5 @@
 import '../tex_packages/tex_package_syntax.dart';
+import 'inference_latex.dart';
 import 'physics_latex.dart';
 import 'siunitx_latex.dart';
 
@@ -86,7 +87,7 @@ String? _zeroArgCourseMacro(String source, String name, int end) =>
     };
 
 String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) {
-  source = normalizePhysicsLatex(source);
+  source = normalizePhysicsLatex(normalizeInferenceLatex(source));
   final out = StringBuffer();
   var cursor = 0;
   while (cursor < source.length) {

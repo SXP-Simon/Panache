@@ -4,6 +4,7 @@ import '../tex_packages/tex_package.dart';
 import '../tex_packages/tex_package_engine.dart';
 import '../tex_packages/tex_package_syntax.dart';
 import 'course_latex.dart';
+import 'inference_latex.dart';
 import 'latex_ast.dart';
 import 'math_segments.dart';
 import 'physics_latex.dart';
@@ -192,6 +193,8 @@ int _commandArity(String name) {
     'underset',
     'SI',
     'qty',
+    'inferrule',
+    'infer',
   };
   const one = {
     'sqrt',
@@ -269,6 +272,10 @@ int _commandEnd(String line, int end, String name, int arity, CompiledTexPackage
       end = arg.end;
     }
     return _scriptsEnd(line, end);
+  }
+  if (name == 'inferrule' || name == 'infer') {
+    final infEnd = inferenceCommandEnd(line, end, name);
+    return infEnd == null ? end : _scriptsEnd(line, infEnd);
   }
   if (name == 'sqrt') {
     final next = _spaces.matchAsPrefix(line, end)!.end;
@@ -392,7 +399,7 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       prevConvertedEnd = -1;
       prevEndedWithAlphaWord = false;
     } else {
-      final operand = const {'frac', 'dfrac', 'tfrac', 'sqrt'}.contains(name) ||
+      final operand = const {'frac', 'dfrac', 'tfrac', 'sqrt', 'inferrule', 'infer'}.contains(name) ||
           (scriptPart != null && (value.contains('^(') || value.contains('_(')));
       final rendered =
           operand ? groupDivisionOperand(line, start, end, value) : value;
