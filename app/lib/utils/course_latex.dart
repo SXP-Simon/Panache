@@ -19,6 +19,40 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
     }
     final name = command[1]!;
     final end = cursor + command[0]!.length;
+    if (name == 'verb') {
+      var i = end;
+      if (i < source.length && source[i] == '*') i++;
+      if (i < source.length &&
+          source[i] != '\n' &&
+          (i > end || !RegExp(r'[A-Za-z]').hasMatch(source[i]))) {
+        final delim = source[i];
+        final lineEnd = source.indexOf('\n', i + 1);
+        final close = source.indexOf(delim, i + 1);
+        if (close != -1 && (lineEnd == -1 || close < lineEnd)) {
+          out.write(source.substring(cursor, close + 1));
+          cursor = close + 1;
+          continue;
+        }
+      }
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    final zeroArg = switch (name) {
+      'mapsfrom' || 'longmapsfrom' => '{↤}',
+      'leftsquigarrow' => '{⇜}',
+      'ncong' => r'{\not\cong}',
+      'napprox' => r'{\not\approx}',
+      'nsimeq' => r'{\not\simeq}',
+      'nequiv' => r'{\not\equiv}',
+      'Colon' => r'{\dblcolon}',
+      _ => null,
+    };
+    if (zeroArg != null) {
+      out.write(zeroArg);
+      cursor = end;
+      continue;
+    }
     final first = _argument(source, end);
     if (first == null) {
       out.write(command[0]);
@@ -28,7 +62,18 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
     var consumed = first.end;
     final String? replacement;
     switch (name) {
-      case 'text' || 'textrm' || 'textbf' || 'textit' || 'texttt' || 'verb':
+      case 'text' ||
+          'textrm' ||
+          'textbf' ||
+          'textit' ||
+          'texttt' ||
+          'textnormal' ||
+          'textsf' ||
+          'textup' ||
+          'textmd' ||
+          'mbox' ||
+          'hbox' ||
+          'fbox':
         replacement = null;
       case 'ce':
         replacement = _chemicalFormula(first.body, enableReactionArrows);
