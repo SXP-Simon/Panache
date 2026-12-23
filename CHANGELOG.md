@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- **左大括号方程组与半开区间单元格**：修复 `\left\{\begin{aligned}...\right.`（含 `alignedat`/`gathered` 等改写环境）报错回退源码，以及 `\left\{\begin{array}{l}...\right.` / `{rcl}` 等非两列无分隔线数组输出非法 `cases:` 协议的问题；现在按两列 `⟦ cases: ... ⟧` 结构转写（含多 `&` 条件列、空行过滤与单元格默认 `'standalone'` 单空格模式），带分隔线的左大括号 `array` 继续安全保留源码。同时向 `_needsCellQuotes` 新增未配对括号（如半开区间 `x ∈ [0, 1)`、`x ∈ (0, 1]`）与首尾空白的 JSON 引号保护，在 `_matrixCell` 拒绝控制字符以防嵌套多行 `aligned` 撕裂协议，并让 `_casesRow` 复用 `_matrixCell` 补齐 `──`/`╌╌` 与保留前缀保护。
+
 ## v1.28.0 (2026-12-22)
 
 ### 新手引导与实拍纸体验
