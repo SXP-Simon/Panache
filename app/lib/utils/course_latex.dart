@@ -2,6 +2,328 @@ import '../tex_packages/tex_package_syntax.dart';
 import 'physics_latex.dart';
 import 'siunitx_latex.dart';
 
+const _extendedMathOperators = {
+  'arccot',
+  'arcsec',
+  'arccsc',
+  'sech',
+  'csch',
+  'arcsinh',
+  'arccosh',
+  'arctanh',
+  'arccoth',
+  'arcsech',
+  'arccsch',
+  'arsinh',
+  'arcosh',
+  'artanh',
+  'arcoth',
+  'arsech',
+  'arcsch',
+  'sgn',
+  'lcm',
+  'rot',
+  'erf',
+  'erfc',
+  'supp',
+};
+
+final _whitespace = RegExp(r'\s');
+final _texCommand = RegExp(r'\\([A-Za-z]+|.)', dotAll: true);
+final _singleToken = RegExp(r'\\[A-Za-z]+|\\.|[^\s{}]', dotAll: true, unicode: true);
+
+int? _verbEnd(String source, int end) {
+  final verbStart = end < source.length && source[end] == '*' ? end + 1 : end;
+  if (verbStart >= source.length) return null;
+  final close = source.indexOf(source[verbStart], verbStart + 1);
+  return close == -1 ? null : close + 1;
+}
+
+int _skipWhitespace(String source, int offset) {
+  while (offset < source.length && _whitespace.matchAsPrefix(source, offset) != null) {
+    offset++;
+  }
+  return offset;
+}
+
+int _consumeScripts(String source, int start) {
+  var cursor = start;
+  while (cursor < source.length) {
+    final op = _skipWhitespace(source, cursor);
+    if (op >= source.length || (source[op] != '^' && source[op] != '_')) {
+      break;
+    }
+    final argStart = _skipWhitespace(source, op + 1);
+    if (argStart >= source.length) break;
+    if (source[argStart] == '{') {
+      final group = _argument(source, argStart);
+      if (group == null) return start;
+      cursor = group.end;
+      continue;
+    }
+    final token = _singleToken.matchAsPrefix(source, argStart);
+    if (token == null) break;
+    cursor = token.end;
+  }
+  return cursor;
+}
+
+const _unitGreedinessAtomCommands = {
+  'vec',
+  'hat',
+  'bar',
+  'tilde',
+  'acute',
+  'grave',
+  'dot',
+  'ddot',
+  'breve',
+  'check',
+  'mathring',
+  'widehat',
+  'widetilde',
+  'widecheck',
+  'overrightarrow',
+  'overleftarrow',
+  'Overrightarrow',
+  'overleftrightarrow',
+  'overleftharpoon',
+  'overrightharpoon',
+  'overline',
+  'underline',
+  'overbrace',
+  'underbrace',
+  'sqrt',
+};
+
+const _unitGreedinessBoundaryCommands = {
+  'left',
+  'right',
+  'middle',
+  'big',
+  'Big',
+  'bigg',
+  'Bigg',
+  'bigl',
+  'Bigl',
+  'biggl',
+  'Biggl',
+  'bigr',
+  'Bigr',
+  'biggr',
+  'Biggr',
+  'bigm',
+  'Bigm',
+  'biggm',
+  'Biggm',
+  ']',
+  ')',
+  ',',
+  ';',
+  ':',
+  '!',
+  ' ',
+  'quad',
+  'qquad',
+  'enspace',
+  'thinspace',
+  'medspace',
+  'thickspace',
+  'kern',
+  'mkern',
+  'hskip',
+  'mskip',
+  'hspace',
+  'end',
+  r'\',
+  'cr',
+  'newline',
+  'displaystyle',
+  'textstyle',
+  'scriptstyle',
+  'scriptscriptstyle',
+};
+
+const _unitGreedinessChainedCommands = {
+  'operatorname',
+  'begin',
+  'sin',
+  'cos',
+  'tan',
+  'cot',
+  'sec',
+  'csc',
+  'cosec',
+  'tg',
+  'ctg',
+  'cotg',
+  'sh',
+  'ch',
+  'th',
+  'cth',
+  'arcsin',
+  'arccos',
+  'arctan',
+  'arctg',
+  'arcctg',
+  'sinh',
+  'cosh',
+  'tanh',
+  'coth',
+  'exp',
+  'log',
+  'ln',
+  'lg',
+  'arg',
+  'deg',
+  'dim',
+  'det',
+  'gcd',
+  'hom',
+  'ker',
+  'Pr',
+  'lim',
+  'limsup',
+  'liminf',
+  'sup',
+  'inf',
+  'max',
+  'min',
+  'argmin',
+  'argmax',
+  'sum',
+  'prod',
+  'coprod',
+  'int',
+  'iint',
+  'iiint',
+  'oint',
+  'oiint',
+  'oiiint',
+};
+
+const _retainedLiteralOneArg = {
+  'text',
+  'textrm',
+  'textbf',
+  'textit',
+  'texttt',
+  'ce',
+  'num',
+  'si',
+  'unit',
+};
+
+// flutter_math_fork parses \operatorname's trailing argument with greediness 1,
+// rejecting accents, \sqrt, \left, spacing, row breaks, and chained operators.
+String _guardOperatorNameArguments(String source, [int depth = 0]) {
+  if (depth > 16 || !source.contains(r'\operatorname')) return source;
+  final out = StringBuffer();
+  var cursor = 0;
+  while (cursor < source.length) {
+    if (source[cursor] != r'\') {
+      out.write(source[cursor++]);
+      continue;
+    }
+    final command = _texCommand.matchAsPrefix(source, cursor);
+    if (command == null) {
+      out.write(source[cursor++]);
+      continue;
+    }
+    final name = command[1]!;
+    final end = command.end;
+    if (name == 'verb') {
+      final verbEnd = _verbEnd(source, end);
+      if (verbEnd != null) {
+        out.write(source.substring(cursor, verbEnd));
+        cursor = verbEnd;
+        continue;
+      }
+      out.write(source.substring(cursor));
+      break;
+    }
+    if (_retainedLiteralOneArg.contains(name) || name == 'SI' || name == 'qty') {
+      final first = _argument(source, end);
+      if (first != null) {
+        final consumed = name == 'SI' || name == 'qty'
+            ? _argument(source, first.end)?.end ?? first.end
+            : first.end;
+        out.write(source.substring(cursor, consumed));
+        cursor = consumed;
+        continue;
+      }
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    if (name != 'operatorname' || (end < source.length && source[end] == '*')) {
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    final opArg = _argument(source, end);
+    if (opArg == null) {
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    final afterScripts = _consumeScripts(source, opArg.end);
+    out.write(source.substring(cursor, afterScripts));
+    final next = _skipWhitespace(source, afterScripts);
+    if (next >= source.length || source[next] != r'\') {
+      cursor = afterScripts;
+      continue;
+    }
+    final nextCmd = _texCommand.matchAsPrefix(source, next);
+    if (nextCmd == null) {
+      cursor = afterScripts;
+      continue;
+    }
+    final nextName = nextCmd[1]!;
+    final nextCmdEnd = nextCmd.end;
+    if (_unitGreedinessAtomCommands.contains(nextName)) {
+      var atomArgStart = nextCmdEnd;
+      var unclosedOption = false;
+      if (nextName == 'sqrt') {
+        final opt = readTexArgument(source, atomArgStart, optional: true);
+        if (opt != null) {
+          atomArgStart = opt.end;
+        } else if (_skipWhitespace(source, atomArgStart) < source.length &&
+            source[_skipWhitespace(source, atomArgStart)] == '[') {
+          unclosedOption = true;
+        }
+      }
+      atomArgStart = _skipWhitespace(source, atomArgStart);
+      int? atomArgEnd;
+      if (!unclosedOption &&
+          atomArgStart < source.length &&
+          source[atomArgStart] == '{') {
+        atomArgEnd = _argument(source, atomArgStart)?.end;
+      } else if (!unclosedOption && atomArgStart < source.length) {
+        final token = _singleToken.matchAsPrefix(source, atomArgStart);
+        if (token != null) atomArgEnd = token.end;
+      }
+      if (atomArgEnd != null) {
+        final finalEnd = _consumeScripts(source, atomArgEnd);
+        final atomSlice = source.substring(next, finalEnd);
+        out.write('{${_guardOperatorNameArguments(atomSlice, depth + 1)}}');
+        cursor = finalEnd;
+        continue;
+      }
+    } else if (_unitGreedinessBoundaryCommands.contains(nextName)) {
+      out.write('{}');
+      cursor = next;
+      continue;
+    } else if (_unitGreedinessChainedCommands.contains(nextName)) {
+      out.write(r'{}\,');
+      cursor = next;
+      continue;
+    }
+    cursor = afterScripts;
+  }
+  return out.toString();
+}
+
 String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) {
   source = normalizePhysicsLatex(source);
   final out = StringBuffer();
@@ -11,14 +333,28 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
       out.write(source[cursor++]);
       continue;
     }
-    final command = RegExp(r'^\\([A-Za-z]+|.)')
-        .firstMatch(source.substring(cursor));
+    final command = _texCommand.matchAsPrefix(source, cursor);
     if (command == null) {
       out.write(source[cursor++]);
       continue;
     }
     final name = command[1]!;
-    final end = cursor + command[0]!.length;
+    final end = command.end;
+    if (name == 'verb') {
+      final verbEnd = _verbEnd(source, end);
+      if (verbEnd != null) {
+        out.write(source.substring(cursor, verbEnd));
+        cursor = verbEnd;
+        continue;
+      }
+      out.write(source.substring(cursor));
+      break;
+    }
+    if (_extendedMathOperators.contains(name)) {
+      out.write('\\operatorname{$name}');
+      cursor = end;
+      continue;
+    }
     final first = _argument(source, end);
     if (first == null) {
       out.write(command[0]);
@@ -28,7 +364,7 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
     var consumed = first.end;
     final String? replacement;
     switch (name) {
-      case 'text' || 'textrm' || 'textbf' || 'textit' || 'texttt' || 'verb':
+      case 'text' || 'textrm' || 'textbf' || 'textit' || 'texttt':
         replacement = null;
       case 'ce':
         replacement = _chemicalFormula(first.body, enableReactionArrows);
@@ -50,7 +386,7 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
     out.write(replacement ?? source.substring(cursor, consumed));
     cursor = consumed;
   }
-  return out.toString();
+  return _guardOperatorNameArguments(out.toString());
 }
 
 ({String body, int end})? _argument(String source, int start) {

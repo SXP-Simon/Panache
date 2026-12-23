@@ -16,6 +16,7 @@ Rust 引擎负责分式、根式、上下标、重音、二维手写表格和纸
 - 公式内按实际墨迹宽度排字，上下标参考实际基底定位；复合结构作为整体换行与扰动，正文汉字仍保留原书写节奏。
 - 未识别的命令、不能安全转换的结构和超出解析预算的公式保留原文。
   常用工程单位、部分 `mhchem` 反应式与有限 CircuiTikZ 电路有专门处理。任意 `siunitx` 选项和完整 TikZ/TeX 扩展仍不在支持范围。
+  常见反三角、双曲及工程算子（`arccot`、`arcsec`、`arccsc`、`sech`、`csch`、`arcsinh`/`arsinh`、`arccosh`/`arcosh`、`arctanh`/`artanh`、`arccoth`/`arcoth`、`arcsech`/`arsech`、`arccsch`/`arcsch`、`sgn`、`lcm`、`rot`、`erf`、`erfc`、`supp`）按直立算子转写（后接 `\vec` 等重音、`\sqrt`、`\left`/`\right`、连写算子或换行时一并兼容），`tg`/`ctg`/`cotg`/`th`/`cth`/`sh`/`ch`/`cosec`/`arctg`/`arcctg` 等算子幂次不加多余括号。
 - 普通矩阵和多行环境转为文本化结构，不保证复现 TeX 的所有对齐、字号和装饰效果。
 - 带明确分隔线的独立 `array`、分布律转为可编辑表格结构，生成时按真实字形测量共同列宽及行基线，绘制二维手写单元格与分隔线。省略花括号的分数和外层 `boxed` 一并转写；过宽表格整体缩小、换页时不拆散单元格。表格结构标记与矩阵本来的方括号区分，生成时不绘制结构标记。
 - 重复分隔线若被第三方解析器合并则保留整段源码，避免改变增广列等含义。Markdown 清洗本身不执行 LaTeX 转换。

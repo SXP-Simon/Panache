@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- **常用 STEM 数学算子与幂次括号清理**：在 `normalizeCourseLatex` 中将 `flutter_math_fork` 未内置的 23 个常见无参数学算子（反三角与双曲：`arccot`/`arcsec`/`arccsc`/`sech`/`csch`/`arcsinh`/`arccosh`/`arctanh`/`arccoth`/`arcsech`/`arccsch`/`arsinh`/`arcosh`/`artanh`/`arcoth`/`arsech`/`arcsch`；数论、向量微积分与分析：`sgn`/`lcm`/`rot`/`erf`/`erfc`/`supp`）规范化为 `\operatorname{...}`，同时在重写前跳过 `\verb` / `\verb*` 字面段并新增 `_guardOperatorNameArguments` 规避 `\operatorname` 后接重音（如 `\vec{F}`）、`\sqrt`、`\left`/`\right`、显式空白、`\\` 换行或连写算子时的 `greediness: 1` 解析失败；并在 `_multiscript` 中补齐 `cosec`/`tg`/`ctg`/`cotg`/`th`/`cth`/`sh`/`ch`/`arctg`/`arcctg`，避免 `\tg^2 x`、`\sh^2 x` 等出现多余括号。
+
 ## v1.28.0 (2026-12-22)
 
 ### 新手引导与实拍纸体验
