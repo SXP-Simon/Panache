@@ -115,7 +115,8 @@ fn fallback_loading_is_lazy_ordered_and_keeps_selected_primary() {
     let rare = symbols()
         .into_iter()
         .find(|symbol| {
-            primary.lookup_glyph_index(*symbol) == 0
+            !FRAKTUR_LETTERS.contains(*symbol)
+                && primary.lookup_glyph_index(*symbol) == 0
                 && FALLBACK_FONT_NAMES[..3]
                     .iter()
                     .all(|name| !visible_glyph(&fonts()[*name], *symbol))
@@ -130,6 +131,12 @@ fn fallback_loading_is_lazy_ordered_and_keeps_selected_primary() {
     assert_eq!(loaded, FALLBACK_FONT_NAMES);
     assert!(Arc::ptr_eq(&book.fonts[0], &primary));
     assert_ne!(book.for_char(rare).lookup_glyph_index(rare), 0);
+    let fraktur_re = FontBook::with_text_fallbacks(primary.clone(), "ℑℜ", |_| {
+        panic!("internal fraktur fallback must avoid loading large handwriting fonts")
+    })
+    .unwrap();
+    assert!(visible_glyph(fraktur_re.for_char('ℑ'), 'ℑ'));
+    assert!(visible_glyph(fraktur_re.for_char('ℜ'), 'ℜ'));
 }
 
 #[test]
@@ -241,4 +248,61 @@ fn all_calligraphic_capitals_have_internal_ink_in_prose_and_table_cells() {
             }
         }
     }
+}
+
+#[test]
+fn all_fraktur_letters_have_internal_ink_and_respect_primary_coverage() {
+    for source in [
+        FRAKTUR_LETTERS.to_owned(),
+        format!("A_(𝔭) + (𝔤)/(𝔥) + ⟦ 𝔰𝔲(2) ; ── ; 𝔭 ; {FRAKTUR_LETTERS} ⟧"),
+    ] {
+        let book = FontBook::with_text_fallbacks(fonts()["云烟体.ttf"].clone(), &source, |_| {
+            panic!("fraktur fallback must work without system or external font assets")
+        })
+        .unwrap();
+        for symbol in FRAKTUR_LETTERS.chars() {
+            for size in [24., 40., 70.] {
+                let font = book.for_char(symbol);
+                assert_ne!(
+                    font.lookup_glyph_index(symbol),
+                    0,
+                    "missing fraktur {symbol}"
+                );
+                assert!(
+                    font.rasterize(symbol, size)
+                        .1
+                        .iter()
+                        .any(|alpha| *alpha >= 128),
+                    "invisible fraktur {symbol}/{size}"
+                );
+            }
+        }
+    }
+    let youzai_primary = fonts()["悠哉手写体.ttf"].clone();
+    let book = FontBook::with_text_fallbacks(youzai_primary.clone(), "ℭℌℑℜℨ", |_| {
+        panic!("native BMP fraktur letters must not load external fallback fonts")
+    })
+    .unwrap();
+    for symbol in "ℭℌℑℜℨ".chars() {
+        assert!(visible_glyph(&youzai_primary, symbol));
+        assert!(std::ptr::eq(book.for_char(symbol), youzai_primary.as_ref()));
+    }
+    // 李国夫手写体 maps BMP Fraktur codepoints to empty contours, so it must fall back internally.
+    let li_primary = fonts()["李国夫手写体.ttf"].clone();
+    let li_book = FontBook::with_text_fallbacks(li_primary.clone(), "ℭℌℑℜℨ", |_| {
+        panic!("blank primary BMP fraktur glyphs must fall back to PanacheMathFraktur.ttf")
+    })
+    .unwrap();
+    for symbol in "ℭℌℑℜℨ".chars() {
+        assert!(!visible_glyph(&li_primary, symbol));
+        assert!(!std::ptr::eq(li_book.for_char(symbol), li_primary.as_ref()));
+        assert!(visible_glyph(li_book.for_char(symbol), symbol));
+    }
+    // ASCII letters must never resolve through PanacheMathFraktur.ttf.
+    let ascii_book =
+        FontBook::with_text_fallbacks(fonts()["云烟体.ttf"].clone(), "AaZz", |_| {
+            panic!("ASCII text must not trigger fraktur fallback loading")
+        })
+        .unwrap();
+    assert_eq!(ascii_book.fonts.len(), 1);
 }
