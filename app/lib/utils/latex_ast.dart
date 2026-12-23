@@ -150,7 +150,7 @@ const _operandChars = r'\p{L}\p{N}.%⁺⁻⁼⁽⁾₊₋₌₍₎';
 final _afterCompactSlash = RegExp('(?<=[$_operandChars)}]/)', unicode: true);
 final _beforeCompactSlash = RegExp(
   '/(?:[$_operandChars(√∛∜]|'
-  r'\\(?:[dt]?frac|sqrt)(?![A-Za-z]))',
+  r'\\(?:[dt]?frac|nicefrac|sfrac|sqrt)(?![A-Za-z]))',
   unicode: true,
 );
 final _afterDenominator = RegExp('(?<=/[$_operandChars]*)', unicode: true);

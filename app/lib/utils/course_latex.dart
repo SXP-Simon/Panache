@@ -22,7 +22,167 @@ const _literalCommands = {
   'fbox',
 };
 
-const _argCommands = {'ce', 'num', 'si', 'unit', 'SI', 'qty'};
+const _argCommands = {
+  'ce',
+  'num',
+  'si',
+  'unit',
+  'unitfrac',
+  'SI',
+  'qty',
+  'nicefrac',
+  'sfrac',
+};
+
+const _textUnitMacroMap = <String, String>{
+  'AA': 'Å',
+  'textcelsius': '°C',
+  'textfahrenheit': '°F',
+  'textohm': 'Ω',
+  'textmu': 'μ',
+  'textdegree': '°',
+  'textperthousand': '‰',
+};
+
+final _interUnitDot = RegExp(
+  r'(?<=[A-Za-z0-9}])\s*(?:\\cdot(?![A-Za-z])|·)\s*(?=[A-Za-z]|\\[A-Za-z])',
+);
+
+const _optionalArgCommands = {
+  'unit',
+  'unitfrac',
+  'nicefrac',
+  'sfrac',
+  'SI',
+  'qty',
+  'si',
+  'num',
+};
+const _twoArgCommands = {'SI', 'qty', 'unitfrac', 'nicefrac', 'sfrac'};
+
+final _legacyUnitMacros = <RegExp, String>{
+  RegExp(r'\\AA(?![A-Za-z])'): r'\angstrom',
+  RegExp(r'\\textcelsius(?![A-Za-z])'): r'\celsius',
+  RegExp(r'\\textdegree(?![A-Za-z])'): r'\degree',
+  RegExp(r'\\textohm(?![A-Za-z])'): r'\ohm',
+  RegExp(r'\\(?:textmu|upmu)(?![A-Za-z])'): r'\micro',
+};
+
+String _rewriteTextUnitMacros(String body) {
+  if (!body.contains(r'\')) return body;
+  final out = StringBuffer();
+  var cursor = 0;
+  while (cursor < body.length) {
+    if (body[cursor] != r'\') {
+      out.write(body[cursor++]);
+      continue;
+    }
+    final command = _commandPattern.matchAsPrefix(body, cursor);
+    if (command == null) {
+      out.write(body[cursor++]);
+      continue;
+    }
+    final name = command[1]!;
+    final end = command.end;
+    if (name == 'verb') {
+      final stop = _verbEnd(body, end);
+      if (stop != null) {
+        out.write(body.substring(cursor, stop));
+        cursor = stop;
+        continue;
+      }
+    }
+    if (name == 'texttt') {
+      final arg = _argument(body, end);
+      if (arg != null) {
+        out.write(body.substring(cursor, arg.end));
+        cursor = arg.end;
+        continue;
+      }
+    }
+    if (_argCommands.contains(name)) {
+      var pos = end;
+      if (_optionalArgCommands.contains(name)) {
+        final opt = readTexArgument(body, pos, optional: true);
+        if (opt != null) pos = opt.end;
+      }
+      final first = _argument(body, pos);
+      if (first != null) {
+        pos = first.end;
+        if (_twoArgCommands.contains(name)) {
+          final second = _argument(body, pos);
+          if (second != null) pos = second.end;
+        }
+      }
+      out.write(body.substring(cursor, pos));
+      cursor = pos;
+      continue;
+    }
+    final mapped = _textUnitMacroMap[name];
+    if (mapped != null) {
+      out.write(mapped);
+      cursor = end;
+      if (cursor + 1 < body.length &&
+          body[cursor] == '{' &&
+          body[cursor + 1] == '}') {
+        cursor += 2;
+      }
+      continue;
+    }
+    out.write(command[0]);
+    cursor = end;
+  }
+  return out.toString();
+}
+
+String? _normalizeUnitsStyLiteral(String rawUnit) {
+  final t = rawUnit.trim();
+  if (t.isEmpty) return null;
+  var candidate = t.replaceAll(_interUnitDot, ' ');
+  if (candidate.contains(r'\')) {
+    for (final entry in _legacyUnitMacros.entries) {
+      candidate = candidate.replaceAll(entry.key, entry.value);
+    }
+  }
+  return normalizeSiUnit(candidate);
+}
+
+String? _normalizeUnitsStyUnit(String rawValue, String rawUnit) {
+  final number = normalizeSiNumber(rawValue);
+  final unit = _normalizeUnitsStyLiteral(rawUnit);
+  if (number == null || unit == null) return null;
+  final wrapped = number.contains(r'\pm') && !number.startsWith('(')
+      ? '($number)'
+      : number;
+  return '$wrapped\\,$unit';
+}
+
+({String tex, bool multiFactor})? _normalizeSingleUnitSide(
+  String raw, {
+  required bool allowOne,
+}) {
+  final t = raw.trim();
+  if (t.isEmpty || t.contains('/')) return null;
+  if (allowOne && t == '1') return (tex: '1', multiFactor: false);
+  final tex = _normalizeUnitsStyLiteral(t);
+  if (tex == null || tex.contains('/')) return null;
+  return (tex: tex, multiFactor: tex.contains(r'\,'));
+}
+
+String? _normalizeUnitFrac(String? rawValue, String rawNum, String rawDen) {
+  final numSide = _normalizeSingleUnitSide(rawNum, allowOne: true);
+  final denSide = _normalizeSingleUnitSide(rawDen, allowOne: false);
+  if (numSide == null || denSide == null) return null;
+  final unitTex =
+      '${numSide.tex}/${denSide.multiFactor ? '(${denSide.tex})' : denSide.tex}';
+  if (rawValue == null) return unitTex;
+  final number = normalizeSiNumber(rawValue);
+  if (number == null) return null;
+  final wrapped = number.contains(r'\pm') && !number.startsWith('(')
+      ? '($number)'
+      : number;
+  return '$wrapped\\,$unitTex';
+}
 
 int? _verbEnd(String source, int end) {
   var i = end;
@@ -82,6 +242,14 @@ String? _zeroArgCourseMacro(String source, String name, int end) =>
       'origof' => '{⊶}',
       'imageof' => '{⊷}',
       'iddots' || 'adots' => '{⋰}',
+      'AA' || 'angstrom' => r'{\mathrm{Å}}',
+      'celsius' || 'textcelsius' => r'{\degree\mathrm{C}}',
+      'fahrenheit' || 'textfahrenheit' => r'{\degree\mathrm{F}}',
+      'ohm' || 'textohm' => r'{\mathrm{\Omega}}',
+      'micro' || 'textmu' || 'upmu' => r'{\mathrm{\mu}}',
+      'textdegree' => r'{\degree}',
+      'perthousand' || 'permil' || 'textperthousand' => r'{\text{‰}}',
+      'plimsoll' || 'standardstate' => r'{\ominus}',
       _ => null,
     };
 
@@ -115,7 +283,19 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
     if (_literalCommands.contains(name)) {
       final first = _argument(source, end);
       if (first != null) {
-        out.write(source.substring(cursor, first.end));
+        if (name == 'texttt') {
+          out.write(source.substring(cursor, first.end));
+        } else {
+          final rewritten = _rewriteTextUnitMacros(first.body);
+          if (rewritten == first.body) {
+            out.write(source.substring(cursor, first.end));
+          } else {
+            final braceStart = source.indexOf('{', end);
+            out.write(source.substring(cursor, braceStart + 1));
+            out.write(rewritten);
+            out.write('}');
+          }
+        }
         cursor = first.end;
       } else {
         out.write(command[0]);
@@ -133,6 +313,70 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
       out.write(command[0]);
       cursor = end;
       continue;
+    }
+    if (name == 'nicefrac' || name == 'sfrac') {
+      final opt = readTexArgument(source, end, optional: true);
+      final a1 = _argument(source, opt?.end ?? end);
+      final a2 = a1 == null ? null : _argument(source, a1.end);
+      if (opt != null ||
+          a1 == null ||
+          a2 == null ||
+          a1.body.trim().isEmpty ||
+          a2.body.trim().isEmpty) {
+        final consumed = a2?.end ?? a1?.end ?? opt?.end ?? end;
+        out.write(source.substring(cursor, consumed));
+        cursor = consumed;
+        continue;
+      }
+      final n1 = normalizeCourseLatex(
+        a1.body,
+        enableReactionArrows: enableReactionArrows,
+      );
+      final n2 = normalizeCourseLatex(
+        a2.body,
+        enableReactionArrows: enableReactionArrows,
+      );
+      out.write('{\\frac{$n1}{$n2}}');
+      cursor = a2.end;
+      continue;
+    }
+    if (name == 'unit') {
+      final opt = readTexArgument(source, end, optional: true);
+      if (opt != null) {
+        final uArg = _argument(source, opt.end);
+        final rep = uArg == null
+            ? null
+            : _normalizeUnitsStyUnit(opt.body, uArg.body);
+        final consumed = uArg?.end ?? opt.end;
+        out.write(rep ?? source.substring(cursor, consumed));
+        cursor = consumed;
+        continue;
+      }
+    }
+    if (name == 'unitfrac') {
+      final opt = readTexArgument(source, end, optional: true);
+      final a1 = _argument(source, opt?.end ?? end);
+      final a2 = a1 == null ? null : _argument(source, a1.end);
+      final rep = (a1 == null || a2 == null)
+          ? null
+          : _normalizeUnitFrac(opt?.body, a1.body, a2.body);
+      final consumed = a2?.end ?? a1?.end ?? opt?.end ?? end;
+      out.write(rep ?? source.substring(cursor, consumed));
+      cursor = consumed;
+      continue;
+    }
+    if (name == 'num' || name == 'si' || name == 'SI' || name == 'qty') {
+      final opt = readTexArgument(source, end, optional: true);
+      if (opt != null) {
+        final a1 = _argument(source, opt.end);
+        final a2 = (a1 != null && (name == 'SI' || name == 'qty'))
+            ? _argument(source, a1.end)
+            : null;
+        final consumed = a2?.end ?? a1?.end ?? opt.end;
+        out.write(source.substring(cursor, consumed));
+        cursor = consumed;
+        continue;
+      }
     }
     final first = _argument(source, end);
     if (first == null) {

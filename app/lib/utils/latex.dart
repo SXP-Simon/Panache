@@ -185,6 +185,8 @@ int _commandArity(String name) {
     'frac',
     'dfrac',
     'tfrac',
+    'nicefrac',
+    'sfrac',
     'binom',
     'dbinom',
     'tbinom',
@@ -192,6 +194,7 @@ int _commandArity(String name) {
     'underset',
     'SI',
     'qty',
+    'unitfrac',
   };
   const one = {
     'sqrt',
@@ -270,7 +273,8 @@ int _commandEnd(String line, int end, String name, int arity, CompiledTexPackage
     }
     return _scriptsEnd(line, end);
   }
-  if (name == 'sqrt') {
+  if (const {'sqrt', 'unit', 'unitfrac', 'nicefrac', 'sfrac', 'SI', 'qty', 'si', 'num'}
+      .contains(name)) {
     final next = _spaces.matchAsPrefix(line, end)!.end;
     if (next < line.length && line[next] == '[') end = _argumentEnd(line, next);
   }
@@ -392,7 +396,9 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       prevConvertedEnd = -1;
       prevEndedWithAlphaWord = false;
     } else {
-      final operand = const {'frac', 'dfrac', 'tfrac', 'sqrt'}.contains(name) ||
+      final operand =
+          const {'frac', 'dfrac', 'tfrac', 'nicefrac', 'sfrac', 'sqrt'}
+              .contains(name) ||
           (scriptPart != null && (value.contains('^(') || value.contains('_(')));
       final rendered =
           operand ? groupDivisionOperand(line, start, end, value) : value;
