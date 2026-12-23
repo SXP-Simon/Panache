@@ -49,6 +49,10 @@ uv run --script crates/panache-mcp/tests/math_writing_samples.py /path/to/baseli
 
 可用 `$i\hbar\frac{\partial\psi}{\partial t}=-\frac{\hbar^2}{2m}\nabla^2\psi$` 比较两种笔形。运行 `uv run --script crates/panache-mcp/tests/calculus_samples.py <旧版 MCP> <新版 MCP> app/web/prepare-text-worker.js <输出目录>` 导出两版算式并复核旧稿。
 
+## 否定关系、同余与多词算子
+
+在公式标准化中，`\nmodels` 与 `\not\models` 会转为 `⊭`，`\not\preceq` 与 `\not\succeq` 分别转为 `⋠`、`⋡`（不含 `\text`/`\textrm`/`\textbf`/`\textit`/`\texttt`/`\verb*` 内原文，且当前不将 `\not\doteq` 硬转为组合斜划）；`\mod` 输出单空格 `mod m`；`\operatorname*{arg\,max}`、`\operatorname*{ess\,sup}`、`\liminf`、`\limsup` 等多词正体算子与尾随单字母下标（如 `a_n`、`x_n^2`）直接按书写习惯排版，不再额外包裹圆括号。
+
 ## 模拟数学笔压
 
 在「字体选择」中打开「模拟数学笔压」，可用 `$\sqrt{a^2+b^2}$` 与 `$\int_0^\pi \sin x\,dx$` 对照。引擎沿每条手写轨迹按行程和转弯程度模拟中性笔/签字笔手感：落笔与转折微微加重，直行略微收轻，收笔末端柔和收细并伴随墨色轻提淡出，避免生硬尖刺。工整和潦草模式均可使用，默认关闭，细笔、短点和直接取自字体的轮廓保留原样。切换会改变部分字框，已有精调稿请沿用保存时的开关状态。

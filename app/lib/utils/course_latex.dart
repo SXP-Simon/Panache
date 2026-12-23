@@ -19,6 +19,72 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
     }
     final name = command[1]!;
     final end = cursor + command[0]!.length;
+    if (name == 'verb') {
+      var i = end;
+      if (i < source.length && source[i] == '*') i++;
+      if (i < source.length && !RegExp(r'\s').hasMatch(source[i])) {
+        final delim = source[i];
+        final lineEnd = source.indexOf('\n', i + 1);
+        final limit = lineEnd == -1 ? source.length : lineEnd;
+        final close = source.indexOf(delim, i + 1);
+        final stop = close == -1 || close >= limit ? limit : close + 1;
+        out.write(source.substring(cursor, stop));
+        cursor = stop;
+        continue;
+      }
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    if (const {
+      'text',
+      'textrm',
+      'textbf',
+      'textit',
+      'texttt',
+    }.contains(name)) {
+      final first = _argument(source, end);
+      if (first != null) {
+        out.write(source.substring(cursor, first.end));
+        cursor = first.end;
+        continue;
+      }
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    if (name == 'nmodels') {
+      out.write(r'\nvDash');
+      cursor = end;
+      continue;
+    }
+    if (name == 'mod') {
+      if (RegExp(r'^[ \t]*(?:\{|\\[A-Za-z]+|[^\s}])')
+          .hasMatch(source.substring(end))) {
+        // flutter_math_fork's \mod macro emits two thin spaces (\,\,), producing "mod  m".
+        out.write(r'\allowbreak\mkern18mu{\rm mod}\,');
+        cursor = end;
+        continue;
+      }
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    if (name == 'not') {
+      final target = RegExp(
+        r'^[ \t]*(?:\{[ \t]*\\(models|preceq|succeq)(?![A-Za-z])[ \t]*\}|\\(models|preceq|succeq)(?![A-Za-z]))',
+      ).firstMatch(source.substring(end));
+      if (target != null) {
+        final rel = target[1] ?? target[2]!;
+        out.write(const {
+          'models': r'\nvDash',
+          'preceq': r'\npreceq',
+          'succeq': r'\nsucceq',
+        }[rel]!);
+        cursor = end + target.end;
+        continue;
+      }
+    }
     final first = _argument(source, end);
     if (first == null) {
       out.write(command[0]);
@@ -28,8 +94,6 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
     var consumed = first.end;
     final String? replacement;
     switch (name) {
-      case 'text' || 'textrm' || 'textbf' || 'textit' || 'texttt' || 'verb':
-        replacement = null;
       case 'ce':
         replacement = _chemicalFormula(first.body, enableReactionArrows);
       case 'num':

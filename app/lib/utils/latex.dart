@@ -64,7 +64,7 @@ String? _formula(String source) {
 bool _isBare(String text) {
   if (!RegExp(r'[\\^_]').hasMatch(text)) return false;
   final rest = text
-      .replaceAll(RegExp(r'\\(?:text|operatorname|mathrm)\s*\{[^{}]*\}'), ' ')
+      .replaceAll(RegExp(r'\\(?:text|operatorname\*?|mathrm)\s*\{[^{}]*\}'), ' ')
       .replaceAll(RegExp(r'\\[a-zA-Z]+|\\.'), ' ')
       .replaceAll(RegExp(r'\b(?:sin|cos|tan|log|ln|lim|max|min|det)\b'), ' ');
   return !RegExp(r'[a-zA-Z]{2,}').hasMatch(rest) &&
@@ -215,6 +215,7 @@ int _commandArity(String name) {
     'mathsf',
     'mathtt',
     'operatorname',
+    'not',
     'bar',
     'overline',
     'underline',
@@ -273,6 +274,9 @@ int _commandEnd(String line, int end, String name, int arity, CompiledTexPackage
   if (name == 'sqrt') {
     final next = _spaces.matchAsPrefix(line, end)!.end;
     if (next < line.length && line[next] == '[') end = _argumentEnd(line, next);
+  }
+  if (name == 'operatorname' && end < line.length && line[end] == '*') {
+    end++;
   }
   for (var i = 0; i < arity; i++) {
     final next = _spaces.matchAsPrefix(line, end)!.end;
@@ -355,10 +359,15 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       } else {
         final arity =
             conversion?.packages.commandArity(name) ?? _commandArity(name);
+        final paramStart =
+            name == 'operatorname' && end < line.length && line[end] == '*'
+            ? end + 1
+            : end;
         if (arity > 0 &&
-            RegExp(r'\s+[a-zA-Z]{2,}').matchAsPrefix(line, end) != null) {
-          writeOut(line.substring(start, end));
-          cursor = end;
+            RegExp(r'\s+[a-zA-Z]{2,}').matchAsPrefix(line, paramStart) !=
+                null) {
+          writeOut(line.substring(start, paramStart));
+          cursor = paramStart;
           prevConvertedEnd = -1;
           prevEndedWithAlphaWord = false;
           continue;

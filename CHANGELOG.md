@@ -2,6 +2,10 @@
 
 ## 未发布
 
+### 公式整理与 LaTeX 转换
+
+- **否定关系、同余间距与多词算子下标**：在公式标准化中新增 `\nmodels` / `\not\models`（`⊭`）、`\not\preceq`（`⋠`）与 `\not\succeq`（`⋡`）支持（并将 `\not` 纳入裸公式单参扫描，保留 `\text{...}`/`\verb` 原文）；修复 `\mod` 因连续细空格输出 `"mod  m"` 双空格的问题；放宽多词正体算子标签（如 `\operatorname*{arg\,max}`、`ess sup`、`lim inf`、`lim sup`）的无括号判断，并修正 `flutter_math_fork` 将 `\liminf_{n\to\infty} a_n` 等尾随下标错误包裹到整个算子外部的问题。
+
 ## v1.28.0 (2026-12-22)
 
 ### 新手引导与实拍纸体验

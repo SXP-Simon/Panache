@@ -95,12 +95,13 @@ bool _uprightLabel(GreenNode? node, String text) {
   if (node is EquationRowNode && node.children.length == 1) {
     return _uprightLabel(node.children.single, text);
   }
-  if (node is! StyleNode || !RegExp(r'^[A-Za-z]+$').hasMatch(text)) {
+  if (node is! StyleNode ||
+      !RegExp(r'^[A-Za-z]+(?: [A-Za-z]+)*$').hasMatch(text)) {
     return false;
   }
   final font = node.optionsDiff.mathFontOptions;
   // Upright labels and element symbols must not gain literal parentheses:
-  // SO₄ is chemically different from (SO)₄. Expressions still need grouping.
+  // SO₄ is chemically different from (SO)₄, and arg maxₓ avoids (arg max)ₓ.
   return font?.fontFamily == 'Main' && font?.fontShape == FontStyle.normal;
 }
 
@@ -128,7 +129,9 @@ String renderLatexNode(
   if (n is AccentNode) return _accent(n, child);
   if (n is AccentUnderNode) return _underAccent(n, child);
   if (n is OverNode) {
-    return '${_group(child(n.base))}${_script(child(n.above, 'script'), true)}';
+    final base = child(n.base);
+    final ungrouped = _ungroupedLimitBase(n.base, base, child);
+    return '${ungrouped ? base : _group(base)}${_script(child(n.above, 'script'), true)}';
   }
   if (n is UnderNode) return _under(n, child);
   if (n is StretchyOpNode) {
@@ -260,6 +263,21 @@ String _multiscript(MultiscriptsNode n, _Child child) {
   if (n.presub != null || n.presup != null) {
     throw const FormatException('Prescripts');
   }
+  final unwrapped = n.base.children.length == 1
+      ? n.base.children.single
+      : n.base;
+  if (unwrapped is FunctionNode) {
+    final arg = child(unwrapped.argument);
+    final argNode = unwrapped.argument.children.length == 1
+        ? unwrapped.argument.children.single
+        : null;
+    // flutter_math_fork's \operatorname* consumes the operand before trailing
+    // scripts, turning "\liminf_{n\to\infty} a_n" into Multiscripts(Func(..., a), sub: n).
+    if (argNode is SymbolNode &&
+        RegExp(r'^[A-Za-z\u0370-\u03ff]$').hasMatch(arg)) {
+      return '${child(unwrapped.functionName)} $arg${_scripts(n.sub, n.sup, child)}';
+    }
+  }
   final base = child(n.base);
   final ungrouped =
       _uprightLabel(n.base, base) ||
@@ -299,9 +317,26 @@ String _underAccent(AccentUnderNode n, _Child child) {
   return n.label == '⏟' ? base : '${_group(base)}\u0332';
 }
 
+bool _ungroupedLimitBase(GreenNode? node, String rendered, _Child child) {
+  if (rendered == 'lim' || _uprightLabel(node, rendered)) return true;
+  if (node is EquationRowNode && node.children.length == 1) {
+    return _ungroupedLimitBase(node.children.single, rendered, child);
+  }
+  if (node is OverNode) {
+    final inner = child(node.base);
+    return inner == 'lim' || _uprightLabel(node.base, inner);
+  }
+  if (node is UnderNode) {
+    final inner = child(node.base);
+    return inner == 'lim' || _uprightLabel(node.base, inner);
+  }
+  return false;
+}
+
 String _under(UnderNode n, _Child child) {
   final base = child(n.base);
-  return '${base == 'lim' ? base : _group(base)}${_script(child(n.below, 'script'), false)}';
+  final ungrouped = _ungroupedLimitBase(n.base, base, child);
+  return '${ungrouped ? base : _group(base)}${_script(child(n.below, 'script'), false)}';
 }
 
 String _enclosure(EnclosureNode n, _Child child) {

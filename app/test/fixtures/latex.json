@@ -385,9 +385,9 @@
     "⟦ 1 | 2 ; ── ; 3 | 4 ⟧"
   ],
   [
-    "preserves unsupported/literal $\\not\\models$",
+    "converts \\not\\models to ⊭",
     "$\\not\\models$",
-    "$\\not\\models$"
+    "⊭"
   ],
   [
     "preserves unsupported/literal Cost $5 and $10. C:\\temp\\new_folder",
