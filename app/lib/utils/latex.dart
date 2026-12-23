@@ -181,6 +181,7 @@ const _thinSpaceCommands = {
 const _wideSpaceCommands = {'quad', 'qquad', 'enspace'};
 
 int _commandArity(String name) {
+  if (name == 'genfrac') return 6;
   const two = {
     'frac',
     'dfrac',
@@ -393,6 +394,7 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       prevEndedWithAlphaWord = false;
     } else {
       final operand = const {'frac', 'dfrac', 'tfrac', 'sqrt'}.contains(name) ||
+          (name == 'genfrac' && !value.startsWith('⟦')) ||
           (scriptPart != null && (value.contains('^(') || value.contains('_(')));
       final rendered =
           operand ? groupDivisionOperand(line, start, end, value) : value;
