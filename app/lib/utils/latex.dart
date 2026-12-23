@@ -7,6 +7,7 @@ import 'course_latex.dart';
 import 'latex_ast.dart';
 import 'math_segments.dart';
 import 'physics_latex.dart';
+import 'tensor_latex.dart';
 
 String? _formula(String source) {
   if (!withinMathBudget(source)) return null;
@@ -192,6 +193,7 @@ int _commandArity(String name) {
     'underset',
     'SI',
     'qty',
+    'tensor',
   };
   const one = {
     'sqrt',
@@ -235,6 +237,7 @@ int _commandArity(String name) {
     'si',
     'unit',
     'num',
+    'indices',
   };
   if (two.contains(name)) return 2;
   return one.contains(name) ? 1 : 0;
@@ -248,16 +251,35 @@ int _scriptsEnd(String line, int end) {
     final afterLimits = _scriptsEnd(line, limits.end);
     return afterLimits > limits.end ? afterLimits : limits.end;
   }
-  while (end < line.length && (line[end] == '_' || line[end] == '^')) {
-    final after = _argumentEnd(line, end + 1);
-    if (after == end + 1) break;
-    end = after;
+  while (end < line.length) {
+    if (line[end] == '_' || line[end] == '^') {
+      final after = _argumentEnd(line, end + 1);
+      if (after == end + 1) break;
+      end = after;
+    } else if (end + 2 < line.length &&
+        line[end] == '{' &&
+        line[end + 1] == '}' &&
+        (line[end + 2] == '_' || line[end + 2] == '^')) {
+      final after = _argumentEnd(line, end + 3);
+      if (after == end + 3) break;
+      end = after;
+    } else if (line.startsWith(r'\indices', end)) {
+      final after = ctanTensorOrIndicesEnd(line, end);
+      if (after == null || after <= end) break;
+      end = after;
+    } else {
+      break;
+    }
   }
   return end;
 }
 
 final _spaces = RegExp(r'\s*');
 int _commandEnd(String line, int end, String name, int arity, CompiledTexPackages? packages) {
+  if (name == 'tensor') {
+    final ctanEnd = ctanTensorCommandEnd(line, end);
+    if (ctanEnd != null) return _scriptsEnd(line, ctanEnd);
+  }
   if (packages?.commandArity(name) != null) {
     if (packages!.hasOptionalArg(name)) {
       end = readTexArgument(line, end, optional: true)?.end ?? end;
@@ -273,6 +295,16 @@ int _commandEnd(String line, int end, String name, int arity, CompiledTexPackage
   if (name == 'sqrt') {
     final next = _spaces.matchAsPrefix(line, end)!.end;
     if (next < line.length && line[next] == '[') end = _argumentEnd(line, next);
+  }
+  if (name == 'tensor' || name == 'indices') {
+    var next = _spaces.matchAsPrefix(line, end)!.end;
+    if (next < line.length && line[next] == '*') {
+      end = next + 1;
+      next = _spaces.matchAsPrefix(line, end)!.end;
+    }
+    if (name == 'tensor' && next < line.length && line[next] == '[') {
+      end = _argumentEnd(line, next);
+    }
   }
   for (var i = 0; i < arity; i++) {
     final next = _spaces.matchAsPrefix(line, end)!.end;
@@ -292,8 +324,20 @@ String _convertBareTokens(String line, _Conversion? conversion) {
   var cursor = 0;
   var prevConvertedEnd = -1;
   var prevEndedWithAlphaWord = false;
+  var prevEndedWithScript = false;
   var lastOutChar = '';
   final out = StringBuffer();
+  const scriptRunes = '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱˣʸᵏᵐ₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓᵧ';
+  bool startsWithScript(String text) =>
+      text.isNotEmpty &&
+      (text[0] == '^' || text[0] == '_' || scriptRunes.contains(text[0]));
+  bool endsWithScript(String text) =>
+      text.isNotEmpty &&
+      (scriptRunes.contains(text[text.length - 1]) ||
+          (text[text.length - 1] == ')' &&
+              (text.contains('^(') ||
+                  text.contains('_(') ||
+                  text.contains(staggeredScriptSeparator))));
   void writeOut(String text) {
     if (text.isEmpty) return;
     out.write(text);
@@ -312,6 +356,7 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       cursor = end;
       prevConvertedEnd = -1;
       prevEndedWithAlphaWord = false;
+      prevEndedWithScript = false;
       continue;
     }
     final scriptBase = match[2] ?? match[4] ?? match[6];
@@ -325,6 +370,7 @@ String _convertBareTokens(String line, _Conversion? conversion) {
         cursor = end;
         prevConvertedEnd = -1;
         prevEndedWithAlphaWord = false;
+        prevEndedWithScript = false;
         continue;
       }
     }
@@ -339,6 +385,7 @@ String _convertBareTokens(String line, _Conversion? conversion) {
         cursor = end;
         prevConvertedEnd = -1;
         prevEndedWithAlphaWord = false;
+        prevEndedWithScript = false;
         continue;
       }
     }
@@ -361,6 +408,7 @@ String _convertBareTokens(String line, _Conversion? conversion) {
           cursor = end;
           prevConvertedEnd = -1;
           prevEndedWithAlphaWord = false;
+          prevEndedWithScript = false;
           continue;
         }
         end = _commandEnd(line, end, name, arity, conversion?.packages);
@@ -372,6 +420,7 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       writeOut(raw);
       prevConvertedEnd = -1;
       prevEndedWithAlphaWord = false;
+      prevEndedWithScript = false;
     } else if (name != null &&
         value == ' ' &&
         (_thinSpaceCommands.contains(name) ||
@@ -391,9 +440,13 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       }
       prevConvertedEnd = -1;
       prevEndedWithAlphaWord = false;
+      prevEndedWithScript = false;
     } else {
       final operand = const {'frac', 'dfrac', 'tfrac', 'sqrt'}.contains(name) ||
-          (scriptPart != null && (value.contains('^(') || value.contains('_(')));
+          ((scriptPart != null || name == 'tensor' || name == 'indices') &&
+              (value.contains('^(') ||
+                  value.contains('_(') ||
+                  value.contains(staggeredScriptSeparator)));
       final rendered =
           operand ? groupDivisionOperand(line, start, end, value) : value;
       if (prevConvertedEnd == start &&
@@ -402,6 +455,11 @@ String _convertBareTokens(String line, _Conversion? conversion) {
           RegExp(r'^[a-zA-Z]+$').hasMatch(name) &&
           RegExp(r'^[a-zA-Z]').hasMatch(rendered)) {
         writeOut(' ');
+      } else if (prevConvertedEnd == start &&
+          prevEndedWithScript &&
+          name == 'indices' &&
+          startsWithScript(rendered)) {
+        writeOut(staggeredScriptSeparator);
       }
       writeOut(rendered);
       prevConvertedEnd = end;
@@ -409,6 +467,7 @@ String _convertBareTokens(String line, _Conversion? conversion) {
           name != null &&
           RegExp(r'^[a-zA-Z]{2,}$').hasMatch(name) &&
           RegExp(r'[a-zA-Z]$').hasMatch(rendered);
+      prevEndedWithScript = endsWithScript(rendered);
     }
     cursor = end;
   }

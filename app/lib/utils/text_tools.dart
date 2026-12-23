@@ -2,6 +2,7 @@ import 'math_segments.dart';
 import 'image_data.dart';
 import 'image_markers.dart';
 import 'markdown_literals.dart';
+import 'tensor_latex.dart';
 
 String expandImages(String text, Map<String, String> images) {
   if (images.isEmpty || !text.contains('![')) return text;
@@ -158,9 +159,9 @@ String cleanMarkdown(
   });
   final bodyCode = earlyCode ?? protectMarkdownCode(s);
   if (earlyCode == null) s = bodyCode.text;
-  // Converted script stars must not become Markdown emphasis on a second cleanup.
+  // Converted script stars and staggered script anchors must not become Markdown emphasis on a second cleanup.
   s = s.replaceAllMapped(
-    RegExp(r'[_^](?:\(\*\)|\{\*\}|\*)'),
+    RegExp(r'\u2060?[_^](?:\(\*\)|\{\*\}|\*)|\u2060[_^](?=[({])'),
     (match) => scriptStars.save(match[0]!),
   );
   final bareMath = StringBuffer();
@@ -174,7 +175,23 @@ String cleanMarkdown(
     cursor = end;
   }
   bareMath.write(s.substring(cursor));
-  final unprotectedImages = bareMath.toString();
+  var unprotectedImages = bareMath.toString();
+  final bareTensor = StringBuffer();
+  cursor = 0;
+  for (final match in RegExp(r'\\(?:tensor|indices)(?![A-Za-z])')
+      .allMatches(unprotectedImages)) {
+    if (match.start < cursor) continue;
+    final end = ctanTensorOrIndicesEnd(unprotectedImages, match.start);
+    if (end == null || end <= match.start) continue;
+    bareTensor.write(unprotectedImages.substring(cursor, match.start));
+    bareTensor.write(protected.save(unprotectedImages.substring(match.start, end)));
+    cursor = end;
+  }
+  bareTensor.write(unprotectedImages.substring(cursor));
+  unprotectedImages = bareTensor.toString().replaceAllMapped(
+    RegExp(r'\{\}[_^]'),
+    (match) => protected.save(match[0]!),
+  );
   s = _replaceEmbeddedImages(
     unprotectedImages,
     (match, end) =>

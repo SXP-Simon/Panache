@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../utils/course_latex.dart';
+import '../utils/tensor_latex.dart';
 import 'tex_package.dart';
 import 'tex_package_syntax.dart';
 import 'tex_package_validator.dart';
@@ -243,6 +244,23 @@ class _Expansion {
         continue;
       }
       if (command == nativePreviewCommand) continue;
+      if (command == r'\tensor') {
+        final macro = packages.macros[command];
+        if (macro != null &&
+            macro.args == 3 &&
+            macro.optionalArgDefault == null &&
+            packages.drawings[command] == null) {
+          final ctan = tryExpandCtanTensorAt(source, token.end);
+          if (ctan != null) {
+            tick();
+            writeRaw(source.substring(cursor, token.start));
+            writeExpanded(expand(ctan.output, depth + 1), ctan.end);
+            _budget(out.length);
+            cursor = ctan.end;
+            continue;
+          }
+        }
+      }
       final arity = packages.commandArity(command);
       if (arity == null) continue;
       tick();

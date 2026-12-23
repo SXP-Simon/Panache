@@ -27,12 +27,37 @@ impl Glyphs<'_> {
         let mut x: f32 = 0.;
         let mut children: Vec<PositionedGlyph> = Vec::new();
         let mut child_bytes = 0usize;
+        let mut script_anchor: Option<ScriptBase> = None;
+        let mut phantom_anchor: Option<ScriptBase> = None;
         for node in nodes {
-            let (glyph, at) = if let (Node::Scripts { upper, lower }, Some((base, base_x, _))) =
-                (node, children.last())
+            let (glyph, at) = if self.staggered_scripts
+                && let Node::Scripts { upper, lower } = node
             {
-                let glyph = self.scripts(upper, lower, size, base, depth + 1)?;
-                let at = base_x + base.right() + (size * 0.035).round().max(1.) as i32 - glyph.left;
+                let base = if let Some(anchor) = script_anchor {
+                    anchor
+                } else if let Some(anchor) = phantom_anchor {
+                    anchor
+                } else {
+                    let anchor = ScriptBase::of(&self.glyph('x', size)?);
+                    phantom_anchor = Some(anchor);
+                    anchor
+                };
+                let glyph = self.scripts_on(upper, lower, size, base, depth + 1)?;
+                let at = if let Some((prev, prev_x, _)) = children.last() {
+                    prev_x + prev.right() + (size * 0.035).round().max(1.) as i32 - glyph.left
+                } else {
+                    x.round() as i32
+                };
+                (glyph, at)
+            } else if !self.staggered_scripts
+                && let (Node::Scripts { upper, lower }, Some((base, base_x, _))) =
+                    (node, children.last())
+            {
+                let metrics = ScriptBase::of(base);
+                let prev_right = base.right();
+                let prev_x = *base_x;
+                let glyph = self.scripts_on(upper, lower, size, metrics, depth + 1)?;
+                let at = prev_x + prev_right + (size * 0.035).round().max(1.) as i32 - glyph.left;
                 (glyph, at)
             } else {
                 // Both preparers use ASCII '-' for subtraction. Its meaning is
@@ -50,6 +75,7 @@ impl Glyphs<'_> {
                 {
                     glyph = glyph.compact(size);
                 }
+                script_anchor = Some(ScriptBase::of(&glyph));
                 (glyph, x.round() as i32)
             };
             child_bytes = child_bytes.saturating_add(glyph.mask.len());
@@ -109,6 +135,16 @@ impl Glyphs<'_> {
         base: &Glyph,
         depth: usize,
     ) -> Result<Glyph> {
+        self.scripts_on(upper, lower, size, ScriptBase::of(base), depth)
+    }
+    fn scripts_on(
+        &mut self,
+        upper: &[Node],
+        lower: &[Node],
+        size: f32,
+        base: ScriptBase,
+        depth: usize,
+    ) -> Result<Glyph> {
         let mut advance: f32 = 0.;
         let mut children = Vec::new();
         for (nodes, is_upper) in [(upper, true), (lower, false)] {
@@ -118,13 +154,30 @@ impl Glyphs<'_> {
             let glyph =
                 self.math_sequence_at(nodes, (size * 0.65).round().max(8.).min(size), depth + 1)?;
             let dy = if is_upper {
-                base.top + (base.mask.height() as f32 * 0.40).round() as i32 - glyph.bottom()
+                base.top + (base.height as f32 * 0.40).round() as i32 - glyph.bottom()
             } else {
-                base.bottom() - (base.mask.height() as f32 * 0.12).round() as i32 - glyph.top
+                base.bottom - (base.height as f32 * 0.12).round() as i32 - glyph.top
             };
             advance = advance.max(glyph.advance + (size * 0.025).round().max(1.));
             children.push((glyph, 0, dy));
         }
         Self::compose(advance, children, vec![])
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ScriptBase {
+    top: i32,
+    bottom: i32,
+    height: u32,
+}
+
+impl ScriptBase {
+    fn of(glyph: &Glyph) -> Self {
+        Self {
+            top: glyph.top,
+            bottom: glyph.bottom(),
+            height: glyph.mask.height(),
+        }
     }
 }
