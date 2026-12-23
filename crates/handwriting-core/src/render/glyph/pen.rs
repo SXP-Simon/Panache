@@ -4,6 +4,7 @@ use crate::Result;
 use crate::text::ArrowKind;
 use image::GrayImage;
 
+mod algebra;
 mod calculus;
 pub(super) mod greek;
 mod loose;
