@@ -19,6 +19,7 @@ Rust 引擎负责分式、根式、上下标、重音、二维手写表格和纸
 - 普通矩阵和多行环境转为文本化结构，不保证复现 TeX 的所有对齐、字号和装饰效果。
 - 带明确分隔线的独立 `array`、分布律转为可编辑表格结构，生成时按真实字形测量共同列宽及行基线，绘制二维手写单元格与分隔线。省略花括号的分数和外层 `boxed` 一并转写；过宽表格整体缩小、换页时不拆散单元格。表格结构标记与矩阵本来的方括号区分，生成时不绘制结构标记。
 - 重复分隔线若被第三方解析器合并则保留整段源码，避免改变增广列等含义。Markdown 清洗本身不执行 LaTeX 转换。
+- 正文与数学 `\text*` 盒内的常见 LaTeX 散文记号由 `normalizeProseLatex` 归一化：支持 `\eqref`/`\ref`/`\ref*`/`\pageref`/`\autoref`/`\nameref`/`\cref`/`\Cref`（优先读取同文档 `\tag`–`\label` 编号，其次剥离学术前缀并按中英文上下文与前文类别词防重复）、`\cite` 系列与 `\nocite`、正文 `\footnote`/`\footnotetext`（数学 `\text*` 盒内不展开脚注；中英文括号注记并继续转写内部公式与引用）、`\url`/`\href`、排版徽标与常用正文符号（`\LaTeX`、`\LaTeXe`、`\TeX`、`\S`、`\P`、`\copyright`/`\textcopyright`、`\textregistered`、`\texttrademark`、`\euro`/`\texteuro`、`\pounds`/`\textsterling`、`\yen`/`\textyen`、`\dag`/`\textdagger`、`\ddag`/`\textdaggerdbl`、`\textellipsis`）以及明确属于防断行连接符的 `~`（含紧邻数学片段与零参符号/徽标情形）；数值区间（如 `0~1`、`20~25`）、路径（`~/...`）、URL、代码块、行内反引号、`\verb`、`\texttt`、内部占位符与未闭合/非法键保留原文。
 
 ## 选择数学符号笔形
 

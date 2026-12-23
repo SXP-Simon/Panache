@@ -7,6 +7,7 @@ import 'course_latex.dart';
 import 'latex_ast.dart';
 import 'math_segments.dart';
 import 'physics_latex.dart';
+import 'prose_latex.dart';
 
 String? _formula(String source) {
   if (!withinMathBudget(source)) return null;
@@ -466,6 +467,7 @@ class _Conversion {
 }
 
 String _convertText(String text, [_Conversion? conversion]) {
+  text = normalizeProseLatex(text);
   final out = StringBuffer();
   var cursor = 0;
   final scanCommand = conversion == null || conversion.packages.isEmpty ? null : conversion.packages.bareCommandEnd;
