@@ -174,6 +174,7 @@ impl Adjustments {
 // Fine26 writes nabla, partial and h-bar on the paper pen's baseline.
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
+// Fine29 writes morphism, embedding, harpoon, restriction, parallel, and paired opposite arrows.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -203,6 +204,7 @@ pub(crate) enum LayoutVersion {
     Fine26,
     Fine27,
     Fine28,
+    Fine29,
 }
 
 impl LayoutVersion {
@@ -237,6 +239,7 @@ impl LayoutVersion {
             Self::Fine26 => b"panache-fine-26\0",
             Self::Fine27 => b"panache-fine-27\0",
             Self::Fine28 => b"panache-fine-28\0",
+            Self::Fine29 => b"panache-fine-29\0",
         }
     }
 
@@ -273,6 +276,7 @@ impl LayoutVersion {
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
+                Self::Fine29,
                 Self::Fine28,
                 Self::Fine27,
                 Self::Fine26,
@@ -313,6 +317,14 @@ impl LayoutVersion {
         }
         if text.contains(['∇', '∂', 'ℏ']) || escaped(&["2207", "2202", "210f"]) {
             edition = edition.with_feature(Self::Fine26);
+        }
+        if text.contains([
+            '↦', '↪', '↩', '↠', '↞', '↣', '↢', '⇀', '⇁', '↼', '↽', '↾', '↿', '⇉', '⇇', '⇄', '⇆',
+        ]) || escaped(&[
+            "21a6", "21aa", "21a9", "21a0", "219e", "21a3", "21a2", "21c0", "21c1", "21bc", "21bd",
+            "21be", "21bf", "21c9", "21c7", "21c4", "21c6",
+        ]) {
+            edition = edition.with_feature(Self::Fine29);
         }
         let may_have_diagram = text.contains(crate::text::circuit::BEGIN)
             && (text.contains("ammeter")
@@ -366,9 +378,12 @@ impl LayoutVersion {
 
     // Preserve standalone keys. A second distinct feature needs a combined key,
     // otherwise an older saved edit could silently switch parsers or glyphs.
+    // Fine29 is a superset of Fine22–28 so any combination with Fine29 stays on Fine29.
     fn with_feature(self, feature: Self) -> Self {
         if self < Self::Fine22 || self == feature {
             feature
+        } else if self == Self::Fine29 || feature == Self::Fine29 {
+            Self::Fine29
         } else {
             Self::Fine28
         }
@@ -547,6 +562,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine26,
             LayoutVersion::Fine27,
             LayoutVersion::Fine28,
+            LayoutVersion::Fine29,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -616,6 +632,61 @@ mod layout_version_tests {
         let text = r#"⟦ matrix: "\u21CC" ; "\u2202" ⟧"#;
         assert!(LayoutVersion::for_document(text, &loose) == Fine28);
         for old in [Fine19, Fine21, Fine22, Fine26, Fine28] {
+            loose.fine_edits = Some(Adjustments {
+                key: layout_key(text, &loose, old.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(text, &loose) == old);
+        }
+    }
+
+    #[test]
+    fn arrows_select_fine29_and_preserve_saved_keys() {
+        use LayoutVersion::*;
+        let p = Parameters::default();
+        for sym in [
+            "↦", "↪", "↩", "↠", "↞", "↣", "↢", "⇀", "⇁", "↼", "↽", "↾", "↿", "⇉", "⇇", "⇄", "⇆",
+        ] {
+            assert!(LayoutVersion::for_document(sym, &p) == Fine29, "{sym}");
+        }
+        let escaped = r#"⟦ matrix: "x\u21a6Tx" ; "u\u21C0u" ⟧"#;
+        let escaped_upper = r#"⟦ matrix: "f\u21BE" ; "g\u21C9" ⟧"#;
+        assert!(LayoutVersion::for_document(escaped, &p) == Fine29);
+        assert!(LayoutVersion::for_document(escaped_upper, &p) == Fine29);
+        assert!(LayoutVersion::for_document("a -> b", &p) == Fine11);
+
+        for snippet in [
+            "⇌⇋",
+            r"\begin{circuitikz}\draw (0,0) to[voltmeter] (2,0);\end{circuitikz}",
+            r"\begin{circuitikz}[flowchart]\draw (0,0) node[ellipse]{Start};\end{circuitikz}",
+            "κϰ",
+            "∂ℏ∇",
+            r"\begin{circuitikz}\draw[domain=-1:1] plot (\x,{\x^2});\end{circuitikz}",
+        ] {
+            assert!(LayoutVersion::for_document(&format!("A↪X\n{snippet}"), &p) == Fine29);
+            assert!(LayoutVersion::for_document(&format!("{snippet}\nA↪X"), &p) == Fine29);
+        }
+        let mut neat = Parameters {
+            fine_edit: true,
+            ..Parameters::default()
+        };
+        let text = "x ↦ Tx, u_n ⇀ u, f_n ⇉ f";
+        for old in [
+            Fine11, Fine22, Fine23, Fine24, Fine25, Fine26, Fine27, Fine28,
+        ] {
+            neat.fine_edits = Some(Adjustments {
+                key: layout_key(text, &neat, old.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(text, &neat) == old);
+        }
+        let mut loose = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Parameters::default()
+        };
+        assert!(LayoutVersion::for_document(text, &loose) == Fine29);
+        for old in [Fine19, Fine21, Fine28] {
             loose.fine_edits = Some(Adjustments {
                 key: layout_key(text, &loose, old.prefix()),
                 glyphs: vec![],
