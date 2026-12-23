@@ -174,6 +174,7 @@ impl Adjustments {
 // Fine26 writes nabla, partial and h-bar on the paper pen's baseline.
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
+// Fine29 writes divisibility, non-parallel, paired inequality, dot/crowned equality, excess, and independence glyphs.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -203,6 +204,7 @@ pub(crate) enum LayoutVersion {
     Fine26,
     Fine27,
     Fine28,
+    Fine29,
 }
 
 impl LayoutVersion {
@@ -237,6 +239,7 @@ impl LayoutVersion {
             Self::Fine26 => b"panache-fine-26\0",
             Self::Fine27 => b"panache-fine-27\0",
             Self::Fine28 => b"panache-fine-28\0",
+            Self::Fine29 => b"panache-fine-29\0",
         }
     }
 
@@ -273,6 +276,7 @@ impl LayoutVersion {
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
+                Self::Fine29,
                 Self::Fine28,
                 Self::Fine27,
                 Self::Fine26,
@@ -313,6 +317,15 @@ impl LayoutVersion {
         }
         if text.contains(['∇', '∂', 'ℏ']) || escaped(&["2207", "2202", "210f"]) {
             edition = edition.with_feature(Self::Fine26);
+        }
+        if text.contains([
+            '≰', '≱', '∤', '∦', '≶', '≷', '⋚', '⋛', '≑', '≒', '≓', '≗', '≘', '≙', '≚', '≛', '∹',
+            '⫫',
+        ]) || escaped(&[
+            "2270", "2271", "2224", "2226", "2276", "2277", "22da", "22db", "2251", "2252", "2253",
+            "2257", "2258", "2259", "225a", "225b", "2239", "2aeb",
+        ]) {
+            edition = edition.with_feature(Self::Fine29);
         }
         let may_have_diagram = text.contains(crate::text::circuit::BEGIN)
             && (text.contains("ammeter")
@@ -366,9 +379,12 @@ impl LayoutVersion {
 
     // Preserve standalone keys. A second distinct feature needs a combined key,
     // otherwise an older saved edit could silently switch parsers or glyphs.
+    // Fine29 is a superset of Fine22–28 so any combination with Fine29 stays on Fine29.
     fn with_feature(self, feature: Self) -> Self {
         if self < Self::Fine22 || self == feature {
             feature
+        } else if self == Self::Fine29 || feature == Self::Fine29 {
+            Self::Fine29
         } else {
             Self::Fine28
         }
@@ -547,6 +563,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine26,
             LayoutVersion::Fine27,
             LayoutVersion::Fine28,
+            LayoutVersion::Fine29,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -1078,6 +1095,86 @@ mod layout_version_tests {
             });
             assert!(LayoutVersion::for_document(text, &params) == LayoutVersion::Fine11);
             assert_eq!(document_key(text, &params), saved);
+        }
+    }
+
+    #[test]
+    fn divisibility_select_fine29_and_preserve_saved_keys() {
+        use LayoutVersion::*;
+        let symbols = [
+            '≰', '≱', '∤', '∦', '≶', '≷', '⋚', '⋛', '≑', '≒', '≓', '≗', '≘', '≙', '≚', '≛', '∹',
+            '⫫',
+        ];
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Parameters::default()
+            };
+            for c in symbols {
+                let text = format!("a {c} b");
+                assert!(
+                    LayoutVersion::for_document(&text, &p) == Fine29,
+                    "{style:?} {c}"
+                );
+            }
+            for escaped in [
+                r#"⟦ matrix: "\u2270" ; "\u2271" ⟧"#,
+                r#"⟦ matrix: "\u2224" ; "\u2226" ⟧"#,
+                r#"⟦ matrix: "\u2257" ; "\u225B" ⟧"#,
+                r#"⟦ matrix: "\u2239" ; "\u2AEB" ⟧"#,
+            ] {
+                assert!(
+                    LayoutVersion::for_document(escaped, &p) == Fine29,
+                    "{style:?} {escaped}"
+                );
+            }
+            let combos = [
+                "⇌⇋",
+                r"\begin{circuitikz}\draw (0,0) to[voltmeter] (2,0);\end{circuitikz}",
+                r"\begin{circuitikz}[flowchart]\draw (0,0) node[ellipse]{Start};\end{circuitikz}",
+                "κϰ",
+                "∂ℏ∇",
+                r"\begin{circuitikz}\draw[domain=-1:1] plot (\x,{\x^2});\end{circuitikz}",
+            ];
+            for other in combos {
+                let forward = format!("p ∤ q\n{other}");
+                let backward = format!("{other}\nX ⫫ Y");
+                assert!(
+                    LayoutVersion::for_document(&forward, &p) == Fine29,
+                    "{forward}"
+                );
+                assert!(
+                    LayoutVersion::for_document(&backward, &p) == Fine29,
+                    "{backward}"
+                );
+            }
+            let sample = "p ∤ ab ≗ X ⫫ Y";
+            let old_versions: &[LayoutVersion] = if style == crate::MathWritingStyle::Neat {
+                &[
+                    Fine11, Fine20, Fine21, Fine22, Fine23, Fine24, Fine25, Fine26, Fine27, Fine28,
+                ]
+            } else {
+                &[Fine19, Fine21, Fine22, Fine26, Fine28]
+            };
+            for &old in old_versions {
+                let saved = layout_key(sample, &p, old.prefix());
+                let with_saved = Parameters {
+                    fine_edits: Some(Adjustments {
+                        key: saved.clone(),
+                        glyphs: vec![],
+                    }),
+                    ..p.clone()
+                };
+                assert!(
+                    LayoutVersion::for_document(sample, &with_saved) == old,
+                    "{style:?} failed to preserve saved key"
+                );
+                assert_eq!(document_key(sample, &with_saved), saved);
+            }
         }
     }
 }
