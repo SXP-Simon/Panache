@@ -6,6 +6,7 @@
 
 - **环路曲面积分、复变基数、几何态射与对角省略号手写补字**：在 `crates/handwriting-core` 的 `LayoutVersion::Fine29` 中为 18 个随包字体高缺失符号（`∯ ∰ ∲ ∳`、`℘ ℜ ℑ ℶ ℷ ℸ`、`∟ ⊿ ⊶ ⊷ ⊸ ⊹ ⋰ ⋱`）提供按主字体笔宽、字高、轴线与斜率绘制的手写补字及潦草变体；工整模式保留悠哉手写体原生 18/18、霞鹜文楷 6/18 与霞鹜漫黑 4/18 可见字形，补齐云烟体等 0/18 缺字字体及随包李国夫手写体；有效旧版精调稿完整保留原有字形与布局键。
 - **定向环路与重积分、扩展冒号定义、对应关系与反对角省略号宏**：在 `normalizeCourseLatex` 中支持 25 个常用无参宏——定向环路与高重积分 `\ointclockwise`/`\varointclockwise`（`∲`）、`\ointctrclockwise`/`\varointctrclockwise`（`∳`）、`\iiiint`（`∬∬`）、`\idotsint`（`∫···∫`），扩展冒号定义与近似 `\coloneq`（`≔`）、`\eqcolon`（`≕`，有意覆盖 `flutter_math_fork` 沿用 `colonequals`/`mathtools` 的 `∹` 映射，如需 `∹` 可继续使用 `\minuscolon`）、`\Coloneqq`/`\Coloneq`（`∷=`）、`\Eqqcolon`/`\Eqcolon`（`=∷`）、`\colonapprox`（`:≈`）、`\Colonapprox`（`∷≈`）、`\colonsim`（`:~`）、`\Colonsim`（`∷~`）（统一采用 `txfonts`/`newtxmath`/`unicode-math` 冒号约定），以及对应关系、冠等、态射与反对角省略号 `\corresponds`/`\wedgeq`（`≙`）、`\veeeq`（`≚`）、`\stareq`（`≛`）、`\eqdef`（`≜`）、`\origof`（`⊶`）、`\imageof`（`⊷`）、`\iddots`/`\adots`（`⋰`）；积分宏按后续是否紧跟 `\limits`/`\nolimits`/上下标保留极限附着与单参 `\overset` 结构，并保护新增宏与课程宏（`\ce`/`\num`/`\si`/`\qty`）不受 `\verb`/`\verb*` 与 `\text`/`\textrm`/`\texttt`/`\mbox`/`\fbox` 等字面文本命令误改写。
+- **`rcases` 与右大括号方程组**：在 `crates/handwriting-core` 新增 `TableKind::RightCases`（解析 `⟦ rcases: ... ⟧`、支持 OMML 空左边界右大括号导入、仅绘制右侧朝右大括号并折叠单列空条件留白），同步在 `app/lib/utils/latex_ast.dart` 将 `rcases`/`drcases` 与 `\left.\begin{aligned|matrix|array}...\right\}` 转为两列 `⟦ rcases: ... ⟧`（复用 `_matrixCell` 的括号配平、首尾空白、控制字符与保留前缀保护），带分隔线、超过两列或含嵌套多行控制字符的结构继续保留源码。
 
 ## v1.28.0 (2026-12-22)
 
