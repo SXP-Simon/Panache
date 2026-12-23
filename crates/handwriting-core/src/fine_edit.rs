@@ -174,6 +174,7 @@ impl Adjustments {
 // Fine26 writes nabla, partial and h-bar on the paper pen's baseline.
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
+// Fine29 draws slanted, strict, and approximate inequalities missing from bundled fonts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -203,6 +204,7 @@ pub(crate) enum LayoutVersion {
     Fine26,
     Fine27,
     Fine28,
+    Fine29,
 }
 
 impl LayoutVersion {
@@ -237,6 +239,7 @@ impl LayoutVersion {
             Self::Fine26 => b"panache-fine-26\0",
             Self::Fine27 => b"panache-fine-27\0",
             Self::Fine28 => b"panache-fine-28\0",
+            Self::Fine29 => b"panache-fine-29\0",
         }
     }
 
@@ -273,6 +276,7 @@ impl LayoutVersion {
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
+                Self::Fine29,
                 Self::Fine28,
                 Self::Fine27,
                 Self::Fine26,
@@ -313,6 +317,14 @@ impl LayoutVersion {
         }
         if text.contains(['∇', '∂', 'ℏ']) || escaped(&["2207", "2202", "210f"]) {
             edition = edition.with_feature(Self::Fine26);
+        }
+        if text.contains([
+            '⩽', '⩾', '⪕', '⪖', '⪇', '⪈', '⪅', '⪆', '⪉', '⪊', '⪵', '⪶', '⪷', '⪸', '⪹', '⪺',
+        ]) || escaped(&[
+            "2a7d", "2a7e", "2a85", "2a86", "2a87", "2a88", "2a89", "2a8a", "2a95", "2a96", "2ab5",
+            "2ab6", "2ab7", "2ab8", "2ab9", "2aba",
+        ]) {
+            edition = edition.with_feature(Self::Fine29);
         }
         let may_have_diagram = text.contains(crate::text::circuit::BEGIN)
             && (text.contains("ammeter")
@@ -366,9 +378,12 @@ impl LayoutVersion {
 
     // Preserve standalone keys. A second distinct feature needs a combined key,
     // otherwise an older saved edit could silently switch parsers or glyphs.
+    // Fine29 is a superset of Fine22–28 so any combination with Fine29 stays on Fine29.
     fn with_feature(self, feature: Self) -> Self {
         if self < Self::Fine22 || self == feature {
             feature
+        } else if self == Self::Fine29 || feature == Self::Fine29 {
+            Self::Fine29
         } else {
             Self::Fine28
         }
@@ -547,6 +562,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine26,
             LayoutVersion::Fine27,
             LayoutVersion::Fine28,
+            LayoutVersion::Fine29,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -616,6 +632,73 @@ mod layout_version_tests {
         let text = r#"⟦ matrix: "\u21CC" ; "\u2202" ⟧"#;
         assert!(LayoutVersion::for_document(text, &loose) == Fine28);
         for old in [Fine19, Fine21, Fine22, Fine26, Fine28] {
+            loose.fine_edits = Some(Adjustments {
+                key: layout_key(text, &loose, old.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(text, &loose) == old);
+        }
+    }
+
+    #[test]
+    fn written_inequalities_keep_saved_layouts_and_combine_order_independently() {
+        use LayoutVersion::*;
+        let p = Parameters::default();
+        let chars = [
+            '⩽', '⩾', '⪕', '⪖', '⪇', '⪈', '⪅', '⪆', '⪉', '⪊', '⪵', '⪶', '⪷', '⪸', '⪹', '⪺',
+        ];
+        for c in chars {
+            assert!(
+                LayoutVersion::for_document(&c.to_string(), &p) == Fine29,
+                "{c} should select Fine29"
+            );
+        }
+        for code in [
+            "2a7d", "2a7e", "2a85", "2a86", "2a87", "2a88", "2a89", "2a8a", "2a95", "2a96", "2ab5",
+            "2ab6", "2ab7", "2ab8", "2ab9", "2aba", "2A95",
+        ] {
+            let escaped = format!(r#"⟦ matrix: "\u{code}" ⟧"#);
+            assert!(
+                LayoutVersion::for_document(&escaped, &p) == Fine29,
+                "{escaped} should select Fine29"
+            );
+        }
+        let earlier = [
+            "⇌⇋",
+            r"\begin{circuitikz}\draw (0,0) to[voltmeter] (2,0);\end{circuitikz}",
+            r"\begin{circuitikz}[flowchart]\draw (0,0) node[ellipse]{Start};\end{circuitikz}",
+            "κϰ",
+            "∂ℏ∇",
+            r"\begin{circuitikz}\draw[domain=-1:1] plot (\x,{\x^2});\end{circuitikz}",
+        ];
+        for snippet in earlier {
+            assert!(
+                LayoutVersion::for_document(&format!("a ⪕ b\n{snippet}"), &p) == Fine29,
+                "Fine29 + {snippet}"
+            );
+            assert!(
+                LayoutVersion::for_document(&format!("{snippet}\na ⪕ b"), &p) == Fine29,
+                "{snippet} + Fine29"
+            );
+        }
+        let text = "a ⪕ b\n∂f/∂x";
+        let mut neat = Parameters {
+            fine_edit: true,
+            ..p
+        };
+        for old in [Fine11, Fine26, Fine28] {
+            neat.fine_edits = Some(Adjustments {
+                key: layout_key(text, &neat, old.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(text, &neat) == old);
+        }
+        let mut loose = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Parameters::default()
+        };
+        for old in [Fine19, Fine26, Fine28] {
             loose.fine_edits = Some(Adjustments {
                 key: layout_key(text, &loose, old.prefix()),
                 glyphs: vec![],
