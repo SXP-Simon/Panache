@@ -1,11 +1,11 @@
 import '../tex_packages/tex_package_syntax.dart';
+import 'math_environment_latex.dart';
 import 'physics_latex.dart';
 import 'siunitx_latex.dart';
 
 final _commandPattern = RegExp(r'\\([A-Za-z]+|.)', dotAll: true);
 final _limitsAfterOp = RegExp(r'\s*\\(?:no)?limits(?![A-Za-z])');
 final _scriptAfterOp = RegExp(r'\s*[_^]');
-final _asciiLetter = RegExp(r'[A-Za-z]');
 
 const _literalCommands = {
   'text',
@@ -23,25 +23,6 @@ const _literalCommands = {
 };
 
 const _argCommands = {'ce', 'num', 'si', 'unit', 'SI', 'qty'};
-
-int? _verbEnd(String source, int end) {
-  var i = end;
-  if (i < source.length && source[i] == '*') i++;
-  if (i >= source.length) return null;
-  final delim = source[i];
-  if (delim == '\n' || delim == '\r') return null;
-  if (i == end && _asciiLetter.hasMatch(delim)) return null;
-  final nextLf = source.indexOf('\n', i + 1);
-  final nextCr = source.indexOf('\r', i + 1);
-  final lineEnd = nextLf != -1 && nextCr != -1
-      ? (nextLf < nextCr ? nextLf : nextCr)
-      : (nextLf != -1 ? nextLf : nextCr);
-  final close = source.indexOf(delim, i + 1);
-  if (close != -1 && (lineEnd == -1 || close < lineEnd)) {
-    return close + 1;
-  }
-  return null;
-}
 
 String? _zeroArgCourseMacro(String source, String name, int end) =>
     switch (name) {
@@ -86,6 +67,7 @@ String? _zeroArgCourseMacro(String source, String name, int end) =>
     };
 
 String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) {
+  source = normalizeMathEnvironments(source);
   source = normalizePhysicsLatex(source);
   final out = StringBuffer();
   var cursor = 0;
@@ -102,7 +84,7 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
     final name = command[1]!;
     final end = command.end;
     if (name == 'verb') {
-      final stop = _verbEnd(source, end);
+      final stop = verbCommandEnd(source, end);
       if (stop != null) {
         out.write(source.substring(cursor, stop));
         cursor = stop;

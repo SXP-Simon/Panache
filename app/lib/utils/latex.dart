@@ -5,11 +5,13 @@ import '../tex_packages/tex_package_engine.dart';
 import '../tex_packages/tex_package_syntax.dart';
 import 'course_latex.dart';
 import 'latex_ast.dart';
+import 'math_environment_latex.dart';
 import 'math_segments.dart';
 import 'physics_latex.dart';
 
 String? _formula(String source) {
   if (!withinMathBudget(source)) return null;
+  source = normalizeMathEnvironments(source);
   // The upstream AST retains only one separator per edge. Keep formulas with
   // repeated rules verbatim rather than silently losing an augmented group.
   if (RegExp(
@@ -465,16 +467,103 @@ class _Conversion {
   }
 }
 
-String _convertText(String text, [_Conversion? conversion]) {
+final _emptyCompiledPackages = CompiledTexPackages.compile(const []);
+
+String _convertText(
+  String text, [
+  _Conversion? conversion,
+  bool insideSubequations = false,
+]) {
   final out = StringBuffer();
   var cursor = 0;
-  final scanCommand = conversion == null || conversion.packages.isEmpty ? null : conversion.packages.bareCommandEnd;
-  for (final segment in scanMathSegments(text, packageCommandEnd: scanCommand)) {
-    out.write(_bareText(text.substring(cursor, segment.start), conversion));
+  final scanCommand = conversion == null || conversion.packages.isEmpty
+      ? null
+      : conversion.packages.bareCommandEnd;
+  final segments = scanMathSegments(text, packageCommandEnd: scanCommand);
+  for (var i = 0; i < segments.length; i++) {
+    final segment = segments[i];
+    final gap = text.substring(cursor, segment.start);
+    out.write(
+      _bareText(
+        insideSubequations
+            ? stripEquationMetadata(gap, allowEmpty: true)
+            : gap,
+        conversion,
+      ),
+    );
+    if (!insideSubequations &&
+        !segment.math &&
+        segment.body.startsWith(r'\begin{subequations}')) {
+      final matched = matchValidSubequationsAt(text, segment.start);
+      var closeIdx = -1;
+      if (matched != null) {
+        for (var j = i + 1; j < segments.length; j++) {
+          if (segments[j].start > matched.closeStart) break;
+          if (segments[j].start == matched.closeStart &&
+              segments[j].end == matched.closeEnd) {
+            closeIdx = j;
+            break;
+          }
+        }
+      }
+      if (matched != null && closeIdx != -1) {
+        final rawBlock = text.substring(segment.start, matched.closeEnd);
+        final inner = trimSubequationsInner(
+          text.substring(segment.end, matched.closeStart),
+        );
+        if (inner.trim().isEmpty) {
+          conversion?.fallback++;
+          out.write(rawBlock);
+          cursor = matched.closeEnd;
+          i = closeIdx;
+          continue;
+        }
+        final tracker = conversion ?? _Conversion(_emptyCompiledPackages);
+        final savedConverted = tracker.converted;
+        final savedFallback = tracker.fallback;
+        final savedDiagLen = tracker.diagnostics.length;
+        final savedUsed = Set<String>.of(tracker.used);
+        final convertedInner = _convertText(inner, tracker, true);
+        if (convertedInner.trim().isEmpty ||
+            tracker.converted == savedConverted) {
+          if (conversion != null) {
+            conversion.converted = savedConverted;
+            conversion.fallback = savedFallback + 1;
+            conversion.diagnostics.length = savedDiagLen;
+            conversion.used
+              ..clear()
+              ..addAll(savedUsed);
+          }
+          out.write(rawBlock);
+          cursor = matched.closeEnd;
+          i = closeIdx;
+          continue;
+        }
+        out.write(convertedInner);
+        cursor = matched.closeEnd;
+        i = closeIdx;
+        continue;
+      }
+    }
     final raw = text.substring(segment.start, segment.end);
-    out.write(segment.math ? (conversion?.formula ?? _formula)(segment.body) ?? raw : raw);
+    if (segment.math) {
+      final body = insideSubequations
+          ? stripEquationMetadata(segment.body)
+          : segment.body;
+      out.write((conversion?.formula ?? _formula)(body) ?? raw);
+    } else {
+      out.write(raw);
+    }
     cursor = segment.end;
   }
-  out.write(_bareText(text.substring(cursor), conversion));
+  final tail = text.substring(cursor);
+  out.write(
+    _bareText(
+      insideSubequations
+          ? stripEquationMetadata(tail, allowEmpty: true)
+          : tail,
+      conversion,
+    ),
+  );
   return out.toString();
 }

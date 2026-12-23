@@ -1,3 +1,4 @@
+import 'math_environment_latex.dart';
 import 'math_segments.dart';
 import 'image_data.dart';
 import 'image_markers.dart';
@@ -469,6 +470,11 @@ String _tableLatexCell(String cell) {
         value.endsWith(r'$') &&
         value.length > 1) {
       output.write(value.substring(1, value.length - 1));
+    } else if (segment.math &&
+        (value.startsWith(r'\begin{math}') ||
+            value.startsWith(r'\begin{displaymath}'))) {
+      final unwrapped = normalizeMathEnvironments(value);
+      output.write(unwrapped == value ? _tableText(value) : unwrapped);
     } else {
       output.write(_tableText(value));
     }
