@@ -7,6 +7,7 @@ use image::GrayImage;
 mod calculus;
 pub(super) mod greek;
 mod loose;
+mod primes;
 mod sample;
 mod sets;
 
