@@ -788,6 +788,10 @@ String? _zeroArgCourseMacro(String source, String name, int end) =>
       _ => null,
     };
 
+final _genfracSizePattern = RegExp(
+  r'^([+-]?(?:\d+(?:\.\d*)?|\.\d+))[ ]*(pt|pc|in|bp|cm|mm|dd|cc|sp|em|ex|px)$',
+);
+
 final _unbracedAsciiLetter = RegExp(r'[ \t]*([A-Za-z])');
 
 const _frakturCapitals = [
@@ -1043,6 +1047,24 @@ String _normalizeCourseLatex(
           }
         }
         cursor = first.end;
+      } else {
+        out.write(command[0]);
+        cursor = end;
+      }
+      continue;
+    }
+    if (name == 'genfrac') {
+      final parsed = _normalizeGenfrac(
+        source,
+        end,
+        enableReactionArrows: enableReactionArrows,
+        forPreview: forPreview,
+        depth: depth,
+        macroDepth: macroDepth,
+      );
+      if (parsed != null) {
+        out.write(parsed.replacement ?? source.substring(cursor, parsed.end));
+        cursor = parsed.end;
       } else {
         out.write(command[0]);
         cursor = end;
@@ -1536,6 +1558,155 @@ String? _normalizeTextBody(
   }
   return out.toString();
 }
+
+({String? replacement, int end})? _normalizeGenfrac(
+  String source,
+  int start, {
+  required bool enableReactionArrows,
+  required bool forPreview,
+  required int depth,
+  required int macroDepth,
+}) {
+  final args = <({String body, int end})>[];
+  var pos = start;
+  for (var i = 0; i < 6; i++) {
+    final arg = _genfracArg(source, pos);
+    if (arg == null) return null;
+    args.add(arg);
+    pos = arg.end;
+  }
+  final left = _normalizeGenfracDelim(args[0].body);
+  final right = _normalizeGenfracDelim(args[1].body);
+  final barKind = _classifyGenfracBar(args[2].body);
+  final styleCmd = _genfracStyleCommand(args[3].body);
+  if (left == null || right == null || barKind == null || styleCmd == null) {
+    return (replacement: null, end: pos);
+  }
+  final numer = _normalizeCourseLatex(
+    args[4].body,
+    enableReactionArrows: enableReactionArrows,
+    forPreview: forPreview,
+    depth: depth + 1,
+    macroDepth: macroDepth,
+  );
+  final denom = _normalizeCourseLatex(
+    args[5].body,
+    enableReactionArrows: enableReactionArrows,
+    forPreview: forPreview,
+    depth: depth + 1,
+    macroDepth: macroDepth,
+  );
+  final String core;
+  if (barKind == 'bar') {
+    final frac = styleCmd == r'\displaystyle '
+        ? '\\dfrac{$numer}{$denom}'
+        : styleCmd == r'\textstyle '
+            ? '\\tfrac{$numer}{$denom}'
+            : styleCmd.isEmpty
+                ? '\\frac{$numer}{$denom}'
+                : '{$styleCmd\\frac{$numer}{$denom}}';
+    core = left == '.' && right == '.'
+        ? '{$frac}'
+        : '{\\left$left $frac \\right$right}';
+  } else if (left == '(' && right == ')') {
+    core = styleCmd == r'\displaystyle '
+        ? '{\\dbinom{$numer}{$denom}}'
+        : styleCmd == r'\textstyle '
+            ? '{\\tbinom{$numer}{$denom}}'
+            : '{$styleCmd\\binom{$numer}{$denom}}';
+  } else if (left == r'\{' && right == r'\}') {
+    core = '{$styleCmd{{$numer} \\brace {$denom}}}';
+  } else if (left == '[' && right == ']') {
+    core = '{$styleCmd{{$numer} \\brack {$denom}}}';
+  } else if (left == '.' && right == '.') {
+    core = '{$styleCmd{{$numer} \\atop {$denom}}}';
+  } else {
+    core = '{$styleCmd\\left$left {{$numer} \\atop {$denom}} \\right$right}';
+  }
+  return (replacement: core, end: pos);
+}
+
+({String body, int end})? _genfracArg(String source, int start) {
+  while (start < source.length && _whitespace.hasMatch(source[start])) {
+    start++;
+  }
+  if (start >= source.length) return null;
+  final ch = source[start];
+  if (ch == '{') return _argument(source, start);
+  if (ch == '}') return null;
+  if (ch == r'\') {
+    final cmd = _commandPattern.matchAsPrefix(source, start);
+    if (cmd == null) return null;
+    return (body: cmd[0]!, end: cmd.end);
+  }
+  final unit = ch.codeUnitAt(0);
+  if (unit >= 0xD800 && unit <= 0xDBFF && start + 1 < source.length) {
+    final next = source.codeUnitAt(start + 1);
+    if (next >= 0xDC00 && next <= 0xDFFF) {
+      return (body: source.substring(start, start + 2), end: start + 2);
+    }
+  }
+  return (body: ch, end: start + 1);
+}
+
+String? _normalizeGenfracDelim(String raw) {
+  final d = raw.trim();
+  if (d.isEmpty || d == '.') return '.';
+  return const {
+    '(': '(',
+    ')': ')',
+    '[': '[',
+    ']': ']',
+    '|': '|',
+    '/': '/',
+    r'\backslash': r'\backslash',
+    r'\{': r'\{',
+    r'\}': r'\}',
+    r'\lbrace': r'\{',
+    r'\rbrace': r'\}',
+    r'\lbrack': '[',
+    r'\rbrack': ']',
+    r'\vert': '|',
+    r'\Vert': r'\|',
+    r'\lvert': '|',
+    r'\rvert': '|',
+    r'\|': r'\|',
+    r'\lVert': r'\|',
+    r'\rVert': r'\|',
+    '‖': r'\|',
+    r'\langle': r'\langle',
+    '⟨': r'\langle',
+    r'\rangle': r'\rangle',
+    '⟩': r'\rangle',
+    r'\lfloor': r'\lfloor',
+    '⌊': r'\lfloor',
+    r'\rfloor': r'\rfloor',
+    '⌋': r'\rfloor',
+    r'\lceil': r'\lceil',
+    '⌈': r'\lceil',
+    r'\rceil': r'\rceil',
+    '⌉': r'\rceil',
+  }[d];
+}
+
+String? _classifyGenfracBar(String raw) {
+  final b = raw.trim();
+  if (b.isEmpty) return 'bar';
+  final match = _genfracSizePattern.firstMatch(b);
+  if (match == null) return null;
+  final value = double.tryParse(match[1]!);
+  if (value == null || !value.isFinite || value < 0) return null;
+  return value == 0 ? 'zero' : 'bar';
+}
+
+String? _genfracStyleCommand(String raw) => switch (raw.trim()) {
+  '' => '',
+  '0' => r'\displaystyle ',
+  '1' => r'\textstyle ',
+  '2' => r'\scriptstyle ',
+  '3' => r'\scriptscriptstyle ',
+  _ => null,
+};
 
 typedef _DelimiterToken = ({String? tex, bool isExtended, int end});
 typedef _MiddleToken = ({int cmdStart, _DelimiterToken delim});

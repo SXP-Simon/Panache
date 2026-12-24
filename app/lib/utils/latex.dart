@@ -386,6 +386,7 @@ const _thinSpaceCommands = {
 const _wideSpaceCommands = {'quad', 'qquad', 'enspace'};
 
 int _commandArity(String name) {
+  if (name == 'genfrac') return 6;
   const three = {'SIrange', 'qtyrange'};
   const two = {
     'frac',
@@ -778,6 +779,7 @@ String _convertBareTokens(String line, _Conversion? conversion) {
             'bcancel',
             'xcancel',
           }.contains(name) ||
+          (name == 'genfrac' && !value.startsWith('⟦')) ||
           ((scriptPart != null || name == 'tensor' || name == 'indices') &&
               (value.contains('^(') ||
                   value.contains('_(') ||

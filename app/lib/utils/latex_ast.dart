@@ -136,7 +136,7 @@ String renderLatexNode(
   if (n is SymbolNode) return _symbol(n.symbol, mode: n.mode);
   if (n is EquationRowNode) return _rowParts(n.children, child).join();
   if (n is StyleNode) return _styled(n, child);
-  if (n is FracNode) return _fraction(n, child);
+  if (n is FracNode) return _fraction(n, mode, child);
   if (n is SqrtNode) return _root(n, child);
   if (n is MultiscriptsNode) return _multiscript(n, child);
   if (n is NaryOperatorNode) {
@@ -346,6 +346,42 @@ String groupDivisionOperand(String source, int start, int end, String value) {
   return needsBoundary && _afterDenominator.matchAsPrefix(source, start) != null
       ? ' $operand'
       : operand;
+}
+
+GreenNode? _unwrapStyledSingle(GreenNode? node) {
+  var current = node;
+  while (current != null) {
+    if (current is EquationRowNode && current.children.length == 1) {
+      current = current.children.single;
+    } else if (current is StyleNode &&
+        current.children.length == 1 &&
+        current.optionsDiff.mathFontOptions == null) {
+      current = current.children.single;
+    } else {
+      break;
+    }
+  }
+  return current;
+}
+
+final _controlChars = RegExp(r'[\x00-\x1f\x7f-\x9f]');
+
+String _stackTwo(FracNode n, String kind, String mode, _Child child) {
+  final childMode =
+      mode == 'script' && kind == 'matrix' ? 'script' : 'standalone';
+  final upper = child(n.numerator, childMode).trim();
+  final lower = child(n.denominator, childMode).trim();
+  if (upper.isEmpty || lower.isEmpty) {
+    throw const FormatException('Empty stack operand');
+  }
+  if (_controlChars.hasMatch(upper) || _controlChars.hasMatch(lower)) {
+    throw const FormatException('Control character in stack');
+  }
+  if (mode == 'script' && kind == 'matrix') {
+    return '$upper, $lower';
+  }
+  final rows = '${_matrixCell(upper, kind)} ; ${_matrixCell(lower, kind)}';
+  return '⟦ $kind: $rows ⟧';
 }
 
 GreenNode? _unwrapOperandNode(GreenNode? node) {
@@ -685,7 +721,8 @@ bool _canAttachTrailingEmptyScript(GreenNode? prevNode, String prevText) =>
 bool _structuredOperand(GreenNode? node, String value) =>
     value.startsWith('⟦ prescript:') ||
     switch (node) {
-      FracNode() || SqrtNode() => true,
+      FracNode(:final barSize) => barSize == null || barSize.value > 0,
+      SqrtNode() => true,
       EnclosureNode() => value.startsWith('⟦ cancel'),
       MultiscriptsNode() =>
         value.startsWith('⟦ eval') ||
@@ -1207,9 +1244,12 @@ String _styled(StyleNode n, _Child child) {
   return body;
 }
 
-String _fraction(FracNode n, _Child child) {
+String _fraction(FracNode n, String mode, _Child child) {
+  if (n.barSize != null && n.barSize!.value < 0) {
+    throw const FormatException('Negative fraction bar size');
+  }
   if (n.barSize?.value == 0) {
-    throw const FormatException('Unwrapped binomial');
+    return _stackTwo(n, 'matrix', mode, child);
   }
   final numerator = child(n.numerator).trim();
   final denominator = child(n.denominator).trim();
@@ -1661,14 +1701,21 @@ String _space(SpaceNode n, String mode) {
 String _delimited(LeftRightNode n, _Child child) {
   final left = _symbol(n.leftDelim ?? ''), right = _symbol(n.rightDelim ?? '');
   final cases = left == '{' && right.isEmpty;
-  final single = n.body.length == 1 && n.body.first.children.length == 1
-      ? n.body.first.children.first
-      : null;
-  if (left == '(' &&
-      right == ')' &&
-      single is FracNode &&
-      single.barSize?.value == 0) {
-    return _binomial(single, child);
+  final single = n.body.length == 1 ? _unwrapStyledSingle(n.body.first) : null;
+  if (single is FracNode && single.barSize?.value == 0) {
+    if (left == '(' && right == ')') {
+      return _binomial(single, child);
+    }
+    final stackKind = const {
+      '[]': 'bmatrix',
+      '{}': 'Bmatrix',
+      '||': 'vmatrix',
+      '||||': 'Vmatrix',
+    }['$left$right'];
+    if (stackKind != null) {
+      return _stackTwo(single, stackKind, 'standalone', child);
+    }
+    return '$left${_stackTwo(single, 'matrix', 'standalone', child)}$right';
   }
   if (single is MatrixNode || single is EquationArrayNode) {
     final kind = const {
