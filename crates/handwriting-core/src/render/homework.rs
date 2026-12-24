@@ -43,11 +43,184 @@ fn is_cjk(c: char) -> bool {
     matches!(c as u32, 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xf900..=0xfaff | 0x20000..=0x323af)
 }
 
-/// Count base units, keeping scripts attached to their base throughout the bounded lookahead.
+fn is_alnum_unit(unit: &[Node]) -> bool {
+    matches!(unit[0], Node::Char(c) if c.is_ascii_alphanumeric())
+}
+
+fn is_plain_alnum(unit: &[Node]) -> bool {
+    matches!(unit, [Node::Char(c)] if c.is_ascii_alphanumeric())
+}
+
+fn is_plain_digit(unit: &[Node]) -> bool {
+    matches!(unit, [Node::Char(c)] if c.is_ascii_digit())
+}
+
+fn is_digit_unit(unit: &[Node]) -> bool {
+    matches!(unit[0], Node::Char(c) if c.is_ascii_digit())
+}
+
+fn is_tight_numeric_suffix(unit: &[Node]) -> bool {
+    matches!(
+        unit[0],
+        Node::Char('°' | '′' | '″' | '‴' | '⁗' | '%' | '‰' | '℃' | '℉')
+    )
+}
+
+fn is_micro_unit_suffix(rest: &str) -> bool {
+    matches!(
+        rest,
+        "m" | "s"
+            | "g"
+            | "L"
+            | "l"
+            | "F"
+            | "H"
+            | "V"
+            | "A"
+            | "W"
+            | "J"
+            | "C"
+            | "T"
+            | "N"
+            | "S"
+            | "K"
+            | "Pa"
+            | "Hz"
+            | "mol"
+            | "rad"
+            | "bar"
+            | "eV"
+            | "Ω"
+    )
+}
+
+fn has_only_numeric_superscripts(unit: &[Node]) -> bool {
+    unit[1..].iter().all(|n| {
+        matches!(n, Node::Scripts { upper, lower } if !upper.is_empty() && lower.is_empty() && is_numeric_script_nodes(upper))
+    })
+}
+
+fn micro_unit_len(units: &[&[Node]], limit: usize) -> Option<usize> {
+    if !matches!(units[0], [Node::Char('μ' | 'µ')]) || limit < 2 {
+        return None;
+    }
+    if matches!(units[1][0], Node::Char('Ω'))
+        && has_only_numeric_superscripts(units[1])
+        && !(limit > 2 && matches!(units[2][0], Node::Char(next) if next.is_ascii_alphabetic()))
+    {
+        return Some(2);
+    }
+    let mut s = String::with_capacity(4);
+    let mut best = None;
+    for len in 2..=limit.min(5) {
+        let u = units[len - 1];
+        let Node::Char(c) = u[0] else { break };
+        if !c.is_ascii_alphabetic() {
+            break;
+        }
+        if !has_only_numeric_superscripts(u) {
+            break;
+        }
+        s.push(c);
+        let has_trailing_alpha =
+            len < limit && matches!(units[len][0], Node::Char(next) if next.is_ascii_alphabetic());
+        if !has_trailing_alpha && is_micro_unit_suffix(&s) {
+            best = Some(len);
+        }
+        if u.len() > 1 {
+            break;
+        }
+    }
+    best
+}
+
+/// Count base units, keeping scripts, decimals, thousands groups, tight numeric
+/// suffixes, and short parenthesized math groups attached throughout the bounded lookahead.
 fn cluster_len(units: &[&[Node]]) -> usize {
-    let ascii_word = |unit: &[Node]| matches!(unit[0], Node::Char(c) if c.is_ascii_alphanumeric());
-    if ascii_word(units[0]) {
-        return units.iter().take(24).take_while(|u| ascii_word(u)).count();
+    let limit = units.len().min(24);
+    let leading_decimal =
+        matches!(units[0], [Node::Char('.')]) && limit >= 2 && is_digit_unit(units[1]);
+    if is_alnum_unit(units[0]) || leading_decimal {
+        let mut i = if leading_decimal { 2 } else { 1 };
+        let numeric_start = leading_decimal || is_digit_unit(units[0]);
+        let mut after_terminal_suffix = false;
+        let mut all_plain_digits_before_comma = !leading_decimal && is_plain_digit(units[0]);
+        let mut digits_since_sep = usize::from(all_plain_digits_before_comma);
+        while i < limit {
+            if is_alnum_unit(units[i]) {
+                if after_terminal_suffix {
+                    if matches!(units[i - 1], [Node::Char('°')])
+                        && matches!(units[i], [Node::Char('C' | 'F')])
+                        && !units.get(i + 1).is_some_and(|u| is_alnum_unit(u))
+                    {
+                        i += 1;
+                        break;
+                    }
+                    if !is_digit_unit(units[i]) {
+                        break;
+                    }
+                    after_terminal_suffix = false;
+                }
+                if all_plain_digits_before_comma {
+                    if is_plain_digit(units[i]) {
+                        digits_since_sep += 1;
+                    } else {
+                        all_plain_digits_before_comma = false;
+                    }
+                }
+                i += 1;
+                continue;
+            }
+            // Internal dot for decimals (4.7, 1.2.3) and dotted abbreviations (a.s., i.i.d.).
+            if !after_terminal_suffix
+                && matches!(units[i], [Node::Char('.')])
+                && i + 1 < limit
+                && is_plain_alnum(units[i - 1])
+                && is_alnum_unit(units[i + 1])
+            {
+                all_plain_digits_before_comma = false;
+                i += 2;
+                continue;
+            }
+            // Strict thousands-grouping comma (1,000, 12,345.67), never 1,2,3 or 1234,567 or 1,2345.
+            if all_plain_digits_before_comma
+                && (1..=3).contains(&digits_since_sep)
+                && matches!(units[i], [Node::Char(',')])
+                && i + 3 < limit
+                && is_plain_digit(units[i + 1])
+                && is_plain_digit(units[i + 2])
+                && is_plain_digit(units[i + 3])
+                && !units.get(i + 4).is_some_and(|u| is_digit_unit(u))
+            {
+                digits_since_sep = 3;
+                i += 4;
+                continue;
+            }
+            if numeric_start && is_tight_numeric_suffix(units[i]) {
+                all_plain_digits_before_comma = false;
+                after_terminal_suffix = true;
+                i += 1;
+                continue;
+            }
+            if i == 1
+                && matches!(units[0], [Node::Char('m' | 'k' | 'M' | 'G')])
+                && matches!(units[i][0], Node::Char('Ω'))
+                && has_only_numeric_superscripts(units[i])
+            {
+                return 2;
+            }
+            break;
+        }
+        return i;
+    }
+    if matches!(units[0], [Node::Char('°')])
+        && limit >= 2
+        && matches!(units[1], [Node::Char('C' | 'F')])
+    {
+        return 2;
+    }
+    if let Some(len) = micro_unit_len(units, limit) {
+        return len;
     }
     let Node::Char(open @ ('(' | '[' | '（')) = units[0][0] else {
         return 1;
@@ -436,12 +609,438 @@ pub(super) fn break_before(unit: &[Node]) -> bool {
     matches!(unit.first(), Some(Node::Char(c)) if "=＝≤≥≠≈~∼∈⇒→⇔↔+-−<>".contains(*c))
 }
 
+fn is_clause_punct(c: char) -> bool {
+    "，。；：！？、,.!?;:".contains(c)
+}
+
+fn is_numeric_script_nodes(nodes: &[Node]) -> bool {
+    nodes
+        .iter()
+        .all(|n| matches!(n, Node::Char(c) if c.is_ascii_digit() || "+-−".contains(*c)))
+}
+
+fn is_numeric_quantity_value(unit: &[Node]) -> bool {
+    let start = unit
+        .iter()
+        .position(
+            |n| !matches!(n, Node::Char(c) if c.is_whitespace() || "=＝≤≥≠≈~∼+-−<>".contains(*c)),
+        )
+        .unwrap_or(unit.len());
+    let body = &unit[start..];
+    if body.is_empty() || matches!(body.last(), Some(Node::Char(c)) if is_clause_punct(*c)) {
+        return false;
+    }
+    // Branch A: pure ASCII-digit fraction such as `½ kg` or `= ¾ L`.
+    if let [Node::Fraction(num, den)] = body {
+        return !num.is_empty()
+            && !den.is_empty()
+            && num
+                .iter()
+                .all(|n| matches!(n, Node::Char(c) if c.is_ascii_digit()))
+            && den
+                .iter()
+                .all(|n| matches!(n, Node::Char(c) if c.is_ascii_digit()));
+    }
+    // Branch B: parenthesized compound numeric value such as `(9.81±0.02)`, `(3.0×10⁸)`, `(1.5e-3)`, `(-40)`.
+    if matches!(body.first(), Some(Node::Char('('))) && matches!(body.last(), Some(Node::Char(')')))
+    {
+        let inner = &body[1..body.len() - 1];
+        let mut depth = 0i32;
+        let mut has_digit = false;
+        let mut has_compound_op = false;
+        let mut has_leading_sign = false;
+        let mut seen_non_space = false;
+        let mut prev_was_digit = false;
+        let mut idx = 0;
+        while idx < inner.len() {
+            match &inner[idx] {
+                Node::Char(c) if c.is_ascii_digit() => {
+                    has_digit = true;
+                    seen_non_space = true;
+                    prev_was_digit = true;
+                    idx += 1;
+                }
+                Node::Char(' ' | '\t') => {
+                    prev_was_digit = false;
+                    idx += 1;
+                }
+                Node::Char('.') => {
+                    seen_non_space = true;
+                    prev_was_digit = false;
+                    idx += 1;
+                }
+                Node::Char('(') => {
+                    depth += 1;
+                    seen_non_space = true;
+                    prev_was_digit = false;
+                    idx += 1;
+                }
+                Node::Char(')') => {
+                    depth -= 1;
+                    if depth < 0 {
+                        return false;
+                    }
+                    seen_non_space = true;
+                    prev_was_digit = false;
+                    idx += 1;
+                }
+                Node::Char('±' | '×' | '–' | '+') => {
+                    has_compound_op = true;
+                    seen_non_space = true;
+                    prev_was_digit = false;
+                    idx += 1;
+                }
+                Node::Char('e' | 'E') => {
+                    if !prev_was_digit {
+                        return false;
+                    }
+                    if matches!(inner.get(idx + 1), Some(Node::Char(d)) if d.is_ascii_digit()) {
+                        has_compound_op = true;
+                        prev_was_digit = false;
+                        idx += 1;
+                    } else if matches!(inner.get(idx + 1), Some(Node::Char('+' | '-' | '−')))
+                        && matches!(inner.get(idx + 2), Some(Node::Char(d)) if d.is_ascii_digit())
+                    {
+                        has_compound_op = true;
+                        prev_was_digit = false;
+                        idx += 2;
+                    } else {
+                        return false;
+                    }
+                }
+                Node::Char('-' | '−') => {
+                    if !seen_non_space
+                        && matches!(inner.get(idx + 1), Some(Node::Char(c)) if c.is_ascii_digit() || *c == '.')
+                    {
+                        has_leading_sign = true;
+                        seen_non_space = true;
+                        prev_was_digit = false;
+                        idx += 1;
+                    } else {
+                        return false;
+                    }
+                }
+                Node::Scripts { upper, lower }
+                    if prev_was_digit
+                        && !upper.is_empty()
+                        && lower.is_empty()
+                        && is_numeric_script_nodes(upper) =>
+                {
+                    seen_non_space = true;
+                    prev_was_digit = false;
+                    idx += 1;
+                }
+                _ => return false,
+            }
+        }
+        return depth == 0 && has_digit && (has_compound_op || has_leading_sign);
+    }
+    // Branch C: unparenthesized numeric literal (rejects identifiers like x1, v0, R1, e(-1)).
+    let valid_start = matches!(body.first(), Some(Node::Char(c)) if c.is_ascii_digit())
+        || (matches!(body.first(), Some(Node::Char('.')))
+            && matches!(body.get(1), Some(Node::Char(d)) if d.is_ascii_digit()));
+    if !valid_start {
+        return false;
+    }
+    let mut has_digit = false;
+    let mut dot_count = 0usize;
+    let mut seen_exp = false;
+    let mut prev_was_digit = false;
+    for (idx, node) in body.iter().enumerate() {
+        match node {
+            Node::Char(c) if c.is_ascii_digit() => {
+                has_digit = true;
+                prev_was_digit = true;
+            }
+            Node::Char('.') => {
+                if seen_exp
+                    || dot_count > 0
+                    || !matches!(body.get(idx + 1), Some(Node::Char(d)) if d.is_ascii_digit())
+                {
+                    return false;
+                }
+                dot_count += 1;
+                prev_was_digit = false;
+            }
+            Node::Char(',') => {
+                if seen_exp
+                    || dot_count > 0
+                    || !prev_was_digit
+                    || !matches!(body.get(idx + 1), Some(Node::Char(d)) if d.is_ascii_digit())
+                {
+                    return false;
+                }
+                prev_was_digit = false;
+            }
+            Node::Char('e' | 'E') => {
+                if seen_exp
+                    || !prev_was_digit
+                    || !matches!(body.get(idx + 1), Some(Node::Char(d)) if d.is_ascii_digit())
+                {
+                    return false;
+                }
+                seen_exp = true;
+                prev_was_digit = false;
+            }
+            Node::Scripts { upper, lower }
+                if idx + 1 == body.len()
+                    && prev_was_digit
+                    && !upper.is_empty()
+                    && lower.is_empty()
+                    && is_numeric_script_nodes(upper) => {}
+            _ => return false,
+        }
+    }
+    has_digit
+}
+
+fn is_base_unit_str(s: &str) -> bool {
+    if matches!(
+        s,
+        "°C" | "°F" | "℃" | "℉" | "Ω" | "mΩ" | "kΩ" | "MΩ" | "GΩ" | "μΩ" | "µΩ" | "℧" | "Å"
+    ) {
+        return true;
+    }
+    if let Some(rest) = s.strip_prefix(['μ', 'µ']) {
+        return is_micro_unit_suffix(rest);
+    }
+    matches!(
+        s,
+        "m" | "fm"
+            | "pm"
+            | "nm"
+            | "mm"
+            | "cm"
+            | "dm"
+            | "km"
+            | "L"
+            | "mL"
+            | "cL"
+            | "dL"
+            | "hL"
+            | "s"
+            | "fs"
+            | "ps"
+            | "ns"
+            | "ms"
+            | "min"
+            | "h"
+            | "d"
+            | "Hz"
+            | "mHz"
+            | "kHz"
+            | "MHz"
+            | "GHz"
+            | "THz"
+            | "rpm"
+            | "g"
+            | "ng"
+            | "mg"
+            | "kg"
+            | "t"
+            | "u"
+            | "Da"
+            | "kDa"
+            | "mol"
+            | "nmol"
+            | "mmol"
+            | "kmol"
+            | "N"
+            | "mN"
+            | "kN"
+            | "MN"
+            | "Pa"
+            | "hPa"
+            | "kPa"
+            | "MPa"
+            | "GPa"
+            | "bar"
+            | "mbar"
+            | "atm"
+            | "mmHg"
+            | "Torr"
+            | "J"
+            | "mJ"
+            | "kJ"
+            | "MJ"
+            | "cal"
+            | "kcal"
+            | "eV"
+            | "meV"
+            | "keV"
+            | "MeV"
+            | "GeV"
+            | "TeV"
+            | "W"
+            | "nW"
+            | "mW"
+            | "kW"
+            | "MW"
+            | "GW"
+            | "Wh"
+            | "kWh"
+            | "A"
+            | "pA"
+            | "nA"
+            | "mA"
+            | "kA"
+            | "V"
+            | "nV"
+            | "mV"
+            | "kV"
+            | "MV"
+            | "F"
+            | "fF"
+            | "pF"
+            | "nF"
+            | "mF"
+            | "S"
+            | "mS"
+            | "C"
+            | "pC"
+            | "nC"
+            | "mC"
+            | "Wb"
+            | "T"
+            | "nT"
+            | "mT"
+            | "G"
+            | "H"
+            | "nH"
+            | "mH"
+            | "K"
+            | "mK"
+            | "cd"
+            | "lm"
+            | "lx"
+            | "Bq"
+            | "Gy"
+            | "Sv"
+            | "kat"
+            | "rad"
+            | "mrad"
+            | "sr"
+            | "dB"
+            | "dBm"
+            | "Np"
+            | "bit"
+            | "B"
+            | "kB"
+            | "MB"
+            | "GB"
+            | "TB"
+            | "KiB"
+            | "MiB"
+            | "GiB"
+    )
+}
+
+fn is_unit_token_slice(nodes: &[Node], allow_one: bool) -> bool {
+    if nodes.is_empty() {
+        return false;
+    }
+    if allow_one && matches!(nodes, [Node::Char('1')]) {
+        return true;
+    }
+    let mut current = String::new();
+    let mut seen_unit = false;
+    let mut after_script = false;
+    let mut depth = 0i32;
+    let flush = |current: &mut String, seen_unit: &mut bool| -> bool {
+        if current.is_empty() {
+            return true;
+        }
+        if !is_base_unit_str(current) {
+            return false;
+        }
+        current.clear();
+        *seen_unit = true;
+        true
+    };
+    for node in nodes {
+        match node {
+            Node::Char(' ' | '·' | '⋅') => {
+                if !flush(&mut current, &mut seen_unit) {
+                    return false;
+                }
+                after_script = false;
+            }
+            Node::Char('(') => {
+                if !flush(&mut current, &mut seen_unit) {
+                    return false;
+                }
+                depth += 1;
+                after_script = false;
+            }
+            Node::Char(')') => {
+                if !flush(&mut current, &mut seen_unit) {
+                    return false;
+                }
+                depth -= 1;
+                if depth < 0 {
+                    return false;
+                }
+                after_script = false;
+            }
+            Node::Char(c) if c.is_ascii_alphabetic() || "μµΩ℧Å°℃℉".contains(*c) => {
+                if after_script {
+                    return false;
+                }
+                current.push(*c);
+            }
+            Node::Scripts { upper, lower }
+                if (!current.is_empty() || after_script)
+                    && !upper.is_empty()
+                    && lower.is_empty()
+                    && is_numeric_script_nodes(upper) =>
+            {
+                if !flush(&mut current, &mut seen_unit) {
+                    return false;
+                }
+                after_script = true;
+            }
+            _ => return false,
+        }
+    }
+    flush(&mut current, &mut seen_unit) && seen_unit && depth == 0
+}
+
+fn is_measurement_unit(unit: &[Node]) -> bool {
+    let mut end = unit.len();
+    while end > 0 {
+        match &unit[end - 1] {
+            Node::Char(c) if super::units::closing_punctuation(*c) => end -= 1,
+            Node::Scripts { upper, lower }
+                if !upper.is_empty() && lower.is_empty() && is_numeric_script_nodes(upper) =>
+            {
+                end -= 1;
+            }
+            _ => break,
+        }
+    }
+    let core = &unit[..end];
+    if let [Node::Fraction(num, den)] = core {
+        return is_unit_token_slice(num, true) && is_unit_token_slice(den, false);
+    }
+    if core.is_empty() || core.len() > 8 {
+        return false;
+    }
+    let mut s = String::with_capacity(core.len() * 2);
+    for node in core {
+        let Node::Char(c) = node else {
+            return false;
+        };
+        s.push(*c);
+    }
+    is_base_unit_str(&s)
+}
+
 pub(super) fn break_after_priority(units: &[&[Node]], i: usize) -> BreakPriority {
     let unit = units[i];
     let Some(Node::Char(last)) = unit.last() else {
         return BreakPriority::None;
     };
-    if "，。；：！？、,.!?;:".contains(*last) {
+    if is_clause_punct(*last) {
         // Keep short variable range annotations like `x: 0 → 1` together.
         if *last == ':'
             && unit.len() <= 2
@@ -452,8 +1051,12 @@ pub(super) fn break_after_priority(units: &[&[Node]], i: usize) -> BreakPriority
         return BreakPriority::Clause;
     }
     if last.is_whitespace() {
-        let prev = i.checked_sub(1).and_then(|p| units.get(p).copied());
-        let next = units.get(i + 1).copied();
+        let prev_idx = units[..i].iter().rposition(|u| !is_whitespace_span(u));
+        let prev = prev_idx.map(|p| units[p]);
+        let next = units[i + 1..]
+            .iter()
+            .copied()
+            .find(|u| !is_whitespace_span(u));
         if let Some(next) = next {
             if break_before(next) {
                 return BreakPriority::Math;
@@ -463,6 +1066,17 @@ pub(super) fn break_after_priority(units: &[&[Node]], i: usize) -> BreakPriority
             }
             if is_differential_unit(next) && prev.is_some_and(is_math_token) {
                 return BreakPriority::None;
+            }
+            if let Some(p_idx) = prev_idx
+                && is_numeric_quantity_value(units[p_idx])
+                && is_measurement_unit(next)
+            {
+                let attached_to_ident = matches!(units[p_idx].first(), Some(Node::Char('(')))
+                    && p_idx > 0
+                    && matches!(units[p_idx - 1].last(), Some(Node::Char(c)) if c.is_ascii_alphabetic());
+                if !attached_to_ident {
+                    return BreakPriority::None;
+                }
             }
             if prev.is_some_and(|p| {
                 p.len() <= 2
@@ -699,5 +1313,169 @@ mod tests {
                 .all(|u| !matches!(u[0], Node::Scripts { .. })),
             "f(x)=′₀ produced isolated script unit: {eq_units:?}"
         );
+    }
+
+    #[test]
+    fn decimals_thousands_and_quantity_units_stay_unbroken_without_merging_lists() {
+        for intact in [
+            "4.7",
+            ".5",
+            "3.14159",
+            "1.2.3",
+            "1,024",
+            "12,345.67",
+            "25°C",
+            "30°15′45′′",
+            "30°15′45.5″",
+            "99.5%",
+            "a.s.",
+            "i.i.d.",
+        ] {
+            let nodes = text::parse(intact);
+            let grouped = units(&nodes);
+            assert_eq!(
+                grouped.len(),
+                1,
+                "{intact} should stay one unit: {grouped:?}"
+            );
+            let flat: Vec<_> = grouped.iter().flat_map(|u| u.iter().cloned()).collect();
+            assert_eq!(flat, nodes);
+        }
+
+        // Trailing punctuation attaches to the complete decimal and remains a Clause break.
+        for (source, expected_unit) in [("4.7,", "4.7,"), ("1.0，", "1.0，")] {
+            let nodes = text::parse(source);
+            let grouped = units(&nodes);
+            assert_eq!(grouped.len(), 1, "{source}: {grouped:?}");
+            assert_eq!(grouped[0], text::parse(expected_unit));
+            assert_eq!(break_after_priority(&grouped, 0), BreakPriority::Clause);
+        }
+
+        // Do not fuse list numbering, ellipses, ranges, coordinates, malformed commas,
+        // non-unit Greek prefixes, subscripted micro units, or trailing prose after suffixes.
+        for separate in [
+            "1. 邻域",
+            "1..10",
+            "1...n",
+            "1,2,3",
+            "0,1",
+            "1234,567",
+            "1,2345",
+            "50%of",
+            "30°sin",
+            "μx",
+            "μx₁",
+            "μdx",
+            "μs₁",
+        ] {
+            let nodes = text::parse(separate);
+            let grouped = units(&nodes);
+            assert!(
+                grouped.len() > 1,
+                "{separate} should not fuse into one unit: {grouped:?}"
+            );
+        }
+
+        // Spaces between numeric quantity values and SI/engineering units must not wrap.
+        for qty in [
+            "4.7 kΩ",
+            ".5 μs",
+            "25 °C",
+            "400–700 nm",
+            "3.0×10⁸ m/s",
+            "(9.81±0.02) m/s²",
+            "R = 4.7 kΩ",
+            "10 cm⁻³",
+            "50 W/(m·K)",
+            "60 1/s",
+            "½ kg",
+            "(1.5e-3) s",
+            "(-40) °C",
+        ] {
+            let nodes = text::parse(qty);
+            let grouped = units(&nodes);
+            let space_idx = grouped
+                .iter()
+                .rposition(|u| is_whitespace_span(u))
+                .unwrap_or_else(|| panic!("missing space in {qty}: {grouped:?}"));
+            assert_eq!(
+                break_after_priority(&grouped, space_idx),
+                BreakPriority::None,
+                "{qty}: {grouped:?}"
+            );
+        }
+
+        // Every space in a multi-space gap (such as english_spacing output) must stay unbroken.
+        let double_space_nodes = text::parse("10  Hz");
+        let double_space_units = units(&double_space_nodes);
+        let space_indices: Vec<_> = double_space_units
+            .iter()
+            .enumerate()
+            .filter_map(|(i, u)| is_whitespace_span(u).then_some(i))
+            .collect();
+        assert_eq!(
+            space_indices.len(),
+            2,
+            "expected two spaces in {double_space_units:?}"
+        );
+        for idx in space_indices {
+            assert_eq!(
+                break_after_priority(&double_space_units, idx),
+                BreakPriority::None,
+                "10  Hz space {idx}: {double_space_units:?}"
+            );
+        }
+
+        // Non-unit prose/equations/identifiers keep Word or Clause break priorities.
+        for (source, target_priority) in [
+            ("3 cases", BreakPriority::Word),
+            ("由式 (1) m = 2", BreakPriority::Word),
+            ("10, Hz", BreakPriority::Clause),
+            ("x² m", BreakPriority::Word),
+            ("1 a", BreakPriority::Word),
+            ("2 μx", BreakPriority::Word),
+            ("1 a/b", BreakPriority::Word),
+            ("2 x/y", BreakPriority::Word),
+            ("3 dx/dt", BreakPriority::Word),
+            ("1 yes/no", BreakPriority::Word),
+            ("2 sin(x)/cos(x)", BreakPriority::Word),
+            ("(1.2) m", BreakPriority::Word),
+            ("(1-1) C", BreakPriority::Word),
+            ("e(-1) s", BreakPriority::Word),
+            ("E(1.5) V", BreakPriority::Word),
+            ("x1 m", BreakPriority::Word),
+            ("v0 s", BreakPriority::Word),
+            ("R1 C", BreakPriority::Word),
+            ("10_{max} m", BreakPriority::Word),
+            ("2ˣ m", BreakPriority::Word),
+            ("1ₙ s", BreakPriority::Word),
+            ("2 C₁", BreakPriority::Word),
+            ("1.2.3 m", BreakPriority::Word),
+        ] {
+            let nodes = text::parse(source);
+            let grouped = units(&nodes);
+            let idx = if target_priority == BreakPriority::Clause {
+                grouped
+                    .iter()
+                    .position(|u| matches!(u.last(), Some(Node::Char(','))))
+                    .unwrap()
+            } else if source == "由式 (1) m = 2" {
+                grouped
+                    .iter()
+                    .enumerate()
+                    .find(|(i, u)| {
+                        *i > 0 && is_whitespace_span(u) && grouped[*i - 1] == text::parse("(1)")
+                    })
+                    .map(|(i, _)| i)
+                    .unwrap()
+            } else {
+                grouped.iter().rposition(|u| is_whitespace_span(u)).unwrap()
+            };
+            assert_eq!(
+                break_after_priority(&grouped, idx),
+                target_priority,
+                "{source}: {grouped:?}"
+            );
+        }
     }
 }

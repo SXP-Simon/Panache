@@ -521,7 +521,9 @@ fn render_planes(
         LayoutVersion::Fine23 => LabelSyntax::Meters,
         LayoutVersion::Fine24 => LabelSyntax::Ellipse,
         LayoutVersion::Fine27 => LabelSyntax::Plots,
-        LayoutVersion::Fine28 | LayoutVersion::Fine29 => LabelSyntax::Combined,
+        LayoutVersion::Fine28 | LayoutVersion::Fine29 | LayoutVersion::Fine30 => {
+            LabelSyntax::Combined
+        }
         _ if fine_layout >= LayoutVersion::Fine11 => LabelSyntax::UprightUnits,
         _ if fine_layout >= LayoutVersion::Fine8 => LabelSyntax::ExtendedUnits,
         _ => LabelSyntax::Legacy,
@@ -542,7 +544,7 @@ fn render_planes(
             )
         })
         .flatten();
-    let prime_scripts = edition == LayoutVersion::Fine29;
+    let prime_scripts = edition >= LayoutVersion::Fine30;
     let units = if homework_mode {
         homework::units_with_prime_scripts(&nodes, prime_scripts)
     } else {
@@ -555,16 +557,17 @@ fn render_planes(
     glyphs.written_math = edition >= LayoutVersion::Fine21;
     glyphs.written_harpoons = matches!(
         edition,
-        LayoutVersion::Fine22 | LayoutVersion::Fine28 | LayoutVersion::Fine29
+        LayoutVersion::Fine22 | LayoutVersion::Fine28 | LayoutVersion::Fine29 | LayoutVersion::Fine30
     );
     glyphs.written_kappas = matches!(
         edition,
-        LayoutVersion::Fine25 | LayoutVersion::Fine28 | LayoutVersion::Fine29
+        LayoutVersion::Fine25 | LayoutVersion::Fine28 | LayoutVersion::Fine29 | LayoutVersion::Fine30
     );
     glyphs.written_calculus = matches!(
         edition,
-        LayoutVersion::Fine26 | LayoutVersion::Fine28 | LayoutVersion::Fine29
+        LayoutVersion::Fine26 | LayoutVersion::Fine28 | LayoutVersion::Fine29 | LayoutVersion::Fine30
     );
+    glyphs.written_integrals = edition >= LayoutVersion::Fine29;
     glyphs.prime_scripts = prime_scripts;
     glyphs.slash_scripts = edition.slash_scripts();
     let canvas = if transparent {

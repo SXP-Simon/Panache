@@ -68,6 +68,13 @@ impl Glyphs<'_> {
         {
             return Ok(glyph);
         }
+        if self.written_integrals
+            && let Some(glyph) = self
+                .pen
+                .integrals_symbol(self.book.primary(), c, size, variant)?
+        {
+            return Ok(glyph);
+        }
         if self.written_harpoons && matches!(c, '⇌' | '⇋') {
             return self
                 .pen

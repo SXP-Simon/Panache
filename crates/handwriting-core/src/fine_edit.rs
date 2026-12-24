@@ -174,7 +174,8 @@ impl Adjustments {
 // Fine26 writes nabla, partial and h-bar on the paper pen's baseline.
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
-// Fine29 stacks derivative prime marks with subscripts in one shared column and anchors prime-adjacent subscripts to the baseline.
+// Fine29 adds handwritten contour/surface integrals, classical analysis/cardinal, geometry, morphism, and diagonal ellipsis glyphs.
+// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit, MathPen symbol, structured math, and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -205,6 +206,7 @@ pub(crate) enum LayoutVersion {
     Fine27,
     Fine28,
     Fine29,
+    Fine30,
 }
 
 impl LayoutVersion {
@@ -240,6 +242,7 @@ impl LayoutVersion {
             Self::Fine27 => b"panache-fine-27\0",
             Self::Fine28 => b"panache-fine-28\0",
             Self::Fine29 => b"panache-fine-29\0",
+            Self::Fine30 => b"panache-fine-30\0",
         }
     }
 
@@ -276,6 +279,7 @@ impl LayoutVersion {
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
+                Self::Fine30,
                 Self::Fine29,
                 Self::Fine28,
                 Self::Fine27,
@@ -318,6 +322,20 @@ impl LayoutVersion {
         if text.contains(['∇', '∂', 'ℏ']) || escaped(&["2207", "2202", "210f"]) {
             edition = edition.with_feature(Self::Fine26);
         }
+        if text.contains([
+            '∯', '∰', '∲', '∳', '℘', 'ℜ', 'ℑ', 'ℶ', 'ℷ', 'ℸ', '∟', '⊿', '⊶', '⊷', '⊸', '⊹', '⋰',
+            '⋱',
+        ]) || escaped(&[
+            "222f", "2230", "2232", "2233", "2118", "211c", "2111", "2136", "2137", "2138", "221f",
+            "22bf", "22b6", "22b7", "22b8", "22b9", "22f0", "22f1",
+        ]) {
+            edition = edition.with_feature(Self::Fine29);
+        }
+        if text.contains(['ℂ', 'ℍ', 'ℕ', 'ℙ', 'ℚ', 'ℝ', 'ℤ'])
+            || escaped(&["2102", "210d", "2115", "2119", "211a", "211d", "2124"])
+        {
+            edition = edition.with_feature(Self::Fine30);
+        }
         let may_have_diagram = text.contains(crate::text::circuit::BEGIN)
             && (text.contains("ammeter")
                 || text.contains("voltmeter")
@@ -343,7 +361,7 @@ impl LayoutVersion {
             );
             let nodes = crate::text::parse(&prepared);
             if may_have_prime_script && contains_prime_script(&nodes) {
-                edition = edition.with_feature(Self::Fine29);
+                edition = edition.with_feature(Self::Fine30);
             }
             for node in &nodes {
                 let crate::text::Node::Circuit(c) = node else {
@@ -361,6 +379,9 @@ impl LayoutVersion {
                 if !c.plots.is_empty() {
                     edition = edition.with_feature(Self::Fine27);
                 }
+            }
+            if slash_operands_change(&prepared, &nodes) {
+                edition = edition.with_feature(Self::Fine30);
             }
             if edition >= Self::Fine22 {
                 return edition;
@@ -381,10 +402,12 @@ impl LayoutVersion {
 
     // Preserve standalone keys. A second distinct feature needs a combined key,
     // otherwise an older saved edit could silently switch parsers or glyphs.
-    // Fine29 is a superset of Fine22–28 so any combination with Fine29 stays on Fine29.
+    // Fine30 is a superset of Fine22–29; Fine29 is a superset of Fine22–28.
     fn with_feature(self, feature: Self) -> Self {
         if self < Self::Fine22 || self == feature {
             feature
+        } else if self == Self::Fine30 || feature == Self::Fine30 {
+            Self::Fine30
         } else if self == Self::Fine29 || feature == Self::Fine29 {
             Self::Fine29
         } else {
@@ -415,12 +438,25 @@ impl LayoutVersion {
     }
 
     pub(crate) fn slash_scripts(self) -> crate::text::SlashScripts {
-        if self >= Self::Fine21 {
+        if self >= Self::Fine30 {
+            crate::text::SlashScripts::Symmetric
+        } else if self >= Self::Fine21 {
             crate::text::SlashScripts::Denominator
         } else {
             crate::text::SlashScripts::Legacy
         }
     }
+}
+
+pub(crate) fn uses_bmp_blackboard_subset(text: &str, p: &Parameters) -> bool {
+    !(p.fine_edit
+        && p.fine_edits.is_some()
+        && LayoutVersion::for_document(text, p) < LayoutVersion::Fine30)
+}
+
+#[cfg(test)]
+pub(crate) fn key_for_version(text: &str, p: &Parameters, version: LayoutVersion) -> String {
+    layout_key(text, p, version.prefix())
 }
 
 pub(crate) fn document_key(text: &str, p: &Parameters) -> String {
@@ -439,6 +475,21 @@ fn circuit_labels(circuit: &crate::text::circuit::Circuit) -> impl Iterator<Item
                 .flat_map(|segment| &segment.labels)
                 .map(|label| label.text.as_str()),
         )
+}
+
+fn slash_operands_change(text: &str, nodes: &[crate::text::Node]) -> bool {
+    use crate::text::{self as parser, Node, SlashScripts};
+    let escaped = text.contains('⟦') && text.contains(r"\u");
+    let candidate = escaped || has_compact_slash(text);
+    (candidate && nodes != parser::parse_with_slash_scripts(text, SlashScripts::Denominator))
+        || nodes.iter().any(|node| match node {
+            Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
+                has_compact_slash(label)
+                    && parser::parse(label)
+                        != parser::parse_with_slash_scripts(label, SlashScripts::Denominator)
+            }),
+            _ => false,
+        })
 }
 
 fn slash_scripts_change(text: &str, nodes: &[crate::text::Node]) -> bool {
@@ -616,6 +667,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine27,
             LayoutVersion::Fine28,
             LayoutVersion::Fine29,
+            LayoutVersion::Fine30,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -648,6 +700,152 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
 #[cfg(test)]
 mod layout_version_tests {
     use super::*;
+
+    #[test]
+    fn cjk_slash_guards_prose_while_preserving_fractions_and_old_drafts() {
+        use crate::text::{Node, SlashScripts, parse};
+        fn count_fractions(nodes: &[Node]) -> usize {
+            nodes
+                .iter()
+                .map(|n| match n {
+                    Node::Fraction(a, b) => 1 + count_fractions(a) + count_fractions(b),
+                    Node::Radical(a, b) => count_fractions(a) + count_fractions(b),
+                    Node::Scripts { upper, lower } => {
+                        count_fractions(upper) + count_fractions(lower)
+                    }
+                    Node::Accent(body, _) | Node::Boxed { body, .. } => count_fractions(body),
+                    Node::Arrow(arrow) => {
+                        count_fractions(&arrow.above) + count_fractions(&arrow.below)
+                    }
+                    Node::Stack { base, above, below } => {
+                        count_fractions(base) + count_fractions(above) + count_fractions(below)
+                    }
+                    Node::Table(table) => table
+                        .rows
+                        .iter()
+                        .flat_map(|row| row.iter())
+                        .map(|cell| count_fractions(cell))
+                        .sum(),
+                    Node::Circuit(_) => 0,
+                    _ => 0,
+                })
+                .sum()
+        }
+
+        for prose in [
+            "烯烃/炔烃加成与自由基取代机理",
+            "输入/输出",
+            "输入/输出/关闭",
+            "10元/kg",
+            "60km/小时",
+            "（路程）/（时间）",
+            "ａ/ｂ",
+            "１/２",
+        ] {
+            assert_eq!(count_fractions(&parse(prose)), 0, "{prose}");
+        }
+        for (expr, expected) in [
+            ("(路程)/(时间)", 1),
+            ("(路程)/(时间)ᵢ", 1),
+            ("(路程)/(时间)^(2)", 1),
+            ("斜率为1/2，求x/2的值", 2),
+            ("系数为x/2", 1),
+            ("V/R的比值", 1),
+            ("a/b/c", 1),
+        ] {
+            assert_eq!(count_fractions(&parse(expr)), expected, "{expr}");
+        }
+
+        let mut p = Parameters {
+            fine_edit: true,
+            ..Parameters::default()
+        };
+        assert!(LayoutVersion::for_document("输入/输出", &p) == LayoutVersion::Fine30);
+        assert!(LayoutVersion::for_document("输入/输出 ⇌ ∂", &p) == LayoutVersion::Fine30);
+        assert!(LayoutVersion::for_document("纯文本测试", &p) == LayoutVersion::Fine11);
+        assert!(LayoutVersion::for_document("指数 ½，正文 a/b", &p) == LayoutVersion::Fine21);
+        assert!(LayoutVersion::for_document("m/s²", &p) == LayoutVersion::Fine21);
+        assert!(
+            LayoutVersion::for_document("输入/输出", &p).slash_scripts()
+                == SlashScripts::Symmetric
+        );
+        for nested in [
+            r#"⟦ matrix: "\u8f93\u5165\u002f\u8f93\u51fa" ; "a" ⟧"#,
+            r#"⟦ stack: "输入/输出" ; above="上/下" ⟧"#,
+            r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{输入/输出};\end{circuitikz}",
+        ] {
+            assert!(
+                LayoutVersion::for_document(nested, &p) == LayoutVersion::Fine30,
+                "{nested}"
+            );
+        }
+        for (extra, old_feature) in [
+            ("⇌⇋", LayoutVersion::Fine22),
+            (
+                r"\begin{circuitikz}\draw (0,0) to[voltmeter] (2,0);\end{circuitikz}",
+                LayoutVersion::Fine23,
+            ),
+            (
+                r"\begin{circuitikz}[flowchart]\draw (0,0) node[ellipse]{开始};\end{circuitikz}",
+                LayoutVersion::Fine24,
+            ),
+            ("κϰ", LayoutVersion::Fine25),
+            ("∂ℏ∇", LayoutVersion::Fine26),
+            (
+                r"\begin{circuitikz}\draw[domain=-1:1] plot (\x,{\x^2});\end{circuitikz}",
+                LayoutVersion::Fine27,
+            ),
+        ] {
+            let combined = format!("输入/输出\n{extra}");
+            assert!(
+                LayoutVersion::for_document(&combined, &p) == LayoutVersion::Fine30,
+                "{combined}"
+            );
+            let mut replay = p.clone();
+            replay.fine_edits = Some(Adjustments {
+                key: layout_key(&combined, &replay, old_feature.prefix()),
+                glyphs: vec![],
+            });
+            assert!(
+                LayoutVersion::for_document(&combined, &replay) == old_feature,
+                "{combined}"
+            );
+        }
+        for (old, expected_mode) in [
+            (LayoutVersion::Fine11, SlashScripts::Legacy),
+            (LayoutVersion::Fine21, SlashScripts::Denominator),
+            (LayoutVersion::Fine28, SlashScripts::Denominator),
+            (LayoutVersion::Fine29, SlashScripts::Denominator),
+        ] {
+            p.fine_edits = Some(Adjustments {
+                key: layout_key("输入/输出", &p, old.prefix()),
+                glyphs: vec![],
+            });
+            let resolved = LayoutVersion::for_document("输入/输出", &p);
+            assert!(resolved == old);
+            assert!(resolved.slash_scripts() == expected_mode);
+        }
+        let mut loose = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Parameters::default()
+        };
+        assert!(LayoutVersion::for_document("输入/输出", &loose) == LayoutVersion::Fine30);
+        for (old, expected_mode) in [
+            (LayoutVersion::Fine19, SlashScripts::Legacy),
+            (LayoutVersion::Fine21, SlashScripts::Denominator),
+            (LayoutVersion::Fine28, SlashScripts::Denominator),
+            (LayoutVersion::Fine29, SlashScripts::Denominator),
+        ] {
+            loose.fine_edits = Some(Adjustments {
+                key: layout_key("输入/输出", &loose, old.prefix()),
+                glyphs: vec![],
+            });
+            let resolved = LayoutVersion::for_document("输入/输出", &loose);
+            assert!(resolved == old);
+            assert!(resolved.slash_scripts() == expected_mode);
+        }
+    }
 
     #[test]
     fn mixed_layout_is_order_independent_and_repeated_features_keep_their_keys() {
@@ -691,6 +889,40 @@ mod layout_version_tests {
             });
             assert!(LayoutVersion::for_document(text, &loose) == old);
         }
+    }
+
+    #[test]
+    fn bmp_blackboard_selects_fine30_and_replays_old_drafts() {
+        use crate::MathWritingStyle::{Loose, Neat};
+        use LayoutVersion::*;
+        let cases = [
+            "ℂ ℍ ℕ ℙ ℚ ℝ ℤ",
+            r#"⟦ matrix: "\u211d" ; "\u2102" ⟧"#,
+            "⇌\n∂\nℝ",
+        ];
+        for (style, olds) in [
+            (Neat, [Fine11, Fine28, Fine29].as_slice()),
+            (Loose, [Fine11, Fine19, Fine28, Fine29].as_slice()),
+        ] {
+            for text in cases {
+                let mut p = Parameters {
+                    fine_edit: true,
+                    math_writing_style: style,
+                    ..Parameters::default()
+                };
+                assert!(LayoutVersion::for_document(text, &p) == Fine30, "{text}");
+                assert!(uses_bmp_blackboard_subset(text, &p), "{text}");
+                for &old in olds {
+                    p.fine_edits = Some(Adjustments {
+                        key: layout_key(text, &p, old.prefix()),
+                        glyphs: vec![],
+                    });
+                    assert!(LayoutVersion::for_document(text, &p) == old, "{text}");
+                    assert!(!uses_bmp_blackboard_subset(text, &p), "{text}");
+                }
+            }
+        }
+        assert!(LayoutVersion::for_document("x + y", &Parameters::default()) < Fine30);
     }
 
     #[test]
@@ -828,6 +1060,127 @@ mod layout_version_tests {
                 LayoutVersion::for_document(source, &p) == LayoutVersion::Fine19,
                 "{source}"
             );
+        }
+    }
+
+    #[test]
+    fn symmetric_slash_operands_select_fine30_and_replay_saved_drafts() {
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let mut p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Default::default()
+            };
+            for source in [
+                "P(AB)/P(B)",
+                "(x+1)²/2",
+                "1/x̄",
+                "y′/y",
+                "xⁿ/n!",
+                "∂y/∂x",
+                r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{$P(AB)/P(B)$};\end{circuitikz}",
+                r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{$1/x̄$};\end{circuitikz}",
+                r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{$∂y/∂x$};\end{circuitikz}",
+                r#"⟦ matrix: "P(AB)\u002fP(B)" ; "7" ⟧"#,
+                r#"⟦ matrix: "1/x\u0304" ; "7" ⟧"#,
+                "∲ S + P(AB)/P(B)",
+                "∂u/∂t = ∂²u/∂x²",
+                "A ⇌ B，P(AB)/P(B)",
+            ] {
+                assert!(
+                    LayoutVersion::for_document(source, &p) == LayoutVersion::Fine30,
+                    "{style:?}: {source}"
+                );
+            }
+            if style == crate::MathWritingStyle::Loose {
+                // Fine30 must stay anchored to math-loose-7 instead of falling back to math-loose-5/6.
+                let sample = "P(AB)/P(B)";
+                let mut expected_hash = Sha256::new();
+                expected_hash.update(LayoutVersion::Fine30.prefix());
+                expected_hash.update(sample.as_bytes());
+                expected_hash.update([0u8, 0u8, 0u8]);
+                expected_hash.update(b"math-loose-7");
+                assert_eq!(
+                    document_key(sample, &p),
+                    format!("{:x}", expected_hash.finalize())
+                );
+            }
+            let current_simple = if style == crate::MathWritingStyle::Loose {
+                LayoutVersion::Fine19
+            } else {
+                LayoutVersion::Fine21
+            };
+            for source in ["a/b", "m/s²"] {
+                assert!(
+                    LayoutVersion::for_document(source, &p) == current_simple,
+                    "{style:?}: {source}"
+                );
+            }
+            for source in ["m/s^{2}", "m/f(x)_{i}"] {
+                assert!(
+                    LayoutVersion::for_document(source, &p) == LayoutVersion::Fine21,
+                    "{style:?}: {source}"
+                );
+            }
+            let sample = "P(AB)/P(B)";
+            let replay_cases: Vec<(LayoutVersion, crate::text::SlashScripts)> =
+                if style == crate::MathWritingStyle::Loose {
+                    vec![
+                        (LayoutVersion::Fine19, crate::text::SlashScripts::Legacy),
+                        (
+                            LayoutVersion::Fine21,
+                            crate::text::SlashScripts::Denominator,
+                        ),
+                        (
+                            LayoutVersion::Fine29,
+                            crate::text::SlashScripts::Denominator,
+                        ),
+                    ]
+                } else {
+                    vec![
+                        (LayoutVersion::Fine11, crate::text::SlashScripts::Legacy),
+                        (
+                            LayoutVersion::Fine21,
+                            crate::text::SlashScripts::Denominator,
+                        ),
+                        (
+                            LayoutVersion::Fine22,
+                            crate::text::SlashScripts::Denominator,
+                        ),
+                        (
+                            LayoutVersion::Fine28,
+                            crate::text::SlashScripts::Denominator,
+                        ),
+                        (
+                            LayoutVersion::Fine29,
+                            crate::text::SlashScripts::Denominator,
+                        ),
+                    ]
+                };
+            for (old, expected_scripts) in replay_cases {
+                p.fine_edits = Some(Adjustments {
+                    key: layout_key(sample, &p, old.prefix()),
+                    glyphs: vec![],
+                });
+                let replayed = LayoutVersion::for_document(sample, &p);
+                assert!(replayed == old, "{style:?}: {sample}");
+                assert!(replayed.slash_scripts() == expected_scripts);
+                p.fine_edits = None;
+            }
+            if style == crate::MathWritingStyle::Neat {
+                let radical_sample = "√(x) + P(AB)/P(B)";
+                p.fine_edits = Some(Adjustments {
+                    key: layout_key(radical_sample, &p, LayoutVersion::Fine14.prefix()),
+                    glyphs: vec![],
+                });
+                let replayed = LayoutVersion::for_document(radical_sample, &p);
+                assert!(replayed == LayoutVersion::Fine14);
+                assert!(replayed.slash_scripts() == crate::text::SlashScripts::Legacy);
+                p.fine_edits = None;
+            }
         }
     }
 
@@ -1151,7 +1504,7 @@ mod layout_version_tests {
     }
 
     #[test]
-    fn prime_scripts_select_fine29_and_preserve_saved_keys() {
+    fn prime_scripts_select_fine30_and_preserve_saved_keys() {
         use LayoutVersion::*;
         for style in [
             crate::MathWritingStyle::Neat,
@@ -1172,14 +1525,14 @@ mod layout_version_tests {
                 r"\begin{circuitikz}\draw (0,0) to[R, l=u₀′] (2,0);\end{circuitikz}",
             ] {
                 assert!(
-                    LayoutVersion::for_document(text, &p) == Fine29,
+                    LayoutVersion::for_document(text, &p) == Fine30,
                     "{style:?} {text}"
                 );
             }
             for text in ["f′(x)", "don't forget x₂", "'x₂'", "f′²"] {
                 assert!(
-                    LayoutVersion::for_document(text, &p) != Fine29,
-                    "{style:?} {text} should not select Fine29"
+                    LayoutVersion::for_document(text, &p) != Fine30,
+                    "{style:?} {text} should not select Fine30"
                 );
             }
             for other in [
@@ -1193,11 +1546,11 @@ mod layout_version_tests {
                 let forward = format!("y₀′\n{other}");
                 let backward = format!("{other}\nf'_(n+1)");
                 assert!(
-                    LayoutVersion::for_document(&forward, &p) == Fine29,
+                    LayoutVersion::for_document(&forward, &p) == Fine30,
                     "{style:?} {forward}"
                 );
                 assert!(
-                    LayoutVersion::for_document(&backward, &p) == Fine29,
+                    LayoutVersion::for_document(&backward, &p) == Fine30,
                     "{style:?} {backward}"
                 );
             }
@@ -1205,9 +1558,10 @@ mod layout_version_tests {
             let old_versions: &[LayoutVersion] = if style == crate::MathWritingStyle::Neat {
                 &[
                     Fine11, Fine20, Fine21, Fine22, Fine23, Fine24, Fine25, Fine26, Fine27, Fine28,
+                    Fine29,
                 ]
             } else {
-                &[Fine19, Fine21, Fine22, Fine26, Fine28]
+                &[Fine19, Fine21, Fine22, Fine26, Fine28, Fine29]
             };
             for &old in old_versions {
                 let saved = layout_key(sample, &p, old.prefix());
@@ -1237,17 +1591,115 @@ mod layout_version_tests {
                 assert!(LayoutVersion::for_document(radical_sample, &with_saved) == Fine14);
                 assert_eq!(document_key(radical_sample, &with_saved), saved);
             }
-            let fine29_saved = layout_key(sample, &p, Fine29.prefix());
-            let with_fine29 = Parameters {
+            let fine30_saved = layout_key(sample, &p, Fine30.prefix());
+            let with_fine30 = Parameters {
                 fine_edits: Some(Adjustments {
-                    key: fine29_saved.clone(),
+                    key: fine30_saved.clone(),
                     glyphs: vec![],
                 }),
                 ..p.clone()
             };
-            assert!(LayoutVersion::for_document(sample, &with_fine29) == Fine29);
-            assert_eq!(document_key(sample, &with_fine29), fine29_saved);
-            assert!(with_fine29.math_writing_style == style);
+            assert!(LayoutVersion::for_document(sample, &with_fine30) == Fine30);
+            assert_eq!(document_key(sample, &with_fine30), fine30_saved);
+            assert!(with_fine30.math_writing_style == style);
+        }
+    }
+
+    #[test]
+    fn integrals_select_fine29_and_preserve_saved_keys() {
+        use LayoutVersion::*;
+        let symbols = [
+            '∯', '∰', '∲', '∳', '℘', 'ℜ', 'ℑ', 'ℶ', 'ℷ', 'ℸ', '∟', '⊿', '⊶', '⊷', '⊸', '⊹', '⋰',
+            '⋱',
+        ];
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Parameters::default()
+            };
+            for c in symbols {
+                let text = format!("a {c} b");
+                assert!(
+                    LayoutVersion::for_document(&text, &p) == Fine29,
+                    "{style:?} {c}"
+                );
+            }
+            for escaped in [
+                r#"⟦ matrix: "\u222F" ; "\u2230" ⟧"#,
+                r#"⟦ matrix: "\u2232" ; "\u2233" ⟧"#,
+                r#"⟦ matrix: "\u2118" ; "\u211C" ⟧"#,
+                r#"⟦ matrix: "\u2111" ; "\u2136" ⟧"#,
+                r#"⟦ matrix: "\u2137" ; "\u2138" ⟧"#,
+                r#"⟦ matrix: "\u221F" ; "\u22BF" ⟧"#,
+                r#"⟦ matrix: "\u22B6" ; "\u22B7" ⟧"#,
+                r#"⟦ matrix: "\u22B8" ; "\u22B9" ⟧"#,
+                r#"⟦ matrix: "\u22F0" ; "\u22F1" ⟧"#,
+            ] {
+                assert!(
+                    LayoutVersion::for_document(escaped, &p) == Fine29,
+                    "{style:?} {escaped}"
+                );
+            }
+            let combos = [
+                "⇌⇋",
+                r"\begin{circuitikz}\draw (0,0) to[voltmeter] (2,0);\end{circuitikz}",
+                r"\begin{circuitikz}[flowchart]\draw (0,0) node[ellipse]{Start};\end{circuitikz}",
+                "κϰ",
+                "∂ℏ∇",
+                r"\begin{circuitikz}\draw[domain=-1:1] plot (\x,{\x^2});\end{circuitikz}",
+            ];
+            for other in combos {
+                let forward = format!("∯ S\n{other}");
+                let backward = format!("{other}\nA ⊸ B");
+                assert!(
+                    LayoutVersion::for_document(&forward, &p) == Fine29,
+                    "{forward}"
+                );
+                assert!(
+                    LayoutVersion::for_document(&backward, &p) == Fine29,
+                    "{backward}"
+                );
+            }
+            let sample = "∯ S + ℘(z) + ℶ₁ + ⊿ABC + A ⊸ B + ⋰";
+            let old_versions: &[LayoutVersion] = if style == crate::MathWritingStyle::Neat {
+                &[
+                    Fine11, Fine20, Fine21, Fine22, Fine23, Fine24, Fine25, Fine26, Fine27, Fine28,
+                ]
+            } else {
+                &[Fine19, Fine21, Fine22, Fine26, Fine28]
+            };
+            for &old in old_versions {
+                let saved = layout_key(sample, &p, old.prefix());
+                let with_saved = Parameters {
+                    fine_edits: Some(Adjustments {
+                        key: saved.clone(),
+                        glyphs: vec![],
+                    }),
+                    ..p.clone()
+                };
+                assert!(
+                    LayoutVersion::for_document(sample, &with_saved) == old,
+                    "{style:?} failed to preserve saved key"
+                );
+                assert_eq!(document_key(sample, &with_saved), saved);
+            }
+            if style == crate::MathWritingStyle::Neat {
+                let radical_sample = "√(x) + ∯ S";
+                let saved = layout_key(radical_sample, &p, Fine14.prefix());
+                let with_saved = Parameters {
+                    fine_edits: Some(Adjustments {
+                        key: saved.clone(),
+                        glyphs: vec![],
+                    }),
+                    ..p.clone()
+                };
+                assert!(LayoutVersion::for_document(radical_sample, &with_saved) == Fine14);
+                assert_eq!(document_key(radical_sample, &with_saved), saved);
+            }
         }
     }
 }
