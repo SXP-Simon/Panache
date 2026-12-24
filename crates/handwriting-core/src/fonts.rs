@@ -16,6 +16,7 @@ pub const FALLBACK_FONT_NAMES: [&str; 4] = [
     "悠哉手写体.ttf",
 ];
 const CALLIGRAPHIC_CAPITALS: &str = "𝒜ℬ𝒞𝒟ℰℱ𝒢ℋℐ𝒥𝒦ℒℳ𝒩𝒪𝒫𝒬ℛ𝒮𝒯𝒰𝒱𝒲𝒳𝒴𝒵";
+pub(crate) const FRAKTUR_LETTERS: &str = "𝔄𝔅ℭ𝔇𝔈𝔉𝔊ℌℑ𝔍𝔎𝔏𝔐𝔑𝔒𝔓𝔔ℜ𝔖𝔗𝔘𝔙𝔚𝔛𝔜ℨ𝔞𝔟𝔠𝔡𝔢𝔣𝔤𝔥𝔦𝔧𝔨𝔩𝔪𝔫𝔬𝔭𝔮𝔯𝔰𝔱𝔲𝔳𝔴𝔵𝔶𝔷";
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -226,6 +227,27 @@ impl FontBook {
                 .map_err(|message| Error::new("invalid_font", message.clone()))?;
             missing.retain(|c| {
                 if ('\u{1d538}'..='\u{1d551}').contains(c) && visible_glyph(&font, *c) {
+                    coverage.insert(*c, fallbacks.len() + 1);
+                    false
+                } else {
+                    true
+                }
+            });
+            fallbacks.push(font);
+        }
+        if missing.iter().any(|c| FRAKTUR_LETTERS.contains(*c)) {
+            // 2026-12-23：随包字库缺少绝大多数哥特体字母；内部 OFL 子集补全大小写而不冷加载大字体。
+            static FRAKTUR: OnceLock<std::result::Result<Arc<Font>, String>> = OnceLock::new();
+            let font = FRAKTUR
+                .get_or_init(|| {
+                    Self::load(include_bytes!("../assets/PanacheMathFraktur.ttf"))
+                        .map_err(|error| error.to_string())
+                })
+                .as_ref()
+                .map(Arc::clone)
+                .map_err(|message| Error::new("invalid_font", message.clone()))?;
+            missing.retain(|c| {
+                if FRAKTUR_LETTERS.contains(*c) && visible_glyph(&font, *c) {
                     coverage.insert(*c, fallbacks.len() + 1);
                     false
                 } else {
