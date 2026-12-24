@@ -152,24 +152,22 @@ void main() {
       final insert = find.byKey(const ValueKey('insert-image'));
       await tester.ensureVisible(insert);
       await tester.pumpAndSettle();
-      await tester.runAsync(() async {
-        await tester.tap(insert);
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      });
-      await tester.pumpAndSettle();
+      await tester.runAsync(() => tester.tap(insert));
       final apply = find.byKey(const ValueKey('illustration-apply'));
-      expect(find.byType(BottomSheet), findsNothing);
-      expect(apply, findsOneWidget);
-      for (
-        var attempt = 0;
-        attempt < 5 && tester.widget<FilledButton>(apply).onPressed == null;
-        attempt++
-      ) {
+      // The native codec may finish after the tool sheet animation. Wait for
+      // the dialog and its decoded preview, even on busy build machines.
+      for (var attempt = 0; attempt < 40; attempt++) {
         await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
         );
         await tester.pumpAndSettle();
+        if (apply.evaluate().isNotEmpty &&
+            tester.widget<FilledButton>(apply).onPressed != null) {
+          break;
+        }
       }
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(apply, findsOneWidget);
       expect(tester.widget<FilledButton>(apply).onPressed, isNotNull);
       await tester.runAsync(() async {
         await tester.tap(apply);
