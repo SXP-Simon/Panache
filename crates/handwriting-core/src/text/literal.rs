@@ -173,6 +173,17 @@ fn restore(nodes: Vec<Node>, chunks: &HashMap<char, &str>) -> Vec<Node> {
                 children(above);
                 children(below);
             }
+            Node::EvalBar {
+                body, lower, upper, ..
+            } => {
+                children(body);
+                children(lower);
+                children(upper);
+            }
+            Node::HorizontalBrace { body, label, .. } => {
+                children(body);
+                children(label);
+            }
             Node::Table(table) => {
                 for row in &mut table.rows {
                     for cell in row {
@@ -191,7 +202,8 @@ fn restore(nodes: Vec<Node>, chunks: &HashMap<char, &str>) -> Vec<Node> {
 mod tests {
     use super::*;
     use crate::text::{
-        BinomSyntax, SlashScripts, circuit, normalize_prepared, parse, parse_with_circuit_labels,
+        BinomSyntax, EvalSyntax, RootSyntax, SlashScripts, circuit, normalize_prepared, parse,
+        parse_with_circuit_labels,
     };
 
     fn frame(body: &str) -> String {
@@ -267,6 +279,8 @@ mod tests {
                     &source,
                     circuit::LabelSyntax::Legacy,
                     SlashScripts::Legacy,
+                    RootSyntax::Legacy,
+                    EvalSyntax::Legacy,
                     BinomSyntax::Legacy,
                 ) != nodes
             );
@@ -276,6 +290,8 @@ mod tests {
             &old,
             circuit::LabelSyntax::Legacy,
             SlashScripts::Legacy,
+            RootSyntax::Legacy,
+            EvalSyntax::Legacy,
             BinomSyntax::Legacy,
         );
         assert!(!legacy.iter().any(|n| matches!(n, Node::Circuit(_))));
@@ -295,6 +311,8 @@ mod tests {
                 &source,
                 circuit::LabelSyntax::ExtendedUnits,
                 SlashScripts::Legacy,
+                RootSyntax::Legacy,
+                EvalSyntax::Legacy,
                 BinomSyntax::Legacy,
             );
             let mut new = parse(&source);
@@ -323,6 +341,8 @@ mod tests {
                 &source,
                 circuit::LabelSyntax::Legacy,
                 SlashScripts::Legacy,
+                RootSyntax::Legacy,
+                EvalSyntax::Legacy,
                 BinomSyntax::Legacy,
             );
             let new = parse(&source);
@@ -363,6 +383,21 @@ mod tests {
                 vec![Node::Char('N'), Node::Char('-'), Node::Char('M')],
                 vec![Node::Char('n'), Node::Char('-'), Node::Char('k')],
             )]
+        );
+    }
+
+    #[test]
+    fn literal_frames_inside_eval_bar_are_restored() {
+        let source = format!("⟦ eval: {} ; lower={} ; upper=b ⟧", frame("x²"), frame("0"));
+        let nodes = parse(&source);
+        assert_eq!(
+            nodes,
+            vec![Node::EvalBar {
+                body: vec![Node::Char('x'), Node::Char('²')],
+                lower: vec![Node::Char('0')],
+                upper: vec![Node::Char('b')],
+                double: false,
+            }]
         );
     }
 }
