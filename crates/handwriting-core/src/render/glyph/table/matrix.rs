@@ -79,7 +79,9 @@ fn quadratic(path: &mut WrittenPath, control: (f32, f32), end: (f32, f32)) {
 
 fn written_paths(kind: TableKind, width: f32, height: f32, size: f32) -> Vec<WrittenPath> {
     match kind {
-        TableKind::Braces | TableKind::Cases => vec![brace_curve(width, height)],
+        TableKind::Braces | TableKind::Cases | TableKind::RightCases => {
+            vec![brace_curve(width, height)]
+        }
         TableKind::Parentheses => vec![
             (0..=48)
                 .map(|step| {
@@ -151,7 +153,11 @@ impl Glyphs<'_> {
         let stroke = self.pen.thickness(size);
         let gap = (size * 0.12).max(3.).max(stroke * 0.75 + 1.).ceil();
         let inset = (bracket + gap) as i32;
-        let edge = (width + inset * 2) as f32;
+        let edge = if kind == TableKind::RightCases {
+            (width + inset) as f32
+        } else {
+            (width + inset * 2) as f32
+        };
         let loose = self.math_writing_style == MathWritingStyle::Loose;
         let ordinal = self.delimiter_index;
         self.delimiter_index += 1;
@@ -159,6 +165,9 @@ impl Glyphs<'_> {
         for (right, family) in [(false, '['), (true, ']')] {
             if right && kind == TableKind::Cases {
                 break;
+            }
+            if !right && kind == TableKind::RightCases {
+                continue;
             }
             let touch = loose.then(|| self.touch_at(family, ordinal));
             let mut paths = written_paths(kind, bracket, height as f32, size);
@@ -212,7 +221,9 @@ pub(in crate::render::glyph) fn delimiters(
     let inset = bracket + gap;
     let thickness = (size * 0.025).round().max(1.) as i32;
     let left = match kind {
-        TableKind::Braces | TableKind::Cases => vec![brace(bracket, height)],
+        TableKind::Braces | TableKind::Cases | TableKind::RightCases => {
+            vec![brace(bracket, height)]
+        }
         TableKind::Parentheses => vec![
             (0..=32)
                 .map(|i| {
@@ -231,9 +242,16 @@ pub(in crate::render::glyph) fn delimiters(
         ],
         _ => vec![vec![(bracket / 2, 0), (bracket / 2, height)]],
     };
-    let mut strokes: Vec<_> = left.iter().cloned().map(|path| (path, thickness)).collect();
+    let mut strokes = Vec::new();
+    if kind != TableKind::RightCases {
+        strokes.extend(left.iter().cloned().map(|path| (path, thickness)));
+    }
     if kind != TableKind::Cases {
-        let edge = width + inset * 2;
+        let edge = if kind == TableKind::RightCases {
+            width + inset
+        } else {
+            width + inset * 2
+        };
         strokes.extend(left.into_iter().map(|path| {
             (
                 path.into_iter().map(|(x, y)| (edge - x, y)).collect(),

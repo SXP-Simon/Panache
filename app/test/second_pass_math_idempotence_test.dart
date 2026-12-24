@@ -14,7 +14,7 @@ void main() {
       r'11. 求极限 \lim\limits_{x\to\infty}\left(\frac{2^x+3^x}{2}\right)^{\frac{1}{x}}。':
           '11. 求极限 lim_(x→∞)((2ˣ+3ˣ)/(2))^((1)/(x))。',
       r'$\left. F(x) \right|_{x=a}^{x=b} + \left. G(x) \right|_{x=c}^{x=d}$':
-          '(F(x)|)ₓ₌ₐ^(x=b)+(G(x)|)_(x=c)^(x=d)',
+          '⟦ eval: F(x) ; lower="x=a" ; upper="x=b" ⟧+⟦ eval: G(x) ; lower="x=c" ; upper="x=d" ⟧',
       r'内积 $\langle u, v \rangle_H = \langle Tu, Tv \rangle_K$':
           '内积 ⟨u,v⟩_(H)=⟨Tu,Tv⟩_(K)',
       r'Sobolev 范数 $\|u\|_{H^1(\Omega)} \le C \|f\|_{L^2(\Omega)}$':
@@ -24,7 +24,7 @@ void main() {
       r'重积分 $\iint_{D_1} f\,d\sigma + \iint_{D_2} f\,d\sigma$':
           '重积分 ∬_(D₁)f dσ+∬_(D₂)f dσ',
       r'上确界 $\sup_{x \in A} f(x) \le \sup_{x \in B} f(x)$':
-          '上确界 (sup)_(x∈A) f(x)≤(sup)_(x∈B) f(x)',
+          '上确界 ⟦ stack: sup ; below=x∈A ⟧ f(x)≤⟦ stack: sup ; below=x∈B ⟧ f(x)',
       r'张量 $\alpha_{i,j} + \beta_{i,j} = 0$': '张量 α_(i,j)+β_(i,j)=0',
       r'黑板粗体 $\mathbb{X}_{i,j} \oplus \mathbb{Y}_{i,j}$':
           '黑板粗体 𝕏_(i,j)⊕𝕐_(i,j)',

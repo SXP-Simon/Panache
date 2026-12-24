@@ -8,6 +8,7 @@ pub(super) mod matrix;
 struct TableCells {
     rows: Vec<Vec<Glyph>>,
     column_edges: Vec<i32>,
+    row_extents: Vec<Option<(i32, i32)>>,
     row_height: i32,
     pad: i32,
 }
@@ -24,13 +25,16 @@ impl TableCells {
             return Err(Error::new("invalid_layout", "表格行列结构无效"));
         }
         let pad = (size * 0.26).round().max(3.) as i32;
+        let align_baselines = glyphs.matrix_row_baselines && table.kind != TableKind::Grid;
 
         let mut widths = vec![(size * 0.35).round() as i32; columns];
         let mut row_height = (size * 0.77).round() as i32;
         let mut rendered = Vec::new();
+        let mut row_extents = Vec::with_capacity(table.rows.len());
         let mut bytes = 0usize;
         for row in &table.rows {
             let mut cells = Vec::new();
+            let mut extent: Option<(i32, i32)> = None;
             for (column, cell) in row.iter().enumerate() {
                 let g = glyphs.sequence_at(cell, size, depth + 1)?;
                 bytes = bytes.saturating_add(g.mask.len());
@@ -38,18 +42,40 @@ impl TableCells {
                     return Err(Error::new("invalid_layout", "表格子结构超过内存预算"));
                 }
                 widths[column] = widths[column].max(g.mask.width() as i32);
-                row_height = row_height.max(g.mask.height() as i32);
+                if align_baselines {
+                    if g.ink {
+                        extent = Some(match extent {
+                            None => (g.top, g.bottom()),
+                            Some((lo, hi)) => (lo.min(g.top), hi.max(g.bottom())),
+                        });
+                    }
+                } else {
+                    row_height = row_height.max(g.mask.height() as i32);
+                }
                 cells.push(g);
             }
+            if let Some((lo, hi)) = extent {
+                row_height = row_height.max(hi - lo);
+            }
+            row_extents.push(extent);
             rendered.push(cells);
         }
+        let empty_right_condition = table.kind == TableKind::RightCases
+            && columns == 2
+            && table.rows.iter().all(|row| row[1].is_empty());
         let mut column_edges = vec![0];
-        for width in widths {
-            column_edges.push(column_edges.last().unwrap() + width + pad * 2);
+        for (column, width) in widths.into_iter().enumerate() {
+            let last = *column_edges.last().unwrap();
+            if empty_right_condition && column == 1 {
+                column_edges.push(last);
+            } else {
+                column_edges.push(last + width + pad * 2);
+            }
         }
         Ok(Self {
             rows: rendered,
             column_edges,
+            row_extents,
             row_height: row_height + pad * 2,
             pad,
         })
@@ -65,16 +91,20 @@ impl TableCells {
 
     fn positioned(self, kind: TableKind, inset: i32, offset: i32) -> Vec<PositionedGlyph> {
         let mut children = Vec::new();
-        for (row, cells) in self.rows.into_iter().enumerate() {
+        for (row, (cells, extent)) in self.rows.into_iter().zip(self.row_extents).enumerate() {
+            let row_origin = row as i32 * self.row_height;
+            let shared_baseline =
+                extent.map(|(lo, hi)| offset + row_origin + (self.row_height - (hi - lo)) / 2 - lo);
             for (g, edges) in cells.into_iter().zip(self.column_edges.windows(2)) {
-                let x = if kind == TableKind::Cases {
+                let x = if matches!(kind, TableKind::Cases | TableKind::RightCases) {
                     edges[0] + self.pad
                 } else {
                     (edges[0] + edges[1] - g.mask.width() as i32) / 2
                 };
-                let y =
-                    row as i32 * self.row_height + (self.row_height - g.mask.height() as i32) / 2;
-                let (left, top) = (inset + x - g.left, offset + y - g.top);
+                let top = shared_baseline.unwrap_or_else(|| {
+                    offset + row_origin + (self.row_height - g.mask.height() as i32) / 2 - g.top
+                });
+                let left = inset + x - g.left;
                 children.push((g, left, top));
             }
         }
@@ -223,8 +253,18 @@ impl Glyphs<'_> {
             let (inset, paths) = matrix::delimiters(table.kind, width, height, size);
             (inset, paths, None)
         };
+        let left_inset = if table.kind == TableKind::RightCases {
+            0
+        } else {
+            inset
+        };
+        let right_inset = if table.kind == TableKind::Cases {
+            0
+        } else {
+            inset
+        };
         let thickness = (size * 0.025).round().max(1.) as i32;
-        let (mut paths, rules) = cells.rules(self, table, inset, offset, size, thickness);
+        let (mut paths, rules) = cells.rules(self, table, left_inset, offset, size, thickness);
         let reach = (size * 0.105).min(5.) * self.pen.naturalness;
         if table.kind == TableKind::Grid && corner_tails_fit(width, height, thickness, reach) {
             // Draw corner extensions in row order so the pen consumes the same random sequence.
@@ -246,7 +286,7 @@ impl Glyphs<'_> {
                     if tail == 0 {
                         continue;
                     }
-                    let corner = (inset + x, offset + y);
+                    let corner = (left_inset + x, offset + y);
                     let tip = if tail > 0 {
                         (corner.0 + dx * tail, corner.1)
                     } else {
@@ -262,13 +302,8 @@ impl Glyphs<'_> {
                 thickness,
             )
         }));
-        let right = if table.kind == TableKind::Cases {
-            0
-        } else {
-            inset
-        };
-        let advance = (width + inset + right + cells.pad) as f32;
-        let mut children = cells.positioned(table.kind, inset, offset);
+        let advance = (width + left_inset + right_inset + cells.pad) as f32;
+        let mut children = cells.positioned(table.kind, left_inset, offset);
         children.extend(rules);
         if let Some(delimiters) = written_delimiters {
             children.push((delimiters, 0, offset));
@@ -361,5 +396,96 @@ mod tests {
             assert!(!corner_tails_fit(w, h, 3, 5.));
         }
         assert!(corner_tails_fit(500, 300, 3, 5.));
+    }
+
+    #[test]
+    fn matrix_and_cases_rows_share_common_baseline_and_arrow_axis() {
+        use crate::{MathWritingStyle, render::glyph::tests::books};
+        for book in books() {
+            for style in [MathWritingStyle::Neat, MathWritingStyle::Loose] {
+                let make = |align: bool| {
+                    let mut gs = Glyphs::new(book);
+                    gs.math_writing_style = style;
+                    gs.matrix_row_baselines = align;
+                    gs
+                };
+                for source in [
+                    "⟦ bmatrix: p  a  b  x² ; g  x₁  q  y³ ⟧",
+                    "⟦ cases: x²-p  x≥0 ; (1+x³)/(p+q)  x<0 ⟧",
+                ] {
+                    let nodes = text::parse(source);
+                    let [Node::Table(table)] = nodes.as_slice() else {
+                        panic!("{source}")
+                    };
+                    let mut aligned_gs = make(true);
+                    let aligned_cells =
+                        TableCells::measure(&mut aligned_gs, table, 48., 0).unwrap();
+                    let aligned_pad = aligned_cells.pad;
+                    let aligned_rh = aligned_cells.row_height;
+                    for extent in aligned_cells.row_extents.iter().flatten() {
+                        assert!(
+                            aligned_rh >= (extent.1 - extent.0) + 2 * aligned_pad,
+                            "{} {style:?} {source}: row_height {aligned_rh} too small for {extent:?}",
+                            book.primary().name().unwrap_or("unknown")
+                        );
+                    }
+                    let cols = table.rows[0].len();
+                    let aligned_pos = aligned_cells.positioned(table.kind, 0, 0);
+                    let mut legacy_gs = make(false);
+                    let legacy_pos = TableCells::measure(&mut legacy_gs, table, 48., 0)
+                        .unwrap()
+                        .positioned(table.kind, 0, 0);
+                    let mut saw_legacy_drift = false;
+                    for row in 0..table.rows.len() {
+                        let tops: Vec<_> = aligned_pos[row * cols..(row + 1) * cols]
+                            .iter()
+                            .map(|(_, _, top)| *top)
+                            .collect();
+                        assert!(
+                            tops.windows(2).all(|w| w[0] == w[1]),
+                            "{} {style:?} {source} row {row}: misaligned baselines {tops:?}",
+                            book.primary().name().unwrap_or("unknown")
+                        );
+                        let legacy_tops: Vec<_> = legacy_pos[row * cols..(row + 1) * cols]
+                            .iter()
+                            .map(|(_, _, top)| *top)
+                            .collect();
+                        if legacy_tops.windows(2).any(|w| w[0] != w[1]) {
+                            saw_legacy_drift = true;
+                        }
+                    }
+                    assert!(
+                        saw_legacy_drift,
+                        "{} {style:?} {source}: expected legacy path to exhibit drift",
+                        book.primary().name().unwrap_or("unknown")
+                    );
+                }
+                let seq_source =
+                    "⟦ matrix: 0  →  A  ⟦ arrow: -> ; above=f ⟧  B  ⟦ arrow: -> ; below=g ⟧  C ⟧";
+                let nodes = text::parse(seq_source);
+                let [Node::Table(table)] = nodes.as_slice() else {
+                    panic!()
+                };
+                let mut gs = make(true);
+                let pos = TableCells::measure(&mut gs, table, 48., 0)
+                    .unwrap()
+                    .positioned(table.kind, 0, 0);
+                let tops: Vec<_> = pos.iter().map(|(_, _, top)| *top).collect();
+                assert!(
+                    tops.windows(2).all(|w| w[0] == w[1]),
+                    "{} {style:?}: exact-sequence arrows misaligned {tops:?}",
+                    book.primary().name().unwrap_or("unknown")
+                );
+
+                let grid_nodes = text::parse("⟦ X | 0  1 ; ── ; P | (8)/(15)  (1)/(3) ⟧");
+                let aligned_grid = make(true).unit(&grid_nodes, 48., 7).unwrap();
+                let legacy_grid = make(false).unit(&grid_nodes, 48., 7).unwrap();
+                assert_eq!(aligned_grid.mask, legacy_grid.mask);
+                assert_eq!(
+                    (aligned_grid.left, aligned_grid.top, aligned_grid.advance),
+                    (legacy_grid.left, legacy_grid.top, legacy_grid.advance)
+                );
+            }
+        }
     }
 }

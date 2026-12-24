@@ -112,6 +112,7 @@ fn matrix_delimiters_remain_connected_and_enclose_both_rows() {
             ("vmatrix", TableKind::Determinant, 2),
             ("Vmatrix", TableKind::Norm, 4),
             ("cases", TableKind::Cases, 1),
+            ("rcases", TableKind::RightCases, 1),
         ] {
             let source = format!("⟦ {kind}: a  b ; c  d ⟧");
             assert!(
