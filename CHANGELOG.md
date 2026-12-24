@@ -70,6 +70,7 @@
 - **可扩展长箭头与长等号**：在 `panache.mhchem-arrows` 内置包、扩展包 Schema/校验脚本与 Rust 引擎 `ArrowKind` 中新增 `\xleftrightharpoons`（`rev<=>`）、`\xmapsto`（`|->`）、`\xhookrightarrow`（`hook->`）、`\xhookleftarrow`（`<-hook`）与 `\xlongequal`（`==`），支持可选上下标注、裸文本参数扫描、工整/潦草手写笔迹与公式预览；同步在 `latex_ast.dart` 补齐 `\longmapsto`（`⟼` → `↦`），无包模式仍保持既有退化行为。
 - **`rcases` 与右大括号方程组**：在 `crates/handwriting-core` 新增 `TableKind::RightCases`（解析 `⟦ rcases: ... ⟧`、支持 OMML 空左边界右大括号导入、仅绘制右侧朝右大括号并折叠单列空条件留白），同步在 `app/lib/utils/latex_ast.dart` 将 `rcases`/`drcases` 与 `\left.\begin{aligned|matrix|array}...\right\}` 转为两列 `⟦ rcases: ... ⟧`（复用 `_matrixCell` 的括号配平、首尾空白、控制字符与保留前缀保护），带分隔线、超过两列或含嵌套多行控制字符的结构继续保留源码。
 - **双中括号协议防碰撞与扩展定界符尺寸支持**：将 `\llbracket` / `\rrbracket` 输出从会与内部结构协议冲突的 `⟦` / `⟧`（`U+27E6`/`U+27E7`）改映射为 `〚` / `〛`（`U+301A`/`U+301B`），不影响 `⟦ matrix: ... ⟧` 等结构协议；新增 `\llangle` / `\rrangle` → `⟪` / `⟫`；支持 `\llbracket`、`\rrbracket`、`\llangle`、`\rrangle`、`\ulcorner`、`\urcorner`、`\llcorner`、`\lrcorner` 8 个扩展定界符搭配 `\left` / `\middle` / `\right` 与 `\big`..`\Bigg`（含 `l`/`r`/`m` 变体），保留 `\verb`/`\verb*` 与文本模式参数原文，并在 `_group` 中识别上述配对括号以避免多余外层圆括号。
+- **文本盒、字体变体命令与 `\verb` 字面量保护**：支持 `\mbox`、`\hbox`、`\emph`、`\textsl` 与 `\textsc`（ASCII 字母转大写并保留内嵌数学模式与 `\verb` 大小写）转写，补齐裸公式中的无外层花括号文本样式上下标解析（如 `A^\textup{T}`、`\sigma_\textsf{eff}^2`、`x_\mbox{max}`）；将 `\textsf`、`\textnormal`、`\textup`、`\textmd`、`\textsl`、`\textsc`、`\emph`、`\mbox`、`\hbox` 及同行定界符形式的 `\verb`/`\verb*` 统一纳入物理/课程归一化、公式 `&` 转义、Markdown 表格切分与 TeX 扩展包循环校验的字面量保护范围，避免字面量内的宏被误展开或表格列被竖线拆裂。
 
 ## v1.28.0 (2026-12-22)
 

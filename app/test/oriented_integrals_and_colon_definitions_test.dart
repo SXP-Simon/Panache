@@ -119,21 +119,22 @@ void main() {
   });
 
   test('保护文本命令、verb、CRLF 换行、邻接字母与长词前缀', () {
-    for (final literal in [
-      r'\text{keep {\coloneq} and \varointclockwise}',
-      r'\textrm{\iddots \origof}',
-      r'\texttt{\Coloneqq \corresponds}',
-      r'\mbox{\eqdef \stareq}',
-      r'\fbox{\iiiint \idotsint}',
-      r'\textnormal{\coloneq}',
-      r'\textsf{\corresponds}',
-      r'\textup{\Coloneqq}',
-      r'\textmd{\eqcolon}',
-      r'\hbox{\iddots}',
-    ]) {
-      expect(normalizeCourseLatex(literal), literal, reason: literal);
-      expect(prepareHandwritingText('\$$literal\$'), isNot(contains('≔')));
-      expect(prepareHandwritingText('\$$literal\$'), isNot(contains('∲')));
+    for (final entry in {
+      r'\text{keep {\coloneq} and \varointclockwise}':
+          r'\text{keep {\coloneq} and \varointclockwise}',
+      r'\textrm{\iddots \origof}': r'\textrm{\iddots \origof}',
+      r'\texttt{\Coloneqq \corresponds}': r'\texttt{\Coloneqq \corresponds}',
+      r'\mbox{\eqdef \stareq}': r'\text{\eqdef \stareq}',
+      r'\fbox{\iiiint \idotsint}': r'\fbox{\iiiint \idotsint}',
+      r'\textnormal{\coloneq}': r'\textnormal{\coloneq}',
+      r'\textsf{\corresponds}': r'\textsf{\corresponds}',
+      r'\textup{\Coloneqq}': r'\textup{\Coloneqq}',
+      r'\textmd{\eqcolon}': r'\textmd{\eqcolon}',
+      r'\hbox{\iddots}': r'\text{\iddots}',
+    }.entries) {
+      expect(normalizeCourseLatex(entry.key), entry.value, reason: entry.key);
+      expect(prepareHandwritingText('\$${entry.key}\$'), isNot(contains('≔')));
+      expect(prepareHandwritingText('\$${entry.key}\$'), isNot(contains('∲')));
     }
 
     for (final verb in [
@@ -158,15 +159,15 @@ void main() {
     );
     expect(
       normalizeCourseLatex('\\verb|\\coloneq\r\n\\coloneq'),
-      '\\verb|{\\coloneqq}\r\n{\\coloneqq}',
+      '\\verb|\\coloneq\r\n{\\coloneqq}',
     );
     expect(
       normalizeCourseLatex('\\verb|\\coloneq\r\\coloneq'),
-      '\\verb|{\\coloneqq}\r{\\coloneqq}',
+      '\\verb|\\coloneq\r{\\coloneqq}',
     );
     expect(
       normalizeCourseLatex('\\verb|\\coloneq\n\\coloneq'),
-      '\\verb|{\\coloneqq}\n{\\coloneqq}',
+      '\\verb|\\coloneq\n{\\coloneqq}',
     );
 
     // Adjacent ASCII letters stay separate and longer control words stay untouched

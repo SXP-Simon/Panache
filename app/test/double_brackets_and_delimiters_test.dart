@@ -2,6 +2,7 @@ import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/utils/course_latex.dart';
 import 'package:handwriting_app/utils/latex.dart';
+import 'package:handwriting_app/utils/markdown_literals.dart';
 import 'package:handwriting_app/utils/math_segments.dart';
 import 'package:handwriting_app/utils/prepare_text.dart';
 import 'package:handwriting_app/utils/unconverted_tex.dart';
@@ -223,7 +224,7 @@ void main() {
       prepareHandwritingText(
         '\\verb|\\llbracket|\r\n\$k\\llbracket X\\rrbracket\$',
       ),
-      '\\llbracket\nk〚X〛',
+      '${encodePreparedCode(r'\llbracket')}\nk〚X〛',
     );
     const crVerb =
         '\\verb*|\\llbracket\r\\left\\llbracket x \\right\\rrbracket';
