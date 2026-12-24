@@ -745,6 +745,41 @@ String _normalizeCourseLatex(
       cursor = end;
       continue;
     }
+    if (name == 'nmodels') {
+      out.write(r'\nvDash');
+      cursor = end;
+      continue;
+    }
+    if (name == 'mod') {
+      if (RegExp(
+        r'[ \t]*(?:\{|\\[A-Za-z]+|[^\s}])',
+      ).matchAsPrefix(source, end) != null) {
+        // flutter_math_fork's \mod macro emits two thin spaces (\,\,), producing "mod  m".
+        out.write(r'\allowbreak\mkern18mu{\rm mod}\,');
+        cursor = end;
+        continue;
+      }
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    if (name == 'not') {
+      final target = RegExp(
+        r'[ \t]*(?:\{[ \t]*\\(models|preceq|succeq)(?![A-Za-z])[ \t]*\}|\\(models|preceq|succeq)(?![A-Za-z]))',
+      ).matchAsPrefix(source, end);
+      if (target != null) {
+        final rel = target[1] ?? target[2]!;
+        out.write(
+          const {
+            'models': r'\nvDash',
+            'preceq': r'\npreceq',
+            'succeq': r'\nsucceq',
+          }[rel]!,
+        );
+        cursor = target.end;
+        continue;
+      }
+    }
     if (name == 'nonumber' || name == 'notag') {
       strippedDirective = true;
       cursor = end;

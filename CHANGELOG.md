@@ -83,6 +83,9 @@
 - **常用 STEM 数学算子与幂次括号清理**：在 `normalizeCourseLatex` 中将 `flutter_math_fork` 未内置的 23 个常见无参数学算子（反三角与双曲：`arccot`/`arcsec`/`arccsc`/`sech`/`csch`/`arcsinh`/`arccosh`/`arctanh`/`arccoth`/`arcsech`/`arccsch`/`arsinh`/`arcosh`/`artanh`/`arcoth`/`arsech`/`arcsch`；数论、向量微积分与分析：`sgn`/`lcm`/`rot`/`erf`/`erfc`/`supp`）规范化为 `\operatorname{...}`，同时在重写前跳过 `\verb` / `\verb*` 字面段并新增 `_guardOperatorNameArguments` 规避 `\operatorname` 后接重音（如 `\vec{F}`）、`\sqrt`、`\left`/`\right`、显式空白、`\\` 换行或连写算子时的 `greediness: 1` 解析失败；并在 `_multiscript` 中补齐 `cosec`/`tg`/`ctg`/`cotg`/`th`/`cth`/`sh`/`ch`/`arctg`/`arcctg`，避免 `\tg^2 x`、`\sh^2 x` 等出现多余括号。
 - **公式环境 `equation`/`equation*` 与编号标签**：补齐 `\begin{equation}` / `\begin{equation*}` 映射（含双反斜线复制识别），在 `normalizeCourseLatex` 中将 `\tag{...}` / `\tag*{...}` 转为带上下文间距的 `\text{(...)}` / `\text{...}`（转义内部未转义 `&` 防拆列），剥离 `\nonumber`、`\notag` 与 `\label{...}` 并跳过 `\verb`/`\verb*` 与 `\text` 等字面文本段；若剥离后公式为空（如独立 `$\nonumber$`、`$\label{eq:1}$` 或空 `equation`/`align`）则保留源码不变。同时在裸公式扫描中补齐 `\tag`/`\tag*` 参数识别。
 - **mathtools 小矩阵、星号对齐矩阵、文本条件分段与重叠下标**：支持 `psmallmatrix`/`bsmallmatrix`/`Bsmallmatrix`/`vsmallmatrix`/`Vsmallmatrix`、带可选 `[l|c|r]` 对齐参数的 `smallmatrix*` 与 `[pbBvV]?matrix*`、第二列为文本模式并支持内嵌 `$...$`/`\(...\)` 公式的 `cases*`/`dcases*`，以及 `\mathclap`/`\mathllap`/`\mathrlap`；行内单 `$` 定界符扫描追踪花括号与环境深度，避免拆分 `$\begin{dcases*} ... $x \ge 0$ ... \end{dcases*}$` 与 `$\text{当 $x>0$ 时}$`。非法列对齐选项与三列 `cases*` 保留源码回退。
+### 公式整理与 LaTeX 转换
+
+- **否定关系、同余间距与多词算子下标**：在公式标准化中新增 `\nmodels` / `\not\models`（`⊭`）、`\not\preceq`（`⋠`）与 `\not\succeq`（`⋡`）支持（并将 `\not` 纳入裸公式单参扫描，保留 `\text{...}`/`\verb` 原文）；修复 `\mod` 因连续细空格输出 `"mod  m"` 双空格的问题；放宽多词正体算子标签（如 `\operatorname*{arg\,max}`、`ess sup`、`lim inf`、`lim sup`）的无括号判断，并修正 `flutter_math_fork` 将 `\liminf_{n\to\infty} a_n` 等尾随下标错误包裹到整个算子外部的问题。
 
 ## v1.28.0 (2026-12-22)
 

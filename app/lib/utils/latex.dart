@@ -220,7 +220,7 @@ bool _isBare(String text) {
   }
   final rest = text
       .replaceAll(
-        RegExp(r'\\(?:text|mbox|hbox|operatorname|mathrm)\s*\{[^{}]*\}'),
+        RegExp(r'\\(?:text|mbox|hbox|operatorname\*?|mathrm)\s*\{[^{}]*\}'),
         ' ',
       )
       .replaceAll(RegExp(r'\\[a-zA-Z]+|\\.'), ' ')
@@ -431,6 +431,7 @@ int _commandArity(String name) {
     'mathsf',
     'mathtt',
     'operatorname',
+    'not',
     'tag',
     'bar',
     'overline',
@@ -544,6 +545,9 @@ int _commandEnd(String line, int end, String name, int arity, CompiledTexPackage
   if (name == 'tag') {
     final next = _spaces.matchAsPrefix(line, end)!.end;
     if (next < line.length && line[next] == '*') end = next + 1;
+  }
+  if (name == 'operatorname' && end < line.length && line[end] == '*') {
+    end++;
   }
   for (var i = 0; i < arity; i++) {
     final next = _spaces.matchAsPrefix(line, end)!.end;
@@ -665,10 +669,15 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       } else {
         final arity =
             conversion?.packages.commandArity(name) ?? _commandArity(name);
+        final paramStart =
+            name == 'operatorname' && end < line.length && line[end] == '*'
+            ? end + 1
+            : end;
         if (arity > 0 &&
-            RegExp(r'\s+[a-zA-Z]{2,}').matchAsPrefix(line, end) != null) {
-          writeOut(line.substring(start, end));
-          cursor = end;
+            RegExp(r'\s+[a-zA-Z]{2,}').matchAsPrefix(line, paramStart) !=
+                null) {
+          writeOut(line.substring(start, paramStart));
+          cursor = paramStart;
           prevConvertedEnd = -1;
           prevEndedWithAlphaWord = false;
           prevEndedWithScript = false;
