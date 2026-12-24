@@ -174,7 +174,7 @@ const _bigOperatorChars = '∑∏∐∫∬∭∮∯∰∲∳⋀⋁⋂⋃⨀⨁�
 final _afterCompactSlash = RegExp('(?<=[$_operandChars)}⟧]/)', unicode: true);
 final _beforeCompactSlash = RegExp(
   '/(?:[$_operandChars(√∛∜⟦$_bigOperatorChars]|'
-  r'\\(?:[dt]?frac|sqrt|[bx]?cancel)(?![A-Za-z]))',
+  r'\\(?:[dt]?frac|nicefrac|sfrac|sqrt|[bx]?cancel)(?![A-Za-z]))',
   unicode: true,
 );
 final _afterDenominator = RegExp('(?<=/[$_operandChars]*)', unicode: true);

@@ -391,6 +391,8 @@ int _commandArity(String name) {
     'frac',
     'dfrac',
     'tfrac',
+    'nicefrac',
+    'sfrac',
     'binom',
     'dbinom',
     'tbinom',
@@ -400,6 +402,7 @@ int _commandArity(String name) {
     'stackrel',
     'SI',
     'qty',
+    'unitfrac',
     'numrange',
     'SIlist',
     'qtylist',
@@ -558,7 +561,18 @@ int _commandEnd(String line, int end, String name, int arity, CompiledTexPackage
     final next = _spaces.matchAsPrefix(line, end)!.end;
     if (next < line.length && line[next] == '*') end = next + 1;
   }
-  if (name == 'sqrt' || name == 'rule') {
+  if (const {
+    'sqrt',
+    'rule',
+    'unit',
+    'unitfrac',
+    'nicefrac',
+    'sfrac',
+    'SI',
+    'qty',
+    'si',
+    'num',
+  }.contains(name)) {
     final next = _spaces.matchAsPrefix(line, end)!.end;
     if (next < line.length && line[next] == '[') {
       final optEnd = _argumentEnd(line, next);
@@ -753,8 +767,17 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       prevEndedWithScript = false;
     } else {
       final operand =
-          const {'frac', 'dfrac', 'tfrac', 'sqrt', 'cancel', 'bcancel', 'xcancel'}
-              .contains(name) ||
+          const {
+            'frac',
+            'dfrac',
+            'tfrac',
+            'nicefrac',
+            'sfrac',
+            'sqrt',
+            'cancel',
+            'bcancel',
+            'xcancel',
+          }.contains(name) ||
           ((scriptPart != null || name == 'tensor' || name == 'indices') &&
               (value.contains('^(') ||
                   value.contains('_(') ||
