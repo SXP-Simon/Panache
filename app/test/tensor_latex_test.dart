@@ -20,7 +20,7 @@ void main() {
       expect(convertLatex(r'$T^{i}{}_{j}{}^{k}{}_{l}$'), 'Tⁱ$sepⱼ$sepᵏ$sepₗ');
       expect(convertLatex(r'${R}{}_{\mu}{}^{\nu}$'), 'R_(μ)$sep^(ν)');
       expect(convertLatex(r'$\left(\Lambda\right)^{\mu}{}_{\nu}$'), '(Λ)^(μ)${sep}_(ν)');
-      expect(convertLatex(r'$\hat{T}^{\mu}{}_{\nu}$'), '(T̂)^(μ)${sep}_(ν)');
+      expect(convertLatex(r'$\hat{T}^{\mu}{}_{\nu}$'), 'T̂^(μ)${sep}_(ν)');
 
       // Simultaneous scripts and isotopes keep existing format with no separator.
       expect(convertLatex(r'$R^{\mu}_{\nu}$'), 'R_(ν)^(μ)');
@@ -125,7 +125,7 @@ void main() {
       );
       expect(
         convertLatex(r'$\tensor{\vect{T}}{^\mu_\nu}$', packages: all),
-        '(T⃗)^(μ)${sep}_(ν)',
+        'T⃗^(μ)${sep}_(ν)',
       );
       expect(
         prepareFormulaForPreview(

@@ -538,6 +538,48 @@ String? _mergeEmptyBasePrescript(
   );
 }
 
+(String, GreenNode)? _mergeEmptyBaseEvalBar(
+  GreenNode? current,
+  GreenNode? nextNode,
+  _Child child,
+) {
+  final leftRight = _unwrapSingleRow(current);
+  if (leftRight is! LeftRightNode ||
+      _symbol(leftRight.leftDelim ?? '').isNotEmpty ||
+      leftRight.middle.isNotEmpty ||
+      leftRight.body.length != 1) {
+    return null;
+  }
+  final right = _symbol(leftRight.rightDelim ?? '');
+  if (right != '|' && right != '||') return null;
+  final next = _unwrapSingleRow(nextNode);
+  if (next is! MultiscriptsNode ||
+      next.presub != null ||
+      next.presup != null ||
+      (next.sub == null && next.sup == null) ||
+      child(next.base).trim().isNotEmpty) {
+    return null;
+  }
+  final lower = next.sub == null ? '' : child(next.sub).trim();
+  final upper = next.sup == null ? '' : child(next.sup).trim();
+  if (lower.isEmpty && upper.isEmpty) return null;
+  final body = child(leftRight.body.single);
+  final protocol = _buildEvalProtocol(
+    body,
+    lower: lower,
+    upper: upper,
+    doubleBar: right == '||',
+  );
+  return (
+    protocol,
+    MultiscriptsNode(
+      base: EquationRowNode(children: [leftRight]),
+      sub: next.sub,
+      sup: next.sup,
+    ),
+  );
+}
+
 ({List<String> parts, List<GreenNode?> items}) _rowPartsWithItems(
   List<GreenNode?> items,
   _Child child,
@@ -545,6 +587,15 @@ String? _mergeEmptyBasePrescript(
   final parts = <String>[];
   final keptItems = <GreenNode?>[];
   for (var i = 0; i < items.length; i++) {
+    if (i + 1 < items.length) {
+      final evalNode = _mergeEmptyBaseEvalBar(items[i], items[i + 1], child);
+      if (evalNode != null) {
+        parts.add(evalNode.$1);
+        keptItems.add(evalNode.$2);
+        i++;
+        continue;
+      }
+    }
     final merged = _mergeEmptyBasePrescript(items, i, child);
     if (merged != null) {
       parts.add(merged);
