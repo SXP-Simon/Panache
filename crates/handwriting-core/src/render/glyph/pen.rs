@@ -10,6 +10,7 @@ mod brackets;
 mod calculus;
 mod corners;
 mod definitions;
+mod divisibility;
 mod forcing;
 pub(super) mod greek;
 mod inequalities;
