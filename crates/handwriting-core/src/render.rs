@@ -570,6 +570,7 @@ fn render_planes(
     glyphs.written_integrals = edition >= LayoutVersion::Fine29;
     glyphs.prime_scripts = prime_scripts;
     glyphs.baseline_superscripts = edition >= LayoutVersion::Fine30;
+    glyphs.matrix_row_baselines = edition >= LayoutVersion::Fine30;
     glyphs.slash_scripts = edition.slash_scripts();
     let canvas = if transparent {
         std::mem::take(&mut background)
