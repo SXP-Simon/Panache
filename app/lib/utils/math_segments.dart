@@ -1,4 +1,5 @@
 import 'markdown_literals.dart';
+import 'math_environment_latex.dart';
 import 'verb_literal.dart';
 
 class MathSegment {
@@ -344,7 +345,7 @@ final _spacingArgument = RegExp(
 final _slashRun = RegExp(r'\\+');
 final _controlToken = RegExp(r'[a-zA-Z{}|%&#$_,;:! ]');
 final _rowEnvironment = RegExp(
-  r'\\begin\{(?:equation\*?|aligned|align\*?|alignat\*?|alignedat|gather\*?|gathered|split|multline(?:d|\*?)|flalign\*?|cases\*?|dcases\*?|rcases\*?|[pbBvV]?(?:small)?matrix\*?|d?array|subarray)\}',
+  r'\\begin\{(?:equation\*?|aligned|align\*?|alignat\*?|alignedat|eqnarray\*?|gather\*?|gathered|split|multline(?:d|\*?)|flalign\*?|cases\*?|dcases\*?|rcases\*?|[pbBvV]?(?:small)?matrix\*?|d?array|subarray)\}',
 );
 final _copiedAlignedRow = RegExp(r'(?<!\\)\\{3}[ \t]+&');
 final _copiedSubscript = RegExp(
@@ -548,6 +549,15 @@ MathSegment? _segmentAt(
   if (enclosure != null) return _enclosure(text, start, start + enclosure.end);
   final env = _env.firstMatch(tail);
   if (env != null && env[1] == 'begin') return _environment(text, start, env);
+  if (env != null && env[1] == 'end' && env[2] == 'subequations') {
+    final end = start + env.end;
+    return MathSegment(
+      start,
+      end,
+      text.substring(start, end),
+      safeMathLiteral: true,
+    );
+  }
   final delimiter = _Delimiter.at(text, start);
   return delimiter == null
       ? null
@@ -717,12 +727,17 @@ int? _environmentEnd(String text, int contentStart, String name) {
   var end = contentStart;
   while (end < text.length) {
     if (text[end] == '%' && !_escaped(text, end)) {
-      final newline = text.indexOf('\n', end);
+      final newline = nextLineBreak(text, end);
       end = newline < 0 ? text.length : newline + 1;
       continue;
     }
     if (text.startsWith(r'\\', end)) {
       end += 2;
+      continue;
+    }
+    final verbEnd = skipProtectedVerbEnd(text, end);
+    if (verbEnd != null) {
+      end = verbEnd;
       continue;
     }
     final tag = text[end] == r'\'
@@ -754,6 +769,26 @@ int? _environmentEnd(String text, int contentStart, String name) {
 
 MathSegment _environment(String text, int start, RegExpMatch opening) {
   final name = opening[2]!;
+  if (name == 'subequations') {
+    final matched = matchValidSubequationsAt(text, start);
+    if (matched != null) {
+      return MathSegment(
+        start,
+        matched.openEnd,
+        text.substring(start, matched.openEnd),
+        safeMathLiteral: true,
+      );
+    }
+    final close = _environmentEnd(text, start + opening.end, name);
+    final end = close ?? text.length;
+    return MathSegment(
+      start,
+      end,
+      text.substring(start, end),
+      display: true,
+      safeMathLiteral: true,
+    );
+  }
   final close = _environmentEnd(text, start + opening.end, name);
   final end = close ?? text.length;
   final body = text.substring(start, end);
@@ -764,7 +799,7 @@ MathSegment _environment(String text, int start, RegExpMatch opening) {
     end,
     body,
     math: math,
-    display: true,
+    display: name != 'math',
     safeMathLiteral: !math,
   );
 }

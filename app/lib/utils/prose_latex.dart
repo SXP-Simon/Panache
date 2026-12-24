@@ -24,7 +24,7 @@ final _digitsOnly = RegExp(r'^\d+$');
 final _sectionNumber = RegExp(r'^\d+(?:\.\d+)*$');
 final _verbatimBegin = RegExp(r'\\begin\{(verbatim\*?|lstlisting|minted)\}');
 final _mathEnvBegin = RegExp(
-  r'\\begin\{(equation\*?|align\*?|gather\*?|multline\*?|flalign\*?)\}',
+  r'\\begin\{(subequations|equation\*?|eqnarray\*?|align\*?|gather\*?|multline\*?|flalign\*?)\}',
 );
 final _anyEnvToken = RegExp(r'\\(begin|end)\{([^{}]+)\}');
 final _diagramEnvBegin = RegExp(r'\\begin\{(?:circuitikz|tikzpicture)\}');
@@ -396,6 +396,7 @@ String _normalizeProseLatex(
   final lastCloseBrace = source.lastIndexOf('}');
   var cursor = 0;
   var segIdx = 0;
+  var subeqDepth = 0;
   while (segIdx < segments.length) {
     final seg = segments[segIdx];
     if (seg.end <= cursor) {
@@ -403,69 +404,81 @@ String _normalizeProseLatex(
       continue;
     }
     if (seg.start > cursor) {
-      // Check whether a prose wrapper (\url, \href, \footnote, \footnotetext)
-      // starts in the prose gap before seg.start and spans into/across seg.
-      final wrapper = _findSpanningProseWrapper(
-        source,
-        cursor,
-        seg.start,
-        lastCloseBrace: lastCloseBrace,
-        protectedSpans: protectedSpans,
-      );
-      if (wrapper != null) {
-        var endIdx = segIdx;
-        var maxEnd = wrapper.end;
-        var unsafe = false;
-        while (endIdx < segments.length &&
-            segments[endIdx].start < wrapper.end) {
-          final inner = segments[endIdx];
-          if (!wrapper.isLink && inner.math && inner.end > wrapper.end) {
-            unsafe = true;
-            break;
+      if (subeqDepth > 0) {
+        out.write(source.substring(cursor, seg.start));
+      } else {
+        // Check whether a prose wrapper (\url, \href, \footnote, \footnotetext)
+        // starts in the prose gap before seg.start and spans into/across seg.
+        final wrapper = _findSpanningProseWrapper(
+          source,
+          cursor,
+          seg.start,
+          lastCloseBrace: lastCloseBrace,
+          protectedSpans: protectedSpans,
+        );
+        if (wrapper != null) {
+          var endIdx = segIdx;
+          var maxEnd = wrapper.end;
+          var unsafe = false;
+          while (endIdx < segments.length &&
+              segments[endIdx].start < wrapper.end) {
+            final inner = segments[endIdx];
+            if (!wrapper.isLink && inner.math && inner.end > wrapper.end) {
+              unsafe = true;
+              break;
+            }
+            if (inner.end > maxEnd) maxEnd = inner.end;
+            endIdx++;
           }
-          if (inner.end > maxEnd) maxEnd = inner.end;
-          endIdx++;
-        }
-        if (!unsafe) {
-          out.write(
-            _rewriteProse(
-              source.substring(cursor, wrapper.end),
-              tags: tags,
-              docHasCjk: docHasCjk,
-              allowFootnotes: true,
-              depth: depth,
-              fullSource: source,
-              sliceOffset: cursor,
-            ),
-          );
-          if (maxEnd > wrapper.end) {
+          if (!unsafe) {
             out.write(
-              _normalizeProseLatex(
-                source.substring(wrapper.end, maxEnd),
-                outerTags: tags,
-                depth: depth + 1,
+              _rewriteProse(
+                source.substring(cursor, wrapper.end),
+                tags: tags,
+                docHasCjk: docHasCjk,
+                allowFootnotes: true,
+                depth: depth,
+                fullSource: source,
+                sliceOffset: cursor,
               ),
             );
+            if (maxEnd > wrapper.end) {
+              out.write(
+                _normalizeProseLatex(
+                  source.substring(wrapper.end, maxEnd),
+                  outerTags: tags,
+                  depth: depth + 1,
+                ),
+              );
+            }
+            cursor = maxEnd;
+            segIdx = endIdx;
+            continue;
           }
-          cursor = maxEnd;
-          segIdx = endIdx;
-          continue;
         }
+        out.write(
+          _rewriteProse(
+            source.substring(cursor, seg.start),
+            tags: tags,
+            docHasCjk: docHasCjk,
+            allowFootnotes: true,
+            depth: depth,
+            fullSource: source,
+            sliceOffset: cursor,
+          ),
+        );
       }
-      out.write(
-        _rewriteProse(
-          source.substring(cursor, seg.start),
-          tags: tags,
-          docHasCjk: docHasCjk,
-          allowFootnotes: true,
-          depth: depth,
-          fullSource: source,
-          sliceOffset: cursor,
-        ),
-      );
     }
     final emitStart = seg.start < cursor ? cursor : seg.start;
     final raw = source.substring(emitStart, seg.end);
+    if (!seg.math) {
+      if (raw.startsWith(r'\begin{subequations}') &&
+          !raw.endsWith(r'\end{subequations}')) {
+        subeqDepth++;
+      } else if (raw == r'\end{subequations}' && subeqDepth > 0) {
+        subeqDepth--;
+      }
+    }
     if (seg.start < cursor || !seg.math || _diagramEnvBegin.hasMatch(raw)) {
       out.write(raw);
     } else {

@@ -10,6 +10,7 @@ import 'derivative_latex.dart';
 import 'document_latex.dart';
 import 'latex_ast.dart';
 import 'linear_systems_latex.dart';
+import 'math_environment_latex.dart';
 import 'math_segments.dart';
 import 'physics_latex.dart';
 import 'preamble_latex.dart';
@@ -176,6 +177,7 @@ String? _formula(
 ]) {
   if (!withinMathBudget(source)) return null;
   source = normalizeTabularLatex(source);
+  source = normalizeMathEnvironments(source);
   // The upstream AST retains only one separator per edge. Keep formulas with
   // repeated rules verbatim rather than silently losing an augmented group.
   if (RegExp(
@@ -1042,16 +1044,21 @@ class _Conversion {
   }
 }
 
+final _emptyCompiledPackages = CompiledTexPackages.compile(const []);
+
 String _convertText(
   String text, [
   _Conversion? conversion,
   bool normalizeAlgorithms = true,
+  bool insideSubequations = false,
 ]) {
-  if (normalizeAlgorithms) {
-    text = normalizeAlgorithmLatex(text);
+  if (!insideSubequations) {
+    if (normalizeAlgorithms) {
+      text = normalizeAlgorithmLatex(text);
+    }
+    text = normalizeDocumentLatex(text);
+    text = normalizeProseLatex(text);
   }
-  text = normalizeDocumentLatex(text);
-  text = normalizeProseLatex(text);
   final out = StringBuffer();
   var lastOutChar = '';
   void writeOut(String chunk) {
@@ -1082,12 +1089,80 @@ String _convertText(
   final scanCommand = conversion == null || conversion.packages.isEmpty
       ? null
       : conversion.packages.bareCommandEnd;
-  for (final segment in scanMathSegments(text, packageCommandEnd: scanCommand)) {
-    writeOut(renderBareGap(text.substring(cursor, segment.start)));
+  final segments = scanMathSegments(text, packageCommandEnd: scanCommand);
+  for (var i = 0; i < segments.length; i++) {
+    final segment = segments[i];
+    final gap = text.substring(cursor, segment.start);
+    writeOut(
+      renderBareGap(
+        insideSubequations
+            ? stripEquationMetadata(gap, allowEmpty: true)
+            : gap,
+      ),
+    );
+    if (!insideSubequations &&
+        !segment.math &&
+        segment.body.startsWith(r'\begin{subequations}')) {
+      final matched = matchValidSubequationsAt(text, segment.start);
+      var closeIdx = -1;
+      if (matched != null) {
+        for (var j = i + 1; j < segments.length; j++) {
+          if (segments[j].start > matched.closeStart) break;
+          if (segments[j].start == matched.closeStart &&
+              segments[j].end == matched.closeEnd) {
+            closeIdx = j;
+            break;
+          }
+        }
+      }
+      if (matched != null && closeIdx != -1) {
+        final rawBlock = text.substring(segment.start, matched.closeEnd);
+        final inner = trimSubequationsInner(
+          text.substring(segment.end, matched.closeStart),
+        );
+        if (inner.trim().isEmpty) {
+          conversion?.fallback++;
+          writeOut(rawBlock);
+          cursor = matched.closeEnd;
+          i = closeIdx;
+          continue;
+        }
+        final tracker = conversion ?? _Conversion(_emptyCompiledPackages);
+        final savedConverted = tracker.converted;
+        final savedFallback = tracker.fallback;
+        final savedDiagLen = tracker.diagnostics.length;
+        final savedUsed = Set<String>.of(tracker.used);
+        final savedLinearState = tracker.linearSystemsState.clone();
+        final convertedInner = _convertText(inner, tracker, false, true);
+        if (convertedInner.trim().isEmpty ||
+            tracker.converted == savedConverted) {
+          if (conversion != null) {
+            conversion.converted = savedConverted;
+            conversion.fallback = savedFallback + 1;
+            conversion.diagnostics.length = savedDiagLen;
+            conversion.used
+              ..clear()
+              ..addAll(savedUsed);
+            conversion.linearSystemsState.restoreFrom(savedLinearState);
+          }
+          writeOut(rawBlock);
+          cursor = matched.closeEnd;
+          i = closeIdx;
+          continue;
+        }
+        writeOut(convertedInner);
+        cursor = matched.closeEnd;
+        i = closeIdx;
+        continue;
+      }
+    }
     final raw = text.substring(segment.start, segment.end);
     final String chunk;
     if (segment.math) {
-      chunk = renderFormula(segment.body) ?? raw;
+      final body = insideSubequations
+          ? stripEquationMetadata(segment.body)
+          : segment.body;
+      chunk = renderFormula(body) ?? raw;
     } else {
       final verb = matchVerbLiteral(raw, 0);
       chunk = verb != null && verb.end == raw.length ? verb.body : raw;
@@ -1098,6 +1173,13 @@ String _convertText(
     writeOut(chunk);
     cursor = segment.end;
   }
-  writeOut(renderBareGap(text.substring(cursor)));
+  final tail = text.substring(cursor);
+  writeOut(
+    renderBareGap(
+      insideSubequations
+          ? stripEquationMetadata(tail, allowEmpty: true)
+          : tail,
+    ),
+  );
   return out.toString();
 }

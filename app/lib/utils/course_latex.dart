@@ -2,6 +2,7 @@ import '../tex_packages/tex_package_syntax.dart';
 import 'derivation_latex.dart';
 import 'derivative_latex.dart';
 import 'linear_systems_latex.dart';
+import 'math_environment_latex.dart';
 import 'physics_latex.dart';
 import 'siunitx_latex.dart';
 import 'tabular_latex.dart';
@@ -400,7 +401,7 @@ final _styleDeclaration = RegExp(
 final _verbCommand = RegExp(r'(?<!\\)\\verb(?![A-Za-z])');
 final _tagCommandName = RegExp(r'\\([A-Za-z]+)');
 final _emptyResidue = RegExp(
-  r'\\(?:begin|end)\{(?:equation\*?|aligned|align\*?|gather\*?|gathered|split|multline\*?|flalign\*?)\}'
+  r'\\(?:begin|end)\{(?:subequations|equation\*?|eqnarray\*?|aligned|align\*?|gather\*?|gathered|split|multline\*?|flalign\*?)\}'
   r'|\\(?:mathrm|mathbf|mathit|mathsf|mathtt)\{\s*\}'
   r'|\\(?:displaystyle|textstyle|scriptstyle|scriptscriptstyle)(?![A-Za-z])'
   r'|\\(?:q?quad|enspace|thinspace|medspace|thickspace)(?![A-Za-z])'
@@ -940,6 +941,7 @@ String _normalizeCourseLatex(
   if (depth > _maxCourseLatexDepth) return source;
   if (depth == 0) {
     source = normalizeTabularLatex(source);
+    source = normalizeMathEnvironments(source);
     if (normalizeLinearSystems) {
       source = normalizeLinearSystemsLatex(source, state: linearSystemsState);
     }

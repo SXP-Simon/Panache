@@ -45,6 +45,7 @@ Rust 引擎负责分式、根式、上下标、重音、二维手写表格和纸
 - 普通矩阵和多行环境转为文本化结构，不保证复现 TeX 的所有对齐、字号和装饰效果。
 - 普通矩阵和多行环境转为文本化结构，不保证复现 TeX 的所有对齐、字号和装饰效果。`equation`/`equation*` 与 `\tag`/`\tag*` 会保留公式及可读编号（如 `(1)`），`\nonumber`/`\notag`/`\label{...}` 在有效公式内略去，独立出现时保留源码。
 - 支持 CTAN `systeme`（`\systeme`/`\systeme*`、`[sort]`、`@` 标注、`\sysdelim`、`\syssep`、`\sysautonum`、`\syssubstitute`）与 `spalign`（`\spalignmat`、`\spaligndet`、`\spalignaugmat`、`\spalignaugmatn`、`\spalignvec`、`\spalignsys`、`\spalignarray`、`\spaligndelims`）；仅对无非线性乘积/幂次/函数调用冲突的线性方程左端重排，文档级声明跨公式生效并在公式解析失败时回滚，单行独立声明不留空行，行列上限为 32。
+- 普通矩阵和多行环境转为文本化结构，不保证复现 TeX 的所有对齐、字号和装饰效果。`subequations` 方程组外层包装、`eqnarray`/`eqnarray*` 三列 `{rcl}` 推导（含 `\lefteqn{...}`）以及 `displaymath`/`math` 环境会转写为对应手写公式结构，其中有效方程组内的 `\label{...}`、`\nonumber`、`\notag` 会略去；超列数、空体、嵌套包装或未闭合结构保留源码，`\verb` 与代码字面量不受影响。
 - 带明确分隔线的独立 `array`、分布律转为可编辑表格结构，生成时按真实字形测量共同列宽及行基线，绘制二维手写单元格与分隔线。省略花括号的分数和外层 `boxed` 一并转写；过宽表格整体缩小、换页时不拆散单元格。表格结构标记与矩阵本来的方括号区分，生成时不绘制结构标记。
 - `\llbracket`/`\rrbracket` 转写输出 `〚`/`〛`（`U+301A`/`U+301B`），避免与内部 `⟦ ... ⟧` 结构标记冲突；支持 `\llangle`/`\rrangle` → `⟪`/`⟫`，并支持上述 4 个定界符及角引号 `\ulcorner`/`\urcorner`/`\llcorner`/`\lrcorner` 与 `\left`/`\middle`/`\right` 和 `\big`..`\Bigg`（含 `l`/`r`/`m` 变体）搭配。角引号 `⌜ ⌝ ⌞ ⌟` 的实际墨迹取决于所选纸张字体的字形覆盖。
 - `\begin{cases}` 以及 `\left\{` 包裹的 `aligned`/`alignedat`/`gathered` 和无分隔线 `array` 均转为两列 `⟦ cases: ... ⟧` 结构（`aligned` 含 2 个及以上 `&` 时保留第二条件列，无分隔线单列或三列以上 `array` 归一为两列，带分隔线时保留源码）。单元格内含有半开区间（如 `[0, 1)`、`(0, 1]`）等未配对括号、首尾空白或协议保留前缀时自动使用 JSON 引号保护。
