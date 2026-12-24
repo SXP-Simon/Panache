@@ -403,6 +403,7 @@ int _commandArity(String name) {
     'stackrel',
     'SI',
     'qty',
+    'Call',
     'unitfrac',
     'numrange',
     'SIlist',
@@ -472,6 +473,9 @@ int _commandArity(String name) {
     'si',
     'unit',
     'num',
+    'phase',
+    'smashoperator',
+    'textproc',
     'ang',
     'numlist',
     'numproduct',
@@ -536,6 +540,7 @@ const _bracedSiCommands = {
 };
 
 final _spaces = RegExp(r'\s*');
+final _bareAlphaCommand = RegExp(r'\\[a-zA-Z]+');
 int _commandEnd(String line, int end, String name, int arity, CompiledTexPackages? packages) {
   if (name == 'tensor') {
     final ctanEnd = ctanTensorCommandEnd(line, end);
@@ -559,6 +564,24 @@ int _commandEnd(String line, int end, String name, int arity, CompiledTexPackage
     }
     return _scriptsEnd(line, end);
   }
+  if (name == 'sideset') {
+    for (var i = 0; i < 2; i++) {
+      final next = _spaces.matchAsPrefix(line, end)!.end;
+      if (next >= line.length || line[next] != '{') return line.length;
+      final after = _argumentEnd(line, next);
+      if (after == next) return line.length;
+      end = after;
+    }
+    final next = _spaces.matchAsPrefix(line, end)!.end;
+    if (next < line.length && line[next] == '{') {
+      final after = _argumentEnd(line, next);
+      if (after > next) end = after;
+    } else {
+      final op = _bareAlphaCommand.matchAsPrefix(line, next);
+      if (op != null) end = op.end;
+    }
+    return _scriptsEnd(line, end);
+  }
   if (name == 'hspace') {
     final next = _spaces.matchAsPrefix(line, end)!.end;
     if (next < line.length && line[next] == '*') end = next + 1;
@@ -566,6 +589,7 @@ int _commandEnd(String line, int end, String name, int arity, CompiledTexPackage
   if (const {
     'sqrt',
     'rule',
+    'smashoperator',
     'unit',
     'unitfrac',
     'nicefrac',

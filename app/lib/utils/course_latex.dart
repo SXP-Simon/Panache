@@ -794,6 +794,36 @@ String? _zeroArgCourseMacro(String source, String name, int end) =>
       _ => null,
     };
 
+const _validSmashOpts = {'', 'l', 'r', 'lr', 'rl'};
+const _sidesetBigOps = {
+  'sum',
+  'prod',
+  'coprod',
+  'bigoplus',
+  'bigotimes',
+  'bigodot',
+  'biguplus',
+  'bigsqcup',
+  'bigcup',
+  'bigcap',
+  'bigvee',
+  'bigwedge',
+  'int',
+  'iint',
+  'iiint',
+  'iiiint',
+  'idotsint',
+  'oint',
+  'oiint',
+  'oiiint',
+  'ointclockwise',
+  'varointclockwise',
+  'ointctrclockwise',
+  'varointctrclockwise',
+};
+final _hSpace = RegExp(r'[ \t]*');
+final _alphaCmd = RegExp(r'\\[A-Za-z]+');
+
 String _wrapLimitOp(String source, int end, String op) =>
     _limitsAfterOp.matchAsPrefix(source, end) != null ||
             _scriptAfterOp.matchAsPrefix(source, end) != null
@@ -1063,6 +1093,114 @@ String _normalizeCourseLatex(
         out.write(command[0]);
         cursor = end;
       }
+      continue;
+    }
+    if (name == 'phase') {
+      final first = _argument(source, end);
+      final raw = first?.body.trim() ?? '';
+      if (first != null && raw.isNotEmpty && macroDepth < _maxCourseDepth) {
+        final inner = _normalizeCourseLatex(
+          raw,
+          enableReactionArrows: enableReactionArrows,
+          forPreview: forPreview,
+          depth: depth + 1,
+          macroDepth: macroDepth + 1,
+        );
+        final needsParens = _hasTopLevelAdditiveOp(inner);
+        out.write(
+          needsParens ? '{\\angle\\left($inner\\right)}' : '{\\angle{$inner}}',
+        );
+        cursor = first.end;
+        continue;
+      }
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    if (name == 'smashoperator') {
+      final opt = _optionalBracketArg(source, end);
+      if (!opt.present ||
+          (opt.valid && _validSmashOpts.contains(opt.body.trim()))) {
+        final body = _argument(source, opt.end);
+        if (body != null &&
+            body.body.trim().isNotEmpty &&
+            macroDepth < _maxCourseDepth) {
+          final inner = _normalizeCourseLatex(
+            body.body,
+            enableReactionArrows: enableReactionArrows,
+            forPreview: forPreview,
+            depth: depth + 1,
+            macroDepth: macroDepth + 1,
+          );
+          out.write('{$inner}');
+          cursor = body.end;
+          continue;
+        }
+      }
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    if (name == 'sideset') {
+      final expanded = macroDepth < _maxCourseDepth
+          ? _expandSideset(
+              source,
+              end,
+              enableReactionArrows: enableReactionArrows,
+              forPreview: forPreview,
+              depth: depth,
+              macroDepth: macroDepth + 1,
+            )
+          : null;
+      if (expanded != null) {
+        out.write(expanded.text);
+        cursor = expanded.end;
+        continue;
+      }
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    if (name == 'textproc') {
+      final first = _argument(source, end);
+      if (first != null && _isValidProcName(first.body)) {
+        out.write('{\\text{${first.body.trim()}}}');
+        cursor = first.end;
+        continue;
+      }
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    if (name == 'Call') {
+      final first = _argument(source, end);
+      if (first != null &&
+          _isValidProcName(first.body) &&
+          macroDepth < _maxCourseDepth) {
+        final second = _argument(source, first.end);
+        if (second != null) {
+          final procName = first.body.trim();
+          final argsRaw = second.body.trim();
+          final argsNorm = argsRaw.isEmpty
+              ? ''
+              : _normalizeCourseLatex(
+                  argsRaw,
+                  enableReactionArrows: enableReactionArrows,
+                  forPreview: forPreview,
+                  depth: depth + 1,
+                  macroDepth: macroDepth + 1,
+                );
+          out.write(
+            argsNorm.isEmpty
+                ? '{\\text{$procName}()}'
+                : '{\\text{$procName}\\left($argsNorm\\right)}',
+          );
+          cursor = second.end;
+          continue;
+        }
+      }
+      out.write(command[0]);
+      cursor = end;
       continue;
     }
     if (name == 'genfrac') {
@@ -1569,6 +1707,337 @@ String? _normalizeTextBody(
     cursor++;
   }
   return out.toString();
+}
+
+({bool present, bool valid, String body, int end}) _optionalBracketArg(
+  String source,
+  int offset,
+) {
+  final start = _hSpace.matchAsPrefix(source, offset)!.end;
+  if (start >= source.length || source[start] != '[') {
+    return (present: false, valid: true, body: '', end: start);
+  }
+  var braceDepth = 0;
+  var bracketDepth = 1;
+  for (var i = start + 1; i < source.length; i++) {
+    final c = source[i];
+    if (c == '\n' || c == '\r') {
+      return (present: true, valid: false, body: '', end: start);
+    }
+    if (c == r'\') {
+      i++;
+      continue;
+    }
+    if (c == '{') {
+      braceDepth++;
+    } else if (c == '}') {
+      if (braceDepth == 0) {
+        return (present: true, valid: false, body: '', end: start);
+      }
+      braceDepth--;
+    } else if (c == '[' && braceDepth == 0) {
+      bracketDepth++;
+    } else if (c == ']' && braceDepth == 0) {
+      bracketDepth--;
+      if (bracketDepth == 0) {
+        return (
+          present: true,
+          valid: true,
+          body: source.substring(start + 1, i),
+          end: i + 1,
+        );
+      }
+    }
+  }
+  return (present: true, valid: false, body: '', end: start);
+}
+
+bool _hasTopLevelAdditiveOp(String inner) {
+  var braceDepth = 0;
+  var parenDepth = 0;
+  var bracketDepth = 0;
+  var hasOperand = false;
+  var afterScript = false;
+  var i = 0;
+  while (i < inner.length) {
+    final c = inner[i];
+    if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+      i++;
+      continue;
+    }
+    if (c == r'\') {
+      final m = _commandPattern.matchAsPrefix(inner, i);
+      if (m == null) {
+        i++;
+        continue;
+      }
+      final name = m[1]!;
+      if (name == 'pm' || name == 'mp') {
+        if (braceDepth == 0 &&
+            parenDepth == 0 &&
+            bracketDepth == 0 &&
+            hasOperand &&
+            !afterScript) {
+          return true;
+        }
+        afterScript = false;
+      } else if (const {
+        ',',
+        ';',
+        ':',
+        ' ',
+        '!',
+        'quad',
+        'qquad',
+        'thinspace',
+        'medspace',
+        'thickspace',
+        'left',
+        'right',
+      }.contains(name)) {
+        // Ignore spacing and delimiter sizing tokens when tracking operands.
+      } else {
+        hasOperand = true;
+        afterScript = false;
+      }
+      i = m.end;
+      continue;
+    }
+    if (c == '{') {
+      braceDepth++;
+      afterScript = false;
+    } else if (c == '}') {
+      if (braceDepth > 0) braceDepth--;
+      hasOperand = true;
+      afterScript = false;
+    } else if (c == '(') {
+      parenDepth++;
+      afterScript = false;
+    } else if (c == ')') {
+      if (parenDepth > 0) parenDepth--;
+      hasOperand = true;
+      afterScript = false;
+    } else if (c == '[') {
+      bracketDepth++;
+      afterScript = false;
+    } else if (c == ']') {
+      if (bracketDepth > 0) bracketDepth--;
+      hasOperand = true;
+      afterScript = false;
+    } else if (c == '^' || c == '_') {
+      afterScript = true;
+    } else if (c == '+' || c == '-' || c == '−') {
+      if (braceDepth == 0 &&
+          parenDepth == 0 &&
+          bracketDepth == 0 &&
+          hasOperand &&
+          !afterScript) {
+        return true;
+      }
+      afterScript = false;
+    } else {
+      hasOperand = true;
+      afterScript = false;
+    }
+    i++;
+  }
+  return false;
+}
+
+({String text, int end})? _expandSideset(
+  String source,
+  int end, {
+  required bool enableReactionArrows,
+  required bool forPreview,
+  required int depth,
+  required int macroDepth,
+}) {
+  final pre = _argument(source, end);
+  if (pre == null) return null;
+  final post = _argument(source, pre.end);
+  if (post == null) return null;
+  final preNorm = _normalizeSidesetScripts(
+    pre.body,
+    enableReactionArrows: enableReactionArrows,
+    forPreview: forPreview,
+    depth: depth + 1,
+    macroDepth: macroDepth,
+  );
+  final postNorm = _normalizeSidesetScripts(
+    post.body,
+    enableReactionArrows: enableReactionArrows,
+    forPreview: forPreview,
+    depth: depth + 1,
+    macroDepth: macroDepth,
+  );
+  if (preNorm == null || postNorm == null) return null;
+
+  var opPos = post.end;
+  while (opPos < source.length && _whitespace.hasMatch(source[opPos])) {
+    opPos++;
+  }
+  if (opPos >= source.length) return null;
+
+  String opName;
+  int opEnd;
+  if (source[opPos] == '{') {
+    final opArg = _argument(source, opPos);
+    if (opArg == null) return null;
+    final trimmed = opArg.body.trim();
+    final m = _alphaCmd.matchAsPrefix(trimmed);
+    if (m == null || m.end != trimmed.length) return null;
+    opName = trimmed.substring(1);
+    opEnd = opArg.end;
+  } else {
+    final m = _alphaCmd.matchAsPrefix(source, opPos);
+    if (m == null) return null;
+    opName = m[0]!.substring(1);
+    opEnd = m.end;
+  }
+  if (!_sidesetBigOps.contains(opName)) return null;
+
+  final opTex = switch (opName) {
+    'ointclockwise' || 'varointclockwise' => r'\mathop{∲}',
+    'ointctrclockwise' || 'varointctrclockwise' => r'\mathop{∳}',
+    'iiiint' => r'\iint\!\iint',
+    'idotsint' => r'\int\!\cdots\!\int',
+    _ => '\\$opName',
+  };
+  final hasTrailing =
+      _limitsAfterOp.matchAsPrefix(source, opEnd) != null ||
+      _scriptAfterOp.matchAsPrefix(source, opEnd) != null;
+
+  final String text;
+  if (preNorm.isEmpty && postNorm.isEmpty) {
+    text =
+        _zeroArgCourseMacro(source, opName, opEnd) ??
+        (hasTrailing ? opTex : '{$opTex}');
+  } else if (preNorm.isEmpty) {
+    final core = '\\mathop{{{$opTex}$postNorm}}';
+    text = hasTrailing ? core : '{$core}';
+  } else {
+    final core = postNorm.isEmpty
+        ? '\\mathop{$opTex}'
+        : '\\mathop{{{$opTex}$postNorm}}';
+    text = hasTrailing ? '{}$preNorm$core' : '{{}$preNorm{$core}}';
+  }
+  return (text: text, end: opEnd);
+}
+
+String? _normalizeSidesetScripts(
+  String raw, {
+  required bool enableReactionArrows,
+  required bool forPreview,
+  required int depth,
+  required int macroDepth,
+}) {
+  String? sub;
+  String? sup;
+  var i = 0;
+  while (i < raw.length) {
+    while (i < raw.length && _whitespace.hasMatch(raw[i])) {
+      i++;
+    }
+    if (i >= raw.length) break;
+    final c = raw[i];
+    if (c == "'") {
+      if (sup != null) return null;
+      var count = 0;
+      while (i < raw.length && raw[i] == "'") {
+        count++;
+        i++;
+      }
+      if (count > 4) return null;
+      sup = switch (count) {
+        1 => r'\prime',
+        2 => '″',
+        3 => '‴',
+        _ => '⁗',
+      };
+      continue;
+    }
+    if (c == '_' || c == '^') {
+      final isSub = c == '_';
+      if (isSub ? sub != null : sup != null) return null;
+      i++;
+      while (i < raw.length && _whitespace.hasMatch(raw[i])) {
+        i++;
+      }
+      if (i >= raw.length) return null;
+      String token;
+      if (raw[i] == '{') {
+        final arg = _argument(raw, i);
+        if (arg == null) return null;
+        token = arg.body;
+        i = arg.end;
+      } else if (raw[i] == r'\') {
+        final m = _commandPattern.matchAsPrefix(raw, i);
+        if (m == null) return null;
+        token = m[0]!;
+        i = m.end;
+      } else {
+        final ch = raw[i];
+        if (ch == '}' || ch == '_' || ch == '^' || ch == '%') return null;
+        token = ch;
+        i++;
+      }
+      final norm = _normalizeCourseLatex(
+        token.trim(),
+        enableReactionArrows: enableReactionArrows,
+        forPreview: forPreview,
+        depth: depth,
+        macroDepth: macroDepth,
+      );
+      if (norm.trim().isEmpty) return null;
+      if (isSub) {
+        sub = norm;
+      } else {
+        sup = norm;
+      }
+      continue;
+    }
+    return null;
+  }
+  return [
+    if (sub != null) '_{$sub}',
+    if (sup != null) '^{$sup}',
+  ].join();
+}
+
+bool _isValidProcName(String raw) {
+  final name = raw.trim();
+  if (name.isEmpty || name.length > 128) return false;
+  var braceDepth = 0;
+  for (var i = 0; i < name.length; i++) {
+    final code = name.codeUnitAt(i);
+    if (code < 32 || code == 127) return false;
+    final c = name[i];
+    if (c == r'\') {
+      if (i + 1 >= name.length) return false;
+      final next = name[i + 1];
+      if (next != '_' && next != '&' && next != ' ') {
+        return false;
+      }
+      i++;
+      continue;
+    }
+    if (c == r'$' ||
+        c == '%' ||
+        c == '#' ||
+        c == '&' ||
+        c == '_' ||
+        c == '^' ||
+        c == '~') {
+      return false;
+    }
+    if (c == '{') {
+      braceDepth++;
+    } else if (c == '}') {
+      if (braceDepth == 0) return false;
+      braceDepth--;
+    }
+  }
+  return braceDepth == 0;
 }
 
 ({String? replacement, int end})? _normalizeGenfrac(
