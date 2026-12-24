@@ -4,6 +4,8 @@ use crate::{Error, Parameters, Result, text::Node};
 use image::{GrayImage, Luma};
 use std::collections::HashMap;
 mod circled;
+pub(crate) mod delimiters;
+pub(crate) use delimiters::contains_tall_delimiter_span;
 pub(super) mod flow;
 mod fraction;
 mod gesture;
@@ -130,7 +132,18 @@ pub(super) struct Glyphs<'a> {
     pub(super) written_harpoons: bool,
     pub(super) written_kappas: bool,
     pub(super) written_calculus: bool,
+    pub(super) outward_circuit_labels: bool,
+    pub(super) written_integrals: bool,
+    pub(super) written_fine30: bool,
+    pub(super) prime_scripts: bool,
+    pub(super) baseline_superscripts: bool,
+    pub(super) matrix_row_baselines: bool,
+    pub(super) tall_delimiters: bool,
     pub(super) slash_scripts: crate::text::SlashScripts,
+    pub(super) root_syntax: crate::text::RootSyntax,
+    pub(super) eval_syntax: crate::text::EvalSyntax,
+    pub(super) binom_syntax: crate::text::BinomSyntax,
+    pub(super) cancel_syntax: crate::text::CancelSyntax,
 }
 type Path = (Vec<(i32, i32)>, i32);
 pub(super) type PositionedGlyph = (Glyph, i32, i32);
@@ -158,7 +171,18 @@ impl<'a> Glyphs<'a> {
             written_harpoons: true,
             written_kappas: true,
             written_calculus: true,
-            slash_scripts: crate::text::SlashScripts::Denominator,
+            outward_circuit_labels: true,
+            written_integrals: true,
+            written_fine30: true,
+            prime_scripts: true,
+            baseline_superscripts: true,
+            matrix_row_baselines: true,
+            tall_delimiters: true,
+            slash_scripts: crate::text::SlashScripts::Symmetric,
+            root_syntax: crate::text::RootSyntax::General,
+            eval_syntax: crate::text::EvalSyntax::General,
+            binom_syntax: crate::text::BinomSyntax::General,
+            cancel_syntax: crate::text::CancelSyntax::General,
         }
     }
     pub(super) fn legacy_mask(&self) -> bool {
@@ -402,10 +426,21 @@ impl<'a> Glyphs<'a> {
             Node::Prescript { base, above, below } => {
                 self.prescript(base, above, below, size, depth)
             }
+            Node::EvalBar {
+                body,
+                lower,
+                upper,
+                double,
+            } => self.eval_bar(body, lower, upper, *double, size, depth),
+            Node::HorizontalBrace { over, body, label } => {
+                self.horizontal_brace(*over, body, label, size, depth)
+            }
+            Node::Cancel { body, style } => self.cancel(body, *style, size, depth),
             Node::Table(table) => self.table(table, size, depth + 1),
             Node::Circuit(circuit) => self.circuit(circuit, size, depth + 1),
             Node::Fraction(num, den) => self.fraction(num, den, size, depth),
             Node::Radical(body, index) => self.radical(body, index, size, depth),
+            Node::Binomial(upper, lower) => self.binomial(upper, lower, size, depth),
             Node::Scripts { upper, lower } => {
                 let base = self.glyph('x', size)?;
                 self.scripts(upper, lower, size, &base, depth)

@@ -25,6 +25,9 @@ const chemistryCourseCases = <String, String>{
   r'$\ce{1/2 O2}$': "½ O₂",
   r'$\ce{H2O <- H+ + OH-}$': "H₂O←H⁺+OH⁻",
   r'$\ce{A <-> B}$': "A↔B",
+  r'$\ce{C6H5-CHO}$': "C₆H₅-CHO",
+  r'$\ce{A=B}$': "A=B",
+  r'$\ce{A#B}$': "A≡B",
   r'离子 \ce{NH4+}。': "离子 NH₄⁺。",
   r'$\ce{^{14}_{6}C}$': '⟦ prescript: C ; above=14 ; below=6 ⟧',
   r'$\ce{^{235}_{92}U + ^{1}_{0}n -> ^{141}_{56}Ba + ^{92}_{36}Kr + 3^{1}_{0}n}$':
@@ -36,9 +39,12 @@ const chemistryCourseCases = <String, String>{
 };
 const chemistryUnsupportedCases = [
   r'$\ce{Fe^{II}}$',
-  r'$\ce{C6H5-CHO}$',
-  r'$\ce{A=B}$',
-  r'$\ce{A#B}$',
+  r'$\ce{A=}$',
+  r'$\ce{A#}$',
+  r'$\ce{=CH2}$',
+  r'$\ce{A==B}$',
+  r'$\ce{CH3--}$',
+  r'$\ce{^ .}$',
   r'$\ce{H2 ->[\Delta] H}$',
   r'$\ce{A <=>[H2O][OH-] B}$',
   r'$\ce{\unknown{formula}}$',
