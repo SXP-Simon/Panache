@@ -34,6 +34,8 @@
 
 - **带圈大算子、余积、杯帽积与元素映射手写补字**：针对随包字体缺失或轮廓为空白的 `⨁`（`\bigoplus`）、`⨂`（`\bigotimes`）、`⨀`（`\bigodot`）、`⨿`（`\amalg`）、`∐`（`\coprod`）、`⌣`（`\smile`）、`⌢`（`\frown`）、`↦`（`\mapsto`）与 `⟼`（`\longmapsto` 及直接 Unicode 输入），新增采样自所选主字体的 `MathPen` 手写笔路（保留主字体原生可见字形，支持工整与潦草笔势），并通过 `LayoutVersion::Fine29` 隔离旧精调稿布局键。
 
+- **斜体、严格与近似序关系手写补字**：针对随包手写字体普遍缺失的 `⩽`（`\leqslant`）、`⩾`（`\geqslant`）、`⪕`（`\eqslantless`）、`⪖`（`\eqslantgtr`）、`⪇`（`\lneq`/`\nleqslant`）、`⪈`（`\gneq`/`\ngeqslant`）、`⪅`（`\lessapprox`）、`⪆`（`\gtrapprox`）、`⪉`（`\lnapprox`）、`⪊`（`\gnapprox`）、`⪵`（`\precneqq`）、`⪶`（`\succneqq`）、`⪷`（`\precapprox`）、`⪸`（`\succapprox`）、`⪹`（`\precnapprox`）与 `⪺`（`\succnapprox`），新增采样自所选主字体的 `MathPen` 手写笔路（工整模式下按所选主字体判断：如主字体为 `霞鹜文楷` 则保留其原生 `⩽`/`⩾`，主字体为 `云烟体` 等缺字手写体时全部 16 个符号均直接手写补绘，避免回退印刷字体或留空；支持工整、潦草与模拟笔压），并通过 `LayoutVersion::Fine29` 隔离旧精调稿布局键。
+
 ## v1.28.0 (2026-12-22)
 
 ### 新手引导与实拍纸体验

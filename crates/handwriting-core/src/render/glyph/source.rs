@@ -90,6 +90,13 @@ impl Glyphs<'_> {
         {
             return Ok(glyph);
         }
+        if self.written_fine30
+            && let Some(glyph) =
+                self.pen
+                    .inequality_relation(self.book.primary(), c, size, gesture)?
+        {
+            return Ok(glyph);
+        }
         if self.written_harpoons && matches!(c, '⇌' | '⇋') {
             return self
                 .pen

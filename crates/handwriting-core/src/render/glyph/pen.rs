@@ -7,6 +7,7 @@ use image::GrayImage;
 mod brackets;
 mod calculus;
 pub(super) mod greek;
+mod inequalities;
 mod integrals;
 mod loose;
 mod operators;
