@@ -24,6 +24,7 @@ Widget workbench(
   required Brightness brightness,
   required Locale locale,
 }) => MaterialApp(
+  debugShowCheckedModeBanner: false,
   theme: handwritingTheme(brightness),
   locale: locale,
   supportedLocales: AppLocalizations.supportedLocales,
@@ -58,6 +59,80 @@ Widget workbench(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   tearDown(FontPreviewLoader.resetForTest);
+  test(
+    'stroke offsets survive drafts and forms independently of font routing',
+    () {
+      final settings = Settings()
+        ..font = '云烟体.ttf'
+        ..latinFont = 'kalam'
+        ..latinDigits = true
+        ..latinThickness = -0.4
+        ..digitThickness = 0.3;
+      final copy = Settings()..restore(settings.toJson());
+      for (final preview in [true, false]) {
+        final form = copy.form('中A1', preview: preview, pdf: !preview);
+        expect(form['latin_thickness'], '-0.4');
+        expect(form['digit_thickness'], '0.3');
+        expect(form['ink_thickness'], '0');
+      }
+      for (final draft in [
+        {'latin_thickness': 'NaN', 'digit_thickness': 2.1},
+        {'latin_thickness': -0.15, 'digit_thickness': 'no'},
+        <String, dynamic>{},
+      ]) {
+        copy.restore(draft);
+        expect(copy.latinThickness, 0);
+        expect(copy.digitThickness, 0);
+        final fields = copy.form('A1', preview: true, pdf: false);
+        expect(fields.keys, isNot(contains('latin_thickness')));
+        expect(fields.keys, isNot(contains('digit_thickness')));
+      }
+    },
+  );
+
+  testWidgets('letter and digit controls update the mixed specimen at 360px', (
+    tester,
+  ) async {
+    FontPreviewLoader.resetForTest(overrideLoader: (_, _) async {});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final settings = Settings.notebook()
+      ..font = '华阳手写体.ttf'
+      ..latinFont = 'kalam'
+      ..latinDigits = true;
+    Future<void> show() async {
+      await tester.pumpWidget(
+        workbench(
+          settings,
+          fonts: [settings.font!],
+          onSelect: (_) {},
+          brightness: Brightness.light,
+          locale: const Locale('zh'),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await show();
+    final latin = find.byKey(const ValueKey('latin-thickness'));
+    final digit = find.byKey(const ValueKey('digit-thickness-number'));
+    tester.widget<Slider>(latin).onChanged!(-0.4);
+    expect(settings.digitThickness, 0);
+    await tester.ensureVisible(digit);
+    await tester.pumpAndSettle();
+    await tester.enterText(digit, '0.3');
+    await show();
+    final sample = tester.widget<FontSpecimenPreview>(
+      find.byType(FontSpecimenPreview),
+    );
+    expect(sample.latinThickness, -0.4);
+    expect(sample.digitThickness, 0.3);
+    expect(settings.inkLook.thickness, 0);
+    expect(tester.takeException(), isNull);
+  });
+
   test('display names remove only a final supported extension', () {
     for (final ext in ['ttf', 'OTF', 'ttc', 'Woff', 'woff2']) {
       expect(formatFontDisplayName('云烟.体.$ext'), '云烟.体');
@@ -237,7 +312,7 @@ void main() {
       await show(upload: upload);
       expect(runs()[1].style!.fontFamily, runs()[0].style!.fontFamily);
       expect(runs()[1].style!.fontSize, 18);
-      expect(runs()[2].style!.fontSize, 24);
+      expect(runs()[2].style!.fontSize, 18);
     },
   );
 

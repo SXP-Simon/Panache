@@ -101,6 +101,7 @@ class Settings {
   String? font;
   String? latinFont;
   int latinScale = 100;
+  double latinThickness = 0, digitThickness = 0;
   bool latinDigits = false, firstLineIndent = false, monospaced = false;
   String? _paperPattern;
   bool transparentBackground = false;
@@ -150,6 +151,8 @@ class Settings {
     'font_option': font,
     'latin_font_option': latinFont,
     'latin_font_scale': latinScale,
+    'latin_thickness': latinThickness,
+    'digit_thickness': digitThickness,
     'digit_font': latinDigits ? 'latin' : 'primary',
     'first_line_indent': firstLineIndent,
     'monospaced': monospaced,
@@ -240,6 +243,10 @@ class Settings {
     final scale = '${json['latin_font_scale']}';
     latinScale = latinScaleParameter.accepts(scale) ? int.parse(scale) : 100;
     latinDigits = json['digit_font'] == 'latin';
+    double offset(String key) =>
+        double.parse(inkThicknessParameter.valueFromDraft(json[key]) ?? '0');
+    latinThickness = offset('latin_thickness');
+    digitThickness = offset('digit_thickness');
   }
 
   SettingsValidationIssue? firstIssue({bool hasBackground = false}) {
@@ -351,6 +358,8 @@ class Settings {
     'font_option': ?font,
     'latin_font_option': ?latinFont,
     'latin_font_scale': '$latinScale',
+    if (latinThickness != 0) 'latin_thickness': '$latinThickness',
+    if (digitThickness != 0) 'digit_thickness': '$digitThickness',
     'digit_font': latinDigits ? 'latin' : 'primary',
     'first_line_indent': '$firstLineIndent',
     'monospaced': '$monospaced',

@@ -58,16 +58,18 @@ class Parameter {
   }
 }
 
+const inkThicknessParameter = Parameter(
+  'ink_thickness',
+  '笔画粗细',
+  'Stroke thickness',
+  0,
+  minimum: -2,
+  maximum: 2,
+);
+
 const inkParameters = [
   Parameter('ink_opacity', '浓淡', 'Opacity', 100, maximum: 100),
-  Parameter(
-    'ink_thickness',
-    '笔画粗细',
-    'Stroke thickness',
-    0,
-    minimum: -2,
-    maximum: 2,
-  ),
+  inkThicknessParameter,
   Parameter('ink_softness', '边缘柔化', 'Edge softness', 0, maximum: 2),
 ];
 
