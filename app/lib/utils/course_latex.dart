@@ -4,6 +4,7 @@ import 'derivative_latex.dart';
 import 'linear_systems_latex.dart';
 import 'physics_latex.dart';
 import 'siunitx_latex.dart';
+import 'tabular_latex.dart';
 import 'tensor_latex.dart';
 import 'verb_literal.dart';
 
@@ -938,6 +939,7 @@ String _normalizeCourseLatex(
 }) {
   if (depth > _maxCourseLatexDepth) return source;
   if (depth == 0) {
+    source = normalizeTabularLatex(source);
     if (normalizeLinearSystems) {
       source = normalizeLinearSystemsLatex(source, state: linearSystemsState);
     }

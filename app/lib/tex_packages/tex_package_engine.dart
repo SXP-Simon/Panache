@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../utils/course_latex.dart';
 import '../utils/derivation_latex.dart';
+import '../utils/tabular_latex.dart';
 import '../utils/tensor_latex.dart';
 import 'tex_package.dart';
 import 'tex_package_operators.dart';
@@ -140,6 +141,8 @@ class _Expansion {
       source = out.toString();
       _budget(source.length);
     }
+    source = normalizeTabularLatex(source);
+    _budget(source.length);
     if (hasDerivationLatexConstruct(source)) {
       final preNormalized = tryNormalizeDerivationLatex(
         source,

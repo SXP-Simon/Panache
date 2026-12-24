@@ -11,6 +11,7 @@ import 'linear_systems_latex.dart';
 import 'math_segments.dart';
 import 'physics_latex.dart';
 import 'preamble_latex.dart';
+import 'tabular_latex.dart';
 import 'tensor_latex.dart';
 import 'verb_literal.dart';
 
@@ -171,6 +172,7 @@ String? _formula(
   bool normalizeLinearSystems = true,
 ]) {
   if (!withinMathBudget(source)) return null;
+  source = normalizeTabularLatex(source);
   // The upstream AST retains only one separator per edge. Keep formulas with
   // repeated rules verbatim rather than silently losing an augmented group.
   if (RegExp(
