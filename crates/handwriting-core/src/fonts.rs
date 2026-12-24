@@ -17,6 +17,7 @@ pub const FALLBACK_FONT_NAMES: [&str; 4] = [
 ];
 const CALLIGRAPHIC_CAPITALS: &str = "𝒜ℬ𝒞𝒟ℰℱ𝒢ℋℐ𝒥𝒦ℒℳ𝒩𝒪𝒫𝒬ℛ𝒮𝒯𝒰𝒱𝒲𝒳𝒴𝒵";
 const BLACKBOARD_CAPITALS: &str = "𝔸𝔹ℂ𝔻𝔼𝔽𝔾ℍ𝕀𝕁𝕂𝕃𝕄ℕ𝕆ℙℚℝ𝕊𝕋𝕌𝕍𝕎𝕏𝕐ℤ";
+pub(crate) const FRAKTUR_LETTERS: &str = "𝔄𝔅ℭ𝔇𝔈𝔉𝔊ℌℑ𝔍𝔎𝔏𝔐𝔑𝔒𝔓𝔔ℜ𝔖𝔗𝔘𝔙𝔚𝔛𝔜ℨ𝔞𝔟𝔠𝔡𝔢𝔣𝔤𝔥𝔦𝔧𝔨𝔩𝔪𝔫𝔬𝔭𝔮𝔯𝔰𝔱𝔲𝔳𝔴𝔵𝔶𝔷";
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -163,8 +164,13 @@ impl FontBook {
         })
     }
     pub fn load(bytes: &[u8]) -> Result<Arc<Font>> {
-        ttf_parser::Face::parse(bytes, 0).map_err(|e| Error::new("invalid_font", e.to_string()))?;
-        Font::from_bytes(bytes, FontSettings::default())
+        let face = ttf_parser::Face::parse(bytes, 0)
+            .map_err(|e| Error::new("invalid_font", e.to_string()))?;
+        let sanitized = has_conflicting_non_unicode_cmap(&face)
+            .then(|| strip_non_unicode_cmap_records(bytes))
+            .flatten();
+        let data = sanitized.as_deref().unwrap_or(bytes);
+        Font::from_bytes(data, FontSettings::default())
             .map(Arc::new)
             .map_err(|e| Error::new("invalid_font", e))
     }
@@ -257,6 +263,27 @@ impl FontBook {
             });
             fallbacks.push(font);
         }
+        if missing.iter().any(|c| FRAKTUR_LETTERS.contains(*c)) {
+            // 2026-12-23：随包字库缺少绝大多数哥特体字母；内部 OFL 子集补全大小写而不冷加载大字体。
+            static FRAKTUR: OnceLock<std::result::Result<Arc<Font>, String>> = OnceLock::new();
+            let font = FRAKTUR
+                .get_or_init(|| {
+                    Self::load(include_bytes!("../assets/PanacheMathFraktur.ttf"))
+                        .map_err(|error| error.to_string())
+                })
+                .as_ref()
+                .map(Arc::clone)
+                .map_err(|message| Error::new("invalid_font", message.clone()))?;
+            missing.retain(|c| {
+                if FRAKTUR_LETTERS.contains(*c) && visible_glyph(&font, *c) {
+                    coverage.insert(*c, fallbacks.len() + 1);
+                    false
+                } else {
+                    true
+                }
+            });
+            fallbacks.push(font);
+        }
         for name in FALLBACK_FONT_NAMES {
             if missing.is_empty() {
                 break;
@@ -297,6 +324,154 @@ impl FontBook {
     pub(crate) fn primary(&self) -> &Font {
         &self.fonts[0]
     }
+}
+
+// 2026-12-23：fontdue 遍历全部 cmap 子表；混入 MacRoman（pid=1, eid=0）记录的字体会把
+// 未覆盖的 U+0080..U+00FF 码位误映射到同字节字形（如 Å→≈、¬→¨）并绕过缺字回退。
+// 仅当非 Unicode 子表与 Unicode 子表存在非零映射冲突时剔除，保留无冲突字体（如李国夫手写体）的 file_hash。
+fn has_conflicting_non_unicode_cmap(face: &ttf_parser::Face<'_>) -> bool {
+    let Some(cmap) = face.tables().cmap else {
+        return false;
+    };
+    let mut unicode_subtables = Vec::new();
+    let mut non_unicode_subtables = Vec::new();
+    for sub in cmap.subtables {
+        if sub.is_unicode() {
+            unicode_subtables.push(sub);
+        } else {
+            non_unicode_subtables.push(sub);
+        }
+    }
+    if unicode_subtables.is_empty() || non_unicode_subtables.is_empty() {
+        return false;
+    }
+    let unicode_glyph = |cp: u32| -> Option<u16> {
+        let mut gid = None;
+        for sub in &unicode_subtables {
+            if let Some(id) = sub.glyph_index(cp).filter(|g| g.0 != 0) {
+                gid = Some(id.0);
+            }
+        }
+        gid
+    };
+    for sub in non_unicode_subtables {
+        if !matches!(
+            sub.format,
+            ttf_parser::cmap::Format::ByteEncodingTable(..)
+                | ttf_parser::cmap::Format::TrimmedTableMapping(..)
+        ) {
+            return true;
+        }
+        let mut conflict = false;
+        sub.codepoints(|cp| {
+            if conflict || char::from_u32(cp).is_none() {
+                return;
+            }
+            if let Some(gid) = sub.glyph_index(cp).filter(|g| g.0 != 0)
+                && unicode_glyph(cp) != Some(gid.0)
+            {
+                conflict = true;
+            }
+        });
+        if conflict {
+            return true;
+        }
+    }
+    false
+}
+
+// 按 ttf-parser 的 Subtable::is_unicode() 规则原地剔除非 Unicode 记录，保留全部子表偏移。
+fn strip_non_unicode_cmap_records(bytes: &[u8]) -> Option<Vec<u8>> {
+    fn read_u16(bytes: &[u8], off: usize) -> Option<u16> {
+        Some(u16::from_be_bytes(
+            bytes.get(off..off.checked_add(2)?)?.try_into().ok()?,
+        ))
+    }
+    fn read_u32(bytes: &[u8], off: usize) -> Option<u32> {
+        Some(u32::from_be_bytes(
+            bytes.get(off..off.checked_add(4)?)?.try_into().ok()?,
+        ))
+    }
+
+    let face_off = if bytes.starts_with(b"ttcf") {
+        let num_fonts = usize::try_from(read_u32(bytes, 8)?).ok()?;
+        if num_fonts == 0 {
+            return None;
+        }
+        let min_face_off = 12usize.checked_add(num_fonts.checked_mul(4)?)?;
+        let offset = usize::try_from(read_u32(bytes, 12)?).ok()?;
+        if offset < min_face_off {
+            return None;
+        }
+        offset
+    } else {
+        0
+    };
+    let num_tables = usize::from(read_u16(bytes, face_off.checked_add(4)?)?);
+    let dir_off = face_off.checked_add(12)?;
+    let dir_len = num_tables.checked_mul(16)?;
+    let dir_end = dir_off.checked_add(dir_len)?;
+    if dir_end > bytes.len() {
+        return None;
+    }
+
+    let mut cmap_span = None;
+    for i in 0..num_tables {
+        let entry = dir_off + i * 16;
+        if bytes.get(entry..entry + 4) == Some(b"cmap") {
+            if cmap_span.is_some() {
+                return None;
+            }
+            let offset = usize::try_from(read_u32(bytes, entry + 8)?).ok()?;
+            let length = usize::try_from(read_u32(bytes, entry + 12)?).ok()?;
+            let end = offset.checked_add(length)?;
+            if end > bytes.len() || length < 4 || (offset < dir_end && dir_off < end) {
+                return None;
+            }
+            cmap_span = Some((offset, length));
+        }
+    }
+    let (cmap_off, cmap_len) = cmap_span?;
+    let num_records = usize::from(read_u16(bytes, cmap_off + 2)?);
+    let records_end = 4usize.checked_add(num_records.checked_mul(8)?)?;
+    if records_end > cmap_len {
+        return None;
+    }
+
+    let mut kept: Vec<[u8; 8]> = Vec::with_capacity(num_records);
+    for i in 0..num_records {
+        let rec_off = cmap_off + 4 + i * 8;
+        let pid = read_u16(bytes, rec_off)?;
+        let eid = read_u16(bytes, rec_off + 2)?;
+        let sub_rel = usize::try_from(read_u32(bytes, rec_off + 4)?).ok()?;
+        let sub_format = sub_rel
+            .checked_add(2)
+            .filter(|&end| end <= cmap_len)
+            .and_then(|_| read_u16(bytes, cmap_off.checked_add(sub_rel)?));
+        let is_unicode = pid == 0
+            || (pid == 3 && eid == 1)
+            || (pid == 3 && eid == 10 && matches!(sub_format, Some(12 | 13)));
+        if is_unicode {
+            if sub_rel < records_end {
+                return None;
+            }
+            kept.push(bytes.get(rec_off..rec_off + 8)?.try_into().ok()?);
+        }
+    }
+    if kept.is_empty() || kept.len() == num_records {
+        return None;
+    }
+
+    let mut sanitized = bytes.to_vec();
+    sanitized[cmap_off + 2..cmap_off + 4].copy_from_slice(&(kept.len() as u16).to_be_bytes());
+    let mut write_at = cmap_off + 4;
+    for rec in kept {
+        sanitized[write_at..write_at + 8].copy_from_slice(&rec);
+        write_at += 8;
+    }
+    sanitized[write_at..cmap_off + records_end].fill(0);
+    ttf_parser::Face::parse(&sanitized, 0).ok()?;
+    Some(sanitized)
 }
 
 #[cfg(test)]
