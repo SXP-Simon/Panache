@@ -100,19 +100,19 @@
     "expected": "\\frac{\\partial{\\frac{x}{y}}}{\\partial{t}}+\\sin x"
   },
   {
-    "name": "preserve 0",
+    "name": "mixed pdv 2 vars",
     "source": "\\pdv{f}{x}{y}",
-    "expected": "\\pdv{f}{x}{y}"
+    "expected": "\\frac{\\partial^{2}{f}}{\\partial{x}\\partial{y}}"
   },
   {
-    "name": "preserve 1",
+    "name": "mixed pdv explicit order",
     "source": "\\pdv[2]{f}{x}{y}",
-    "expected": "\\pdv[2]{f}{x}{y}"
+    "expected": "\\frac{\\partial^{2}{f}}{\\partial{x}\\partial{y}}"
   },
   {
-    "name": "preserve 2",
+    "name": "mixed pdv nested abs",
     "source": "\\pdv{\\abs{x}}{x}{y}",
-    "expected": "\\pdv{\\abs{x}}{x}{y}"
+    "expected": "\\frac{\\partial^{2}{\\left|{x}\\right|}}{\\partial{x}\\partial{y}}"
   },
   {
     "name": "preserve 3",

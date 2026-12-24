@@ -16,10 +16,10 @@ void main() {
       r'$\genfrac{[}{]}{0pt}{}{n}{k}$': '⟦ bmatrix: n ; k ⟧',
       r'$\genfrac{\lbrack}{\rbrack}{0pt}{1}{n}{k}$': '⟦ bmatrix: n ; k ⟧',
       r'$\genfrac\{ \} {0pt} {} n k$': '⟦ Bmatrix: n ; k ⟧',
-      r'$\genfrac{(}{)}{0pt}{}{n}{k}$': 'C(n, k)',
-      r'$\genfrac{(}{)}{0pt}{0}{n}{k}$': 'C(n, k)',
-      r'${n \choose k}$': 'C(n, k)',
-      r'$\binom{n}{k}$': 'C(n, k)',
+      r'$\genfrac{(}{)}{0pt}{}{n}{k}$': '⟦ binom: n ; k ⟧',
+      r'$\genfrac{(}{)}{0pt}{0}{n}{k}$': '⟦ binom: n ; k ⟧',
+      r'${n \choose k}$': '⟦ binom: n ; k ⟧',
+      r'$\binom{n}{k}$': '⟦ binom: n ; k ⟧',
       r'${n \atop k}$': '⟦ matrix: n ; k ⟧',
       r'$\genfrac{}{}{0pt}{}{n}{k}$': '⟦ matrix: n ; k ⟧',
       r'$\genfrac{.}{.}{0pt}{}{n}{k}$': '⟦ matrix: n ; k ⟧',
@@ -78,7 +78,7 @@ void main() {
     );
     expect(
       convertLatex(r'$\genfrac{\{}{\}}{0pt}{}{\verb|}|}{k}$'),
-      '⟦ Bmatrix: } ; k ⟧',
+      '⟦ Bmatrix: "}" ; k ⟧',
     );
     // Regression: infix operators inside \genfrac numer/denom, \vert/\Vert, bare [ ].
     expect(

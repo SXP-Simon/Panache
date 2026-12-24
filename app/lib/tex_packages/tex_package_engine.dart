@@ -1,7 +1,9 @@
 import 'dart:convert';
 
 import '../utils/course_latex.dart';
+import '../utils/tensor_latex.dart';
 import 'tex_package.dart';
+import 'tex_package_operators.dart';
 import 'tex_package_syntax.dart';
 import 'tex_package_validator.dart';
 
@@ -54,6 +56,11 @@ class CompiledTexPackages {
   int? commandArity(String name) => macros[texCommand(name)]?.args ?? drawings[texCommand(name)]?.args;
   bool hasOptionalArg(String name) => (macros[texCommand(name)]?.optionalArgDefault ??
       drawings[texCommand(name)]?.optionalArgDefault) != null;
+  int? unbracedOperatorCallEnd(String source, int offset, String name) {
+    final macro = macros[texCommand(name)];
+    if (macro == null) return null;
+    return matchBuiltInOperatorCall(source, offset, macro)?.callEnd;
+  }
 
   String prepareFormulaForPreview(String formula) {
     try {
@@ -133,7 +140,7 @@ class _Expansion {
       _budget(source.length);
     }
     final expanded = expand(source, 0);
-    final output = render == null ? normalizeCourseLatex(expanded) : renderSlot(expanded);
+    final output = render == null ? normalizeCourseLatex(expanded, forPreview: true) : renderSlot(expanded);
     _budget(output.length);
     return output;
   }
@@ -234,7 +241,11 @@ class _Expansion {
         }
         final body = expand(arg.body, depth + 1);
         final reaction = '\\ce{$body}';
-        final normalized = normalizeCourseLatex(reaction, enableReactionArrows: true);
+        final normalized = normalizeCourseLatex(
+          reaction,
+          enableReactionArrows: true,
+          forPreview: render == null,
+        );
         if (normalized == reaction) _fail('invalid_chemistry', 'Unsupported chemical formula', command);
         writeRaw(source.substring(cursor, token.start));
         writeRaw(expand(normalized, depth + 1));
@@ -243,8 +254,45 @@ class _Expansion {
         continue;
       }
       if (command == nativePreviewCommand) continue;
+      if (command == r'\tensor') {
+        final macro = packages.macros[command];
+        if (macro != null &&
+            macro.args == 3 &&
+            macro.optionalArgDefault == null &&
+            packages.drawings[command] == null) {
+          final ctan = tryExpandCtanTensorAt(source, token.end);
+          if (ctan != null) {
+            tick();
+            writeRaw(source.substring(cursor, token.start));
+            writeExpanded(expand(ctan.output, depth + 1), ctan.end);
+            _budget(out.length);
+            cursor = ctan.end;
+            continue;
+          }
+        }
+      }
       final arity = packages.commandArity(command);
       if (arity == null) continue;
+      if (command == r'\expval' && arity == 1) {
+        final first = readTexArgument(source, token.end);
+        if (first != null &&
+            RegExp(r'\s*\{').matchAsPrefix(source, first.end) != null) {
+          final second = readTexArgument(source, first.end);
+          if (second == null ||
+              second.body.trim().isEmpty ||
+              RegExp(r'\s*\{').matchAsPrefix(source, second.end) != null) {
+            _fail('invalid_argument', r'Malformed multi-argument \expval', command);
+          }
+          tick();
+          out.write(source.substring(cursor, token.start));
+          out.write(
+            '\\expval{${expand(first.body, depth + 1)}}{${expand(second.body, depth + 1)}}',
+          );
+          _budget(out.length);
+          cursor = second.end;
+          continue;
+        }
+      }
       tick();
       used.add(command);
       final macro = packages.macros[command], drawing = packages.drawings[command];
@@ -261,10 +309,27 @@ class _Expansion {
       }
       while (args.length < arity) {
         final arg = readTexArgument(source, end);
-        if (arg == null) _fail('missing_argument', 'Expected a braced argument', command);
+        if (arg == null) {
+          if (macro != null && optional == null && args.isEmpty) {
+            final unbraced = matchBuiltInOperatorCall(source, end, macro);
+            if (unbraced != null) {
+              writeRaw(source.substring(cursor, token.start));
+              writeExpanded(
+                expand(unbraced.replacement, depth + 1),
+                unbraced.resumeAt,
+              );
+              _budget(out.length);
+              cursor = unbraced.resumeAt;
+              end = -1;
+              break;
+            }
+          }
+          _fail('missing_argument', 'Expected a braced argument', command);
+        }
         args.add(arg.body);
         end = arg.end;
       }
+      if (end < 0) continue;
       String fill(String template) => substitute(
         template,
         parameter,
