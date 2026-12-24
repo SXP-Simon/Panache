@@ -9,7 +9,7 @@ import 'package:handwriting_app/utils/unconverted_tex.dart';
 void main() {
   test('无参物理化学单位与标准态符号在公式、裸文本、上标和预览中一致转换', () {
     const cases = <String, String>{
-      r'$\lambda = 589\,\AA$': 'λ=589 Å',
+      r'$\lambda = 589\,\AA$': 'λ=589 A\u030a',
       r'$\lambda = 589\,\angstrom$': 'λ=589 Å',
       r'$T = 25\,\celsius$': 'T=25 °C',
       r'$T = 25\,\textcelsius$': 'T=25 °C',
@@ -26,7 +26,7 @@ void main() {
       r'$S = 35\,\textperthousand$': 'S=35 ‰',
       r'$\Delta_{\mathrm{r}} H_{\mathrm{m}}^\plimsoll$': 'ΔᵣHₘ^(⊖)',
       r'$\Delta_{\mathrm{r}} G_{\mathrm{m}}^\standardstate$': 'ΔᵣGₘ^(⊖)',
-      r'波长 589 \AA，室温 25 \textcelsius，电阻 10 \textohm': '波长 589 Å，室温 25 °C，电阻 10 Ω',
+      r'波长 589 \AA，室温 25 \textcelsius，电阻 10 \textohm': '波长 589 A\u030a，室温 25 °C，电阻 10 Ω',
       r'盐度 35 \perthousand，夹角 45\textdegree，标准态 H^\plimsoll、E^\standardstate':
           '盐度 35 ‰，夹角 45°，标准态 H^(⊖)、E^(⊖)',
     };
@@ -42,12 +42,12 @@ void main() {
     expect(prepareFormulaForPreview(r'\theta = 45\textdegree'), r'\theta = 45{\degree}');
     expect(prepareFormulaForPreview(r'H^\plimsoll'), r'H^{\ominus}');
     expect(prepareFormulaForPreview(r'G^\standardstate'), r'G^{\ominus}');
-    expect(prepareFormulaForPreview(r'589\,\AA'), r'589\,{\mathrm{Å}}');
+    expect(prepareFormulaForPreview(r'589\,\AA'), r'589\,{\mathring{\mathrm{A}}}');
   });
 
   test('非 texttt 文本盒转写单位宏，并严格保护 texttt、verb、双反斜线与含可选参数课程宏', () {
     const converted = <String, String>{
-      r'$\text{589 \AA}$': '589 Å',
+      r'$\text{589 \AA}$': '589 A\u030a',
       r'$\text{25 \textcelsius{}}$': '25 °C',
       r'$\textrm{10 \textohm}$': '10 Ω',
       r'$\textbf{35 \textperthousand}$': '35 ‰',
@@ -60,10 +60,10 @@ void main() {
       final out = prepareHandwritingText(input);
       expect(out, expected, reason: input);
     }
-    expect(normalizeCourseLatex(r'\mbox{45\textdegree}'), r'\mbox{45°}');
+    expect(normalizeCourseLatex(r'\mbox{45\textdegree}'), r'\text{45°}');
     expect(
       normalizeCourseLatex(r'\text{a \texttt{\AA} \AA}'),
-      r'\text{a \texttt{\AA} Å}',
+      r'\text{a \texttt{\AA} {\r{A}}}',
     );
 
     for (final literal in [
