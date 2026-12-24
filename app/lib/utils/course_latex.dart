@@ -1,4 +1,5 @@
 import '../tex_packages/tex_package_syntax.dart';
+import 'derivative_latex.dart';
 import 'physics_latex.dart';
 import 'siunitx_latex.dart';
 import 'tensor_latex.dart';
@@ -930,7 +931,19 @@ String _normalizeCourseLatex(
   if (depth > _maxCourseLatexDepth) return source;
   if (depth == 0) {
     source = normalizeTensorLatex(source);
-    source = normalizePhysicsLatex(source);
+    final hasDerivative = hasDerivativeLatexCommand(source);
+    if (!(hasDerivative && tryNormalizeDerivativeLatex(source) == null)) {
+      if (hasActivePhysicsLatexCommand(source)) {
+        final afterPhysics = normalizePhysicsLatex(source);
+        if (afterPhysics != source) {
+          source = hasDerivative
+              ? normalizeDerivativeLatex(afterPhysics)
+              : afterPhysics;
+        }
+      } else if (hasDerivative) {
+        source = normalizeDerivativeLatex(source);
+      }
+    }
   }
   source = _normalizeMathtoolsEnvironments(source, depth);
   final leftRights = _extendedDelimHint.hasMatch(source)

@@ -4,6 +4,7 @@ import '../tex_packages/tex_package.dart';
 import '../tex_packages/tex_package_engine.dart';
 import '../tex_packages/tex_package_syntax.dart';
 import 'course_latex.dart';
+import 'derivative_latex.dart';
 import 'latex_ast.dart';
 import 'math_segments.dart';
 import 'physics_latex.dart';
@@ -312,13 +313,37 @@ String _bareLine(
 }) {
   if (!withinMathBudget(line)) return line;
   // Keep all physics arguments in view before the generic token scanner.
-  if (!physicsNormalized &&
-      RegExp(
-        r'\\(?:dv|pdv|abs|norm|braket|expval|ketbra|mel|matrixel|comm|acomm|va|vb|vu)(?![A-Za-z])',
-      ).hasMatch(line)) {
-    final normalized = tryNormalizePhysicsLatex(line);
-    if (normalized == null) return line;
-    if (normalized != line) return _bareText(normalized, conversion, true);
+  if (!physicsNormalized) {
+    final hasActivePhysics = hasActivePhysicsLatexCommand(line);
+    final hasDerivative = hasDerivativeLatexCommand(line);
+    if (hasActivePhysics || hasDerivative) {
+      bool isOverridden(String name) =>
+          conversion?.packages.commandArity(name) != null;
+      if (hasDerivative &&
+          tryNormalizeDerivativeLatex(line, isOverridden: isOverridden) ==
+              null) {
+        return line;
+      }
+      var current = line;
+      if (hasActivePhysics) {
+        final afterPhysics = tryNormalizePhysicsLatex(line);
+        if (afterPhysics == null) return line;
+        current = afterPhysics;
+      }
+      final afterBoth = hasDerivative
+          ? tryNormalizeDerivativeLatex(current, isOverridden: isOverridden)
+          : current;
+      if (afterBoth == null) return line;
+      if (afterBoth != line) {
+        final result = _bareLine(
+          afterBoth,
+          hasNextLine: hasNextLine,
+          conversion: conversion,
+          physicsNormalized: true,
+        );
+        return result == afterBoth ? line : result;
+      }
+    }
   }
   if (_lineBreak.hasMatch(line)) {
     final prefix = line.replaceFirst(_lineBreak, '');
