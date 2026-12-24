@@ -191,7 +191,7 @@ void main() {
       expectValidFormula(r'\dd[3]\frac{1}{x}', 'd³(1)/(x)');
       expectValidFormula(r'\dd\frac{1}{x}', 'd(1)/(x)');
       expectValidFormula(r'\dd\vec{r}', 'dr⃗');
-      expectValidFormula(r'\kerop\limits_A(v)', '(ker)_(A)(v)');
+      expectValidFormula(r'\kerop\limits_A(v)', '⟦ stack: ker ; below=A ⟧(v)');
       expect(
         prepareFormulaForPreview(r'\Var X', packages: packages),
         r'\operatorname{Var}X',

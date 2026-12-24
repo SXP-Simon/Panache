@@ -1,9 +1,461 @@
 import '../tex_packages/tex_package_syntax.dart';
 import 'physics_latex.dart';
 import 'siunitx_latex.dart';
+import 'tensor_latex.dart';
+import 'verb_literal.dart';
 
-String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) {
-  source = normalizePhysicsLatex(source);
+const _maxTextBoxDepth = 16;
+final _textBoxCommand = RegExp(r'\\([A-Za-z]+|.)');
+final _needsTextBoxRewrite = RegExp(
+  r'\\(?:mbox|hbox|emph|textsl|textsc)(?![A-Za-z])',
+);
+const _preserveFirstArgCommands = {
+  'ce',
+  'si',
+  'unit',
+  'num',
+  'color',
+  'textcolor',
+  'colorbox',
+  'label',
+  'ref',
+  'eqref',
+  'cite',
+  'url',
+  'href',
+  'mathrm',
+  'mathit',
+  'mathbf',
+  'mathsf',
+  'mathtt',
+  'mathbb',
+  'mathcal',
+  'mathfrak',
+  'operatorname',
+  'begin',
+  'end',
+};
+const _preserveTwoArgCommands = {'SI', 'qty'};
+
+const _maxCourseLatexDepth = 64;
+const _maxCourseDepth = 16;
+final _commandPattern = RegExp(r'\\([A-Za-z]+|.)', dotAll: true);
+final _extendedDelimHint = RegExp(
+  r'\\(?:ll(?:bracket|angle|corner)|rr(?:bracket|angle)|u[lr]corner|lrcorner)|[⟦⟧〚〛⟪⟫⌜⌝⌞⌟]',
+);
+final _limitsAfterOp = RegExp(r'\s*\\(?:no)?limits(?![A-Za-z])');
+final _scriptAfterOp = RegExp(r'\s*[_^]');
+
+const _literalCommands = {
+  'text',
+  'textrm',
+  'textbf',
+  'textit',
+  'texttt',
+  'textnormal',
+  'textsf',
+  'textup',
+  'textmd',
+  'mbox',
+  'hbox',
+  'fbox',
+};
+const _delimSizingCommands = {
+  'big',
+  'Big',
+  'bigg',
+  'Bigg',
+  'bigl',
+  'Bigl',
+  'biggl',
+  'Biggl',
+  'bigr',
+  'Bigr',
+  'biggr',
+  'Biggr',
+  'bigm',
+  'Bigm',
+  'biggm',
+  'Biggm',
+};
+const _extendedDelimiters = {
+  r'\llbracket': r'{\llbracket}',
+  '⟦': r'{\llbracket}',
+  '〚': '{〚}',
+  r'\rrbracket': r'{\rrbracket}',
+  '⟧': r'{\rrbracket}',
+  '〛': '{〛}',
+  r'\llangle': '{⟪}',
+  '⟪': '{⟪}',
+  r'\rrangle': '{⟫}',
+  '⟫': '{⟫}',
+  r'\ulcorner': r'{\ulcorner}',
+  '⌜': r'{\ulcorner}',
+  r'\urcorner': r'{\urcorner}',
+  '⌝': r'{\urcorner}',
+  r'\llcorner': r'{\llcorner}',
+  '⌞': r'{\llcorner}',
+  r'\lrcorner': r'{\lrcorner}',
+  '⌟': r'{\lrcorner}',
+};
+const _standardDelimiters = {
+  '(',
+  r'\lparen',
+  ')',
+  r'\rparen',
+  '[',
+  r'\lbrack',
+  ']',
+  r'\rbrack',
+  r'\{',
+  r'\lbrace',
+  r'\}',
+  r'\rbrace',
+  r'\lfloor',
+  r'\rfloor',
+  '⌊',
+  '⌋',
+  r'\lceil',
+  r'\rceil',
+  '⌈',
+  '⌉',
+  r'\langle',
+  '⟨',
+  r'\rangle',
+  '⟩',
+  r'\lvert',
+  r'\rvert',
+  r'\lVert',
+  r'\rVert',
+  r'\lgroup',
+  r'\rgroup',
+  '⟮',
+  '⟯',
+  r'\lmoustache',
+  r'\rmoustache',
+  '⎰',
+  '⎱',
+  '/',
+  r'\backslash',
+  '|',
+  r'\vert',
+  r'\|',
+  r'\Vert',
+  r'\uparrow',
+  r'\Uparrow',
+  r'\downarrow',
+  r'\Downarrow',
+  r'\updownarrow',
+  r'\Updownarrow',
+};
+
+final _leadingSpace = RegExp(r'\s*');
+const _textMacroNames = {
+  'text',
+  'textrm',
+  'textbf',
+  'textit',
+  'texttt',
+  'textsf',
+  'textup',
+  'textnormal',
+  'mbox',
+  'hbox',
+};
+const _accentArgDisallowedCommands = {
+  'end',
+  'right',
+  'middle',
+  'left',
+  'begin',
+  'hline',
+  'hdashline',
+  'limits',
+  'nolimits',
+  'tag',
+};
+const _accentPrefixModifiers = {
+  'hat',
+  'widehat',
+  'bar',
+  'overline',
+  'underline',
+  'vec',
+  'overrightarrow',
+  'overleftarrow',
+  'overleftrightarrow',
+  'tilde',
+  'widetilde',
+  'dot',
+  'ddot',
+  'dddot',
+  'ddddot',
+  'mathring',
+  'r',
+  'breve',
+  'acute',
+  'grave',
+  'check',
+  'widecheck',
+  'mathrm',
+  'mathbf',
+  'mathit',
+  'mathcal',
+  'mathbb',
+  'mathfrak',
+  'mathsf',
+  'mathtt',
+  'boldsymbol',
+  'bm',
+};
+
+const _argCommands = {
+  'ce',
+  'num',
+  'si',
+  'unit',
+  'SI',
+  'qty',
+  'label',
+  'mathclap',
+  'mathllap',
+  'mathrlap',
+};
+
+final _spacingSuffix = RegExp(
+  r'(?:\\(?:q?quad|enspace|thinspace|medspace|thickspace|[,;: ])|~)\s*$',
+);
+final _spacingPrefix = RegExp(
+  r'^(?:\\(?:q?quad|enspace|thinspace|medspace|thickspace|[,;: ])|~)',
+);
+final _styleDeclaration = RegExp(
+  r'\\(?:displaystyle|textstyle|scriptstyle|scriptscriptstyle)(?![A-Za-z])',
+);
+final _verbCommand = RegExp(r'(?<!\\)\\verb(?![A-Za-z])');
+final _tagCommandName = RegExp(r'\\([A-Za-z]+)');
+final _emptyResidue = RegExp(
+  r'\\(?:begin|end)\{(?:equation\*?|aligned|align\*?|gather\*?|gathered|split|multline\*?|flalign\*?)\}'
+  r'|\\(?:mathrm|mathbf|mathit|mathsf|mathtt)\{\s*\}'
+  r'|\\(?:displaystyle|textstyle|scriptstyle|scriptscriptstyle)(?![A-Za-z])'
+  r'|\\(?:q?quad|enspace|thinspace|medspace|thickspace)(?![A-Za-z])'
+  r'|\\[,;:! ]|\\\\|(?<!\\)\\cr(?![A-Za-z])|[&~]',
+);
+
+int _skipTagMetadata(String source, int start) {
+  var pos = _skipWhitespace(source, start);
+  while (pos < source.length && source[pos] == r'\') {
+    final m = _tagCommandName.matchAsPrefix(source, pos);
+    if (m == null) break;
+    final name = m[1]!;
+    final end = m.end;
+    if (name == 'nonumber' || name == 'notag') {
+      pos = _skipWhitespace(source, end);
+      continue;
+    }
+    if (name == 'label') {
+      final arg = _argument(source, end);
+      if (arg != null && !_verbCommand.hasMatch(arg.body)) {
+        pos = _skipWhitespace(source, arg.end);
+        continue;
+      }
+    }
+    break;
+  }
+  return pos;
+}
+
+const _extendedMathOperators = {
+  'arccot',
+  'arcsec',
+  'arccsc',
+  'sech',
+  'csch',
+  'arcsinh',
+  'arccosh',
+  'arctanh',
+  'arccoth',
+  'arcsech',
+  'arccsch',
+  'arsinh',
+  'arcosh',
+  'artanh',
+  'arcoth',
+  'arsech',
+  'arcsch',
+  'sgn',
+  'lcm',
+  'rot',
+  'erf',
+  'erfc',
+  'supp',
+};
+
+final _singleToken = RegExp(
+  r'\\[A-Za-z]+|\\.|[^\s{}]',
+  dotAll: true,
+  unicode: true,
+);
+
+int _skipWhitespace(String source, int offset) {
+  while (offset < source.length && _whitespace.matchAsPrefix(source, offset) != null) {
+    offset++;
+  }
+  return offset;
+}
+
+int _consumeScripts(String source, int start) {
+  var cursor = start;
+  while (cursor < source.length) {
+    final op = _skipWhitespace(source, cursor);
+    if (op >= source.length || (source[op] != '^' && source[op] != '_')) {
+      break;
+    }
+    final argStart = _skipWhitespace(source, op + 1);
+    if (argStart >= source.length) break;
+    if (source[argStart] == '{') {
+      final group = _argument(source, argStart);
+      if (group == null) return start;
+      cursor = group.end;
+      continue;
+    }
+    final token = _singleToken.matchAsPrefix(source, argStart);
+    if (token == null) break;
+    cursor = token.end;
+  }
+  return cursor;
+}
+
+const _unitGreedinessAtomCommands = {
+  'vec',
+  'hat',
+  'bar',
+  'tilde',
+  'acute',
+  'grave',
+  'dot',
+  'ddot',
+  'breve',
+  'check',
+  'mathring',
+  'widehat',
+  'widetilde',
+  'widecheck',
+  'overrightarrow',
+  'overleftarrow',
+  'Overrightarrow',
+  'overleftrightarrow',
+  'overleftharpoon',
+  'overrightharpoon',
+  'overline',
+  'underline',
+  'overbrace',
+  'underbrace',
+  'sqrt',
+};
+
+const _unitGreedinessBoundaryCommands = {
+  'left',
+  'right',
+  'middle',
+  ..._delimSizingCommands,
+  ']',
+  ')',
+  ',',
+  ';',
+  ':',
+  '!',
+  ' ',
+  'quad',
+  'qquad',
+  'enspace',
+  'thinspace',
+  'medspace',
+  'thickspace',
+  'kern',
+  'mkern',
+  'hskip',
+  'mskip',
+  'hspace',
+  'end',
+  r'\',
+  'cr',
+  'newline',
+  'displaystyle',
+  'textstyle',
+  'scriptstyle',
+  'scriptscriptstyle',
+};
+
+const _unitGreedinessChainedCommands = {
+  'operatorname',
+  'begin',
+  'sin',
+  'cos',
+  'tan',
+  'cot',
+  'sec',
+  'csc',
+  'cosec',
+  'tg',
+  'ctg',
+  'cotg',
+  'sh',
+  'ch',
+  'th',
+  'cth',
+  'arcsin',
+  'arccos',
+  'arctan',
+  'arctg',
+  'arcctg',
+  'sinh',
+  'cosh',
+  'tanh',
+  'coth',
+  'exp',
+  'log',
+  'ln',
+  'lg',
+  'arg',
+  'deg',
+  'dim',
+  'det',
+  'gcd',
+  'hom',
+  'ker',
+  'Pr',
+  'lim',
+  'limsup',
+  'liminf',
+  'sup',
+  'inf',
+  'max',
+  'min',
+  'argmin',
+  'argmax',
+  'sum',
+  'prod',
+  'coprod',
+  'int',
+  'iint',
+  'iiint',
+  'oint',
+  'oiint',
+  'oiiint',
+};
+
+const _retainedLiteralOneArg = {
+  ...latexTextBoxCommands,
+  'ce',
+  'num',
+  'si',
+  'unit',
+};
+
+// flutter_math_fork parses \operatorname's trailing argument with greediness 1,
+// rejecting accents, \sqrt, \left, spacing, row breaks, and chained operators.
+String _guardOperatorNameArguments(String source, [int depth = 0]) {
+  if (depth > 16 || !source.contains(r'\operatorname')) return source;
   final out = StringBuffer();
   var cursor = 0;
   while (cursor < source.length) {
@@ -11,14 +463,562 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
       out.write(source[cursor++]);
       continue;
     }
-    final command = RegExp(r'^\\([A-Za-z]+|.)')
-        .firstMatch(source.substring(cursor));
+    final command = _commandPattern.matchAsPrefix(source, cursor);
     if (command == null) {
       out.write(source[cursor++]);
       continue;
     }
     final name = command[1]!;
-    final end = cursor + command[0]!.length;
+    final end = command.end;
+    if (name == 'verb') {
+      final verbEnd = skipProtectedVerbEnd(source, cursor);
+      if (verbEnd != null) {
+        out.write(source.substring(cursor, verbEnd));
+        cursor = verbEnd;
+        continue;
+      }
+      final first = _argument(source, end);
+      if (first != null) {
+        out.write(source.substring(cursor, first.end));
+        cursor = first.end;
+        continue;
+      }
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    if (_retainedLiteralOneArg.contains(name) || name == 'SI' || name == 'qty') {
+      final first = _argument(source, end);
+      if (first != null) {
+        final consumed = name == 'SI' || name == 'qty'
+            ? _argument(source, first.end)?.end ?? first.end
+            : first.end;
+        out.write(source.substring(cursor, consumed));
+        cursor = consumed;
+        continue;
+      }
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    if (name != 'operatorname' || (end < source.length && source[end] == '*')) {
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    final opArg = _argument(source, end);
+    if (opArg == null) {
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    final afterScripts = _consumeScripts(source, opArg.end);
+    out.write(source.substring(cursor, afterScripts));
+    final next = _skipWhitespace(source, afterScripts);
+    if (next >= source.length || source[next] != r'\') {
+      cursor = afterScripts;
+      continue;
+    }
+    final nextCmd = _commandPattern.matchAsPrefix(source, next);
+    if (nextCmd == null) {
+      cursor = afterScripts;
+      continue;
+    }
+    final nextName = nextCmd[1]!;
+    final nextCmdEnd = nextCmd.end;
+    if (_unitGreedinessAtomCommands.contains(nextName)) {
+      var atomArgStart = nextCmdEnd;
+      var unclosedOption = false;
+      if (nextName == 'sqrt') {
+        final opt = readTexArgument(source, atomArgStart, optional: true);
+        if (opt != null) {
+          atomArgStart = opt.end;
+        } else if (_skipWhitespace(source, atomArgStart) < source.length &&
+            source[_skipWhitespace(source, atomArgStart)] == '[') {
+          unclosedOption = true;
+        }
+      }
+      atomArgStart = _skipWhitespace(source, atomArgStart);
+      int? atomArgEnd;
+      if (!unclosedOption &&
+          atomArgStart < source.length &&
+          source[atomArgStart] == '{') {
+        atomArgEnd = _argument(source, atomArgStart)?.end;
+      } else if (!unclosedOption && atomArgStart < source.length) {
+        final token = _singleToken.matchAsPrefix(source, atomArgStart);
+        if (token != null) atomArgEnd = token.end;
+      }
+      if (atomArgEnd != null) {
+        final finalEnd = _consumeScripts(source, atomArgEnd);
+        final atomSlice = source.substring(next, finalEnd);
+        out.write('{${_guardOperatorNameArguments(atomSlice, depth + 1)}}');
+        cursor = finalEnd;
+        continue;
+      }
+    } else if (_unitGreedinessBoundaryCommands.contains(nextName)) {
+      out.write('{}');
+      cursor = next;
+      continue;
+    } else if (_unitGreedinessChainedCommands.contains(nextName)) {
+      out.write(r'{}\,');
+      cursor = next;
+      continue;
+    }
+    cursor = afterScripts;
+  }
+  return out.toString();
+}
+
+String? _zeroArgCourseMacro(String source, String name, int end) =>
+    switch (name) {
+      'ointclockwise' || 'varointclockwise' =>
+        _limitsAfterOp.matchAsPrefix(source, end) != null
+            ? r'\mathop{∲}'
+            : _scriptAfterOp.matchAsPrefix(source, end) != null
+            ? r'\mathop{∲}\nolimits'
+            : r'{\mathop{∲}\nolimits}',
+      'ointctrclockwise' || 'varointctrclockwise' =>
+        _limitsAfterOp.matchAsPrefix(source, end) != null
+            ? r'\mathop{∳}'
+            : _scriptAfterOp.matchAsPrefix(source, end) != null
+            ? r'\mathop{∳}\nolimits'
+            : r'{\mathop{∳}\nolimits}',
+      'iiiint' =>
+        _limitsAfterOp.matchAsPrefix(source, end) != null ||
+                _scriptAfterOp.matchAsPrefix(source, end) != null
+            ? r'\iint\!\iint'
+            : r'{\iint\!\iint}',
+      'idotsint' =>
+        _limitsAfterOp.matchAsPrefix(source, end) != null ||
+                _scriptAfterOp.matchAsPrefix(source, end) != null
+            ? r'\int\!\cdots\!\int'
+            : r'{\int\!\cdots\!\int}',
+      'coloneq' => r'{\coloneqq}',
+      'eqcolon' => r'{\eqqcolon}',
+      'Coloneqq' || 'Coloneq' => r'{\dblcolon=}',
+      'Eqqcolon' || 'Eqcolon' => r'{=\dblcolon}',
+      'colonapprox' => r'{:\approx}',
+      'Colonapprox' => r'{\dblcolon\approx}',
+      'colonsim' => r'{:\sim}',
+      'Colonsim' => r'{\dblcolon\sim}',
+      'corresponds' || 'wedgeq' => '{≙}',
+      'veeeq' => '{≚}',
+      'stareq' => '{≛}',
+      'eqdef' => r'{\triangleq}',
+      'origof' => '{⊶}',
+      'imageof' => '{⊷}',
+      'iddots' || 'adots' => '{⋰}',
+      'mapsfrom' || 'longmapsfrom' => '{↤}',
+      'leftsquigarrow' => '{⇜}',
+      'ncong' => r'{\not\cong}',
+      'napprox' => r'{\not\approx}',
+      'nsimeq' => r'{\not\simeq}',
+      'nequiv' => r'{\not\equiv}',
+      'Colon' => r'{\dblcolon}',
+      _ => null,
+    };
+
+final _unbracedAsciiLetter = RegExp(r'[ \t]*([A-Za-z])');
+
+const _frakturCapitals = [
+  '𝔄',
+  '𝔅',
+  'ℭ',
+  '𝔇',
+  '𝔈',
+  '𝔉',
+  '𝔊',
+  'ℌ',
+  'ℑ',
+  '𝔍',
+  '𝔎',
+  '𝔏',
+  '𝔐',
+  '𝔑',
+  '𝔒',
+  '𝔓',
+  '𝔔',
+  'ℜ',
+  '𝔖',
+  '𝔗',
+  '𝔘',
+  '𝔙',
+  '𝔚',
+  '𝔛',
+  '𝔜',
+  'ℨ',
+];
+
+bool isFrakturRune(int rune) =>
+    (rune >= 0x1d504 &&
+        rune <= 0x1d51c &&
+        rune != 0x1d506 &&
+        rune != 0x1d50b &&
+        rune != 0x1d50c &&
+        rune != 0x1d515) ||
+    (rune >= 0x1d51e && rune <= 0x1d537) ||
+    rune == 0x212d ||
+    rune == 0x210c ||
+    rune == 0x2111 ||
+    rune == 0x211c ||
+    rune == 0x2128;
+
+String frakturLetters(String value) {
+  if (value.isEmpty) {
+    throw const FormatException('Unsupported fraktur symbol');
+  }
+  final out = StringBuffer();
+  for (final rune in value.runes) {
+    if (rune >= 65 && rune <= 90) {
+      out.write(_frakturCapitals[rune - 65]);
+    } else if (rune >= 97 && rune <= 122) {
+      out.writeCharCode(0x1d51e + rune - 97);
+    } else if (isFrakturRune(rune)) {
+      out.writeCharCode(rune);
+    } else {
+      throw const FormatException('Unsupported fraktur symbol');
+    }
+  }
+  return out.toString();
+}
+
+bool _hasUnescapedPercentOrNewline(String value) {
+  for (var i = 0; i < value.length; i++) {
+    final ch = value[i];
+    if (ch == r'\') {
+      i++;
+      continue;
+    }
+    if (ch == '%' || ch == '\n' || ch == '\r') return true;
+  }
+  return false;
+}
+
+String normalizeCourseLatex(
+  String source, {
+  bool enableReactionArrows = false,
+  bool forPreview = false,
+}) => _normalizeCourseLatex(
+  source,
+  enableReactionArrows: enableReactionArrows,
+  forPreview: forPreview,
+);
+
+String _normalizeCourseLatex(
+  String source, {
+  bool enableReactionArrows = false,
+  bool forPreview = false,
+  int depth = 0,
+  int macroDepth = 0,
+}) {
+  if (depth > _maxCourseLatexDepth) return source;
+  if (depth == 0) {
+    source = normalizeTensorLatex(source);
+    source = normalizePhysicsLatex(source);
+  }
+  source = _normalizeMathtoolsEnvironments(source, depth);
+  final leftRights = _extendedDelimHint.hasMatch(source)
+      ? _scanLeftRights(source)
+      : const <int, _LeftRightMatch>{};
+  final out = StringBuffer();
+  var cursor = 0;
+  var strippedDirective = false;
+  while (cursor < source.length) {
+    if (source[cursor] != r'\') {
+      out.write(source[cursor++]);
+      continue;
+    }
+    final command = _commandPattern.matchAsPrefix(source, cursor);
+    if (command == null) {
+      out.write(source[cursor++]);
+      continue;
+    }
+    final name = command[1]!;
+    final end = command.end;
+    if (name == 'verb') {
+      final verbEnd = skipProtectedVerbEnd(source, cursor);
+      if (verbEnd != null) {
+        out.write(source.substring(cursor, verbEnd));
+        cursor = verbEnd;
+        continue;
+      }
+      final first = _argument(source, end);
+      if (first != null) {
+        out.write(source.substring(cursor, first.end));
+        cursor = first.end;
+        continue;
+      }
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    if (name == 'nmodels') {
+      out.write(r'\nvDash');
+      cursor = end;
+      continue;
+    }
+    if (name == 'mod') {
+      if (RegExp(
+        r'[ \t]*(?:\{|\\[A-Za-z]+|[^\s}])',
+      ).matchAsPrefix(source, end) != null) {
+        // flutter_math_fork's \mod macro emits two thin spaces (\,\,), producing "mod  m".
+        out.write(r'\allowbreak\mkern18mu{\rm mod}\,');
+        cursor = end;
+        continue;
+      }
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    if (name == 'not') {
+      final target = RegExp(
+        r'[ \t]*(?:\{[ \t]*\\(models|preceq|succeq)(?![A-Za-z])[ \t]*\}|\\(models|preceq|succeq)(?![A-Za-z]))',
+      ).matchAsPrefix(source, end);
+      if (target != null) {
+        final rel = target[1] ?? target[2]!;
+        out.write(
+          const {
+            'models': r'\nvDash',
+            'preceq': r'\npreceq',
+            'succeq': r'\nsucceq',
+          }[rel]!,
+        );
+        cursor = target.end;
+        continue;
+      }
+    }
+    if (name == 'nonumber' || name == 'notag') {
+      strippedDirective = true;
+      cursor = end;
+      continue;
+    }
+    if (name == 'tag') {
+      var argPos = _skipWhitespace(source, end);
+      var star = false;
+      if (argPos < source.length && source[argPos] == '*') {
+        star = true;
+        argPos++;
+      }
+      final tagArg = _argument(source, argPos);
+      if (tagArg == null || _verbCommand.hasMatch(tagArg.body)) {
+        out.write(command[0]);
+        cursor = end;
+        continue;
+      }
+      final safeTag = tagArg.body.replaceAllMapped(
+        RegExp(r'(\\.)|&', dotAll: true),
+        (x) => x[1] ?? r'\&',
+      );
+      final renderedTag = star ? '\\text{$safeTag}' : '\\text{($safeTag)}';
+      final prefix = out.toString();
+      final prefixNoStyles = prefix.replaceAll(_styleDeclaration, '');
+      final hasBefore =
+          prefixNoStyles.trim().isNotEmpty &&
+          !RegExp(
+            r'(?:\\begin\{[A-Za-z0-9*]+\}|\\\\|(?<!\\)\\cr|\{)\s*$',
+          ).hasMatch(prefixNoStyles);
+      final alreadySpaced = _spacingSuffix.hasMatch(prefixNoStyles);
+      final afterPos = _skipTagMetadata(source, tagArg.end);
+      final afterTail = source.substring(afterPos);
+      final hasAfter =
+          afterPos < source.length &&
+          !_spacingPrefix.hasMatch(afterTail) &&
+          !RegExp(
+            r'^(?:\\\\|(?<!\\)\\cr(?![A-Za-z])|\\end\{|\}|&)',
+          ).hasMatch(afterTail);
+      out.write(
+        '${hasBefore && !alreadySpaced ? r'\quad ' : ''}$renderedTag${hasAfter ? r'\quad ' : ''}',
+      );
+      cursor = tagArg.end;
+      continue;
+    }
+    if (latexTextBoxCommands.contains(name)) {
+      final first = _argument(source, end);
+      if (first != null) {
+        final body = _textMacroNames.contains(name)
+            ? _normalizeTextAccents(first.body)
+            : first.body;
+        final rewritten = _normalizeTextBox(name, body);
+        if (rewritten != null) {
+          out.write(rewritten);
+        } else if (body != first.body) {
+          out.write('\\$name{$body}');
+        } else {
+          out.write(source.substring(cursor, first.end));
+        }
+        cursor = first.end;
+      } else {
+        out.write(command[0]);
+        cursor = end;
+      }
+      continue;
+    }
+    if (_literalCommands.contains(name)) {
+      final first = _argument(source, end);
+      if (first != null) {
+        out.write(source.substring(cursor, first.end));
+        cursor = first.end;
+      } else {
+        out.write(command[0]);
+        cursor = end;
+      }
+      continue;
+    }
+    if (name == 'textfrak') {
+      final first = _argument(source, end);
+      if (first != null) {
+        if (macroDepth >= _maxCourseDepth ||
+            _hasUnescapedPercentOrNewline(first.body)) {
+          out.write(source.substring(cursor, first.end));
+        } else {
+          final inner = _normalizeCourseLatex(
+            first.body,
+            enableReactionArrows: enableReactionArrows,
+            forPreview: forPreview,
+            depth: depth + 1,
+            macroDepth: macroDepth + 1,
+          );
+          out.write('\\mathfrak{$inner}');
+        }
+        cursor = first.end;
+        continue;
+      }
+      final bare = _unbracedAsciiLetter.matchAsPrefix(source, end);
+      if (bare != null && macroDepth < _maxCourseDepth) {
+        out.write('\\mathfrak{${bare[1]!}}');
+        cursor = bare.end;
+        continue;
+      }
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    if (name == 'llangle' || name == 'rrangle') {
+      out.write(name == 'llangle' ? '{⟪}' : '{⟫}');
+      cursor = end;
+      continue;
+    }
+    if (_delimSizingCommands.contains(name)) {
+      final delim = _readDelimiterToken(source, end);
+      if (delim != null && delim.isExtended) {
+        out.write(delim.tex!);
+        cursor = delim.end;
+        continue;
+      }
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    if (name == 'left') {
+      final match = leftRights[cursor];
+      if (match != null) {
+        final hasExtended = match.left.isExtended ||
+            match.right.isExtended ||
+            match.middles.any((m) => m.delim.isExtended);
+        final parts = <String>[
+          for (final seg in match.segments)
+            _normalizeCourseLatex(
+              source.substring(seg.start, seg.end),
+              enableReactionArrows: enableReactionArrows,
+              forPreview: forPreview,
+              depth: depth + 1,
+              macroDepth: macroDepth,
+            ),
+        ];
+        if (hasExtended) {
+          out.write('{');
+          out.write(match.left.tex!);
+          out.write(parts[0]);
+          for (var i = 0; i < match.middles.length; i++) {
+            final midTex = match.middles[i].delim.tex!;
+            out.write(midTex.isEmpty ? '{}' : midTex);
+            out.write(parts[i + 1]);
+          }
+          out.write(match.right.tex!);
+          out.write('}');
+        } else {
+          out.write(source.substring(match.leftStart, match.left.end));
+          out.write(parts[0]);
+          for (var i = 0; i < match.middles.length; i++) {
+            final mid = match.middles[i];
+            out.write(source.substring(mid.cmdStart, mid.delim.end));
+            out.write(parts[i + 1]);
+          }
+          out.write(source.substring(match.rightStart, match.right.end));
+        }
+        cursor = match.right.end;
+        continue;
+      }
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    if (name == 'hspace') {
+      final star = RegExp(r'^\s*\*').firstMatch(source.substring(end));
+      if (star != null && _argument(source, end + star.end) != null) {
+        out.write(r'\hspace');
+        cursor = end + star.end;
+        continue;
+      }
+    }
+    if (name == 'AA') {
+      out.write(r'{\mathring{\mathrm{A}}}');
+      cursor = end;
+      continue;
+    }
+    if (name == 'aa') {
+      out.write(r'{\mathring{\mathrm{a}}}');
+      cursor = end;
+      continue;
+    }
+    if (name == 'r' || name == 'dddot' || name == 'ddddot') {
+      final arg = _singleOrBracedArgument(source, end);
+      if (arg == null) {
+        out.write(command[0]);
+        cursor = end;
+        continue;
+      }
+      if (macroDepth >= _maxCourseDepth) {
+        out.write(source.substring(cursor, arg.end));
+        cursor = arg.end;
+        continue;
+      }
+      final inner = _normalizeCourseLatex(
+        arg.body,
+        enableReactionArrows: enableReactionArrows,
+        forPreview: forPreview,
+        depth: depth + 1,
+        macroDepth: macroDepth + 1,
+      );
+      final replacement = switch (name) {
+        'r' => '\\mathring{\\mathrm{$inner}}',
+        'dddot' => forPreview
+            ? '\\overset{\\scriptscriptstyle\\cdots}{$inner}'
+            : '\\dot{\\ddot{$inner}}',
+        _ => forPreview
+            ? '\\overset{\\scriptscriptstyle\\cdots\\!\\cdot}{$inner}'
+            : '\\ddot{\\ddot{$inner}}',
+      };
+      out.write(replacement);
+      cursor = arg.end;
+      continue;
+    }
+    final zeroArg = _zeroArgCourseMacro(source, name, end);
+    if (zeroArg != null) {
+      out.write(zeroArg);
+      cursor = end;
+      continue;
+    }
+    if (_extendedMathOperators.contains(name)) {
+      out.write('\\operatorname{$name}');
+      cursor = end;
+      continue;
+    }
+    if (!_argCommands.contains(name)) {
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
     final first = _argument(source, end);
     if (first == null) {
       out.write(command[0]);
@@ -28,8 +1028,16 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
     var consumed = first.end;
     final String? replacement;
     switch (name) {
-      case 'text' || 'textrm' || 'textbf' || 'textit' || 'texttt' || 'verb':
+      case 'label':
+        if (!_verbCommand.hasMatch(first.body)) {
+          strippedDirective = true;
+          cursor = first.end;
+          continue;
+        }
         replacement = null;
+      case 'mathclap' || 'mathllap' || 'mathrlap':
+        replacement =
+            '{${_normalizeCourseLatex(first.body, enableReactionArrows: enableReactionArrows, forPreview: forPreview, depth: depth + 1, macroDepth: macroDepth + 1)}}';
       case 'ce':
         replacement = _chemicalFormula(first.body, enableReactionArrows);
       case 'num':
@@ -50,17 +1058,475 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
     out.write(replacement ?? source.substring(cursor, consumed));
     cursor = consumed;
   }
+  final normalized = out.toString();
+  if (strippedDirective) {
+    var residual = normalized;
+    String next;
+    do {
+      next = residual.replaceAll(_emptyResidue, '');
+      if (next == residual) break;
+      residual = next;
+    } while (true);
+    if (residual.trim().isEmpty) return source;
+  }
+  return depth == 0 ? _guardOperatorNameArguments(normalized) : normalized;
+}
+
+String? _normalizeTextBox(
+  String name,
+  String body, {
+  int depth = 0,
+  bool uppercase = false,
+  String? original,
+}) {
+  if (depth > _maxTextBoxDepth) return null;
+  final mapped = switch (name) {
+    'mbox' || 'hbox' => 'text',
+    'emph' || 'textsl' => 'textit',
+    'textsc' => 'textrm',
+    _ => name,
+  };
+  final applyUppercase =
+      name == 'textsc' ||
+      (uppercase && name != 'textnormal' && name != 'textrm' && name != 'texttt');
+  final inner = !applyUppercase && !_needsTextBoxRewrite.hasMatch(body)
+      ? body
+      : _normalizeTextBody(body, depth: depth, uppercase: applyUppercase);
+  if (inner == null) return null;
+  if (mapped == name && inner == body) return original;
+  return '\\$mapped{$inner}';
+}
+
+int? _findClosingInlineMath(String body, int start, {required bool display}) {
+  for (var i = start + (display ? 2 : 1); i < body.length; i++) {
+    final c = body[i];
+    if (!display && (c == '\n' || c == '\r')) return null;
+    if (c == r'\') {
+      final verbEnd = skipProtectedVerbEnd(body, i);
+      if (verbEnd != null) {
+        i = verbEnd - 1;
+        continue;
+      }
+      i++;
+      continue;
+    }
+    if (display) {
+      if (c == r'$' &&
+          i + 1 < body.length &&
+          body[i + 1] == r'$' &&
+          !isOddPrecedingBackslashes(body, i)) {
+        return i + 2;
+      }
+    } else if (c == r'$' &&
+        !isOddPrecedingBackslashes(body, i) &&
+        !(i + 1 < body.length && body[i + 1] == r'$')) {
+      return i + 1;
+    }
+  }
+  return null;
+}
+
+int _skipOptionalBracketArg(String source, int start) {
+  while (start < source.length && _whitespace.hasMatch(source[start])) {
+    start++;
+  }
+  if (start >= source.length || source[start] != '[') return start;
+  var depth = 1;
+  for (var i = start + 1; i < source.length; i++) {
+    if (source[i] == r'\') {
+      final verbEnd = skipProtectedVerbEnd(source, i);
+      if (verbEnd != null) {
+        i = verbEnd - 1;
+        continue;
+      }
+      i++;
+      continue;
+    }
+    if (source[i] == '[') depth++;
+    if (source[i] == ']' && --depth == 0) return i + 1;
+  }
+  return start;
+}
+
+String? _normalizeTextBody(
+  String body, {
+  required int depth,
+  required bool uppercase,
+}) {
+  final out = StringBuffer();
+  var cursor = 0;
+  while (cursor < body.length) {
+    final ch = body[cursor];
+    if (ch == r'\') {
+      final verbEnd = skipProtectedVerbEnd(body, cursor);
+      if (verbEnd != null) {
+        out.write(body.substring(cursor, verbEnd));
+        cursor = verbEnd;
+        continue;
+      }
+      if (cursor + 1 < body.length && body[cursor + 1] == '(') {
+        var end = cursor + 2;
+        var found = false;
+        while (end + 1 < body.length) {
+          if (body[end] == r'\') {
+            final nestedVerb = skipProtectedVerbEnd(body, end);
+            if (nestedVerb != null) {
+              end = nestedVerb;
+              continue;
+            }
+            if (body[end + 1] == ')' &&
+                !isOddPrecedingBackslashes(body, end)) {
+              end += 2;
+              found = true;
+              break;
+            }
+            end += 2;
+            continue;
+          }
+          end++;
+        }
+        if (found) {
+          out.write(body.substring(cursor, end));
+          cursor = end;
+          continue;
+        }
+      }
+      final command = _textBoxCommand.matchAsPrefix(body, cursor);
+      if (command != null) {
+        final cmdName = command[1]!;
+        final cmdEnd = command.end;
+        if (latexTextBoxCommands.contains(cmdName)) {
+          final arg = _argument(body, cmdEnd);
+          if (arg != null) {
+            final child = _normalizeTextBox(
+              cmdName,
+              arg.body,
+              depth: depth + 1,
+              uppercase: uppercase,
+              original: body.substring(cursor, arg.end),
+            );
+            if (child == null) return null;
+            out.write(child);
+            cursor = arg.end;
+            continue;
+          }
+        }
+        if (uppercase &&
+            (_preserveFirstArgCommands.contains(cmdName) ||
+                _preserveTwoArgCommands.contains(cmdName))) {
+          var preserveEnd = _skipOptionalBracketArg(body, cmdEnd);
+          final argCount = _preserveTwoArgCommands.contains(cmdName) ? 2 : 1;
+          for (var i = 0; i < argCount; i++) {
+            final arg = _argument(body, preserveEnd);
+            if (arg == null) break;
+            preserveEnd = arg.end;
+          }
+          if (preserveEnd > cmdEnd) {
+            out.write(body.substring(cursor, preserveEnd));
+            cursor = preserveEnd;
+            continue;
+          }
+        }
+        out.write(command[0]!);
+        cursor = cmdEnd;
+        continue;
+      }
+    } else if (ch == r'$') {
+      final isDisplay = cursor + 1 < body.length && body[cursor + 1] == r'$';
+      final close = _findClosingInlineMath(body, cursor, display: isDisplay);
+      if (close != null) {
+        out.write(body.substring(cursor, close));
+        cursor = close;
+        continue;
+      }
+    }
+    final codeUnit = ch.codeUnitAt(0);
+    if (uppercase && codeUnit >= 97 && codeUnit <= 122) {
+      out.writeCharCode(codeUnit - 32);
+    } else {
+      out.write(ch);
+    }
+    cursor++;
+  }
   return out.toString();
 }
 
+typedef _DelimiterToken = ({String? tex, bool isExtended, int end});
+typedef _MiddleToken = ({int cmdStart, _DelimiterToken delim});
+typedef _Span = ({int start, int end});
+typedef _LeftRightMatch = ({
+  int leftStart,
+  _DelimiterToken left,
+  List<_MiddleToken> middles,
+  List<_Span> segments,
+  int rightStart,
+  _DelimiterToken right,
+});
+
+_DelimiterToken? _classifyDelimiter(String token, int end) {
+  final extended = _extendedDelimiters[token];
+  if (extended != null) return (tex: extended, isExtended: true, end: end);
+  if (token == '.') return (tex: '', isExtended: false, end: end);
+  if (token == '<' || token == r'\lt') {
+    return (tex: r'{\langle}', isExtended: false, end: end);
+  }
+  if (token == '>' || token == r'\gt') {
+    return (tex: r'{\rangle}', isExtended: false, end: end);
+  }
+  if (_standardDelimiters.contains(token)) {
+    return (tex: '{$token}', isExtended: false, end: end);
+  }
+  return (tex: null, isExtended: false, end: end);
+}
+
+_DelimiterToken? _readDelimiterToken(String source, int start) {
+  var pos = start;
+  while (pos < source.length && _whitespace.hasMatch(source[pos])) {
+    pos++;
+  }
+  if (pos >= source.length) return null;
+  if (source[pos] == '{') {
+    final arg = _argument(source, pos);
+    if (arg == null) return null;
+    final trimmed = arg.body.trim();
+    if (trimmed.isEmpty) return (tex: null, isExtended: false, end: arg.end);
+    final cmd = _commandPattern.matchAsPrefix(trimmed, 0);
+    if (cmd != null) {
+      return cmd.end == trimmed.length
+          ? _classifyDelimiter(cmd[0]!, arg.end)
+          : (tex: null, isExtended: false, end: arg.end);
+    }
+    final runes = trimmed.runes;
+    if (runes.length != 1) return (tex: null, isExtended: false, end: arg.end);
+    return _classifyDelimiter(String.fromCharCode(runes.first), arg.end);
+  }
+  if (source[pos] == r'\') {
+    final cmd = _commandPattern.matchAsPrefix(source, pos);
+    if (cmd == null) return null;
+    return _classifyDelimiter(cmd[0]!, cmd.end);
+  }
+  final rune = source.substring(pos).runes.first;
+  final ch = String.fromCharCode(rune);
+  return _classifyDelimiter(ch, pos + ch.length);
+}
+
+class _OpenLeft {
+  _OpenLeft(this.leftStart, this.left, this.braceDepth, this.segStart);
+  final int leftStart;
+  final _DelimiterToken? left;
+  final int braceDepth;
+  int segStart;
+  bool invalid = false;
+  final middles = <_MiddleToken>[];
+  final segments = <_Span>[];
+}
+
+// Single O(N) pass matching \left...\middle...\right pairs outside \verb and text arguments.
+Map<int, _LeftRightMatch> _scanLeftRights(String source) {
+  final matches = <int, _LeftRightMatch>{};
+  final stack = <_OpenLeft>[];
+  var braceDepth = 0;
+  var pos = 0;
+  while (pos < source.length) {
+    final ch = source[pos];
+    if (ch == '{') {
+      braceDepth++;
+      pos++;
+      continue;
+    }
+    if (ch == '}') {
+      while (stack.isNotEmpty && stack.last.braceDepth >= braceDepth) {
+        stack.removeLast();
+      }
+      if (braceDepth > 0) braceDepth--;
+      pos++;
+      continue;
+    }
+    if (ch != r'\') {
+      pos++;
+      continue;
+    }
+    final cmd = _commandPattern.matchAsPrefix(source, pos);
+    if (cmd == null) {
+      pos++;
+      continue;
+    }
+    final name = cmd[1]!;
+    final cmdEnd = cmd.end;
+    if (name == 'verb') {
+      pos = skipProtectedVerbEnd(source, pos) ?? cmdEnd;
+      continue;
+    }
+    if (_literalCommands.contains(name)) {
+      pos = _argument(source, cmdEnd)?.end ?? cmdEnd;
+      continue;
+    }
+    if (name == 'left') {
+      final delim = _readDelimiterToken(source, cmdEnd);
+      if (delim == null) {
+        stack.add(_OpenLeft(pos, null, braceDepth, cmdEnd)..invalid = true);
+        pos = cmdEnd;
+      } else {
+        final open = _OpenLeft(pos, delim, braceDepth, delim.end);
+        if (delim.tex == null) open.invalid = true;
+        stack.add(open);
+        pos = delim.end;
+      }
+      continue;
+    }
+    if (name == 'middle') {
+      final delim = _readDelimiterToken(source, cmdEnd);
+      if (stack.isNotEmpty) {
+        final top = stack.last;
+        if (top.braceDepth != braceDepth || delim == null || delim.tex == null) {
+          top.invalid = true;
+        } else if (!top.invalid) {
+          top.segments.add((start: top.segStart, end: pos));
+          top.middles.add((cmdStart: pos, delim: delim));
+          top.segStart = delim.end;
+        }
+      }
+      pos = delim?.end ?? cmdEnd;
+      continue;
+    }
+    if (name == 'right') {
+      final delim = _readDelimiterToken(source, cmdEnd);
+      if (stack.isNotEmpty && stack.last.braceDepth == braceDepth) {
+        final open = stack.removeLast();
+        if (!open.invalid &&
+            open.left != null &&
+            open.left!.tex != null &&
+            delim != null &&
+            delim.tex != null) {
+          open.segments.add((start: open.segStart, end: pos));
+          matches[open.leftStart] = (
+            leftStart: open.leftStart,
+            left: open.left!,
+            middles: open.middles,
+            segments: open.segments,
+            rightStart: pos,
+            right: delim,
+          );
+        }
+      }
+      pos = delim?.end ?? cmdEnd;
+      continue;
+    }
+    pos = cmdEnd;
+  }
+  return matches;
+}
+
+String _normalizeTextAccents(String text, [int depth = 0]) {
+  if (depth > 32 || !text.contains(r'\')) return text;
+  final out = StringBuffer();
+  var cursor = 0;
+  var changed = false;
+  while (cursor < text.length) {
+    if (text[cursor] != r'\') {
+      out.write(text[cursor++]);
+      continue;
+    }
+    final command = _commandPattern.matchAsPrefix(text, cursor);
+    if (command == null) {
+      out.write(text[cursor++]);
+      continue;
+    }
+    final name = command[1]!;
+    if (name == r'\') {
+      out.write(command[0]);
+      cursor = command.end;
+      continue;
+    }
+    if (name == 'verb') {
+      final verbEnd = skipProtectedVerbEnd(text, cursor);
+      if (verbEnd != null) {
+        out.write(text.substring(cursor, verbEnd));
+        cursor = verbEnd;
+        continue;
+      }
+    }
+    if (name == 'AA') {
+      out.write(r'{\r{A}}');
+      changed = true;
+      cursor = command.end;
+      continue;
+    }
+    if (name == 'aa') {
+      out.write(r'{\r{a}}');
+      changed = true;
+      cursor = command.end;
+      continue;
+    }
+    if (_textMacroNames.contains(name)) {
+      final nested = _argument(text, command.end);
+      if (nested != null) {
+        final inner = _normalizeTextAccents(nested.body, depth + 1);
+        if (inner != nested.body) changed = true;
+        out.write('\\$name{$inner}');
+        cursor = nested.end;
+        continue;
+      }
+    }
+    out.write(command[0]);
+    cursor = command.end;
+  }
+  return changed ? out.toString() : text;
+}
+
+({String body, int end})? _singleOrBracedArgument(
+  String source,
+  int start, [
+  int chainDepth = 0,
+]) {
+  final pos = _leadingSpace.matchAsPrefix(source, start)!.end;
+  if (pos >= source.length) return null;
+  final char = source[pos];
+  if (char == '{') return _argument(source, pos);
+  if (char == r'\') {
+    final command = _commandPattern.matchAsPrefix(source, pos);
+    if (command == null) return null;
+    final name = command[1]!;
+    if (name.length == 1 && !RegExp(r'[A-Za-z]').hasMatch(name)) {
+      return null;
+    }
+    if (_accentArgDisallowedCommands.contains(name)) return null;
+    if (_accentPrefixModifiers.contains(name) && chainDepth < 8) {
+      final nested = _singleOrBracedArgument(
+        source,
+        command.end,
+        chainDepth + 1,
+      );
+      if (nested == null) return null;
+      return (body: source.substring(pos, nested.end), end: nested.end);
+    }
+    return (body: command[0]!, end: command.end);
+  }
+  if ('}&#%^_'.contains(char)) return null;
+  final codeUnit = source.codeUnitAt(pos);
+  final step = (codeUnit >= 0xd800 &&
+          codeUnit <= 0xdbff &&
+          pos + 1 < source.length &&
+          source.codeUnitAt(pos + 1) >= 0xdc00 &&
+          source.codeUnitAt(pos + 1) <= 0xdfff)
+      ? 2
+      : 1;
+  return (body: source.substring(pos, pos + step), end: pos + step);
+}
+
 ({String body, int end})? _argument(String source, int start) {
-  while (start < source.length && RegExp(r'\s').hasMatch(source[start])) {
+  while (start < source.length && _whitespace.hasMatch(source[start])) {
     start++;
   }
   if (start >= source.length || source[start] != '{') return null;
   var depth = 1;
   for (var i = start + 1; i < source.length; i++) {
     if (source[i] == r'\') {
+      final verbEnd = skipProtectedVerbEnd(source, i);
+      if (verbEnd != null) {
+        i = verbEnd - 1;
+        continue;
+      }
       i++;
       continue;
     }
@@ -131,11 +1597,35 @@ String? _chemicalSpecies(String source) {
     if (!RegExp(r'[1-9]').hasMatch(parts[1])) return null;
     prefix = '\\frac{${parts[0]}}{${parts[1]}}\\,';
   }
-  final body = _chemicalSpeciesBody(value.substring(coefficient?.end ?? 0));
+  var rest = value.substring(coefficient?.end ?? 0);
+  var preSup = '';
+  var preSub = '';
+  for (var i = 0; i < 2; i++) {
+    final match = _isotopePrescript.matchAsPrefix(rest);
+    if (match == null) break;
+    if (match[1] != null) {
+      if (preSup.isNotEmpty) return null;
+      preSup = match[2] ?? match[3]!;
+    } else {
+      if (preSub.isNotEmpty) return null;
+      preSub = match[5] ?? match[6]!;
+    }
+    rest = rest.substring(match.end);
+  }
+  final hasPrescript = preSup.isNotEmpty || preSub.isNotEmpty;
+  final prescript = hasPrescript
+      ? '{}${preSup.isNotEmpty ? '^{$preSup}' : ''}${preSub.isNotEmpty ? '_{$preSub}' : ''}'
+      : '';
+  final body = hasPrescript && rest == 'n' ? 'n' : _chemicalSpeciesBody(rest);
   if (body == null) return null;
-  return '\\mathrm{$prefix$body$charge}$radical$suffix';
+  return hasPrescript
+      ? '$prefix$prescript\\mathrm{$body}$charge$radical$suffix'
+      : '\\mathrm{$prefix$body$charge}$radical$suffix';
 }
 
+final _isotopePrescript = RegExp(
+  r'^(?:(\^)(?:\{([A-Za-z0-9+\-]{1,6})\}|([0-9]{1,4}))|(_)(?:\{([+-]?[0-9]{1,3})\}|([+-]?[0-9]{1,3})))',
+);
 final _elementSymbol = RegExp(r'[A-Z][a-z]?|e');
 final _atomCount = RegExp(r'\d+');
 final _stereoPrefix = RegExp(r'^(cis|trans|sec|tert)-(?=[A-Z(\[])');
@@ -196,7 +1686,7 @@ final _whitespace = RegExp(r'\s');
 
 List<String> _splitAdducts(String part) {
   final trimmed = part.trim();
-  final decimalPrefix = RegExp(r'^\d+\.\d+\s*[A-Z]').matchAsPrefix(trimmed);
+  final decimalPrefix = RegExp(r'^\d+\.\d+\s*[A-Z^_]').matchAsPrefix(trimmed);
   final decimalDot = decimalPrefix == null ? -1 : trimmed.indexOf('.');
   final pieces = <String>[];
   var start = 0;
@@ -288,4 +1778,402 @@ String? _chemicalFormula(String source, bool enableReactionArrows) {
     }
   }
   return result.join(' ');
+}
+
+final _mathtoolsEnvTag = RegExp(r'\\(begin|end)\{([A-Za-z][A-Za-z0-9*]*)\}');
+final _mathtoolsTextCmd = RegExp(
+  r'\\(?:text|textrm|textbf|textit|texttt|textsf|textnormal|textup|textmd|textsl|textsc|emph|mbox|hbox)(?![A-Za-z])',
+);
+final _mathtoolsMatrixName = RegExp(r'^([pbBvV]?)(small)?matrix\*$');
+final _mathtoolsAlignOpt = RegExp(r'[ \t]*\[([lcr])\]');
+final _mathtoolsAlignStart = RegExp(r'[ \t]*\[');
+final _mathtoolsRowBreakOpt = RegExp(
+  r'[ \t]*\[[ \t]*[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)[ \t]*(?:[a-zA-Z]+|\\[a-zA-Z]+)|\\[a-zA-Z]+)[ \t]*\]',
+);
+
+int? _skipVerbOrText(String source, int index) {
+  if (source[index] != r'\') return null;
+  final verbEnd = skipProtectedVerbEnd(source, index);
+  if (verbEnd != null) return verbEnd;
+  final textCmd = _mathtoolsTextCmd.matchAsPrefix(source, index);
+  if (textCmd != null) {
+    final arg = _argument(source, textCmd.end);
+    if (arg != null) return arg.end;
+  }
+  return null;
+}
+
+({int bodyEnd, int fullEnd})? _findMatchingEnvEnd(
+  String source,
+  int contentStart,
+  String name,
+) {
+  final stack = <String>[name];
+  var cursor = contentStart;
+  while (cursor < source.length) {
+    if (source[cursor] == r'\') {
+      final verbEnd = skipProtectedVerbEnd(source, cursor);
+      if (verbEnd != null) {
+        cursor = verbEnd;
+        continue;
+      }
+      final tag = _mathtoolsEnvTag.matchAsPrefix(source, cursor);
+      if (tag != null) {
+        final fullEnd = tag.end;
+        if (tag[1] == 'begin') {
+          stack.add(tag[2]!);
+          if (stack.length > 64) return null;
+        } else {
+          if (stack.removeLast() != tag[2]) return null;
+          if (stack.isEmpty) return (bodyEnd: cursor, fullEnd: fullEnd);
+        }
+        cursor = fullEnd;
+        continue;
+      }
+      cursor += 2;
+      continue;
+    }
+    cursor++;
+  }
+  return null;
+}
+
+const _smallMatrixDelims = {
+  'p': ('(', ')'),
+  'b': ('[', ']'),
+  'B': (r'\{', r'\}'),
+  'v': (r'\lvert', r'\rvert'),
+  'V': (r'\lVert', r'\rVert'),
+};
+
+String _normalizeMathtoolsEnvironments(String source, [int depth = 0]) {
+  if (depth > 32 || !source.contains(r'\begin{')) return source;
+  final out = StringBuffer();
+  var cursor = 0;
+  while (cursor < source.length) {
+    if (source[cursor] != r'\') {
+      out.write(source[cursor++]);
+      continue;
+    }
+    final skipped = _skipVerbOrText(source, cursor);
+    if (skipped != null) {
+      out.write(source.substring(cursor, skipped));
+      cursor = skipped;
+      continue;
+    }
+    final open = _mathtoolsEnvTag.matchAsPrefix(source, cursor);
+    if (open == null || open[1] != 'begin') {
+      out.write(source[cursor++]);
+      if (cursor < source.length && source[cursor - 1] == r'\') {
+        out.write(source[cursor++]);
+      }
+      continue;
+    }
+    final name = open[2]!;
+    final openEnd = open.end;
+    final match = _findMatchingEnvEnd(source, openEnd, name);
+    if (match == null) {
+      out.write(source.substring(cursor, openEnd));
+      cursor = openEnd;
+      continue;
+    }
+    final rawInner = source.substring(openEnd, match.bodyEnd);
+    final isDelimSmall = const {
+      'psmallmatrix',
+      'bsmallmatrix',
+      'Bsmallmatrix',
+      'vsmallmatrix',
+      'Vsmallmatrix',
+    }.contains(name);
+    final starredMatrix = _mathtoolsMatrixName.firstMatch(name);
+    if (isDelimSmall) {
+      final (left, right) = _smallMatrixDelims[name[0]]!;
+      final inner = _normalizeMathtoolsEnvironments(rawInner, depth + 1);
+      out.write(
+        '\\left$left\\begin{smallmatrix}$inner\\end{smallmatrix}\\right$right',
+      );
+    } else if (starredMatrix != null) {
+      var innerStart = openEnd;
+      if (_mathtoolsAlignStart.matchAsPrefix(source, innerStart) != null) {
+        final opt = _mathtoolsAlignOpt.matchAsPrefix(source, innerStart);
+        if (opt == null) {
+          out.write(source.substring(cursor, match.fullEnd));
+          cursor = match.fullEnd;
+          continue;
+        }
+        innerStart = opt.end;
+      }
+      final inner = _normalizeMathtoolsEnvironments(
+        source.substring(innerStart, match.bodyEnd),
+        depth + 1,
+      );
+      final prefix = starredMatrix[1]!;
+      final isSmall = starredMatrix[2] != null;
+      if (isSmall) {
+        if (prefix.isEmpty) {
+          out.write('\\begin{smallmatrix}$inner\\end{smallmatrix}');
+        } else {
+          final (left, right) = _smallMatrixDelims[prefix]!;
+          out.write(
+            '\\left$left\\begin{smallmatrix}$inner\\end{smallmatrix}\\right$right',
+          );
+        }
+      } else if (prefix == 'V') {
+        out.write(
+          r'\left\Vert\begin{matrix}'
+          '$inner'
+          r'\end{matrix}\right\Vert',
+        );
+      } else {
+        out.write('\\begin{${prefix}matrix}$inner\\end{${prefix}matrix}');
+      }
+    } else if (name == 'cases*' || name == 'dcases*') {
+      final target = name == 'dcases*' ? 'dcases' : 'cases';
+      final rewritten = _rewriteCasesStar(rawInner, target, depth + 1);
+      out.write(rewritten ?? source.substring(cursor, match.fullEnd));
+    } else {
+      final inner = _normalizeMathtoolsEnvironments(rawInner, depth + 1);
+      out.write('\\begin{$name}$inner\\end{$name}');
+    }
+    cursor = match.fullEnd;
+  }
+  return out.toString();
+}
+
+String? _rewriteCasesStar(String rawInner, String target, int depth) {
+  final rows = <(String body, String sep)>[];
+  var rowStart = 0;
+  var braceDepth = 0;
+  var envDepth = 0;
+  var inDollar = false;
+  var inParen = false;
+  for (var i = 0; i < rawInner.length; i++) {
+    final c = rawInner[i];
+    if (c == r'\' && !isOddPrecedingBackslashes(rawInner, i)) {
+      final skipped = _skipVerbOrText(rawInner, i);
+      if (skipped != null) {
+        i = skipped - 1;
+        continue;
+      }
+      if (!inDollar && rawInner.startsWith(r'\(', i)) {
+        inParen = true;
+        i++;
+        continue;
+      }
+      if (inParen && rawInner.startsWith(r'\)', i)) {
+        inParen = false;
+        i++;
+        continue;
+      }
+      if (rawInner.startsWith(r'\\', i) &&
+          braceDepth == 0 &&
+          envDepth == 0 &&
+          !inDollar &&
+          !inParen) {
+        var sepEnd = i + 2;
+        final opt = _mathtoolsRowBreakOpt.matchAsPrefix(rawInner, sepEnd);
+        if (opt != null) sepEnd = opt.end;
+        rows.add((
+          rawInner.substring(rowStart, i),
+          rawInner.substring(i, sepEnd),
+        ));
+        rowStart = sepEnd;
+        i = sepEnd - 1;
+        continue;
+      }
+      final tag = _mathtoolsEnvTag.matchAsPrefix(rawInner, i);
+      if (tag != null) {
+        if (tag[1] == 'begin') {
+          envDepth++;
+        } else if (envDepth > 0) {
+          envDepth--;
+        }
+        i = tag.end - 1;
+        continue;
+      }
+      i++;
+      continue;
+    }
+    if (c == r'$' && !inParen && !isOddPrecedingBackslashes(rawInner, i)) {
+      inDollar = !inDollar;
+      continue;
+    }
+    if (!inDollar && !inParen && !isOddPrecedingBackslashes(rawInner, i)) {
+      if (c == '{') braceDepth++;
+      if (c == '}' && braceDepth > 0) braceDepth--;
+    }
+  }
+  rows.add((rawInner.substring(rowStart), ''));
+
+  final out = StringBuffer('\\begin{$target}');
+  for (final (row, sep) in rows) {
+    if (row.trim().isEmpty) {
+      out.write(row);
+      out.write(sep);
+      continue;
+    }
+    final ampPositions = <int>[];
+    braceDepth = 0;
+    envDepth = 0;
+    inDollar = false;
+    inParen = false;
+    for (var i = 0; i < row.length; i++) {
+      final c = row[i];
+      if (c == r'\' && !isOddPrecedingBackslashes(row, i)) {
+        final skipped = _skipVerbOrText(row, i);
+        if (skipped != null) {
+          i = skipped - 1;
+          continue;
+        }
+        if (!inDollar && row.startsWith(r'\(', i)) {
+          inParen = true;
+          i++;
+          continue;
+        }
+        if (inParen && row.startsWith(r'\)', i)) {
+          inParen = false;
+          i++;
+          continue;
+        }
+        final tag = _mathtoolsEnvTag.matchAsPrefix(row, i);
+        if (tag != null) {
+          if (tag[1] == 'begin') {
+            envDepth++;
+          } else if (envDepth > 0) {
+            envDepth--;
+          }
+          i = tag.end - 1;
+          continue;
+        }
+        i++;
+        continue;
+      }
+      if (c == r'$' && !inParen && !isOddPrecedingBackslashes(row, i)) {
+        inDollar = !inDollar;
+        continue;
+      }
+      if (c == '{' && !inDollar && !inParen) braceDepth++;
+      if (c == '}' && !inDollar && !inParen && braceDepth > 0) braceDepth--;
+      if (c == '&' &&
+          braceDepth == 0 &&
+          envDepth == 0 &&
+          !inDollar &&
+          !inParen) {
+        ampPositions.add(i);
+      }
+    }
+    if (ampPositions.length >= 2) return null;
+    if (ampPositions.isEmpty) {
+      out.write(_normalizeMathtoolsEnvironments(row, depth));
+      out.write(sep);
+      continue;
+    }
+    final split = ampPositions.single;
+    final col1 = _normalizeMathtoolsEnvironments(row.substring(0, split), depth);
+    final col2 = _casesStarCondition(row.substring(split + 1).trim(), depth);
+    out.write('$col1&$col2$sep');
+  }
+  out.write('\\end{$target}');
+  return out.toString();
+}
+
+String _escapeUnescapedAmpersand(String text) =>
+    text.replaceAllMapped(RegExp(r'(\\.)|&'), (m) => m[1] ?? r'\&');
+
+String _casesStarCondition(String source, int depth) {
+  if (source.isEmpty) return '';
+  final out = StringBuffer();
+  void emitPlain(String segment) {
+    if (segment.isEmpty) return;
+    if (!RegExp(r'[\\^_{}]').hasMatch(segment)) {
+      out.write('\\text{${_escapeUnescapedAmpersand(segment)}}');
+      return;
+    }
+    var pos = 0;
+    for (final m in RegExp(r'[ \t]*[^\x00-\x7f]+[ \t]*').allMatches(segment)) {
+      if (m.start > pos) out.write(segment.substring(pos, m.start));
+      out.write('\\text{${_escapeUnescapedAmpersand(m[0]!)}}');
+      pos = m.end;
+    }
+    if (pos < segment.length) out.write(segment.substring(pos));
+  }
+
+  var plainStart = 0;
+  for (var i = 0; i < source.length;) {
+    if (source[i] == r'$' &&
+        !isOddPrecedingBackslashes(source, i) &&
+        !(i + 1 < source.length && source[i + 1] == r'$')) {
+      var end = i + 1;
+      while (end < source.length) {
+        final skipped = _skipVerbOrText(source, end);
+        if (skipped != null) {
+          end = skipped;
+          continue;
+        }
+        if (source[end] == r'$' && !isOddPrecedingBackslashes(source, end)) {
+          break;
+        }
+        end++;
+      }
+      if (end < source.length) {
+        emitPlain(source.substring(plainStart, i));
+        out.write(
+          _normalizeMathtoolsEnvironments(source.substring(i + 1, end), depth),
+        );
+        i = end + 1;
+        plainStart = i;
+        continue;
+      }
+    }
+    if (source[i] == r'\' &&
+        !isOddPrecedingBackslashes(source, i) &&
+        source.startsWith(r'\(', i)) {
+      var close = i + 2;
+      while (close < source.length) {
+        final skipped = _skipVerbOrText(source, close);
+        if (skipped != null) {
+          close = skipped;
+          continue;
+        }
+        if (source.startsWith(r'\)', close) &&
+            !isOddPrecedingBackslashes(source, close)) {
+          break;
+        }
+        close++;
+      }
+      if (close < source.length) {
+        emitPlain(source.substring(plainStart, i));
+        out.write(
+          _normalizeMathtoolsEnvironments(
+            source.substring(i + 2, close),
+            depth,
+          ),
+        );
+        i = close + 2;
+        plainStart = i;
+        continue;
+      }
+    }
+    final skipped = _skipVerbOrText(source, i);
+    if (skipped != null) {
+      emitPlain(source.substring(plainStart, i));
+      final textCmd = _mathtoolsTextCmd.matchAsPrefix(source, i);
+      if (textCmd != null) {
+        final arg = _argument(source, textCmd.end);
+        if (arg != null) {
+          out.write('${textCmd[0]}{${_escapeUnescapedAmpersand(arg.body)}}');
+        } else {
+          out.write(source.substring(i, skipped));
+        }
+      } else {
+        out.write(source.substring(i, skipped));
+      }
+      i = skipped;
+      plainStart = i;
+      continue;
+    }
+    i += source[i] == r'\' && i + 1 < source.length ? 2 : 1;
+  }
+  emitPlain(source.substring(plainStart));
+  return out.toString();
 }
