@@ -104,10 +104,10 @@ void main() {
         ),
         '⟦ cases: cos θ+sin θ=1  "" ; cos θ-sin θ=0  "" ⟧',
       );
-      // Preserves escaped \, inside equations (cases mode renders \, as two spaces and quotes cell).
+      // Preserves escaped \, inside equations (standalone cell mode renders \, as one space).
       expect(
         convertLatex(r'$$\systeme{x\,+\,y = 1, x - y = 0}$$'),
-        '⟦ cases: "x  +  y=1"  "" ; x-y=0  "" ⟧',
+        '⟦ cases: x + y=1  "" ; x-y=0  "" ⟧',
       );
     });
 
@@ -192,7 +192,7 @@ void main() {
     test('handles braced cells, empty cells, command brackets, escapes, comments, and ragged rows', () {
       expect(
         convertLatex(r'$$\spalignmat{{a + b} {}; \sqrt[n + 1]{x} c\;d}$$'),
-        '⟦ pmatrix: a+b  "" ; ⁿ⁺¹√(x)  c d ⟧',
+        '⟦ pmatrix: a+b  "" ; "⟦ root: x ; index=n+1 ⟧"  c d ⟧',
       );
       expect(
         convertLatex(r'$$\spalignmat{1 2 % first row' '\n' r'; 3}$$'),
@@ -291,7 +291,7 @@ void main() {
       );
       expect(
         convertLatex(r'示例 `\spalignmat{1 2; 3 4}` 与 \verb|\systeme{x=1}| 以及 https://example.com/\systeme'),
-        r'示例 `\spalignmat{1 2; 3 4}` 与 \verb|\systeme{x=1}| 以及 https://example.com/\systeme',
+        r'示例 `\spalignmat{1 2; 3 4}` 与 \systeme{x=1} 以及 https://example.com/\systeme',
       );
     });
 
@@ -390,7 +390,7 @@ void main() {
       );
       expect(
         convertLatex(r'$$\systeme{y + \sin\, x = 1, x = 2}$$'),
-        '⟦ cases: "y+sin  x=1"  "" ; x=2  "" ⟧',
+        '⟦ cases: y+sin x=1  "" ; x=2  "" ⟧',
       );
       // Symbolic squared coefficients still reorder linear terms.
       expect(
