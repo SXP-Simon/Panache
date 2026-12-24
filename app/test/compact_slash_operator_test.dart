@@ -50,7 +50,7 @@ void main() {
       r'$1/\det A$': '1/(det A)',
       r'$1/\dim V (v_1+v_2)$': '1/(dim V)(v₁+v₂)',
       r'$1/\lim_{n\to\infty} a_n$': '1/(lim_(n→∞) aₙ)',
-      r'$1/\max_i x_i$': '1/((max)ᵢ xᵢ)',
+      r'$1/\max_i x_i$': '1/(⟦ stack: max ; below=i ⟧ xᵢ)',
       r'$1/\lim_{x\to 0}(x+1)$': '1/(lim_(x→0)(x+1))',
       r'$1/\sum_{i=1}^n x_i$': '1/(∑ᵢ₌₁ⁿxᵢ)',
       r'$1/\sum_{k=1}^n (k+1)$': '1/(∑ₖ₌₁ⁿ(k+1))',
@@ -87,7 +87,7 @@ void main() {
       r'$\lim_{x\to 0} (x+1)/x$': 'lim_(x→0)(x+1)/x',
       r'$\lim_{x\to 0} (1/\sin x)/x$': 'lim_(x→0)(1/(sin x))/x',
       r'$\lim_{x\to 0} \frac{a}{b}/c$': 'lim_(x→0) ((a)/(b))/c',
-      r'$\max_{i} a_i/b_i$': '(max)ᵢ aᵢ/bᵢ',
+      r'$\max_{i} a_i/b_i$': '⟦ stack: max ; below=i ⟧ aᵢ/bᵢ',
       r'$\sum_{n=1}^\infty 1/n^2$': '∑ₙ₌₁^(∞)1/n²',
       r'$\sum_{k=1}^n 1/k$': '∑ₖ₌₁ⁿ(1)/k',
       r'$\int_0^1 t/2\,dt$': '∫₀¹(t)/2 dt',
@@ -96,8 +96,8 @@ void main() {
     // Pre-existing bare-text bug on origin/main collapses `(lim sup)_(n→∞)` to
     // `(limsup)₍n→∞)` on a second pass regardless of slash fractions.
     expectCases({
-      r'$\limsup_{n\to\infty} {\sin n}/n$': '(lim sup)_(n→∞) (sin n)/n',
-      r'$\limsup_{n\to\infty} (\sin n)/n$': '(lim sup)_(n→∞)(sin n)/n',
+      r'$\limsup_{n\to\infty} {\sin n}/n$': 'lim sup_(n→∞) (sin n)/n',
+      r'$\limsup_{n\to\infty} (\sin n)/n$': 'lim sup_(n→∞)(sin n)/n',
     }, checkIdempotent: false);
   });
 

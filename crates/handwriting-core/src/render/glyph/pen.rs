@@ -4,10 +4,20 @@ use crate::Result;
 use crate::text::ArrowKind;
 use image::GrayImage;
 
+mod algebra;
+mod arrows;
+mod brackets;
 mod calculus;
+mod corners;
+mod definitions;
+mod divisibility;
+mod forcing;
 pub(super) mod greek;
+mod inequalities;
 mod integrals;
 mod loose;
+mod operators;
+mod primes;
 mod sample;
 mod sets;
 
@@ -227,6 +237,9 @@ impl MathPen {
         if kind == Equilibrium {
             return self.harpoons(size, w, false, variant);
         }
+        if kind == ReverseEquilibrium {
+            return self.harpoons(size, w, true, variant);
+        }
         let axis = self.axis * size;
         let h = (self.height * size * 0.33).max(2.5);
         let head = (size * (self.height + 0.18)).max(6.) * 0.28;
@@ -253,6 +266,41 @@ impl MathPen {
                 for (x, _) in paths.iter_mut().flatten() {
                     *x = w - *x;
                 }
+            }
+        } else if kind == LongEqual {
+            for y in [axis - sep, axis + sep] {
+                paths.push(vec![(0., y), (w, y)]);
+            }
+        } else if kind == Mapsto {
+            paths.push(vec![
+                (0., axis - h * 0.85),
+                (0., axis),
+                (0., axis + h * 0.85),
+            ]);
+            paths.push(vec![(0., axis), (w, axis)]);
+            paths.push(vec![(w - head, axis - h), (w, axis), (w - head, axis + h)]);
+        } else if matches!(kind, HookRight | HookLeft) {
+            let r = (h * 0.48).clamp(1.25, h * 0.5);
+            if kind == HookRight {
+                paths.push(vec![
+                    (r * 1.15, axis - 2. * r),
+                    (r * 0.3, axis - 1.85 * r),
+                    (0., axis - r),
+                    (r * 0.3, axis - 0.15 * r),
+                    (r * 1.15, axis),
+                    (w, axis),
+                ]);
+                paths.push(vec![(w - head, axis - h), (w, axis), (w - head, axis + h)]);
+            } else {
+                paths.push(vec![(head, axis - h), (0., axis), (head, axis + h)]);
+                paths.push(vec![
+                    (0., axis),
+                    (w - r * 1.15, axis),
+                    (w - r * 0.3, axis - 0.15 * r),
+                    (w, axis - r),
+                    (w - r * 0.3, axis - 1.85 * r),
+                    (w - r * 1.15, axis - 2. * r),
+                ]);
             }
         } else {
             let left = matches!(kind, Left | Both | DoubleLeft | DoubleBoth);
@@ -927,6 +975,95 @@ mod tests {
                 quiet.sequence(&nodes, 40.).unwrap().mask,
                 natural.sequence(&nodes, 40.).unwrap().mask
             );
+        }
+    }
+
+    #[test]
+    fn extensible_arrow_kinds_preserve_components_shafts_and_direction() {
+        for name in ["李国夫手写体", "霞鹜文楷", "青叶手写体"] {
+            let font = FontBook::load(
+                &std::fs::read(
+                    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                        .join(format!("../../assets/font_assets/{name}.ttf")),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let pen = MathPen::sample(&font);
+            for size in [12.0_f32, 18., 36.] {
+                let w = (size * 1.4).max(20.);
+                for variant in [None, Some(0), Some(2)] {
+                    let case = format!("{name} size={size} variant={variant:?}");
+                    for kind in [ArrowKind::Mapsto, ArrowKind::HookRight, ArrowKind::HookLeft] {
+                        let g = pen.arrow(kind, size, w, variant).unwrap();
+                        assert!(
+                            g.ink && g.mask.width() > 0 && (g.mask.height() as f32) <= size * 1.2,
+                            "{case} {kind:?}"
+                        );
+                        if size >= 18. && variant.is_none() {
+                            assert_eq!(components(&g), 1, "{case} {kind:?}");
+                        }
+                    }
+                    if variant.is_none() {
+                        let hr = pen.arrow(ArrowKind::HookRight, size, w, None).unwrap();
+                        let hl = pen.arrow(ArrowKind::HookLeft, size, w, None).unwrap();
+                        assert!(
+                            hr.mask.height().abs_diff(hl.mask.height()) <= 2,
+                            "{case} hook symmetry hr={} hl={}",
+                            hr.mask.height(),
+                            hl.mask.height()
+                        );
+                    }
+                    for kind in [ArrowKind::LongEqual, ArrowKind::ReverseEquilibrium] {
+                        let g = pen.arrow(kind, size, w, variant).unwrap();
+                        assert!(
+                            g.ink && g.mask.width() > 0 && (g.mask.height() as f32) <= size * 1.2,
+                            "{case} {kind:?}"
+                        );
+                        if size >= 18. {
+                            if variant.is_none() {
+                                assert_eq!(components(&g), 2, "{case} {kind:?}");
+                            }
+                            let (gw, gh) = g.mask.dimensions();
+                            let rows: Vec<_> =
+                                (0..gh).filter(|&y| g.mask[(gw / 2, y)][0] >= 64).collect();
+                            assert_eq!(
+                                rows.chunk_by(|a, b| *b == *a + 1).count(),
+                                2,
+                                "{case} {kind:?} shaft count"
+                            );
+                        }
+                    }
+                    if size == 36. && variant.is_none() {
+                        let g = pen
+                            .arrow(ArrowKind::ReverseEquilibrium, size, w, None)
+                            .unwrap();
+                        let (gw, gh) = g.mask.dimensions();
+                        for (top, expect_left) in [(true, true), (false, false)] {
+                            let mut span = [0u32; 2];
+                            for x in 0..gw {
+                                let mut ys = (0..gh)
+                                    .filter(|&y| (y < gh / 2) == top && g.mask[(x, y)][0] >= 48);
+                                if let (Some(first), Some(last)) = (ys.next(), ys.next_back()) {
+                                    let side = usize::from(x >= gw / 2);
+                                    span[side] = span[side].max(last - first);
+                                }
+                            }
+                            if expect_left {
+                                assert!(
+                                    span[0] > span[1],
+                                    "{case} top hook should be on left: {span:?}"
+                                );
+                            } else {
+                                assert!(
+                                    span[1] > span[0],
+                                    "{case} bottom hook should be on right: {span:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

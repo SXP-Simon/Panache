@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../utils/course_latex.dart';
+import '../utils/tensor_latex.dart';
 import 'tex_package.dart';
 import 'tex_package_syntax.dart';
 import 'tex_package_validator.dart';
@@ -133,7 +134,7 @@ class _Expansion {
       _budget(source.length);
     }
     final expanded = expand(source, 0);
-    final output = render == null ? normalizeCourseLatex(expanded) : renderSlot(expanded);
+    final output = render == null ? normalizeCourseLatex(expanded, forPreview: true) : renderSlot(expanded);
     _budget(output.length);
     return output;
   }
@@ -234,7 +235,11 @@ class _Expansion {
         }
         final body = expand(arg.body, depth + 1);
         final reaction = '\\ce{$body}';
-        final normalized = normalizeCourseLatex(reaction, enableReactionArrows: true);
+        final normalized = normalizeCourseLatex(
+          reaction,
+          enableReactionArrows: true,
+          forPreview: render == null,
+        );
         if (normalized == reaction) _fail('invalid_chemistry', 'Unsupported chemical formula', command);
         writeRaw(source.substring(cursor, token.start));
         writeRaw(expand(normalized, depth + 1));
@@ -243,6 +248,23 @@ class _Expansion {
         continue;
       }
       if (command == nativePreviewCommand) continue;
+      if (command == r'\tensor') {
+        final macro = packages.macros[command];
+        if (macro != null &&
+            macro.args == 3 &&
+            macro.optionalArgDefault == null &&
+            packages.drawings[command] == null) {
+          final ctan = tryExpandCtanTensorAt(source, token.end);
+          if (ctan != null) {
+            tick();
+            writeRaw(source.substring(cursor, token.start));
+            writeExpanded(expand(ctan.output, depth + 1), ctan.end);
+            _budget(out.length);
+            cursor = ctan.end;
+            continue;
+          }
+        }
+      }
       final arity = packages.commandArity(command);
       if (arity == null) continue;
       tick();
