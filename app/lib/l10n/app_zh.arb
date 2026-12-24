@@ -728,7 +728,7 @@
   "scenarioPresetsTitle": "常见场景一键预设",
   "scenarioPresetsHint": "先选一个最像你当前作业的场景，一步调好字体、排版和笔迹；你对齐好的纸张横线和字号都不会动。",
   "scenarioApplyRecommendedFont": "同时套用推荐手写字体",
-  "scenarioApplyRecommendedFontHint": "默认开启，按场景切换到更像真手写的内置字体；不满意可点底部「撤销」连同原字体一起还原。",
+  "scenarioApplyRecommendedFontHint": "开启后一起调整字体和英文字号比例。用过的组合保留你的粗细补偿，关闭可保留现有字体设置。",
   "scenarioPresetFontLabel": "字体：{font}",
   "@scenarioPresetFontLabel": {"placeholders": {"font": {"type": "String"}}},
   "scenarioPresetActive": "当前匹配",

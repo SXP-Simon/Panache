@@ -143,6 +143,50 @@ void main() {
       expect(SettingsSection.values.first, SettingsSection.presets);
     });
 
+    test('old drafts keep their ink until a preset is selected', () {
+      final s = Settings()..restore({
+        'font_option': '李国夫手写体.ttf',
+        'latin_font_option': 'kalam',
+        'digit_font': 'latin',
+      });
+      expect((s.latinThickness, s.digitThickness), (0, 0));
+      final before = s.scenarioPresetSnapshot();
+      s.applyScenarioPreset(ScenarioPreset.stemExercises);
+      expect((s.latinThickness, s.digitThickness), (-0.3, -0.2));
+      s.restoreScenarioPresetSnapshot(before);
+      expect((s.latinThickness, s.digitThickness), (0, 0));
+      expect(s.strokeMemory, isEmpty);
+    });
+
+    test('presets respect saved offsets and restore prior scale and memory', () {
+      final s = Settings.notebook()
+        ..font = '李国夫手写体.ttf'
+        ..latinFont = 'kalam'
+        ..latinScale = 117
+        ..latinDigits = true
+        ..latinThickness = 0
+        ..digitThickness = 0.4;
+      final before = s.scenarioPresetSnapshot();
+      s.applyScenarioPreset(ScenarioPreset.stemExercises);
+      expect((s.latinThickness, s.digitThickness), (0, 0.4));
+      s.applyScenarioPreset(ScenarioPreset.englishEssay);
+      s.restoreScenarioPresetSnapshot(before);
+      expect(s.latinScale, 117);
+      expect(s.strokeMemory, before.strokeMemory);
+      for (final enabled in [true, false]) {
+        s.applyScenarioPreset(
+          ScenarioPreset.gridNotes,
+          applyRecommendedFont: enabled,
+          availableFonts: enabled ? [s.font!] : _bundledFonts,
+        );
+        expect(s.font, before.font);
+        expect(s.latinFont, before.latinFont);
+        expect(s.latinDigits, before.latinDigits);
+        expect(s.latinScale, 117);
+        expect(s.strokeMemory, before.strokeMemory);
+      }
+    });
+
     test('all four presets apply recommended handwritten fonts by default, preserve geometry, and undo cleanly', () {
       final settings = Settings.notebook()
         ..font = '霞鹜文楷.ttf'
@@ -177,8 +221,9 @@ void main() {
         availableFonts: _bundledFonts,
       );
       expect(settings.font, '华阳手写体.ttf');
-      expect(settings.latinFont, 'kalam');
-      expect(settings.latinDigits, isTrue);
+      expect(settings.latinFont, isNull);
+      expect(settings.latinDigits, isFalse);
+      expect(settings.latinScale, 100);
       expect(settings.layoutStyle, 'homework');
       expect(settings.values['ink_opacity'], '82');
       expect(settings.values['latin_flow'], '45');
@@ -191,6 +236,9 @@ void main() {
       );
       expect(settings.font, '李国夫手写体.ttf');
       expect(settings.latinFont, 'kalam');
+      expect(settings.latinDigits, isTrue);
+      expect(settings.latinScale, 92);
+      expect((settings.latinThickness, settings.digitThickness), (-0.3, -0.2));
       expect(settings.mathWritingStyle, MathWritingStyle.loose);
       expect(settings.mathPenDynamics, isTrue);
       expect(settings.values['latin_flow'], '35');
@@ -203,6 +251,9 @@ void main() {
       );
       expect(settings.font, '青叶手写体.ttf');
       expect(settings.latinFont, 'handlee');
+      expect(settings.latinDigits, isTrue);
+      expect(settings.latinScale, 94);
+      expect((settings.latinThickness, settings.digitThickness), (-0.1, 0));
       expect(settings.englishSpacing, isTrue);
       expect(settings.values['latin_flow'], '60');
       expect(settings.matchesScenarioPreset(ScenarioPreset.englishEssay), isTrue);
@@ -215,7 +266,9 @@ void main() {
         availableFonts: _bundledFonts,
       );
       expect(settings.font, '云烟体.ttf');
-      expect(settings.latinFont, 'patrick_hand');
+      expect(settings.latinFont, isNull);
+      expect(settings.latinScale, 104);
+      expect(settings.latinDigits, isFalse);
       expect(settings.monospaced, isTrue);
       expect(settings.values['latin_flow'], '0');
       expect(settings.paperStyle, PaperStyle.ruled);

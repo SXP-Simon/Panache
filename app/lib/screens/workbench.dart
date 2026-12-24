@@ -47,7 +47,7 @@ import '../widgets/workbench_layout.dart';
 import '../widgets/ink_parameter_controls.dart';
 import '../widgets/workbench_information.dart';
 import '../widgets/workbench_guide.dart';
-import '../models/settings.dart' show ScenarioPreset;
+import '../models/settings.dart' show ScenarioPreset, ScenarioPresetMeta;
 import '../widgets/workbench_settings.dart';
 import '../widgets/settings/scenario_preset_cards.dart' show scenarioPresetTitle;
 import '../widgets/settings/validation_message.dart';
@@ -760,13 +760,15 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   void applyScenarioPreset(ScenarioPreset preset) {
     final previous = w.settings.scenarioPresetSnapshot();
     final previousFontFile = w.fontFile;
+    if (applyScenarioRecommendedFont && preset.canUseFont(w.fonts)) {
+      w.fontFile = null;
+    }
     w.settings.applyScenarioPreset(
       preset,
       hasBackground: w.background != null,
       applyRecommendedFont: applyScenarioRecommendedFont,
       availableFonts: w.fonts,
     );
-    if (applyScenarioRecommendedFont) w.fontFile = null;
     settingsRevision++;
     w.edit();
     if (!mounted) return;

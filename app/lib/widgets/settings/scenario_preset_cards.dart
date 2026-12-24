@@ -31,7 +31,7 @@ String _scenarioPresetTags(AppLocalizations l, ScenarioPreset preset) =>
 
 String _scenarioFontPair(ScenarioPreset preset) {
   final primary = formatFontDisplayName(preset.recommendedFont);
-  final latin = latinFonts[preset.recommendedLatinFont];
+  final latin = latinFonts[preset.lettering.face];
   return latin == null ? primary : '$primary + $latin';
 }
 
