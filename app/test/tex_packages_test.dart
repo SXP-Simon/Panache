@@ -104,7 +104,10 @@ void main() {
 
   String convert(String s) => convertLatex(math(s), packages: packages);
   test('drawings encode exact Rust protocol including nested fields', () {
-    for (final kind in ['->', '<-', '<->', '<=>', '=>', '<=', '<==>']) {
+    for (final kind in [
+      '->', '<-', '<->', '<=>', 'rev<=>', '=>', '<=', '<==>',
+      '|->', 'hook->', '<-hook', '==',
+    ]) {
       expect(convert('\\cearrow{$kind}{}{}'), '⟦ arrow: $kind ⟧');
     }
     expect(convert(r'\cearrow{?}{}{}'), math(r'\cearrow{?}{}{}'));
@@ -252,6 +255,8 @@ void main() {
       r'\dv{f}{x}', r'\pdv[2]{u}{x}', r'\abs{x}', r'\norm{v}',
       r'\SI{9.81}{\metre\per\second\squared}', r'\qty{4.7}{\kilo\ohm}',
       r'\si{\metre}', r'\unit{\second}', r'\num{12}',
+      r'\ang{30;15;45}', r'\SIrange{400}{700}{\nano\meter}',
+      r'\SIlist{10;20;50}{\hertz}', r'\SIproduct{22.86 x 10.16}{\mm}',
       r'\ce{2H2 + O2 -> 2H2O}', r'\bra{\psi}', r'\ket{\phi}', r'\braket{\psi|\phi}',
     ]) {
       final raw = math(formula);

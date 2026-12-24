@@ -1,6 +1,7 @@
 import '../tex_packages/tex_package.dart';
 import '../tex_packages/tex_package_engine.dart';
 import 'latex.dart';
+import 'preamble_latex.dart';
 import 'text_tools.dart';
 
 /// Prepare pasted Markdown and math in a fixed order without interpreting code.
@@ -9,14 +10,20 @@ String prepareHandwritingText(
   String tableMode = 'latex',
   bool english = false,
   Iterable<TexPackage> packages = const [],
-}) => cleanMarkdown(
-  source,
-  tableMode: tableMode,
-  carryLiteralCode: true,
-  english: english,
-  transformMath: (text) =>
-      convertLatex(text, packages: packages, normalizeAlgorithms: false),
-);
+}) {
+  final preamble = extractLatexPreamble(source, basePackages: packages);
+  return cleanMarkdown(
+    preamble.body,
+    tableMode: tableMode,
+    carryLiteralCode: true,
+    english: english,
+    transformMath: (text) => convertLatexWithoutPreamble(
+      text,
+      packages: preamble.packages,
+      normalizeAlgorithms: false,
+    ),
+  );
+}
 
 TexConversionReport prepareHandwritingTextDetailed(
   String source, {
@@ -24,16 +31,17 @@ TexConversionReport prepareHandwritingTextDetailed(
   bool english = false,
   Iterable<TexPackage> packages = const [],
 }) {
+  final preamble = extractLatexPreamble(source, basePackages: packages);
   late TexConversionReport report;
   final output = cleanMarkdown(
-    source,
+    preamble.body,
     tableMode: tableMode,
     english: english,
     carryLiteralCode: true,
     transformMath: (text) {
-      report = convertLatexDetailed(
+      report = convertLatexDetailedWithoutPreamble(
         text,
-        packages: packages,
+        packages: preamble.packages,
         normalizeAlgorithms: false,
       );
       return report.output;
