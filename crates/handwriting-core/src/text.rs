@@ -64,6 +64,18 @@ pub use structured::{Arrow, ArrowKind, BoxStyle};
 pub(crate) enum SlashScripts {
     Legacy,
     Denominator,
+    NonCjkDenominator,
+}
+
+pub(crate) fn is_cjk_prose_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x2e80..=0xa4cf
+            | 0xac00..=0xd7af
+            | 0xf900..=0xfaff
+            | 0xff00..=0xffef
+            | 0x20000..=0x323af
+    )
 }
 
 pub fn normalize(text: &str, english_spacing: bool) -> String {
@@ -138,7 +150,7 @@ pub(crate) fn normalize_for_layout(
                         continue;
                     }
                     if end < chars.len()
-                        && table::parse(content, 0, SlashScripts::Denominator).is_some()
+                        && table::parse(content, 0, SlashScripts::NonCjkDenominator).is_some()
                     {
                         return line.to_owned();
                     }
@@ -160,7 +172,7 @@ pub(crate) fn normalize_for_layout(
 }
 
 pub fn parse(text: &str) -> Vec<Node> {
-    parse_with_slash_scripts(text, SlashScripts::Denominator)
+    parse_with_slash_scripts(text, SlashScripts::NonCjkDenominator)
 }
 
 pub(crate) fn parse_with_slash_scripts(text: &str, slash_scripts: SlashScripts) -> Vec<Node> {

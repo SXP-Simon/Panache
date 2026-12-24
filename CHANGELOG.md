@@ -10,6 +10,7 @@
 - **过滤字体非 Unicode MacRoman `cmap` 子表**：`FontBook::load` 在交由 `fontdue` 解析前仅针对存在映射冲突（或非 Format 0/6 子表）的混合编码字体剔除非 Unicode 的 `cmap` 编码记录（如 `platform_id=1, encoding_id=0`），修复 `云烟体.ttf`、`华阳手写体.ttf` 等字体将未覆盖的 `Å`（`U+00C5`）、`¬`（`U+00AC`）、`½`（`U+00BD`，见于 `华阳手写体.ttf`）、`É`（`U+00C9`）、`Ö`（`U+00D6`）、`ä`（`U+00E4`）误映射为 `≈`/`¨`/`Ω`/`…`/`÷`/`‰` 而绕过备用字体的缺陷；无冲突字体（如 `李国夫手写体.ttf`）保留原始字节与 `file_hash`，主字体 Unicode `cmap` 已有字符及仅含非 Unicode 记录的传统字体保持原样。
 - **哥特体数学字母与内部备用字库**：支持 `\mathfrak`、`\frak` 与 `yfonts` `\textfrak`（含 52 个大小写哥特体字母及多字母李代数/函子无多余括号的下标排版），并在 `crates/handwriting-core` 中新增基于 KaTeX Fraktur（SIL OFL 1.1）的按需内部子集字库 `PanacheMathFraktur.ttf`（不映射 ASCII、保留主字体原生 `ℭℌℑℜℨ` 覆盖）与多字母哥特体防断词换行支持；含数字、空白、运算符或未转义 `%` 时安全回退源文。
 - **黑板粗体 BMP 常用数集补字**：`FontBook::with_text_fallbacks` 与新增的 `with_request_fallbacks` 现在将 7 个 BMP 字母样符号（`ℂ ℍ ℕ ℙ ℚ ℝ ℤ`）与 19 个增补区黑板大写（`U+1D538`–`U+1D550`，跳过 6 个未分配空洞）共 26 个黑板粗体大写统一交由内部 AMS 子集 `HandwritingMathSymbols.ttf` 补字（仍优先保留用户所选主字体如 `悠哉手写体.ttf` 的已有可见字形）；这 7 个黑板字符本身不再在其余 8/9 随包字体（含 `李国夫手写体.ttf` 空轮廓 cmap 项）下绕过内部子集冷加载全部 4 个外部大字体（约 45.6 MiB），也消除 `ℙ`/`ℝ` 与 `𝔼`/`𝔻` 风格割裂。同时引入 `LayoutVersion::Fine29` 并接入 `handwriting-bridge`、`handwriting-server`、`panache-mcp`，保证已保存的 `Fine28` 及更早 `fine_edit` 精调草稿沿用原有回退字形与锚点。
+- **避免无括号中文斜线词组被误排为上下分式**：Rust 文本解析新增 `NonCjkDenominator` 模式并由新布局版本 `Fine29` 启用（保留旧稿 `fine_edit` 回放兼容），使 `烯烃/炔烃`、`输入/输出`、`12元/kg`、`60km/小时` 等无括号中文斜线词组保持行内 `/`，同时继续支持正文中的 `1/2`、`x/2`、括号分式 `(路程)/(时间)` 与 `\frac{\text{路程}}{\text{时间}}` 上下分式。
 
 ## v1.28.0 (2026-12-22)
 
