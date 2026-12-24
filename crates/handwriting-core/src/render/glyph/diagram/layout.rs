@@ -1,5 +1,5 @@
 //! 交换图的几何布局：对象定位、态射路径、标签落点，以及按冲突放宽间距。坐标 y 轴向下。
-use super::Glyph;
+use super::{Glyph, Head, Morphism, Tail};
 use crate::text::diagram::{Diagram, Label, Line, Placement, Side};
 
 pub(super) type Point = (f32, f32);
@@ -333,14 +333,35 @@ pub(super) struct Tag {
 impl Tag {
     fn new(
         route: &Route,
-        line: Line,
+        arrow: &Morphism,
         label: &Label,
         at: f32,
         (w, h): (f32, f32),
         m: &Measures,
     ) -> Self {
-        let (point, heading) = route.station(at);
+        let line = arrow.line;
         let half = (w / 2., h / 2.);
+        // At pos=0 or 1, growing the grid alone can never uncover a tip.
+        // Slide only as far as needed, keeping room for a second chevron.
+        let at = if label.side == Side::Center && line != Line::None {
+            let length = route.length();
+            let reserve = half.0.hypot(half.1) + m.label_gap();
+            let start = reserve + if arrow.tail == Tail::None { 0. } else { m.barb };
+            let end = reserve
+                + match arrow.head {
+                    Head::None => 0.,
+                    Head::Arrow => m.barb,
+                    Head::Two => m.barb * 1.62,
+                };
+            if length > start + end {
+                (at * length).max(start).min(length - end) / length
+            } else {
+                0.5
+            }
+        } else {
+            at
+        };
+        let (point, heading) = route.station(at);
         let gap = m.label_gap() + m.separation(line);
         let left = (heading.1, -heading.0);
         if label.sloped {
@@ -676,7 +697,7 @@ impl Arrangement {
                     .labels
                     .iter()
                     .zip(sizes)
-                    .map(|(label, size)| Tag::new(route, arrow.line, label, label.at, *size, m))
+                    .map(|(label, size)| Tag::new(route, arrow, label, label.at, *size, m))
                     .collect()
             })
             .collect();
@@ -833,8 +854,7 @@ impl Arrangement {
                     }
                     let at = (label.at + step).clamp(0.08, 0.92);
                     let size = m.labels[index][k];
-                    self.tags[index][k] =
-                        Tag::new(&self.routes[index], arrow.line, label, at, size, m);
+                    self.tags[index][k] = Tag::new(&self.routes[index], arrow, label, at, size, m);
                     let count = collisions(self);
                     if count < best.0 {
                         best = (count, self.tags[index][k]);
