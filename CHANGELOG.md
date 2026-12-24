@@ -64,6 +64,9 @@
 ### 数学重音与符号
 
 - **定界括号基底重音与扩展重音**：`\overline`、`\underline` 等上下重音始终保留外层 `()`、`[]`、`{}`、`⟨⟩` 定界括号并横跨完整括号宽度；补齐 `\mathring` / `\r`（空心圆圈）、`\AA` / `\aa`（含 `\text{\AA}` 及直接输入的 `Å`/`Å`/`å` 归一化）、`\dddot` / `\ddddot`（三点/四点导数）、`\widecheck`、`\overleftarrow` 与 `\overleftrightarrow` 的端到端转写、预览兼容、Word 公式导入、裸文本识别与手写路径绘制。
+### 数学符号与扩展包
+
+- **可扩展长箭头与长等号**：在 `panache.mhchem-arrows` 内置包、扩展包 Schema/校验脚本与 Rust 引擎 `ArrowKind` 中新增 `\xleftrightharpoons`（`rev<=>`）、`\xmapsto`（`|->`）、`\xhookrightarrow`（`hook->`）、`\xhookleftarrow`（`<-hook`）与 `\xlongequal`（`==`），支持可选上下标注、裸文本参数扫描、工整/潦草手写笔迹与公式预览；同步在 `latex_ast.dart` 补齐 `\longmapsto`（`⟼` → `↦`），无包模式仍保持既有退化行为。
 
 ## v1.28.0 (2026-12-22)
 

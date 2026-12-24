@@ -43,11 +43,32 @@ fn arrow_shaft_stretches_under_longer_labels() {
         let x = gs.glyph('x', 40.).unwrap();
         (x.top + x.bottom()) / 2
     };
-    let mut arrow = |source| gs.sequence(&text::parse(source), 40.).unwrap();
+    let mut arrow = |source: &str| gs.sequence(&text::parse(source), 40.).unwrap();
     let short = arrow("⟦ arrow: -> ; above=Δ ⟧");
     let long = arrow("⟦ arrow: -> ; above=high temperature ⟧");
     assert!(long.mask.width() > short.mask.width());
     assert!(ink_span_at_axis(&long, axis) > ink_span_at_axis(&short, axis));
+
+    let mut loose = loose_glyphs(&books()[0]);
+    for kind in ["rev<=>", "|->", "hook->", "<-hook", "=="] {
+        let s_src = format!("⟦ arrow: {kind} ; above=Δ ⟧");
+        let l_src = format!("⟦ arrow: {kind} ; above=high temperature ⟧");
+        let s = arrow(&s_src);
+        let l = arrow(&l_src);
+        assert!(l.mask.width() > s.mask.width(), "{kind}");
+        assert!(s.ink && l.ink, "{kind} must produce ink");
+        assert!(
+            ink_span_at_axis(&l, axis) > ink_span_at_axis(&s, axis),
+            "{kind} shaft did not stretch"
+        );
+        let lg = loose
+            .sequence(
+                &text::parse(&format!("⟦ arrow: {kind} ; above=k₁ ; below=k₋₁ ⟧")),
+                40.,
+            )
+            .unwrap();
+        assert!(lg.ink && lg.mask.width() > 0, "{kind} loose mode failed");
+    }
 }
 
 #[test]
