@@ -1,4 +1,5 @@
 import '../tex_packages/tex_package_syntax.dart';
+import 'linear_systems_latex.dart';
 import 'physics_latex.dart';
 import 'siunitx_latex.dart';
 
@@ -85,8 +86,16 @@ String? _zeroArgCourseMacro(String source, String name, int end) =>
       _ => null,
     };
 
-String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) {
+String normalizeCourseLatex(
+  String source, {
+  bool enableReactionArrows = false,
+  LinearSystemsState? linearSystemsState,
+  bool normalizeLinearSystems = true,
+}) {
   source = normalizePhysicsLatex(source);
+  if (normalizeLinearSystems) {
+    source = normalizeLinearSystemsLatex(source, state: linearSystemsState);
+  }
   final out = StringBuffer();
   var cursor = 0;
   while (cursor < source.length) {
