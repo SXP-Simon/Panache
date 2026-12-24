@@ -1,4 +1,7 @@
+import 'commutative_diagram_latex.dart';
+import 'inference_latex.dart';
 import 'markdown_literals.dart';
+import 'math_environment_latex.dart';
 import 'verb_literal.dart';
 
 class MathSegment {
@@ -344,7 +347,7 @@ final _spacingArgument = RegExp(
 final _slashRun = RegExp(r'\\+');
 final _controlToken = RegExp(r'[a-zA-Z{}|%&#$_,;:! ]');
 final _rowEnvironment = RegExp(
-  r'\\begin\{(?:aligned|align\*?|alignat\*?|alignedat|gather\*?|gathered|split|multline\*?|flalign\*?|cases|dcases\*?|rcases\*?|[pbBvV]?matrix|d?array|subarray)\}',
+  r'\\begin\{(?:equation\*?|aligned|align\*?|alignat\*?|alignedat|eqnarray\*?|gather\*?|gathered|split|multline(?:d|\*?)|flalign\*?|cases\*?|dcases\*?|rcases\*?|[pbBvV]?(?:small)?matrix\*?|d?array|subarray)\}',
 );
 final _copiedAlignedRow = RegExp(r'(?<!\\)\\{3}[ \t]+&');
 final _copiedSubscript = RegExp(
@@ -544,10 +547,38 @@ MathSegment? _segmentAt(
       return MathSegment(start, verb.end, text.substring(start, verb.end));
     }
   }
-  final enclosure = RegExp(r'^\\(?:boxed|fbox)\s*\{').firstMatch(tail);
+  final enclosure = RegExp(r'^\\(?:A?boxed|fbox)\s*\{').firstMatch(tail);
   if (enclosure != null) return _enclosure(text, start, start + enclosure.end);
+  final xy = xymatrixCommandSpan(text, start);
+  if (xy != null) {
+    final body = text.substring(start, xy.end);
+    final valid = withinMathBudget(body);
+    return MathSegment(
+      start,
+      xy.end,
+      body,
+      math: valid,
+      display: !xy.inline,
+      safeMathLiteral: !valid,
+    );
+  }
+  final bpEnd = bussproofDisplayEnd(text, start);
+  if (bpEnd != null) {
+    final body = text.substring(start, bpEnd);
+    final valid = withinMathBudget(body);
+    return MathSegment(start, bpEnd, body, math: valid, safeMathLiteral: !valid);
+  }
   final env = _env.firstMatch(tail);
   if (env != null && env[1] == 'begin') return _environment(text, start, env);
+  if (env != null && env[1] == 'end' && env[2] == 'subequations') {
+    final end = start + env.end;
+    return MathSegment(
+      start,
+      end,
+      text.substring(start, end),
+      safeMathLiteral: true,
+    );
+  }
   final delimiter = _Delimiter.at(text, start);
   return delimiter == null
       ? null
@@ -718,12 +749,17 @@ int? texEnvironmentEnd(String text, int contentStart, String name) {
   var end = contentStart;
   while (end < text.length) {
     if (text[end] == '%' && !_escaped(text, end)) {
-      final newline = text.indexOf('\n', end);
+      final newline = nextLineBreak(text, end);
       end = newline < 0 ? text.length : newline + 1;
       continue;
     }
     if (text.startsWith(r'\\', end)) {
       end += 2;
+      continue;
+    }
+    final verbEnd = skipProtectedVerbEnd(text, end);
+    if (verbEnd != null) {
+      end = verbEnd;
       continue;
     }
     final tag = text[end] == r'\'
@@ -755,6 +791,26 @@ int? texEnvironmentEnd(String text, int contentStart, String name) {
 
 MathSegment _environment(String text, int start, RegExpMatch opening) {
   final name = opening[2]!;
+  if (name == 'subequations') {
+    final matched = matchValidSubequationsAt(text, start);
+    if (matched != null) {
+      return MathSegment(
+        start,
+        matched.openEnd,
+        text.substring(start, matched.openEnd),
+        safeMathLiteral: true,
+      );
+    }
+    final close = texEnvironmentEnd(text, start + opening.end, name);
+    final end = close ?? text.length;
+    return MathSegment(
+      start,
+      end,
+      text.substring(start, end),
+      display: true,
+      safeMathLiteral: true,
+    );
+  }
   final close = texEnvironmentEnd(text, start + opening.end, name);
   final end = close ?? text.length;
   final body = text.substring(start, end);
@@ -765,7 +821,7 @@ MathSegment _environment(String text, int start, RegExpMatch opening) {
     end,
     body,
     math: math,
-    display: true,
+    display: name != 'math',
     safeMathLiteral: !math,
   );
 }
@@ -794,9 +850,36 @@ enum _Delimiter {
   _Delimiter delimiter,
 ) {
   final single = delimiter == _Delimiter.inlineDollar;
+  var braceDepth = 0;
+  var envDepth = 0;
+  int? fallbackEnd;
   for (var end = content; end < text.length; end++) {
     if (single && (text[end] == '\n' || text[end] == '\r')) {
-      return (end: end, closed: false);
+      return fallbackEnd == null
+          ? (end: end, closed: false)
+          : (end: fallbackEnd, closed: true);
+    }
+    if (single && !_escaped(text, end)) {
+      if (text[end] == r'\') {
+        final env = _env.matchAsPrefix(
+          text.substring(end, (end + 100).clamp(0, text.length)),
+        );
+        if (env != null) {
+          if (env[1] == 'begin') {
+            envDepth++;
+          } else if (envDepth > 0) {
+            envDepth--;
+          }
+          end += env[0]!.length - 1;
+          continue;
+        }
+      } else if (text[end] == '{') {
+        braceDepth++;
+        continue;
+      } else if (text[end] == '}' && braceDepth > 0) {
+        braceDepth--;
+        continue;
+      }
     }
     if (!text.startsWith(delimiter.close, end) || _escaped(text, end)) continue;
     if (single &&
@@ -804,9 +887,15 @@ enum _Delimiter {
             (end + 1 < text.length && text[end + 1] == r'$'))) {
       continue;
     }
+    if (single && (braceDepth > 0 || envDepth > 0)) {
+      fallbackEnd ??= end;
+      continue;
+    }
     return (end: end, closed: true);
   }
-  return (end: text.length, closed: false);
+  return fallbackEnd == null
+      ? (end: text.length, closed: false)
+      : (end: fallbackEnd, closed: true);
 }
 
 int? _currencyEnd(

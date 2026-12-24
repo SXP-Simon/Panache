@@ -1,6 +1,10 @@
+import 'algorithm_latex.dart';
+import 'document_latex.dart';
+import 'math_environment_latex.dart';
 import 'math_segments.dart';
 import 'image_data.dart';
 import 'image_markers.dart';
+import 'inference_latex.dart';
 import 'markdown_literals.dart';
 import 'tensor_latex.dart';
 import 'verb_literal.dart';
@@ -319,6 +323,18 @@ String cleanMarkdown(
     encodeLiteral: carryLiteralCode ? encodeLiteral : null,
   );
   s = code.text;
+  final algPrefixes = MarkdownPlaceholders(
+    '${markdownTokenStart}HWALG',
+    '\uE101',
+  );
+  final docBullets = MarkdownPlaceholders(
+    '${markdownTokenStart}HWBUL',
+    '\uE101',
+  );
+  if (transformMath != null) {
+    s = normalizeAlgorithmLatex(s, protectLinePrefix: algPrefixes.save);
+    s = normalizeDocumentLatex(s, protectListMarker: docBullets.save);
+  }
   final protected = MarkdownPlaceholders('${markdownTokenStart}HW', '\uE101');
   final mathScripts = MarkdownPlaceholders(
     '${markdownTokenStart}HWSCRIPT',
@@ -366,6 +382,10 @@ String cleanMarkdown(
   });
   final bodyCode = earlyCode ?? _protectInlineCodeAndVerbs(s);
   if (earlyCode == null) s = bodyCode.text;
+  final inferenceProtected = MarkdownPlaceholders(
+    '${markdownTokenStart}HWINF',
+    '\uE101',
+  );
   final bareMath = StringBuffer();
   var cursor = 0;
   for (final match in RegExp(r'\\left\b').allMatches(s)) {
@@ -378,6 +398,21 @@ String cleanMarkdown(
   }
   bareMath.write(s.substring(cursor));
   var unprotectedImages = bareMath.toString();
+  final bareInference = StringBuffer();
+  cursor = 0;
+  for (final match in RegExp(r'\\(?:inferrule|infer)(?![A-Za-z])')
+      .allMatches(unprotectedImages)) {
+    if (match.start < cursor) continue;
+    final end = bareInferenceSpanEnd(unprotectedImages, match.start);
+    if (end == null || end <= match.start) continue;
+    bareInference.write(unprotectedImages.substring(cursor, match.start));
+    bareInference.write(
+      inferenceProtected.save(unprotectedImages.substring(match.start, end)),
+    );
+    cursor = end;
+  }
+  bareInference.write(unprotectedImages.substring(cursor));
+  unprotectedImages = bareInference.toString();
   final bareTensor = StringBuffer();
   cursor = 0;
   for (final match in RegExp(r'\\(?:tensor|indices)(?![A-Za-z])')
@@ -470,24 +505,49 @@ String cleanMarkdown(
             .hasMatch(s.substring(m.end));
     return (before && after) ? r'\_' : '_';
   });
-  s = protected.restore(mathScripts.restore(s));
-  s = s
-      .split('\n')
-      .where((line) => line.trim().isNotEmpty && line.trim() != '---')
-      .join('\n')
-      .trim();
+  s = protected.restore(inferenceProtected.restore(mathScripts.restore(s)));
+  s = _trimKeepIdeographic(
+    s
+        .split('\n')
+        .where((line) => line.trim().isNotEmpty && line.trim() != '---')
+        .join('\n'),
+  );
   // Keep literal code masked until both cleanup stages have finished.
   if (transformMath != null) {
-    s = transformMath(s)
-        .split('\n')
-        .where((line) => line.trim().isNotEmpty)
-        .join('\n')
-        .trim();
+    s = _trimKeepIdeographic(
+      transformMath(s)
+          .split('\n')
+          .where((line) => line.trim().isNotEmpty)
+          .join('\n'),
+    );
   }
+  s = docBullets.restore(algPrefixes.restore(s));
   return preparedCode
       .restore(code.restore(bodyCode.restore(s)))
       .replaceAll(quotedStart, markdownTokenStart)
       .replaceAll(quotedTableStart, tableCodeTokenStart);
+}
+
+String _trimKeepIdeographic(String value) {
+  var start = 0;
+  while (start < value.length) {
+    final ch = value[start];
+    if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+      start++;
+    } else {
+      break;
+    }
+  }
+  var end = value.length;
+  while (end > start) {
+    final ch = value[end - 1];
+    if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+      end--;
+    } else {
+      break;
+    }
+  }
+  return value.substring(start, end);
 }
 
 bool _hasEvenSlashes(String text, int index) {
@@ -877,6 +937,11 @@ String _tableLatexCell(String cell) {
         value.endsWith(r'$') &&
         value.length > 1) {
       output.write(value.substring(1, value.length - 1));
+    } else if (segment.math &&
+        (value.startsWith(r'\begin{math}') ||
+            value.startsWith(r'\begin{displaymath}'))) {
+      final unwrapped = normalizeMathEnvironments(value);
+      output.write(unwrapped == value ? _tableText(value) : unwrapped);
     } else {
       output.write(_tableText(value));
     }

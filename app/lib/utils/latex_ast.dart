@@ -112,12 +112,13 @@ bool _uprightLabel(GreenNode? node, String text) {
   if (node is EquationRowNode && node.children.length == 1) {
     return _uprightLabel(node.children.single, text);
   }
-  if (node is! StyleNode || !RegExp(r'^[A-Za-z]+$').hasMatch(text)) {
+  if (node is! StyleNode ||
+      !RegExp(r'^[A-Za-z]+(?: [A-Za-z]+)*$').hasMatch(text)) {
     return false;
   }
   final font = node.optionsDiff.mathFontOptions;
   // Upright labels and element symbols must not gain literal parentheses:
-  // SO₄ is chemically different from (SO)₄. Expressions still need grouping.
+  // SO₄ is chemically different from (SO)₄, and arg maxₓ avoids (arg max)ₓ.
   return font?.fontFamily == 'Main' && font?.fontShape == FontStyle.normal;
 }
 
@@ -135,7 +136,7 @@ String renderLatexNode(
   if (n is SymbolNode) return _symbol(n.symbol, mode: n.mode);
   if (n is EquationRowNode) return _rowParts(n.children, child).join();
   if (n is StyleNode) return _styled(n, child);
-  if (n is FracNode) return _fraction(n, child);
+  if (n is FracNode) return _fraction(n, mode, child);
   if (n is SqrtNode) return _root(n, child);
   if (n is MultiscriptsNode) return _multiscript(n, child);
   if (n is NaryOperatorNode) {
@@ -173,7 +174,7 @@ const _bigOperatorChars = '∑∏∐∫∬∭∮∯∰∲∳⋀⋁⋂⋃⨀⨁�
 final _afterCompactSlash = RegExp('(?<=[$_operandChars)}⟧]/)', unicode: true);
 final _beforeCompactSlash = RegExp(
   '/(?:[$_operandChars(√∛∜⟦$_bigOperatorChars]|'
-  r'\\(?:[dt]?frac|sqrt|[bx]?cancel)(?![A-Za-z]))',
+  r'\\(?:[dt]?frac|nicefrac|sfrac|sqrt|[bx]?cancel)(?![A-Za-z]))',
   unicode: true,
 );
 final _afterDenominator = RegExp('(?<=/[$_operandChars]*)', unicode: true);
@@ -345,6 +346,42 @@ String groupDivisionOperand(String source, int start, int end, String value) {
   return needsBoundary && _afterDenominator.matchAsPrefix(source, start) != null
       ? ' $operand'
       : operand;
+}
+
+GreenNode? _unwrapStyledSingle(GreenNode? node) {
+  var current = node;
+  while (current != null) {
+    if (current is EquationRowNode && current.children.length == 1) {
+      current = current.children.single;
+    } else if (current is StyleNode &&
+        current.children.length == 1 &&
+        current.optionsDiff.mathFontOptions == null) {
+      current = current.children.single;
+    } else {
+      break;
+    }
+  }
+  return current;
+}
+
+final _controlChars = RegExp(r'[\x00-\x1f\x7f-\x9f]');
+
+String _stackTwo(FracNode n, String kind, String mode, _Child child) {
+  final childMode =
+      mode == 'script' && kind == 'matrix' ? 'script' : 'standalone';
+  final upper = child(n.numerator, childMode).trim();
+  final lower = child(n.denominator, childMode).trim();
+  if (upper.isEmpty || lower.isEmpty) {
+    throw const FormatException('Empty stack operand');
+  }
+  if (_controlChars.hasMatch(upper) || _controlChars.hasMatch(lower)) {
+    throw const FormatException('Control character in stack');
+  }
+  if (mode == 'script' && kind == 'matrix') {
+    return '$upper, $lower';
+  }
+  final rows = '${_matrixCell(upper, kind)} ; ${_matrixCell(lower, kind)}';
+  return '⟦ $kind: $rows ⟧';
 }
 
 GreenNode? _unwrapOperandNode(GreenNode? node) {
@@ -684,7 +721,8 @@ bool _canAttachTrailingEmptyScript(GreenNode? prevNode, String prevText) =>
 bool _structuredOperand(GreenNode? node, String value) =>
     value.startsWith('⟦ prescript:') ||
     switch (node) {
-      FracNode() || SqrtNode() => true,
+      FracNode(:final barSize) => barSize == null || barSize.value > 0,
+      SqrtNode() => true,
       EnclosureNode() => value.startsWith('⟦ cancel'),
       MultiscriptsNode() =>
         value.startsWith('⟦ eval') ||
@@ -1197,7 +1235,9 @@ String _styled(StyleNode n, _Child child) {
   final body = _rowParts(n.children, child).join();
   final family = n.optionsDiff.mathFontOptions?.fontFamily;
   if (family == 'AMS') return _blackboard(body);
-  if (family == 'Caligraphic') return calligraphicCapitals(body);
+  if (family == 'Caligraphic' || family == 'Script') {
+    return calligraphicCapitals(body);
+  }
   if (family == 'Fraktur') return frakturLetters(body);
   if (family != null &&
       !{'Main', 'Math', 'SansSerif', 'Typewriter'}.contains(family)) {
@@ -1206,9 +1246,12 @@ String _styled(StyleNode n, _Child child) {
   return body;
 }
 
-String _fraction(FracNode n, _Child child) {
+String _fraction(FracNode n, String mode, _Child child) {
+  if (n.barSize != null && n.barSize!.value < 0) {
+    throw const FormatException('Negative fraction bar size');
+  }
   if (n.barSize?.value == 0) {
-    throw const FormatException('Unwrapped binomial');
+    return _stackTwo(n, 'matrix', mode, child);
   }
   final numerator = child(n.numerator).trim();
   final denominator = child(n.denominator).trim();
@@ -1257,11 +1300,58 @@ String _scripts(GreenNode? sub, GreenNode? sup, _Child child) {
   return '$lower$upper';
 }
 
+GreenNode? _unwrapSingleNode(GreenNode? node) {
+  var current = node;
+  while (current is EquationRowNode && current.children.length == 1) {
+    current = current.children.single;
+  }
+  return current;
+}
+
+bool _isPureLimNode(GreenNode? node) {
+  final raw = _unwrapSingleNode(node);
+  final List<GreenNode?>? children = switch (raw) {
+    StyleNode(:final children) => children,
+    EquationRowNode(:final children) => children,
+    _ => null,
+  };
+  if (children == null) return false;
+  final letters = StringBuffer();
+  for (final item in children) {
+    if (item is! SymbolNode) return false;
+    letters.write(item.symbol);
+  }
+  return letters.toString() == 'lim';
+}
+
+bool _isLimArrowBelow(GreenNode? node) {
+  final raw = _unwrapSingleNode(node);
+  return raw is SymbolNode &&
+      (_symbol(raw.symbol) == '→' || _symbol(raw.symbol) == '←');
+}
+
+bool _isExtendedLimScriptBase(GreenNode? node) {
+  final raw = _unwrapSingleNode(node);
+  if (raw == null) return false;
+  if (raw is AccentNode && raw.label == '¯') return _isPureLimNode(raw.base);
+  if (raw is AccentUnderNode && raw.label == '¯') {
+    return _isPureLimNode(raw.base);
+  }
+  if (raw is UnderNode) {
+    if (_isPureLimNode(raw.base) && _isLimArrowBelow(raw.below)) return true;
+    return _isExtendedLimScriptBase(raw.base);
+  }
+  if (raw is OverNode) {
+    return _isExtendedLimScriptBase(raw.base);
+  }
+  return false;
+}
+
 final _operatorBase = RegExp(
   r'^(?:lim(?:\s+(?:inf|sup))?|liminf|limsup|arg(?:\s+(?:min|max))?|argmin|'
-  r'argmax|plim|max|min|sup|inf|det|sin|cos|tan|cot|sec|csc|arcsin|arccos|'
-  r'arctan|sinh|cosh|tanh|coth|exp|log|ln|lg|deg|dim|gcd|hom|ker|Pr|'
-  r'[|]+)$',
+  r'argmax|plim|max|min|sup|inf|det|sin|cos|tan|cot|sec|csc|cosec|tg|ctg|'
+  r'cotg|th|cth|sh|ch|arcsin|arccos|arctan|arctg|arcctg|sinh|cosh|tanh|coth|'
+  r'exp|log|ln|lg|deg|dim|gcd|hom|ker|Pr|[|]+)$',
 );
 
 bool _isAccentedNode(GreenNode? node) => switch (node) {
@@ -1291,6 +1381,7 @@ bool _isCancelNode(GreenNode? node, String value) => switch (node) {
 
 bool _isUngroupedScriptBase(GreenNode? node, String base) =>
     _uprightLabel(node, base) ||
+    _isExtendedLimScriptBase(node) ||
     _isCancelNode(node, base) ||
     _frakturLabel(node, base) ||
     _isAccentedNode(node) ||
@@ -1305,6 +1396,7 @@ bool _isOperatorNameNode(GreenNode? node) => switch (_unwrapSingle(node)) {
   MultiscriptsNode(:final base) => _isOperatorNameNode(base),
   _ => false,
 };
+
 String _multiscript(MultiscriptsNode n, _Child child) {
   if (n.presub != null || n.presup != null) {
     final base = child(n.base);
@@ -1629,14 +1721,21 @@ String _space(SpaceNode n, String mode) {
 String _delimited(LeftRightNode n, _Child child) {
   final left = _symbol(n.leftDelim ?? ''), right = _symbol(n.rightDelim ?? '');
   final cases = left == '{' && right.isEmpty;
-  final single = n.body.length == 1 && n.body.first.children.length == 1
-      ? n.body.first.children.first
-      : null;
-  if (left == '(' &&
-      right == ')' &&
-      single is FracNode &&
-      single.barSize?.value == 0) {
-    return _binomial(single, child);
+  final single = n.body.length == 1 ? _unwrapStyledSingle(n.body.first) : null;
+  if (single is FracNode && single.barSize?.value == 0) {
+    if (left == '(' && right == ')') {
+      return _binomial(single, child);
+    }
+    final stackKind = const {
+      '[]': 'bmatrix',
+      '{}': 'Bmatrix',
+      '||': 'vmatrix',
+      '||||': 'Vmatrix',
+    }['$left$right'];
+    if (stackKind != null) {
+      return _stackTwo(single, stackKind, 'standalone', child);
+    }
+    return '$left${_stackTwo(single, 'matrix', 'standalone', child)}$right';
   }
   if (single is MatrixNode || single is EquationArrayNode) {
     final kind = const {
@@ -1712,7 +1811,7 @@ String _matrix(MatrixNode n, String mode, _Child child) {
   final ruled =
       n.vLines.any((v) => v != MatrixSeparatorStyle.none) ||
       n.hLines.any((v) => v != MatrixSeparatorStyle.none);
-  if (mode == 'rcases') {
+  if (mode == 'cases' || mode == 'rcases') {
     if (ruled) throw const FormatException('Cases rules');
     String cellChild(GreenNode? v, [String? m]) => child(v, m ?? 'standalone');
     final caseRows = <String>[];
@@ -1721,13 +1820,20 @@ String _matrix(MatrixNode n, String mode, _Child child) {
       final (first, second) = switch (values.length) {
         1 => (values[0], ''),
         2 => (values[0], values[1]),
+        _ when mode == 'cases' => (
+          values
+              .map((value) => value.trim())
+              .where((value) => value.isNotEmpty)
+              .join(' '),
+          '',
+        ),
         _ => throw const FormatException('Cases need two columns'),
       };
       caseRows.add(
         '${_matrixCell(first, mode)}  ${_matrixCell(second, mode)}',
       );
     }
-    return '⟦ rcases: ${caseRows.join(' ; ')} ⟧';
+    return '⟦ $mode: ${caseRows.join(' ; ')} ⟧';
   }
   String rule(MatrixSeparatorStyle style, bool horizontal) => switch (style) {
     MatrixSeparatorStyle.none => '',
@@ -1763,7 +1869,7 @@ String _matrix(MatrixNode n, String mode, _Child child) {
   }
   final rows = lines.join(' ; ');
   if (mode == 'standalone') return ruled ? '⟦ $rows ⟧' : '⟦ matrix: $rows ⟧';
-  if (mode.endsWith('matrix') || mode == 'cases') return '⟦ $mode: $rows ⟧';
+  if (mode.endsWith('matrix')) return '⟦ $mode: $rows ⟧';
   return ' $rows ';
 }
 
@@ -1771,34 +1877,66 @@ String _equationArray(EquationArrayNode n, String mode, _Child child) {
   if (n.hlines.any((v) => v != MatrixSeparatorStyle.none)) {
     throw const FormatException('Equation rules');
   }
-  if (mode == 'rcases') {
-    if (n.addJot) {
-      final rows = n.body
-          .map((row) => _alignedRcasesRow(row.children, child))
-          .whereType<String>()
-          .toList();
-      if (rows.isEmpty || rows.length > 32) {
-        throw const FormatException('Cases dimensions exceed renderer limits');
-      }
-      return '⟦ rcases: ${rows.join(' ; ')} ⟧';
-    }
-    if (n.body.isEmpty || n.body.length > 32) {
+  final isCases = mode == 'cases' || mode == 'rcases';
+  if (isCases && n.addJot) {
+    final rows = n.body
+        .map(
+          (row) => mode == 'cases'
+              ? _alignedCasesRow(row.children, child)
+              : _alignedRcasesRow(row.children, child),
+        )
+        .whereType<String>()
+        .toList();
+    if (rows.isEmpty || rows.length > 32) {
       throw const FormatException('Cases dimensions exceed renderer limits');
     }
-    final rows = n.body.map((row) => _casesRow(row.children, child, 'rcases'));
-    return '⟦ rcases: ${rows.join(' ; ')} ⟧';
+    return '⟦ $mode: ${rows.join(' ; ')} ⟧';
   }
-  if (mode == 'cases' && (n.body.isEmpty || n.body.length > 32)) {
+  if (isCases && (n.body.isEmpty || n.body.length > 32)) {
     throw const FormatException('Cases dimensions exceed renderer limits');
   }
   final rows = n.body
       .map(
-        (row) => mode == 'cases'
-            ? _casesRow(row.children, child)
+        (row) => isCases
+            ? _casesRow(row.children, child, mode)
             : _alignedRow(row.children, child),
       )
-      .where((row) => mode == 'cases' || row.trim().isNotEmpty);
-  return mode == 'cases' ? '⟦ cases: ${rows.join(' ; ')} ⟧' : rows.join('\n');
+      .where((row) => isCases || row.trim().isNotEmpty);
+  return isCases ? '⟦ $mode: ${rows.join(' ; ')} ⟧' : rows.join('\n');
+}
+
+String? _alignedCasesRow(List<GreenNode?> items, _Child child) {
+  String cellChild(GreenNode? v, [String? m]) => child(v, m ?? 'standalone');
+  final parts = _rowParts(items, cellChild);
+  final pairs = <String>[];
+  var buffer = StringBuffer();
+  var columns = 0;
+  for (var i = 0; i < items.length; i++) {
+    final item = items[i];
+    if (item is SpaceNode && item.alignerOrSpacer) {
+      columns++;
+      if (columns.isEven) {
+        pairs.add(buffer.toString());
+        buffer = StringBuffer();
+      }
+    } else {
+      buffer.write(parts[i]);
+    }
+  }
+  if (buffer.isNotEmpty || pairs.isEmpty) {
+    pairs.add(buffer.toString());
+  }
+  while (pairs.length > 1 && pairs.last.trim().isEmpty) {
+    pairs.removeLast();
+  }
+  if (pairs.every((pair) => pair.trim().isEmpty)) return null;
+  final first = pairs.first.trim();
+  final second = pairs
+      .skip(1)
+      .map((pair) => pair.trim())
+      .where((pair) => pair.isNotEmpty)
+      .join(' ');
+  return '${_matrixCell(first, 'cases')}  ${_matrixCell(second, 'cases')}';
 }
 
 String? _alignedRcasesRow(List<GreenNode?> items, _Child child) {

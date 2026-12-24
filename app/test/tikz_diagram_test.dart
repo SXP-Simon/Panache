@@ -227,6 +227,58 @@ void main() {
     ).length, 2);
   });
 
+  test('amscd grids and tikz-cd diagrams share a formula', () {
+    const grid = r'\begin{CD} A @>f>> B \end{CD}';
+    final drawn = cd(r'A \arrow[r, "f"] & B');
+    for (final packages in [null, builtInTexPackages()]) {
+      String convert(String tex) =>
+          convertLatex('\\[$tex\\]', packages: packages ?? const []);
+      expect(convert(grid), startsWith('⟦ matrix: '));
+      expect(
+        convert('$drawn \\quad $grid'),
+        '${convert(drawn)} ${convert(grid)}',
+      );
+    }
+  });
+
+  test('diagrams convert inside document structures', () {
+    final block = convertLatex(cd(r'A \arrow[r, "\operatorname{Hom}(f,B)"] & B'));
+    expect(block, startsWith('⟦ diagram: '));
+    final source = cd(r'A \arrow[r, "\Hm{f}{B}"] & B');
+    const macro = r'\newcommand{\Hm}[2]{\operatorname{Hom}(#1,#2)}';
+    String inDocument(String body) => prepareHandwritingText(
+      '\\documentclass{article}\n$macro\n'
+      '\\begin{document}\n$body\n\\end{document}',
+    );
+    for (final name in ['center', 'displaymath', 'equation*']) {
+      expect(inDocument('\\begin{$name}\n$source\n\\end{$name}'), block);
+    }
+    expect(
+      inDocument('\\begin{itemize}\n\\item \\[$source\\]\n\\end{itemize}'),
+      '• $block',
+    );
+    expect(
+      inDocument(
+        '\\begin{equation}\\label{eq:hom}\\tag{1}\n$source\n\\end{equation}\n'
+        r'见 \eqref{eq:hom}。',
+      ),
+      '(1) $block\n见 (1)。',
+    );
+  });
+
+  test('a diagram that keeps its source leaves no equation system settings', () {
+    const system = r'$\systeme{x+y=1,x-y=2}$';
+    const cell = r'\sysdelim[]\systeme{a+b=1,a-b=2}';
+    final kept = '\\[${cd('$cell \\arrow[r, "\\mystery{x}"] & B')}\\]';
+    // The same cell does change later systems when it is converted.
+    expect(convertLatex('\$$cell\$ $system'), isNot(endsWith(convertLatex(system))));
+    expect(convertLatex('$kept $system'), '$kept ${convertLatex(system)}');
+    expect(
+      convertLatex('$kept $system', packages: builtInTexPackages()),
+      '$kept ${convertLatex(system)}',
+    );
+  });
+
   // Dropping any of these would change what the diagram says or silently lose
   // part of it, so the source must stay whole and editable.
   final unsupported = {

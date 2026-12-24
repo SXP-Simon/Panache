@@ -3,10 +3,20 @@ import 'package:flutter_math_fork/tex.dart';
 import '../tex_packages/tex_package.dart';
 import '../tex_packages/tex_package_engine.dart';
 import '../tex_packages/tex_package_syntax.dart';
+import 'algorithm_latex.dart';
 import 'course_latex.dart';
+import 'derivation_latex.dart';
+import 'derivative_latex.dart';
+import 'document_latex.dart';
+import 'inference_latex.dart';
 import 'latex_ast.dart';
+import 'linear_systems_latex.dart';
+import 'math_environment_latex.dart';
 import 'math_segments.dart';
 import 'physics_latex.dart';
+import 'preamble_latex.dart';
+import 'prose_latex.dart';
+import 'tabular_latex.dart';
 import 'tensor_latex.dart';
 import 'tikz_diagram.dart';
 import 'verb_literal.dart';
@@ -162,10 +172,29 @@ String _escapeTextAmpersands(String source) {
   return out.toString();
 }
 
-String? _formula(String source) => convertTikzDiagrams(source, _parsedFormula);
+String? _formula(
+  String source, [
+  LinearSystemsState? linearSystemsState,
+  bool normalizeLinearSystems = true,
+]) {
+  final saved = normalizeLinearSystems ? linearSystemsState?.clone() : null;
+  final result = convertTikzDiagrams(
+    source,
+    (tex) => _parsedFormula(tex, linearSystemsState, normalizeLinearSystems),
+  );
+  // A diagram that keeps its source must not leave settings from its labels.
+  if (result == null && saved != null) linearSystemsState!.restoreFrom(saved);
+  return result;
+}
 
-String? _parsedFormula(String source) {
+String? _parsedFormula(
+  String source,
+  LinearSystemsState? linearSystemsState,
+  bool normalizeLinearSystems,
+) {
   if (!withinMathBudget(source)) return null;
+  source = normalizeTabularLatex(source);
+  source = normalizeMathEnvironments(source);
   // The upstream AST retains only one separator per edge. Keep formulas with
   // repeated rules verbatim rather than silently losing an augmented group.
   if (RegExp(
@@ -174,16 +203,25 @@ String? _parsedFormula(String source) {
       RegExp(r'\\h(?:dash)?line\s*\\h(?:dash)?line').hasMatch(source)) {
     return null;
   }
+  final savedLinearState = normalizeLinearSystems
+      ? linearSystemsState?.clone()
+      : null;
   try {
-    var normalized = _escapeTextAmpersands(source);
+    var normalized = source;
+    if (hasDerivationLatexConstruct(normalized)) {
+      final derivation = tryNormalizeDerivationLatex(normalized);
+      if (derivation == null) return null;
+      normalized = derivation;
+    }
+    normalized = _escapeTextAmpersands(normalized);
     normalized = normalized.replaceAllMapped(
       RegExp(
-        r'\\(begin|end)\{(align\*?|gather\*?|gathered|split|multline\*?|flalign\*?)\}',
+        r'\\(begin|end)\{(equation\*?|align\*?|gather\*?|gathered|split|multline\*?|flalign\*?)\}',
       ),
       (m) => '\\${m[1]}{aligned}',
     );
     normalized = normalized.replaceAllMapped(
-      RegExp(r'\\(begin|end)\{dcases\*?\}'),
+      RegExp(r'\\(begin|end)\{dcases\}'),
       (m) => '\\${m[1]}{cases}',
     );
     normalized = normalized.replaceAllMapped(
@@ -199,8 +237,22 @@ String? _parsedFormula(String source) {
     normalized = normalized
         .replaceAll(r'\begin{Vmatrix}', r'\left\Vert\begin{matrix}')
         .replaceAll(r'\end{Vmatrix}', r'\end{matrix}\right\Vert');
+    final courseNormalized = normalizeCourseLatex(
+      normalized,
+      linearSystemsState: normalizeLinearSystems ? linearSystemsState : null,
+      normalizeLinearSystems: normalizeLinearSystems,
+    );
+    if (normalizeLinearSystems &&
+        hasLinearSystemsCommand(source) &&
+        courseNormalized.trim().isEmpty) {
+      return '';
+    }
+    if (hasDerivationLatexConstruct(courseNormalized) &&
+        tryNormalizeDerivationLatex(courseNormalized) == null) {
+      return null;
+    }
     final tree = TexParser(
-      normalizeCourseLatex(normalized),
+      courseNormalized,
       const TexParserSettings(
         displayMode: true,
         throwOnError: true,
@@ -210,6 +262,9 @@ String? _parsedFormula(String source) {
     ).parse();
     return renderLatexNode(tree);
   } on Object {
+    if (savedLinearState != null) {
+      linearSystemsState!.restoreFrom(savedLinearState);
+    }
     return null;
   }
 }
@@ -223,7 +278,7 @@ bool _isBare(String text) {
   }
   final rest = text
       .replaceAll(
-        RegExp(r'\\(?:text|mbox|hbox|operatorname|mathrm)\s*\{[^{}]*\}'),
+        RegExp(r'\\(?:text|mbox|hbox|operatorname\*?|mathrm)\s*\{[^{}]*\}'),
         ' ',
       )
       .replaceAll(RegExp(r'\\[a-zA-Z]+|\\.'), ' ')
@@ -314,14 +369,58 @@ String _bareLine(
   bool physicsNormalized = false,
 }) {
   if (!withinMathBudget(line)) return line;
-  // Keep all physics arguments in view before the generic token scanner.
-  if (!physicsNormalized &&
-      RegExp(
-        r'\\(?:dv|pdv|abs|norm|braket|expval|ketbra|mel|matrixel|comm|acomm|va|vb|vu)(?![A-Za-z])',
-      ).hasMatch(line)) {
-    final normalized = tryNormalizePhysicsLatex(line);
+  if (hasDerivationLatexConstruct(line)) {
+    final normalized = tryNormalizeDerivationLatex(
+      line,
+      isOverridden: (name) => conversion?.packages.commandArity(name) != null,
+    );
     if (normalized == null) return line;
-    if (normalized != line) return _bareText(normalized, conversion, true);
+    if (normalized != line) {
+      final result = _bareLine(
+        normalized,
+        hasNextLine: hasNextLine,
+        conversion: conversion,
+      );
+      if (result == normalized &&
+          (hasDerivationLatexConstruct(normalized) ||
+              normalized.contains(r'\'))) {
+        return line;
+      }
+      return result;
+    }
+  }
+  // Keep all physics arguments in view before the generic token scanner.
+  if (!physicsNormalized) {
+    final hasActivePhysics = hasActivePhysicsLatexCommand(line);
+    final hasDerivative = hasDerivativeLatexCommand(line);
+    if (hasActivePhysics || hasDerivative) {
+      bool isOverridden(String name) =>
+          conversion?.packages.commandArity(name) != null;
+      if (hasDerivative &&
+          tryNormalizeDerivativeLatex(line, isOverridden: isOverridden) ==
+              null) {
+        return line;
+      }
+      var current = line;
+      if (hasActivePhysics) {
+        final afterPhysics = tryNormalizePhysicsLatex(line);
+        if (afterPhysics == null) return line;
+        current = afterPhysics;
+      }
+      final afterBoth = hasDerivative
+          ? tryNormalizeDerivativeLatex(current, isOverridden: isOverridden)
+          : current;
+      if (afterBoth == null) return line;
+      if (afterBoth != line) {
+        final result = _bareLine(
+          afterBoth,
+          hasNextLine: hasNextLine,
+          conversion: conversion,
+          physicsNormalized: true,
+        );
+        return result == afterBoth ? line : result;
+      }
+    }
   }
   if (_lineBreak.hasMatch(line)) {
     final prefix = line.replaceFirst(_lineBreak, '');
@@ -389,10 +488,15 @@ const _thinSpaceCommands = {
 const _wideSpaceCommands = {'quad', 'qquad', 'enspace'};
 
 int _commandArity(String name) {
+  if (name == 'genfrac') return 6;
+  const three = {'SIrange', 'qtyrange'};
   const two = {
     'frac',
     'dfrac',
     'tfrac',
+    'cfrac',
+    'nicefrac',
+    'sfrac',
     'binom',
     'dbinom',
     'tbinom',
@@ -402,10 +506,22 @@ int _commandArity(String name) {
     'stackrel',
     'SI',
     'qty',
+    'Call',
+    'unitfrac',
+    'numrange',
+    'SIlist',
+    'qtylist',
+    'SIproduct',
+    'qtyproduct',
     'tensor',
+    'inferrule',
+    'infer',
   };
   const one = {
     'sqrt',
+    'mathclap',
+    'mathllap',
+    'mathrlap',
     'hspace',
     'phantom',
     'hphantom',
@@ -423,6 +539,7 @@ int _commandArity(String name) {
     'mathrm',
     'mathbb',
     'mathcal',
+    'mathscr',
     'mathfrak',
     'frak',
     'textfrak',
@@ -431,6 +548,8 @@ int _commandArity(String name) {
     'mathsf',
     'mathtt',
     'operatorname',
+    'not',
+    'tag',
     'bar',
     'overline',
     'underline',
@@ -459,8 +578,15 @@ int _commandArity(String name) {
     'si',
     'unit',
     'num',
+    'phase',
+    'smashoperator',
+    'textproc',
+    'ang',
+    'numlist',
+    'numproduct',
     'indices',
   };
+  if (three.contains(name)) return 3;
   if (two.contains(name)) return 2;
   return one.contains(name) ? 1 : 0;
 }
@@ -500,7 +626,26 @@ int _scriptsEnd(String line, int end) {
   return end;
 }
 
+const _bracedSiCommands = {
+  'SI',
+  'qty',
+  'si',
+  'unit',
+  'num',
+  'ang',
+  'numrange',
+  'SIrange',
+  'qtyrange',
+  'numlist',
+  'SIlist',
+  'qtylist',
+  'numproduct',
+  'SIproduct',
+  'qtyproduct',
+};
+
 final _spaces = RegExp(r'\s*');
+final _bareAlphaCommand = RegExp(r'\\[a-zA-Z]+');
 int _commandEnd(String line, int end, String name, int arity, CompiledTexPackages? packages) {
   if (name == 'tensor') {
     final ctanEnd = ctanTensorCommandEnd(line, end);
@@ -513,8 +658,36 @@ int _commandEnd(String line, int end, String name, int arity, CompiledTexPackage
     }
     for (var i = 0; i < arity; i++) {
       final arg = readTexArgument(line, end);
-      if (arg == null) return end;
+      if (arg == null) {
+        if (i == 0 && !packages.hasOptionalArg(name)) {
+          final callEnd = packages.unbracedOperatorCallEnd(line, end, name);
+          if (callEnd != null) return _scriptsEnd(line, callEnd);
+        }
+        return end;
+      }
       end = arg.end;
+    }
+    return _scriptsEnd(line, end);
+  }
+  if (name == 'inferrule' || name == 'infer') {
+    final infEnd = inferenceCommandEnd(line, end, name);
+    return infEnd == null ? end : _scriptsEnd(line, infEnd);
+  }
+  if (name == 'sideset') {
+    for (var i = 0; i < 2; i++) {
+      final next = _spaces.matchAsPrefix(line, end)!.end;
+      if (next >= line.length || line[next] != '{') return line.length;
+      final after = _argumentEnd(line, next);
+      if (after == next) return line.length;
+      end = after;
+    }
+    final next = _spaces.matchAsPrefix(line, end)!.end;
+    if (next < line.length && line[next] == '{') {
+      final after = _argumentEnd(line, next);
+      if (after > next) end = after;
+    } else {
+      final op = _bareAlphaCommand.matchAsPrefix(line, next);
+      if (op != null) end = op.end;
     }
     return _scriptsEnd(line, end);
   }
@@ -522,7 +695,19 @@ int _commandEnd(String line, int end, String name, int arity, CompiledTexPackage
     final next = _spaces.matchAsPrefix(line, end)!.end;
     if (next < line.length && line[next] == '*') end = next + 1;
   }
-  if (name == 'sqrt' || name == 'rule') {
+  if (const {
+    'sqrt',
+    'rule',
+    'smashoperator',
+    'unit',
+    'unitfrac',
+    'nicefrac',
+    'sfrac',
+    'SI',
+    'qty',
+    'si',
+    'num',
+  }.contains(name)) {
     final next = _spaces.matchAsPrefix(line, end)!.end;
     if (next < line.length && line[next] == '[') {
       final optEnd = _argumentEnd(line, next);
@@ -540,8 +725,19 @@ int _commandEnd(String line, int end, String name, int arity, CompiledTexPackage
       end = _argumentEnd(line, next);
     }
   }
+  if (name == 'tag') {
+    final next = _spaces.matchAsPrefix(line, end)!.end;
+    if (next < line.length && line[next] == '*') end = next + 1;
+  }
+  if (name == 'operatorname' && end < line.length && line[end] == '*') {
+    end++;
+  }
   for (var i = 0; i < arity; i++) {
     final next = _spaces.matchAsPrefix(line, end)!.end;
+    if (_bracedSiCommands.contains(name) &&
+        (next >= line.length || line[next] != '{')) {
+      return end;
+    }
     final after = _argumentEnd(line, next);
     if (after == next) return line.length;
     end = after;
@@ -660,10 +856,15 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       } else {
         final arity =
             conversion?.packages.commandArity(name) ?? _commandArity(name);
+        final paramStart =
+            name == 'operatorname' && end < line.length && line[end] == '*'
+            ? end + 1
+            : end;
         if (arity > 0 &&
-            RegExp(r'\s+[a-zA-Z]{2,}').matchAsPrefix(line, end) != null) {
-          writeOut(line.substring(start, end));
-          cursor = end;
+            RegExp(r'\s+[a-zA-Z]{2,}').matchAsPrefix(line, paramStart) !=
+                null) {
+          writeOut(line.substring(start, paramStart));
+          cursor = paramStart;
           prevConvertedEnd = -1;
           prevEndedWithAlphaWord = false;
           prevEndedWithScript = false;
@@ -701,8 +902,21 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       prevEndedWithScript = false;
     } else {
       final operand =
-          const {'frac', 'dfrac', 'tfrac', 'sqrt', 'cancel', 'bcancel', 'xcancel'}
-              .contains(name) ||
+          const {
+            'frac',
+            'dfrac',
+            'tfrac',
+            'cfrac',
+            'nicefrac',
+            'sfrac',
+            'sqrt',
+            'cancel',
+            'bcancel',
+            'xcancel',
+            'inferrule',
+            'infer',
+          }.contains(name) ||
+          (name == 'genfrac' && !value.startsWith('⟦')) ||
           ((scriptPart != null || name == 'tensor' || name == 'indices') &&
               (value.contains('^(') ||
                   value.contains('_(') ||
@@ -736,15 +950,67 @@ String _convertBareTokens(String line, _Conversion? conversion) {
   return out.toString();
 }
 
-String convertLatex(String text, {Iterable<TexPackage> packages = const []}) =>
-    packages.isEmpty ? _convertText(text) : convertLatexDetailed(text, packages: packages).output;
+String convertLatex(
+  String text, {
+  Iterable<TexPackage> packages = const [],
+  bool normalizeAlgorithms = true,
+}) {
+  final preamble = extractLatexPreamble(text, basePackages: packages);
+  return convertLatexWithoutPreamble(
+    preamble.body,
+    packages: preamble.packages,
+    normalizeAlgorithms: normalizeAlgorithms,
+  );
+}
+
+/// Converts LaTeX formulas without running document preamble extraction again.
+String convertLatexWithoutPreamble(
+  String text, {
+  Iterable<TexPackage> packages = const [],
+  bool normalizeAlgorithms = true,
+}) => packages.isEmpty
+    ? _convertText(text, null, normalizeAlgorithms)
+    : _convertLatexDetailed(
+        text,
+        packages,
+        normalizeAlgorithms: normalizeAlgorithms,
+      ).output;
 
 String prepareFormulaForPreview(String formula, {Iterable<TexPackage> packages = const []}) =>
     CompiledTexPackages.compile(packages).prepareFormulaForPreview(formula);
 
-TexConversionReport convertLatexDetailed(String text, {Iterable<TexPackage> packages = const []}) {
+TexConversionReport convertLatexDetailed(
+  String text, {
+  Iterable<TexPackage> packages = const [],
+  bool normalizeAlgorithms = true,
+}) {
+  final preamble = extractLatexPreamble(text, basePackages: packages);
+  return _convertLatexDetailed(
+    preamble.body,
+    preamble.packages,
+    normalizeAlgorithms: normalizeAlgorithms,
+  );
+}
+
+/// Detailed counterpart of [convertLatexWithoutPreamble].
+TexConversionReport convertLatexDetailedWithoutPreamble(
+  String text, {
+  Iterable<TexPackage> packages = const [],
+  bool normalizeAlgorithms = true,
+}) => _convertLatexDetailed(
+  text,
+  packages,
+  normalizeAlgorithms: normalizeAlgorithms,
+);
+
+TexConversionReport _convertLatexDetailed(
+  String text,
+  Iterable<TexPackage> packages, {
+  bool normalizeAlgorithms = true,
+}) {
   final conversion = _Conversion(CompiledTexPackages.compile(packages));
-  return TexConversionReport(output: _convertText(text, conversion),
+  return TexConversionReport(
+      output: _convertText(text, conversion, normalizeAlgorithms),
       diagnostics: conversion.diagnostics, usedCommands: conversion.used,
       formulasConverted: conversion.converted, formulasFallback: conversion.fallback);
 }
@@ -758,7 +1024,12 @@ extension TexPackageScanning on CompiledTexPackages {
       return readTexArgument(source, token.end)?.end ?? start;
     }
     final arity = commandArity(name);
-    return arity == null ? start : _commandEnd(source, token.end, name, arity, this);
+    if (arity == null) return start;
+    if (arity > 0 &&
+        RegExp(r'\s+[a-zA-Z]{2,}').matchAsPrefix(source, token.end) != null) {
+      return start;
+    }
+    return _commandEnd(source, token.end, name, arity, this);
   }
 }
 
@@ -767,19 +1038,36 @@ class _Conversion {
   final CompiledTexPackages packages;
   final List<TexPackageDiagnostic> diagnostics;
   final used = <String>{};
+  final linearSystemsState = LinearSystemsState();
   int converted = 0, fallback = 0;
 
-  String? formula(String source) {
+  String? formula(String source, {bool normalizeLinearSystems = true}) {
+    final savedLinearState = normalizeLinearSystems
+        ? linearSystemsState.clone()
+        : null;
     String? result;
     try {
       result = packages.isEmpty
-          ? _formula(source)
-          : convertTikzDiagrams(source,
-              (tex) => packages.convertFormula(tex, _parsedFormula, used));
+          ? _formula(source, linearSystemsState, normalizeLinearSystems)
+          : convertTikzDiagrams(
+              source,
+              (tex) => packages.convertFormula(
+                tex,
+                (s) => _parsedFormula(
+                  s,
+                  linearSystemsState,
+                  normalizeLinearSystems,
+                ),
+                used,
+              ),
+            );
     } on TexPackageDiagnostic catch (d) {
       diagnostics.add(d);
     }
     if (result == null) {
+      if (savedLinearState != null) {
+        linearSystemsState.restoreFrom(savedLinearState);
+      }
       fallback++;
     } else {
       converted++;
@@ -788,7 +1076,21 @@ class _Conversion {
   }
 }
 
-String _convertText(String text, [_Conversion? conversion]) {
+final _emptyCompiledPackages = CompiledTexPackages.compile(const []);
+
+String _convertText(
+  String text, [
+  _Conversion? conversion,
+  bool normalizeAlgorithms = true,
+  bool insideSubequations = false,
+]) {
+  if (!insideSubequations) {
+    if (normalizeAlgorithms) {
+      text = normalizeAlgorithmLatex(text);
+    }
+    text = normalizeDocumentLatex(text);
+    text = normalizeProseLatex(text);
+  }
   final out = StringBuffer();
   var lastOutChar = '';
   void writeOut(String chunk) {
@@ -798,13 +1100,101 @@ String _convertText(String text, [_Conversion? conversion]) {
   }
 
   var cursor = 0;
-  final scanCommand = conversion == null || conversion.packages.isEmpty ? null : conversion.packages.bareCommandEnd;
-  for (final segment in scanMathSegments(text, packageCommandEnd: scanCommand)) {
-    writeOut(_bareText(text.substring(cursor, segment.start), conversion));
+  final state = conversion?.linearSystemsState ?? LinearSystemsState();
+  String? renderFormula(String expr, {bool normalizeLinearSystems = true}) =>
+      conversion != null
+          ? conversion.formula(
+              expr,
+              normalizeLinearSystems: normalizeLinearSystems,
+            )
+          : _formula(expr, state, normalizeLinearSystems);
+  String renderBareGap(String gap) => hasLinearSystemsCommand(gap)
+      ? convertLinearSystemsBareGap(
+          gap,
+          state: state,
+          scriptsEnd: _scriptsEnd,
+          renderFormula: (expr) =>
+              renderFormula(expr, normalizeLinearSystems: false),
+          convertPlainBare: (slice) => _bareText(slice, conversion),
+        )
+      : _bareText(gap, conversion);
+  final scanCommand = conversion == null || conversion.packages.isEmpty
+      ? null
+      : conversion.packages.bareCommandEnd;
+  final segments = scanMathSegments(text, packageCommandEnd: scanCommand);
+  for (var i = 0; i < segments.length; i++) {
+    final segment = segments[i];
+    final gap = text.substring(cursor, segment.start);
+    writeOut(
+      renderBareGap(
+        insideSubequations
+            ? stripEquationMetadata(gap, allowEmpty: true)
+            : gap,
+      ),
+    );
+    if (!insideSubequations &&
+        !segment.math &&
+        segment.body.startsWith(r'\begin{subequations}')) {
+      final matched = matchValidSubequationsAt(text, segment.start);
+      var closeIdx = -1;
+      if (matched != null) {
+        for (var j = i + 1; j < segments.length; j++) {
+          if (segments[j].start > matched.closeStart) break;
+          if (segments[j].start == matched.closeStart &&
+              segments[j].end == matched.closeEnd) {
+            closeIdx = j;
+            break;
+          }
+        }
+      }
+      if (matched != null && closeIdx != -1) {
+        final rawBlock = text.substring(segment.start, matched.closeEnd);
+        final inner = trimSubequationsInner(
+          text.substring(segment.end, matched.closeStart),
+        );
+        if (inner.trim().isEmpty) {
+          conversion?.fallback++;
+          writeOut(rawBlock);
+          cursor = matched.closeEnd;
+          i = closeIdx;
+          continue;
+        }
+        final tracker = conversion ?? _Conversion(_emptyCompiledPackages);
+        final savedConverted = tracker.converted;
+        final savedFallback = tracker.fallback;
+        final savedDiagLen = tracker.diagnostics.length;
+        final savedUsed = Set<String>.of(tracker.used);
+        final savedLinearState = tracker.linearSystemsState.clone();
+        final convertedInner = _convertText(inner, tracker, false, true);
+        if (convertedInner.trim().isEmpty ||
+            tracker.converted == savedConverted) {
+          if (conversion != null) {
+            conversion.converted = savedConverted;
+            conversion.fallback = savedFallback + 1;
+            conversion.diagnostics.length = savedDiagLen;
+            conversion.used
+              ..clear()
+              ..addAll(savedUsed);
+            conversion.linearSystemsState.restoreFrom(savedLinearState);
+          }
+          writeOut(rawBlock);
+          cursor = matched.closeEnd;
+          i = closeIdx;
+          continue;
+        }
+        writeOut(convertedInner);
+        cursor = matched.closeEnd;
+        i = closeIdx;
+        continue;
+      }
+    }
     final raw = text.substring(segment.start, segment.end);
     final String chunk;
     if (segment.math) {
-      chunk = (conversion?.formula ?? _formula)(segment.body) ?? raw;
+      final body = insideSubequations
+          ? stripEquationMetadata(segment.body)
+          : segment.body;
+      chunk = renderFormula(body) ?? raw;
     } else {
       final verb = matchVerbLiteral(raw, 0);
       chunk = verb != null && verb.end == raw.length ? verb.body : raw;
@@ -815,6 +1205,13 @@ String _convertText(String text, [_Conversion? conversion]) {
     writeOut(chunk);
     cursor = segment.end;
   }
-  writeOut(_bareText(text.substring(cursor), conversion));
+  final tail = text.substring(cursor);
+  writeOut(
+    renderBareGap(
+      insideSubequations
+          ? stripEquationMetadata(tail, allowEmpty: true)
+          : tail,
+    ),
+  );
   return out.toString();
 }
