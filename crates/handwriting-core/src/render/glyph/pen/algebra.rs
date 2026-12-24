@@ -311,8 +311,8 @@ mod tests {
         };
         let mut enabled = Glyphs::with_parameters(&book, &p).unwrap();
         let mut disabled = Glyphs::with_parameters(&book, &p).unwrap();
-        disabled.written_algebra = false;
-        // Loose ⊢ and ⊨ remain owned by pen/loose.rs regardless of written_algebra.
+        disabled.written_fine30 = false;
+        // Loose ⊢ and ⊨ remain owned by pen/loose.rs regardless of written_fine30.
         for c in ['⊢', '⊨'] {
             let a = enabled.unit(&[crate::text::Node::Char(c)], 40., 0).unwrap();
             let b = disabled
@@ -327,7 +327,7 @@ mod tests {
                 .unwrap();
             assert_ne!(
                 a.mask, b.mask,
-                "loose {c} should change when written_algebra is toggled"
+                "loose {c} should change when written_fine30 is toggled"
             );
         }
     }
