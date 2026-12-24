@@ -469,7 +469,9 @@ impl<'a> Glyphs<'a> {
                 };
                 let center = (left + right) / 2;
                 let mut paths = Vec::new();
-                if "\u{0302}\u{0303}\u{20d7}\u{0306}\u{0301}\u{0300}\u{030c}".contains(*mark) {
+                if "\u{0302}\u{0303}\u{20d7}\u{20d6}\u{20e1}\u{0306}\u{0301}\u{0300}\u{030c}"
+                    .contains(*mark)
+                {
                     let extra = ((size * 0.34).round() as i32 - (right - left)).max(0);
                     left -= extra / 2;
                     right += extra - extra / 2;
@@ -496,6 +498,43 @@ impl<'a> Glyphs<'a> {
                             thickness,
                         ));
                     }
+                    '\u{20d6}' => {
+                        let arrow = (size * 0.12).round().max(3.) as i32;
+                        y -= arrow;
+                        paths.push((vec![(left, y), (right, y)], thickness));
+                        paths.push((
+                            vec![
+                                (left + arrow, y - arrow),
+                                (left, y),
+                                (left + arrow, y + arrow),
+                            ],
+                            thickness,
+                        ));
+                    }
+                    '\u{20e1}' => {
+                        let arrow = (size * 0.12).round().max(3.) as i32;
+                        let extra = (arrow * 3 - (right - left)).max(0);
+                        left -= extra / 2;
+                        right += extra - extra / 2;
+                        y -= arrow;
+                        paths.push((vec![(left, y), (right, y)], thickness));
+                        paths.push((
+                            vec![
+                                (left + arrow, y - arrow),
+                                (left, y),
+                                (left + arrow, y + arrow),
+                            ],
+                            thickness,
+                        ));
+                        paths.push((
+                            vec![
+                                (right - arrow, y - arrow),
+                                (right, y),
+                                (right - arrow, y + arrow),
+                            ],
+                            thickness,
+                        ));
+                    }
                     '\u{0307}' | '\u{0308}' => {
                         let separation = if *mark == '\u{0308}' {
                             (size * 0.10).round().max(2.) as i32
@@ -505,6 +544,37 @@ impl<'a> Glyphs<'a> {
                         for x in [center - separation, center + separation] {
                             paths.push((vec![(x, y), (x, y)], (thickness + 1).max(2)));
                         }
+                    }
+                    '\u{20db}' | '\u{20dc}' => {
+                        let count = if *mark == '\u{20dc}' { 4 } else { 3 };
+                        let dot_size = (thickness + 1).max(2);
+                        let step = (size * 0.16).round().max((dot_size + 3) as f32) as i32;
+                        let start = center - ((count - 1) * step) / 2;
+                        for k in 0..count {
+                            let x = start + k * step;
+                            paths.push((vec![(x, y), (x, y)], dot_size));
+                        }
+                    }
+                    '\u{030a}' => {
+                        let r = (size * 0.095).round().max((thickness + 2) as f32) as i32;
+                        let diag = ((r as f32) * std::f32::consts::FRAC_1_SQRT_2)
+                            .round()
+                            .max(1.) as i32;
+                        let cy = y - r;
+                        paths.push((
+                            vec![
+                                (center, cy - r),
+                                (center + diag, cy - diag),
+                                (center + r, cy),
+                                (center + diag, cy + diag),
+                                (center, cy + r),
+                                (center - diag, cy + diag),
+                                (center - r, cy),
+                                (center - diag, cy - diag),
+                                (center, cy - r),
+                            ],
+                            thickness,
+                        ));
                     }
                     '\u{0303}' => paths.push((
                         vec![
@@ -535,9 +605,32 @@ impl<'a> Glyphs<'a> {
                     }
                     _ => paths.push((vec![(left, y), (right, y)], thickness)),
                 }
+                let shift = if matches!(
+                    *mark,
+                    '\u{030a}' | '\u{20db}' | '\u{20dc}' | '\u{20d6}' | '\u{20e1}'
+                ) {
+                    let min_x = paths
+                        .iter()
+                        .flat_map(|(pts, w)| {
+                            let pad = w / 2;
+                            pts.iter().map(move |&(x, _)| x - pad)
+                        })
+                        .min()
+                        .unwrap_or(0);
+                    (-min_x).max(0)
+                } else {
+                    0
+                };
+                if shift > 0 {
+                    for (pts, _) in &mut paths {
+                        for pt in pts {
+                            pt.0 += shift;
+                        }
+                    }
+                }
                 Self::compose_paths(
-                    body.advance,
-                    vec![(body, 0, 0)],
+                    body.advance + shift as f32,
+                    vec![(body, shift, 0)],
                     paths,
                     self.pen.legacy_mask,
                 )

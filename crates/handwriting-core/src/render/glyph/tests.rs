@@ -682,8 +682,8 @@ fn accents_span_whole_base_and_leave_clear_air() {
         let mut gs = Glyphs::new(book);
         let base = gs.sequence(&text::parse("AB"), 40.).unwrap();
         for mark in [
-            '\u{0304}', '\u{0305}', '\u{0302}', '\u{20d7}', '\u{0307}', '\u{0308}', '\u{0303}',
-            '\u{0332}',
+            '\u{0304}', '\u{0305}', '\u{0302}', '\u{20d7}', '\u{20d6}', '\u{20e1}', '\u{0307}',
+            '\u{0308}', '\u{030a}', '\u{20db}', '\u{20dc}', '\u{0303}', '\u{0332}',
         ] {
             let g = gs
                 .node(&Node::Accent(text::parse("AB"), mark), 40.)
@@ -696,6 +696,137 @@ fn accents_span_whole_base_and_leave_clear_air() {
             }
         }
     }
+}
+
+#[test]
+fn delimited_bases_and_extended_accent_geometry() {
+    assert_eq!(
+        text::normalize("5890 Å / Å / å", false),
+        "5890 A\u{030a} / A\u{030a} / a\u{030a}"
+    );
+    let book = &books()[0];
+    let mut gs = Glyphs::new(book);
+
+    // Delimited bases keep outer brackets and receive an accent spanning them.
+    let plain = gs.sequence(&text::parse("a,b"), 40.).unwrap();
+    for expr in [
+        "((a,b))\u{0304}",
+        "([a,b])\u{0304}",
+        "({a,b})\u{0304}",
+        "((a,b))\u{0332}",
+    ] {
+        let g = gs.sequence(&text::parse(expr), 40.).unwrap();
+        assert!(g.mask.width() > plain.mask.width() + 8, "{expr}");
+        if expr.ends_with('\u{0332}') {
+            assert!(g.bottom() > plain.bottom() + 2, "{expr}");
+        } else {
+            assert!(g.top < plain.top - 2, "{expr}");
+        }
+    }
+    assert_eq!(
+        text::parse("(⟨a,b⟩)\u{0304}"),
+        vec![Node::Accent(text::parse("⟨a,b⟩"), '\u{0304}')]
+    );
+    let wenkai = self::book("霞鹜文楷");
+    let mut gs_angle = Glyphs::new(&wenkai);
+    let plain_angle = gs_angle.sequence(&text::parse("a,b"), 40.).unwrap();
+    let angled = gs_angle
+        .sequence(&text::parse("(⟨a,b⟩)\u{0304}"), 40.)
+        .unwrap();
+    assert!(angled.mask.width() > plain_angle.mask.width() + 8);
+    assert!(angled.top < plain_angle.top - 2);
+
+    // Ring accent U+030A draws a hollow loop above the base.
+    let base_e = gs.node(&Node::Char('E'), 40.).unwrap();
+    let ring_e = gs
+        .node(&Node::Accent(vec![Node::Char('E')], '\u{030a}'), 40.)
+        .unwrap();
+    let ring_h = (base_e.top - ring_e.top).max(0) as u32;
+    let ring_rows: Vec<(u32, u32)> = (0..ring_h)
+        .filter_map(|y| {
+            let xs: Vec<u32> = (0..ring_e.mask.width())
+                .filter(|&x| ring_e.mask[(x, y)][0] > 0)
+                .collect();
+            (!xs.is_empty()).then(|| (*xs.first().unwrap(), *xs.last().unwrap()))
+        })
+        .collect();
+    assert!(
+        ring_rows.len() >= 5,
+        "ring height too small: {}",
+        ring_rows.len()
+    );
+    let mid_row = (0..ring_h)
+        .filter(|&y| (0..ring_e.mask.width()).any(|x| ring_e.mask[(x, y)][0] > 0))
+        .collect::<Vec<_>>();
+    let mid_y = mid_row[mid_row.len() / 2];
+    let (lx, rx) = (
+        (0..ring_e.mask.width())
+            .find(|&x| ring_e.mask[(x, mid_y)][0] > 0)
+            .unwrap(),
+        (0..ring_e.mask.width())
+            .rfind(|&x| ring_e.mask[(x, mid_y)][0] > 0)
+            .unwrap(),
+    );
+    let cx = (lx + rx) / 2;
+    assert_eq!(
+        ring_e.mask[(cx, mid_y)][0],
+        0,
+        "ring center should stay hollow"
+    );
+
+    // Multidot derivative marks widen monotonically from 2 to 3 to 4 dots.
+    let w2 = gs
+        .node(&Node::Accent(vec![Node::Char('i')], '\u{0308}'), 40.)
+        .unwrap()
+        .mask
+        .width();
+    let w3 = gs
+        .node(&Node::Accent(vec![Node::Char('i')], '\u{20db}'), 40.)
+        .unwrap()
+        .mask
+        .width();
+    let w4 = gs
+        .node(&Node::Accent(vec![Node::Char('i')], '\u{20dc}'), 40.)
+        .unwrap()
+        .mask
+        .width();
+    assert!(
+        w4 > w3 && w3 > w2,
+        "widths: ddot={w2}, dddot={w3}, ddddot={w4}"
+    );
+
+    // Left-overhang shifting keeps narrow accented glyph clear of neighbors.
+    let base_i = gs.node(&Node::Char('i'), 40.).unwrap();
+    for mark in ['\u{030a}', '\u{20db}', '\u{20dc}', '\u{20d6}', '\u{20e1}'] {
+        let narrow = gs
+            .node(&Node::Accent(vec![Node::Char('i')], mark), 40.)
+            .unwrap();
+        assert!(
+            narrow.left >= 0,
+            "{mark:?} left overhang leaked: {}",
+            narrow.left
+        );
+        assert!(
+            narrow.top < base_i.top - 2,
+            "{mark:?} top={} base_i.top={}",
+            narrow.top,
+            base_i.top
+        );
+    }
+    let narrow = gs
+        .node(&Node::Accent(vec![Node::Char('i')], '\u{20dc}'), 40.)
+        .unwrap();
+    let plain_seq = gs.sequence(&text::parse("EIi(x)"), 40.).unwrap();
+    let seq = gs.sequence(&text::parse("EIi\u{20dc}(x)"), 40.).unwrap();
+    assert!(
+        seq.mask.width() > plain_seq.mask.width() && seq.top <= narrow.top,
+        "seq={}x{} top={} plain_w={} narrow_top={}",
+        seq.mask.width(),
+        seq.mask.height(),
+        seq.top,
+        plain_seq.mask.width(),
+        narrow.top
+    );
 }
 
 #[test]
