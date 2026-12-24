@@ -1,4 +1,4 @@
-use super::{Node, SlashScripts, parse_inline, table::split_top};
+use super::{BinomSyntax, CancelSyntax, EvalSyntax, Node, RootSyntax, SlashScripts, parse_inline, table::split_top};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arrow {
@@ -25,13 +25,29 @@ pub enum BoxStyle {
     Double,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CancelStyle {
+    Slash,
+    Backslash,
+    Cross,
+}
+
 pub(super) enum Header {
     Arrow,
     Box(BoxStyle),
     Stack,
+    Brace(bool),
+    Root,
+    Eval { double: bool },
+    Binom,
+    Cancel(CancelStyle),
+    Prescript,
 }
 
-pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
+pub(super) fn header_with_syntax(
+    source: &[char],
+    cancel_syntax: CancelSyntax,
+) -> Option<(Header, &[char])> {
     let source = &source[source.iter().position(|c| !c.is_ascii_whitespace())?..];
     for (name, header) in [
         ("arrow:", Header::Arrow),
@@ -40,6 +56,13 @@ pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
         ("box[dashed]:", Header::Box(BoxStyle::Dashed)),
         ("box[double]:", Header::Box(BoxStyle::Double)),
         ("stack:", Header::Stack),
+        ("brace[over]:", Header::Brace(true)),
+        ("brace[under]:", Header::Brace(false)),
+        ("root:", Header::Root),
+        ("eval:", Header::Eval { double: false }),
+        ("eval[double]:", Header::Eval { double: true }),
+        ("binom:", Header::Binom),
+        ("prescript:", Header::Prescript),
     ] {
         if source
             .get(..name.len())
@@ -48,10 +71,32 @@ pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
             return Some((header, &source[name.len()..]));
         }
     }
+    if cancel_syntax == CancelSyntax::General {
+        for (name, header) in [
+            ("cancel:", Header::Cancel(CancelStyle::Slash)),
+            ("cancel[back]:", Header::Cancel(CancelStyle::Backslash)),
+            ("cancel[cross]:", Header::Cancel(CancelStyle::Cross)),
+        ] {
+            if source
+                .get(..name.len())
+                .is_some_and(|s| s.iter().copied().eq(name.chars()))
+            {
+                return Some((header, &source[name.len()..]));
+            }
+        }
+    }
     None
 }
 
-fn expression(value: &str, depth: usize, slash_scripts: SlashScripts) -> Option<Vec<Node>> {
+fn expression(
+    value: &str,
+    depth: usize,
+    slash_scripts: SlashScripts,
+    root_syntax: RootSyntax,
+    eval_syntax: EvalSyntax,
+    binom_syntax: BinomSyntax,
+    cancel_syntax: CancelSyntax,
+) -> Option<Vec<Node>> {
     let value = value.trim();
     let decoded;
     let value = if value.starts_with('"') {
@@ -63,7 +108,7 @@ fn expression(value: &str, depth: usize, slash_scripts: SlashScripts) -> Option<
     if value.chars().any(char::is_control) {
         return None;
     }
-    Some(parse_inline(value, depth + 1, slash_scripts))
+    Some(parse_inline(value, depth + 1, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax))
 }
 
 pub(super) fn parse(
@@ -71,12 +116,69 @@ pub(super) fn parse(
     fields: &[char],
     depth: usize,
     slash_scripts: SlashScripts,
+    root_syntax: RootSyntax,
+    eval_syntax: EvalSyntax,
+    binom_syntax: BinomSyntax,
+    cancel_syntax: CancelSyntax,
 ) -> Option<Node> {
-    if fields.len() > 16_000 || depth > 24 || fields.iter().any(|c| c.is_control()) {
+    if fields.len() > 16_000
+        || depth > 24
+        || (matches!(header, Header::Cancel(_)) && depth >= 24)
+        || fields.iter().any(|c| c.is_control())
+    {
         return None;
     }
     let parts = split_top(fields, ';')?;
     let (first, labels) = parts.split_first()?;
+    if matches!(header, Header::Binom) {
+        if binom_syntax != BinomSyntax::General {
+            return None;
+        }
+        let [second] = labels else { return None };
+        let upper = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+        let lower = expression(second, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+        return (nonblank(&upper) && nonblank(&lower)).then_some(Node::Binomial(upper, lower));
+    }
+    if let Header::Eval { double } = header {
+        if eval_syntax != EvalSyntax::General {
+            return None;
+        }
+        let mut lower = None;
+        let mut upper = None;
+        for label in labels {
+            let (key, value) = label.split_once('=')?;
+            let slot = match key.trim() {
+                "lower" if lower.is_none() => &mut lower,
+                "upper" if upper.is_none() => &mut upper,
+                _ => return None,
+            };
+            *slot = Some(expression(value, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?);
+        }
+        let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+        let lower = lower.unwrap_or_default();
+        let upper = upper.unwrap_or_default();
+        return (nonblank(&body) && (nonblank(&lower) || nonblank(&upper))).then_some(
+            Node::EvalBar {
+                body,
+                lower,
+                upper,
+                double,
+            },
+        );
+    }
+    if matches!(header, Header::Root) {
+        if root_syntax != RootSyntax::General {
+            return None;
+        }
+        let [label] = labels else { return None };
+        let (key, value) = label.split_once('=')?;
+        if key.trim() != "index" {
+            return None;
+        }
+        let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+        let index = expression(value, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+        return (nonblank(&body) && nonblank(&index)).then_some(Node::Radical(body, index));
+    }
     let mut above = None;
     let mut below = None;
     for label in labels {
@@ -86,8 +188,10 @@ pub(super) fn parse(
             "below" if below.is_none() => &mut below,
             _ => return None,
         };
-        *slot = Some(expression(value, depth, slash_scripts)?);
+        *slot = Some(expression(value, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?);
     }
+    let has_above = above.is_some();
+    let has_below = below.is_some();
     let above = above.unwrap_or_default();
     let below = below.unwrap_or_default();
     match header {
@@ -106,12 +210,36 @@ pub(super) fn parse(
             below,
         })),
         Header::Box(style) if labels.is_empty() => {
-            let body = expression(first, depth, slash_scripts)?;
+            let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
             nonblank(&body).then_some(Node::Boxed { body, style })
         }
         Header::Stack if nonblank(&above) || nonblank(&below) => {
-            let base = expression(first, depth, slash_scripts)?;
+            let base = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
             nonblank(&base).then_some(Node::Stack { base, above, below })
+        }
+        Header::Brace(true) if !has_below && (!has_above || nonblank(&above)) => {
+            let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+            nonblank(&body).then_some(Node::HorizontalBrace {
+                over: true,
+                body,
+                label: above,
+            })
+        }
+        Header::Brace(false) if !has_above && (!has_below || nonblank(&below)) => {
+            let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+            nonblank(&body).then_some(Node::HorizontalBrace {
+                over: false,
+                body,
+                label: below,
+            })
+        }
+        Header::Cancel(style) if labels.is_empty() => {
+            let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+            nonblank(&body).then_some(Node::Cancel { body, style })
+        }
+        Header::Prescript if nonblank(&above) || nonblank(&below) => {
+            let base = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+            nonblank(&base).then_some(Node::Prescript { base, above, below })
         }
         _ => None,
     }
@@ -126,7 +254,7 @@ fn nonblank(nodes: &[Node]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::{normalize_for_layout, parse};
+    use crate::text::{normalize_for_layout, parse, parse_with_syntax};
 
     #[test]
     fn arrows_decode_kinds_and_optional_labels() {
@@ -210,6 +338,10 @@ mod tests {
             "⟦ box: ⟧",
             "⟦ box[dotted]: x² ⟧",
             r#"⟦ box: " " ⟧"#,
+            "⟦ cancel: ⟧",
+            r#"⟦ cancel: " " ⟧"#,
+            "⟦ cancel[horizontal]: x ⟧",
+            "⟦ cancel: x ; above=y ⟧",
         ] {
             assert_eq!(
                 parse(source),
@@ -220,17 +352,103 @@ mod tests {
     }
 
     #[test]
+    fn cancel_variants_decode_nested_and_quoted_children_and_respect_legacy() {
+        for (head, style) in [
+            ("cancel", CancelStyle::Slash),
+            ("cancel[back]", CancelStyle::Backslash),
+            ("cancel[cross]", CancelStyle::Cross),
+        ] {
+            assert_eq!(
+                parse(&format!("⟦ {head}: (x-1) ⟧")),
+                [Node::Cancel {
+                    body: parse("(x-1)"),
+                    style,
+                }]
+            );
+            let nested = "⟦ cancel[back]: Na⁺ ⟧";
+            assert_eq!(
+                parse(&format!("⟦ {head}: {nested} ⟧")),
+                [Node::Cancel {
+                    body: parse(nested),
+                    style,
+                }]
+            );
+            assert_eq!(
+                parse(&format!(r#"⟦ {head}: "a;b" ⟧"#)),
+                [Node::Cancel {
+                    body: parse("a;b"),
+                    style,
+                }]
+            );
+        }
+        for legacy_src in ["⟦ cancel: x ⟧", "⟦ cancel[back]: x ⟧"] {
+            assert_eq!(
+                parse_with_syntax(
+                    legacy_src,
+                    SlashScripts::Symmetric,
+                    RootSyntax::General,
+                    EvalSyntax::General,
+                    BinomSyntax::General,
+                    CancelSyntax::Legacy,
+                ),
+                legacy_src.chars().map(Node::Char).collect::<Vec<_>>(),
+                "{legacy_src}"
+            );
+        }
+        let unclosed_legacy = parse_with_syntax(
+            "⟦ cancel: x/y",
+            SlashScripts::Symmetric,
+            RootSyntax::General,
+            EvalSyntax::General,
+            BinomSyntax::General,
+            CancelSyntax::Legacy,
+        );
+        assert!(unclosed_legacy.iter().any(|n| matches!(n, Node::Char('⟦'))));
+        assert!(
+            unclosed_legacy
+                .iter()
+                .any(|n| matches!(n, Node::Fraction(..)))
+        );
+        assert!(
+            !unclosed_legacy
+                .iter()
+                .any(|n| matches!(n, Node::Cancel { .. }))
+        );
+    }
+
+    #[test]
     fn structured_labels_keep_their_spacing() {
         for block in [
             "⟦ arrow: -> ; above=hot water ⟧",
             "⟦ box: hello world ⟧",
             "⟦ stack: a b ; below=\"not hot\" ⟧",
+            "⟦ cancel: a b ⟧",
+            "⟦ cancel[back]: a b ⟧",
+            "⟦ cancel[cross]: a b ⟧",
         ] {
             assert_eq!(
                 normalize_for_layout(&format!("a b {block} c d"), true, false),
                 format!("a  b {block} c  d")
             );
         }
+        assert_eq!(
+            crate::text::normalize_for_layout_with_syntax(
+                "a b ⟦ cancel: c d ⟧ e f",
+                true,
+                false,
+                CancelSyntax::Legacy,
+            ),
+            "a  b ⟦ cancel:  c  d ⟧ e  f"
+        );
+        assert_eq!(
+            crate::text::normalize_for_layout_with_syntax(
+                "a b ⟦ cancel: c d",
+                true,
+                false,
+                CancelSyntax::Legacy,
+            ),
+            "a  b ⟦ cancel:  c  d"
+        );
     }
 
     #[test]
@@ -249,5 +467,282 @@ mod tests {
             panic!()
         };
         assert!(matches!(arrow.below.as_slice(), [Node::Image {data: src, ..}] if src == data));
+    }
+
+    #[test]
+    fn prescript_supports_nuclear_scripts_and_rejects_malformed() {
+        assert_eq!(
+            parse("⟦ prescript: U ; above=235 ; below=92 ⟧"),
+            [Node::Prescript {
+                base: parse("U"),
+                above: parse("235"),
+                below: parse("92"),
+            }]
+        );
+        assert_eq!(
+            parse("⟦ prescript: C ; above=14 ⟧"),
+            [Node::Prescript {
+                base: parse("C"),
+                above: parse("14"),
+                below: vec![],
+            }]
+        );
+        for bad in [
+            "⟦ prescript: U ⟧",
+            "⟦ prescript: ; above=14 ⟧",
+            r#"⟦ prescript: U ; above="" ⟧"#,
+        ] {
+            assert_eq!(
+                parse(bad),
+                bad.chars().map(Node::Char).collect::<Vec<_>>(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn binomial_protocol_parses_pairs_and_rejects_legacy_or_malformed() {
+        assert_eq!(
+            parse("⟦ binom: n ; k ⟧"),
+            [Node::Binomial(parse("n"), parse("k"))]
+        );
+        assert_eq!(
+            parse("⟦ binom: N-M ; n-k ⟧"),
+            [Node::Binomial(parse("N-M"), parse("n-k"))]
+        );
+        assert_eq!(
+            parse("⟦ binom: ⟦ binom: n ; r ⟧ ; k ⟧"),
+            [Node::Binomial(
+                vec![Node::Binomial(parse("n"), parse("r"))],
+                parse("k"),
+            )]
+        );
+        assert_eq!(
+            parse("⟦ binom: a=1 ; b=2 ⟧"),
+            [Node::Binomial(parse("a=1"), parse("b=2"))]
+        );
+        for invalid in [
+            "⟦ binom: n ⟧",
+            "⟦ binom: n ; k ; m ⟧",
+            "⟦ binom: ; k ⟧",
+            "⟦ binom: n ; \"\" ⟧",
+            "⟦ binom: \" \" ; k ⟧",
+        ] {
+            assert_eq!(
+                parse(invalid),
+                invalid.chars().map(Node::Char).collect::<Vec<_>>(),
+                "{invalid}"
+            );
+        }
+        let legacy_src = "⟦ binom: n ; k ⟧";
+        assert_eq!(
+            crate::text::parse_with_syntax(
+                legacy_src,
+                SlashScripts::Symmetric,
+                RootSyntax::General,
+                EvalSyntax::General,
+                BinomSyntax::Legacy,
+                CancelSyntax::General,
+            ),
+            legacy_src.chars().map(Node::Char).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn eval_bar_protocol_parses_single_double_and_rejects_legacy_or_malformed() {
+        assert_eq!(
+            parse("⟦ eval: (x³)/(3) ; lower=0 ; upper=1 ⟧"),
+            [Node::EvalBar {
+                body: parse("(x³)/(3)"),
+                lower: parse("0"),
+                upper: parse("1"),
+                double: false,
+            }]
+        );
+        assert_eq!(
+            parse("⟦ eval[double]: (u²+1)/(u) ; lower=1 ; upper=e ⟧"),
+            [Node::EvalBar {
+                body: parse("(u²+1)/(u)"),
+                lower: parse("1"),
+                upper: parse("e"),
+                double: true,
+            }]
+        );
+        assert_eq!(
+            parse("⟦ eval: (df)/(dx) ; lower=x=0 ⟧"),
+            [Node::EvalBar {
+                body: parse("(df)/(dx)"),
+                lower: parse("x=0"),
+                upper: vec![],
+                double: false,
+            }]
+        );
+        assert_eq!(
+            parse("⟦ eval: F(x) ; upper=b ⟧"),
+            [Node::EvalBar {
+                body: parse("F(x)"),
+                lower: vec![],
+                upper: parse("b"),
+                double: false,
+            }]
+        );
+        for invalid in [
+            "⟦ eval: F(x) ⟧",
+            "⟦ eval: ; lower=0 ; upper=1 ⟧",
+            "⟦ eval: F(x) ; lower=0 ; lower=1 ⟧",
+            "⟦ eval: F(x) ; above=1 ⟧",
+            "⟦ eval: F(x) ; lower=\"\" ⟧",
+            "⟦ eval[triple]: F(x) ; lower=0 ⟧",
+        ] {
+            assert_eq!(
+                parse(invalid),
+                invalid.chars().map(Node::Char).collect::<Vec<_>>(),
+                "{invalid}"
+            );
+        }
+        let legacy_src = "⟦ eval: F(x) ; lower=a ; upper=b ⟧";
+        assert_eq!(
+            crate::text::parse_with_syntax(
+                legacy_src,
+                SlashScripts::Symmetric,
+                RootSyntax::General,
+                EvalSyntax::Legacy,
+                BinomSyntax::General,
+                CancelSyntax::General,
+            ),
+            legacy_src.chars().map(Node::Char).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn horizontal_braces_parse_optional_labels_and_reject_mismatched_sides() {
+        assert_eq!(
+            parse("⟦ brace[over]: x+y ; above=2 ⟧"),
+            [Node::HorizontalBrace {
+                over: true,
+                body: parse("x+y"),
+                label: parse("2"),
+            }]
+        );
+        assert_eq!(
+            parse("⟦ brace[under]: a+a+···+a ; below=\"n 个\" ⟧"),
+            [Node::HorizontalBrace {
+                over: false,
+                body: parse("a+a+···+a"),
+                label: parse("n 个"),
+            }]
+        );
+        assert_eq!(
+            parse("⟦ brace[over]: x+y ⟧"),
+            [Node::HorizontalBrace {
+                over: true,
+                body: parse("x+y"),
+                label: vec![],
+            }]
+        );
+        for invalid in [
+            "⟦ brace[over]: x+y ; below=2 ⟧",
+            "⟦ brace[under]: x+y ; above=2 ⟧",
+            "⟦ brace[over]: ; above=2 ⟧",
+            "⟦ brace[over]: x+y ; above=\"\" ⟧",
+            "⟦ brace[mid]: x+y ⟧",
+        ] {
+            assert_eq!(
+                parse(invalid),
+                invalid.chars().map(Node::Char).collect::<Vec<_>>(),
+                "{invalid}"
+            );
+        }
+    }
+
+    #[test]
+    fn root_protocol_parses_general_indices_and_preserves_preceding_powers() {
+        assert_eq!(
+            parse("⟦ root: |aₖ| ; index=k ⟧"),
+            [Node::Radical(parse("|aₖ|"), parse("k"))]
+        );
+        assert_eq!(
+            parse("⟦ root: xₙ ; index=n+1 ⟧"),
+            [Node::Radical(parse("xₙ"), parse("n+1"))]
+        );
+        for invalid in [
+            "⟦ root: x ⟧",
+            "⟦ root: ; index=k ⟧",
+            "⟦ root: x ; index=\"\" ⟧",
+            "⟦ root: x ; above=k ⟧",
+        ] {
+            assert_eq!(
+                parse(invalid),
+                invalid.chars().map(Node::Char).collect::<Vec<_>>(),
+                "{invalid}"
+            );
+        }
+        assert_eq!(
+            parse("x³√(x)"),
+            [
+                Node::Char('x'),
+                Node::Scripts {
+                    upper: vec![Node::Char('3')],
+                    lower: vec![],
+                },
+                Node::Radical(vec![Node::Char('x')], vec![]),
+            ]
+        );
+        assert_eq!(
+            parse("x ³√(x)"),
+            [
+                Node::Char('x'),
+                Node::Char(' '),
+                Node::Radical(vec![Node::Char('x')], vec![Node::Char('3')]),
+            ]
+        );
+        assert_eq!(
+            parse("a² ³√(b)"),
+            [
+                Node::Char('a'),
+                Node::Scripts {
+                    upper: vec![Node::Char('2')],
+                    lower: vec![],
+                },
+                Node::Char(' '),
+                Node::Radical(vec![Node::Char('b')], vec![Node::Char('3')]),
+            ]
+        );
+        assert_eq!(
+            parse("ᵏ√(x)"),
+            [Node::Radical(vec![Node::Char('x')], vec![Node::Char('k')])]
+        );
+        let legacy = |s| {
+            crate::text::parse_with_syntax(
+                s,
+                SlashScripts::Symmetric,
+                RootSyntax::Legacy,
+                EvalSyntax::Legacy,
+                BinomSyntax::Legacy,
+                CancelSyntax::Legacy,
+            )
+        };
+        let legacy_root = "⟦ root: |aₖ| ; index=k ⟧";
+        assert_eq!(
+            legacy(legacy_root),
+            legacy_root.chars().map(Node::Char).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            legacy("x³√(x)"),
+            [
+                Node::Char('x'),
+                Node::Radical(vec![Node::Char('x')], vec![Node::Char('3')]),
+            ]
+        );
+        assert_eq!(
+            legacy("ᵏ√(x)"),
+            [
+                Node::Scripts {
+                    upper: vec![Node::Char('k')],
+                    lower: vec![],
+                },
+                Node::Radical(vec![Node::Char('x')], vec![]),
+            ]
+        );
     }
 }
