@@ -37,6 +37,8 @@ Common resistors, capacitors, inductors, sources, diodes, switches and grounds a
 
 ## Commutative diagrams
 
+If the rulings overlap an arrow, select Blank under Paper and generate the preview again.
+
 Paste a complete `tikzcd` environment into the text and generate a preview. Diagonal, spanning and curved arrows, long labels, and dashed or double lines are written with the stroke width of the current font:
 
 ```tex
