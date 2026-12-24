@@ -4,6 +4,7 @@ import '../tex_packages/tex_package.dart';
 import '../tex_packages/tex_package_engine.dart';
 import '../tex_packages/tex_package_syntax.dart';
 import 'course_latex.dart';
+import 'derivation_latex.dart';
 import 'latex_ast.dart';
 import 'math_segments.dart';
 import 'physics_latex.dart';
@@ -19,7 +20,13 @@ String? _formula(String source) {
     return null;
   }
   try {
-    var normalized = source.replaceAllMapped(
+    var normalized = source;
+    if (hasDerivationLatexConstruct(normalized)) {
+      final derivation = tryNormalizeDerivationLatex(normalized);
+      if (derivation == null) return null;
+      normalized = derivation;
+    }
+    normalized = normalized.replaceAllMapped(
       RegExp(r'\\(?:text|textrm|textbf|textit)\s*\{[^{}]*\}'),
       (m) => m[0]!.replaceAllMapped(RegExp(r'(\\.)|&'), (x) => x[1] ?? r'\&'),
     );
@@ -46,8 +53,13 @@ String? _formula(String source) {
     normalized = normalized
         .replaceAll(r'\begin{Vmatrix}', r'\left\Vert\begin{matrix}')
         .replaceAll(r'\end{Vmatrix}', r'\end{matrix}\right\Vert');
+    final courseNormalized = normalizeCourseLatex(normalized);
+    if (hasDerivationLatexConstruct(courseNormalized) &&
+        tryNormalizeDerivationLatex(courseNormalized) == null) {
+      return null;
+    }
     final tree = TexParser(
-      normalizeCourseLatex(normalized),
+      courseNormalized,
       const TexParserSettings(
         displayMode: true,
         throwOnError: true,
@@ -110,6 +122,26 @@ final _bareItemPrefix = RegExp(r'^([ \t]*\([0-9]+\)[ \t]+)(.+)$');
 
 String _bareLine(String line, {required bool hasNextLine, _Conversion? conversion}) {
   if (!withinMathBudget(line)) return line;
+  if (hasDerivationLatexConstruct(line)) {
+    final normalized = tryNormalizeDerivationLatex(
+      line,
+      isOverridden: (name) => conversion?.packages.commandArity(name) != null,
+    );
+    if (normalized == null) return line;
+    if (normalized != line) {
+      final result = _bareLine(
+        normalized,
+        hasNextLine: hasNextLine,
+        conversion: conversion,
+      );
+      if (result == normalized &&
+          (hasDerivationLatexConstruct(normalized) ||
+              normalized.contains(r'\'))) {
+        return line;
+      }
+      return result;
+    }
+  }
   // Keep all physics arguments in view before the generic token scanner.
   if (RegExp(r'\\(?:dv|pdv|abs|norm)(?![A-Za-z])').hasMatch(line)) {
     final normalized = normalizePhysicsLatex(line);
@@ -185,6 +217,7 @@ int _commandArity(String name) {
     'frac',
     'dfrac',
     'tfrac',
+    'cfrac',
     'binom',
     'dbinom',
     'tbinom',
@@ -392,7 +425,8 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       prevConvertedEnd = -1;
       prevEndedWithAlphaWord = false;
     } else {
-      final operand = const {'frac', 'dfrac', 'tfrac', 'sqrt'}.contains(name) ||
+      final operand =
+          const {'frac', 'dfrac', 'tfrac', 'cfrac', 'sqrt'}.contains(name) ||
           (scriptPart != null && (value.contains('^(') || value.contains('_(')));
       final rendered =
           operand ? groupDivisionOperand(line, start, end, value) : value;
