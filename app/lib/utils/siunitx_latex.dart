@@ -374,7 +374,7 @@ String? normalizeSiAngle(String source) {
     if (number == null) return null;
     final wrapped = _wrapUncertainty(number);
     return number.contains('10^{')
-        ? '$wrapped{}^{\\circ}'
+        ? '$wrapped\\text{°}'
         : '$wrapped^{\\circ}';
   }
   final parts = source.split(';');
