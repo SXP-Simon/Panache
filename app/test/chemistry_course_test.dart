@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/utils/course_latex.dart';
 import 'package:handwriting_app/utils/latex.dart';
+import 'package:handwriting_app/utils/latex_ast.dart';
 import 'package:handwriting_app/utils/text_tools.dart';
 
 import 'support/chemistry_course_cases.dart';
@@ -61,5 +62,69 @@ void main() {
     ]) {
       expect(normalizeCourseLatex(source), source);
     }
+  });
+  test('核素前置上下标与张量错位下标边界', () {
+    expect(
+      convertLatex(
+        r'$${}^{235}_{92}\mathrm{U} + {}^{1}_{0}\mathrm{n} \to {}^{141}_{56}\mathrm{Ba} + {}^{92}_{36}\mathrm{Kr} + 3{}^{1}_{0}\mathrm{n}$$',
+      ),
+      '⟦ prescript: U ; above=235 ; below=92 ⟧+⟦ prescript: n ; above=1 ; below=0 ⟧→⟦ prescript: Ba ; above=141 ; below=56 ⟧+⟦ prescript: Kr ; above=92 ; below=36 ⟧+3⟦ prescript: n ; above=1 ; below=0 ⟧',
+    );
+    expect(
+      convertLatex(r'${}^{4}_{2}\mathrm{He}^{2+}$'),
+      '⟦ prescript: He ; above=4 ; below=2 ⟧²⁺',
+    );
+    expect(convertLatex(r'$T{}^i{}_j$'), 'Tⁱⱼ');
+    expect(convertLatex(r'$\ce{^{14}_{6}C -> ^{14}_{7}N + ^{0}_{-1}e}$'),
+        '⟦ prescript: C ; above=14 ; below=6 ⟧→⟦ prescript: N ; above=14 ; below=7 ⟧+⟦ prescript: e ; above=0 ; below=-1 ⟧');
+    expect(
+      convertLatex(r'$\ce{^{11}_{6}C -> ^{11}_{5}B + ^{0}_{+1}e}$'),
+      '⟦ prescript: C ; above=11 ; below=6 ⟧→⟦ prescript: B ; above=11 ; below=5 ⟧+⟦ prescript: e ; above=0 ; below=+1 ⟧',
+    );
+    expect(
+      convertLatex(r'$^{14}\mathrm{C}$'),
+      '⟦ prescript: C ; above=14 ⟧',
+    );
+    expect(
+      convertLatex(r'${}^{14}\mathrm{C}/{}^{12}\mathrm{C}$'),
+      '(⟦ prescript: C ; above=14 ⟧)/(⟦ prescript: C ; above=12 ⟧)',
+    );
+    expect(convertLatex(r'$2{}^3 x$'), '2³x');
+    expect(convertLatex(r'$3{}^{14}\mathrm{C}$'), '3⟦ prescript: C ; above=14 ⟧');
+    expect(
+      convertLatex(r'$\ce{^14C}$'),
+      '⟦ prescript: C ; above=14 ⟧',
+    );
+    expect(convertLatex(r'$\ce{^14CuSO4}$'), '¹⁴CuSO₄');
+    expect(
+      convertLatex(r'${}^{235}_{92}\mathrm{U} \longrightarrow {}^{141}_{56}\mathrm{Ba}$'),
+      '⟦ prescript: U ; above=235 ; below=92 ⟧→⟦ prescript: Ba ; above=141 ; below=56 ⟧',
+    );
+    expect(
+      convertLatex(
+        r'$\begin{aligned}{}^{235}_{92}\mathrm{U} + {}^{1}_{0}\mathrm{n} &= {}^{141}_{56}\mathrm{Ba}\end{aligned}$',
+      ),
+      '⟦ prescript: U ; above=235 ; below=92 ⟧+⟦ prescript: n ; above=1 ; below=0 ⟧=⟦ prescript: Ba ; above=141 ; below=56 ⟧',
+    );
+    expect(
+      convertLatex(
+        r'$\begin{cases}{}^{14}_{6}\mathrm{C} & t=0\\ {}^{14}_{7}\mathrm{N} & t>0\end{cases}$',
+      ),
+      '⟦ cases: "⟦ prescript: C ; above=14 ; below=6 ⟧"  t=0 ; "⟦ prescript: N ; above=14 ; below=7 ⟧"  t>0 ⟧',
+    );
+  });
+  test('formatStructuredPrescript 转义内部引号、反斜杠、未配对括号并拦截控制字符', () {
+    expect(
+      formatStructuredPrescript(base: 'a"b', above: r'x\y', below: '(z'),
+      r'⟦ prescript: "a\"b" ; above="x\\y" ; below="(z" ⟧',
+    );
+    expect(
+      formatStructuredPrescript(base: 'C', above: ' ', below: '6'),
+      '⟦ prescript: C ; below=6 ⟧',
+    );
+    expect(
+      () => formatStructuredPrescript(base: 'C\n', above: '14'),
+      throwsFormatException,
+    );
   });
 }

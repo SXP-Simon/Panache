@@ -178,7 +178,7 @@ void main() {
     r'$\begin{circuitikz}\draw (0,0) to[R] (1,0);\end{circuitikz}$',
     r'$\def\foo{\foo}\foo$',
     r'$\unknownphysics{x}+\alpha$',
-    r'$\cancel{x}+1$',
+    r'$\sout{x}+1$',
     r'$\frac{a}{b$',
     r'$\sqrt[3{x}$',
   ]) {
@@ -246,7 +246,7 @@ void main() {
     r'\left|x\right|+\left\|v\right\|': '|x|+||v||',
     r'\hat{x}+\bar{x}+\dot{x}+\ddot{x}': 'x̂+x̄+ẋ+ẍ',
     r'\overrightarrow{AB}+\overline{AB}+\underline{xy}': '(AB)⃗+(AB)̄+(xy)̲',
-    r'\binom{n}{k}=\frac{n!}{k!(n-k)!}': 'C(n, k)=(n!)/(k!(n-k)!)',
+    r'\binom{n}{k}=\frac{n!}{k!(n-k)!}': '⟦ binom: n ; k ⟧=(n!)/(k!(n-k)!)',
     r'\mathbb{R}\supset\mathbb{Q}\supset\mathbb{Z}\supset\mathbb{N}': 'ℝ⊃ℚ⊃ℤ⊃ℕ',
     r'\mathrm{H}_2\mathrm{O}+\mathrm{CO}_2': 'H₂O+CO₂',
     r'{AB}_2+\mathrm{a+b}_2': '(AB)₂+(a+b)₂',

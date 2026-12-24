@@ -191,6 +191,7 @@ int _commandArity(String name) {
     'overset',
     'underset',
     'rule',
+    'stackrel',
     'SI',
     'qty',
   };
@@ -202,6 +203,9 @@ int _commandArity(String name) {
     'vphantom',
     'boxed',
     'fbox',
+    'cancel',
+    'bcancel',
+    'xcancel',
     'text',
     'textrm',
     'textbf',
@@ -215,6 +219,8 @@ int _commandArity(String name) {
     'mathbb',
     'mathcal',
     'mathfrak',
+    'frak',
+    'textfrak',
     'mathbf',
     'mathit',
     'mathsf',
@@ -405,15 +411,18 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       prevConvertedEnd = -1;
       prevEndedWithAlphaWord = false;
     } else {
-      final operand = const {'frac', 'dfrac', 'tfrac', 'sqrt'}.contains(name) ||
+      final operand =
+          const {'frac', 'dfrac', 'tfrac', 'sqrt', 'cancel', 'bcancel', 'xcancel'}
+              .contains(name) ||
           (scriptPart != null && (value.contains('^(') || value.contains('_(')));
       final rendered =
           operand ? groupDivisionOperand(line, start, end, value) : value;
-      if (prevConvertedEnd == start &&
-          prevEndedWithAlphaWord &&
-          name != null &&
-          RegExp(r'^[a-zA-Z]+$').hasMatch(name) &&
-          RegExp(r'^[a-zA-Z]').hasMatch(rendered)) {
+      if (needsSpaceBeforeUnicodeRadical(lastOutChar, rendered) ||
+          (prevConvertedEnd == start &&
+              prevEndedWithAlphaWord &&
+              name != null &&
+              RegExp(r'^[a-zA-Z]+$').hasMatch(name) &&
+              RegExp(r'^[a-zA-Z]').hasMatch(rendered))) {
         writeOut(' ');
       }
       writeOut(rendered);
@@ -480,14 +489,25 @@ class _Conversion {
 
 String _convertText(String text, [_Conversion? conversion]) {
   final out = StringBuffer();
+  var lastOutChar = '';
+  void writeOut(String chunk) {
+    if (chunk.isEmpty) return;
+    out.write(chunk);
+    lastOutChar = chunk[chunk.length - 1];
+  }
+
   var cursor = 0;
   final scanCommand = conversion == null || conversion.packages.isEmpty ? null : conversion.packages.bareCommandEnd;
   for (final segment in scanMathSegments(text, packageCommandEnd: scanCommand)) {
-    out.write(_bareText(text.substring(cursor, segment.start), conversion));
+    writeOut(_bareText(text.substring(cursor, segment.start), conversion));
     final raw = text.substring(segment.start, segment.end);
-    out.write(segment.math ? (conversion?.formula ?? _formula)(segment.body) ?? raw : raw);
+    final chunk = segment.math ? (conversion?.formula ?? _formula)(segment.body) ?? raw : raw;
+    if (segment.math && needsSpaceBeforeUnicodeRadical(lastOutChar, chunk)) {
+      writeOut(' ');
+    }
+    writeOut(chunk);
     cursor = segment.end;
   }
-  out.write(_bareText(text.substring(cursor), conversion));
+  writeOut(_bareText(text.substring(cursor), conversion));
   return out.toString();
 }

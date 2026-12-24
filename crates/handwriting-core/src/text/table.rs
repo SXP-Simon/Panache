@@ -1,5 +1,5 @@
 //! 2026-10-20：仅识别带一致分隔规则的可读矩阵协议，普通括号与歧义输入保留原文。
-use super::{SlashScripts, Table, TableKind, TableRule, parse_inline};
+use super::{CancelSyntax, BinomSyntax, EvalSyntax, RootSyntax, SlashScripts, Table, TableKind, TableRule, parse_inline};
 
 pub(super) fn split_top(source: &[char], delimiter: char) -> Option<Vec<String>> {
     let mut stack = Vec::new();
@@ -157,7 +157,15 @@ fn cells(row: &str) -> Option<(Vec<String>, Vec<TableRule>)> {
     Some((values, boundaries))
 }
 
-pub(super) fn parse(source: &[char], depth: usize, slash_scripts: SlashScripts) -> Option<Table> {
+pub(super) fn parse(
+    source: &[char],
+    depth: usize,
+    slash_scripts: SlashScripts,
+    root_syntax: RootSyntax,
+    eval_syntax: EvalSyntax,
+    binom_syntax: BinomSyntax,
+    cancel_syntax: CancelSyntax,
+) -> Option<Table> {
     if source.len() > 16_000 || depth > 16 || source.iter().any(|c| c.is_control()) {
         return None;
     }
@@ -217,7 +225,7 @@ pub(super) fn parse(source: &[char], depth: usize, slash_scripts: SlashScripts) 
         }
         let row: Vec<_> = values
             .iter()
-            .map(|s| parse_inline(s, depth + 1, slash_scripts))
+            .map(|s| parse_inline(s, depth + 1, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax))
             .collect();
         if row
             .iter()
