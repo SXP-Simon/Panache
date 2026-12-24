@@ -295,9 +295,19 @@ fn calendar_month(numerator: &[Node], denominator: &[Node]) -> bool {
 
 fn formula_needs_preview(markdown: &str, prepared: &str) -> bool {
     markdown.match_indices('$').take(2).count() == 2
-        || [r"\frac", r"\dfrac", r"\tfrac", r"\sqrt", r"\(", r"\["]
-            .iter()
-            .any(|marker| markdown.contains(marker))
+        || [
+            r"\frac",
+            r"\dfrac",
+            r"\tfrac",
+            r"\sqrt",
+            r"\cancel",
+            r"\bcancel",
+            r"\xcancel",
+            r"\(",
+            r"\[",
+        ]
+        .iter()
+        .any(|marker| markdown.contains(marker))
         || (prepared.contains(['/', '√', '⟦'])
             || prepared.contains("^{")
             || prepared.contains("_{"))
@@ -310,6 +320,11 @@ fn formula_needs_preview(markdown: &str, prepared: &str) -> bool {
                     | Node::Arrow(_)
                     | Node::Boxed { .. }
                     | Node::Stack { .. }
+                    | Node::HorizontalBrace { .. }
+                    | Node::EvalBar { .. }
+                    | Node::Binomial(..)
+                    | Node::Cancel { .. }
+                    | Node::Prescript { .. }
                     | Node::Scripts { .. }
                     | Node::Accent(..) => true,
                     _ => false,

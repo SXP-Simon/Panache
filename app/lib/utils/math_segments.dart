@@ -1,4 +1,5 @@
 import 'markdown_literals.dart';
+import 'verb_literal.dart';
 
 class MathSegment {
   const MathSegment(
@@ -36,15 +37,38 @@ bool withinMathBudget(String s) {
   return true;
 }
 
+final _leftPrefix = RegExp(r'\\left(?![a-zA-Z])');
+final _leftRightToken = RegExp(r'\\(left|right)(?![a-zA-Z])');
+final _bareRightDelimiter = RegExp(r'^(?:\\[a-zA-Z]+|\\.|[^\s])');
+
 // Bare paired delimiters are one formula region, not paths or Markdown links.
 int bareDelimiterEnd(String text, int start) {
+  if (_leftPrefix.matchAsPrefix(text, start) == null) {
+    return start;
+  }
   var depth = 0;
-  for (final token in RegExp(r'\\(left|right)\b').allMatches(text, start)) {
+  for (final token in _leftRightToken.allMatches(text, start)) {
     depth += token[1] == 'left' ? 1 : -1;
     if (depth != 0) continue;
-    final delimiter = RegExp(r'^[ \t]*(?:\\[a-zA-Z]+|\\.|[^\s])')
-        .firstMatch(text.substring(token.end));
-    return delimiter == null ? start : token.end + delimiter[0]!.length;
+    var pos = token.end;
+    while (pos < text.length && (text[pos] == ' ' || text[pos] == '\t')) {
+      pos++;
+    }
+    if (pos >= text.length) return start;
+    if (text[pos] == '{') {
+      var braceDepth = 1;
+      for (var i = pos + 1; i < text.length; i++) {
+        if (text[i] == r'\') {
+          i++;
+          continue;
+        }
+        if (text[i] == '{') braceDepth++;
+        if (text[i] == '}' && --braceDepth == 0) return i + 1;
+      }
+      return start;
+    }
+    final delimiter = _bareRightDelimiter.firstMatch(text.substring(pos));
+    return delimiter == null ? start : pos + delimiter[0]!.length;
   }
   return start;
 }
@@ -280,6 +304,12 @@ MathSegment? _segmentAt(
       text.startsWith(r'\\', start) ||
       _escaped(text, start)) {
     return null;
+  }
+  if (c == r'\') {
+    final verb = matchVerbLiteral(text, start);
+    if (verb != null) {
+      return MathSegment(start, verb.end, text.substring(start, verb.end));
+    }
   }
   final enclosure = RegExp(r'^\\(?:boxed|fbox)\s*\{').firstMatch(tail);
   if (enclosure != null) return _enclosure(text, start, start + enclosure.end);
