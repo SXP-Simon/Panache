@@ -559,7 +559,7 @@ mod tests {
     }
 
     #[test]
-    fn glyphs_dispatch_respects_written_divisibility_flag() {
+    fn glyphs_dispatch_respects_written_fine30_flag() {
         let fb = book("云烟体");
         let p = Parameters {
             math_writing_style: MathWritingStyle::Neat,
@@ -568,7 +568,7 @@ mod tests {
         };
         let mut enabled = Glyphs::with_parameters(&fb, &p).unwrap();
         let mut disabled = Glyphs::with_parameters(&fb, &p).unwrap();
-        disabled.written_divisibility = false;
+        disabled.written_fine30 = false;
         for c in ALL {
             let a = enabled.unit(&[crate::text::Node::Char(c)], 40., 0).unwrap();
             let b = disabled
@@ -576,7 +576,7 @@ mod tests {
                 .unwrap();
             assert_ne!(
                 a.mask, b.mask,
-                "{c} should toggle with written_divisibility"
+                "{c} should toggle with written_fine30"
             );
         }
     }
