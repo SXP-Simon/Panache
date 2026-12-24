@@ -128,9 +128,7 @@ String renderLatexNode(
   if (n is FunctionNode) return _function(n, child);
   if (n is AccentNode) return _accent(n, child);
   if (n is AccentUnderNode) return _underAccent(n, child);
-  if (n is OverNode) {
-    return '${_group(child(n.base))}${_script(child(n.above, 'script'), true)}';
-  }
+  if (n is OverNode) return _over(n, child);
   if (n is UnderNode) return _under(n, child);
   if (n is StretchyOpNode) {
     return '${_symbol(n.symbol)}${_scripts(n.below, n.above, child)}';
@@ -139,6 +137,11 @@ String renderLatexNode(
   if (n is MatrixNode) return _matrix(n, mode, child);
   if (n is EquationArrayNode) return _equationArray(n, mode, child);
   if (n is EnclosureNode) return _enclosure(n, child);
+  if (n is PhantomNode) {
+    final rendered = child(n.phantomChild);
+    if (n.zeroWidth || rendered.isEmpty) return '';
+    return mode == 'cases' ? '  ' : ' ';
+  }
   if (n is SpaceNode) return _space(n, mode);
   throw FormatException('Unsupported ${n.runtimeType}');
 }
@@ -148,10 +151,10 @@ typedef _Child = String Function(GreenNode?, [String?]);
 // Match the same unspaced operands as the Rust slash parser. For a bare TeX
 // command the neighboring structured operand may still be in source notation.
 const _operandChars = r'\p{L}\p{N}.%⁺⁻⁼⁽⁾₊₋₌₍₎';
-final _afterCompactSlash = RegExp('(?<=[$_operandChars)}]/)', unicode: true);
+final _afterCompactSlash = RegExp('(?<=[$_operandChars)}⟧]/)', unicode: true);
 final _beforeCompactSlash = RegExp(
-  '/(?:[$_operandChars(√∛∜]|'
-  r'\\(?:[dt]?frac|sqrt)(?![A-Za-z]))',
+  '/(?:[$_operandChars(√∛∜⟦]|'
+  r'\\(?:[dt]?frac|sqrt|[bx]?cancel)(?![A-Za-z]))',
   unicode: true,
 );
 final _afterDenominator = RegExp('(?<=/[$_operandChars]*)', unicode: true);
@@ -166,49 +169,457 @@ String groupDivisionOperand(String source, int start, int end, String value) {
   // denominator when a/b is immediately followed by (c)/(d).
   final needsBoundary =
       (start > 0 && source[start - 1] == '/') ||
-      value.startsWith('(') ||
+      operand.startsWith('(') ||
       _fractions.containsValue(value);
   return needsBoundary && _afterDenominator.matchAsPrefix(source, start) != null
       ? ' $operand'
       : operand;
 }
 
-bool _structuredOperand(GreenNode? node, String value) => switch (node) {
-  FracNode() || SqrtNode() => true,
-  MultiscriptsNode() =>
-    value.contains('^(') ||
-        value.contains('_(') ||
-        _structuredOperand(node.base, value),
-  EquationRowNode() when node.children.length == 1 => _structuredOperand(
-    node.children.single,
-    value,
-  ),
-  StyleNode() when node.children.length == 1 => _structuredOperand(
-    node.children.single,
-    value,
-  ),
-  _ => false,
+bool _structuredOperand(GreenNode? node, String value) =>
+    value.startsWith('⟦ prescript:') ||
+    switch (node) {
+      FracNode() || SqrtNode() => true,
+      EnclosureNode() => value.startsWith('⟦ cancel'),
+      MultiscriptsNode() =>
+        value.startsWith('⟦ eval') ||
+            value.contains('^(') ||
+            value.contains('_(') ||
+            _structuredOperand(node.base, value),
+      EquationRowNode() when node.children.length == 1 => _structuredOperand(
+        node.children.single,
+        value,
+      ),
+      StyleNode() when node.children.length == 1 => _structuredOperand(
+        node.children.single,
+        value,
+      ),
+      LeftRightNode() => value.startsWith('⟦ binom:'),
+      _ => false,
+    };
+
+bool _needsStructuredQuotes(String value) {
+  if (value.trim() != value ||
+      RegExp(r'["\\]|[\x00-\x1f\x7f-\x9f]').hasMatch(value)) {
+    return true;
+  }
+  final stack = <String>[];
+  for (var i = 0; i < value.length; i++) {
+    switch (value[i]) {
+      case '(':
+        stack.add(')');
+      case '[':
+        stack.add(']');
+      case '{':
+        stack.add('}');
+      case '⟦':
+        stack.add('⟧');
+      case ')' || ']' || '}' || '⟧':
+        if (stack.isEmpty || stack.removeLast() != value[i]) return true;
+      case ';' || '=':
+        if (stack.isEmpty) return true;
+    }
+  }
+  return stack.isNotEmpty;
+}
+
+String _encodeStructuredField(String value) =>
+    _needsStructuredQuotes(value) ? jsonEncode(value) : value;
+
+String _buildCancelProtocol(String rawBody, String header) {
+  final body = rawBody.trim();
+  if (body.isEmpty) {
+    throw const FormatException('Empty cancel argument');
+  }
+  if (RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(body)) {
+    throw const FormatException('Control character in cancel');
+  }
+  final fields = '$header: ${_encodeStructuredField(body)}';
+  if (fields.length > 16000) {
+    throw const FormatException('Cancel exceeds protocol limit');
+  }
+  return '⟦ $fields ⟧';
+}
+
+String _binomial(FracNode n, _Child child) {
+  final upper = child(n.numerator).trim();
+  final lower = child(n.denominator).trim();
+  if (upper.isEmpty || lower.isEmpty) {
+    throw const FormatException('Empty binomial argument');
+  }
+  if (RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(upper) ||
+      RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(lower)) {
+    throw const FormatException('Control character in binomial');
+  }
+  final fields =
+      'binom: ${_encodeStructuredField(upper)} ; ${_encodeStructuredField(lower)}';
+  if (fields.length > 16000) {
+    throw const FormatException('Binomial exceeds protocol limit');
+  }
+  return '⟦ $fields ⟧';
+}
+final _baseBeforeRadical = RegExp(
+  r'[\p{L}\p{N})\]}|⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ⁺⁻⁼⁽⁾ⁱˣʸᵏᵐ₊₋₌₍₎]$',
+  unicode: true,
+);
+final _unicodeIndexedRadicalStart = RegExp(r'^[⁰¹²³⁴⁵⁶⁷⁸⁹ⁿⁱˣʸᵏᵐ]+√');
+
+bool needsSpaceBeforeUnicodeRadical(String previous, String next) =>
+    previous.isNotEmpty &&
+    _baseBeforeRadical.hasMatch(previous) &&
+    _unicodeIndexedRadicalStart.hasMatch(next);
+
+bool _isIndexedUnicodeRadical(GreenNode? node, String value) {
+  while (true) {
+    if (node is EquationRowNode && node.children.length == 1) {
+      node = node.children.single;
+    } else if (node is StyleNode && node.children.length == 1) {
+      node = node.children.single;
+    } else if (node is MultiscriptsNode) {
+      node = node.base;
+    } else {
+      break;
+    }
+  }
+  return node is SqrtNode &&
+      node.index != null &&
+      _unicodeIndexedRadicalStart.hasMatch(value);
+}
+
+String _buildEvalProtocol(
+  String body, {
+  String lower = '',
+  String upper = '',
+  bool doubleBar = false,
+}) {
+  final trimmedBody = body.trim();
+  final trimmedLower = lower.trim();
+  final trimmedUpper = upper.trim();
+  if (trimmedBody.isEmpty || (trimmedLower.isEmpty && trimmedUpper.isEmpty)) {
+    throw const FormatException('Invalid evaluation bar');
+  }
+  if (RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(trimmedBody) ||
+      RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(trimmedLower) ||
+      RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(trimmedUpper)) {
+    throw const FormatException('Control character in evaluation bar');
+  }
+  final head = doubleBar ? 'eval[double]' : 'eval';
+  final buf = StringBuffer('$head: ${_encodeStructuredField(trimmedBody)}');
+  if (trimmedLower.isNotEmpty) {
+    buf.write(' ; lower=${_encodeStructuredField(trimmedLower)}');
+  }
+  if (trimmedUpper.isNotEmpty) {
+    buf.write(' ; upper=${_encodeStructuredField(trimmedUpper)}');
+  }
+  final fields = buf.toString();
+  if (fields.length > 16000) {
+    throw const FormatException('Evaluation bar exceeds protocol limit');
+  }
+  return '⟦ $fields ⟧';
+}
+
+GreenNode? _unwrapSingleRow(GreenNode? node) {
+  while (node is EquationRowNode && node.children.length == 1) {
+    node = node.children.single;
+  }
+  return node;
+}
+
+SymbolNode? _sizedBarSymbol(GreenNode? node) {
+  final unwrapped = _unwrapSingleRow(node);
+  if (unwrapped is! SymbolNode) return null;
+  final sym = _symbol(unwrapped.symbol);
+  if (sym != '|' && sym != '||') return null;
+  final family = unwrapped.overrideFont?.fontFamily;
+  return (family != null && family.startsWith('Size')) ? unwrapped : null;
+}
+
+(MultiscriptsNode, SymbolNode)? _sizedEvalBarScript(GreenNode? node) {
+  final unwrapped = _unwrapSingleRow(node);
+  if (unwrapped is! MultiscriptsNode) return null;
+  if (unwrapped.presub != null || unwrapped.presup != null) return null;
+  if (unwrapped.sub == null && unwrapped.sup == null) return null;
+  final sym = _sizedBarSymbol(unwrapped.base);
+  if (sym == null) return null;
+  if (sym.overrideAtomType == AtomType.open ||
+      sym.overrideAtomType == AtomType.rel) {
+    return null;
+  }
+  return (unwrapped, sym);
+}
+
+const _evalBoundaryTokens = {
+  '=',
+  '≠',
+  '<',
+  '>',
+  '≤',
+  '≥',
+  '≈',
+  '≡',
+  '~',
+  '⊂',
+  '⊆',
+  '⊃',
+  '⊇',
+  '∈',
+  '∉',
+  '→',
+  '←',
+  '↔',
+  '⇒',
+  '⇐',
+  '⇔',
+  ',',
+  ';',
+  ':',
 };
 
-List<String> _rowParts(List<GreenNode?> items, _Child child) {
-  final parts = items.map(child).toList();
-  if (!parts.any((part) => part.contains('/'))) return parts;
-  // Alignment markers are invisible here but split independent cells.
-  final spans = [
-    for (var i = 0; i < items.length; i++)
-      if (items[i] case SpaceNode(alignerOrSpacer: true)) ' ' else parts[i],
-  ];
-  final source = spans.join();
-  var offset = 0;
-  for (var i = 0; i < parts.length; i++) {
-    final value = parts[i];
-    final end = offset + spans[i].length;
-    if (_structuredOperand(items[i], value)) {
-      parts[i] = groupDivisionOperand(source, offset, end, value);
-    }
-    offset = end;
+String formatStructuredPrescript({
+  required String base,
+  String? above,
+  String? below,
+}) {
+  final control = RegExp(r'[\x00-\x1f\x7f-\x9f]');
+  if (control.hasMatch(base) ||
+      (above != null && control.hasMatch(above)) ||
+      (below != null && control.hasMatch(below))) {
+    throw const FormatException('Control character in prescript');
   }
-  return parts;
+  final fields = [
+    'prescript: ${_encodeStructuredField(base)}',
+    if (above != null && above.trim().isNotEmpty)
+      'above=${_encodeStructuredField(above)}',
+    if (below != null && below.trim().isNotEmpty)
+      'below=${_encodeStructuredField(below)}',
+  ];
+  return '⟦ ${fields.join(' ; ')} ⟧';
+}
+
+GreenNode? _unwrapSingle(GreenNode? node) {
+  while (node is EquationRowNode && node.children.length == 1) {
+    node = node.children.single;
+  }
+  return node;
+}
+
+bool _isDigitPrecedingPrescript(List<GreenNode?> items, int index) {
+  if (index == 0) return false;
+  final prev = _unwrapSingle(items[index - 1]);
+  return prev is SymbolNode && RegExp(r'^[0-9]$').hasMatch(prev.symbol);
+}
+
+bool _allowsLeadingPrescript(List<GreenNode?> items, int index) {
+  if (index == 0) return true;
+  final prev = _unwrapSingle(items[index - 1]);
+  if (prev == null || prev is SpaceNode) return true;
+  if (prev is StretchyOpNode) return true;
+  if (prev is SymbolNode) {
+    final s = _symbol(prev.symbol);
+    if (RegExp(r'^[0-9]$').hasMatch(s)) return true;
+    return RegExp(r'^[+\-−*/=<>≤≥≠≈≡→←↔⇌⇒⇐⇔(,;\[{·⋅]$').hasMatch(s);
+  }
+  return false;
+}
+
+String? _mergeEmptyBasePrescript(
+  List<GreenNode?> items,
+  int index,
+  _Child child,
+) {
+  if (index + 1 >= items.length || !_allowsLeadingPrescript(items, index)) {
+    return null;
+  }
+  final cur = _unwrapSingle(items[index]);
+  if (cur is! MultiscriptsNode ||
+      cur.presub != null ||
+      cur.presup != null ||
+      (cur.sub == null && cur.sup == null) ||
+      child(cur.base).trim().isNotEmpty) {
+    return null;
+  }
+  final next = _unwrapSingle(items[index + 1]);
+  final above = cur.sup == null ? null : child(cur.sup, 'script');
+  final below = cur.sub == null ? null : child(cur.sub, 'script');
+  if ((above == null || above.trim().isEmpty) &&
+      (below == null || below.trim().isEmpty)) {
+    return null;
+  }
+  final hasBoth =
+      above != null &&
+      above.trim().isNotEmpty &&
+      below != null &&
+      below.trim().isNotEmpty;
+  final afterDigit = _isDigitPrecedingPrescript(items, index);
+  bool isNuclideBase(GreenNode? node, String rendered) {
+    final unwrapped = _unwrapSingle(node);
+    final trimmed = rendered.trim();
+    if (unwrapped is SymbolNode || unwrapped is StyleNode) {
+      if (!RegExp(r'^[A-Za-z\u0391-\u03A1\u03A3-\u03C9]+$').hasMatch(trimmed)) {
+        return false;
+      }
+      if (afterDigit && !hasBoth && !_uprightLabel(unwrapped, trimmed)) {
+        return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  if (next is MultiscriptsNode &&
+      next.presub == null &&
+      next.presup == null) {
+    final baseText = child(next.base);
+    if (!isNuclideBase(next.base, baseText)) return null;
+    final post = _scripts(next.sub, next.sup, child);
+    return '${formatStructuredPrescript(base: baseText.trim(), above: above, below: below)}$post';
+  }
+  final nextText = child(next);
+  if (!isNuclideBase(next, nextText)) return null;
+  return formatStructuredPrescript(
+    base: nextText.trim(),
+    above: above,
+    below: below,
+  );
+}
+
+({List<String> parts, List<GreenNode?> items}) _rowPartsWithItems(
+  List<GreenNode?> items,
+  _Child child,
+) {
+  final parts = <String>[];
+  final keptItems = <GreenNode?>[];
+  for (var i = 0; i < items.length; i++) {
+    final merged = _mergeEmptyBasePrescript(items, i, child);
+    if (merged != null) {
+      parts.add(merged);
+      keptItems.add(items[i + 1]);
+      i++;
+      continue;
+    }
+    parts.add(child(items[i]));
+    keptItems.add(items[i]);
+  }
+  for (var i = 1; i < keptItems.length; i++) {
+    final matched = _sizedEvalBarScript(keptItems[i]);
+    if (matched == null) continue;
+    final (ms, barSym) = matched;
+    var start = i;
+    var depth = 0;
+    var hitOuterOpen = false;
+    for (var j = i - 1; j >= 0; j--) {
+      if (keptItems[j] case SpaceNode(alignerOrSpacer: true)) break;
+      final p = parts[j].trim();
+      if (depth == 0 && _evalBoundaryTokens.contains(p)) break;
+      if (depth == 0 && (p == '+' || p == '-')) {
+        var unary = true;
+        for (var k = j - 1; k >= 0; k--) {
+          if (keptItems[k] case SpaceNode(alignerOrSpacer: true)) break;
+          final prev = parts[k].trim();
+          if (prev.isEmpty) continue;
+          if (_evalBoundaryTokens.contains(prev) ||
+              RegExp(r'[(\[{⟦]$').hasMatch(prev)) {
+            break;
+          }
+          unary = false;
+          break;
+        }
+        if (unary) start = j;
+        break;
+      }
+      for (var c = p.length - 1; c >= 0; c--) {
+        switch (p[c]) {
+          case ')' || ']' || '}' || '⟧':
+            depth++;
+          case '(' || '[' || '{' || '⟦':
+            if (depth > 0) {
+              depth--;
+            } else {
+              hitOuterOpen = true;
+            }
+        }
+      }
+      if (hitOuterOpen) break;
+      if (p.isNotEmpty) start = j;
+    }
+    if (start >= i) continue;
+    final kind = _symbol(barSym.symbol);
+    var openMinusClose = 0;
+    var ordCount = 0;
+    for (var m = start; m < i; m++) {
+      if (parts[m].startsWith('⟦ eval')) continue;
+      final candidate = _unwrapSingleRow(keptItems[m]);
+      final inner = candidate is MultiscriptsNode ? candidate.base : candidate;
+      final s = _sizedBarSymbol(inner);
+      if (s == null || _symbol(s.symbol) != kind) continue;
+      if (s.overrideAtomType == AtomType.open) {
+        openMinusClose++;
+      } else if (s.overrideAtomType == AtomType.close) {
+        openMinusClose--;
+      } else if (s.overrideAtomType == AtomType.ord ||
+          s.overrideAtomType == null) {
+        ordCount++;
+      }
+    }
+    if (openMinusClose > 0 || (openMinusClose == 0 && ordCount.isOdd)) {
+      continue;
+    }
+    final body = parts.sublist(start, i).join().trim();
+    final lower = ms.sub == null ? '' : child(ms.sub).trim();
+    final upper = ms.sup == null ? '' : child(ms.sup).trim();
+    if (body.isEmpty || (lower.isEmpty && upper.isEmpty)) continue;
+    for (var k = start; k < i; k++) {
+      parts[k] = '';
+    }
+    parts[i] = _buildEvalProtocol(
+      body,
+      lower: lower,
+      upper: upper,
+      doubleBar: kind == '||',
+    );
+  }
+  if (parts.any((part) => part.contains('/'))) {
+    // Alignment markers are invisible here but split independent cells.
+    final spans = [
+      for (var i = 0; i < keptItems.length; i++)
+        if (keptItems[i] case SpaceNode(alignerOrSpacer: true)) ' ' else parts[i],
+    ];
+    final source = spans.join();
+    var offset = 0;
+    for (var i = 0; i < parts.length; i++) {
+      final value = parts[i];
+      final end = offset + spans[i].length;
+      if (_structuredOperand(keptItems[i], value)) {
+        parts[i] = groupDivisionOperand(source, offset, end, value);
+      }
+      offset = end;
+    }
+  }
+  for (var i = 1; i < parts.length; i++) {
+    if (!_isIndexedUnicodeRadical(keptItems[i], parts[i])) continue;
+    for (var j = i - 1; j >= 0; j--) {
+      if (keptItems[j] case SpaceNode(alignerOrSpacer: true)) break;
+      if (parts[j].isEmpty) continue;
+      if (_baseBeforeRadical.hasMatch(parts[j])) {
+        parts[i] = ' ${parts[i]}';
+      }
+      break;
+    }
+  }
+  return (parts: parts, items: keptItems);
+}
+
+List<String> _rowParts(List<GreenNode?> items, _Child child) =>
+    _rowPartsWithItems(items, child).parts;
+
+bool _frakturLabel(GreenNode? node, String text) {
+  if (node is EquationRowNode && node.children.length == 1) {
+    return _frakturLabel(node.children.single, text);
+  }
+  if (node is! StyleNode || text.isEmpty || !text.runes.every(isFrakturRune)) {
+    return false;
+  }
+  return node.optionsDiff.mathFontOptions?.fontFamily == 'Fraktur';
 }
 
 String _styled(StyleNode n, _Child child) {
@@ -216,6 +627,7 @@ String _styled(StyleNode n, _Child child) {
   final family = n.optionsDiff.mathFontOptions?.fontFamily;
   if (family == 'AMS') return _blackboard(body);
   if (family == 'Caligraphic') return calligraphicCapitals(body);
+  if (family == 'Fraktur') return frakturLetters(body);
   if (family != null &&
       !{'Main', 'Math', 'SansSerif', 'Typewriter'}.contains(family)) {
     throw const FormatException('Unsupported math font');
@@ -233,11 +645,28 @@ String _fraction(FracNode n, _Child child) {
 }
 
 String _root(SqrtNode n, _Child child) {
-  final index = n.index == null ? '' : _script(child(n.index), true);
-  if (index.startsWith('^')) {
-    throw const FormatException('Unsupported root index');
+  final body = child(n.base);
+  if (n.index == null) return '√($body)';
+  final rawIndex = child(n.index).trim();
+  if (rawIndex.isEmpty) {
+    throw const FormatException('Empty root index');
   }
-  return '$index√(${child(n.base)})';
+  if (body.trim().isEmpty) {
+    throw const FormatException('Empty radical body');
+  }
+  if (RegExp(r'^[0-9n]+$').hasMatch(rawIndex)) {
+    return '${_script(rawIndex, true)}√($body)';
+  }
+  if (RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(body) ||
+      RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(rawIndex)) {
+    throw const FormatException('Control character in root');
+  }
+  final fields =
+      'root: ${_encodeStructuredField(body)} ; index=${_encodeStructuredField(rawIndex)}';
+  if (fields.length > 16000) {
+    throw const FormatException('Root exceeds protocol limit');
+  }
+  return '⟦ $fields ⟧';
 }
 
 String _function(FunctionNode n, _Child child) {
@@ -257,13 +686,58 @@ String _scripts(GreenNode? sub, GreenNode? sup, _Child child) {
   return '$lower$upper';
 }
 
+bool _isCancelNode(GreenNode? node, String value) => switch (node) {
+  EnclosureNode() => value.startsWith('⟦ cancel'),
+  EquationRowNode() when node.children.length == 1 => _isCancelNode(
+    node.children.single,
+    value,
+  ),
+  StyleNode() when node.children.length == 1 => _isCancelNode(
+    node.children.single,
+    value,
+  ),
+  _ => false,
+};
+
 String _multiscript(MultiscriptsNode n, _Child child) {
   if (n.presub != null || n.presup != null) {
-    throw const FormatException('Prescripts');
+    final base = child(n.base);
+    final above = n.presup == null ? null : child(n.presup, 'script');
+    final below = n.presub == null ? null : child(n.presub, 'script');
+    if (base.trim().isEmpty ||
+        ((above == null || above.trim().isEmpty) &&
+            (below == null || below.trim().isEmpty))) {
+      throw const FormatException('Invalid prescript');
+    }
+    final pre = formatStructuredPrescript(base: base, above: above, below: below);
+    return '$pre${_scripts(n.sub, n.sup, child)}';
+  }
+  if (n.sub != null || n.sup != null) {
+    final unwrapped = _unwrapSingleRow(n.base);
+    if (unwrapped is LeftRightNode &&
+        _symbol(unwrapped.leftDelim ?? '').isEmpty &&
+        unwrapped.middle.isEmpty &&
+        unwrapped.body.length == 1) {
+      final right = _symbol(unwrapped.rightDelim ?? '');
+      if (right == '|' || right == '||') {
+        final lower = n.sub == null ? '' : child(n.sub).trim();
+        final upper = n.sup == null ? '' : child(n.sup).trim();
+        if (lower.isNotEmpty || upper.isNotEmpty) {
+          return _buildEvalProtocol(
+            child(unwrapped.body.single),
+            lower: lower,
+            upper: upper,
+            doubleBar: right == '||',
+          );
+        }
+      }
+    }
   }
   final base = child(n.base);
   final ungrouped =
       _uprightLabel(n.base, base) ||
+      _isCancelNode(n.base, base) ||
+      _frakturLabel(n.base, base) ||
       RegExp(
         r'^(?:lim|liminf|limsup|max|min|sup|inf|det|sin|cos|tan|cot|sec|csc|'
         r'arcsin|arccos|arctan|sinh|cosh|tanh|coth|exp|log|ln|lg|arg|deg|dim|'
@@ -272,49 +746,254 @@ String _multiscript(MultiscriptsNode n, _Child child) {
   return '${ungrouped ? base : _group(base)}${_scripts(n.sub, n.sup, child)}';
 }
 
+String _accentGroup(String s) => s.runes.length <= 1 ? s : '($s)';
+
+String _formatBrace({required bool over, required String body, String? label}) {
+  if (body.trim().isEmpty) {
+    throw const FormatException('Empty horizontal brace body');
+  }
+  final kind = over ? 'over' : 'under';
+  final slot = over ? 'above' : 'below';
+  final bodyField = _encodeStructuredField(body);
+  if (label == null || label.trim().isEmpty) {
+    return '⟦ brace[$kind]: $bodyField ⟧';
+  }
+  return '⟦ brace[$kind]: $bodyField ; $slot=${_encodeStructuredField(label)} ⟧';
+}
+
+String _formatStack(String base, {String? above, String? below}) {
+  if (base.trim().isEmpty) {
+    throw const FormatException('Empty stack base');
+  }
+  final hasAbove = above != null && above.trim().isNotEmpty;
+  final hasBelow = below != null && below.trim().isNotEmpty;
+  if (!hasAbove && !hasBelow) return base;
+  final fields = <String>['stack: ${_encodeStructuredField(base)}'];
+  if (hasAbove) fields.add('above=${_encodeStructuredField(above)}');
+  if (hasBelow) fields.add('below=${_encodeStructuredField(below)}');
+  return '⟦ ${fields.join(' ; ')} ⟧';
+}
+
 String _accent(AccentNode n, _Child child) {
+  if (n.label == '⏞') {
+    return _formatBrace(over: true, body: child(n.base));
+  }
+  final inner = _unwrapSingleRow(n.base);
+  if (inner is AccentNode && inner.label == '¨') {
+    if (n.label == '˙' || n.label == '¨') {
+      final base = child(inner.base);
+      final mark = n.label == '˙' ? '\u20db' : '\u20dc';
+      return base.isEmpty ? '' : '${_accentGroup(base)}$mark';
+    }
+  }
   final mark = const {
     '¯': '\u0304',
     '^': '\u0302',
     '→': '\u20d7',
+    '←': '\u20d6',
+    '↔': '\u20e1',
     '˙': '\u0307',
     '¨': '\u0308',
+    '˚': '\u030a',
     '~': '\u0303',
     '˘': '\u0306',
     '´': '\u0301',
     '`': '\u0300',
     'ˇ': '\u030c',
-    '⏞': '',
-    '⏟': '',
   }[n.label];
   if (mark == null) throw FormatException('Unsupported accent ${n.label}');
   final base = child(n.base);
-  return mark.isEmpty ? base : '${_group(base)}$mark';
+  if (mark.isEmpty) return base;
+  return base.isEmpty ? '' : '${_accentGroup(base)}$mark';
+}
+
+double _measurementToPt(Measurement m) {
+  final pt = m.unit.toPt;
+  if (pt != null) return m.value * pt;
+  return switch (m.unit) {
+    Unit.em || Unit.cssEm => m.value * 10.0,
+    Unit.ex => m.value * 4.3,
+    Unit.mu => m.value * (10.0 / 18.0),
+    _ => double.nan,
+  };
+}
+
+double _measurementToEm(Measurement m) => _measurementToPt(m) / 10.0;
+
+bool _isHorizontalBlankRule(SpaceNode n, {required bool allowZeroHeight}) {
+  final widthEm = _measurementToEm(n.width);
+  final heightPt = _measurementToPt(n.height);
+  final shiftPt = _measurementToPt(n.shift);
+  if (!widthEm.isFinite || widthEm <= 0) return false;
+  if (!heightPt.isFinite || !shiftPt.isFinite) return false;
+  final validHeight = allowZeroHeight
+      ? (heightPt >= 0 && heightPt <= 2.5)
+      : (heightPt > 0 && heightPt <= 2.5);
+  return validHeight && shiftPt >= -6.0 && shiftPt <= 3.0;
+}
+
+int? _blankUnderlineSpaces(GreenNode? node, _Child child) {
+  if (node == null) return 0;
+  if (node is EquationRowNode || node is StyleNode) {
+    var total = 0;
+    for (final item in node.children) {
+      final count = _blankUnderlineSpaces(item, child);
+      if (count == null) return null;
+      total += count;
+    }
+    return total;
+  }
+  if (node is SymbolNode) {
+    if (node.symbol.isEmpty) return 0;
+    if (node.symbol.runes.every(
+      (r) => r == 0x20 || r == 0x00a0 || r == 0x3000,
+    )) {
+      return node.symbol.runes.fold<int>(
+        0,
+        (sum, r) => sum + (r == 0x3000 ? 4 : 1),
+      );
+    }
+    return null;
+  }
+  if (node is PhantomNode) {
+    final rendered = child(node.phantomChild);
+    if (node.zeroWidth) return 0;
+    return rendered.runes.fold<int>(
+      0,
+      (sum, r) => sum + (r > 0x2eff ? 4 : 2),
+    );
+  }
+  if (node is SpaceNode) {
+    if (node.alignerOrSpacer) return 0;
+    if (node.fill) {
+      if (node.width.value <= 0) {
+        return _measurementToPt(node.height) >= 0 ? 0 : null;
+      }
+      if (!_isHorizontalBlankRule(node, allowZeroHeight: true)) return null;
+      return (_measurementToEm(node.width) * 4).clamp(1.0, 80.0).round();
+    }
+    final em = _measurementToEm(node.width);
+    if (!em.isFinite || em <= 0) return 0;
+    return (em * 4).clamp(1.0, 80.0).round();
+  }
+  return null;
 }
 
 String _underAccent(AccentUnderNode n, _Child child) {
-  if (n.label != '¯' && n.label != '⏟') {
+  if (n.label == '⏟') {
+    return _formatBrace(over: false, body: child(n.base));
+  }
+  if (n.label != '¯') {
     throw const FormatException('Unsupported under accent');
   }
+  final blankSpaces = _blankUnderlineSpaces(n.base, child);
+  if (blankSpaces != null) {
+    return blankSpaces == 0 ? '' : '(${' ' * blankSpaces.clamp(2, 80)})\u0332';
+  }
   final base = child(n.base);
-  return n.label == '⏟' ? base : '${_group(base)}\u0332';
+  return base.isEmpty ? '' : '${_accentGroup(base)}\u0332';
+}
+
+String _over(OverNode n, _Child child) {
+  final base = _unwrapSingle(n.base);
+  final above = child(n.above, 'script');
+  if (base is AccentNode && base.label == '⏞') {
+    return _formatBrace(over: true, body: child(base.base), label: above);
+  }
+  if (above.trim().isEmpty) return child(n.base);
+  if (base is UnderNode) {
+    final inner = _unwrapSingle(base.base);
+    if (inner is AccentUnderNode && inner.label == '⏟') {
+      return _formatStack(
+        _formatBrace(
+          over: false,
+          body: child(inner.base),
+          label: child(base.below, 'script'),
+        ),
+        above: above,
+      );
+    }
+    return _formatStack(
+      child(base.base),
+      above: above,
+      below: child(base.below, 'script'),
+    );
+  }
+  return _formatStack(child(n.base), above: above);
 }
 
 String _under(UnderNode n, _Child child) {
-  final base = child(n.base);
-  return '${base == 'lim' ? base : _group(base)}${_script(child(n.below, 'script'), false)}';
+  final base = _unwrapSingle(n.base);
+  final below = child(n.below, 'script');
+  if (base is AccentUnderNode && base.label == '⏟') {
+    return _formatBrace(over: false, body: child(base.base), label: below);
+  }
+  if (below.trim().isEmpty) return child(n.base);
+  if (base is OverNode) {
+    final inner = _unwrapSingle(base.base);
+    if (inner is AccentNode && inner.label == '⏞') {
+      return _formatStack(
+        _formatBrace(
+          over: true,
+          body: child(inner.base),
+          label: child(base.above, 'script'),
+        ),
+        below: below,
+      );
+    }
+    return _formatStack(
+      child(base.base),
+      above: child(base.above, 'script'),
+      below: below,
+    );
+  }
+  final baseText = child(n.base);
+  if (baseText == 'lim') return '$baseText${_script(below, false)}';
+  return _formatStack(baseText, below: below);
 }
 
 String _enclosure(EnclosureNode n, _Child child) {
-  if (n.notation.isNotEmpty) {
-    throw const FormatException('Mathematical strike enclosure');
+  final tokens = {
+    for (final entry in n.notation)
+      for (final token in entry.split(','))
+        if (token.trim().isNotEmpty) token.trim(),
+  };
+  if (tokens.isEmpty) {
+    return child(n.base);
   }
-  return child(n.base);
+  if (tokens.length == 1 && tokens.contains('updiagonalstrike')) {
+    return _buildCancelProtocol(child(n.base), 'cancel');
+  }
+  if (tokens.length == 1 && tokens.contains('downdiagonalstrike')) {
+    return _buildCancelProtocol(child(n.base), 'cancel[back]');
+  }
+  if (tokens.length == 2 &&
+      tokens.contains('updiagonalstrike') &&
+      tokens.contains('downdiagonalstrike')) {
+    return _buildCancelProtocol(child(n.base), 'cancel[cross]');
+  }
+  throw const FormatException('Mathematical strike enclosure');
 }
 
 String _space(SpaceNode n, String mode) {
   if (n.alignerOrSpacer || n.width.value <= 0) return '';
-  if (n.fill) throw const FormatException('Rule');
+  if (n.fill) {
+    final hPt = _measurementToPt(n.height);
+    final sPt = _measurementToPt(n.shift);
+    final wEm = _measurementToEm(n.width);
+    if (wEm.isFinite &&
+        wEm > 0 &&
+        hPt == 0 &&
+        sPt.isFinite &&
+        sPt >= -6.0 &&
+        sPt <= 3.0) {
+      return mode == 'cases' ? '  ' : ' ';
+    }
+    if (_isHorizontalBlankRule(n, allowZeroHeight: false)) {
+      return '(${' ' * (wEm * 4).clamp(2.0, 80.0).round()})\u0332';
+    }
+    throw const FormatException('Rule');
+  }
   return mode == 'cases' ? '  ' : ' ';
 }
 
@@ -328,7 +1007,7 @@ String _delimited(LeftRightNode n, _Child child) {
       right == ')' &&
       single is FracNode &&
       single.barSize?.value == 0) {
-    return 'C(${child(single.numerator)}, ${child(single.denominator)})';
+    return _binomial(single, child);
   }
   if (single is MatrixNode || single is EquationArrayNode) {
     final kind = const {
@@ -431,12 +1110,13 @@ String _casesRow(List<GreenNode?> items, _Child child) {
   final unwrapped = items.length == 1 && items.single is StyleNode
       ? (items.single as StyleNode).children
       : items;
-  final parts = _rowParts(unwrapped, child);
+  final merged = _rowPartsWithItems(unwrapped, child);
+  final parts = merged.parts;
   final cells = <String>[];
   var cell = StringBuffer();
   var inside = false;
-  for (var i = 0; i < unwrapped.length; i++) {
-    final item = unwrapped[i];
+  for (var i = 0; i < merged.items.length; i++) {
+    final item = merged.items[i];
     if (item is SpaceNode && item.alignerOrSpacer) {
       if (inside) {
         cells.add(cell.toString());
@@ -459,14 +1139,15 @@ String _casesRow(List<GreenNode?> items, _Child child) {
 }
 
 String _alignedRow(List<GreenNode?> items, _Child child) {
-  final parts = _rowParts(items, child);
+  final merged = _rowPartsWithItems(items, child);
+  final parts = merged.parts;
   var columns = 0;
   final out = StringBuffer();
-  for (var i = 0; i < items.length; i++) {
-    final item = items[i];
+  for (var i = 0; i < merged.items.length; i++) {
+    final item = merged.items[i];
     if (item is SpaceNode && item.alignerOrSpacer) {
       columns++;
-      if (columns.isEven && i + 1 < items.length) out.write('  ');
+      if (columns.isEven && i + 1 < merged.items.length) out.write('  ');
     } else {
       out.write(parts[i]);
     }
