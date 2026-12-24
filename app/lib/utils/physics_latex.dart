@@ -1,3 +1,5 @@
+import 'verb_literal.dart';
+
 // Bounded physics-package aliases. Semantics follow physics.pdf §2.1 / §2.5:
 // https://mirrors.ctan.org/macros/latex/contrib/physics/physics.pdf
 // Starred, long-form and mixed partial derivatives stay intact.
@@ -7,11 +9,7 @@ const _maxDepth = 16;
 final _command = RegExp(r'\\([A-Za-z]+|[^A-Za-z])');
 final _derivativeOrder = RegExp(r'\[([1-9]\d?|[A-Za-z])\]');
 const _literalCommands = {
-  'text',
-  'textrm',
-  'textbf',
-  'textit',
-  'texttt',
+  ...latexTextBoxCommands,
   'operatorname',
   'ce',
 };
@@ -33,6 +31,12 @@ int _skipSpace(String source, int offset) {
   for (var cursor = start + 1; cursor < source.length; cursor++) {
     if (cursor - start > _maxGroup) return null;
     if (source[cursor] == r'\') {
+      final verbEnd = skipProtectedVerbEnd(source, cursor);
+      if (verbEnd != null) {
+        if (verbEnd - start > _maxGroup) return null;
+        cursor = verbEnd - 1;
+        continue;
+      }
       cursor++;
     } else if (source[cursor] == '{') {
       if (++depth > _maxDepth) return null;
@@ -109,6 +113,12 @@ String? _normalizeFragment(String source, int depth) {
     final match = matches.current;
     scan = match.end;
     final name = match[1]!;
+    if (name == 'verb') {
+      scan =
+          skipProtectedVerbEnd(source, match.start) ??
+          (_groupAt(source, scan)?.end ?? scan);
+      continue;
+    }
     if (_literalCommands.contains(name)) {
       scan = _groupAt(source, scan)?.end ?? scan;
       continue;

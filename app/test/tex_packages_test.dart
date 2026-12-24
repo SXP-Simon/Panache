@@ -104,7 +104,10 @@ void main() {
 
   String convert(String s) => convertLatex(math(s), packages: packages);
   test('drawings encode exact Rust protocol including nested fields', () {
-    for (final kind in ['->', '<-', '<->', '<=>', '=>', '<=', '<==>']) {
+    for (final kind in [
+      '->', '<-', '<->', '<=>', 'rev<=>', '=>', '<=', '<==>',
+      '|->', 'hook->', '<-hook', '==',
+    ]) {
       expect(convert('\\cearrow{$kind}{}{}'), '⟦ arrow: $kind ⟧');
     }
     expect(convert(r'\cearrow{?}{}{}'), math(r'\cearrow{?}{}{}'));

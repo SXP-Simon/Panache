@@ -7,14 +7,19 @@ pub(super) fn draw(
     draw: &mut Drawing,
     segment: &Segment,
     american: bool,
-    labels: &mut Vec<(String, Point, i32)>,
+    outward: bool,
+    labels: &mut Vec<(String, Point, i32, i32)>,
 ) -> Result<()> {
     let a = segment.start;
     let b = segment.end;
     let frame = BranchFrame::between(a, b);
     match segment.kind.as_str() {
         "short" => {
-            draw.line(a, b);
+            if segment.dash.is_dashed() {
+                draw.dashed_line(a, b, segment.dash, segment.end_arrow);
+            } else {
+                draw.line(a, b);
+            }
             if segment.end_arrow {
                 draw.arrowhead(a, b);
             }
@@ -31,7 +36,7 @@ pub(super) fn draw(
             draw.dot(point, mark == 'o');
         }
     }
-    frame.annotate(draw, segment, labels);
+    frame.annotate(draw, segment, outward, labels);
     Ok(())
 }
 
@@ -41,6 +46,16 @@ struct BranchFrame {
     uy: f32,
     half: f32,
     height: f32,
+}
+
+pub(super) fn horizontal_clearance(kind: &str, positive_side: bool) -> f32 {
+    if positive_side && matches!(kind, "led" | "closing switch" | "opening switch") {
+        0.72
+    } else if matches!(kind, "V" | "I" | "sV" | "ammeter" | "voltmeter") {
+        0.50
+    } else {
+        0.34
+    }
 }
 
 impl BranchFrame {
@@ -68,29 +83,41 @@ impl BranchFrame {
     fn symbol(&self, draw: &mut Drawing, kind: &str, american: bool) -> Result<()> {
         let (half, h) = (self.half, self.height);
         match kind {
-            "R" if american => {
-                let mut points = vec![self.point(-half, 0.)];
-                for i in 0..7 {
-                    points.push(self.point(
-                        -half + half * (i as f32 + 0.5) / 3.5,
-                        if i % 2 == 0 { h } else { -h },
-                    ));
+            "R" | "vR" => {
+                if american {
+                    let mut points = vec![self.point(-half, 0.)];
+                    for i in 0..7 {
+                        points.push(self.point(
+                            -half + half * (i as f32 + 0.5) / 3.5,
+                            if i % 2 == 0 { h } else { -h },
+                        ));
+                    }
+                    points.push(self.point(half, 0.));
+                    draw.path(points);
+                } else {
+                    draw.path(vec![
+                        self.point(-half, 0.),
+                        self.point(-half, h),
+                        self.point(half, h),
+                        self.point(half, 0.),
+                        self.point(half, -h),
+                        self.point(-half, -h),
+                        self.point(-half, 0.),
+                    ]);
                 }
-                points.push(self.point(half, 0.));
-                draw.path(points);
+                if kind == "vR" {
+                    self.tuning_arrow(draw, half * 0.65, h * 1.70);
+                }
             }
-            "R" => draw.path(vec![
-                self.point(-half, 0.),
-                self.point(-half, h),
-                self.point(half, h),
-                self.point(half, 0.),
-                self.point(half, -h),
-                self.point(-half, -h),
-                self.point(-half, 0.),
-            ]),
-            "C" => self.plates(draw, [(-0.055, h * 1.5), (0.055, h * 1.5)]),
+            "C" | "vC" => {
+                self.plates(draw, [(-0.055, h * 1.5), (0.055, h * 1.5)]);
+                if kind == "vC" {
+                    self.tuning_arrow(draw, half * 0.58, h * 1.80);
+                }
+            }
             "L" => self.coil(draw),
             "V" | "I" | "sV" | "ammeter" | "voltmeter" => self.round_symbol(draw, kind),
+            "cV" | "cI" => self.diamond_source(draw, kind),
             "battery1" => self.plates(draw, [(0.055, h * 1.5), (-0.055, h * 0.75)]),
             "D" | "led" => {
                 draw.line(self.point(-half, 0.), self.point(-h, 0.));
@@ -208,14 +235,64 @@ impl BranchFrame {
         }
     }
 
+    fn tuning_arrow(&self, draw: &mut Drawing, ax: f32, ay: f32) {
+        // Pick the diagonal across [-ax, ax] x [-ay, ay] whose world vector points upper-right,
+        // so (a -> b) and (b -> a) draw the same upright tuning arrow.
+        let mut best = (1f32, 1f32, f32::NEG_INFINITY);
+        for sx in [-1f32, 1f32] {
+            for sy in [-1f32, 1f32] {
+                let vx = self.ux * sx * ax - self.uy * sy * ay;
+                let vy = self.uy * sx * ax + self.ux * sy * ay;
+                let score = vx * 0.99 + vy * 1.01;
+                if score > best.2 {
+                    best = (sx, sy, score);
+                }
+            }
+        }
+        draw.arrow(
+            self.point(-best.0 * ax, -best.1 * ay),
+            self.point(best.0 * ax, best.1 * ay),
+        );
+    }
+
+    fn diamond_source(&self, draw: &mut Drawing, kind: &str) {
+        let (half, h) = (self.half, self.height);
+        let rx = 0.34f32.min(half);
+        let ry = 0.28f32.min(half * 0.82);
+        draw.line(self.point(-half, 0.), self.point(-rx, 0.));
+        draw.line(self.point(rx, 0.), self.point(half, 0.));
+        draw.path(vec![
+            self.point(-rx, 0.),
+            self.point(0., ry),
+            self.point(rx, 0.),
+            self.point(0., -ry),
+            self.point(-rx, 0.),
+        ]);
+        if kind == "cI" {
+            draw.arrow(self.point(-rx * 0.52, 0.), self.point(rx * 0.52, 0.));
+        } else {
+            let plus = self.point(rx * 0.44, 0.);
+            let minus = self.point(-rx * 0.44, 0.);
+            let mark = h * 0.32;
+            draw.line(Point(plus.0 - mark, plus.1), Point(plus.0 + mark, plus.1));
+            draw.line(Point(plus.0, plus.1 - mark), Point(plus.0, plus.1 + mark));
+            draw.line(
+                Point(minus.0 - mark, minus.1),
+                Point(minus.0 + mark, minus.1),
+            );
+        }
+    }
+
     fn annotate(
         &self,
         draw: &mut Drawing,
         segment: &Segment,
-        labels: &mut Vec<(String, Point, i32)>,
+        outward: bool,
+        labels: &mut Vec<(String, Point, i32, i32)>,
     ) {
         let kind = segment.kind.as_str();
         let half = self.half;
+        let horizontal = outward && self.uy.abs() <= 0.5;
         let mut lanes = [0usize; 2];
         for label in &segment.labels {
             let side = if label.kind == 'a' {
@@ -224,27 +301,38 @@ impl BranchFrame {
                 label.side
             };
             let occupied = &mut lanes[usize::from(side > 0.)];
-            let base = if side > 0. && matches!(kind, "led" | "closing switch" | "opening switch") {
+            let base = if horizontal {
+                horizontal_clearance(kind, side > 0.)
+            } else if side > 0. && matches!(kind, "led" | "closing switch" | "opening switch") {
                 0.85
+            } else if matches!(kind, "vR" | "vC" | "cV" | "cI") {
+                0.62
             } else if matches!(kind, "ammeter" | "voltmeter") {
                 0.60
             } else {
                 0.48
             };
-            let offset = base + *occupied as f32 * 0.55;
+            let step = if horizontal { 0.62 } else { 0.55 };
+            let offset = base + *occupied as f32 * step;
             *occupied += 1;
             let has_arrow = matches!(label.kind, 'i' | 'v');
             let pos = if has_arrow {
-                self.point(0., (offset + 0.34) * side)
+                let arrow_gap = if horizontal { 0.18 } else { 0.34 };
+                self.point(0., (offset + arrow_gap) * side)
             } else {
                 self.point(0., offset * side)
             };
-            let anchor = if self.uy.abs() > 0.5 {
+            let h_anchor = if self.uy.abs() > 0.5 {
                 if -self.uy * side < 0. { -1 } else { 1 }
             } else {
                 0
             };
-            labels.push((label.text.clone(), pos, anchor));
+            let v_anchor = if horizontal {
+                if self.ux * side > 0. { -1 } else { 1 }
+            } else {
+                0
+            };
+            labels.push((label.text.clone(), pos, h_anchor, v_anchor));
             if has_arrow {
                 draw.arrow(
                     self.point(-half * 1.1 * label.direction, (offset + 0.05) * side),
