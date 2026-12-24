@@ -331,6 +331,11 @@ impl LayoutVersion {
         ]) {
             edition = edition.with_feature(Self::Fine29);
         }
+        if text.contains(['⌊', '⌋', '⌈', '⌉', '⟨', '⟩'])
+            || escaped(&["2308", "2309", "230a", "230b", "27e8", "27e9"])
+        {
+            edition = edition.with_feature(Self::Fine30);
+        }
         if text.contains(['ℂ', 'ℍ', 'ℕ', 'ℙ', 'ℚ', 'ℝ', 'ℤ'])
             || escaped(&["2102", "210d", "2115", "2119", "211a", "211d", "2124"])
         {
@@ -1137,6 +1142,41 @@ mod layout_version_tests {
             });
             assert!(LayoutVersion::for_document(text, &loose) == old);
         }
+    }
+
+    #[test]
+    fn brackets_select_fine30_and_keep_old_drafts() {
+        use LayoutVersion::*;
+        let cases = [
+            "⌊n/2⌋ + ⌈n/2⌉ = n",
+            "⟨ψ|φ⟩",
+            r#"⟦ matrix: "\u27e8" ; "\u27e9" ⟧"#,
+            r#"⟦ matrix: "\u230a" ; "\u230b" ⟧"#,
+            r#"⟦ matrix: "\u2308" ; "\u2309" ⟧"#,
+        ];
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            for text in cases {
+                let mut p = Parameters {
+                    fine_edit: true,
+                    math_writing_style: style,
+                    ..Parameters::default()
+                };
+                assert!(LayoutVersion::for_document(text, &p) == Fine30, "{text}");
+                for old in [Fine28, Fine29] {
+                    p.fine_edits = Some(Adjustments {
+                        key: layout_key(text, &p, old.prefix()),
+                        glyphs: vec![],
+                    });
+                    assert!(LayoutVersion::for_document(text, &p) == old, "{text}");
+                }
+            }
+        }
+        let mixed = "⇌\n∂\n⟨u, v⟩";
+        assert!(LayoutVersion::for_document(mixed, &Parameters::default()) == Fine30);
+        assert!(LayoutVersion::for_document("x + y", &Parameters::default()) < Fine30);
     }
 
     #[test]

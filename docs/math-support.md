@@ -57,6 +57,7 @@ uv run --script crates/panache-mcp/tests/math_writing_samples.py /path/to/baseli
 可用 `$i\hbar\frac{\partial\psi}{\partial t}=-\frac{\hbar^2}{2m}\nabla^2\psi$` 比较两种笔形。运行 `uv run --script crates/panache-mcp/tests/calculus_samples.py <旧版 MCP> <新版 MCP> app/web/prepare-text-worker.js <输出目录>` 导出两版算式并复核旧稿。
 
 曲面与定向环路积分（`∯` `∰` `∲` `∳`）、经典分析与集合论基数符号（`℘` `ℜ` `ℑ` `ℶ` `ℷ` `ℸ`）、几何直角与直角三角形（`∟` `⊿`）、线性逻辑/态射与厄米共轭符号（`⊶` `⊷` `⊸` `⊹`）以及斜向省略号（`⋰` `⋱`）在主字体缺字时（以及随包李国夫手写体与潦草模式）按主字体笔宽、轴线、字高和斜率补绘，其中补绘的 `∲` 箭头朝上置于左侧、`∳` 箭头朝上置于右侧；工整模式保留其他主字体已有的可见原生字形。有效旧版精调键（Fine28 及更早版本）沿用保存时的字形。
+取整括号 `⌊ ⌋ ⌈ ⌉` 与内积/狄拉克尖括号 `⟨ ⟩`（对应 TeX 命令 `\lfloor`、`\rfloor`、`\lceil`、`\rceil`、`\langle`、`\rangle` 由客户端 `app/lib/utils/math_symbols.dart` 转换）同样按主字体笔宽、字高与倾斜单笔绘制。工整与潦草模式共用笔画配方，潦草模式另随出现位置调整倾斜与起收笔触感；绘制阶段不依赖备用字体补缺（`⌊ ⌋ ⌈ ⌉` 在全部 9 个随包字体中无可见墨迹，`⟨ ⟩` 仅 `霞鹜文楷.ttf` 可渲染，字体加载阶段仍保留备用回退以兼容历史稿）。带有效 `Fine28` 及更早精调键的旧稿保持原样回放。
 
 ## 模拟数学笔压
 
