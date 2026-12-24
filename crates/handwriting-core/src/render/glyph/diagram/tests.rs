@@ -6,6 +6,9 @@ use crate::{
     text::{self, Node, diagram::Placement},
 };
 
+// Load the same font once, but keep per-case pen and layout state independent.
+static FONT: std::sync::LazyLock<crate::FontBook> = std::sync::LazyLock::new(|| book("云烟体"));
+
 fn parse(json: &str) -> Diagram {
     match text::parse(&format!("⟦ diagram: {json} ⟧")).as_slice() {
         [Node::Diagram(diagram)] => diagram.clone(),
@@ -31,7 +34,7 @@ fn fixtures() -> Vec<(String, Diagram)> {
 }
 
 fn settled(diagram: &Diagram, tightness: f32) -> (Arrangement, Measures) {
-    let book = book("云烟体");
+    let book = FONT.clone();
     let written = Glyphs::new(&book).write_formulas(diagram, 48., 0).unwrap();
     let plan = Arrangement::settle(diagram, &written.measures, tightness);
     (plan, written.measures)
@@ -168,7 +171,7 @@ fn a_row_is_level_and_bends_turn_toward_the_requested_side() {
 
 #[test]
 fn a_row_shares_the_text_baseline_and_taller_diagrams_center_on_the_axis() {
-    let book = book("云烟体");
+    let book = FONT.clone();
     let mut glyphs = Glyphs::new(&book);
     let letters = ["A", "g"].map(|s| glyphs.math_sequence_at(&text::parse(s), 48., 0).unwrap());
     let grid = |row: usize, column: usize| {
@@ -248,7 +251,7 @@ fn every_sample_settles_without_a_collision_at_either_density() {
 
 #[test]
 fn tight_pages_reduce_the_writing_instead_of_overflowing() {
-    let book = book("云烟体");
+    let book = FONT.clone();
     for (id, d) in fixtures() {
         let mut glyphs = Glyphs::new(&book);
         let natural = glyphs.diagram(&d, 48., 0).unwrap();
@@ -268,7 +271,7 @@ fn tight_pages_reduce_the_writing_instead_of_overflowing() {
 
 #[test]
 fn writing_near_the_smallest_size_survives_a_tight_page() {
-    let book = book("云烟体");
+    let book = FONT.clone();
     let d = parse(
         r#"{"grid":[1.8,2.4],"nodes":[[0,0,"X+Y"],[0,1,"Z"]],"edges":[{"from":0,"to":1,"labels":[{"text":"f"}]}]}"#,
     );
@@ -283,7 +286,7 @@ fn writing_near_the_smallest_size_survives_a_tight_page() {
 }
 
 fn ink(json: &str, style: MathWritingStyle) -> u64 {
-    let book = book("云烟体");
+    let book = FONT.clone();
     let mut glyphs = Glyphs::new(&book);
     glyphs.math_writing_style = style;
     let glyph = glyphs.diagram(&parse(json), 48., 0).unwrap();
@@ -320,7 +323,7 @@ fn a_crossing_arrow_interrupts_only_the_one_below_it() {
             r#"{{"nodes":[[0,0,"A"],[6,0,"B"],[3,3,"C"],[3,-3,"D"]],"edges":[{{"from":0,"to":1}},{{"from":2,"to":3,"over":{over}}}]}}"#
         ))
     };
-    let book = book("云烟体");
+    let book = FONT.clone();
     let glyphs = Glyphs::new(&book);
     let strokes = |d: &Diagram| {
         let (plan, m) = settled(d, 1.);
@@ -350,7 +353,7 @@ fn small_double_arrows_clear_both_sides_of_the_ink() {
     let d = parse(
         r#"{"grid":[1.8,5],"nodes":[[0,0,"A"],[0,1,"B"]],"edges":[{"from":0,"to":1,"line":"double","labels":[{"text":"f"},{"text":"g","side":"right"}]}]}"#,
     );
-    let book = book("云烟体");
+    let book = FONT.clone();
     let m = Glyphs::new(&book)
         .write_formulas(&d, 8., 0)
         .unwrap()
