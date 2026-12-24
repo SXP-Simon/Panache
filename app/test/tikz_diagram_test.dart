@@ -274,7 +274,7 @@ void main() {
         '\\begin{equation}\\label{eq:hom}\\tag{1}\n$source\n\\end{equation}\n'
         r'见 \eqref{eq:hom}。',
       ),
-      '(1) $block\n见 (1)。',
+      '(1)　　$block\n见 (1)。',
     );
   });
 
