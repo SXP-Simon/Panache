@@ -207,6 +207,8 @@ String _replaceSegments(
   return out.toString();
 }
 
+final _diagramSource = RegExp(r'\\begin\{(?:circuitikz|tikzcd|tikzpicture)\}');
+
 // Exclude CJK Lo characters so prose like *说明* still cleans as emphasis,
 // while covering Latin, Greek, math alphanumerics, letterlike symbols, digits,
 // combining marks, and Unicode super/subscripts.
@@ -344,7 +346,7 @@ String cleanMarkdown(
   s = _replaceSegments(
     s,
     (source, _) =>
-        !source.startsWith('`') && source.contains(r'\begin{circuitikz}')
+        !source.startsWith('`') && _diagramSource.hasMatch(source)
         ? protected.save(source)
         : null,
   );

@@ -30,7 +30,7 @@ Rust 引擎负责分式、根式、上下标、重音、二维手写表格和纸
 - 包裹分式、堆叠标注、方框、多行矩阵或带上下标箭头的二维数学表达式时，外围 `()`、`[]`、`{}`、半开区间 `( ... ]`/`[ ... )`、`|...|`、`||...||`/`‖...‖`、`⌊⌋`、`⌈⌉`、`⟨⟩`、`〚〛`、`⟪⟫` 及内部条件分隔竖线 `|` 按内容墨迹高度绘制随笔形伸缩的手写定界符（左右保持对称水平留白，尾随上下标贴合右定界符上下肩，整段结构在作业与网格模式下作为同一换行单元）；含中文、全角标点或连续英文散文单词的普通括号及单行表达式维持原有字体字形，有效旧版精调键（`Fine2`–`Fine29`）沿用保存时的字形。
 - 公式内按实际墨迹宽度排字，上下标参考实际基底定位；交错张量指标（如 `R^{\mu}{}_{\nu\rho\sigma}`、`F_{\mu}{}^{\nu}`）及 `tensor` 宏包 `\tensor`/`\tensor*`、`\indices`/`\indices*` 会保留水平槽位顺序并锚定至基底基线（有效旧精调稿沿用原布局；带非空前置指标的可选参数暂留原文）。复合结构作为整体换行与扰动，正文汉字仍保留原书写节奏。
 - 未识别的命令、不能安全转换的结构和超出解析预算的公式保留原文。
-  常用工程单位（含 `\m`、`\s`、`\celsius`、`\GHz`、`\uF`、`\kohm`、`\GPa` 等简写宏、显式 `+-`/`\pm` 不确定度及 `\qty{0.10}{mol/L}` 等有界斜线字面单位；不含括号不确定度 `\num{1.23(4)}` 与点号单位 `m.s^{-2}`）、部分 `mhchem` 反应式（含紧邻箭头的单/双条件与带空格的方括号配合物、有机单/双/三键 `-`/`=`/`#`、物种开头后接元素或括号的 `cis-`/`trans-`/`sec-`/`tert-` 前缀——手写渲染统一为正体——及中性自由基点 `^.`/`^{.}`；自由基离子如 `O2^.-` 与核素前置上下标暂留原文）、有限 CircuiTikZ 电路以及定向环路与高重积分（`\ointclockwise`/`\varointclockwise`、`\ointctrclockwise`/`\varointctrclockwise`、`\iiiint`、`\idotsint`）、扩展冒号定义与近似（`\coloneq`、`\eqcolon`、`\Coloneqq`/`\Coloneq`、`\Eqqcolon`/`\Eqcolon`、`\colonapprox`/`\Colonapprox`、`\colonsim`/`\Colonsim`；其中冒号定义按 `txfonts`/`newtxmath`/`unicode-math` 约定输出 `≔`/`≕`/`∷=`/`=∷`，覆盖 `flutter_math_fork` 的 `colonequals`/`mathtools` 映射，如需 `∹` 可继续使用 `\minuscolon`）、对应与冠等关系及态射/反对角省略号（`\corresponds`/`\wedgeq`、`\veeeq`、`\stareq`、`\eqdef`、`\origof`、`\imageof`、`\iddots`/`\adots`）有专门处理。任意 `siunitx` 选项和完整 TikZ/TeX 扩展仍不在支持范围。
+  常用工程单位（含 `\m`、`\s`、`\celsius`、`\GHz`、`\uF`、`\kohm`、`\GPa` 等简写宏、显式 `+-`/`\pm` 不确定度及 `\qty{0.10}{mol/L}` 等有界斜线字面单位；不含括号不确定度 `\num{1.23(4)}` 与点号单位 `m.s^{-2}`）、部分 `mhchem` 反应式（含紧邻箭头的单/双条件与带空格的方括号配合物、有机单/双/三键 `-`/`=`/`#`、物种开头后接元素或括号的 `cis-`/`trans-`/`sec-`/`tert-` 前缀——手写渲染统一为正体——及中性自由基点 `^.`/`^{.}`；自由基离子如 `O2^.-` 与核素前置上下标暂留原文）、有限 CircuiTikZ 电路、`tikzcd` 与显式坐标 `tikzpicture` [交换图](#交换图)以及定向环路与高重积分（`\ointclockwise`/`\varointclockwise`、`\ointctrclockwise`/`\varointctrclockwise`、`\iiiint`、`\idotsint`）、扩展冒号定义与近似（`\coloneq`、`\eqcolon`、`\Coloneqq`/`\Coloneq`、`\Eqqcolon`/`\Eqcolon`、`\colonapprox`/`\Colonapprox`、`\colonsim`/`\Colonsim`；其中冒号定义按 `txfonts`/`newtxmath`/`unicode-math` 约定输出 `≔`/`≕`/`∷=`/`=∷`，覆盖 `flutter_math_fork` 的 `colonequals`/`mathtools` 映射，如需 `∹` 可继续使用 `\minuscolon`）、对应与冠等关系及态射/反对角省略号（`\corresponds`/`\wedgeq`、`\veeeq`、`\stareq`、`\eqdef`、`\origof`、`\imageof`、`\iddots`/`\adots`）有专门处理。任意 `siunitx` 选项和完整 TikZ/TeX 扩展仍不在支持范围。
 - 普通矩阵和多行环境转为文本化结构，不保证复现 TeX 的所有对齐、字号和装饰效果。矩阵、分段函数（`cases`）与正合列矩阵在同一行内按共同基线与数学轴对齐（使上下伸字母、分式与带上下标注的水平箭头杆保持平齐），同时按整行基线相对纵向并集计算行高以保留上下留白。
 - 带明确分隔线的独立 `array`、分布律转为可编辑表格结构，生成时按真实字形测量共同列宽及行基线并保持单元格视觉居中，绘制二维手写单元格与分隔线。省略花括号的分数和外层 `boxed` 一并转写；过宽表格整体缩小、换页时不拆散单元格。表格结构标记与矩阵本来的方括号区分，生成时不绘制结构标记。
   常用工程单位（含 `\m`、`\s`、`\celsius`、`\GHz`、`\uF`、`\kohm`、`\GPa` 等简写宏、显式 `+-`/`\pm` 不确定度及 `\qty{0.10}{mol/L}` 等有界斜线字面单位；不含括号不确定度 `\num{1.23(4)}` 与点号单位 `m.s^{-2}`）、部分 `mhchem` 反应式（含紧邻箭头的单/双条件与带空格的方括号配合物、有机单/双/三键 `-`/`=`/`#`、物种开头后接元素或括号的 `cis-`/`trans-`/`sec-`/`tert-` 前缀——手写渲染统一为正体——及中性自由基点 `^.`/`^{.}`；自由基离子如 `O2^.-` 与核素前置上下标暂留原文）与有限 CircuiTikZ 电路有专门处理。任意 `siunitx` 选项和完整 TikZ/TeX 扩展仍不在支持范围。
@@ -304,4 +304,40 @@ Markdown 清洗和 LaTeX 转换保留整段电路源码，由 Rust 引擎直接�
 \draw[->] (-3.5,-7) -- (0,-9.5);
 \draw[->] (3.5,-7) -- (0,-9.5);
 \end{circuitikz}
+```
+
+## 交换图
+
+把完整的 `tikzcd` 环境放在 `\[ … \]` 或 `$$ … $$` 中，也可以单独粘贴，点击生成预览。
+
+```tex
+\[
+\begin{tikzcd}[row sep=large]
+T \arrow[drr, bend left=20, "q_1"] \arrow[ddr, bend right=20, "q_2"']
+  \arrow[dr, dashed, "{\exists!\,\langle q_1, q_2\rangle}" description] & & \\
+& P \arrow[r, "p_1"] \arrow[d, "p_2"'] & X \arrow[d, "f"] \\
+& Y \arrow[r, "g"'] & Z
+\end{tikzcd}
+\]
+```
+
+| 内容 | 支持的写法 |
+| --- | --- |
+| 箭头 | `\arrow[...]`、`\ar[...]` 与 `\rar` 等简写；`r l u d` 任意组合的斜向和跨格方向；`from=行-列, to=行-列` |
+| 形状 | `bend left/right[=角度]`、`shift left/right[=步数或长度]`、`crossing over` |
+| 标签 | `"f"`、`"f"'`、`swap`、`description`、`sloped`、`near start/end`、`pos=`；含逗号时写 `"{(f,g)}"` |
+| 线型 | `dashed`、`dotted`、`equal`、`Rightarrow`、`hook`、`two heads`、`tail`、`maps to`、`leftrightarrow`、`dash`、`phantom` |
+| 间距 | `row sep`、`column sep`、`sep`，取 `tiny` 至 `huge`、长度或 `{长度,between origins}` |
+
+需要自己指定位置的图（例如棱柱投影）用 `tikzpicture`：先以 `\node (名称) at (x,y) {$…$};` 放置对象，再用 `\draw[->] (A) -- node[above] {$f$} (B);` 连线。`--`、`to[...]`、`edge[...]`、`scale`、`above right` 等标签方位和 `sloped` 均可使用。
+
+客户端把源码解析为对象、态射和标签，写成 `⟦ diagram: {...} ⟧` 绘图标记；对象与标签使用和正文公式相同的转写规则与 TeX 扩展包。引擎按真实墨迹排版：同一行对象共用基线，标签与对象、其他标签或箭杆相碰时只放宽相关间距；页面过窄时先收紧间距，再缩小字号重新书写。显式坐标图始终保持各点的相对比例，必要时让标签沿箭杆稍作移动。
+
+颜色、自环、命名标签、单元格样式、`\\[长度]`、节点锚点与相对定位等写法会使整张图保留源码，避免漏画或改变含义。网格最多 32 行 32 列，每张图最多 128 个对象和 128 条箭头。
+
+`app/test/tikz_diagram_test.dart` 与 `crates/handwriting-core/tests/commutative_diagrams.rs` 共用 `crates/handwriting-core/tests/fixtures/commutative-diagrams.json`：前者核对源码到绘图标记，后者核对绘图标记到墨迹。人工检查可生成样张：
+
+```bash
+cargo run --locked -p handwriting-core --example commutative_diagram_gallery -- \
+  target/commutative-diagrams
 ```

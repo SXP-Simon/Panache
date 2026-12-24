@@ -129,6 +129,7 @@ pub(super) enum Header {
     Arrow,
     Box(BoxStyle),
     Stack,
+    Diagram,
     Brace(bool),
     Root,
     Eval { double: bool },
@@ -152,6 +153,7 @@ pub(super) fn header_with_syntax(
         ("box[dashed]:", Header::Box(BoxStyle::Dashed)),
         ("box[double]:", Header::Box(BoxStyle::Double)),
         ("stack:", Header::Stack),
+        ("diagram:", Header::Diagram),
         ("brace[over]:", Header::Brace(true)),
         ("brace[under]:", Header::Brace(false)),
         ("root:", Header::Root),
@@ -218,6 +220,10 @@ pub(super) fn parse(
         || fields.iter().any(|c| c.is_control())
     {
         return None;
+    }
+    if matches!(header, Header::Diagram) {
+        let formula = |text: &str| parse_inline(text, depth + 1, syntax);
+        return super::diagram::parse(fields, formula).map(Node::Diagram);
     }
     let parts = split_top(fields, ';')?;
     let (first, labels) = parts.split_first()?;

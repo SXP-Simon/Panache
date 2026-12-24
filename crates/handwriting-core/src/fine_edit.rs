@@ -1254,6 +1254,8 @@ fn table_needs_row_baselines(table: &crate::text::Table) -> bool {
 fn contains_baseline_aligned_matrix(nodes: &[crate::text::Node]) -> bool {
     use crate::text::Node;
     nodes.iter().any(|node| match node {
+        // Commutative diagrams share row baselines and were introduced with Fine30.
+        Node::Diagram(_) => true,
         Node::Table(table) => {
             table_needs_row_baselines(table)
                 || table

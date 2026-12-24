@@ -34,3 +34,18 @@ Common resistors, capacitors, inductors, sources, diodes, switches and grounds a
 | Flowchart | Circuit |
 | --- | --- |
 | [![Flowchart close-up: nodes, arrows and labels follow the paper's perspective](asset:examples/process-states-detail-4d6d2092bf9d.webp)](asset:examples/process-states-detail-4d6d2092bf9d.webp) | [![Circuit close-up: switch, resistor, capacitor and source between the dotted lines](asset:examples/rc-circuit-detail-cac3dc4f1dee.webp)](asset:examples/rc-circuit-detail-cac3dc4f1dee.webp) |
+
+## Commutative diagrams
+
+Paste a complete `tikzcd` environment into the text and generate a preview. Diagonal, spanning and curved arrows, long labels, and dashed or double lines are written with the stroke width of the current font:
+
+```tex
+\[
+\begin{tikzcd}
+A \arrow[r, "f"] \arrow[dr, "g\circ f"'] & B \arrow[d, "g"] \\
+& C
+\end{tikzcd}
+\]
+```
+
+To choose positions yourself, place objects in a `tikzpicture` with `\node (A) at (0,0) {$A$};` and connect them with `\draw[->] (A) -- node[above] {$f$} (B);`. A diagram with anything the engine does not recognise stays as source text. The [math reference](https://github.com/SXP-Simon/Panache/blob/main/docs/math-support.md#交换图) lists what is supported.

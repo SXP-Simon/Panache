@@ -318,6 +318,7 @@ fn formula_needs_preview(markdown: &str, prepared: &str) -> bool {
                     Node::Table(table) => table.kind != TableKind::Grid,
                     Node::Radical(..)
                     | Node::Arrow(_)
+                    | Node::Diagram(_)
                     | Node::Boxed { .. }
                     | Node::Stack { .. }
                     | Node::HorizontalBrace { .. }

@@ -164,6 +164,11 @@ fn rendered_characters(source: &str) -> Vec<char> {
                         collect(&text::parse(&decoration.text), chars);
                     }
                 }
+                Node::Diagram(diagram) => {
+                    for body in diagram.formulas() {
+                        collect(body, chars);
+                    }
+                }
                 Node::Table(table) => {
                     for row in &table.rows {
                         for cell in row {

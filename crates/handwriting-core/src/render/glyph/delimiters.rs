@@ -111,7 +111,12 @@ fn is_math_operator_word(word: &str) -> bool {
 fn is_structural_boundary(node: &Node) -> bool {
     matches!(
         node,
-        Node::Newline | Node::Break | Node::RightAlign | Node::Image { .. } | Node::Circuit(_)
+        Node::Newline
+            | Node::Break
+            | Node::RightAlign
+            | Node::Image { .. }
+            | Node::Circuit(_)
+            | Node::Diagram(_)
     ) || matches!(node, Node::Table(t) if t.kind == TableKind::Grid)
 }
 

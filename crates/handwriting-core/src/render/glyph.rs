@@ -140,6 +140,9 @@ pub(super) struct Glyphs<'a> {
     pub(super) baseline_superscripts: bool,
     pub(super) matrix_row_baselines: bool,
     pub(super) tall_delimiters: bool,
+    /// Width and height of the text area. Diagrams tighten their gaps, then write
+    /// smaller, to fit it.
+    pub(super) page_room: (f32, f32),
     pub(super) slash_scripts: crate::text::SlashScripts,
     pub(super) root_syntax: crate::text::RootSyntax,
     pub(super) eval_syntax: crate::text::EvalSyntax,
@@ -180,6 +183,7 @@ impl<'a> Glyphs<'a> {
             baseline_superscripts: true,
             matrix_row_baselines: true,
             tall_delimiters: true,
+            page_room: (f32::INFINITY, f32::INFINITY),
             slash_scripts: crate::text::SlashScripts::Symmetric,
             root_syntax: crate::text::RootSyntax::General,
             eval_syntax: crate::text::EvalSyntax::General,
@@ -441,6 +445,7 @@ impl<'a> Glyphs<'a> {
             Node::Cancel { body, style } => self.cancel(body, *style, size, depth),
             Node::Table(table) => self.table(table, size, depth + 1),
             Node::Circuit(circuit) => self.circuit(circuit, size, depth + 1),
+            Node::Diagram(diagram) => self.diagram(diagram, size, depth + 1),
             Node::Fraction(num, den) => self.fraction(num, den, size, depth),
             Node::Radical(body, index) => self.radical(body, index, size, depth),
             Node::Binomial(upper, lower) => self.binomial(upper, lower, size, depth),
@@ -888,6 +893,7 @@ impl<'a> Glyphs<'a> {
 }
 
 mod circuit;
+mod diagram;
 mod sequence;
 mod structured;
 mod table;

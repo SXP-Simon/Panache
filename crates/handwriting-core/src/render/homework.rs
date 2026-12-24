@@ -35,7 +35,12 @@ pub(super) enum BreakPriority {
 fn structural(node: &Node) -> bool {
     matches!(
         node,
-        Node::Break | Node::Newline | Node::Image { .. } | Node::Table(_) | Node::Circuit(_)
+        Node::Break
+            | Node::Newline
+            | Node::Image { .. }
+            | Node::Table(_)
+            | Node::Circuit(_)
+            | Node::Diagram(_)
     )
 }
 

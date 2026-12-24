@@ -52,6 +52,7 @@ pub enum Node {
     },
     Table(Table),
     Circuit(circuit::Circuit),
+    Diagram(diagram::Diagram),
     Image {
         alt: String,
         data: String,
@@ -86,6 +87,7 @@ pub enum TableKind {
     RightCases,
 }
 pub mod circuit;
+pub mod diagram;
 pub(crate) mod literal;
 mod math;
 mod structured;
@@ -567,6 +569,11 @@ pub(crate) fn parse_with_circuit_labels(
                         for cell in row {
                             restore(cell, images);
                         }
+                    }
+                }
+                Node::Diagram(diagram) => {
+                    for body in diagram.formulas_mut() {
+                        restore(body, images);
                     }
                 }
                 _ => (),

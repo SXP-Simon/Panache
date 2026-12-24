@@ -18,6 +18,7 @@ import 'preamble_latex.dart';
 import 'prose_latex.dart';
 import 'tabular_latex.dart';
 import 'tensor_latex.dart';
+import 'tikz_diagram.dart';
 import 'verb_literal.dart';
 
 final _latexCommand = RegExp(r'\\([A-Za-z]+|.)');
@@ -176,6 +177,21 @@ String? _formula(
   LinearSystemsState? linearSystemsState,
   bool normalizeLinearSystems = true,
 ]) {
+  final saved = normalizeLinearSystems ? linearSystemsState?.clone() : null;
+  final result = convertTikzDiagrams(
+    source,
+    (tex) => _parsedFormula(tex, linearSystemsState, normalizeLinearSystems),
+  );
+  // A diagram that keeps its source must not leave settings from its labels.
+  if (result == null && saved != null) linearSystemsState!.restoreFrom(saved);
+  return result;
+}
+
+String? _parsedFormula(
+  String source,
+  LinearSystemsState? linearSystemsState,
+  bool normalizeLinearSystems,
+) {
   if (!withinMathBudget(source)) return null;
   source = normalizeTabularLatex(source);
   source = normalizeMathEnvironments(source);
@@ -1033,10 +1049,17 @@ class _Conversion {
     try {
       result = packages.isEmpty
           ? _formula(source, linearSystemsState, normalizeLinearSystems)
-          : packages.convertFormula(
+          : convertTikzDiagrams(
               source,
-              (s) => _formula(s, linearSystemsState, normalizeLinearSystems),
-              used,
+              (tex) => packages.convertFormula(
+                tex,
+                (s) => _parsedFormula(
+                  s,
+                  linearSystemsState,
+                  normalizeLinearSystems,
+                ),
+                used,
+              ),
             );
     } on TexPackageDiagnostic catch (d) {
       diagnostics.add(d);
