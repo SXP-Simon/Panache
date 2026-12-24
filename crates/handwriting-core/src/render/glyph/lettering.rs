@@ -12,12 +12,14 @@ impl Glyphs<'_> {
         run: Run,
         strength: u8,
     ) -> Result<Glyph> {
+        // Apply the paper-space offset once, after resampling the 3x outline.
+        let offset = self.stroke_offset(c);
         let (size, uses_latin) = self.glyph_size(c, size);
-        let mut g = self.glyph_at_size(c, size, uses_latin)?;
+        let mut g = self.glyph_at_size(c, size, uses_latin, 0)?;
         let slot = (index as u64) << 32;
         let (w, h) = g.mask.dimensions();
         if !g.ink || h < 11 || w < 3 || size > 256. {
-            return Ok(g);
+            return Self::adjust_strokes(g, offset);
         }
         let gain = f64::from(strength) / 100. * ((f64::from(h) - 10.) / 12.).min(1.);
         let bits = mix(slot ^ mix(self.pen.seed ^ u64::from(c)));
@@ -43,7 +45,7 @@ impl Glyphs<'_> {
         let tip = "12zZ7tJjeEL".contains(c);
         // Scale the already rounded size so a fractional font scale cannot
         // shift the outline relative to the original baseline.
-        let source = self.glyph_at_size(c, size * 3., uses_latin)?;
+        let source = self.glyph_at_size(c, size * 3., uses_latin, 0)?;
         // Align the high resolution outline to the original baseline and side bearings.
         let (ox, oy) = (
             f64::from(3 * g.left - source.left),
@@ -123,6 +125,6 @@ impl Glyphs<'_> {
             p[0] = ((a + correction * a * (1. - a)) * 255.).round() as u8;
         }
         g.mask = out;
-        Ok(g)
+        Self::adjust_strokes(g, offset)
     }
 }
