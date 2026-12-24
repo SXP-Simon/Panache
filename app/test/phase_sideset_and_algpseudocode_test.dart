@@ -215,7 +215,10 @@ void main() {
     expect(convertLatex(r'$\sideset{^{}}{}\sum$'), r'$\sideset{^{}}{}\sum$');
     expect(convertLatex(r"$\sideset{}{'}{\sum}_{n=1}^N a_n$"), '(∑′)ₙ₌₁^(N)aₙ');
     expect(convertLatex(r'$\sideset{}{}\sum_{n=1}^N a_n$'), '∑ₙ₌₁^(N)aₙ');
-    expect(convertLatex(r"$\sideset{}{'}\sum\limits_{n=1}^N a_n$"), '((∑′)^(N))ₙ₌₁aₙ');
+    expect(
+      convertLatex(r"$\sideset{}{'}\sum\limits_{n=1}^N a_n$"),
+      '⟦ stack: ∑′ ; above=N ; below="n=1" ⟧aₙ',
+    );
     expect(convertLatex(r"$\sideset{}{'}\sum\nolimits_{n=1}^N a_n$"), '(∑′)ₙ₌₁^(N)aₙ');
     expect(convertLatex(r"$\sideset{}{'}\ointclockwise_C f(z)\,dz$"), contains('∲'));
     expect(convertLatex(r"$\sideset{}{'}\iiiint_V f\,dV$"), contains('∬∬'));
