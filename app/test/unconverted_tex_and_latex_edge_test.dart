@@ -25,10 +25,9 @@ Future<void> _loadAppFonts() async {
     '../assets/font_assets/霞鹜文楷.ttf',
   );
   await loadFont('Playfair Display', 'assets/fonts/PlayfairDisplay.ttf');
-  await loadFont(
-    'MaterialIcons',
-    '/opt/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
-  );
+  final icons = FontLoader('MaterialIcons')
+    ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+  await icons.load();
   if (File('/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf').existsSync()) {
     await loadFont(
       'monospace',
@@ -282,7 +281,7 @@ void main() {
   testWidgets('capture visual screenshots for Track 7 unconverted-TeX banner', (t) async {
     final outDir = Platform.environment['TRACK7_CAPTURE_DIR'];
     if (outDir == null || outDir.isEmpty) return;
-    await _loadAppFonts();
+    await t.runAsync(_loadAppFonts);
     Directory(outDir).createSync(recursive: true);
 
     const sample =
