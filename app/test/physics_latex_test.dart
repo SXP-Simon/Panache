@@ -30,7 +30,7 @@ void main() {
   });
 
   test('unsupported derivatives prevent partial formula mutation', () {
-    const source = r'\abs{x}+\pdv{\norm{u}}{x}{y}';
+    const source = r'\abs{x}+\dv{\norm{u}}{x}{y}';
     expect(normalizePhysicsLatex(source), source);
   });
 
