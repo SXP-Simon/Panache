@@ -1,5 +1,4 @@
 //! 2026-10-24：作业笔记只派生正文版心和断行单元，不改原文或纸张背景。
-use super::units::layout_units;
 use crate::{Parameters, text::Node};
 
 pub(super) fn parameters(source: &Parameters, width: u32, height: u32) -> Parameters {
@@ -50,7 +49,7 @@ fn cluster_len(units: &[&[Node]]) -> usize {
     if ascii_word(units[0]) {
         return units.iter().take(24).take_while(|u| ascii_word(u)).count();
     }
-    let Node::Char(open @ ('(' | '[' | '（')) = units[0][0] else {
+    let &[Node::Char(open @ ('(' | '[' | '（'))] = units[0] else {
         return 1;
     };
     let close = match open {
@@ -61,19 +60,24 @@ fn cluster_len(units: &[&[Node]]) -> usize {
     let mut depth = 1;
     let mut cjk_count = 0usize;
     for (i, unit) in units.iter().enumerate().skip(1).take(24) {
-        match &unit[0] {
-            node if structural(node) => break,
-            Node::Char(c) if *c == open => depth += 1,
-            Node::Char(c) if *c == close => {
+        if unit.iter().any(structural) {
+            break;
+        }
+        if let Some(&Node::Char(c)) = unit.first()
+            && unit[1..].iter().all(|n| matches!(n, Node::Scripts { .. }))
+        {
+            if c == open {
+                depth += 1;
+            } else if c == close {
                 depth -= 1;
                 if depth == 0 {
                     // Keep CJK prose parentheticals like （瑕点在端点） as individual glyphs so
                     // word spacing, optical kerning, and natural wrapping still apply.
                     return if cjk_count >= 2 { 1 } else { i + 1 };
                 }
+            } else if is_cjk(c) {
+                cjk_count += 1;
             }
-            Node::Char(c) if is_cjk(*c) => cjk_count += 1,
-            _ => (),
         }
     }
     1
@@ -125,8 +129,13 @@ fn is_word_hyphen(prev: Option<&[Node]>, next: Option<&[Node]>) -> bool {
     prev_word && next_word
 }
 
+#[cfg(test)]
 pub(super) fn units(nodes: &[Node]) -> Vec<&[Node]> {
-    let bases = layout_units(nodes);
+    units_with_delimiters(nodes, false)
+}
+
+pub(super) fn units_with_delimiters(nodes: &[Node], tall_delimiters: bool) -> Vec<&[Node]> {
+    let bases = super::units::layout_units_with_delimiters(nodes, tall_delimiters);
     let mut groups = word_groups(&bases).peekable();
     let mut joined: Vec<&[Node]> = Vec::new();
     while let Some(mut span) = groups.next() {

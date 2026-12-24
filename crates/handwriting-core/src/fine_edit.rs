@@ -205,6 +205,7 @@ pub(crate) enum LayoutVersion {
     Fine27,
     Fine28,
     Fine29,
+    Fine30,
 }
 
 impl LayoutVersion {
@@ -240,6 +241,7 @@ impl LayoutVersion {
             Self::Fine27 => b"panache-fine-27\0",
             Self::Fine28 => b"panache-fine-28\0",
             Self::Fine29 => b"panache-fine-29\0",
+            Self::Fine30 => b"panache-fine-30\0",
         }
     }
 
@@ -276,6 +278,7 @@ impl LayoutVersion {
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
+                Self::Fine30,
                 Self::Fine29,
                 Self::Fine28,
                 Self::Fine27,
@@ -360,6 +363,9 @@ impl LayoutVersion {
                     edition = edition.with_feature(Self::Fine27);
                 }
             }
+            if crate::render::glyph::contains_tall_delimiter_span(&nodes) {
+                edition = edition.with_feature(Self::Fine30);
+            }
             if edition >= Self::Fine22 {
                 return edition;
             }
@@ -379,10 +385,12 @@ impl LayoutVersion {
 
     // Preserve standalone keys. A second distinct feature needs a combined key,
     // otherwise an older saved edit could silently switch parsers or glyphs.
-    // Fine29 is a superset of Fine22–28 so any combination with Fine29 stays on Fine29.
+    // Fine29 is a superset of Fine22–28; Fine30 is a superset of Fine22–29.
     fn with_feature(self, feature: Self) -> Self {
         if self < Self::Fine22 || self == feature {
             feature
+        } else if self == Self::Fine30 || feature == Self::Fine30 {
+            Self::Fine30
         } else if self == Self::Fine29 || feature == Self::Fine29 {
             Self::Fine29
         } else {
@@ -564,6 +572,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine27,
             LayoutVersion::Fine28,
             LayoutVersion::Fine29,
+            LayoutVersion::Fine30,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -766,17 +775,20 @@ mod layout_version_tests {
             );
             p.fine_edits = None;
         }
-        for source in [
-            "m/s²",
-            "(m/s)^{2}",
-            "`m/s^{2}`",
-            "https://example.invalid/m/s^{2}",
-        ] {
+        for source in ["m/s²", "`m/s^{2}`", "https://example.invalid/m/s^{2}"] {
             assert!(
                 LayoutVersion::for_document(source, &p) == LayoutVersion::Fine19,
                 "{source}"
             );
         }
+        // `(m/s)^{2}` wraps a 2D fraction in parentheses, so new drafts use Fine30 while Fine19 replays cleanly.
+        assert!(LayoutVersion::for_document("(m/s)^{2}", &p) == LayoutVersion::Fine30);
+        p.fine_edits = Some(Adjustments {
+            key: layout_key("(m/s)^{2}", &p, LayoutVersion::Fine19.prefix()),
+            glyphs: vec![],
+        });
+        assert!(LayoutVersion::for_document("(m/s)^{2}", &p) == LayoutVersion::Fine19);
+        p.fine_edits = None;
     }
 
     #[test]

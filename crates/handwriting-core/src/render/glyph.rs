@@ -4,6 +4,8 @@ use crate::{Error, Parameters, Result, text::Node};
 use image::{GrayImage, Luma};
 use std::collections::HashMap;
 mod circled;
+pub(crate) mod delimiters;
+pub(crate) use delimiters::contains_tall_delimiter_span;
 pub(super) mod flow;
 mod fraction;
 mod gesture;
@@ -131,6 +133,7 @@ pub(super) struct Glyphs<'a> {
     pub(super) written_kappas: bool,
     pub(super) written_calculus: bool,
     pub(super) written_integrals: bool,
+    pub(super) tall_delimiters: bool,
     pub(super) slash_scripts: crate::text::SlashScripts,
 }
 type Path = (Vec<(i32, i32)>, i32);
@@ -160,6 +163,7 @@ impl<'a> Glyphs<'a> {
             written_kappas: true,
             written_calculus: true,
             written_integrals: true,
+            tall_delimiters: true,
             slash_scripts: crate::text::SlashScripts::Denominator,
         }
     }

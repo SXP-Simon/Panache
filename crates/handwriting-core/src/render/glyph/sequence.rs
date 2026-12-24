@@ -27,30 +27,49 @@ impl Glyphs<'_> {
         let mut x: f32 = 0.;
         let mut children: Vec<PositionedGlyph> = Vec::new();
         let mut child_bytes = 0usize;
-        for node in nodes {
-            let (glyph, at) = if let (Node::Scripts { upper, lower }, Some((base, base_x, _))) =
-                (node, children.last())
+        let spans = if self.tall_delimiters {
+            delimiters::top_level_tall_spans(nodes)
+        } else {
+            Vec::new()
+        };
+        let mut span_idx = 0usize;
+        let mut i = 0usize;
+        while i < nodes.len() {
+            let (glyph, at) = if let Some(span) = spans.get(span_idx)
+                && i == span.open_start
             {
-                let glyph = self.scripts(upper, lower, size, base, depth + 1)?;
-                let at = base_x + base.right() + (size * 0.035).round().max(1.) as i32 - glyph.left;
-                (glyph, at)
-            } else {
-                // Both preparers use ASCII '-' for subtraction. Its meaning is
-                // explicit in a radical, fraction or script. Prose keeps its hyphen.
-                let mut glyph = if math
-                    && self.math_writing_style == crate::MathWritingStyle::Loose
-                    && matches!(node, Node::Char('-'))
-                {
-                    self.glyph('−', size)?
-                } else {
-                    self.node_at(node, size, depth + 1)?
-                };
-                if matches!(node, Node::Char(_))
-                    && !super::super::units::keeps_grid_cell(std::slice::from_ref(node))
-                {
-                    glyph = glyph.compact(size);
-                }
+                span_idx += 1;
+                let glyph = self.delimited_span(span, nodes, size, depth)?;
+                i = span.close_start + span.close_len;
                 (glyph, x.round() as i32)
+            } else {
+                let node = &nodes[i];
+                i += 1;
+                if let (Node::Scripts { upper, lower }, Some((base, base_x, _))) =
+                    (node, children.last())
+                {
+                    let glyph = self.scripts(upper, lower, size, base, depth + 1)?;
+                    let at =
+                        base_x + base.right() + (size * 0.035).round().max(1.) as i32 - glyph.left;
+                    (glyph, at)
+                } else {
+                    // Both preparers use ASCII '-' for subtraction. Its meaning is
+                    // explicit in a radical, fraction or script. Prose keeps its hyphen.
+                    let mut glyph = if math
+                        && self.math_writing_style == crate::MathWritingStyle::Loose
+                        && matches!(node, Node::Char('-'))
+                    {
+                        self.glyph('−', size)?
+                    } else {
+                        self.node_at(node, size, depth + 1)?
+                    };
+                    if matches!(node, Node::Char(_))
+                        && !super::super::units::keeps_grid_cell(std::slice::from_ref(node))
+                    {
+                        glyph = glyph.compact(size);
+                    }
+                    (glyph, x.round() as i32)
+                }
             };
             child_bytes = child_bytes.saturating_add(glyph.mask.len());
             if child_bytes > 16_000_000 {
@@ -118,9 +137,19 @@ impl Glyphs<'_> {
             let glyph =
                 self.math_sequence_at(nodes, (size * 0.65).round().max(8.).min(size), depth + 1)?;
             let dy = if is_upper {
-                base.top + (base.mask.height() as f32 * 0.40).round() as i32 - glyph.bottom()
+                let inset = if self.tall_delimiters {
+                    (base.mask.height() as f32 * 0.40).min(size * 0.32)
+                } else {
+                    base.mask.height() as f32 * 0.40
+                };
+                base.top + inset.round() as i32 - glyph.bottom()
             } else {
-                base.bottom() - (base.mask.height() as f32 * 0.12).round() as i32 - glyph.top
+                let inset = if self.tall_delimiters {
+                    (base.mask.height() as f32 * 0.12).min(size * 0.14)
+                } else {
+                    base.mask.height() as f32 * 0.12
+                };
+                base.bottom() - inset.round() as i32 - glyph.top
             };
             advance = advance.max(glyph.advance + (size * 0.025).round().max(1.));
             children.push((glyph, 0, dy));

@@ -34,11 +34,28 @@ pub(super) fn starts_wrap_group(units: &[&[Node]], i: usize) -> bool {
     i == 0 || !word_part(units, i - 1) || !word_part(units, i)
 }
 
-pub(super) fn layout_units(nodes: &[Node]) -> Vec<&[Node]> {
+pub(super) fn layout_units_with_delimiters(nodes: &[Node], tall_delimiters: bool) -> Vec<&[Node]> {
+    let spans = if tall_delimiters {
+        super::glyph::delimiters::top_level_tall_spans(nodes)
+    } else {
+        Vec::new()
+    };
+    let mut span_idx = 0usize;
     let mut units = Vec::new();
     let mut index = 0;
     while index < nodes.len() {
         let start = index;
+        if let Some(span) = spans.get(span_idx)
+            && start == span.open_start
+        {
+            span_idx += 1;
+            index = span.close_start + span.close_len;
+            while matches!(nodes.get(index), Some(Node::Scripts { .. })) {
+                index += 1;
+            }
+            units.push(&nodes[start..index]);
+            continue;
+        }
         index += 1;
         let base = matches!(&nodes[start], Node::Char(c) if !c.is_whitespace())
             || matches!(
