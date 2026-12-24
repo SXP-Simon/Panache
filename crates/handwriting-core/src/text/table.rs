@@ -181,6 +181,7 @@ pub(super) fn parse(
         ("vmatrix: ", TableKind::Determinant),
         ("Vmatrix: ", TableKind::Norm),
         ("cases: ", TableKind::Cases),
+        ("rcases: ", TableKind::RightCases),
     ] {
         if source.first() == Some(&' ') && text.starts_with(prefix) {
             kind = value;
@@ -240,7 +241,7 @@ pub(super) fn parse(
     if rows.is_empty() || (kind == TableKind::Grid && (rows.len() < 2 || !has_rule)) {
         return None;
     }
-    if kind == TableKind::Cases && rows[0].len() != 2 {
+    if matches!(kind, TableKind::Cases | TableKind::RightCases) && rows[0].len() != 2 {
         return None;
     }
     Some(Table {
@@ -266,6 +267,7 @@ mod tests {
             ("vmatrix", TableKind::Determinant),
             ("Vmatrix", TableKind::Norm),
             ("cases", TableKind::Cases),
+            ("rcases", TableKind::RightCases),
         ] {
             for body in ["a  b", "a  b ; (1)/(2)  x²"] {
                 let source = format!("⟦ {kind}: {body} ⟧");
@@ -311,6 +313,8 @@ mod tests {
         for source in [
             "⟦ cases: a ; b ⟧",
             "⟦ cases: a  b  c ; d  e  f ⟧",
+            "⟦ rcases: a ; b ⟧",
+            "⟦ rcases: a  b  c ; d  e  f ⟧",
             "⟦ pmatrix: a  b ; c ⟧",
             "⟦ pmatrix: a  b ; ── ; ── ; c  d ⟧",
             "⟦ pmatrix: a\tb  c ; d  e ⟧",

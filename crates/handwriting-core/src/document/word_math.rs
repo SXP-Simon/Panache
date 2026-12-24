@@ -99,6 +99,7 @@ fn notation(node: &Element) -> Output {
                     ("|", "|") => Some("vmatrix"),
                     ("‖", "‖") | ("∥", "∥") | ("||", "||") => Some("Vmatrix"),
                     ("{", "") => Some("cases"),
+                    ("", "}") => Some("rcases"),
                     ("", "") => Some("matrix"),
                     _ => None,
                 };
@@ -116,7 +117,9 @@ fn notation(node: &Element) -> Output {
                     if let [inner] = content.as_slice()
                         && let Some(rows) = matrix_rows(inner)
                     {
-                        if kind == "cases" && rows.iter().any(|row| row.len() > 2) {
+                        if matches!(kind, "cases" | "rcases")
+                            && rows.iter().any(|row| row.len() > 2)
+                        {
                             return sequence![begin, matrix("matrix", rows), end];
                         }
                         return matrix(kind, rows);
@@ -204,7 +207,7 @@ fn notation(node: &Element) -> Output {
 fn matrix(kind: &str, rows: Vec<Vec<Output>>) -> Output {
     let rows = rows.into_iter().map(|row| {
         let mut cells = row.into_iter().map(Output::quoted).collect::<Vec<_>>();
-        if kind == "cases" && cells.len() == 1 {
+        if matches!(kind, "cases" | "rcases") && cells.len() == 1 {
             cells.push(Output::default().quoted());
         }
         join(cells, "  ")

@@ -1017,6 +1017,7 @@ String _delimited(LeftRightNode n, _Child child) {
       '||': 'vmatrix',
       '||||': 'Vmatrix',
       '{': 'cases',
+      '}': 'rcases',
     }['$left$right'];
     if (kind != null) return child(single, kind);
   }
@@ -1028,18 +1029,46 @@ String _delimited(LeftRightNode n, _Child child) {
   return '$left$body${cases ? ' }' : right}';
 }
 
+bool _balancedCellBrackets(String value) {
+  final stack = <String>[];
+  for (var i = 0; i < value.length; i++) {
+    switch (value[i]) {
+      case '(':
+        stack.add(')');
+      case '[':
+        stack.add(']');
+      case '{':
+        stack.add('}');
+      case '⟦':
+        stack.add('⟧');
+      case ')' || ']' || '}' || '⟧':
+        if (stack.isEmpty || stack.removeLast() != value[i]) return false;
+    }
+  }
+  return stack.isEmpty;
+}
+
 bool _needsCellQuotes(String value) =>
     value.isEmpty ||
+    value.trim() != value ||
+    !_balancedCellBrackets(value) ||
     RegExp(r'[;|┆⟦⟧"\\]').hasMatch(value) ||
     value.contains('  ');
 
 String _matrixCell(String value, String mode) {
-  if (!(mode == 'standalone' || mode.endsWith('matrix') || mode == 'cases')) {
+  if (!(mode == 'standalone' ||
+      mode.endsWith('matrix') ||
+      mode == 'cases' ||
+      mode == 'rcases')) {
     return value;
   }
+  if (RegExp(r'[\x00-\x1f\x7f]').hasMatch(value)) {
+    throw const FormatException('Table cell control character');
+  }
   final reserved =
-      RegExp(r'^\s*(?:matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|cases):')
-          .hasMatch(value) ||
+      RegExp(
+        r'^\s*(?:matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|cases|rcases):',
+      ).hasMatch(value) ||
       value.trim() == '──' ||
       value.trim() == '╌╌';
   return reserved || _needsCellQuotes(value) ? jsonEncode(value) : value;
@@ -1054,6 +1083,23 @@ String _matrix(MatrixNode n, String mode, _Child child) {
   final ruled =
       n.vLines.any((v) => v != MatrixSeparatorStyle.none) ||
       n.hLines.any((v) => v != MatrixSeparatorStyle.none);
+  if (mode == 'rcases') {
+    if (ruled) throw const FormatException('Cases rules');
+    String cellChild(GreenNode? v, [String? m]) => child(v, m ?? 'standalone');
+    final caseRows = <String>[];
+    for (final row in n.body) {
+      final values = [for (final cell in row) cellChild(cell)];
+      final (first, second) = switch (values.length) {
+        1 => (values[0], ''),
+        2 => (values[0], values[1]),
+        _ => throw const FormatException('Cases need two columns'),
+      };
+      caseRows.add(
+        '${_matrixCell(first, mode)}  ${_matrixCell(second, mode)}',
+      );
+    }
+    return '⟦ rcases: ${caseRows.join(' ; ')} ⟧';
+  }
   String rule(MatrixSeparatorStyle style, bool horizontal) => switch (style) {
     MatrixSeparatorStyle.none => '',
     MatrixSeparatorStyle.solid => horizontal ? '──' : '|',
@@ -1081,7 +1127,10 @@ String _matrix(MatrixNode n, String mode, _Child child) {
     lines.add(cells.toString());
   }
   if (mode == 'script' && !ruled && n.body.every((row) => row.length == 1)) {
-    return lines.map((line) => line.trim()).where((line) => line.isNotEmpty).join(', ');
+    return lines
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .join(', ');
   }
   final rows = lines.join(' ; ');
   if (mode == 'standalone') return ruled ? '⟦ $rows ⟧' : '⟦ matrix: $rows ⟧';
@@ -1090,11 +1139,28 @@ String _matrix(MatrixNode n, String mode, _Child child) {
 }
 
 String _equationArray(EquationArrayNode n, String mode, _Child child) {
-  if (mode == 'cases' && (n.body.isEmpty || n.body.length > 32)) {
-    throw const FormatException('Cases dimensions exceed renderer limits');
-  }
   if (n.hlines.any((v) => v != MatrixSeparatorStyle.none)) {
     throw const FormatException('Equation rules');
+  }
+  if (mode == 'rcases') {
+    if (n.addJot) {
+      final rows = n.body
+          .map((row) => _alignedRcasesRow(row.children, child))
+          .whereType<String>()
+          .toList();
+      if (rows.isEmpty || rows.length > 32) {
+        throw const FormatException('Cases dimensions exceed renderer limits');
+      }
+      return '⟦ rcases: ${rows.join(' ; ')} ⟧';
+    }
+    if (n.body.isEmpty || n.body.length > 32) {
+      throw const FormatException('Cases dimensions exceed renderer limits');
+    }
+    final rows = n.body.map((row) => _casesRow(row.children, child, 'rcases'));
+    return '⟦ rcases: ${rows.join(' ; ')} ⟧';
+  }
+  if (mode == 'cases' && (n.body.isEmpty || n.body.length > 32)) {
+    throw const FormatException('Cases dimensions exceed renderer limits');
   }
   final rows = n.body
       .map(
@@ -1106,11 +1172,49 @@ String _equationArray(EquationArrayNode n, String mode, _Child child) {
   return mode == 'cases' ? '⟦ cases: ${rows.join(' ; ')} ⟧' : rows.join('\n');
 }
 
-String _casesRow(List<GreenNode?> items, _Child child) {
+String? _alignedRcasesRow(List<GreenNode?> items, _Child child) {
+  String cellChild(GreenNode? v, [String? m]) => child(v, m ?? 'standalone');
+  final parts = _rowParts(items, cellChild);
+  final pairs = <String>[];
+  var buffer = StringBuffer();
+  var columns = 0;
+  for (var i = 0; i < items.length; i++) {
+    final item = items[i];
+    if (item is SpaceNode && item.alignerOrSpacer) {
+      columns++;
+      if (columns.isEven) {
+        pairs.add(buffer.toString());
+        buffer = StringBuffer();
+      }
+    } else {
+      buffer.write(parts[i]);
+    }
+  }
+  if (buffer.isNotEmpty || pairs.isEmpty) {
+    pairs.add(buffer.toString());
+  }
+  while (pairs.length > 1 && pairs.last.trim().isEmpty) {
+    pairs.removeLast();
+  }
+  if (pairs.every((pair) => pair.trim().isEmpty)) return null;
+  if (pairs.length > 2) {
+    throw const FormatException('Cases need two columns');
+  }
+  final first = pairs[0].trim();
+  final second = pairs.length == 2 ? pairs[1].trim() : '';
+  return '${_matrixCell(first, 'rcases')}  ${_matrixCell(second, 'rcases')}';
+}
+
+String _casesRow(
+  List<GreenNode?> items,
+  _Child child, [
+  String mode = 'cases',
+]) {
   final unwrapped = items.length == 1 && items.single is StyleNode
       ? (items.single as StyleNode).children
       : items;
-  final merged = _rowPartsWithItems(unwrapped, child);
+  String cellChild(GreenNode? v, [String? m]) => child(v, m ?? 'standalone');
+  final merged = _rowPartsWithItems(unwrapped, cellChild);
   final parts = merged.parts;
   final cells = <String>[];
   var cell = StringBuffer();
@@ -1133,9 +1237,7 @@ String _casesRow(List<GreenNode?> items, _Child child) {
   if (cells.length != 2) {
     throw const FormatException('Cases need two columns');
   }
-  return cells
-      .map((value) => _needsCellQuotes(value) ? jsonEncode(value) : value)
-      .join('  ');
+  return cells.map((value) => _matrixCell(value, mode)).join('  ');
 }
 
 String _alignedRow(List<GreenNode?> items, _Child child) {

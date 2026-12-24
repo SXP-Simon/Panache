@@ -73,6 +73,7 @@ pub enum TableKind {
     Determinant,
     Norm,
     Cases,
+    RightCases,
 }
 pub mod circuit;
 pub(crate) mod literal;

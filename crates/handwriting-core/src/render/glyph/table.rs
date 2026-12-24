@@ -60,9 +60,17 @@ impl TableCells {
             row_extents.push(extent);
             rendered.push(cells);
         }
+        let empty_right_condition = table.kind == TableKind::RightCases
+            && columns == 2
+            && table.rows.iter().all(|row| row[1].is_empty());
         let mut column_edges = vec![0];
-        for width in widths {
-            column_edges.push(column_edges.last().unwrap() + width + pad * 2);
+        for (column, width) in widths.into_iter().enumerate() {
+            let last = *column_edges.last().unwrap();
+            if empty_right_condition && column == 1 {
+                column_edges.push(last);
+            } else {
+                column_edges.push(last + width + pad * 2);
+            }
         }
         Ok(Self {
             rows: rendered,
@@ -88,7 +96,7 @@ impl TableCells {
             let shared_baseline =
                 extent.map(|(lo, hi)| offset + row_origin + (self.row_height - (hi - lo)) / 2 - lo);
             for (g, edges) in cells.into_iter().zip(self.column_edges.windows(2)) {
-                let x = if kind == TableKind::Cases {
+                let x = if matches!(kind, TableKind::Cases | TableKind::RightCases) {
                     edges[0] + self.pad
                 } else {
                     (edges[0] + edges[1] - g.mask.width() as i32) / 2
@@ -245,8 +253,18 @@ impl Glyphs<'_> {
             let (inset, paths) = matrix::delimiters(table.kind, width, height, size);
             (inset, paths, None)
         };
+        let left_inset = if table.kind == TableKind::RightCases {
+            0
+        } else {
+            inset
+        };
+        let right_inset = if table.kind == TableKind::Cases {
+            0
+        } else {
+            inset
+        };
         let thickness = (size * 0.025).round().max(1.) as i32;
-        let (mut paths, rules) = cells.rules(self, table, inset, offset, size, thickness);
+        let (mut paths, rules) = cells.rules(self, table, left_inset, offset, size, thickness);
         let reach = (size * 0.105).min(5.) * self.pen.naturalness;
         if table.kind == TableKind::Grid && corner_tails_fit(width, height, thickness, reach) {
             // Draw corner extensions in row order so the pen consumes the same random sequence.
@@ -268,7 +286,7 @@ impl Glyphs<'_> {
                     if tail == 0 {
                         continue;
                     }
-                    let corner = (inset + x, offset + y);
+                    let corner = (left_inset + x, offset + y);
                     let tip = if tail > 0 {
                         (corner.0 + dx * tail, corner.1)
                     } else {
@@ -284,13 +302,8 @@ impl Glyphs<'_> {
                 thickness,
             )
         }));
-        let right = if table.kind == TableKind::Cases {
-            0
-        } else {
-            inset
-        };
-        let advance = (width + inset + right + cells.pad) as f32;
-        let mut children = cells.positioned(table.kind, inset, offset);
+        let advance = (width + left_inset + right_inset + cells.pad) as f32;
+        let mut children = cells.positioned(table.kind, left_inset, offset);
         children.extend(rules);
         if let Some(delimiters) = written_delimiters {
             children.push((delimiters, 0, offset));
