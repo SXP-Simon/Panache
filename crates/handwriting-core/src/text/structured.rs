@@ -41,6 +41,7 @@ pub(super) enum Header {
     Eval { double: bool },
     Binom,
     Cancel(CancelStyle),
+    Prescript,
 }
 
 pub(super) fn header_with_syntax(
@@ -61,6 +62,7 @@ pub(super) fn header_with_syntax(
         ("eval:", Header::Eval { double: false }),
         ("eval[double]:", Header::Eval { double: true }),
         ("binom:", Header::Binom),
+        ("prescript:", Header::Prescript),
     ] {
         if source
             .get(..name.len())
@@ -234,6 +236,10 @@ pub(super) fn parse(
         Header::Cancel(style) if labels.is_empty() => {
             let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
             nonblank(&body).then_some(Node::Cancel { body, style })
+        }
+        Header::Prescript if nonblank(&above) || nonblank(&below) => {
+            let base = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+            nonblank(&base).then_some(Node::Prescript { base, above, below })
         }
         _ => None,
     }
@@ -461,6 +467,37 @@ mod tests {
             panic!()
         };
         assert!(matches!(arrow.below.as_slice(), [Node::Image {data: src, ..}] if src == data));
+    }
+
+    #[test]
+    fn prescript_supports_nuclear_scripts_and_rejects_malformed() {
+        assert_eq!(
+            parse("⟦ prescript: U ; above=235 ; below=92 ⟧"),
+            [Node::Prescript {
+                base: parse("U"),
+                above: parse("235"),
+                below: parse("92"),
+            }]
+        );
+        assert_eq!(
+            parse("⟦ prescript: C ; above=14 ⟧"),
+            [Node::Prescript {
+                base: parse("C"),
+                above: parse("14"),
+                below: vec![],
+            }]
+        );
+        for bad in [
+            "⟦ prescript: U ⟧",
+            "⟦ prescript: ; above=14 ⟧",
+            r#"⟦ prescript: U ; above="" ⟧"#,
+        ] {
+            assert_eq!(
+                parse(bad),
+                bad.chars().map(Node::Char).collect::<Vec<_>>(),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

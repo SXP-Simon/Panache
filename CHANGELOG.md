@@ -57,6 +57,9 @@
 
 - **二项式系数上下堆叠圆括号排版**：新增 `Node::Binomial` 及 `⟦ binom: upper ; lower ⟧` 结构语法，将 `\binom`、`\dbinom`、`\tbinom` 与 `{n \choose k}` 由编程式 `C(n, k)` 改为复用手绘伸缩圆括号的上下堆叠居中排版（无分数线），并通过 `LayoutVersion::Fine29` 隔离既有 `fine_edits` 回放键。
 - **手写约分与划消线**：支持 `\cancel`、`\bcancel`、`\xcancel` 转为 `⟦ cancel: ... ⟧`、`⟦ cancel[back]: ... ⟧`、`⟦ cancel[cross]: ... ⟧`，由 Rust 引擎在公式墨迹上叠加随手绘自然度微微弯曲的对角划消线；覆盖分式约分、裂项相消、量纲消去与旁观离子表达式，并保持 `fine_edits` 旧稿按 `panache-fine-29` 隔离回放。`\sout` 继续保留原文回退。
+### 核物理与化学同位素记号
+
+- **支持同位素与核反应前置上下标（`⟦ prescript: ... ⟧`）**：Rust 引擎新增 `Node::Prescript` 与右对齐前置脚标排版（与 `units.rs` 绑定为同一换行单元并支持后置电荷/下标），Dart LaTeX 与 `\ce{...}` 解析器支持 `MultiscriptsNode` 前置脚标、空基底 `${}^{235}_{92}\mathrm{U}` / `3{}^{1}_{0}\mathrm{n}` / `${}^{4}_{2}\mathrm{He}^{2+}` 与 `\ce{^{14}_{6}C}`、`\ce{^{14}C}`、`\ce{^{1}_{0}n}`，并通过 `LayoutVersion::Fine29` 保留旧稿回放兼容。
 
 ## v1.28.0 (2026-12-22)
 

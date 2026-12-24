@@ -34,6 +34,7 @@ impl Glyphs<'_> {
         };
         let mut span_idx = 0usize;
         let mut last_non_prime_base: Option<usize> = None;
+        let mut last_script_bounds: Option<(i32, i32, u32)> = None;
         let mut prev_was_tall_span = false;
         let mut index = 0usize;
         while index < nodes.len() {
@@ -41,6 +42,7 @@ impl Glyphs<'_> {
             let mut consumed = 1usize;
             let mut is_script_attachment = false;
             let mut consumed_span = false;
+            let mut next_script_bounds = None;
             let (glyph, at) = if let Some(span) = spans.get(span_idx)
                 && index == span.open_start
             {
@@ -133,6 +135,7 @@ impl Glyphs<'_> {
                         size,
                         &base_clone,
                         &lower_base,
+                        None,
                         clamp_upper,
                         prev_was_tall_span,
                         depth + 1,
@@ -144,6 +147,7 @@ impl Glyphs<'_> {
                         size,
                         &base_clone,
                         &base_clone,
+                        last_script_bounds,
                         clamp_upper,
                         prev_was_tall_span,
                         depth + 1,
@@ -151,6 +155,11 @@ impl Glyphs<'_> {
                 };
                 let at = base_x + base_right + (size * 0.035).round().max(1.) as i32 - glyph.left;
                 (glyph, at)
+            } else if let Node::Prescript { base, above, below } = node {
+                let (glyph, top, bottom, height) =
+                    self.prescript_with_base(base, above, below, size, depth)?;
+                next_script_bounds = Some((top, bottom, height));
+                (glyph, x.round() as i32)
             } else {
                 // Both preparers use ASCII '-' for subtraction. Its meaning is
                 // explicit in a radical, fraction or script. Prose keeps its hyphen.
@@ -169,6 +178,7 @@ impl Glyphs<'_> {
                 }
                 (glyph, x.round() as i32)
             };
+            last_script_bounds = next_script_bounds;
             child_bytes = child_bytes.saturating_add(glyph.mask.len());
             if child_bytes > 16_000_000 {
                 return Err(Error::new("invalid_layout", "数学子结构超过内存预算"));
@@ -303,7 +313,7 @@ impl Glyphs<'_> {
         base: &Glyph,
         depth: usize,
     ) -> Result<Glyph> {
-        self.scripts_with_bases(upper, lower, size, base, base, false, false, depth)
+        self.scripts_with_bases(upper, lower, size, base, base, None, false, false, depth)
     }
     #[allow(clippy::too_many_arguments)]
     fn scripts_with_bases(
@@ -313,6 +323,7 @@ impl Glyphs<'_> {
         size: f32,
         upper_base: &Glyph,
         lower_base: &Glyph,
+        override_bounds: Option<(i32, i32, u32)>,
         clamp_upper: bool,
         clamp_tall_inset: bool,
         depth: usize,
@@ -326,25 +337,35 @@ impl Glyphs<'_> {
             let glyph =
                 self.math_sequence_at(nodes, (size * 0.65).round().max(8.).min(size), depth + 1)?;
             let dy = if is_upper {
-                let upper_height =
-                    if self.baseline_superscripts && clamp_upper && upper_base.top < 0 {
-                        (upper_base.bottom().min(0) - upper_base.top).max(1) as u32
-                    } else {
-                        upper_base.mask.height()
-                    };
-                let inset = if self.tall_delimiters && clamp_tall_inset {
-                    (upper_height as f32 * 0.40).min(size * 0.32)
-                } else {
-                    upper_height as f32 * 0.40
+                let (base_top, base_height) = match override_bounds {
+                    Some((top, _, height)) => (top, height),
+                    None => {
+                        let upper_height =
+                            if self.baseline_superscripts && clamp_upper && upper_base.top < 0 {
+                                (upper_base.bottom().min(0) - upper_base.top).max(1) as u32
+                            } else {
+                                upper_base.mask.height()
+                            };
+                        (upper_base.top, upper_height)
+                    }
                 };
-                upper_base.top + inset.round() as i32 - glyph.bottom()
+                let inset = if self.tall_delimiters && clamp_tall_inset {
+                    (base_height as f32 * 0.40).min(size * 0.32)
+                } else {
+                    base_height as f32 * 0.40
+                };
+                base_top + inset.round() as i32 - glyph.bottom()
             } else {
-                let inset = if self.tall_delimiters && clamp_tall_inset {
-                    (lower_base.mask.height() as f32 * 0.12).min(size * 0.14)
-                } else {
-                    lower_base.mask.height() as f32 * 0.12
+                let (base_bottom, base_height) = match override_bounds {
+                    Some((_, bottom, height)) => (bottom, height),
+                    None => (lower_base.bottom(), lower_base.mask.height()),
                 };
-                lower_base.bottom() - inset.round() as i32 - glyph.top
+                let inset = if self.tall_delimiters && clamp_tall_inset {
+                    (base_height as f32 * 0.12).min(size * 0.14)
+                } else {
+                    base_height as f32 * 0.12
+                };
+                base_bottom - inset.round() as i32 - glyph.top
             };
             advance = advance.max(glyph.advance + (size * 0.025).round().max(1.));
             children.push((glyph, 0, dy));

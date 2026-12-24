@@ -198,7 +198,9 @@ pub(super) fn has_tall_2d_math(nodes: &[Node]) -> bool {
         Node::HorizontalBrace { .. } | Node::EvalBar { .. } | Node::Binomial(..) => true,
         Node::Arrow(arrow) => !arrow.above.is_empty() || !arrow.below.is_empty(),
         Node::Radical(body, index) => has_tall_2d_math(body) || has_tall_2d_math(index),
-        Node::Accent(body, _) | Node::Cancel { body, .. } => has_tall_2d_math(body),
+        Node::Accent(body, _) | Node::Cancel { body, .. } | Node::Prescript { base: body, .. } => {
+            has_tall_2d_math(body)
+        }
         Node::Scripts { upper, lower } => has_tall_2d_math(upper) || has_tall_2d_math(lower),
         _ => false,
     })
@@ -472,7 +474,7 @@ pub(crate) fn contains_tall_delimiter_span(nodes: &[Node]) -> bool {
         Node::Arrow(arrow) => {
             contains_tall_delimiter_span(&arrow.above) || contains_tall_delimiter_span(&arrow.below)
         }
-        Node::Stack { base, above, below } => {
+        Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
             contains_tall_delimiter_span(base)
                 || contains_tall_delimiter_span(above)
                 || contains_tall_delimiter_span(below)

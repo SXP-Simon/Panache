@@ -39,6 +39,82 @@ impl Glyphs<'_> {
         Self::annotate(base, above, below, size)
     }
 
+    pub(super) fn prescript(
+        &mut self,
+        base: &[Node],
+        above: &[Node],
+        below: &[Node],
+        size: f32,
+        depth: usize,
+    ) -> Result<Glyph> {
+        Ok(self.prescript_with_base(base, above, below, size, depth)?.0)
+    }
+
+    pub(super) fn prescript_with_base(
+        &mut self,
+        base: &[Node],
+        above: &[Node],
+        below: &[Node],
+        size: f32,
+        depth: usize,
+    ) -> Result<(Glyph, i32, i32, u32)> {
+        let script_size = (size * 0.65).round().max(8.).min(size);
+        let base = self.math_sequence_at(base, size, depth + 1)?;
+        let above = (!above.is_empty())
+            .then(|| self.math_sequence_at(above, script_size, depth + 1))
+            .transpose()?
+            .filter(|g| g.ink);
+        let below = (!below.is_empty())
+            .then(|| self.math_sequence_at(below, script_size, depth + 1))
+            .transpose()?
+            .filter(|g| g.ink);
+        let pre_width = above
+            .as_ref()
+            .map_or(0, |g| g.mask.width())
+            .max(below.as_ref().map_or(0, |g| g.mask.width()));
+        let left_pad = if pre_width > 0 {
+            (size * 0.03).round().max(1.) as i32
+        } else {
+            0
+        };
+        let gap = (size * 0.035).round().max(1.) as i32;
+        let pre_right = left_pad + pre_width as i32;
+        let base_x = pre_right + gap - base.left;
+        let base_top = base.top;
+        let base_bottom = base.bottom();
+        let base_h = base.mask.height();
+        let base_height = base_h as f32;
+        let mut children = Vec::with_capacity(3);
+        let mut ay = above
+            .as_ref()
+            .map(|g| base_top + (base_height * 0.40).round() as i32 - g.bottom());
+        let mut by = below
+            .as_ref()
+            .map(|g| base_bottom - (base_height * 0.12).round() as i32 - g.top);
+        if let (Some(above_g), Some(below_g), Some(top_y), Some(bot_y)) =
+            (above.as_ref(), below.as_ref(), ay.as_mut(), by.as_mut())
+        {
+            let min_gap = (size * 0.06).round().max(2.) as i32;
+            let overlap = (*top_y + above_g.bottom() + min_gap) - (*bot_y + below_g.top);
+            if overlap > 0 {
+                *top_y -= (overlap + 1) / 2;
+                *bot_y += overlap / 2;
+            }
+        }
+        if let (Some(above), Some(y)) = (above, ay) {
+            let x = pre_right - above.right();
+            children.push((above, x, y));
+        }
+        if let (Some(below), Some(y)) = (below, by) {
+            let x = pre_right - below.right();
+            children.push((below, x, y));
+        }
+        let advance = base_x as f32 + base.advance;
+        children.push((base, base_x, 0));
+        let glyph = Self::compose_structure(advance, children)?;
+        Ok((glyph, base_top, base_bottom, base_h))
+    }
+
     fn annotate(base: Glyph, above: Glyph, below: Glyph, size: f32) -> Result<Glyph> {
         let gap = (size * 0.09).round().max(2.) as i32;
         let side = (size * 0.08).round().max(1.) as i32;

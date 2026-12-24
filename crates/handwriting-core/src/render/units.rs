@@ -74,6 +74,7 @@ pub(crate) fn is_prime_script_base(node: &Node) -> bool {
             | Node::EvalBar { .. }
             | Node::Binomial(..)
             | Node::Cancel { .. }
+            | Node::Prescript { .. }
     )
 }
 

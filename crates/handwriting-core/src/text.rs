@@ -35,6 +35,11 @@ pub enum Node {
         body: Vec<Node>,
         style: CancelStyle,
     },
+    Prescript {
+        base: Vec<Node>,
+        above: Vec<Node>,
+        below: Vec<Node>,
+    },
     Table(Table),
     Circuit(circuit::Circuit),
     Image {
@@ -287,7 +292,7 @@ pub(crate) fn contains_box(nodes: &[Node]) -> bool {
         }
         Node::Scripts { upper, lower } => contains_box(upper) || contains_box(lower),
         Node::Arrow(arrow) => contains_box(&arrow.above) || contains_box(&arrow.below),
-        Node::Stack { base, above, below } => {
+        Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
             contains_box(base) || contains_box(above) || contains_box(below)
         }
         Node::EvalBar {
@@ -307,6 +312,46 @@ pub(crate) fn contains_box(nodes: &[Node]) -> bool {
                     .map(|label| &label.text),
             )
             .any(|label| label.contains('⟦') && contains_box(&parse(label))),
+        _ => false,
+    })
+}
+
+pub(crate) fn contains_prescript(nodes: &[Node]) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::Prescript { .. } => true,
+        Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => contains_prescript(body),
+        Node::Fraction(a, b) | Node::Radical(a, b) => {
+            contains_prescript(a) || contains_prescript(b)
+        }
+        Node::Scripts { upper, lower } => contains_prescript(upper) || contains_prescript(lower),
+        Node::Arrow(arrow) => contains_prescript(&arrow.above) || contains_prescript(&arrow.below),
+        Node::Stack { base, above, below } => {
+            contains_prescript(base) || contains_prescript(above) || contains_prescript(below)
+        }
+        Node::EvalBar {
+            body, lower, upper, ..
+        } => contains_prescript(body) || contains_prescript(lower) || contains_prescript(upper),
+        Node::HorizontalBrace { body, label, .. } => {
+            contains_prescript(body) || contains_prescript(label)
+        }
+        Node::Binomial(a, b) => contains_prescript(a) || contains_prescript(b),
+        Node::Table(table) => table
+            .rows
+            .iter()
+            .flatten()
+            .any(|cell| contains_prescript(cell)),
+        Node::Circuit(circuit) => circuit
+            .decorations
+            .iter()
+            .map(|node| &node.text)
+            .chain(
+                circuit
+                    .segments
+                    .iter()
+                    .flat_map(|segment| &segment.labels)
+                    .map(|label| &label.text),
+            )
+            .any(|label| label.contains('⟦') && contains_prescript(&parse(label))),
         _ => false,
     })
 }
@@ -407,7 +452,7 @@ pub(crate) fn parse_with_circuit_labels(
                     restore(above, images);
                     restore(below, images);
                 }
-                Node::Stack { base, above, below } => {
+                Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
                     restore(base, images);
                     restore(above, images);
                     restore(below, images);

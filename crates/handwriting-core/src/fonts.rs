@@ -109,7 +109,7 @@ fn rendered_characters(source: &str) -> Vec<char> {
                     collect(above, chars);
                     collect(below, chars);
                 }
-                Node::Stack { base, above, below } => {
+                Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
                     collect(base, chars);
                     collect(above, chars);
                     collect(below, chars);

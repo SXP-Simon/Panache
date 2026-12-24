@@ -324,6 +324,7 @@ fn formula_needs_preview(markdown: &str, prepared: &str) -> bool {
                     | Node::EvalBar { .. }
                     | Node::Binomial(..)
                     | Node::Cancel { .. }
+                    | Node::Prescript { .. }
                     | Node::Scripts { .. }
                     | Node::Accent(..) => true,
                     _ => false,

@@ -423,6 +423,9 @@ impl<'a> Glyphs<'a> {
             Node::Arrow(arrow) => self.annotated_arrow(arrow, size, depth),
             Node::Boxed { body, style } => self.boxed(body, *style, size, depth),
             Node::Stack { base, above, below } => self.stack(base, above, below, size, depth),
+            Node::Prescript { base, above, below } => {
+                self.prescript(base, above, below, size, depth)
+            }
             Node::EvalBar {
                 body,
                 lower,

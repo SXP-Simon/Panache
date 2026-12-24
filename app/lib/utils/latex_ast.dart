@@ -170,25 +170,27 @@ String groupDivisionOperand(String source, int start, int end, String value) {
       : operand;
 }
 
-bool _structuredOperand(GreenNode? node, String value) => switch (node) {
-  FracNode() || SqrtNode() => true,
-  EnclosureNode() => value.startsWith('⟦ cancel'),
-  MultiscriptsNode() =>
-    value.startsWith('⟦ eval') ||
-        value.contains('^(') ||
-        value.contains('_(') ||
-        _structuredOperand(node.base, value),
-  EquationRowNode() when node.children.length == 1 => _structuredOperand(
-    node.children.single,
-    value,
-  ),
-  StyleNode() when node.children.length == 1 => _structuredOperand(
-    node.children.single,
-    value,
-  ),
-  LeftRightNode() => value.startsWith('⟦ binom:'),
-  _ => false,
-};
+bool _structuredOperand(GreenNode? node, String value) =>
+    value.startsWith('⟦ prescript:') ||
+    switch (node) {
+      FracNode() || SqrtNode() => true,
+      EnclosureNode() => value.startsWith('⟦ cancel'),
+      MultiscriptsNode() =>
+        value.startsWith('⟦ eval') ||
+            value.contains('^(') ||
+            value.contains('_(') ||
+            _structuredOperand(node.base, value),
+      EquationRowNode() when node.children.length == 1 => _structuredOperand(
+        node.children.single,
+        value,
+      ),
+      StyleNode() when node.children.length == 1 => _structuredOperand(
+        node.children.single,
+        value,
+      ),
+      LeftRightNode() => value.startsWith('⟦ binom:'),
+      _ => false,
+    };
 
 bool _needsStructuredQuotes(String value) {
   if (value.trim() != value ||
@@ -367,23 +369,146 @@ const _evalBoundaryTokens = {
   ':',
 };
 
-List<String> _rowParts(List<GreenNode?> items, _Child child) {
-  final parts = items.map(child).toList();
-  for (var i = 1; i < items.length; i++) {
-    final matched = _sizedEvalBarScript(items[i]);
+String formatStructuredPrescript({
+  required String base,
+  String? above,
+  String? below,
+}) {
+  final control = RegExp(r'[\x00-\x1f\x7f-\x9f]');
+  if (control.hasMatch(base) ||
+      (above != null && control.hasMatch(above)) ||
+      (below != null && control.hasMatch(below))) {
+    throw const FormatException('Control character in prescript');
+  }
+  final fields = [
+    'prescript: ${_encodeStructuredField(base)}',
+    if (above != null && above.trim().isNotEmpty)
+      'above=${_encodeStructuredField(above)}',
+    if (below != null && below.trim().isNotEmpty)
+      'below=${_encodeStructuredField(below)}',
+  ];
+  return '⟦ ${fields.join(' ; ')} ⟧';
+}
+
+GreenNode? _unwrapSingle(GreenNode? node) {
+  while (node is EquationRowNode && node.children.length == 1) {
+    node = node.children.single;
+  }
+  return node;
+}
+
+bool _isDigitPrecedingPrescript(List<GreenNode?> items, int index) {
+  if (index == 0) return false;
+  final prev = _unwrapSingle(items[index - 1]);
+  return prev is SymbolNode && RegExp(r'^[0-9]$').hasMatch(prev.symbol);
+}
+
+bool _allowsLeadingPrescript(List<GreenNode?> items, int index) {
+  if (index == 0) return true;
+  final prev = _unwrapSingle(items[index - 1]);
+  if (prev == null || prev is SpaceNode) return true;
+  if (prev is StretchyOpNode) return true;
+  if (prev is SymbolNode) {
+    final s = _symbol(prev.symbol);
+    if (RegExp(r'^[0-9]$').hasMatch(s)) return true;
+    return RegExp(r'^[+\-−*/=<>≤≥≠≈≡→←↔⇌⇒⇐⇔(,;\[{·⋅]$').hasMatch(s);
+  }
+  return false;
+}
+
+String? _mergeEmptyBasePrescript(
+  List<GreenNode?> items,
+  int index,
+  _Child child,
+) {
+  if (index + 1 >= items.length || !_allowsLeadingPrescript(items, index)) {
+    return null;
+  }
+  final cur = _unwrapSingle(items[index]);
+  if (cur is! MultiscriptsNode ||
+      cur.presub != null ||
+      cur.presup != null ||
+      (cur.sub == null && cur.sup == null) ||
+      child(cur.base).trim().isNotEmpty) {
+    return null;
+  }
+  final next = _unwrapSingle(items[index + 1]);
+  final above = cur.sup == null ? null : child(cur.sup, 'script');
+  final below = cur.sub == null ? null : child(cur.sub, 'script');
+  if ((above == null || above.trim().isEmpty) &&
+      (below == null || below.trim().isEmpty)) {
+    return null;
+  }
+  final hasBoth =
+      above != null &&
+      above.trim().isNotEmpty &&
+      below != null &&
+      below.trim().isNotEmpty;
+  final afterDigit = _isDigitPrecedingPrescript(items, index);
+  bool isNuclideBase(GreenNode? node, String rendered) {
+    final unwrapped = _unwrapSingle(node);
+    final trimmed = rendered.trim();
+    if (unwrapped is SymbolNode || unwrapped is StyleNode) {
+      if (!RegExp(r'^[A-Za-z\u0391-\u03A1\u03A3-\u03C9]+$').hasMatch(trimmed)) {
+        return false;
+      }
+      if (afterDigit && !hasBoth && !_uprightLabel(unwrapped, trimmed)) {
+        return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  if (next is MultiscriptsNode &&
+      next.presub == null &&
+      next.presup == null) {
+    final baseText = child(next.base);
+    if (!isNuclideBase(next.base, baseText)) return null;
+    final post = _scripts(next.sub, next.sup, child);
+    return '${formatStructuredPrescript(base: baseText.trim(), above: above, below: below)}$post';
+  }
+  final nextText = child(next);
+  if (!isNuclideBase(next, nextText)) return null;
+  return formatStructuredPrescript(
+    base: nextText.trim(),
+    above: above,
+    below: below,
+  );
+}
+
+({List<String> parts, List<GreenNode?> items}) _rowPartsWithItems(
+  List<GreenNode?> items,
+  _Child child,
+) {
+  final parts = <String>[];
+  final keptItems = <GreenNode?>[];
+  for (var i = 0; i < items.length; i++) {
+    final merged = _mergeEmptyBasePrescript(items, i, child);
+    if (merged != null) {
+      parts.add(merged);
+      keptItems.add(items[i + 1]);
+      i++;
+      continue;
+    }
+    parts.add(child(items[i]));
+    keptItems.add(items[i]);
+  }
+  for (var i = 1; i < keptItems.length; i++) {
+    final matched = _sizedEvalBarScript(keptItems[i]);
     if (matched == null) continue;
     final (ms, barSym) = matched;
     var start = i;
     var depth = 0;
     var hitOuterOpen = false;
     for (var j = i - 1; j >= 0; j--) {
-      if (items[j] case SpaceNode(alignerOrSpacer: true)) break;
+      if (keptItems[j] case SpaceNode(alignerOrSpacer: true)) break;
       final p = parts[j].trim();
       if (depth == 0 && _evalBoundaryTokens.contains(p)) break;
       if (depth == 0 && (p == '+' || p == '-')) {
         var unary = true;
         for (var k = j - 1; k >= 0; k--) {
-          if (items[k] case SpaceNode(alignerOrSpacer: true)) break;
+          if (keptItems[k] case SpaceNode(alignerOrSpacer: true)) break;
           final prev = parts[k].trim();
           if (prev.isEmpty) continue;
           if (_evalBoundaryTokens.contains(prev) ||
@@ -417,7 +542,7 @@ List<String> _rowParts(List<GreenNode?> items, _Child child) {
     var ordCount = 0;
     for (var m = start; m < i; m++) {
       if (parts[m].startsWith('⟦ eval')) continue;
-      final candidate = _unwrapSingleRow(items[m]);
+      final candidate = _unwrapSingleRow(keptItems[m]);
       final inner = candidate is MultiscriptsNode ? candidate.base : candidate;
       final s = _sizedBarSymbol(inner);
       if (s == null || _symbol(s.symbol) != kind) continue;
@@ -450,24 +575,24 @@ List<String> _rowParts(List<GreenNode?> items, _Child child) {
   if (parts.any((part) => part.contains('/'))) {
     // Alignment markers are invisible here but split independent cells.
     final spans = [
-      for (var i = 0; i < items.length; i++)
-        if (items[i] case SpaceNode(alignerOrSpacer: true)) ' ' else parts[i],
+      for (var i = 0; i < keptItems.length; i++)
+        if (keptItems[i] case SpaceNode(alignerOrSpacer: true)) ' ' else parts[i],
     ];
     final source = spans.join();
     var offset = 0;
     for (var i = 0; i < parts.length; i++) {
       final value = parts[i];
       final end = offset + spans[i].length;
-      if (_structuredOperand(items[i], value)) {
+      if (_structuredOperand(keptItems[i], value)) {
         parts[i] = groupDivisionOperand(source, offset, end, value);
       }
       offset = end;
     }
   }
   for (var i = 1; i < parts.length; i++) {
-    if (!_isIndexedUnicodeRadical(items[i], parts[i])) continue;
+    if (!_isIndexedUnicodeRadical(keptItems[i], parts[i])) continue;
     for (var j = i - 1; j >= 0; j--) {
-      if (items[j] case SpaceNode(alignerOrSpacer: true)) break;
+      if (keptItems[j] case SpaceNode(alignerOrSpacer: true)) break;
       if (parts[j].isEmpty) continue;
       if (_baseBeforeRadical.hasMatch(parts[j])) {
         parts[i] = ' ${parts[i]}';
@@ -475,8 +600,11 @@ List<String> _rowParts(List<GreenNode?> items, _Child child) {
       break;
     }
   }
-  return parts;
+  return (parts: parts, items: keptItems);
 }
+
+List<String> _rowParts(List<GreenNode?> items, _Child child) =>
+    _rowPartsWithItems(items, child).parts;
 
 bool _frakturLabel(GreenNode? node, String text) {
   if (node is EquationRowNode && node.children.length == 1) {
@@ -567,7 +695,16 @@ bool _isCancelNode(GreenNode? node, String value) => switch (node) {
 
 String _multiscript(MultiscriptsNode n, _Child child) {
   if (n.presub != null || n.presup != null) {
-    throw const FormatException('Prescripts');
+    final base = child(n.base);
+    final above = n.presup == null ? null : child(n.presup, 'script');
+    final below = n.presub == null ? null : child(n.presub, 'script');
+    if (base.trim().isEmpty ||
+        ((above == null || above.trim().isEmpty) &&
+            (below == null || below.trim().isEmpty))) {
+      throw const FormatException('Invalid prescript');
+    }
+    final pre = formatStructuredPrescript(base: base, above: above, below: below);
+    return '$pre${_scripts(n.sub, n.sup, child)}';
   }
   if (n.sub != null || n.sup != null) {
     final unwrapped = _unwrapSingleRow(n.base);
@@ -603,12 +740,7 @@ String _multiscript(MultiscriptsNode n, _Child child) {
   return '${ungrouped ? base : _group(base)}${_scripts(n.sub, n.sup, child)}';
 }
 
-GreenNode? _unwrapSingle(GreenNode? node) {
-  while (node is EquationRowNode && node.children.length == 1) {
-    node = node.children.single;
-  }
-  return node;
-}
+
 
 String _formatBrace({required bool over, required String body, String? label}) {
   if (body.trim().isEmpty) {
@@ -868,12 +1000,13 @@ String _casesRow(List<GreenNode?> items, _Child child) {
   final unwrapped = items.length == 1 && items.single is StyleNode
       ? (items.single as StyleNode).children
       : items;
-  final parts = _rowParts(unwrapped, child);
+  final merged = _rowPartsWithItems(unwrapped, child);
+  final parts = merged.parts;
   final cells = <String>[];
   var cell = StringBuffer();
   var inside = false;
-  for (var i = 0; i < unwrapped.length; i++) {
-    final item = unwrapped[i];
+  for (var i = 0; i < merged.items.length; i++) {
+    final item = merged.items[i];
     if (item is SpaceNode && item.alignerOrSpacer) {
       if (inside) {
         cells.add(cell.toString());
@@ -896,14 +1029,15 @@ String _casesRow(List<GreenNode?> items, _Child child) {
 }
 
 String _alignedRow(List<GreenNode?> items, _Child child) {
-  final parts = _rowParts(items, child);
+  final merged = _rowPartsWithItems(items, child);
+  final parts = merged.parts;
   var columns = 0;
   final out = StringBuffer();
-  for (var i = 0; i < items.length; i++) {
-    final item = items[i];
+  for (var i = 0; i < merged.items.length; i++) {
+    final item = merged.items[i];
     if (item is SpaceNode && item.alignerOrSpacer) {
       columns++;
-      if (columns.isEven && i + 1 < items.length) out.write('  ');
+      if (columns.isEven && i + 1 < merged.items.length) out.write('  ');
     } else {
       out.write(parts[i]);
     }

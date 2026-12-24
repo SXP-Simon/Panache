@@ -175,7 +175,7 @@ impl Adjustments {
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 // Fine29 adds handwritten contour/surface integrals, classical analysis/cardinal, geometry, morphism, and diagonal ellipsis glyphs.
-// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, named nodes, midway nodes on non-short branches, outward horizontal/node labels, plot coordinates, rectangles, and circles), MathPen symbol, structured math (horizontal braces, ⟦ root: ... ⟧, Unicode root index guard, ⟦ eval: ... ⟧ evaluation bars, ⟦ binom: ... ⟧ binomials, ⟦ cancel: ... ⟧ strike-throughs), and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
+// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, named nodes, midway nodes on non-short branches, outward horizontal/node labels, plot coordinates, rectangles, and circles), MathPen symbol, structured math (horizontal braces, ⟦ root: ... ⟧, Unicode root index guard, ⟦ eval: ... ⟧ evaluation bars, ⟦ binom: ... ⟧ binomials, ⟦ cancel: ... ⟧ strike-throughs, ⟦ prescript: ... ⟧ prescripts), and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -484,7 +484,7 @@ impl LayoutVersion {
                                 count_circuits(upper) + count_circuits(lower)
                             }
                             Node::Arrow(a) => count_circuits(&a.above) + count_circuits(&a.below),
-                            Node::Stack { base, above, below } => {
+                            Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
                                 count_circuits(base) + count_circuits(above) + count_circuits(below)
                             }
                             Node::HorizontalBrace { body, label, .. } => {
@@ -587,6 +587,9 @@ impl LayoutVersion {
                 || binom_syntax_changes(&prepared, &nodes)
                 || cancel_syntax_changes(&prepared, &nodes)
             {
+                edition = edition.with_feature(Self::Fine30);
+            }
+            if crate::text::contains_prescript(&nodes) {
                 edition = edition.with_feature(Self::Fine30);
             }
             if edition >= Self::Fine22 {
@@ -900,7 +903,7 @@ fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
         Node::Arrow(arrow) => {
             contains_written_math(&arrow.above, neat) || contains_written_math(&arrow.below, neat)
         }
-        Node::Stack { base, above, below } => {
+        Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
             contains_written_math(base, neat)
                 || contains_written_math(above, neat)
                 || contains_written_math(below, neat)
@@ -957,7 +960,7 @@ fn contains_descender_superscript(nodes: &[crate::text::Node]) -> bool {
             contains_descender_superscript(&arrow.above)
                 || contains_descender_superscript(&arrow.below)
         }
-        Node::Stack { base, above, below } => {
+        Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
             contains_descender_superscript(base)
                 || contains_descender_superscript(above)
                 || contains_descender_superscript(below)
@@ -1012,7 +1015,7 @@ fn contains_prime_script(nodes: &[crate::text::Node]) -> bool {
             Node::Arrow(arrow) => {
                 contains_prime_script(&arrow.above) || contains_prime_script(&arrow.below)
             }
-            Node::Stack { base, above, below } => {
+            Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
                 contains_prime_script(base)
                     || contains_prime_script(above)
                     || contains_prime_script(below)
@@ -1080,7 +1083,7 @@ fn contains_baseline_aligned_matrix(nodes: &[crate::text::Node]) -> bool {
             contains_baseline_aligned_matrix(&arrow.above)
                 || contains_baseline_aligned_matrix(&arrow.below)
         }
-        Node::Stack { base, above, below } => {
+        Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
             contains_baseline_aligned_matrix(base)
                 || contains_baseline_aligned_matrix(above)
                 || contains_baseline_aligned_matrix(below)
@@ -1121,7 +1124,7 @@ fn contains_fine30_structure(nodes: &[crate::text::Node]) -> bool {
         Node::Arrow(arrow) => {
             contains_fine30_structure(&arrow.above) || contains_fine30_structure(&arrow.below)
         }
-        Node::Stack { base, above, below } => {
+        Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
             contains_fine30_structure(base)
                 || contains_fine30_structure(above)
                 || contains_fine30_structure(below)
@@ -1240,6 +1243,36 @@ mod layout_version_tests {
     use super::*;
 
     #[test]
+    fn prescript_selects_fine30_and_keeps_old_drafts() {
+        use LayoutVersion::*;
+        let mut p = Parameters {
+            fine_edit: true,
+            ..Parameters::default()
+        };
+        let sample = "⟦ prescript: U ; above=235 ; below=92 ⟧";
+        assert!(LayoutVersion::for_document(sample, &p) == Fine30);
+        let in_circuit = format!(
+            r"\begin{{circuitikz}}[flowchart]\draw (0,0) node[rectangle]{{{sample}}};\end{{circuitikz}}"
+        );
+        assert!(LayoutVersion::for_document(&in_circuit, &p) == Fine30);
+        assert!(LayoutVersion::for_document(&format!("{sample} ⇌ ∂ κ"), &p) == Fine30);
+        for old in [Fine11, Fine21, Fine28, Fine29] {
+            p.fine_edits = Some(Adjustments {
+                key: layout_key(sample, &p, old.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(sample, &p) == old);
+        }
+        p.fine_edits = None;
+        let loose = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..p
+        };
+        assert!(LayoutVersion::for_document(sample, &loose) == Fine30);
+    }
+
+    #[test]
     fn elementary_plots_and_dashed_paths_select_fine30_and_keep_old_drafts() {
         use LayoutVersion::*;
         let mut p = Parameters {
@@ -1293,7 +1326,7 @@ mod layout_version_tests {
                     Node::Arrow(arrow) => {
                         count_fractions(&arrow.above) + count_fractions(&arrow.below)
                     }
-                    Node::Stack { base, above, below } => {
+                    Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
                         count_fractions(base) + count_fractions(above) + count_fractions(below)
                     }
                     Node::HorizontalBrace { body, label, .. } => {

@@ -170,7 +170,7 @@ fn restore(nodes: Vec<Node>, chunks: &HashMap<char, &str>) -> Vec<Node> {
                 children(&mut arrow.above);
                 children(&mut arrow.below);
             }
-            Node::Stack { base, above, below } => {
+            Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
                 children(base);
                 children(above);
                 children(below);
