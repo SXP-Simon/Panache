@@ -415,6 +415,9 @@ impl<'a> Glyphs<'a> {
             Node::Arrow(arrow) => self.annotated_arrow(arrow, size, depth),
             Node::Boxed { body, style } => self.boxed(body, *style, size, depth),
             Node::Stack { base, above, below } => self.stack(base, above, below, size, depth),
+            Node::HorizontalBrace { over, body, label } => {
+                self.horizontal_brace(*over, body, label, size, depth)
+            }
             Node::Table(table) => self.table(table, size, depth + 1),
             Node::Circuit(circuit) => self.circuit(circuit, size, depth + 1),
             Node::Fraction(num, den) => self.fraction(num, den, size, depth),

@@ -751,7 +751,8 @@ fn count_body_faces(nodes: &[Node], latin_digits: bool, counts: &mut [u32; 2]) {
             Node::Radical(body, _)
             | Node::Accent(body, _)
             | Node::Boxed { body, .. }
-            | Node::Stack { base: body, .. } => count_body_faces(body, latin_digits, counts),
+            | Node::Stack { base: body, .. }
+            | Node::HorizontalBrace { body, .. } => count_body_faces(body, latin_digits, counts),
             Node::Fraction(a, b) => {
                 count_body_faces(a, latin_digits, counts);
                 count_body_faces(b, latin_digits, counts);

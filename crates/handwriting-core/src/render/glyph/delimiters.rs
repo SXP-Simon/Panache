@@ -195,6 +195,7 @@ pub(super) fn has_tall_2d_math(nodes: &[Node]) -> bool {
         Node::Stack { base, above, below } => {
             !above.is_empty() || !below.is_empty() || has_tall_2d_math(base)
         }
+        Node::HorizontalBrace { .. } => true,
         Node::Arrow(arrow) => !arrow.above.is_empty() || !arrow.below.is_empty(),
         Node::Radical(body, index) => has_tall_2d_math(body) || has_tall_2d_math(index),
         Node::Accent(body, _) => has_tall_2d_math(body),
@@ -473,6 +474,9 @@ pub(crate) fn contains_tall_delimiter_span(nodes: &[Node]) -> bool {
             contains_tall_delimiter_span(base)
                 || contains_tall_delimiter_span(above)
                 || contains_tall_delimiter_span(below)
+        }
+        Node::HorizontalBrace { body, label, .. } => {
+            contains_tall_delimiter_span(body) || contains_tall_delimiter_span(label)
         }
         Node::Table(table) => table
             .rows

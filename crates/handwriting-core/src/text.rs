@@ -19,6 +19,11 @@ pub enum Node {
         above: Vec<Node>,
         below: Vec<Node>,
     },
+    HorizontalBrace {
+        over: bool,
+        body: Vec<Node>,
+        label: Vec<Node>,
+    },
     Table(Table),
     Circuit(circuit::Circuit),
     Image {
@@ -189,6 +194,7 @@ pub(crate) fn contains_box(nodes: &[Node]) -> bool {
         Node::Stack { base, above, below } => {
             contains_box(base) || contains_box(above) || contains_box(below)
         }
+        Node::HorizontalBrace { body, label, .. } => contains_box(body) || contains_box(label),
         Node::Table(table) => table.rows.iter().flatten().any(|cell| contains_box(cell)),
         Node::Circuit(circuit) => circuit
             .decorations
@@ -286,6 +292,10 @@ pub(crate) fn parse_with_circuit_labels(
                     restore(base, images);
                     restore(above, images);
                     restore(below, images);
+                }
+                Node::HorizontalBrace { body, label, .. } => {
+                    restore(body, images);
+                    restore(label, images);
                 }
                 Node::Table(table) => {
                     for row in &mut table.rows {

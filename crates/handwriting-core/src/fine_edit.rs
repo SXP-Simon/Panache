@@ -487,6 +487,9 @@ impl LayoutVersion {
                             Node::Stack { base, above, below } => {
                                 count_circuits(base) + count_circuits(above) + count_circuits(below)
                             }
+                            Node::HorizontalBrace { body, label, .. } => {
+                                count_circuits(body) + count_circuits(label)
+                            }
                             _ => 0,
                         })
                         .sum()
@@ -570,6 +573,7 @@ impl LayoutVersion {
             if (check_descender && contains_descender_superscript(&nodes))
                 || slash_operands_change(&prepared, &nodes)
                 || (text.contains('⟦') && contains_baseline_aligned_matrix(&nodes))
+                || (text.contains('⟦') && contains_fine30_structure(&nodes))
                 || crate::render::glyph::contains_tall_delimiter_span(&nodes)
             {
                 edition = edition.with_feature(Self::Fine30);
@@ -730,6 +734,9 @@ fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
                 || contains_written_math(above, neat)
                 || contains_written_math(below, neat)
         }
+        Node::HorizontalBrace { body, label, .. } => {
+            contains_written_math(body, neat) || contains_written_math(label, neat)
+        }
         Node::Circuit(circuit) => circuit_labels(circuit)
             .any(|label| contains_written_math(&crate::text::parse(label), neat)),
         _ => false,
@@ -777,6 +784,9 @@ fn contains_descender_superscript(nodes: &[crate::text::Node]) -> bool {
                 || contains_descender_superscript(above)
                 || contains_descender_superscript(below)
         }
+        Node::HorizontalBrace { body, label, .. } => {
+            contains_descender_superscript(body) || contains_descender_superscript(label)
+        }
         Node::Table(table) => table
             .rows
             .iter()
@@ -821,6 +831,9 @@ fn contains_prime_script(nodes: &[crate::text::Node]) -> bool {
                 contains_prime_script(base)
                     || contains_prime_script(above)
                     || contains_prime_script(below)
+            }
+            Node::HorizontalBrace { body, label, .. } => {
+                contains_prime_script(body) || contains_prime_script(label)
             }
             Node::Table(table) => table
                 .rows
@@ -880,8 +893,42 @@ fn contains_baseline_aligned_matrix(nodes: &[crate::text::Node]) -> bool {
                 || contains_baseline_aligned_matrix(above)
                 || contains_baseline_aligned_matrix(below)
         }
+        Node::HorizontalBrace { body, label, .. } => {
+            contains_baseline_aligned_matrix(body) || contains_baseline_aligned_matrix(label)
+        }
         Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
             label.contains('⟦') && contains_baseline_aligned_matrix(&crate::text::parse(label))
+        }),
+        _ => false,
+    })
+}
+
+fn contains_fine30_structure(nodes: &[crate::text::Node]) -> bool {
+    use crate::text::Node;
+    nodes.iter().any(|node| match node {
+        Node::HorizontalBrace { .. } => true,
+        Node::Table(table) => table
+            .rows
+            .iter()
+            .flatten()
+            .any(|cell| contains_fine30_structure(cell)),
+        Node::Fraction(a, b) | Node::Radical(a, b) => {
+            contains_fine30_structure(a) || contains_fine30_structure(b)
+        }
+        Node::Accent(body, _) | Node::Boxed { body, .. } => contains_fine30_structure(body),
+        Node::Scripts { upper, lower } => {
+            contains_fine30_structure(upper) || contains_fine30_structure(lower)
+        }
+        Node::Arrow(arrow) => {
+            contains_fine30_structure(&arrow.above) || contains_fine30_structure(&arrow.below)
+        }
+        Node::Stack { base, above, below } => {
+            contains_fine30_structure(base)
+                || contains_fine30_structure(above)
+                || contains_fine30_structure(below)
+        }
+        Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
+            label.contains('⟦') && contains_fine30_structure(&crate::text::parse(label))
         }),
         _ => false,
     })
@@ -1049,6 +1096,9 @@ mod layout_version_tests {
                     }
                     Node::Stack { base, above, below } => {
                         count_fractions(base) + count_fractions(above) + count_fractions(below)
+                    }
+                    Node::HorizontalBrace { body, label, .. } => {
+                        count_fractions(body) + count_fractions(label)
                     }
                     Node::Table(table) => table
                         .rows
