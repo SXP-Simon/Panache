@@ -18,8 +18,8 @@ G/\ker\varphi @= \operatorname{Im}\varphi
       final out = convertLatex(cd, packages: allPackages);
       expect(out, startsWith('⟦ matrix: '));
       expect(out, contains('⟦ arrow: -> ; above=φ ⟧'));
-      expect(out, contains('π ↓'));
-      expect(out, contains('↑ φ̃'));
+      expect(out, contains('⟦ varrow: down ; left=π ⟧'));
+      expect(out, contains('⟦ varrow: up ; right=φ̃ ⟧'));
       // `#247` groups compact slash operands containing operator calls.
       expect(out, contains('G/(ker φ)  =  Im φ'));
 
@@ -35,6 +35,10 @@ G/\ker\varphi @= \operatorname{Im}\varphi
 @| @. @V{\pi_V}VV \\
 @@x @<g<< @(y@) \\
 \end{CD}''';
+      final converted = convertLatex(src);
+      expect(converted, contains('⟦ varrow: eq ⟧'));
+      expect(converted, contains('⟦ varrow: down ; left=π_(V) ⟧'));
+
       final preview = prepareFormulaForPreview(src);
       expect(preview, contains(r'\text{user@host}'));
       expect(preview, contains(r'\xrightarrow[{b}]{{x > 0}}'));
@@ -60,9 +64,9 @@ G/\ker\varphi @= \operatorname{Im}\varphi
       expect(out, contains('⟦ arrow: -> ; above=g ⟧'));
       expect(out, contains('⟦ arrow: -> ; below=f′ ⟧'));
       expect(out, contains('⟦ arrow: -> ; below=g′ ⟧'));
-      expect(out, contains('α ↓'));
-      expect(out, contains('↓ β'));
-      expect(out, contains('↓ γ'));
+      expect(out, contains('⟦ varrow: down ; left=α ⟧'));
+      expect(out, contains('⟦ varrow: down ; right=β ⟧'));
+      expect(out, contains('⟦ varrow: down ; right=γ ⟧'));
 
       // Single-row exact sequence prunes all odd connector rows.
       const row = r'\xymatrix@1{0 \ar[r] & A \ar[r]^f & B \ar[r] & 0}';

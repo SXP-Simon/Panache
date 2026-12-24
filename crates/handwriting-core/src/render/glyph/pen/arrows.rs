@@ -1,6 +1,6 @@
-//! Handwritten morphism, embedding, harpoon, restriction, parallel, and paired opposite arrows.
-use super::{Glyph, MathPen, is_li_guofu, quadratic_stroke};
-use crate::{Result, fonts::visible_glyph};
+//! Handwritten morphism, embedding, harpoon, restriction, vertical, long, parallel, and paired opposite arrows.
+use super::{Glyph, MathPen, quad_curve, quadratic_stroke};
+use crate::{Result, render::glyph::PenGesture};
 use fontdue::Font;
 
 fn scale_path(points: &[(f32, f32)], width: f32, height: f32) -> Vec<(f32, f32)> {
@@ -16,13 +16,27 @@ fn mirror_x(paths: &mut [Vec<(f32, f32)>], width: f32) {
     }
 }
 
+fn bowed(p0: (f32, f32), p1: (f32, f32), bend: f32) -> Vec<(f32, f32)> {
+    let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
+    let len = dx.hypot(dy).max(1.);
+    quad_curve(
+        p0,
+        (
+            (p0.0 + p1.0) * 0.5 - dy / len * bend,
+            (p0.1 + p1.1) * 0.5 + dx / len * bend,
+        ),
+        p1,
+        8,
+    )
+}
+
 impl MathPen {
     pub(in crate::render::glyph) fn arrow_symbol(
         &self,
-        font: &Font,
+        _font: &Font,
         c: char,
         size: f32,
-        variant: Option<u8>,
+        gesture: Option<PenGesture>,
     ) -> Result<Option<Glyph>> {
         if !matches!(
             c,
@@ -41,23 +55,43 @@ impl MathPen {
                 | '⇇'
                 | '⇄'
                 | '⇆'
+                | '↑'
+                | '↓'
+                | '↕'
+                | '⇑'
+                | '⇓'
+                | '⇕'
+                | '↤'
+                | '⟻'
+                | '⟵'
+                | '⟶'
+                | '⟷'
+                | '⟸'
+                | '⟹'
+                | '⟺'
         ) {
             return Ok(None);
         }
-        if variant.is_none() && !is_li_guofu(font) && visible_glyph(font, c) {
-            return Ok(None);
-        }
-
+        let variant = gesture.map(|g| g.hand);
+        let hv = variant.map_or(0f32, |v| [-0.02, 0.025, -0.015, 0.02][v as usize]);
         let thickness = self.thickness(size);
+        let vertical = matches!(c, '↑' | '↓' | '↕' | '⇑' | '⇓' | '⇕');
         let stacked = matches!(c, '⇉' | '⇇' | '⇄' | '⇆');
-        let height = if stacked {
+        let is_long = matches!(c, '⟻' | '⟵' | '⟶' | '⟷' | '⟸' | '⟹' | '⟺');
+        let height = if vertical {
+            (self.cap * size * 1.06).max(thickness * 4.8 + 6.0)
+        } else if stacked {
             (self.height * size * 1.15).max(((thickness + 1.8) / 0.20).min(size))
         } else {
             self.height * size
         };
+        let b = height * 0.030;
         let width = match c {
             '↾' | '↿' => height * 0.56,
+            '↑' | '↓' | '↕' => height * 0.62,
+            '⇑' | '⇓' | '⇕' => height * 0.72,
             '↠' | '↞' => (height * 1.15).max(((thickness + 1.8) / 0.14).min(size * 1.40)),
+            _ if is_long => (size * (self.height + 0.18) * 1.42).max(height * 1.60),
             _ => height * 1.15,
         };
         let mut paths = Vec::new();
@@ -66,88 +100,247 @@ impl MathPen {
                 let hook =
                     quadratic_stroke(&[(28, -30), (6, -30), (6, -15), (6, 0), (28, 0)], 100.);
                 paths.push(scale_path(&hook, width, height));
-                paths.push(scale_path(&[(28., 0.), (88., 0.)], width, height));
-                paths.push(scale_path(
-                    &[(66., -24.), (88., 0.), (66., 24.)],
-                    width,
-                    height,
+                paths.push(bowed(
+                    (width * 0.28, 0.),
+                    (width * 0.88, -height * hv * 0.3),
+                    -b * 0.6,
                 ));
+                paths.push(vec![
+                    (width * 0.67, -height * 0.23),
+                    (width * 0.88, 0.),
+                    (width * 0.65, height * 0.25),
+                ]);
                 if c == '↩' {
                     mirror_x(&mut paths, width);
                 }
             }
+            '↦' | '↤' | '⟻' => {
+                let head = (height * 0.34).max(thickness * 1.8 + 2.0);
+                paths.push(bowed(
+                    (width * 0.08, -height * 0.32),
+                    (width * 0.08, height * 0.32),
+                    b * 0.5,
+                ));
+                paths.push(bowed((width * 0.08, 0.), (width * 0.92, 0.), -b * 0.5));
+                paths.push(vec![
+                    (width * 0.92 - head * 0.94, -height * 0.26),
+                    (width * 0.92, 0.),
+                    (width * 0.92 - head * 1.04, height * 0.28),
+                ]);
+                if matches!(c, '↤' | '⟻') {
+                    mirror_x(&mut paths, width);
+                }
+            }
+            '⟶' | '⟵' | '⟷' => {
+                let head = (height * 0.34).max(thickness * 1.8 + 2.0);
+                paths.push(bowed((width * 0.06, 0.), (width * 0.94, 0.), -b * 0.6));
+                if matches!(c, '⟶' | '⟷') {
+                    paths.push(vec![
+                        (width * 0.94 - head * 0.94, -height * 0.26),
+                        (width * 0.94, 0.),
+                        (width * 0.94 - head * 1.04, height * 0.28),
+                    ]);
+                }
+                if matches!(c, '⟵' | '⟷') {
+                    paths.push(vec![
+                        (width * 0.06 + head * 0.94, -height * 0.26),
+                        (width * 0.06, 0.),
+                        (width * 0.06 + head * 1.04, height * 0.28),
+                    ]);
+                }
+            }
+            '⟹' | '⟸' | '⟺' => {
+                let sep = (height * 0.16).max(thickness + 1.4);
+                let head_x = (height * 0.36).max(thickness * 1.8 + 2.0);
+                let head_y = (height * 0.32).max(sep + thickness + 1.2);
+                let x_l = width * 0.06;
+                let x_r = width * 0.94;
+                let s_l = if matches!(c, '⟸' | '⟺') {
+                    x_l + head_x * 0.45
+                } else {
+                    x_l
+                };
+                let s_r = if matches!(c, '⟹' | '⟺') {
+                    x_r - head_x * 0.45
+                } else {
+                    x_r
+                };
+                paths.push(bowed((s_l + width * 0.02, -sep), (s_r, -sep), -b * 0.5));
+                paths.push(bowed((s_l, sep), (s_r - width * 0.015, sep), b * 0.5));
+                if matches!(c, '⟹' | '⟺') {
+                    paths.push(vec![
+                        (x_r - head_x * 0.94, -head_y * 0.94),
+                        (x_r, 0.),
+                        (x_r - head_x * 1.04, head_y * 1.02),
+                    ]);
+                }
+                if matches!(c, '⟸' | '⟺') {
+                    paths.push(vec![
+                        (x_l + head_x * 0.94, -head_y * 0.94),
+                        (x_l, 0.),
+                        (x_l + head_x * 1.04, head_y * 1.02),
+                    ]);
+                }
+            }
+            '↑' | '↓' | '↕' => {
+                let cx = width * 0.5;
+                let top = -height * 0.48;
+                let bot = height * 0.46;
+                let head_y = (height * 0.22).max(thickness * 1.8 + 2.0);
+                let head_x = (width * 0.30).max(thickness * 1.5 + 1.8);
+                paths.push(bowed((cx, top), (cx - height * 0.01, bot), b * 0.7));
+                if matches!(c, '↑' | '↕') {
+                    paths.push(vec![
+                        (cx - head_x * 0.94, top + head_y * 0.94),
+                        (cx, top),
+                        (cx + head_x * 1.04, top + head_y * 1.04),
+                    ]);
+                }
+                if matches!(c, '↓' | '↕') {
+                    paths.push(vec![
+                        (cx - head_x * 0.94, bot - head_y * 0.94),
+                        (cx - height * 0.01, bot),
+                        (cx + head_x * 1.04, bot - head_y * 1.04),
+                    ]);
+                }
+            }
+            '⇑' | '⇓' | '⇕' => {
+                let cx = width * 0.5;
+                let top = -height * 0.48;
+                let bot = height * 0.46;
+                let sep = (width * 0.16).max(thickness * 0.9 + 1.2);
+                let head_y = (height * 0.24).max(thickness * 1.9 + 2.2);
+                let head_x = (width * 0.34).max(sep + thickness + 1.5);
+                let s_top = if matches!(c, '⇑' | '⇕') {
+                    top + head_y * 0.45
+                } else {
+                    top
+                };
+                let s_bot = if matches!(c, '⇓' | '⇕') {
+                    bot - head_y * 0.45
+                } else {
+                    bot
+                };
+                paths.push(bowed(
+                    (cx - sep, s_top),
+                    (cx - sep, s_bot - height * 0.02),
+                    -b * 0.5,
+                ));
+                paths.push(bowed(
+                    (cx + sep, s_top + height * 0.02),
+                    (cx + sep, s_bot),
+                    b * 0.5,
+                ));
+                if matches!(c, '⇑' | '⇕') {
+                    paths.push(vec![
+                        (cx - head_x * 0.94, top + head_y * 0.94),
+                        (cx, top),
+                        (cx + head_x * 1.04, top + head_y * 1.04),
+                    ]);
+                }
+                if matches!(c, '⇓' | '⇕') {
+                    paths.push(vec![
+                        (cx - head_x * 0.94, bot - head_y * 0.94),
+                        (cx, bot),
+                        (cx + head_x * 1.04, bot - head_y * 1.04),
+                    ]);
+                }
+            }
             '↠' | '↞' => {
-                paths.push(scale_path(&[(8., 0.), (90., 0.)], width, height));
-                paths.push(scale_path(
-                    &[(48., -24.), (70., 0.), (48., 24.)],
-                    width,
-                    height,
-                ));
-                paths.push(scale_path(
-                    &[(68., -24.), (90., 0.), (68., 24.)],
-                    width,
-                    height,
-                ));
+                paths.push(bowed((width * 0.08, 0.), (width * 0.90, 0.), -b * 0.5));
+                paths.push(vec![
+                    (width * 0.49, -height * 0.23),
+                    (width * 0.70, 0.),
+                    (width * 0.47, height * 0.25),
+                ]);
+                paths.push(vec![
+                    (width * 0.69, -height * 0.24),
+                    (width * 0.90, 0.),
+                    (width * 0.67, height * 0.24),
+                ]);
                 if c == '↞' {
                     mirror_x(&mut paths, width);
                 }
             }
             '↣' | '↢' => {
-                paths.push(scale_path(
-                    &[(6., -22.), (26., 0.), (6., 22.)],
-                    width,
-                    height,
-                ));
-                paths.push(scale_path(&[(26., 0.), (90., 0.)], width, height));
-                paths.push(scale_path(
-                    &[(68., -24.), (90., 0.), (68., 24.)],
-                    width,
-                    height,
-                ));
+                paths.push(vec![
+                    (width * 0.06, -height * 0.22),
+                    (width * 0.26, 0.),
+                    (width * 0.07, height * 0.23),
+                ]);
+                paths.push(bowed((width * 0.26, 0.), (width * 0.90, 0.), -b * 0.5));
+                paths.push(vec![
+                    (width * 0.69, -height * 0.23),
+                    (width * 0.90, 0.),
+                    (width * 0.67, height * 0.25),
+                ]);
                 if c == '↢' {
                     mirror_x(&mut paths, width);
                 }
             }
             '⇀' | '⇁' | '↼' | '↽' => {
-                paths.push(scale_path(&[(10., 0.), (88., 0.)], width, height));
+                paths.push(bowed((width * 0.10, 0.), (width * 0.88, 0.), -b * 0.5));
                 if matches!(c, '⇀' | '↼') {
-                    paths.push(scale_path(&[(66., -24.), (88., 0.)], width, height));
+                    paths.push(bowed(
+                        (width * 0.66, -height * 0.24),
+                        (width * 0.88, 0.),
+                        b * 0.4,
+                    ));
                 } else {
-                    paths.push(scale_path(&[(66., 24.), (88., 0.)], width, height));
+                    paths.push(bowed(
+                        (width * 0.66, height * 0.24),
+                        (width * 0.88, 0.),
+                        -b * 0.4,
+                    ));
                 }
                 if matches!(c, '↼' | '↽') {
                     mirror_x(&mut paths, width);
                 }
             }
             '↾' | '↿' => {
-                paths.push(scale_path(&[(50., 48.), (50., -48.)], width, height));
+                paths.push(bowed(
+                    (width * 0.50, height * 0.48),
+                    (width * 0.50, -height * 0.48),
+                    b * 0.6,
+                ));
                 if c == '↾' {
-                    paths.push(scale_path(&[(50., -48.), (84., -22.)], width, height));
+                    paths.push(bowed(
+                        (width * 0.50, -height * 0.48),
+                        (width * 0.84, -height * 0.22),
+                        -b * 0.3,
+                    ));
                 } else {
-                    paths.push(scale_path(&[(50., -48.), (16., -22.)], width, height));
+                    paths.push(bowed(
+                        (width * 0.50, -height * 0.48),
+                        (width * 0.16, -height * 0.22),
+                        b * 0.3,
+                    ));
                 }
             }
             '⇉' | '⇇' | '⇄' | '⇆' => {
                 let head_h = height * 0.14;
-                // Keep a clean white gap between upper and lower arrowhead inner wings.
                 let gap = (height * 0.48).max(2. * head_h + thickness + 1.4);
-                let right_arrow = |y: f32| {
+                let right_arrow = |y: f32, dx: f32| {
+                    let x0 = width * 0.10 + dx;
+                    let x1 = width * 0.90 + dx * 0.4;
                     [
-                        vec![(width * 0.10, y), (width * 0.90, y)],
+                        bowed((x0, y), (x1, y - height * hv * 0.2), -b * 0.4),
                         vec![
-                            (width * 0.72, y - head_h),
-                            (width * 0.90, y),
-                            (width * 0.72, y + head_h),
+                            (x1 - width * 0.18, y - head_h * 0.94),
+                            (x1, y),
+                            (x1 - width * 0.19, y + head_h * 1.04),
                         ],
                     ]
                 };
-                let left_arrow = |y: f32| {
+                let left_arrow = |y: f32, dx: f32| {
+                    let x0 = width * 0.10 + dx * 0.4;
+                    let x1 = width * 0.90 + dx;
                     [
-                        vec![(width * 0.10, y), (width * 0.90, y)],
+                        bowed((x0, y), (x1, y + height * hv * 0.2), b * 0.4),
                         vec![
-                            (width * 0.28, y - head_h),
-                            (width * 0.10, y),
-                            (width * 0.28, y + head_h),
+                            (x0 + width * 0.18, y - head_h * 0.94),
+                            (x0, y),
+                            (x0 + width * 0.19, y + head_h * 1.04),
                         ],
                     ]
                 };
@@ -159,14 +352,14 @@ impl MathPen {
                     _ => unreachable!(),
                 };
                 paths.extend(if top_right {
-                    right_arrow(-gap / 2.)
+                    right_arrow(-gap / 2., -width * 0.04)
                 } else {
-                    left_arrow(-gap / 2.)
+                    left_arrow(-gap / 2., -width * 0.04)
                 });
                 paths.extend(if bot_right {
-                    right_arrow(gap / 2.)
+                    right_arrow(gap / 2., width * 0.04)
                 } else {
-                    left_arrow(gap / 2.)
+                    left_arrow(gap / 2., width * 0.04)
                 });
             }
             _ => unreachable!(),
@@ -178,11 +371,8 @@ impl MathPen {
         }
         self.style_paths(size, width, axis, &mut paths, variant);
         let advance = width + size * 0.08;
-        if variant.is_some() {
-            self.draw_shaped(size, advance, &paths).map(Some)
-        } else {
-            self.draw(size, advance, &paths).map(Some)
-        }
+        self.draw_contact(thickness, advance, &paths, gesture)
+            .map(Some)
     }
 }
 
@@ -228,39 +418,41 @@ mod tests {
         let book = book(font_name);
         let mut pen = MathPen::sample(book.primary());
         pen.dynamics = dynamics;
-        pen.arrow_symbol(book.primary(), c, size, variant)
+        let gesture = variant.map(|hand| PenGesture {
+            hand,
+            ..Default::default()
+        });
+        pen.arrow_symbol(book.primary(), c, size, gesture)
             .unwrap()
             .expect("should produce handwritten arrow glyph")
     }
 
     #[test]
-    fn renders_missing_and_loose_arrows_while_preserving_native_neat_faces() {
+    fn renders_unified_math_pen_arrows_across_fonts_and_modes() {
         let wenkai = book("霞鹜文楷");
         let pen_wk = MathPen::sample(wenkai.primary());
-        // 霞鹜文楷.ttf natively includes only ⇄ and ⇆ among these 17 arrows.
-        for c in ['⇄', '⇆'] {
+        for c in ALL {
             assert!(
                 pen_wk
                     .arrow_symbol(wenkai.primary(), c, 40., None)
                     .unwrap()
-                    .is_none(),
-                "霞鹜文楷 should keep native Neat {c}"
+                    .is_some_and(|g| g.ink),
+                "霞鹜文楷 Neat should draw unified MathPen {c}"
             );
             assert!(
                 pen_wk
-                    .arrow_symbol(wenkai.primary(), c, 40., Some(0))
+                    .arrow_symbol(
+                        wenkai.primary(),
+                        c,
+                        40.,
+                        Some(PenGesture {
+                            hand: 0,
+                            ..Default::default()
+                        }),
+                    )
                     .unwrap()
-                    .is_some(),
+                    .is_some_and(|g| g.ink),
                 "霞鹜文楷 Loose should draw {c}"
-            );
-        }
-        for c in ALL.into_iter().filter(|c| !matches!(c, '⇄' | '⇆')) {
-            assert!(
-                pen_wk
-                    .arrow_symbol(wenkai.primary(), c, 40., None)
-                    .unwrap()
-                    .is_some(),
-                "霞鹜文楷 Neat should supply fallback for missing {c}"
             );
         }
         let youzai = book("悠哉手写体");
@@ -270,11 +462,19 @@ mod tests {
                 pen_yz
                     .arrow_symbol(youzai.primary(), c, 40., None)
                     .unwrap()
-                    .is_none(),
-                "悠哉手写体 should keep native Neat {c}"
+                    .is_some_and(|g| g.ink),
+                "悠哉手写体 Neat should draw unified MathPen {c}"
             );
             let loose = pen_yz
-                .arrow_symbol(youzai.primary(), c, 40., Some(2))
+                .arrow_symbol(
+                    youzai.primary(),
+                    c,
+                    40.,
+                    Some(PenGesture {
+                        hand: 2,
+                        ..Default::default()
+                    }),
+                )
                 .unwrap()
                 .unwrap();
             assert!(loose.ink && ink_pixels(&loose) > 25, "loose {c}");

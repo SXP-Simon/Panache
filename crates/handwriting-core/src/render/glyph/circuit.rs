@@ -21,16 +21,78 @@ struct Drawing {
     scale: f32,
     arrow_size: f32,
     naturalness: f32,
+    fine30: bool,
     rng: ChaCha8Rng,
     holes: Vec<Point>,
     contacts: Vec<Point>,
 }
 impl Drawing {
+    fn random_unit(&mut self) -> f32 {
+        self.rng.random::<f32>()
+    }
     fn point(&self, p: Point) -> (i32, i32) {
         (
             (p.0 * self.scale).round() as i32,
             (-p.1 * self.scale).round() as i32,
         )
+    }
+    fn smooth_curve(&mut self, points: Vec<Point>) {
+        if points.len() < 2 {
+            return;
+        }
+        if !self.fine30 || self.naturalness == 0. {
+            self.path(points);
+            return;
+        }
+        let raw: Vec<(i32, i32)> = points.iter().map(|&p| self.point(p)).collect();
+        let mut arc = Vec::with_capacity(raw.len());
+        let mut total = 0.0f32;
+        arc.push(0.0);
+        for pair in raw.windows(2) {
+            total += ((pair[1].0 - pair[0].0) as f32).hypot((pair[1].1 - pair[0].1) as f32);
+            arc.push(total);
+        }
+        if total < 12.0 {
+            self.path(points);
+            return;
+        }
+        let max_dev = (self.scale * 0.026).min(1.85);
+        let dev = (total * 0.014).min(max_dev) * self.naturalness;
+        let phase1 = self.rng.random::<f32>() * TAU;
+        let phase2 = self.rng.random::<f32>() * TAU;
+        let contact_pts: Vec<(i32, i32)> = self.contacts.iter().map(|&p| self.point(p)).collect();
+        let mut screen_points = Vec::with_capacity(raw.len());
+        for (i, &p) in raw.iter().enumerate() {
+            if i == 0 || i + 1 == raw.len() || contact_pts.contains(&p) {
+                screen_points.push(p);
+                continue;
+            }
+            let prev = raw[i - 1];
+            let next = raw[i + 1];
+            let dx = (next.0 - prev.0) as f32;
+            let dy = (next.1 - prev.1) as f32;
+            let len = dx.hypot(dy).max(1.0);
+            let nx = -dy / len;
+            let ny = dx / len;
+            let s = arc[i] / total;
+            let mut pin = (s * PI).sin();
+            if !contact_pts.is_empty() {
+                let min_d = contact_pts
+                    .iter()
+                    .map(|c| ((p.0 - c.0) as f32).hypot((p.1 - c.1) as f32))
+                    .fold(f32::INFINITY, f32::min);
+                pin *= (min_d / 14.0).clamp(0.0, 1.0);
+            }
+            let wobble = (0.72 * (s * 2.0 * PI + phase1).sin()
+                + 0.28 * (s * 3.0 * PI + phase2).sin())
+                * pin
+                * dev;
+            screen_points.push((
+                (p.0 as f32 + nx * wobble).round() as i32,
+                (p.1 as f32 + ny * wobble).round() as i32,
+            ));
+        }
+        self.paths.push((screen_points, Stroke::Pen));
     }
     fn path(&mut self, points: Vec<Point>) {
         if points.len() < 2 {
@@ -115,6 +177,22 @@ impl Drawing {
             ),
         }
     }
+    fn dash_stroke(&mut self, a: Point, b: Point) {
+        if !self.fine30 || self.naturalness == 0. {
+            self.path(vec![a, b]);
+            return;
+        }
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let len = dx.hypot(dy).max(1e-5);
+        let nx = -dy / len;
+        let ny = dx / len;
+        let bow = (self.rng.random::<f32>() * 2.0 - 1.0)
+            * (len * 0.045).min(0.9 / self.scale.max(1.))
+            * self.naturalness;
+        let mid = Point((a.0 + b.0) * 0.5 + nx * bow, (a.1 + b.1) * 0.5 + ny * bow);
+        self.path(vec![a, mid, b]);
+    }
     fn dashed_line(
         &mut self,
         a: Point,
@@ -133,7 +211,7 @@ impl Drawing {
         let uy = dy / len;
         if ensure_end {
             if len <= dash {
-                self.path(vec![a, b]);
+                self.dash_stroke(a, b);
                 return;
             }
             let count = ((len + gap) / (dash + gap)).round().max(2.0);
@@ -141,27 +219,37 @@ impl Drawing {
             let actual_dash = dash.min(step * 0.65);
             let adjusted_step = (len - actual_dash) / (count - 1.0);
             for i in 0..count as usize {
+                let jitter = if self.fine30 && i + 1 < count as usize {
+                    1.0 + (self.rng.random::<f32>() * 2.0 - 1.0) * 0.08 * self.naturalness
+                } else {
+                    1.0
+                };
                 let start = (i as f32 * adjusted_step).min(len);
-                let end = (start + actual_dash).min(len);
+                let end = (start + actual_dash * jitter).min(len);
                 if end > start {
-                    self.path(vec![
+                    self.dash_stroke(
                         Point(a.0 + ux * start, a.1 + uy * start),
                         Point(a.0 + ux * end, a.1 + uy * end),
-                    ]);
+                    );
                 }
             }
             return;
         }
         let mut pos = 0.0f32;
         while pos < len {
-            let end = (pos + dash).min(len);
+            let jitter = if self.fine30 {
+                1.0 + (self.rng.random::<f32>() * 2.0 - 1.0) * 0.08 * self.naturalness
+            } else {
+                1.0
+            };
+            let end = (pos + dash * jitter).min(len);
             if end > pos {
-                self.path(vec![
+                self.dash_stroke(
                     Point(a.0 + ux * pos, a.1 + uy * pos),
                     Point(a.0 + ux * end, a.1 + uy * end),
-                ]);
+                );
             }
-            pos += dash + gap;
+            pos += dash * jitter + gap;
         }
     }
     fn dashed_path(&mut self, points: Vec<Point>, style: crate::text::circuit::DashStyle) {
@@ -188,7 +276,12 @@ impl Drawing {
                 if drawing {
                     current.push(mid);
                     if current.len() >= 2 {
-                        self.path(std::mem::take(&mut current));
+                        let seg = std::mem::take(&mut current);
+                        if seg.len() == 2 {
+                            self.dash_stroke(seg[0], seg[1]);
+                        } else {
+                            self.smooth_curve(seg);
+                        }
                     } else {
                         current.clear();
                     }
@@ -198,14 +291,23 @@ impl Drawing {
                     current.clear();
                     current.push(mid);
                     drawing = true;
-                    remain = dash;
+                    let jitter = if self.fine30 {
+                        1.0 + (self.rng.random::<f32>() * 2.0 - 1.0) * 0.08 * self.naturalness
+                    } else {
+                        1.0
+                    };
+                    remain = dash * jitter;
                 }
                 p0 = mid;
                 seg_len = (p1.0 - p0.0).hypot(p1.1 - p0.1);
             }
         }
         if drawing && current.len() >= 2 {
-            self.path(current);
+            if current.len() == 2 {
+                self.dash_stroke(current[0], current[1]);
+            } else {
+                self.smooth_curve(current);
+            }
         }
     }
     fn circle(&mut self, c: Point, r: f32) {
@@ -402,6 +504,7 @@ impl Glyphs<'_> {
                 0.13
             },
             naturalness: self.pen.naturalness,
+            fine30: self.written_fine30,
             rng: self.next_drawing_rng(),
             holes: Vec::new(),
             contacts: circuit
@@ -430,7 +533,7 @@ impl Glyphs<'_> {
             } else if dash.is_dashed() {
                 draw.dashed_path(points.clone(), dash);
             } else {
-                draw.path(points.clone());
+                draw.smooth_curve(points.clone());
             }
         }
         for segment in &circuit.segments {
@@ -595,6 +698,7 @@ mod tests {
             scale,
             arrow_size: 0.13,
             naturalness: 1.,
+            fine30: true,
             rng: rand::SeedableRng::seed_from_u64(20261123),
             holes: Vec::new(),
             contacts: Vec::new(),

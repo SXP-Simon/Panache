@@ -115,8 +115,12 @@ String? _readDerivative(
       final exp = int.parse(match[2] ?? match[3] ?? '1');
       sumOrder += exp;
       if (sumOrder > 99) return null;
-      denominator.write('\\partial{$base}');
-      if (exp > 1) denominator.write('^{$exp}');
+      if (base.contains('_') && exp > 1) {
+        denominator.write('\\partial $base^{$exp}');
+      } else {
+        denominator.write('\\partial{$base}');
+        if (exp > 1) denominator.write('^{$exp}');
+      }
     }
     if (order.isNotEmpty &&
         (!_integerOrder.hasMatch(order) || int.parse(order) != sumOrder)) {
@@ -134,7 +138,9 @@ String? _readDerivative(
   final differential = name == 'dv' ? r'\mathrm{d}' : r'\partial';
   final power = order.isNotEmpty && order != '1' ? '^{$order}' : '';
   final numerator = body.isEmpty ? '' : '{$body}';
-  write('\\frac{$differential$power$numerator}{$differential{$variable}$power}');
+  final denomVar =
+      variable.contains('_') && power.isNotEmpty ? ' $variable' : '{$variable}';
+  write('\\frac{$differential$power$numerator}{$differential$denomVar$power}');
   return '$end';
 }
 

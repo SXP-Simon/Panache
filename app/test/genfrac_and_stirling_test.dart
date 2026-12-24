@@ -8,21 +8,21 @@ import 'package:handwriting_app/utils/prepare_text.dart';
 void main() {
   group('斯特林数、二项式兼容与无分数线堆叠', () {
     const cases = <String, String>{
-      r'${n \brace k}$': '⟦ Bmatrix: n ; k ⟧',
-      r'$\genfrac{\{}{\}}{0pt}{}{n}{k}$': '⟦ Bmatrix: n ; k ⟧',
-      r'$\genfrac{\lbrace}{\rbrace}{0pt}{0}{n}{k}$': '⟦ Bmatrix: n ; k ⟧',
-      r'\genfrac{\{}{\}}{0pt}{}{n}{k}': '⟦ Bmatrix: n ; k ⟧',
-      r'${n \brack k}$': '⟦ bmatrix: n ; k ⟧',
-      r'$\genfrac{[}{]}{0pt}{}{n}{k}$': '⟦ bmatrix: n ; k ⟧',
-      r'$\genfrac{\lbrack}{\rbrack}{0pt}{1}{n}{k}$': '⟦ bmatrix: n ; k ⟧',
-      r'$\genfrac\{ \} {0pt} {} n k$': '⟦ Bmatrix: n ; k ⟧',
+      r'${n \brace k}$': '⟦ binom[brace]: n ; k ⟧',
+      r'$\genfrac{\{}{\}}{0pt}{}{n}{k}$': '⟦ binom[brace]: n ; k ⟧',
+      r'$\genfrac{\lbrace}{\rbrace}{0pt}{0}{n}{k}$': '⟦ binom[brace]: n ; k ⟧',
+      r'\genfrac{\{}{\}}{0pt}{}{n}{k}': '⟦ binom[brace]: n ; k ⟧',
+      r'${n \brack k}$': '⟦ binom[bracket]: n ; k ⟧',
+      r'$\genfrac{[}{]}{0pt}{}{n}{k}$': '⟦ binom[bracket]: n ; k ⟧',
+      r'$\genfrac{\lbrack}{\rbrack}{0pt}{1}{n}{k}$': '⟦ binom[bracket]: n ; k ⟧',
+      r'$\genfrac\{ \} {0pt} {} n k$': '⟦ binom[brace]: n ; k ⟧',
       r'$\genfrac{(}{)}{0pt}{}{n}{k}$': '⟦ binom: n ; k ⟧',
       r'$\genfrac{(}{)}{0pt}{0}{n}{k}$': '⟦ binom: n ; k ⟧',
       r'${n \choose k}$': '⟦ binom: n ; k ⟧',
       r'$\binom{n}{k}$': '⟦ binom: n ; k ⟧',
-      r'${n \atop k}$': '⟦ matrix: n ; k ⟧',
-      r'$\genfrac{}{}{0pt}{}{n}{k}$': '⟦ matrix: n ; k ⟧',
-      r'$\genfrac{.}{.}{0pt}{}{n}{k}$': '⟦ matrix: n ; k ⟧',
+      r'${n \atop k}$': '⟦ binom[none]: n ; k ⟧',
+      r'$\genfrac{}{}{0pt}{}{n}{k}$': '⟦ binom[none]: n ; k ⟧',
+      r'$\genfrac{.}{.}{0pt}{}{n}{k}$': '⟦ binom[none]: n ; k ⟧',
       r'$\sum_{0\le i\le m \atop 0<j<n} P(i,j)$': '∑_(0≤i≤m, 0<j<n)P(i,j)',
       r'$\sum_{\genfrac{}{}{0pt}{2}{1\le i\le n}{i\text{ odd}}} a_i$':
           '∑_(1≤i≤n, i odd)aᵢ',
@@ -40,18 +40,18 @@ void main() {
       r'$\genfrac{[}{]}{0.6pt}{0}{a}{b}$': '[(a)/(b)]',
       r'$\genfrac{}{}{}{}{a}{b}$': '(a)/(b)',
       r'$\genfrac{}{}{1pt}{1}{a}{b}$': '(a)/(b)',
-      r'$\genfrac{|}{|}{0pt}{}{n}{k}$': '⟦ vmatrix: n ; k ⟧',
-      r'$\genfrac{\|}{\|}{0pt}{}{n}{k}$': '⟦ Vmatrix: n ; k ⟧',
-      r'$\genfrac{\langle}{\rangle}{0pt}{}{n}{k}$': '⟨⟦ matrix: n ; k ⟧⟩',
-      r'$\genfrac{\lfloor}{\rfloor}{0pt}{}{n}{k}$': '⌊⟦ matrix: n ; k ⟧⌋',
-      r'$\genfrac{\{ }{.}{0pt}{}{n}{k}$': '{⟦ matrix: n ; k ⟧',
-      r'$\genfrac{\{}{\}}{0pt}{}{a;b}{c|d}$': '⟦ Bmatrix: "a;b" ; "c|d" ⟧',
-      r'$1/{n \brace k}$': '1/⟦ Bmatrix: n ; k ⟧',
-      r'${n \brace k}/\frac{a}{b}$': '⟦ Bmatrix: n ; k ⟧/((a)/(b))',
-      r'1/\genfrac{\{}{\}}{0pt}{}{n}{k}': '1/⟦ Bmatrix: n ; k ⟧',
+      r'$\genfrac{|}{|}{0pt}{}{n}{k}$': '⟦ binom[bar]: n ; k ⟧',
+      r'$\genfrac{\|}{\|}{0pt}{}{n}{k}$': '⟦ binom[dbar]: n ; k ⟧',
+      r'$\genfrac{\langle}{\rangle}{0pt}{}{n}{k}$': '⟦ binom[angle]: n ; k ⟧',
+      r'$\genfrac{\lfloor}{\rfloor}{0pt}{}{n}{k}$': '⟦ binom[floor]: n ; k ⟧',
+      r'$\genfrac{\{ }{.}{0pt}{}{n}{k}$': '⟦ binom[brace,none]: n ; k ⟧',
+      r'$\genfrac{\{}{\}}{0pt}{}{a;b}{c|d}$': '⟦ binom[brace]: "a;b" ; c|d ⟧',
+      r'$1/{n \brace k}$': '1/⟦ binom[brace]: n ; k ⟧',
+      r'${n \brace k}/\frac{a}{b}$': '⟦ binom[brace]: n ; k ⟧/((a)/(b))',
+      r'1/\genfrac{\{}{\}}{0pt}{}{n}{k}': '1/⟦ binom[brace]: n ; k ⟧',
       r'1/\genfrac{}{}{}{}{a}{b}': '1/((a)/(b))',
       r'$\genfrac{\{}{\}}{0pt}{}{\genfrac{[}{]}{0pt}{}{n}{m}}{k}$':
-          '⟦ Bmatrix: "⟦ bmatrix: n ; m ⟧" ; k ⟧',
+          '⟦ binom[brace]: ⟦ binom[bracket]: n ; m ⟧ ; k ⟧',
     };
     for (final MapEntry(key: input, value: expected) in cases.entries) {
       test(input, () {
@@ -78,30 +78,30 @@ void main() {
     );
     expect(
       convertLatex(r'$\genfrac{\{}{\}}{0pt}{}{\verb|}|}{k}$'),
-      '⟦ Bmatrix: "}" ; k ⟧',
+      '⟦ binom[brace]: "}" ; k ⟧',
     );
     // Regression: infix operators inside \genfrac numer/denom, \vert/\Vert, bare [ ].
     expect(
       convertLatex(r'$\genfrac{\{}{\}}{0pt}{}{a \over b}{c}$'),
-      '⟦ Bmatrix: (a)/(b) ; c ⟧',
+      '⟦ binom[brace]: (a)/(b) ; c ⟧',
     );
     expect(
       convertLatex(r'$\genfrac{}{}{0pt}{}{a}{b \atop c}$'),
-      '⟦ matrix: a ; "⟦ matrix: b ; c ⟧" ⟧',
+      '⟦ binom[none]: a ; ⟦ binom[none]: b ; c ⟧ ⟧',
     );
     expect(
       convertLatex(r'$\genfrac{\vert}{\vert}{0pt}{}{n}{k}$'),
-      '⟦ vmatrix: n ; k ⟧',
+      '⟦ binom[bar]: n ; k ⟧',
     );
     expect(
       convertLatex(r'$\genfrac{\Vert}{\Vert}{0pt}{}{n}{k}$'),
-      '⟦ Vmatrix: n ; k ⟧',
+      '⟦ binom[dbar]: n ; k ⟧',
     );
     expect(
       convertLatex(r'$\genfrac [ ] {0pt} {} n k$'),
-      '⟦ bmatrix: n ; k ⟧',
+      '⟦ binom[bracket]: n ; k ⟧',
     );
-    // Regression: outer cases/pmatrix/script modes must not leak into _stackTwo operands.
+    // Regression: outer cases/pmatrix/script modes must not leak into _styledBinomial operands.
     expect(
       convertLatex(
         r'$\begin{cases} \genfrac{\{}{\}}{0pt}{}{\begin{matrix}1\\2\end{matrix}}{k} & x>0 \\ 0 & x\le 0 \end{cases}$',
@@ -118,7 +118,7 @@ void main() {
       convertLatex(
         r'$\sum_{\genfrac{\{}{\}}{0pt}{}{\genfrac{}{}{0pt}{}{a}{b}}{k}} x$',
       ),
-      contains('⟦ matrix: a ; b ⟧'),
+      contains('binom[none]: a ; b'),
     );
     const unchanged = [
       r'\texttt{\genfrac{\{}{\}}{0pt}{}{n}{k}}',
@@ -148,8 +148,8 @@ void main() {
 3. 勒让德：$\genfrac{(}{)}{}{}{a}{p} \equiv a^{(p-1)/2} \pmod p$
 ''';
     final out = prepareHandwritingText(doc);
-    expect(out, contains('⟦ Bmatrix: n ; k ⟧'));
-    expect(out, contains('⟦ bmatrix: n ; k ⟧'));
+    expect(out, contains('⟦ binom[brace]: n ; k ⟧'));
+    expect(out, contains('⟦ binom[bracket]: n ; k ⟧'));
     expect(out, contains('((a)/(p))'));
     expect(out, isNot(contains(r'\genfrac')));
     expect(out, isNot(contains(r'\brace')));

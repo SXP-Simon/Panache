@@ -133,13 +133,12 @@ pub(super) fn slash_fraction(
     if token(chars[start]) && start > 0 && token(chars[start - 1]) {
         return None;
     }
-    let (numerator, slash) = operand(chars, pairs, start, syntax.slash_scripts)?;
+    let (numerator, slash) = operand(chars, pairs, start)?;
     if chars.get(slash) != Some(&'/') {
         return None;
     }
     let denominator_start = slash + 1;
-    let (mut denominator, mut end) =
-        operand(chars, pairs, denominator_start, syntax.slash_scripts)?;
+    let (mut denominator, mut end) = operand(chars, pairs, denominator_start)?;
     if chars[denominator_start] != '('
         && chars.get(end) == Some(&'(')
         && let Some(close) = pairs[end]
@@ -202,7 +201,7 @@ fn is_math_letter(c: char) -> bool {
 }
 
 fn is_prime(c: char) -> bool {
-    matches!(c, '′' | '″' | '‴' | '⁗')
+    matches!(c, '′' | '″' | '‴' | '⁗' | '‵' | '‶' | '‷')
 }
 
 fn consume_factorial(chars: &[char], start: usize) -> Option<usize> {
@@ -363,7 +362,6 @@ fn operand<'a>(
     chars: &'a [char],
     pairs: &[Option<usize>],
     start: usize,
-    _slash_scripts: SlashScripts,
 ) -> Option<(&'a [char], usize)> {
     if chars.get(start) == Some(&'(') {
         let close = pairs[start]?;

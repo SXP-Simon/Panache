@@ -970,13 +970,15 @@ String? _convertAlgorithmic(
         return null;
       }
       if (body.isEmpty) return null;
+      final isZh = RegExp(r'[\u4e00-\u9fff]').hasMatch(stripped);
       final label = switch (name.toLowerCase()) {
-        'require' => 'Require',
-        'ensure' => 'Ensure',
-        'input' => 'Input',
-        _ => 'Output',
+        'require' => isZh ? '前置条件' : 'Require',
+        'ensure' => isZh ? '后置条件' : 'Ensure',
+        'input' => isZh ? '输入' : 'Input',
+        _ => isZh ? '输出' : 'Output',
       };
-      if (!emit('$label: $body', numbered: false, indent: 0, comment: comment)) {
+      final sep = isZh ? '：' : ': ';
+      if (!emit('$label$sep$body', numbered: false, indent: 0, comment: comment)) {
         return null;
       }
       i = next?.start ?? stripped.length;

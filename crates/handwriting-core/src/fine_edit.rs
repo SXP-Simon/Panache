@@ -415,7 +415,32 @@ impl LayoutVersion {
         }
         if text.contains(['ℂ', 'ℍ', 'ℕ', 'ℙ', 'ℚ', 'ℝ', 'ℤ'])
             || escaped(&["2102", "210d", "2115", "2119", "211a", "211d", "2124"])
+            || text.chars().any(|c| {
+                crate::fonts::CALLIGRAPHIC_CAPITALS.contains(c)
+                    || crate::fonts::BLACKBOARD_CAPITALS.contains(c)
+                    || crate::fonts::FRAKTUR_LETTERS.contains(c)
+            })
+            || text.contains(['∑', 'Σ', '∏', '∫', '∬', '∭', '∮', '∲', '∳', '∞'])
+            || escaped(&[
+                "212c", "2130", "2131", "210b", "2110", "2112", "2133", "211b", "212d", "210c",
+                "2111", "211c", "2128", "2211", "03a3", "220f", "222b", "222c", "222d", "222e",
+                "2232", "2233", "221e",
+            ])
         {
+            edition = edition.with_feature(Self::Fine30);
+        }
+        if text.contains([
+            '⨌', '⦵', '⟮', '⟯', '⎰', '⎱', '□', '■', '◊', '▹', '∠', '‖', '∥', '≢', '∷', '∴', '∵',
+            '∝', '≃', '≅', '⪯', '⪰', '≪', '≫', '⋮', '⋯', '↑', '↓', '↕', '⇑', '⇓', '⇕', '↤', '⟻',
+            '⟵', '⟶', '⟷', '⟸', '⟹', '⟺', '‰', '‱', '†', '‡', '℃', '℉', '⋀', '⋁', '\u{030a}',
+            '\u{20db}', '\u{20dc}', '\u{20e1}', '\u{0332}',
+        ]) || escaped(&[
+            "2a0c", "29b5", "27ee", "27ef", "23b0", "23b1", "25a1", "25a0", "25ca", "25b9", "2220",
+            "2016", "2225", "2262", "2237", "2234", "2235", "221d", "2243", "2245", "2aaf", "2ab0",
+            "226a", "226b", "22ee", "22ef", "2191", "2193", "2195", "21d1", "21d3", "21d5", "21a4",
+            "27fb", "27f5", "27f6", "27f7", "27f8", "27f9", "27fa", "2030", "2031", "2020", "2021",
+            "2103", "2109", "22c0", "22c1", "030a", "20db", "20dc", "20e1", "0332",
+        ]) {
             edition = edition.with_feature(Self::Fine30);
         }
         let may_have_shapes = text.contains(crate::text::circuit::BEGIN)
@@ -444,8 +469,10 @@ impl LayoutVersion {
                     || text.contains("below")
                     || text.contains('=')));
         let check_descender = may_have_descender_superscript(text);
-        let may_have_prime_script = (text.contains(['\'', '′', '″', '‴', '⁗'])
-            || escaped(&["0027", "2032", "2033", "2034", "2057"]))
+        let may_have_prime_script = (text.contains(['\'', '′', '″', '‴', '⁗', '‵', '‶', '‷'])
+            || escaped(&[
+                "0027", "2032", "2033", "2034", "2057", "2035", "2036", "2037",
+            ]))
             && (text.contains(['_', '^'])
                 || text
                     .chars()
@@ -476,8 +503,20 @@ impl LayoutVersion {
                             Node::Table(t) => {
                                 t.rows.iter().flatten().map(|c| count_circuits(c)).sum()
                             }
-                            Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
-                                count_circuits(a) + count_circuits(b)
+                            Node::Fraction(a, b)
+                            | Node::Radical(a, b)
+                            | Node::Binomial(a, b)
+                            | Node::StyledBinomial {
+                                upper: a, lower: b, ..
+                            } => count_circuits(a) + count_circuits(b),
+                            Node::InferenceRule(r) => {
+                                r.premises.iter().map(|p| count_circuits(p)).sum::<usize>()
+                                    + count_circuits(&r.conclusion)
+                                    + count_circuits(&r.left)
+                                    + count_circuits(&r.right)
+                            }
+                            Node::VerticalArrow(va) => {
+                                count_circuits(&va.left) + count_circuits(&va.right)
                             }
                             Node::Accent(body, _)
                             | Node::Boxed { body, .. }
@@ -866,7 +905,8 @@ fn cancel_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
         self as parser, BinomSyntax, CancelSyntax, EvalSyntax, Node, RootSyntax, SlashScripts,
     };
     let escaped = text.contains('⟦') && text.contains(r"\u");
-    let candidate = escaped || text.contains("cancel");
+    let candidate =
+        escaped || text.contains("cancel") || text.contains("infer") || text.contains("varrow");
     (candidate
         && nodes
             != parser::parse_with_syntax(
@@ -879,7 +919,10 @@ fn cancel_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
             ))
         || nodes.iter().any(|node| match node {
             Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
-                (label.contains("cancel") || (label.contains('⟦') && label.contains(r"\u")))
+                (label.contains("cancel")
+                    || label.contains("infer")
+                    || label.contains("varrow")
+                    || (label.contains('⟦') && label.contains(r"\u")))
                     && parser::parse(label)
                         != parser::parse_with_syntax(
                             label,
@@ -897,8 +940,20 @@ fn cancel_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
 fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
     use crate::text::{Node, TableKind};
     nodes.iter().any(|node| match node {
-        Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
-            neat || contains_written_math(a, neat) || contains_written_math(b, neat)
+        Node::Fraction(a, b)
+        | Node::Radical(a, b)
+        | Node::Binomial(a, b)
+        | Node::StyledBinomial {
+            upper: a, lower: b, ..
+        } => neat || contains_written_math(a, neat) || contains_written_math(b, neat),
+        Node::InferenceRule(r) => {
+            neat || r.premises.iter().any(|p| contains_written_math(p, neat))
+                || contains_written_math(&r.conclusion, neat)
+                || contains_written_math(&r.left, neat)
+                || contains_written_math(&r.right, neat)
+        }
+        Node::VerticalArrow(va) => {
+            contains_written_math(&va.left, neat) || contains_written_math(&va.right, neat)
         }
         Node::Table(table) => {
             !matches!(table.kind, TableKind::Grid | TableKind::Matrix)
@@ -1008,6 +1063,20 @@ fn contains_consecutive_scripts(nodes: &[crate::text::Node]) -> bool {
             .iter()
             .flatten()
             .any(|cell| contains_consecutive_scripts(cell)),
+        Node::StyledBinomial { upper, lower, .. } => {
+            contains_consecutive_scripts(upper) || contains_consecutive_scripts(lower)
+        }
+        Node::InferenceRule(rule) => {
+            rule.premises
+                .iter()
+                .any(|p| contains_consecutive_scripts(p))
+                || contains_consecutive_scripts(&rule.conclusion)
+                || contains_consecutive_scripts(&rule.left)
+                || contains_consecutive_scripts(&rule.right)
+        }
+        Node::VerticalArrow(arrow) => {
+            contains_consecutive_scripts(&arrow.left) || contains_consecutive_scripts(&arrow.right)
+        }
         Node::Circuit(circuit) => circuit_labels(circuit)
             .any(|label| contains_consecutive_scripts(&crate::text::parse(label))),
         _ => false,
@@ -1072,6 +1141,21 @@ fn contains_descender_superscript(nodes: &[crate::text::Node]) -> bool {
             .iter()
             .flatten()
             .any(|cell| contains_descender_superscript(cell)),
+        Node::StyledBinomial { upper, lower, .. } => {
+            contains_descender_superscript(upper) || contains_descender_superscript(lower)
+        }
+        Node::InferenceRule(rule) => {
+            rule.premises
+                .iter()
+                .any(|p| contains_descender_superscript(p))
+                || contains_descender_superscript(&rule.conclusion)
+                || contains_descender_superscript(&rule.left)
+                || contains_descender_superscript(&rule.right)
+        }
+        Node::VerticalArrow(arrow) => {
+            contains_descender_superscript(&arrow.left)
+                || contains_descender_superscript(&arrow.right)
+        }
         Node::Circuit(circuit) => circuit_labels(circuit)
             .any(|label| contains_descender_superscript(&crate::text::parse(label))),
         _ => false,
@@ -1129,6 +1213,18 @@ fn contains_prime_script(nodes: &[crate::text::Node]) -> bool {
                 .iter()
                 .flatten()
                 .any(|cell| contains_prime_script(cell)),
+            Node::StyledBinomial { upper, lower, .. } => {
+                contains_prime_script(upper) || contains_prime_script(lower)
+            }
+            Node::InferenceRule(rule) => {
+                rule.premises.iter().any(|p| contains_prime_script(p))
+                    || contains_prime_script(&rule.conclusion)
+                    || contains_prime_script(&rule.left)
+                    || contains_prime_script(&rule.right)
+            }
+            Node::VerticalArrow(arrow) => {
+                contains_prime_script(&arrow.left) || contains_prime_script(&arrow.right)
+            }
             Node::Circuit(circuit) => circuit_labels(circuit)
                 .any(|label| contains_prime_script(&crate::text::parse(label))),
             _ => false,
@@ -1194,6 +1290,21 @@ fn contains_baseline_aligned_matrix(nodes: &[crate::text::Node]) -> bool {
                 || contains_baseline_aligned_matrix(lower)
                 || contains_baseline_aligned_matrix(upper)
         }
+        Node::StyledBinomial { upper, lower, .. } => {
+            contains_baseline_aligned_matrix(upper) || contains_baseline_aligned_matrix(lower)
+        }
+        Node::InferenceRule(rule) => {
+            rule.premises
+                .iter()
+                .any(|p| contains_baseline_aligned_matrix(p))
+                || contains_baseline_aligned_matrix(&rule.conclusion)
+                || contains_baseline_aligned_matrix(&rule.left)
+                || contains_baseline_aligned_matrix(&rule.right)
+        }
+        Node::VerticalArrow(arrow) => {
+            contains_baseline_aligned_matrix(&arrow.left)
+                || contains_baseline_aligned_matrix(&arrow.right)
+        }
         Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
             label.contains('⟦') && contains_baseline_aligned_matrix(&crate::text::parse(label))
         }),
@@ -1204,7 +1315,12 @@ fn contains_baseline_aligned_matrix(nodes: &[crate::text::Node]) -> bool {
 fn contains_fine30_structure(nodes: &[crate::text::Node]) -> bool {
     use crate::text::Node;
     nodes.iter().any(|node| match node {
-        Node::HorizontalBrace { .. } | Node::EvalBar { .. } | Node::Binomial(..) => true,
+        Node::HorizontalBrace { .. }
+        | Node::EvalBar { .. }
+        | Node::Binomial(..)
+        | Node::StyledBinomial { .. }
+        | Node::InferenceRule(_)
+        | Node::VerticalArrow(_) => true,
         Node::Table(table) => table
             .rows
             .iter()
@@ -3517,10 +3633,10 @@ mod layout_version_tests {
     #[test]
     fn integrals_select_fine29_and_preserve_saved_keys() {
         use LayoutVersion::*;
-        let symbols = [
-            '∯', '∰', '∲', '∳', '℘', 'ℜ', 'ℑ', 'ℶ', 'ℷ', 'ℸ', '∟', '⊿', '⊶', '⊷', '⊸', '⊹', '⋰',
-            '⋱',
+        let fine29_symbols = [
+            '∯', '∰', '℘', 'ℶ', 'ℷ', 'ℸ', '∟', '⊿', '⊶', '⊷', '⊸', '⊹', '⋰', '⋱',
         ];
+        let promoted_symbols = ['∲', '∳', 'ℜ', 'ℑ'];
         for style in [
             crate::MathWritingStyle::Neat,
             crate::MathWritingStyle::Loose,
@@ -3530,18 +3646,36 @@ mod layout_version_tests {
                 math_writing_style: style,
                 ..Parameters::default()
             };
-            for c in symbols {
+            for c in fine29_symbols {
                 let text = format!("a {c} b");
                 assert!(
                     LayoutVersion::for_document(&text, &p) == Fine29,
                     "{style:?} {c}"
                 );
             }
+            for c in promoted_symbols {
+                let text = format!("a {c} b");
+                assert!(
+                    LayoutVersion::for_document(&text, &p) == Fine30,
+                    "{style:?} {c} should now select Fine30"
+                );
+                let saved_f29 = layout_key(&text, &p, Fine29.prefix());
+                let with_saved = Parameters {
+                    fine_edits: Some(Adjustments {
+                        key: saved_f29.clone(),
+                        glyphs: vec![],
+                    }),
+                    ..p.clone()
+                };
+                assert!(
+                    LayoutVersion::for_document(&text, &with_saved) == Fine29,
+                    "{style:?} {c} must still replay saved Fine29 keys"
+                );
+                assert_eq!(document_key(&text, &with_saved), saved_f29);
+            }
             for escaped in [
                 r#"⟦ matrix: "\u222F" ; "\u2230" ⟧"#,
-                r#"⟦ matrix: "\u2232" ; "\u2233" ⟧"#,
-                r#"⟦ matrix: "\u2118" ; "\u211C" ⟧"#,
-                r#"⟦ matrix: "\u2111" ; "\u2136" ⟧"#,
+                r#"⟦ matrix: "\u2118" ; "\u2136" ⟧"#,
                 r#"⟦ matrix: "\u2137" ; "\u2138" ⟧"#,
                 r#"⟦ matrix: "\u221F" ; "\u22BF" ⟧"#,
                 r#"⟦ matrix: "\u22B6" ; "\u22B7" ⟧"#,
@@ -3550,6 +3684,15 @@ mod layout_version_tests {
             ] {
                 assert!(
                     LayoutVersion::for_document(escaped, &p) == Fine29,
+                    "{style:?} {escaped}"
+                );
+            }
+            for escaped in [
+                r#"⟦ matrix: "\u2232" ; "\u2233" ⟧"#,
+                r#"⟦ matrix: "\u211C" ; "\u2111" ⟧"#,
+            ] {
+                assert!(
+                    LayoutVersion::for_document(escaped, &p) == Fine30,
                     "{style:?} {escaped}"
                 );
             }

@@ -738,7 +738,12 @@ String _guardOperatorNameArguments(String source, [int depth = 0]) {
   return out.toString();
 }
 
-String? _zeroArgCourseMacro(String source, String name, int end) =>
+String? _zeroArgCourseMacro(
+  String source,
+  String name,
+  int end, {
+  bool forPreview = false,
+}) =>
     switch (name) {
       'ointclockwise' || 'varointclockwise' =>
         _limitsAfterOp.matchAsPrefix(source, end) != null
@@ -752,11 +757,16 @@ String? _zeroArgCourseMacro(String source, String name, int end) =>
             : _scriptAfterOp.matchAsPrefix(source, end) != null
             ? r'\mathop{∳}\nolimits'
             : r'{\mathop{∳}\nolimits}',
-      'iiiint' =>
-        _limitsAfterOp.matchAsPrefix(source, end) != null ||
-                _scriptAfterOp.matchAsPrefix(source, end) != null
-            ? r'\iint\!\iint'
-            : r'{\iint\!\iint}',
+      'iiiint' => forPreview
+          ? (_limitsAfterOp.matchAsPrefix(source, end) != null ||
+                  _scriptAfterOp.matchAsPrefix(source, end) != null
+              ? r'\iint\!\iint'
+              : r'{\iint\!\iint}')
+          : (_limitsAfterOp.matchAsPrefix(source, end) != null
+              ? r'\mathop{⨌}'
+              : _scriptAfterOp.matchAsPrefix(source, end) != null
+              ? r'\mathop{⨌}\nolimits'
+              : r'{\mathop{⨌}\nolimits}'),
       'idotsint' =>
         _limitsAfterOp.matchAsPrefix(source, end) != null ||
                 _scriptAfterOp.matchAsPrefix(source, end) != null
@@ -791,6 +801,7 @@ String? _zeroArgCourseMacro(String source, String name, int end) =>
       'textdegree' => r'{\degree}',
       'perthousand' || 'permil' || 'textperthousand' => r'{\text{‰}}',
       'plimsoll' || 'standardstate' => r'{\ominus}',
+      'stst' => forPreview ? r'{\ominus}' : '{⦵}',
       'mapsfrom' || 'longmapsfrom' => '{↤}',
       'leftsquigarrow' => '{⇜}',
       'ncong' => r'{\not\cong}',
@@ -953,8 +964,8 @@ String _normalizeCourseLatex(
       source = derivation;
     }
     source = normalizeTensorLatex(source);
-    source = normalizeInferenceLatex(source);
-    source = normalizeCommutativeDiagramLatex(source);
+    source = normalizeInferenceLatex(source, forPreview: forPreview);
+    source = normalizeCommutativeDiagramLatex(source, forPreview: forPreview);
     final hasDerivative = hasDerivativeLatexCommand(source);
     if (!(hasDerivative && tryNormalizeDerivativeLatex(source) == null)) {
       if (hasActivePhysicsLatexCommand(source)) {
@@ -1079,8 +1090,9 @@ String _normalizeCourseLatex(
           !RegExp(
             r'^(?:\\\\|(?<!\\)\\cr(?![A-Za-z])|\\end\{|\}|&)',
           ).hasMatch(afterTail);
+      final tagGap = forPreview ? r'\quad ' : '\\text{\u3000\u3000}';
       out.write(
-        '${hasBefore && !alreadySpaced ? r'\quad ' : ''}$renderedTag${hasAfter ? r'\quad ' : ''}',
+        '${hasBefore && !alreadySpaced ? tagGap : ''}$renderedTag${hasAfter ? tagGap : ''}',
       );
       cursor = tagArg.end;
       continue;
@@ -1397,7 +1409,12 @@ String _normalizeCourseLatex(
       cursor = arg.end;
       continue;
     }
-    final zeroArg = _zeroArgCourseMacro(source, name, end);
+    final zeroArg = _zeroArgCourseMacro(
+      source,
+      name,
+      end,
+      forPreview: forPreview,
+    );
     if (zeroArg != null) {
       out.write(zeroArg);
       cursor = end;
@@ -1936,7 +1953,7 @@ bool _hasTopLevelAdditiveOp(String inner) {
   final opTex = switch (opName) {
     'ointclockwise' || 'varointclockwise' => r'\mathop{∲}',
     'ointctrclockwise' || 'varointctrclockwise' => r'\mathop{∳}',
-    'iiiint' => r'\iint\!\iint',
+    'iiiint' => forPreview ? r'\iint\!\iint' : r'\mathop{⨌}',
     'idotsint' => r'\int\!\cdots\!\int',
     _ => '\\$opName',
   };
@@ -1947,7 +1964,7 @@ bool _hasTopLevelAdditiveOp(String inner) {
   final String text;
   if (preNorm.isEmpty && postNorm.isEmpty) {
     text =
-        _zeroArgCourseMacro(source, opName, opEnd) ??
+        _zeroArgCourseMacro(source, opName, opEnd, forPreview: forPreview) ??
         (hasTrailing ? opTex : '{$opTex}');
   } else if (preNorm.isEmpty) {
     final core = '\\mathop{{{$opTex}$postNorm}}';

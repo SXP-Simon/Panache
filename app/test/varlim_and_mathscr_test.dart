@@ -19,13 +19,13 @@ void main() {
       r'$\varliminf\limits_{n}^{2}$':
           '⟦ stack: (lim)\u0332 ; above=2 ; below=n ⟧',
       r'$\varinjlim\limits_{i\in I} M_i$':
-          '⟦ stack: lim_(→) ; below=i∈I ⟧Mᵢ',
+          '⟦ stack: ⟦ stack: lim ; below=→ ⟧ ; below=i∈I ⟧Mᵢ',
       r'$\varinjlim\limits_{i}^{2}$':
-          '⟦ stack: lim_(→) ; above=2 ; below=i ⟧',
-      r'$\varinjlim_{i} M_i$': 'lim_(→)ᵢMᵢ',
-      r'$\varprojlim_{n} G_n$': 'lim_(←)ₙGₙ',
-      r'$$\varinjlim_{i\in I} M_i$$': 'lim_(→)_(i∈I)Mᵢ',
-      r'$\varprojlim \mathbb{Z}/p^n\mathbb{Z}$': 'lim_(←)ℤ/pⁿℤ',
+          '⟦ stack: ⟦ stack: lim ; below=→ ⟧ ; above=2 ; below=i ⟧',
+      r'$\varinjlim_{i} M_i$': '⟦ stack: lim ; below=→ ⟧ᵢMᵢ',
+      r'$\varprojlim_{n} G_n$': '⟦ stack: lim ; below=← ⟧ₙGₙ',
+      r'$$\varinjlim_{i\in I} M_i$$': '⟦ stack: lim ; below=→ ⟧_(i∈I)Mᵢ',
+      r'$\varprojlim \mathbb{Z}/p^n\mathbb{Z}$': '⟦ stack: lim ; below=← ⟧ℤ/pⁿℤ',
       r'$\injlim_{i} M_i$': 'inj limᵢMᵢ',
       r'$\projlim_{n} G_n$': 'proj limₙGₙ',
       r'\varliminf_{n\to\infty} x_n': '(lim)\u0332_(n→∞)xₙ',
@@ -102,7 +102,7 @@ $\mathscr{L}\{f(t)\} = F(s)$。
       out,
       '实分析与同调代数：\n'
       '(lim)\u0332_(n→∞)Eₙ⊂(lim)\u0304_(n→∞)Eₙ，\n'
-      'lim_(→)ᵢMᵢ，lim_(←)ₙℤ/pⁿℤ，\n'
+      '⟦ stack: lim ; below=→ ⟧ᵢMᵢ，⟦ stack: lim ; below=← ⟧ₙℤ/pⁿℤ，\n'
       'ℒ{f(t)}=F(s)。',
     );
 

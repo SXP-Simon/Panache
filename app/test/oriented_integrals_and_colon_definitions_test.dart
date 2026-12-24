@@ -15,9 +15,9 @@ void main() {
     r'$\varointclockwise f(z)\,dz$': '∲f(z) dz',
     r'$\ointctrclockwise_{\partial D}^2 f(z)\,dz$': '∳_(∂D)²f(z) dz',
     r'$\varointctrclockwise_C g(z)\,dz$': '∳_(C)g(z) dz',
-    r'$\iiiint_\Omega \mathcal{L}\,d^4x$': '∬∬_(Ω)ℒ d⁴x',
-    r'$\iiiint\limits_\Omega f\,d^4x$': '∬∬_(Ω)f d⁴x',
-    r'$\iiiint f\,d^4x$': '∬∬f d⁴x',
+    r'$\iiiint_\Omega \mathcal{L}\,d^4x$': '⨌_(Ω)ℒ d⁴x',
+    r'$\iiiint\limits_\Omega f\,d^4x$': '⟦ stack: ⨌ ; below=Ω ⟧f d⁴x',
+    r'$\iiiint f\,d^4x$': '⨌f d⁴x',
     r'$\idotsint_D f\,dx$': '∫···∫_(D)f dx',
     r'$\idotsint\limits_D f\,dx$': '∫···∫_(D)f dx',
     r'$\idotsint f\,dx$': '∫···∫f dx',
@@ -85,7 +85,7 @@ void main() {
       (r'$\overset{?}\coloneq$', '⟦ stack: ≔ ; above=? ⟧', true),
       (r'$\overset{?}\Coloneqq$', '⟦ stack: "∷=" ; above=? ⟧', true),
       (r'$\overset{?}\corresponds$', '⟦ stack: ≙ ; above=? ⟧', true),
-      (r'$\overset{?}\iiiint$', '⟦ stack: ∬∬ ; above=? ⟧', true),
+      (r'$\overset{?}\iiiint$', '⟦ stack: ⨌ ; above=? ⟧', true),
     ]) {
       final out = prepareHandwritingText(input);
       expect(out, expected, reason: input);
@@ -94,6 +94,10 @@ void main() {
       }
       expect(findUnconvertedTexSpans(out), isEmpty);
     }
+
+    // \stst 标准态符号（纸张使用 ⦵，预览回退 \ominus）
+    expect(prepareHandwritingText(r'$H^\stst$'), 'H^(⦵)');
+    expect(prepareFormulaForPreview(r'H^\stst'), r'H^{\ominus}');
 
     // Bare mixed prose lines (preserve prose space after bare converted operator tokens)
     for (final (input, expected) in [
@@ -106,7 +110,7 @@ void main() {
         r'柯西 \ointctrclockwise_{\partial D}^2 f(z)\,dz',
         '柯西 ∳_(∂D)² f(z) dz',
       ),
-      (r'四重 \iiiint_\Omega f\,d^4x', '四重 ∬∬_(Ω) f d⁴x'),
+      (r'四重 \iiiint_\Omega f\,d^4x', '四重 ⨌_(Ω) f d⁴x'),
       (r'多重 \idotsint\limits_D f\,dx', '多重 ∫···∫_(D) f dx'),
       (r'定义 u \coloneq v，且 a \Coloneqq b', '定义 u ≔ v，且 a ∷= b'),
       (r'对应 \hat{H} \corresponds E', '对应 Ĥ ≙ E'),

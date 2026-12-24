@@ -201,6 +201,7 @@ impl<'a> Glyphs<'a> {
         self.pen.variable_contact = version >= crate::fine_edit::LayoutVersion::Fine17;
         self.pen.legacy_shaped_strokes = version == crate::fine_edit::LayoutVersion::Fine11
             && self.math_writing_style == crate::MathWritingStyle::Loose;
+        self.written_fine30 = version >= crate::fine_edit::LayoutVersion::Fine30;
     }
     pub fn with_parameters(book: &'a FontBook, p: &Parameters) -> Result<Self> {
         let mut glyphs = Self::new(book);
@@ -443,6 +444,14 @@ impl<'a> Glyphs<'a> {
             Node::Fraction(num, den) => self.fraction(num, den, size, depth),
             Node::Radical(body, index) => self.radical(body, index, size, depth),
             Node::Binomial(upper, lower) => self.binomial(upper, lower, size, depth),
+            Node::StyledBinomial {
+                upper,
+                lower,
+                left,
+                right,
+            } => self.styled_binomial(upper, lower, *left, *right, size, depth),
+            Node::InferenceRule(rule) => self.inference_rule(rule, size, depth),
+            Node::VerticalArrow(va) => Ok(self.vertical_arrow_with_shaft(va, size, depth)?.0),
             Node::Scripts { upper, lower } => {
                 let base = self.glyph('x', size)?;
                 self.scripts(upper, lower, size, &base, depth)
@@ -469,6 +478,242 @@ impl<'a> Glyphs<'a> {
                     };
                     (0, span - 1, y)
                 };
+                if self.written_fine30 {
+                    let stroke = self.pen.thickness(size);
+                    let loose = self.math_writing_style == crate::MathWritingStyle::Loose;
+                    let gesture = loose.then(|| self.symbol_gesture(*mark));
+                    let seed = self.pen.seed
+                        ^ u64::from(*mark)
+                        ^ u64::from(gesture.map_or(0, |g| g.hand)).wrapping_mul(0x9e37);
+                    let mut lf = left as f32;
+                    let mut rf = right as f32;
+                    if "\u{0302}\u{0303}\u{20d7}\u{20d6}\u{20e1}\u{0306}\u{0301}\u{0300}\u{030c}"
+                        .contains(*mark)
+                    {
+                        let extra = (size * 0.34 - (rf - lf)).max(0.);
+                        lf -= extra * 0.5;
+                        rf += extra * 0.5;
+                    }
+                    let cf = (lf + rf) * 0.5;
+                    let mut yf = y as f32;
+                    let span = (rf - lf).max(4.);
+                    let bowed = |p0: (f32, f32), p1: (f32, f32), bend: f32| -> Vec<(f32, f32)> {
+                        let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
+                        let len = dx.hypot(dy).max(1.);
+                        pen::quad_curve(
+                            p0,
+                            (
+                                (p0.0 + p1.0) * 0.5 - dy / len * bend,
+                                (p0.1 + p1.1) * 0.5 + dx / len * bend,
+                            ),
+                            p1,
+                            8,
+                        )
+                    };
+                    let dot_shift = if body.ink && *mark != '\u{0332}' {
+                        (self.pen.slant() * (body.bottom() - body.top) as f32 * 0.16)
+                            .clamp(0., size * 0.12)
+                    } else {
+                        0.
+                    };
+                    let mut paths: Vec<Vec<(f32, f32)>> = Vec::new();
+                    match mark {
+                        '\u{0302}' => {
+                            let h = (size * 0.12).max(3.0);
+                            let mut hat = bowed((lf, yf), (cf, yf - h), -h * 0.14);
+                            hat.extend(
+                                bowed((cf, yf - h), (rf, yf + h * 0.06), h * 0.12)
+                                    .into_iter()
+                                    .skip(1),
+                            );
+                            paths.push(hat);
+                        }
+                        '\u{20d7}' => {
+                            let arrow = (size * 0.12).max(3.0);
+                            yf -= arrow;
+                            paths.push(bowed((lf, yf + arrow * 0.06), (rf, yf), -arrow * 0.10));
+                            let mut head =
+                                bowed((rf - arrow, yf - arrow * 0.85), (rf, yf), arrow * 0.10);
+                            head.extend(
+                                bowed(
+                                    (rf, yf),
+                                    (rf - arrow * 0.94, yf + arrow * 0.82),
+                                    -arrow * 0.08,
+                                )
+                                .into_iter()
+                                .skip(1),
+                            );
+                            paths.push(head);
+                        }
+                        '\u{20d6}' => {
+                            let arrow = (size * 0.12).max(3.0);
+                            yf -= arrow;
+                            paths.push(bowed((lf, yf), (rf, yf + arrow * 0.06), -arrow * 0.10));
+                            let mut head =
+                                bowed((lf + arrow, yf - arrow * 0.85), (lf, yf), -arrow * 0.10);
+                            head.extend(
+                                bowed(
+                                    (lf, yf),
+                                    (lf + arrow * 0.94, yf + arrow * 0.82),
+                                    arrow * 0.08,
+                                )
+                                .into_iter()
+                                .skip(1),
+                            );
+                            paths.push(head);
+                        }
+                        '\u{20e1}' => {
+                            let arrow = (size * 0.12).max(3.0);
+                            let extra = (arrow * 3.0 - (rf - lf)).max(0.);
+                            lf -= extra * 0.5;
+                            rf += extra * 0.5;
+                            yf -= arrow;
+                            paths.push(bowed(
+                                (lf, yf + arrow * 0.04),
+                                (rf, yf - arrow * 0.03),
+                                -arrow * 0.09,
+                            ));
+                            let mut lh =
+                                bowed((lf + arrow, yf - arrow * 0.82), (lf, yf), -arrow * 0.08);
+                            lh.extend(
+                                bowed(
+                                    (lf, yf),
+                                    (lf + arrow * 0.94, yf + arrow * 0.82),
+                                    arrow * 0.08,
+                                )
+                                .into_iter()
+                                .skip(1),
+                            );
+                            paths.push(lh);
+                            let mut rh =
+                                bowed((rf - arrow, yf - arrow * 0.82), (rf, yf), arrow * 0.08);
+                            rh.extend(
+                                bowed(
+                                    (rf, yf),
+                                    (rf - arrow * 0.94, yf + arrow * 0.82),
+                                    -arrow * 0.08,
+                                )
+                                .into_iter()
+                                .skip(1),
+                            );
+                            paths.push(rh);
+                        }
+                        '\u{0307}' | '\u{0308}' => {
+                            let sep = if *mark == '\u{0308}' {
+                                (size * 0.10).max(stroke * 1.45 + 1.8)
+                            } else {
+                                0.
+                            };
+                            let d = (stroke * 0.42).max(0.45);
+                            let xs: &[f32] = if *mark == '\u{0308}' {
+                                &[cf + dot_shift - sep, cf + dot_shift + sep]
+                            } else {
+                                &[cf + dot_shift]
+                            };
+                            for &x in xs {
+                                paths.push(vec![(x - d, yf + d * 0.3), (x + d, yf - d * 0.3)]);
+                            }
+                        }
+                        '\u{20db}' | '\u{20dc}' => {
+                            let count = if *mark == '\u{20dc}' { 4 } else { 3 };
+                            let step = (size * 0.16).max(stroke + 4.0);
+                            let start = cf + dot_shift - ((count - 1) as f32 * step) * 0.5;
+                            let d = (stroke * 0.42).max(0.45);
+                            for k in 0..count {
+                                let x = start + k as f32 * step;
+                                let dy = if k % 2 == 0 { 0. } else { -stroke * 0.18 };
+                                paths.push(vec![
+                                    (x - d, yf + dy + d * 0.3),
+                                    (x + d, yf + dy - d * 0.3),
+                                ]);
+                            }
+                        }
+                        '\u{030a}' => {
+                            let r = (size * 0.095).max(stroke + 2.1);
+                            let cy = yf - r;
+                            paths.push(pen::freehand_loop(
+                                cf + dot_shift * 0.4,
+                                cy,
+                                r,
+                                r * 0.94,
+                                -0.05,
+                                0.14,
+                                seed,
+                                20,
+                            ));
+                        }
+                        '\u{0303}' => {
+                            let amp = (size * 0.058).clamp(1.6, 3.8);
+                            paths.push(
+                                (0..=16)
+                                    .map(|i| {
+                                        let t = i as f32 / 16.;
+                                        let x = lf + span * t;
+                                        let wave = (t * std::f32::consts::TAU).sin() * amp;
+                                        (x, yf - wave - t * amp * 0.18)
+                                    })
+                                    .collect(),
+                            );
+                        }
+                        '\u{030c}' => {
+                            let h = (size * 0.10).max(2.6);
+                            let mut caron = bowed((lf, yf - h), (cf, yf), h * 0.14);
+                            caron.extend(
+                                bowed((cf, yf), (rf, yf - h * 0.96), -h * 0.12)
+                                    .into_iter()
+                                    .skip(1),
+                            );
+                            paths.push(caron);
+                        }
+                        '\u{0306}' => {
+                            let h = (size * 0.10).max(2.6);
+                            paths.push(pen::quad_curve(
+                                (lf, yf - h),
+                                (cf, yf + h * 0.8),
+                                (rf, yf - h * 0.95),
+                                14,
+                            ));
+                        }
+                        '\u{0301}' => {
+                            let h = (size * 0.13).max(4.0);
+                            paths.push(bowed(
+                                (cf - h * 0.4, yf),
+                                (cf + h * 0.6, yf - h),
+                                -h * 0.12,
+                            ));
+                        }
+                        '\u{0300}' => {
+                            let h = (size * 0.13).max(4.0);
+                            paths.push(bowed((cf - h * 0.4, yf - h), (cf + h * 0.6, yf), h * 0.12));
+                        }
+                        _ => {
+                            // Overline / underline: keep gentle organic bow without losing leading/trailing space width.
+                            let bend = (size * 0.015).clamp(0.3, 1.4);
+                            let y_end = if *mark == '\u{0332}' {
+                                yf + (span * 0.008).min(1.0)
+                            } else {
+                                yf - (span * 0.008).min(1.0)
+                            };
+                            paths.push(bowed((lf, yf), (rf, y_end), -bend));
+                        }
+                    }
+                    let accent_glyph =
+                        self.pen
+                            .draw_contact(stroke, body.advance, &paths, gesture)?;
+                    let shift = if matches!(
+                        *mark,
+                        '\u{030a}' | '\u{20db}' | '\u{20dc}' | '\u{20d6}' | '\u{20e1}'
+                    ) {
+                        (-accent_glyph.left).max(0)
+                    } else {
+                        0
+                    };
+                    return Self::compose(
+                        body.advance + shift as f32,
+                        vec![(body, shift, 0), (accent_glyph, shift, 0)],
+                        vec![],
+                    );
+                }
                 let center = (left + right) / 2;
                 let mut paths = Vec::new();
                 if "\u{0302}\u{0303}\u{20d7}\u{20d6}\u{20e1}\u{0306}\u{0301}\u{0300}\u{030c}"

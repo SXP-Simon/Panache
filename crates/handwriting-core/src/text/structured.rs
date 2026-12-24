@@ -40,6 +40,91 @@ pub enum CancelStyle {
     Cross,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InferBarStyle {
+    Single,
+    Double,
+    None,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct InferenceRule {
+    pub premises: Vec<Vec<Node>>,
+    pub conclusion: Vec<Node>,
+    pub left: Vec<Node>,
+    pub right: Vec<Node>,
+    pub bar: InferBarStyle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerticalArrowKind {
+    Down,
+    Up,
+    UpDown,
+    DoubleDown,
+    DoubleUp,
+    DoubleUpDown,
+    Equal,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct VerticalArrow {
+    pub kind: VerticalArrowKind,
+    pub left: Vec<Node>,
+    pub right: Vec<Node>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinomDelimiter {
+    None,
+    Paren,
+    Bracket,
+    Brace,
+    Bar,
+    DoubleBar,
+    Angle,
+    Floor,
+    Ceiling,
+}
+
+fn parse_binom_delim(token: &str) -> Option<BinomDelimiter> {
+    match token.trim() {
+        "none" => Some(BinomDelimiter::None),
+        "paren" => Some(BinomDelimiter::Paren),
+        "bracket" => Some(BinomDelimiter::Bracket),
+        "brace" => Some(BinomDelimiter::Brace),
+        "bar" => Some(BinomDelimiter::Bar),
+        "dbar" => Some(BinomDelimiter::DoubleBar),
+        "angle" => Some(BinomDelimiter::Angle),
+        "floor" => Some(BinomDelimiter::Floor),
+        "ceil" => Some(BinomDelimiter::Ceiling),
+        _ => None,
+    }
+}
+
+fn parse_binom_header(source: &[char]) -> Option<(BinomDelimiter, BinomDelimiter, &[char])> {
+    let prefix = "binom[";
+    if !source
+        .get(..prefix.len())
+        .is_some_and(|s| s.iter().copied().eq(prefix.chars()))
+    {
+        return None;
+    }
+    let rest = &source[prefix.len()..];
+    let close = rest.iter().position(|&c| c == ']')?;
+    if rest.get(close + 1) != Some(&':') {
+        return None;
+    }
+    let spec: String = rest[..close].iter().collect();
+    let (left, right) = if let Some((l, r)) = spec.split_once(',') {
+        (parse_binom_delim(l)?, parse_binom_delim(r)?)
+    } else {
+        let d = parse_binom_delim(&spec)?;
+        (d, d)
+    };
+    Some((left, right, &rest[close + 2..]))
+}
+
 pub(super) enum Header {
     Arrow,
     Box(BoxStyle),
@@ -48,8 +133,11 @@ pub(super) enum Header {
     Root,
     Eval { double: bool },
     Binom,
+    StyledBinom(BinomDelimiter, BinomDelimiter),
     Cancel(CancelStyle),
     Prescript,
+    Inference(InferBarStyle),
+    VerticalArrow,
 }
 
 pub(super) fn header_with_syntax(
@@ -79,11 +167,18 @@ pub(super) fn header_with_syntax(
             return Some((header, &source[name.len()..]));
         }
     }
+    if let Some((left, right, tail)) = parse_binom_header(source) {
+        return Some((Header::StyledBinom(left, right), tail));
+    }
     if cancel_syntax == CancelSyntax::General {
         for (name, header) in [
             ("cancel:", Header::Cancel(CancelStyle::Slash)),
             ("cancel[back]:", Header::Cancel(CancelStyle::Backslash)),
             ("cancel[cross]:", Header::Cancel(CancelStyle::Cross)),
+            ("infer:", Header::Inference(InferBarStyle::Single)),
+            ("infer[double]:", Header::Inference(InferBarStyle::Double)),
+            ("infer[none]:", Header::Inference(InferBarStyle::None)),
+            ("varrow:", Header::VerticalArrow),
         ] {
             if source
                 .get(..name.len())
@@ -126,6 +221,95 @@ pub(super) fn parse(
     }
     let parts = split_top(fields, ';')?;
     let (first, labels) = parts.split_first()?;
+    if let Header::StyledBinom(left, right) = header {
+        if syntax.binom != BinomSyntax::General {
+            return None;
+        }
+        let [second] = labels else { return None };
+        let upper = expression(first, depth, syntax)?;
+        let lower = expression(second, depth, syntax)?;
+        return (nonblank(&upper) && nonblank(&lower)).then_some(Node::StyledBinomial {
+            upper,
+            lower,
+            left,
+            right,
+        });
+    }
+    if let Header::Inference(bar) = header {
+        if syntax.cancel != CancelSyntax::General {
+            return None;
+        }
+        let conclusion = expression(first, depth, syntax)?;
+        if !nonblank(&conclusion) {
+            return None;
+        }
+        let mut premises = Vec::new();
+        let mut left = None;
+        let mut right = None;
+        for label in labels {
+            let (key, value) = label.split_once('=')?;
+            match key.trim() {
+                "p" => {
+                    if premises.len() >= 16 {
+                        return None;
+                    }
+                    let prem = expression(value, depth, syntax)?;
+                    if !nonblank(&prem) {
+                        return None;
+                    }
+                    premises.push(prem);
+                }
+                "left" if left.is_none() => {
+                    left = Some(expression(value, depth, syntax)?);
+                }
+                "right" if right.is_none() => {
+                    right = Some(expression(value, depth, syntax)?);
+                }
+                _ => return None,
+            }
+        }
+        return Some(Node::InferenceRule(InferenceRule {
+            premises,
+            conclusion,
+            left: left.unwrap_or_default(),
+            right: right.unwrap_or_default(),
+            bar,
+        }));
+    }
+    if matches!(header, Header::VerticalArrow) {
+        if syntax.cancel != CancelSyntax::General {
+            return None;
+        }
+        let kind = match first.trim() {
+            "down" => VerticalArrowKind::Down,
+            "up" => VerticalArrowKind::Up,
+            "updown" => VerticalArrowKind::UpDown,
+            "ddown" => VerticalArrowKind::DoubleDown,
+            "dup" => VerticalArrowKind::DoubleUp,
+            "dupdown" => VerticalArrowKind::DoubleUpDown,
+            "eq" => VerticalArrowKind::Equal,
+            _ => return None,
+        };
+        let mut left = None;
+        let mut right = None;
+        for label in labels {
+            let (key, value) = label.split_once('=')?;
+            match key.trim() {
+                "left" if left.is_none() => {
+                    left = Some(expression(value, depth, syntax)?);
+                }
+                "right" if right.is_none() => {
+                    right = Some(expression(value, depth, syntax)?);
+                }
+                _ => return None,
+            }
+        }
+        return Some(Node::VerticalArrow(VerticalArrow {
+            kind,
+            left: left.unwrap_or_default(),
+            right: right.unwrap_or_default(),
+        }));
+    }
     if matches!(header, Header::Binom) {
         if syntax.binom != BinomSyntax::General {
             return None;
@@ -423,8 +607,8 @@ mod tests {
     }
 
     #[test]
-    fn nested_expressions_keep_the_documents_cancel_syntax() {
-        let source = "⟦ matrix: √(⟦ binom: n ; ⟦ cancel: x ⟧ ⟧)  b ⟧";
+    fn nested_expressions_preserve_cancel_syntax() {
+        let source = "⟦ matrix: √(⟦ binom[brace]: n ; ⟦ cancel: x ⟧ ⟧)  b ⟧";
         for (cancel, expected) in [
             (CancelSyntax::General, parse("⟦ cancel: x ⟧")),
             (
@@ -446,7 +630,12 @@ mod tests {
             assert_eq!(
                 matrix.rows[0][0],
                 [Node::Radical(
-                    vec![Node::Binomial(parse("n"), expected)],
+                    vec![Node::StyledBinomial {
+                        upper: parse("n"),
+                        lower: expected,
+                        left: BinomDelimiter::Brace,
+                        right: BinomDelimiter::Brace
+                    }],
                     vec![]
                 )]
             );
@@ -781,5 +970,87 @@ mod tests {
                 Node::Radical(vec![Node::Char('x')], vec![]),
             ]
         );
+    }
+
+    #[test]
+    fn parses_inference_rules_vertical_arrows_and_styled_binomials() {
+        let single = parse("⟦ infer: Q ; p=P ; p=P → Q ; left=MP ; right=1 ⟧");
+        match &single[0] {
+            Node::InferenceRule(rule) => {
+                assert_eq!(rule.bar, InferBarStyle::Single);
+                assert_eq!(rule.premises.len(), 2);
+                assert!(!rule.conclusion.is_empty());
+                assert!(!rule.left.is_empty());
+                assert!(!rule.right.is_empty());
+            }
+            other => panic!("expected InferenceRule, got {other:?}"),
+        }
+
+        let double = parse("⟦ infer[double]: B ; p=A ⟧");
+        assert!(matches!(
+            &double[0],
+            Node::InferenceRule(r) if r.bar == InferBarStyle::Double && r.premises.len() == 1
+        ));
+
+        let none = parse("⟦ infer[none]: B ; p=⟦ infer: A ; p=P ⟧ ⟧");
+        match &none[0] {
+            Node::InferenceRule(r) => {
+                assert_eq!(r.bar, InferBarStyle::None);
+                assert!(matches!(r.premises[0][0], Node::InferenceRule(_)));
+            }
+            other => panic!("expected nested InferenceRule, got {other:?}"),
+        }
+
+        let varrow = parse("⟦ varrow: ddown ; left=f ; right=g ⟧");
+        assert!(matches!(
+            &varrow[0],
+            Node::VerticalArrow(v)
+                if v.kind == VerticalArrowKind::DoubleDown
+                    && !v.left.is_empty()
+                    && !v.right.is_empty()
+        ));
+
+        for (spec, left, right) in [
+            ("brace", BinomDelimiter::Brace, BinomDelimiter::Brace),
+            ("bracket", BinomDelimiter::Bracket, BinomDelimiter::Bracket),
+            ("bar", BinomDelimiter::Bar, BinomDelimiter::Bar),
+            ("dbar", BinomDelimiter::DoubleBar, BinomDelimiter::DoubleBar),
+            ("angle", BinomDelimiter::Angle, BinomDelimiter::Angle),
+            ("floor", BinomDelimiter::Floor, BinomDelimiter::Floor),
+            ("ceil", BinomDelimiter::Ceiling, BinomDelimiter::Ceiling),
+            ("none", BinomDelimiter::None, BinomDelimiter::None),
+            ("floor,ceil", BinomDelimiter::Floor, BinomDelimiter::Ceiling),
+        ] {
+            let parsed = parse(&format!("⟦ binom[{spec}]: n ; k ⟧"));
+            assert!(
+                matches!(
+                    &parsed[0],
+                    Node::StyledBinomial { left: l, right: r, .. } if *l == left && *r == right
+                ),
+                "spec={spec}: {parsed:?}"
+            );
+        }
+
+        let legacy = |s| {
+            crate::text::parse_with_syntax(
+                s,
+                SlashScripts::Symmetric,
+                RootSyntax::General,
+                EvalSyntax::General,
+                BinomSyntax::Legacy,
+                CancelSyntax::Legacy,
+            )
+        };
+        for raw in [
+            "⟦ infer: Q ; p=P ⟧",
+            "⟦ varrow: down ; right=f ⟧",
+            "⟦ binom[brace]: n ; k ⟧",
+        ] {
+            assert_eq!(
+                legacy(raw),
+                raw.chars().map(Node::Char).collect::<Vec<_>>(),
+                "{raw}"
+            );
+        }
     }
 }

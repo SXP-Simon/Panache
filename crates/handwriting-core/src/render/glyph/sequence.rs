@@ -114,11 +114,19 @@ impl Glyphs<'_> {
                 )?;
                 let at = base_x + base_right + (size * 0.035).round().max(1.) as i32 - glyph.left;
                 (glyph, at)
+            } else if self.written_fine30
+                && matches!(node, Node::Char('∬'))
+                && matches!(nodes.get(index + 1), Some(Node::Char('∬')))
+            {
+                consumed = 2;
+                let glyph = self.glyph('⨌', size)?;
+                script_anchor = Some((ScriptBase::of(&glyph), false, true));
+                (glyph, x.round() as i32)
             } else if self.staggered_scripts
                 && let Node::Scripts { upper, lower } = node
             {
                 is_script_attachment = true;
-                let (anchor, clamp_upper, clamp_tall) = if let Some(anchor) = script_anchor {
+                let (mut anchor, clamp_upper, clamp_tall) = if let Some(anchor) = script_anchor {
                     anchor
                 } else if let Some(anchor) = phantom_anchor {
                     (anchor, false, false)
@@ -127,6 +135,21 @@ impl Glyphs<'_> {
                     phantom_anchor = Some(anchor);
                     (anchor, false, false)
                 };
+                if self.written_fine30 && !clamp_tall {
+                    let in_multi_slot_chain =
+                        matches!(nodes.get(index + 1), Some(Node::Scripts { .. }))
+                            || (index > 0 && matches!(nodes[index - 1], Node::Scripts { .. }));
+                    if in_multi_slot_chain {
+                        let x_ref = ScriptBase::of(&self.glyph('x', size)?);
+                        let top = anchor.top.min(x_ref.top);
+                        let bottom = if clamp_upper { 0 } else { 0.max(x_ref.bottom) };
+                        anchor = ScriptBase {
+                            top,
+                            bottom,
+                            height: (bottom - top).max(1) as u32,
+                        };
+                    }
+                }
                 let glyph = if self.prime_scripts
                     && !lower.is_empty()
                     && index > 0
@@ -241,10 +264,20 @@ impl Glyphs<'_> {
                 {
                     glyph = glyph.compact(size);
                 }
+                let clamp_tall = self.written_fine30
+                    && matches!(
+                        node,
+                        Node::Table(_)
+                            | Node::Binomial(..)
+                            | Node::StyledBinomial { .. }
+                            | Node::InferenceRule(_)
+                            | Node::VerticalArrow(_)
+                            | Node::Boxed { .. }
+                    );
                 script_anchor = Some((
                     ScriptBase::of(&glyph),
                     crate::text::is_descender_script_base(node),
-                    false,
+                    clamp_tall,
                 ));
                 (glyph, x.round() as i32)
             };
@@ -358,7 +391,12 @@ impl Glyphs<'_> {
         } else {
             0
         };
-        let prime_shift = -prime_glyph.left;
+        let slant_shift = if self.written_fine30 {
+            ((self.pen.slant() * size * 0.18).round() as i32).max(0)
+        } else {
+            0
+        };
+        let prime_shift = -prime_glyph.left + slant_shift;
         let lower_shift = -lower_glyph.left;
         let lower_advance = (lower_glyph.advance + lower_shift as f32)
             .max(lower_glyph.mask.width() as f32)

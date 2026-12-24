@@ -1,10 +1,20 @@
 //! 2026-10-12：有限公式节点，避免动态私用区字符和全局注册表。
+#![forbid(clippy::too_many_arguments)]
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Node {
     Char(char),
     Fraction(Vec<Node>, Vec<Node>),
     Radical(Vec<Node>, Vec<Node>),
     Binomial(Vec<Node>, Vec<Node>),
+    StyledBinomial {
+        upper: Vec<Node>,
+        lower: Vec<Node>,
+        left: BinomDelimiter,
+        right: BinomDelimiter,
+    },
+    InferenceRule(InferenceRule),
+    VerticalArrow(VerticalArrow),
     Scripts {
         upper: Vec<Node>,
         lower: Vec<Node>,
@@ -80,7 +90,10 @@ pub(crate) mod literal;
 mod math;
 mod structured;
 mod table;
-pub use structured::{Arrow, ArrowKind, BoxStyle, CancelStyle};
+pub use structured::{
+    Arrow, ArrowKind, BinomDelimiter, BoxStyle, CancelStyle, InferBarStyle, InferenceRule,
+    VerticalArrow, VerticalArrowKind,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SlashScripts {
@@ -316,9 +329,19 @@ pub(crate) fn contains_box(nodes: &[Node]) -> bool {
     nodes.iter().any(|node| match node {
         Node::Boxed { .. } => true,
         Node::Accent(body, _) | Node::Cancel { body, .. } => contains_box(body),
-        Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
-            contains_box(a) || contains_box(b)
+        Node::Fraction(a, b)
+        | Node::Radical(a, b)
+        | Node::Binomial(a, b)
+        | Node::StyledBinomial {
+            upper: a, lower: b, ..
+        } => contains_box(a) || contains_box(b),
+        Node::InferenceRule(rule) => {
+            rule.premises.iter().any(|p| contains_box(p))
+                || contains_box(&rule.conclusion)
+                || contains_box(&rule.left)
+                || contains_box(&rule.right)
         }
+        Node::VerticalArrow(va) => contains_box(&va.left) || contains_box(&va.right),
         Node::Scripts { upper, lower } => contains_box(upper) || contains_box(lower),
         Node::Arrow(arrow) => contains_box(&arrow.above) || contains_box(&arrow.below),
         Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
@@ -365,7 +388,17 @@ pub(crate) fn contains_prescript(nodes: &[Node]) -> bool {
         Node::HorizontalBrace { body, label, .. } => {
             contains_prescript(body) || contains_prescript(label)
         }
-        Node::Binomial(a, b) => contains_prescript(a) || contains_prescript(b),
+        Node::Binomial(a, b)
+        | Node::StyledBinomial {
+            upper: a, lower: b, ..
+        } => contains_prescript(a) || contains_prescript(b),
+        Node::InferenceRule(rule) => {
+            rule.premises.iter().any(|p| contains_prescript(p))
+                || contains_prescript(&rule.conclusion)
+                || contains_prescript(&rule.left)
+                || contains_prescript(&rule.right)
+        }
+        Node::VerticalArrow(va) => contains_prescript(&va.left) || contains_prescript(&va.right),
         Node::Table(table) => table
             .rows
             .iter()
@@ -387,9 +420,9 @@ pub(crate) fn contains_prescript(nodes: &[Node]) -> bool {
     })
 }
 
-pub(crate) const DESCENDER_SCRIPT_BASES: [char; 20] = [
+pub(crate) const DESCENDER_SCRIPT_BASES: &[char] = &[
     'f', 'g', 'j', 'p', 'q', 'y', 'µ', 'β', 'γ', 'ζ', 'η', 'μ', 'ξ', 'ρ', 'ς', 'φ', 'χ', 'ψ', 'ϕ',
-    'ϱ',
+    'ϱ', '℘', '𝒢', '𝒥', '𝒬', '𝒴', '𝔤', '𝔥', '𝔧', '𝔭', '𝔮', '𝔰', '𝔷', '𝑦',
 ];
 
 pub(crate) fn is_descender_base_char(c: char) -> bool {
@@ -481,9 +514,26 @@ pub(crate) fn parse_with_circuit_labels(
                         *data = (*original).to_owned();
                     }
                 }
-                Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
+                Node::Fraction(a, b)
+                | Node::Radical(a, b)
+                | Node::Binomial(a, b)
+                | Node::StyledBinomial {
+                    upper: a, lower: b, ..
+                } => {
                     restore(a, images);
                     restore(b, images);
+                }
+                Node::InferenceRule(rule) => {
+                    for prem in &mut rule.premises {
+                        restore(prem, images);
+                    }
+                    restore(&mut rule.conclusion, images);
+                    restore(&mut rule.left, images);
+                    restore(&mut rule.right, images);
+                }
+                Node::VerticalArrow(va) => {
+                    restore(&mut va.left, images);
+                    restore(&mut va.right, images);
                 }
                 Node::Scripts { upper, lower } => {
                     restore(upper, images);

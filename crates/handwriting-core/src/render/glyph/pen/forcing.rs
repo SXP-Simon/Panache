@@ -1,12 +1,26 @@
 //! Handwritten negated order/normal-subgroup, forcing, transversality, and squiggle arrow glyphs.
-use super::{Glyph, MathPen, is_li_guofu, quadratic_stroke};
-use crate::{Result, fonts::visible_glyph};
+use super::{Glyph, MathPen, push_quad, quad_curve, quadratic_stroke};
+use crate::{Result, render::glyph::PenGesture};
 use fontdue::Font;
 
 fn mirror_x(paths: &mut [Vec<(f32, f32)>], width: f32) {
     for (x, _) in paths.iter_mut().flatten() {
         *x = width - *x;
     }
+}
+
+fn bowed(p0: (f32, f32), p1: (f32, f32), bend: f32) -> Vec<(f32, f32)> {
+    let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
+    let len = dx.hypot(dy).max(1.);
+    quad_curve(
+        p0,
+        (
+            (p0.0 + p1.0) * 0.5 - dy / len * bend,
+            (p0.1 + p1.1) * 0.5 + dx / len * bend,
+        ),
+        p1,
+        8,
+    )
 }
 
 fn tilde_wave(width: f32, y_center: f32, amp: f32) -> Vec<(f32, f32)> {
@@ -16,26 +30,13 @@ fn tilde_wave(width: f32, y_center: f32, amp: f32) -> Vec<(f32, f32)> {
         .collect()
 }
 
-fn quad_curve(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), steps: usize) -> Vec<(f32, f32)> {
-    (0..=steps)
-        .map(|i| {
-            let t = i as f32 / steps as f32;
-            let u = 1. - t;
-            (
-                u * u * p0.0 + 2. * u * t * p1.0 + t * t * p2.0,
-                u * u * p0.1 + 2. * u * t * p1.1 + t * t * p2.1,
-            )
-        })
-        .collect()
-}
-
 impl MathPen {
     pub(in crate::render::glyph) fn forcing_symbol(
         &self,
-        font: &Font,
+        _font: &Font,
         c: char,
         size: f32,
-        variant: Option<u8>,
+        gesture: Option<PenGesture>,
     ) -> Result<Option<Glyph>> {
         if !matches!(
             c,
@@ -59,10 +60,8 @@ impl MathPen {
         ) {
             return Ok(None);
         }
-        if variant.is_none() && !is_li_guofu(font) && visible_glyph(font, c) {
-            return Ok(None);
-        }
-
+        let variant = gesture.map(|g| g.hand);
+        let hv = variant.map_or(0f32, |v| [-0.02, 0.024, -0.015, 0.018][v as usize]);
         let thickness = self.thickness(size);
         let height = match c {
             '⋬' | '⋭' => (self.height * size * 1.15).max(((thickness + 1.8) / 0.20).min(size)),
@@ -72,6 +71,7 @@ impl MathPen {
             '⋔' | '≬' => (self.height * 1.18).min(self.cap * 0.96) * size,
             _ => (self.height * size).max(((thickness + 1.8) / 0.30).min(size)),
         };
+        let b = height * 0.028;
         let base_w = (size * (self.height + 0.18)).max(height * 0.94);
         let mut width = match c {
             '⊩' | '⊮' | '⊯' => base_w.max(thickness * 4.0 + 4.0),
@@ -94,25 +94,33 @@ impl MathPen {
                 if c == '⊁' {
                     mirror_x(&mut paths, width);
                 }
-                paths.push(vec![
+                paths.push(bowed(
                     (width * 0.30, height * 0.48),
                     (width * 0.70, -height * 0.48),
-                ]);
+                    -b * 0.5,
+                ));
             }
             '⋪' | '⋫' => {
-                paths.push(vec![
-                    (width * 0.84, -height * 0.40),
-                    (width * 0.14, 0.),
-                    (width * 0.84, height * 0.40),
-                    (width * 0.84, -height * 0.40),
-                ]);
+                let mut chev = bowed((width * 0.84, -height * 0.40), (width * 0.14, 0.), -b * 0.6);
+                chev.extend(
+                    bowed((width * 0.14, 0.), (width * 0.84, height * 0.40), b * 0.5)
+                        .into_iter()
+                        .skip(1),
+                );
+                paths.push(chev);
+                paths.push(bowed(
+                    (width * 0.84, -height * 0.42),
+                    (width * 0.83, height * 0.42),
+                    b * 0.5,
+                ));
                 if c == '⋫' {
                     mirror_x(&mut paths, width);
                 }
-                paths.push(vec![
+                paths.push(bowed(
                     (width * 0.30, height * 0.50),
                     (width * 0.70, -height * 0.50),
-                ]);
+                    -b * 0.5,
+                ));
             }
             '⋬' | '⋭' => {
                 let bar_gap = (height * 0.20).max(thickness + 1.8);
@@ -120,48 +128,65 @@ impl MathPen {
                 let tri_bot = tri_top + height * 0.56;
                 let tri_mid = (tri_top + tri_bot) * 0.5;
                 let bar_y = tri_bot + bar_gap;
-                paths.push(vec![
+                let mut chev = bowed((width * 0.84, tri_top), (width * 0.14, tri_mid), -b * 0.5);
+                chev.extend(
+                    bowed((width * 0.14, tri_mid), (width * 0.84, tri_bot), b * 0.5)
+                        .into_iter()
+                        .skip(1),
+                );
+                paths.push(chev);
+                paths.push(bowed(
                     (width * 0.84, tri_top),
-                    (width * 0.14, tri_mid),
-                    (width * 0.84, tri_bot),
-                    (width * 0.84, tri_top),
-                ]);
-                paths.push(vec![(width * 0.14, bar_y), (width * 0.84, bar_y)]);
+                    (width * 0.83, tri_bot),
+                    b * 0.4,
+                ));
+                paths.push(bowed((width * 0.14, bar_y), (width * 0.84, bar_y), b * 0.4));
                 if c == '⋭' {
                     mirror_x(&mut paths, width);
                 }
-                paths.push(vec![
+                paths.push(bowed(
                     (width * 0.28, bar_y + height * 0.10),
                     (width * 0.72, tri_top - height * 0.10),
-                ]);
+                    -b * 0.5,
+                ));
             }
             '≁' => {
-                // quadratic_stroke hits 50% of control-point height, so 0.48 yields ±0.24h crests.
                 paths.push(tilde_wave(width, 0., height * 0.48));
-                paths.push(vec![
+                paths.push(bowed(
                     (width * 0.34, height * 0.48),
                     (width * 0.66, -height * 0.48),
-                ]);
+                    -b * 0.5,
+                ));
             }
             '≄' => {
                 let amp = height * 0.20;
                 let gap = (height * 0.38).max(thickness + amp * 0.5 + 2.0);
                 paths.push(tilde_wave(width, -gap * 0.5, amp));
-                paths.push(vec![(width * 0.10, gap * 0.5), (width * 0.90, gap * 0.5)]);
-                paths.push(vec![
+                paths.push(bowed(
+                    (width * 0.10, gap * 0.5),
+                    (width * 0.90, gap * 0.5),
+                    b * 0.4,
+                ));
+                paths.push(bowed(
                     (width * 0.30, gap * 0.5 + height * 0.24),
                     (width * 0.70, -gap * 0.5 - height * 0.24),
-                ]);
+                    -b * 0.5,
+                ));
             }
             '≉' => {
                 let amp = height * 0.18;
                 let gap = (height * 0.38).max(thickness + amp * 0.5 + 2.0);
-                paths.push(tilde_wave(width, -gap * 0.5, amp));
-                paths.push(tilde_wave(width, gap * 0.5, amp));
-                paths.push(vec![
+                paths.push(tilde_wave(width * 0.94, -gap * 0.5, amp * 1.08));
+                let mut w2 = tilde_wave(width, gap * 0.5, amp * 0.94);
+                for (x, _) in &mut w2 {
+                    *x += width * 0.02;
+                }
+                paths.push(w2);
+                paths.push(bowed(
                     (width * 0.30, gap * 0.5 + height * 0.24),
                     (width * 0.70, -gap * 0.5 - height * 0.24),
-                ]);
+                    -b * 0.5,
+                ));
             }
             '⊩' | '⊮' | '⊯' => {
                 let bar_gap = (width * 0.26).max(thickness + 1.8);
@@ -171,25 +196,31 @@ impl MathPen {
                 let x_end = x2 + arm;
                 width = width.max(x_end + x1);
                 let half = height * 0.46;
-                paths.push(vec![(x1, -half), (x1, half)]);
-                paths.push(vec![(x2, -half), (x2, half)]);
+                paths.push(bowed((x1, -half), (x1 - height * 0.015, half), b * 0.6));
+                paths.push(bowed((x2, -half * 0.92), (x2, half * 1.02), -b * 0.5));
                 if c == '⊯' {
                     let h_gap = (height * 0.34).max(thickness + 1.8);
-                    paths.push(vec![(x2, -h_gap * 0.5), (x_end, -h_gap * 0.5)]);
-                    paths.push(vec![(x2, h_gap * 0.5), (x_end, h_gap * 0.5)]);
+                    paths.push(bowed((x2, -h_gap * 0.5), (x_end, -h_gap * 0.5), -b * 0.4));
+                    paths.push(bowed(
+                        (x2, h_gap * 0.5),
+                        (x_end - arm * 0.04, h_gap * 0.5),
+                        b * 0.4,
+                    ));
                 } else {
-                    paths.push(vec![(x2, 0.), (x_end, 0.)]);
+                    paths.push(bowed((x2, 0.), (x_end, -height * hv * 0.3), -b * 0.4));
                 }
                 if c == '⊮' {
-                    paths.push(vec![
+                    paths.push(bowed(
                         (x1 + bar_gap * 0.55, half + height * 0.08),
                         (x_end - arm * 0.15, -half - height * 0.08),
-                    ]);
+                        -b * 0.5,
+                    ));
                 } else if c == '⊯' {
-                    paths.push(vec![
+                    paths.push(bowed(
                         (x1 + bar_gap * 0.25, half + height * 0.08),
                         (x_end - arm * 0.22, -half - height * 0.08),
-                    ]);
+                        -b * 0.5,
+                    ));
                 }
             }
             '⊪' => {
@@ -202,27 +233,26 @@ impl MathPen {
                 let x_end = x3 + arm;
                 width = width.max(x_end + pad);
                 let half = height * 0.46;
-                paths.push(vec![(x1, -half), (x1, half)]);
-                paths.push(vec![(x2, -half), (x2, half)]);
-                paths.push(vec![(x3, -half), (x3, half)]);
-                paths.push(vec![(x3, 0.), (x_end, 0.)]);
+                paths.push(bowed((x1, -half), (x1 - height * 0.012, half), b * 0.6));
+                paths.push(bowed((x2, -half * 0.93), (x2, half * 1.03), -b * 0.5));
+                paths.push(bowed(
+                    (x3, -half * 0.97),
+                    (x3 - height * 0.008, half * 0.95),
+                    b * 0.4,
+                ));
+                paths.push(bowed((x3, 0.), (x_end, 0.), -b * 0.4));
             }
             '⋔' => {
-                // Pitchfork has three prongs pointing downward and one handle pointing upward.
                 let x_l = width * 0.14;
                 let x_m = width * 0.50;
                 let x_r = width * 0.86;
                 let top = -height * 0.48;
                 let bot = height * 0.46;
                 let arch_y = 0.02 * height;
-                paths.push(vec![(x_m, top), (x_m, bot)]);
+                paths.push(bowed((x_m, top), (x_m - height * 0.01, bot), b * 0.5));
                 let mut arch = vec![(x_l, bot), (x_l, arch_y)];
-                arch.extend(
-                    quad_curve((x_l, arch_y), (x_m, -height * 0.42), (x_r, arch_y), 12)
-                        .into_iter()
-                        .skip(1),
-                );
-                arch.push((x_r, bot));
+                push_quad(&mut arch, (x_m, -height * 0.42), (x_r, arch_y), 12);
+                arch.push((x_r, bot * 0.96));
                 paths.push(arch);
             }
             '≬' => {
@@ -242,41 +272,60 @@ impl MathPen {
                 ));
             }
             '⇜' | '⇝' | '↭' => {
+                // Smooth C1 hand-drawn quadratic-Bezier squiggle with natural amplitude taper into neck.
                 let pad = (height * 0.08).max(1.0);
-                let head_x = (height * 0.26).max(thickness * 1.8 + 1.8);
-                let head_y = (height * 0.32).max(thickness + 2.6);
-                let neck_r = head_x + (thickness + 1.6).max(height * 0.12);
+                let head_x = (height * 0.28).max(thickness * 1.9 + 2.0);
+                let head_y = (height * 0.44).max(thickness * 1.55 + 2.8);
+                let neck_r = head_x + (thickness + 1.9).max(height * 0.14);
                 let neck_l = if c == '↭' { neck_r } else { 0. };
                 let wave_span = (size * (self.height + 0.16)).max(height * 1.15);
                 let left = pad;
-                let wave_start = left + neck_l;
-                let wave_end = wave_start + wave_span;
-                let right = wave_end + neck_r;
+                let ws = left + neck_l;
+                let we = ws + wave_span;
+                let right = we + neck_r;
                 width = right + pad;
-                let amp = (height * 0.16).max(1.2).min(head_y * 0.58);
-                let steps = 24usize;
-                let cycles = 2.0f32;
-                let mut shaft = Vec::with_capacity(steps + 3);
-                if c == '↭' {
-                    shaft.push((left, 0.));
-                }
-                for i in 0..=steps {
-                    let t = i as f32 / steps as f32;
-                    let y = -amp * (std::f32::consts::TAU * cycles * t).sin();
-                    shaft.push((wave_start + wave_span * t, y));
-                }
+                let amp = (height * 0.21).max(1.4).min(head_y * 0.58);
+                let mut shaft = if c == '↭' {
+                    quad_curve((left, 0.), (left + neck_l * 0.45, 0.), (ws, 0.), 6)
+                } else {
+                    vec![(ws, amp * 0.10)]
+                };
+                push_quad(
+                    &mut shaft,
+                    (ws + wave_span * 0.16, -amp * 1.12),
+                    (ws + wave_span * 0.30, 0.),
+                    7,
+                );
+                push_quad(
+                    &mut shaft,
+                    (ws + wave_span * 0.44, amp * 0.96),
+                    (ws + wave_span * 0.58, 0.),
+                    7,
+                );
+                push_quad(
+                    &mut shaft,
+                    (ws + wave_span * 0.72, -amp * 0.88),
+                    (ws + wave_span * 0.86, 0.),
+                    7,
+                );
+                push_quad(
+                    &mut shaft,
+                    (ws + wave_span * 0.94, amp * 0.20),
+                    (we + (right - we) * 0.28, 0.),
+                    6,
+                );
                 shaft.push((right, 0.));
                 paths.push(shaft);
                 paths.push(vec![
-                    (right - head_x, -head_y),
+                    (right - head_x * 0.94, -head_y * 0.92),
                     (right, 0.),
-                    (right - head_x, head_y),
+                    (right - head_x * 1.04, head_y * 1.02),
                 ]);
                 if c == '↭' {
                     paths.push(vec![
-                        (left + head_x, -head_y),
+                        (left + head_x * 0.94, -head_y * 0.92),
                         (left, 0.),
-                        (left + head_x, head_y),
+                        (left + head_x * 1.04, head_y * 1.02),
                     ]);
                 } else if c == '⇜' {
                     mirror_x(&mut paths, width);
@@ -291,11 +340,8 @@ impl MathPen {
         }
         self.style_paths(size, width, axis, &mut paths, variant);
         let advance = width + size * 0.08;
-        if variant.is_some() || matches!(c, '⇜' | '⇝' | '↭') {
-            self.draw_shaped(size, advance, &paths).map(Some)
-        } else {
-            self.draw(size, advance, &paths).map(Some)
-        }
+        self.draw_contact(thickness, advance, &paths, gesture)
+            .map(Some)
     }
 }
 
@@ -347,11 +393,19 @@ mod tests {
                 pen_yz
                     .forcing_symbol(youzai.primary(), c, 40., None)
                     .unwrap()
-                    .is_none(),
-                "悠哉手写体 should keep native Neat {c}"
+                    .is_some_and(|g| g.ink),
+                "悠哉手写体 Fine30 should draw {c} with MathPen"
             );
             let loose = pen_yz
-                .forcing_symbol(youzai.primary(), c, 40., Some(0))
+                .forcing_symbol(
+                    youzai.primary(),
+                    c,
+                    40.,
+                    Some(PenGesture {
+                        hand: 0,
+                        ..Default::default()
+                    }),
+                )
                 .unwrap()
                 .unwrap();
             assert!(loose.ink && ink_pixels(&loose) > 25, "loose {c}");

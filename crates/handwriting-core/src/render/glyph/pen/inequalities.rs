@@ -1,13 +1,27 @@
-//! Font-sampled handwritten strokes for slanted, strict, and approximate
-//! inequality and precedence relations missing from bundled handwritten fonts.
-use super::{Glyph, MathPen, Stroke, is_li_guofu, quadratic_stroke};
-use crate::{Result, fonts::visible_glyph, render::glyph::PenGesture};
+//! Font-sampled handwritten strokes for slanted, strict, double, and approximate
+//! inequality and precedence relations.
+use super::{Glyph, MathPen, Stroke, quad_curve, quadratic_stroke};
+use crate::{Result, render::glyph::PenGesture};
 use fontdue::Font;
 
 // Odd point counts keep quadratic_stroke from dropping the trailing endpoint.
 const SHARP_LT: Stroke = &[(83, -46), (43, -24), (8, 0), (44, 24), (80, 45)];
 const CURVED_PREC: Stroke = &[(84, -46), (34, -6), (8, 0), (34, 6), (84, 46)];
 const WAVE: Stroke = &[(6, 0), (26, -7), (48, 0), (70, 7), (88, 0)];
+
+fn bowed(p0: (f32, f32), p1: (f32, f32), bend: f32) -> Vec<(f32, f32)> {
+    let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
+    let len = dx.hypot(dy).max(1.);
+    quad_curve(
+        p0,
+        (
+            (p0.0 + p1.0) * 0.5 - dy / len * bend,
+            (p0.1 + p1.1) * 0.5 + dx / len * bend,
+        ),
+        p1,
+        8,
+    )
+}
 
 fn is_supported(c: char) -> bool {
     matches!(
@@ -27,13 +41,17 @@ fn is_supported(c: char) -> bool {
             | '⪸'
             | '⪹'
             | '⪺'
+            | '⪯'
+            | '⪰'
+            | '≪'
+            | '≫'
     )
 }
 
 impl MathPen {
     pub(in crate::render::glyph) fn inequality_relation(
         &self,
-        font: &Font,
+        _font: &Font,
         c: char,
         size: f32,
         gesture: Option<PenGesture>,
@@ -42,20 +60,59 @@ impl MathPen {
             return Ok(None);
         }
         let variant = gesture.map(|g| g.hand);
-        if variant.is_none() && !is_li_guofu(font) && visible_glyph(font, c) {
-            return Ok(None);
-        }
-
+        let hv = variant.map_or(0f32, |v| [-0.02, 0.025, -0.015, 0.018][v as usize]);
         let height = (size * self.height).max(9.);
-        let width = height * 0.94;
+        let width = if matches!(c, '≪' | '≫') {
+            height * 1.18
+        } else {
+            height * 0.94
+        };
         let stroke = self.thickness(size);
-        let right_facing = matches!(c, '⩾' | '⪖' | '⪈' | '⪆' | '⪊' | '⪶' | '⪸' | '⪺');
-        let curved = matches!(c, '⪵' | '⪶' | '⪷' | '⪸' | '⪹' | '⪺');
+        let b = height * 0.028;
+        let right_facing = matches!(c, '⩾' | '⪖' | '⪈' | '⪆' | '⪊' | '⪶' | '⪸' | '⪺' | '⪰' | '≫');
+        let curved = matches!(c, '⪵' | '⪶' | '⪷' | '⪸' | '⪹' | '⪺' | '⪯' | '⪰');
         let mut paths = Vec::new();
 
         match c {
+            '≪' | '≫' => {
+                let mut left = quadratic_stroke(SHARP_LT, height);
+                for (x, y) in &mut left {
+                    *x *= 0.72;
+                    *y *= 0.90;
+                }
+                let mut right = quadratic_stroke(SHARP_LT, height);
+                for (x, y) in &mut right {
+                    *x = *x * 0.72 + width * 0.34;
+                    *y = *y * 0.86 + height * 0.03;
+                }
+                paths.push(left);
+                paths.push(right);
+                if right_facing {
+                    for (x, _) in paths.iter_mut().flatten() {
+                        *x = width - *x;
+                    }
+                }
+            }
+            '⪯' | '⪰' => {
+                let clearance = (height * 0.28).max(stroke + 2.2);
+                let mut head = quadratic_stroke(CURVED_PREC, height);
+                for (_, y) in &mut head {
+                    *y = *y * 0.76 - height * 0.16;
+                }
+                paths.push(head);
+                let bar_y = -height * 0.16 + height * 0.36 + clearance * 0.65;
+                paths.push(bowed(
+                    (width * 0.08, bar_y + height * 0.015),
+                    (width * 0.88, bar_y - height * 0.015),
+                    -b * 0.5,
+                ));
+                if right_facing {
+                    for (x, _) in paths.iter_mut().flatten() {
+                        *x = width - *x;
+                    }
+                }
+            }
             '⩽' | '⩾' => {
-                // Sharp '<' above a parallel slanted bar; mirror horizontally for '⩾'.
                 let clearance = (height * 0.30).max(stroke + 2.4);
                 let mut head = quadratic_stroke(SHARP_LT, height);
                 for (_, y) in &mut head {
@@ -64,10 +121,11 @@ impl MathPen {
                 paths.push(head);
                 let bar_left_y = -height * 0.16 + clearance;
                 let bar_right_y = bar_left_y + width * 0.78 * 0.49;
-                paths.push(vec![
+                paths.push(bowed(
                     (width * 0.08, bar_left_y),
                     (width * 0.86, bar_right_y),
-                ]);
+                    b * 0.4,
+                ));
                 if right_facing {
                     for (x, _) in paths.iter_mut().flatten() {
                         *x = width - *x;
@@ -75,7 +133,6 @@ impl MathPen {
                 }
             }
             '⪕' | '⪖' => {
-                // U+2A95 places the slanted equality bar ABOVE '<'; mirror for '⪖'.
                 let clearance = (height * 0.30).max(stroke + 2.4);
                 let mut head = quadratic_stroke(SHARP_LT, height);
                 for (_, y) in &mut head {
@@ -84,10 +141,11 @@ impl MathPen {
                 paths.push(head);
                 let bar_left_y = height * 0.16 - clearance;
                 let bar_right_y = bar_left_y - width * 0.78 * 0.48;
-                paths.push(vec![
+                paths.push(bowed(
                     (width * 0.08, bar_left_y),
                     (width * 0.86, bar_right_y),
-                ]);
+                    -b * 0.4,
+                ));
                 if right_facing {
                     for (x, _) in paths.iter_mut().flatten() {
                         *x = width - *x;
@@ -105,15 +163,16 @@ impl MathPen {
                 }
                 paths.push(head);
                 let bar_y = height * 0.09 + clearance;
-                paths.push(vec![
+                paths.push(bowed(
                     (width * 0.06, bar_y + height * 0.015),
                     (width * 0.90, bar_y - height * 0.015),
-                ]);
-                // Keep the cancellation stroke rising in both directions and crossing only the bar.
-                paths.push(vec![
+                    -b * 0.4,
+                ));
+                paths.push(bowed(
                     (width * 0.38, bar_y + height * 0.14),
                     (width * 0.58, bar_y - clearance * 0.52),
-                ]);
+                    -b * 0.4,
+                ));
             }
             '⪵' | '⪶' => {
                 let clearance = (height * 0.24).max(stroke + 2.0);
@@ -127,16 +186,19 @@ impl MathPen {
                 paths.push(head);
                 let first = height * 0.03 + clearance;
                 let second = first + clearance;
-                for y in [first, second] {
-                    paths.push(vec![
-                        (width * 0.06, y + height * 0.015),
-                        (width * 0.90, y - height * 0.015),
-                    ]);
+                for (i, y) in [first, second].into_iter().enumerate() {
+                    let off = if i == 0 { width * 0.03 } else { 0. };
+                    paths.push(bowed(
+                        (width * 0.06 + off, y + height * 0.015),
+                        (width * 0.90 - off * 0.5, y - height * 0.015),
+                        if i == 0 { -b * 0.4 } else { b * 0.4 },
+                    ));
                 }
-                paths.push(vec![
+                paths.push(bowed(
                     (width * 0.37, second + height * 0.14),
                     (width * 0.59, first - clearance * 0.48),
-                ]);
+                    -b * 0.4,
+                ));
             }
             '⪅' | '⪆' | '⪉' | '⪊' | '⪷' | '⪸' | '⪹' | '⪺' => {
                 let clearance = (height * 0.24).max(stroke + 2.0);
@@ -152,18 +214,26 @@ impl MathPen {
                 paths.push(head);
                 let first = height * 0.03 + clearance + height * 0.06;
                 let second = first + wave_gap;
-                for y in [first, second] {
+                for (i, y) in [first, second].into_iter().enumerate() {
                     let mut wave = quadratic_stroke(WAVE, height);
-                    for (_, wy) in &mut wave {
-                        *wy += y;
+                    // Slightly shorten and shift upper wave so the pair never looks stamped.
+                    let (sx, dx, sy) = if i == 0 {
+                        (0.92, width * 0.04, 1.08)
+                    } else {
+                        (1.0, 0., 0.94)
+                    };
+                    for (wx, wy) in &mut wave {
+                        *wx = *wx * sx + dx;
+                        *wy = *wy * sy + y + if i == 0 { height * hv * 0.3 } else { 0. };
                     }
                     paths.push(wave);
                 }
                 if matches!(c, '⪉' | '⪊' | '⪹' | '⪺') {
-                    paths.push(vec![
+                    paths.push(bowed(
                         (width * 0.37, second + height * 0.15),
                         (width * 0.59, first - clearance * 0.46),
-                    ]);
+                        -b * 0.4,
+                    ));
                 }
             }
             _ => unreachable!(),
@@ -175,12 +245,8 @@ impl MathPen {
         }
         self.style_paths(size, width, axis, &mut paths, variant);
         let advance = width + size * 0.08;
-        if gesture.is_some() {
-            self.draw_contact(stroke, advance, &paths, gesture)
-                .map(Some)
-        } else {
-            self.draw(size, advance, &paths).map(Some)
-        }
+        self.draw_contact(stroke, advance, &paths, gesture)
+            .map(Some)
     }
 }
 
@@ -339,7 +405,7 @@ mod tests {
     }
 
     #[test]
-    fn wenkai_preserves_native_leqslant_and_synthesizes_missing_symbols() {
+    fn wenkai_draws_unified_math_pen_inequalities() {
         let bytes = std::fs::read(
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../../assets/font_assets/霞鹜文楷.ttf"),
@@ -347,20 +413,12 @@ mod tests {
         .unwrap();
         let wenkai = FontBook::load(&bytes).unwrap();
         let pen = MathPen::sample(&wenkai);
-        for c in ['⩽', '⩾'] {
+        for c in ALL_CHARS {
             assert!(
                 pen.inequality_relation(&wenkai, c, 36., None)
                     .unwrap()
-                    .is_none(),
-                "霞鹜文楷 neat {c} should preserve native glyph"
-            );
-        }
-        for c in ALL_CHARS.into_iter().filter(|c| !matches!(c, '⩽' | '⩾')) {
-            assert!(
-                pen.inequality_relation(&wenkai, c, 36., None)
-                    .unwrap()
-                    .is_some(),
-                "霞鹜文楷 neat {c} should synthesize missing glyph"
+                    .is_some_and(|g| g.ink),
+                "霞鹜文楷 Fine30 neat {c} should draw with MathPen"
             );
         }
     }

@@ -169,7 +169,7 @@ impl Frame {
             }
             angles.sort_by(f32::total_cmp);
             angles.push(TAU);
-            draw.path(
+            draw.smooth_curve(
                 angles
                     .into_iter()
                     .map(|a| Point(x + w * a.cos(), y + h * a.sin()))

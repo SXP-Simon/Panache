@@ -1,25 +1,30 @@
 //! Font-sampled handwritten strokes for circled n-ary operators, coproducts,
-//! cup/cap arcs and element mapsto arrows missing from bundled fallback fonts.
-use super::{Glyph, MathPen, Stroke, is_li_guofu, quadratic_stroke};
-use crate::{Result, fonts::visible_glyph, render::glyph::PenGesture};
+//! cup/cap arcs and element mapsto arrows.
+use super::{
+    Glyph, MathPen, Stroke, freehand_loop, freehand_loop_point, quad_curve, quadratic_stroke,
+};
+use crate::{Result, render::glyph::PenGesture};
 use fontdue::Font;
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
-const CIRCLE_RING: Stroke = &[
-    (49, -46),
-    (92, -45),
-    (96, 0),
-    (94, 44),
-    (49, 46),
-    (4, 45),
-    (2, 0),
-    (3, -44),
-    (49, -46),
-];
+fn bowed(p0: (f32, f32), p1: (f32, f32), bend: f32) -> Vec<(f32, f32)> {
+    let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
+    let len = dx.hypot(dy).max(1.);
+    quad_curve(
+        p0,
+        (
+            (p0.0 + p1.0) * 0.5 - dy / len * bend,
+            (p0.1 + p1.1) * 0.5 + dx / len * bend,
+        ),
+        p1,
+        8,
+    )
+}
 
 impl MathPen {
     pub(in crate::render::glyph) fn operator(
         &self,
-        font: &Font,
+        _font: &Font,
         c: char,
         size: f32,
         gesture: Option<PenGesture>,
@@ -28,55 +33,52 @@ impl MathPen {
             return Ok(None);
         }
         let variant = gesture.map(|g| g.hand);
-        if variant.is_none() && !is_li_guofu(font) && visible_glyph(font, c) {
-            return Ok(None);
-        }
-
         let axis = self.axis * size;
+        let thickness = self.thickness(size);
         let (width, mut paths): (f32, Vec<Vec<(f32, f32)>>) = match c {
             '↦' | '⟼' => {
                 let base_w = (size * (self.height + 0.18)).max(6.);
                 let width = if c == '⟼' { base_w * 1.42 } else { base_w };
                 let h = (self.height * size * 0.33).max(2.5);
                 let head = base_w * 0.28;
+                let b = h * 0.08;
                 (
                     width,
                     vec![
-                        vec![(0., axis - h * 0.85), (0., axis), (0., axis + h * 0.85)],
-                        vec![(0., axis), (width, axis)],
+                        bowed((0., axis - h * 0.85), (0., axis + h * 0.85), b),
+                        bowed((0., axis), (width, axis), -b),
                         vec![
-                            (width - head, axis - h),
+                            (width - head * 0.96, axis - h * 0.94),
                             (width, axis),
-                            (width - head, axis + h),
+                            (width - head * 1.04, axis + h * 1.02),
                         ],
                     ],
                 )
             }
             '⨁' | '⨂' | '⨀' => {
-                let min_h = ((self.thickness(size) + 2.8) / 0.22).min(size);
+                let min_h = ((thickness + 2.8) / 0.22).min(size);
                 let height = (size * self.cap * 1.24).max(min_h);
                 let width = height * 0.98;
-                let mut paths = vec![quadratic_stroke(CIRCLE_RING, height)];
+                let cx = height * 0.49;
+                let rx = height * 0.47;
+                let ry = height * 0.46;
+                let tilt = -0.05;
+                let seed =
+                    self.seed ^ u64::from(c) ^ u64::from(variant.unwrap_or(0)).wrapping_mul(0x9e37);
+                let lp = |a: f32| freehand_loop_point(cx, 0., rx, ry, tilt, seed, a);
+                let mut paths = vec![freehand_loop(cx, 0., rx, ry, tilt, 0.14, seed, 36)];
                 match c {
                     '⨁' => {
-                        paths.push(quadratic_stroke(&[(2, 0), (49, 0), (96, 0)], height));
-                        paths.push(quadratic_stroke(&[(49, -46), (49, 0), (49, 46)], height));
+                        paths.push(vec![lp(PI), (cx, 0.), lp(0.)]);
+                        paths.push(vec![lp(-FRAC_PI_2), (cx, 0.), lp(FRAC_PI_2)]);
                     }
                     '⨂' => {
-                        paths.push(quadratic_stroke(&[(14, -34), (49, 0), (83, 34)], height));
-                        paths.push(quadratic_stroke(&[(82, -34), (49, 0), (15, 34)], height));
+                        paths.push(vec![lp(-3. * FRAC_PI_4), (cx, 0.), lp(FRAC_PI_4)]);
+                        paths.push(vec![lp(3. * FRAC_PI_4), (cx, 0.), lp(-FRAC_PI_4)]);
                     }
                     _ => {
-                        let cx = height * 0.49;
-                        // Keep dot radius below half-thickness so diamond edges stay filled on fine nibs.
-                        let dot_r = (self.thickness(size) * 0.45).min(height * 0.08);
-                        paths.push(vec![
-                            (cx - dot_r, 0.),
-                            (cx, -dot_r),
-                            (cx + dot_r, 0.),
-                            (cx, dot_r),
-                            (cx - dot_r, 0.),
-                        ]);
+                        let d = (thickness * 0.28).max(0.35);
+                        paths.push(vec![(cx - d, d * 0.25), (cx + d, -d * 0.25)]);
                     }
                 }
                 for (_, y) in paths.iter_mut().flatten() {
@@ -85,15 +87,14 @@ impl MathPen {
                 (width, paths)
             }
             '∐' | '⨿' => {
-                // In loose mode source.rs delegates '∐' to loose_operator first;
-                // neat mode (missing font / Li Guofu) and '⨿' use this branch.
                 let scale = if c == '∐' { 1.22 } else { 0.92 };
                 let height = (size * self.cap * scale).max(8.);
-                let width = height * 0.92;
+                let width = height * 0.90;
+                // Modest foot overhang under the legs instead of wide Roman column pedestals.
                 let mut paths = vec![
-                    quadratic_stroke(&[(21, -45), (21, 0), (21, 43)], height),
-                    quadratic_stroke(&[(77, -46), (76, 0), (76, 43)], height),
-                    quadratic_stroke(&[(4, 43), (49, 43), (94, 42)], height),
+                    quadratic_stroke(&[(21, -45), (22, 0), (21, 43)], height),
+                    quadratic_stroke(&[(77, -46), (75, 0), (76, 43)], height),
+                    quadratic_stroke(&[(16, 43), (49, 44), (82, 42)], height),
                 ];
                 for (_, y) in paths.iter_mut().flatten() {
                     *y += axis;
@@ -119,12 +120,8 @@ impl MathPen {
 
         self.style_paths(size, width, axis, &mut paths, variant);
         let advance = width + size * 0.08;
-        if gesture.is_some() {
-            self.draw_contact(self.thickness(size), advance, &paths, gesture)
-                .map(Some)
-        } else {
-            self.draw(size, advance, &paths).map(Some)
-        }
+        self.draw_contact(thickness, advance, &paths, gesture)
+            .map(Some)
     }
 }
 
@@ -266,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn native_visible_glyphs_are_preserved_in_neat_mode() {
+    fn fine30_operators_draw_with_unified_math_pen() {
         let youzai_bytes = std::fs::read(
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../../assets/font_assets/悠哉手写体.ttf"),
@@ -274,16 +271,11 @@ mod tests {
         .unwrap();
         let youzai = FontBook::load(&youzai_bytes).unwrap();
         let pen = MathPen::sample(&youzai);
-        for c in ['↦', '∐'] {
+        for c in ['↦', '∐', '⨁', '⨂', '⨀', '⨿', '⌣', '⌢', '⟼'] {
+            let g = pen.operator(&youzai, c, 36., None).unwrap();
             assert!(
-                pen.operator(&youzai, c, 36., None).unwrap().is_none(),
-                "悠哉手写体 neat {c} should keep native outline"
-            );
-        }
-        for c in ['⨁', '⨂', '⨀', '⨿', '⌣', '⌢', '⟼'] {
-            assert!(
-                pen.operator(&youzai, c, 36., None).unwrap().is_some(),
-                "悠哉手写体 neat {c} should synthesize missing glyph"
+                g.is_some_and(|g| g.ink),
+                "悠哉手写体 Fine30 {c} should draw with MathPen"
             );
         }
         let shenyun_bytes = std::fs::read(
@@ -293,13 +285,12 @@ mod tests {
         .unwrap();
         let shenyun = FontBook::load(&shenyun_bytes).unwrap();
         let shenyun_pen = MathPen::sample(&shenyun);
-        assert_eq!(
+        assert!(
             shenyun_pen
                 .operator(&shenyun, '⟼', 36., None)
                 .unwrap()
-                .is_none(),
-            visible_glyph(&shenyun, '⟼'),
-            "神韵英子楷书 neat ⟼ should match visible_glyph check"
+                .is_some_and(|g| g.ink),
+            "神韵英子楷书 Fine30 ⟼ should draw with MathPen"
         );
     }
 
