@@ -72,6 +72,17 @@ class PackageValidatorTest(unittest.TestCase):
                                                        "empty_body", "empty_stack"])
         dynamic = dict(command="a", args=1, primitive="arrow", arrowKind="#1")
         self.assertEqual(self.codes(package(drawings=[dynamic]), 0), [])
+        valid_arrows = [
+            dict(command=name, args=1, primitive="arrow", arrowKind=kind, aboveTemplate="#1")
+            for name, kind in (
+                ("arrRevEq", "rev<=>"),
+                ("arrMapsto", "|->"),
+                ("arrHookR", "hook->"),
+                ("arrHookL", "<-hook"),
+                ("arrLongEq", "=="),
+            )
+        ]
+        self.assertEqual(self.codes(package(drawings=valid_arrows), 0), [])
 
     def test_cycles_in_protected_arguments_and_defaults(self):
         text = (

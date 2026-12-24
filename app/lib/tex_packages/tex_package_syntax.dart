@@ -59,6 +59,8 @@ Iterable<RegExpMatch> expandableCommands(String source, {bool enterChemistry = f
 
 const arrowSymbols = {
   '->': r'\rightarrow', '<-': r'\leftarrow', '<->': r'\leftrightarrow',
-  '<=>': r'\rightleftharpoons', '=>': r'\Rightarrow', '<=': r'\Leftarrow',
-  '<==>': r'\Leftrightarrow',
+  '<=>': r'\rightleftharpoons', 'rev<=>': r'\leftrightharpoons',
+  '=>': r'\Rightarrow', '<=': r'\Leftarrow', '<==>': r'\Leftrightarrow',
+  '|->': r'\mapsto', 'hook->': r'\hookrightarrow', '<-hook': r'\hookleftarrow',
+  '==': '=',
 };

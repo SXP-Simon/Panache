@@ -23,10 +23,17 @@ bool _isAsciiLetter(int codeUnit) =>
 
 bool _isUtf16Surrogate(int codeUnit) => codeUnit >= 0xD800 && codeUnit <= 0xDFFF;
 
-bool _isVerbDelimiter(String source, int index) {
+bool _isVerbDelimiter(
+  String source,
+  int index, {
+  required bool allowAsciiLetter,
+}) {
   if (index >= source.length) return false;
   final codeUnit = source.codeUnitAt(index);
-  if (_isAsciiLetter(codeUnit) || _isUtf16Surrogate(codeUnit)) return false;
+  if ((!allowAsciiLetter && _isAsciiLetter(codeUnit)) ||
+      _isUtf16Surrogate(codeUnit)) {
+    return false;
+  }
   final ch = source[index];
   if (ch == '{' || ch == '}' || ch.trim().isEmpty) return false;
   return true;
@@ -52,10 +59,12 @@ int? _verbDelimiterIndex(String source, int start) {
   if (cursor < source.length && _isAsciiLetter(source.codeUnitAt(cursor))) {
     return null;
   }
+  var starred = false;
   if (cursor < source.length && source.codeUnitAt(cursor) == 42) {
+    starred = true;
     cursor++;
   }
-  if (!_isVerbDelimiter(source, cursor)) return null;
+  if (!_isVerbDelimiter(source, cursor, allowAsciiLetter: starred)) return null;
   return cursor;
 }
 

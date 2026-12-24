@@ -12,7 +12,7 @@ BUILTINS = {
     "panache.linear-algebra", "panache.calculus-physics", "panache.logic-sets",
     "panache.siunitx-extra", "panache.thermochem", "panache.ee-signals", "panache.quantum-dirac",
 }
-ARROWS = {"->", "<-", "<->", "<=>", "=>", "<=", "<==>"}
+ARROWS = {"->", "<-", "<->", "<=>", "rev<=>", "=>", "<=", "<==>", "|->", "hook->", "<-hook", "=="}
 CHEMISTRY = "mhchem-reaction-arrows"
 PROTECTED = {
     r"\text", r"\textrm", r"\textbf", r"\textit", r"\texttt",
