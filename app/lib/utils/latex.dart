@@ -7,6 +7,7 @@ import 'course_latex.dart';
 import 'derivation_latex.dart';
 import 'derivative_latex.dart';
 import 'latex_ast.dart';
+import 'linear_systems_latex.dart';
 import 'math_segments.dart';
 import 'physics_latex.dart';
 import 'tensor_latex.dart';
@@ -163,7 +164,11 @@ String _escapeTextAmpersands(String source) {
   return out.toString();
 }
 
-String? _formula(String source) {
+String? _formula(
+  String source, [
+  LinearSystemsState? linearSystemsState,
+  bool normalizeLinearSystems = true,
+]) {
   if (!withinMathBudget(source)) return null;
   // The upstream AST retains only one separator per edge. Keep formulas with
   // repeated rules verbatim rather than silently losing an augmented group.
@@ -173,6 +178,9 @@ String? _formula(String source) {
       RegExp(r'\\h(?:dash)?line\s*\\h(?:dash)?line').hasMatch(source)) {
     return null;
   }
+  final savedLinearState = normalizeLinearSystems
+      ? linearSystemsState?.clone()
+      : null;
   try {
     var normalized = source;
     if (hasDerivationLatexConstruct(normalized)) {
@@ -204,7 +212,16 @@ String? _formula(String source) {
     normalized = normalized
         .replaceAll(r'\begin{Vmatrix}', r'\left\Vert\begin{matrix}')
         .replaceAll(r'\end{Vmatrix}', r'\end{matrix}\right\Vert');
-    final courseNormalized = normalizeCourseLatex(normalized);
+    final courseNormalized = normalizeCourseLatex(
+      normalized,
+      linearSystemsState: normalizeLinearSystems ? linearSystemsState : null,
+      normalizeLinearSystems: normalizeLinearSystems,
+    );
+    if (normalizeLinearSystems &&
+        hasLinearSystemsCommand(source) &&
+        courseNormalized.trim().isEmpty) {
+      return '';
+    }
     if (hasDerivationLatexConstruct(courseNormalized) &&
         tryNormalizeDerivationLatex(courseNormalized) == null) {
       return null;
@@ -220,6 +237,9 @@ String? _formula(String source) {
     ).parse();
     return renderLatexNode(tree);
   } on Object {
+    if (savedLinearState != null) {
+      linearSystemsState!.restoreFrom(savedLinearState);
+    }
     return null;
   }
 }
@@ -933,16 +953,29 @@ class _Conversion {
   final CompiledTexPackages packages;
   final List<TexPackageDiagnostic> diagnostics;
   final used = <String>{};
+  final linearSystemsState = LinearSystemsState();
   int converted = 0, fallback = 0;
 
-  String? formula(String source) {
+  String? formula(String source, {bool normalizeLinearSystems = true}) {
+    final savedLinearState = normalizeLinearSystems
+        ? linearSystemsState.clone()
+        : null;
     String? result;
     try {
-      result = packages.isEmpty ? _formula(source) : packages.convertFormula(source, _formula, used);
+      result = packages.isEmpty
+          ? _formula(source, linearSystemsState, normalizeLinearSystems)
+          : packages.convertFormula(
+              source,
+              (s) => _formula(s, linearSystemsState, normalizeLinearSystems),
+              used,
+            );
     } on TexPackageDiagnostic catch (d) {
       diagnostics.add(d);
     }
     if (result == null) {
+      if (savedLinearState != null) {
+        linearSystemsState.restoreFrom(savedLinearState);
+      }
       fallback++;
     } else {
       converted++;
@@ -961,13 +994,33 @@ String _convertText(String text, [_Conversion? conversion]) {
   }
 
   var cursor = 0;
-  final scanCommand = conversion == null || conversion.packages.isEmpty ? null : conversion.packages.bareCommandEnd;
+  final state = conversion?.linearSystemsState ?? LinearSystemsState();
+  String? renderFormula(String expr, {bool normalizeLinearSystems = true}) =>
+      conversion != null
+          ? conversion.formula(
+              expr,
+              normalizeLinearSystems: normalizeLinearSystems,
+            )
+          : _formula(expr, state, normalizeLinearSystems);
+  String renderBareGap(String gap) => hasLinearSystemsCommand(gap)
+      ? convertLinearSystemsBareGap(
+          gap,
+          state: state,
+          scriptsEnd: _scriptsEnd,
+          renderFormula: (expr) =>
+              renderFormula(expr, normalizeLinearSystems: false),
+          convertPlainBare: (slice) => _bareText(slice, conversion),
+        )
+      : _bareText(gap, conversion);
+  final scanCommand = conversion == null || conversion.packages.isEmpty
+      ? null
+      : conversion.packages.bareCommandEnd;
   for (final segment in scanMathSegments(text, packageCommandEnd: scanCommand)) {
-    writeOut(_bareText(text.substring(cursor, segment.start), conversion));
+    writeOut(renderBareGap(text.substring(cursor, segment.start)));
     final raw = text.substring(segment.start, segment.end);
     final String chunk;
     if (segment.math) {
-      chunk = (conversion?.formula ?? _formula)(segment.body) ?? raw;
+      chunk = renderFormula(segment.body) ?? raw;
     } else {
       final verb = matchVerbLiteral(raw, 0);
       chunk = verb != null && verb.end == raw.length ? verb.body : raw;
@@ -978,6 +1031,6 @@ String _convertText(String text, [_Conversion? conversion]) {
     writeOut(chunk);
     cursor = segment.end;
   }
-  writeOut(_bareText(text.substring(cursor), conversion));
+  writeOut(renderBareGap(text.substring(cursor)));
   return out.toString();
 }

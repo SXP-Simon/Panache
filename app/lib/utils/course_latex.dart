@@ -1,6 +1,7 @@
 import '../tex_packages/tex_package_syntax.dart';
 import 'derivation_latex.dart';
 import 'derivative_latex.dart';
+import 'linear_systems_latex.dart';
 import 'physics_latex.dart';
 import 'siunitx_latex.dart';
 import 'tensor_latex.dart';
@@ -916,21 +917,30 @@ String normalizeCourseLatex(
   String source, {
   bool enableReactionArrows = false,
   bool forPreview = false,
+  LinearSystemsState? linearSystemsState,
+  bool normalizeLinearSystems = true,
 }) => _normalizeCourseLatex(
   source,
   enableReactionArrows: enableReactionArrows,
   forPreview: forPreview,
+  linearSystemsState: linearSystemsState,
+  normalizeLinearSystems: normalizeLinearSystems,
 );
 
 String _normalizeCourseLatex(
   String source, {
   bool enableReactionArrows = false,
   bool forPreview = false,
+  LinearSystemsState? linearSystemsState,
+  bool normalizeLinearSystems = true,
   int depth = 0,
   int macroDepth = 0,
 }) {
   if (depth > _maxCourseLatexDepth) return source;
   if (depth == 0) {
+    if (normalizeLinearSystems) {
+      source = normalizeLinearSystemsLatex(source, state: linearSystemsState);
+    }
     if (hasDerivationLatexConstruct(source)) {
       final derivation = tryNormalizeDerivationLatex(source);
       if (derivation == null) return source;
