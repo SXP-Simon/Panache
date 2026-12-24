@@ -734,6 +734,65 @@ fn scripts_follow_actual_base_height_and_natural_ink_width() {
 }
 
 #[test]
+fn descender_superscripts_anchor_above_baseline_and_preserve_legacy_mode() {
+    for book in books() {
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let p = Parameters {
+                math_writing_style: style,
+                seed: 23,
+                ..Parameters::default()
+            };
+            let mut elevated = Glyphs::with_parameters(book, &p).unwrap();
+            let mut legacy = Glyphs::with_parameters(book, &p).unwrap();
+            legacy.baseline_superscripts = false;
+            let size = 48.;
+            let x_nodes = text::parse("x²");
+            let (_, x_parts) = elevated.sequence_parts(&x_nodes, size, 0, true).unwrap();
+            let x_sup_bottom = x_parts[1].0.bottom() + x_parts[1].2;
+            let xvec_nodes = text::parse("x⃗²");
+            let (_, xvec_parts) = elevated.sequence_parts(&xvec_nodes, size, 0, true).unwrap();
+            let xvec_sup_bottom = xvec_parts[1].0.bottom() + xvec_parts[1].2;
+            for (sample, ref_bottom) in [
+                ("y²", x_sup_bottom),
+                ("g²", x_sup_bottom),
+                ("p²", x_sup_bottom),
+                ("q²", x_sup_bottom),
+                ("φ²", x_sup_bottom),
+                ("μ²", x_sup_bottom),
+                ("p⃗²", xvec_sup_bottom),
+            ] {
+                let nodes = text::parse(sample);
+                let (_, new_parts) = elevated.sequence_parts(&nodes, size, 0, true).unwrap();
+                let (_, old_parts) = legacy.sequence_parts(&nodes, size, 0, true).unwrap();
+                let base = &new_parts[0].0;
+                let new_sup_bottom = new_parts[1].0.bottom() + new_parts[1].2;
+                let old_sup_bottom = old_parts[1].0.bottom() + old_parts[1].2;
+                if base.top < 0 && base.bottom() > 3 {
+                    assert!(
+                        new_sup_bottom < old_sup_bottom,
+                        "{:?} {style:?} {sample}: expected elevated superscript ({new_sup_bottom} < {old_sup_bottom})",
+                        book.primary().name()
+                    );
+                }
+                assert!(
+                    (new_sup_bottom - ref_bottom).abs() <= (size * 0.22) as i32,
+                    "{:?} {style:?} {sample}: superscript drifted too far from reference ({new_sup_bottom} vs {ref_bottom})",
+                    book.primary().name()
+                );
+            }
+            // Subscript placement remains unchanged relative to legacy mode.
+            let sub_nodes = text::parse("gₙ");
+            let (_, new_sub) = elevated.sequence_parts(&sub_nodes, size, 0, true).unwrap();
+            let (_, old_sub) = legacy.sequence_parts(&sub_nodes, size, 0, true).unwrap();
+            assert_eq!(new_sub[1].2, old_sub[1].2);
+        }
+    }
+}
+
+#[test]
 fn table_grid_has_uniform_strokes_and_visually_centered_cells() {
     for book in books() {
         let mut gs = Glyphs::new(book);

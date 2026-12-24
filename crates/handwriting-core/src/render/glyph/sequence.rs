@@ -100,6 +100,8 @@ impl Glyphs<'_> {
                 let base_right = base.right();
                 let base_x = *base_x;
                 let base_clone = base.clone();
+                let clamp_upper =
+                    index > 0 && crate::text::is_descender_script_base(&nodes[index - 1]);
                 let glyph = if self.prime_scripts
                     && !lower.is_empty()
                     && index > 0
@@ -109,16 +111,25 @@ impl Glyphs<'_> {
                         Some(base_idx) => children[base_idx].0.clone(),
                         None => self.glyph('x', size)?,
                     };
-                    self.scripts_with_lower_base(
+                    self.scripts_with_bases(
                         upper,
                         lower,
                         size,
                         &base_clone,
                         &lower_base,
+                        clamp_upper,
                         depth + 1,
                     )?
                 } else {
-                    self.scripts(upper, lower, size, &base_clone, depth + 1)?
+                    self.scripts_with_bases(
+                        upper,
+                        lower,
+                        size,
+                        &base_clone,
+                        &base_clone,
+                        clamp_upper,
+                        depth + 1,
+                    )?
                 };
                 let at = base_x + base_right + (size * 0.035).round().max(1.) as i32 - glyph.left;
                 (glyph, at)
@@ -270,15 +281,17 @@ impl Glyphs<'_> {
         base: &Glyph,
         depth: usize,
     ) -> Result<Glyph> {
-        self.scripts_with_lower_base(upper, lower, size, base, base, depth)
+        self.scripts_with_bases(upper, lower, size, base, base, false, depth)
     }
-    fn scripts_with_lower_base(
+    #[allow(clippy::too_many_arguments)]
+    fn scripts_with_bases(
         &mut self,
         upper: &[Node],
         lower: &[Node],
         size: f32,
         upper_base: &Glyph,
         lower_base: &Glyph,
+        clamp_upper: bool,
         depth: usize,
     ) -> Result<Glyph> {
         let mut advance: f32 = 0.;
@@ -290,8 +303,13 @@ impl Glyphs<'_> {
             let glyph =
                 self.math_sequence_at(nodes, (size * 0.65).round().max(8.).min(size), depth + 1)?;
             let dy = if is_upper {
-                upper_base.top + (upper_base.mask.height() as f32 * 0.40).round() as i32
-                    - glyph.bottom()
+                let upper_height =
+                    if self.baseline_superscripts && clamp_upper && upper_base.top < 0 {
+                        (upper_base.bottom().min(0) - upper_base.top).max(1) as u32
+                    } else {
+                        upper_base.mask.height()
+                    };
+                upper_base.top + (upper_height as f32 * 0.40).round() as i32 - glyph.bottom()
             } else {
                 lower_base.bottom()
                     - (lower_base.mask.height() as f32 * 0.12).round() as i32
