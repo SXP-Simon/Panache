@@ -29,6 +29,7 @@ pub(super) enum Header {
     Arrow,
     Box(BoxStyle),
     Stack,
+    Brace(bool),
     Root,
 }
 
@@ -41,6 +42,8 @@ pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
         ("box[dashed]:", Header::Box(BoxStyle::Dashed)),
         ("box[double]:", Header::Box(BoxStyle::Double)),
         ("stack:", Header::Stack),
+        ("brace[over]:", Header::Brace(true)),
+        ("brace[under]:", Header::Brace(false)),
         ("root:", Header::Root),
     ] {
         if source
@@ -109,6 +112,8 @@ pub(super) fn parse(
         };
         *slot = Some(expression(value, depth, slash_scripts, root_syntax)?);
     }
+    let has_above = above.is_some();
+    let has_below = below.is_some();
     let above = above.unwrap_or_default();
     let below = below.unwrap_or_default();
     match header {
@@ -133,6 +138,22 @@ pub(super) fn parse(
         Header::Stack if nonblank(&above) || nonblank(&below) => {
             let base = expression(first, depth, slash_scripts, root_syntax)?;
             nonblank(&base).then_some(Node::Stack { base, above, below })
+        }
+        Header::Brace(true) if !has_below && (!has_above || nonblank(&above)) => {
+            let body = expression(first, depth, slash_scripts, root_syntax)?;
+            nonblank(&body).then_some(Node::HorizontalBrace {
+                over: true,
+                body,
+                label: above,
+            })
+        }
+        Header::Brace(false) if !has_above && (!has_below || nonblank(&below)) => {
+            let body = expression(first, depth, slash_scripts, root_syntax)?;
+            nonblank(&body).then_some(Node::HorizontalBrace {
+                over: false,
+                body,
+                label: below,
+            })
         }
         _ => None,
     }
@@ -273,6 +294,47 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_braces_parse_optional_labels_and_reject_mismatched_sides() {
+        assert_eq!(
+            parse("⟦ brace[over]: x+y ; above=2 ⟧"),
+            [Node::HorizontalBrace {
+                over: true,
+                body: parse("x+y"),
+                label: parse("2"),
+            }]
+        );
+        assert_eq!(
+            parse("⟦ brace[under]: a+a+···+a ; below=\"n 个\" ⟧"),
+            [Node::HorizontalBrace {
+                over: false,
+                body: parse("a+a+···+a"),
+                label: parse("n 个"),
+            }]
+        );
+        assert_eq!(
+            parse("⟦ brace[over]: x+y ⟧"),
+            [Node::HorizontalBrace {
+                over: true,
+                body: parse("x+y"),
+                label: vec![],
+            }]
+        );
+        for invalid in [
+            "⟦ brace[over]: x+y ; below=2 ⟧",
+            "⟦ brace[under]: x+y ; above=2 ⟧",
+            "⟦ brace[over]: ; above=2 ⟧",
+            "⟦ brace[over]: x+y ; above=\"\" ⟧",
+            "⟦ brace[mid]: x+y ⟧",
+        ] {
+            assert_eq!(
+                parse(invalid),
+                invalid.chars().map(Node::Char).collect::<Vec<_>>(),
+                "{invalid}"
+            );
+        }
+    }
+
+    #[test]
     fn root_protocol_parses_general_indices_and_preserves_preceding_powers() {
         assert_eq!(
             parse("⟦ root: |aₖ| ; index=k ⟧"),
@@ -330,7 +392,7 @@ mod tests {
             [Node::Radical(vec![Node::Char('x')], vec![Node::Char('k')])]
         );
         let legacy =
-            |s| crate::text::parse_with_syntax(s, SlashScripts::Denominator, RootSyntax::Legacy);
+            |s| crate::text::parse_with_syntax(s, SlashScripts::Symmetric, RootSyntax::Legacy);
         let legacy_root = "⟦ root: |aₖ| ; index=k ⟧";
         assert_eq!(
             legacy(legacy_root),

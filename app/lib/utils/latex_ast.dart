@@ -127,9 +127,7 @@ String renderLatexNode(
   if (n is FunctionNode) return _function(n, child);
   if (n is AccentNode) return _accent(n, child);
   if (n is AccentUnderNode) return _underAccent(n, child);
-  if (n is OverNode) {
-    return '${_group(child(n.base))}${_script(child(n.above), true)}';
-  }
+  if (n is OverNode) return _over(n, child);
   if (n is UnderNode) return _under(n, child);
   if (n is StretchyOpNode) {
     return '${_symbol(n.symbol)}${_scripts(n.below, n.above, child)}';
@@ -207,7 +205,7 @@ bool _needsStructuredQuotes(String value) {
         stack.add('⟧');
       case ')' || ']' || '}' || '⟧':
         if (stack.isEmpty || stack.removeLast() != value[i]) return true;
-      case ';':
+      case ';' || '=':
         if (stack.isEmpty) return true;
     }
   }
@@ -278,11 +276,22 @@ List<String> _rowParts(List<GreenNode?> items, _Child child) {
   return parts;
 }
 
+bool _frakturLabel(GreenNode? node, String text) {
+  if (node is EquationRowNode && node.children.length == 1) {
+    return _frakturLabel(node.children.single, text);
+  }
+  if (node is! StyleNode || text.isEmpty || !text.runes.every(isFrakturRune)) {
+    return false;
+  }
+  return node.optionsDiff.mathFontOptions?.fontFamily == 'Fraktur';
+}
+
 String _styled(StyleNode n, _Child child) {
   final body = _rowParts(n.children, child).join();
   final family = n.optionsDiff.mathFontOptions?.fontFamily;
   if (family == 'AMS') return _blackboard(body);
   if (family == 'Caligraphic') return calligraphicCapitals(body);
+  if (family == 'Fraktur') return frakturLetters(body);
   if (family != null &&
       !{'Main', 'Math', 'SansSerif', 'Typewriter'}.contains(family)) {
     throw const FormatException('Unsupported math font');
@@ -336,8 +345,8 @@ String _function(FunctionNode n, _Child child) {
 }
 
 String _scripts(GreenNode? sub, GreenNode? sup, _Child child) {
-  final lower = sub == null ? '' : _script(child(sub), false);
-  final upper = sup == null ? '' : _script(child(sup), true);
+  final lower = sub == null ? '' : _script(child(sub, 'script'), false);
+  final upper = sup == null ? '' : _script(child(sup, 'script'), true);
   return '$lower$upper';
 }
 
@@ -348,6 +357,7 @@ String _multiscript(MultiscriptsNode n, _Child child) {
   final base = child(n.base);
   final ungrouped =
       _uprightLabel(n.base, base) ||
+      _frakturLabel(n.base, base) ||
       RegExp(
         r'^(?:lim|liminf|limsup|max|min|sup|inf|det|sin|cos|tan|cot|sec|csc|'
         r'arcsin|arccos|arctan|sinh|cosh|tanh|coth|exp|log|ln|lg|arg|deg|dim|'
@@ -356,7 +366,43 @@ String _multiscript(MultiscriptsNode n, _Child child) {
   return '${ungrouped ? base : _group(base)}${_scripts(n.sub, n.sup, child)}';
 }
 
+GreenNode? _unwrapSingle(GreenNode? node) {
+  while (node is EquationRowNode && node.children.length == 1) {
+    node = node.children.single;
+  }
+  return node;
+}
+
+String _formatBrace({required bool over, required String body, String? label}) {
+  if (body.trim().isEmpty) {
+    throw const FormatException('Empty horizontal brace body');
+  }
+  final kind = over ? 'over' : 'under';
+  final slot = over ? 'above' : 'below';
+  final bodyField = _encodeStructuredField(body);
+  if (label == null || label.trim().isEmpty) {
+    return '⟦ brace[$kind]: $bodyField ⟧';
+  }
+  return '⟦ brace[$kind]: $bodyField ; $slot=${_encodeStructuredField(label)} ⟧';
+}
+
+String _formatStack(String base, {String? above, String? below}) {
+  if (base.trim().isEmpty) {
+    throw const FormatException('Empty stack base');
+  }
+  final hasAbove = above != null && above.trim().isNotEmpty;
+  final hasBelow = below != null && below.trim().isNotEmpty;
+  if (!hasAbove && !hasBelow) return base;
+  final fields = <String>['stack: ${_encodeStructuredField(base)}'];
+  if (hasAbove) fields.add('above=${_encodeStructuredField(above)}');
+  if (hasBelow) fields.add('below=${_encodeStructuredField(below)}');
+  return '⟦ ${fields.join(' ; ')} ⟧';
+}
+
 String _accent(AccentNode n, _Child child) {
+  if (n.label == '⏞') {
+    return _formatBrace(over: true, body: child(n.base));
+  }
   final mark = const {
     '¯': '\u0304',
     '^': '\u0302',
@@ -368,8 +414,6 @@ String _accent(AccentNode n, _Child child) {
     '´': '\u0301',
     '`': '\u0300',
     'ˇ': '\u030c',
-    '⏞': '',
-    '⏟': '',
   }[n.label];
   if (mark == null) throw FormatException('Unsupported accent ${n.label}');
   final base = child(n.base);
@@ -377,16 +421,72 @@ String _accent(AccentNode n, _Child child) {
 }
 
 String _underAccent(AccentUnderNode n, _Child child) {
-  if (n.label != '¯' && n.label != '⏟') {
+  if (n.label == '⏟') {
+    return _formatBrace(over: false, body: child(n.base));
+  }
+  if (n.label != '¯') {
     throw const FormatException('Unsupported under accent');
   }
   final base = child(n.base);
-  return n.label == '⏟' ? base : '${_group(base)}\u0332';
+  return '${_group(base)}\u0332';
+}
+
+String _over(OverNode n, _Child child) {
+  final base = _unwrapSingle(n.base);
+  final above = child(n.above, 'script');
+  if (base is AccentNode && base.label == '⏞') {
+    return _formatBrace(over: true, body: child(base.base), label: above);
+  }
+  if (above.trim().isEmpty) return child(n.base);
+  if (base is UnderNode) {
+    final inner = _unwrapSingle(base.base);
+    if (inner is AccentUnderNode && inner.label == '⏟') {
+      return _formatStack(
+        _formatBrace(
+          over: false,
+          body: child(inner.base),
+          label: child(base.below, 'script'),
+        ),
+        above: above,
+      );
+    }
+    return _formatStack(
+      child(base.base),
+      above: above,
+      below: child(base.below, 'script'),
+    );
+  }
+  return _formatStack(child(n.base), above: above);
 }
 
 String _under(UnderNode n, _Child child) {
-  final base = child(n.base);
-  return '${base == 'lim' ? base : _group(base)}${_script(child(n.below), false)}';
+  final base = _unwrapSingle(n.base);
+  final below = child(n.below, 'script');
+  if (base is AccentUnderNode && base.label == '⏟') {
+    return _formatBrace(over: false, body: child(base.base), label: below);
+  }
+  if (below.trim().isEmpty) return child(n.base);
+  if (base is OverNode) {
+    final inner = _unwrapSingle(base.base);
+    if (inner is AccentNode && inner.label == '⏞') {
+      return _formatStack(
+        _formatBrace(
+          over: true,
+          body: child(inner.base),
+          label: child(base.above, 'script'),
+        ),
+        below: below,
+      );
+    }
+    return _formatStack(
+      child(base.base),
+      above: child(base.above, 'script'),
+      below: below,
+    );
+  }
+  final baseText = child(n.base);
+  if (baseText == 'lim') return '$baseText${_script(below, false)}';
+  return _formatStack(baseText, below: below);
 }
 
 String _enclosure(EnclosureNode n, _Child child) {
@@ -485,6 +585,9 @@ String _matrix(MatrixNode n, String mode, _Child child) {
     }
     lines.add(cells.toString());
   }
+  if (mode == 'script' && !ruled && n.body.every((row) => row.length == 1)) {
+    return lines.map((line) => line.trim()).where((line) => line.isNotEmpty).join(', ');
+  }
   final rows = lines.join(' ; ');
   if (mode == 'standalone') return ruled ? '⟦ $rows ⟧' : '⟦ matrix: $rows ⟧';
   if (mode.endsWith('matrix') || mode == 'cases') return '⟦ $mode: $rows ⟧';
@@ -509,12 +612,15 @@ String _equationArray(EquationArrayNode n, String mode, _Child child) {
 }
 
 String _casesRow(List<GreenNode?> items, _Child child) {
-  final parts = _rowParts(items, child);
+  final unwrapped = items.length == 1 && items.single is StyleNode
+      ? (items.single as StyleNode).children
+      : items;
+  final parts = _rowParts(unwrapped, child);
   final cells = <String>[];
   var cell = StringBuffer();
   var inside = false;
-  for (var i = 0; i < items.length; i++) {
-    final item = items[i];
+  for (var i = 0; i < unwrapped.length; i++) {
+    final item = unwrapped[i];
     if (item is SpaceNode && item.alignerOrSpacer) {
       if (inside) {
         cells.add(cell.toString());

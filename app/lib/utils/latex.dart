@@ -24,8 +24,18 @@ String? _formula(String source) {
       (m) => m[0]!.replaceAllMapped(RegExp(r'(\\.)|&'), (x) => x[1] ?? r'\&'),
     );
     normalized = normalized.replaceAllMapped(
-      RegExp(r'\\(begin|end)\{(align\*?|gather\*?|gathered)\}'),
+      RegExp(
+        r'\\(begin|end)\{(align\*?|gather\*?|gathered|split|multline\*?|flalign\*?)\}',
+      ),
       (m) => '\\${m[1]}{aligned}',
+    );
+    normalized = normalized.replaceAllMapped(
+      RegExp(r'\\(begin|end)\{dcases\*?\}'),
+      (m) => '\\${m[1]}{cases}',
+    );
+    normalized = normalized.replaceAllMapped(
+      RegExp(r'\\(?:bm|bold)(?![a-zA-Z])'),
+      (_) => r'\boldsymbol',
     );
     // alignedat retains the declared column budget in the upstream AST parser.
     normalized = normalized.replaceAllMapped(
@@ -133,9 +143,31 @@ String _bareLine(String line, {required bool hasNextLine, _Conversion? conversio
 final _bareCommand = RegExp(
   r'\\([a-zA-Z]+|[^a-zA-Z\n])|'
   r'(?:(?<![\w])(\d*[a-zA-Z]|[0-9])((?:[_^](?:\{[^{}]*\}|\\[a-zA-Z]+|[a-zA-Z0-9]|[+-](?![a-zA-Z0-9])))+|[_^](?=\{)))|'
+  r'(?:(?<![\w])([a-zA-Z]{2,})(\^(?:\{[^{}]*\}|\\[a-zA-Z]+|[a-zA-Z0-9]|[+-](?![a-zA-Z0-9]))))|'
   r'([a-zA-Z0-9])([_^](?=\{))|'
-  r'(\()',
+  r'(\(|\[)',
 );
+
+const _delimSizingCommands = {
+  'big',
+  'Big',
+  'bigg',
+  'Bigg',
+  'bigl',
+  'Bigl',
+  'biggl',
+  'Biggl',
+  'bigr',
+  'Bigr',
+  'biggr',
+  'Biggr',
+  'bigm',
+  'Bigm',
+  'biggm',
+  'Biggm',
+};
+
+final _delimToken = RegExp(r'^[ \t]*(?:\\[a-zA-Z]+|\\.|[^\s])');
 
 const _thinSpaceCommands = {
   ',',
@@ -158,6 +190,7 @@ int _commandArity(String name) {
     'tbinom',
     'overset',
     'underset',
+    'stackrel',
     'SI',
     'qty',
   };
@@ -166,10 +199,20 @@ int _commandArity(String name) {
     'boxed',
     'fbox',
     'text',
+    'textrm',
+    'textbf',
+    'textit',
+    'texttt',
+    'bm',
+    'boldsymbol',
+    'bold',
+    'substack',
     'mathrm',
     'mathbb',
     'mathcal',
     'mathfrak',
+    'frak',
+    'textfrak',
     'mathbf',
     'mathit',
     'mathsf',
@@ -274,8 +317,8 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       prevEndedWithAlphaWord = false;
       continue;
     }
-    final scriptBase = match[2] ?? match[4];
-    final scriptPart = match[3] ?? match[5];
+    final scriptBase = match[2] ?? match[4] ?? match[6];
+    final scriptPart = match[3] ?? match[5] ?? match[7];
     if (scriptPart != null) {
       final afterScripts = _scriptsEnd(line, start + scriptBase!.length);
       if (afterScripts > end) {
@@ -288,12 +331,18 @@ String _convertBareTokens(String line, _Conversion? conversion) {
         continue;
       }
     }
-    if (match[6] != null) {
+    if (match[8] != null) {
       final after = _argumentEnd(line, start);
       if (after > start &&
           after < line.length &&
           (line[after] == '^' || line[after] == '_')) {
         end = _scriptsEnd(line, after);
+      } else {
+        writeOut(line.substring(start, end));
+        cursor = end;
+        prevConvertedEnd = -1;
+        prevEndedWithAlphaWord = false;
+        continue;
       }
     }
     if (name == 'left') {
@@ -301,16 +350,24 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       if (paired > start) end = paired;
     }
     if (name != null) {
-      final arity = conversion?.packages.commandArity(name) ?? _commandArity(name);
-      if (arity > 0 &&
-          RegExp(r'\s+[a-zA-Z]').matchAsPrefix(line, end) != null) {
-        writeOut(line.substring(start, end));
-        cursor = end;
-        prevConvertedEnd = -1;
-        prevEndedWithAlphaWord = false;
-        continue;
+      if (_delimSizingCommands.contains(name)) {
+        final delim = _delimToken.firstMatch(line.substring(end));
+        if (delim != null) {
+          end = _scriptsEnd(line, end + delim[0]!.length);
+        }
+      } else {
+        final arity =
+            conversion?.packages.commandArity(name) ?? _commandArity(name);
+        if (arity > 0 &&
+            RegExp(r'\s+[a-zA-Z]{2,}').matchAsPrefix(line, end) != null) {
+          writeOut(line.substring(start, end));
+          cursor = end;
+          prevConvertedEnd = -1;
+          prevEndedWithAlphaWord = false;
+          continue;
+        }
+        end = _commandEnd(line, end, name, arity, conversion?.packages);
       }
-      end = _commandEnd(line, end, name, arity, conversion?.packages);
     }
     final raw = line.substring(start, end);
     final value = (conversion?.formula ?? _formula)(raw);

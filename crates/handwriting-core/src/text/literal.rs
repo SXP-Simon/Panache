@@ -173,6 +173,10 @@ fn restore(nodes: Vec<Node>, chunks: &HashMap<char, &str>) -> Vec<Node> {
                 children(above);
                 children(below);
             }
+            Node::HorizontalBrace { body, label, .. } => {
+                children(body);
+                children(label);
+            }
             Node::Table(table) => {
                 for row in &mut table.rows {
                     for cell in row {

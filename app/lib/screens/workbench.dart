@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../l10n/app_localizations.dart';
 import '../models/engine_failure.dart';
+import '../utils/unconverted_tex.dart';
 import 'dialogs/connection_dialog.dart';
 import 'dialogs/document_import_dialog.dart';
 import 'dialogs/illustration_dialog.dart';
@@ -46,7 +47,9 @@ import '../widgets/workbench_layout.dart';
 import '../widgets/ink_parameter_controls.dart';
 import '../widgets/workbench_information.dart';
 import '../widgets/workbench_guide.dart';
+import '../models/settings.dart' show ScenarioPreset;
 import '../widgets/workbench_settings.dart';
+import '../widgets/settings/scenario_preset_cards.dart' show scenarioPresetTitle;
 import '../widgets/settings/validation_message.dart';
 import '../widgets/workbench_shell.dart';
 import '../theme/handwriting_theme.dart';
@@ -104,7 +107,8 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   final form = GlobalKey<FormState>();
   final undo = UndoHistoryController();
   int destination = 0, mobileTab = 0;
-  SettingsSection settingsSection = SettingsSection.layout;
+  SettingsSection settingsSection = SettingsSection.presets;
+  bool applyScenarioRecommendedFont = true;
   late final LivePreviewScheduler livePreview;
   bool fineFullscreen = false;
   bool composing = false;
@@ -116,6 +120,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   bool recoveryShown = false;
   UpdatePromptCoordinator? updatePrompts;
   late final EditorPreparation preparation;
+  List<UnconvertedTexSpan> _unconvertedTexSpans = const [];
   WorkspaceDocuments get documents => WorkspaceDocuments(w);
   AppLocalizations get l => AppLocalizations.of(context)!;
   bool get english => Localizations.localeOf(context).languageCode == 'en';
@@ -752,6 +757,41 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       );
   }
 
+  void applyScenarioPreset(ScenarioPreset preset) {
+    final previous = w.settings.scenarioPresetSnapshot();
+    final previousFontFile = w.fontFile;
+    w.settings.applyScenarioPreset(
+      preset,
+      hasBackground: w.background != null,
+      applyRecommendedFont: applyScenarioRecommendedFont,
+      availableFonts: w.fonts,
+    );
+    if (applyScenarioRecommendedFont) w.fontFile = null;
+    settingsRevision++;
+    w.edit();
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            l.scenarioPresetApplied(scenarioPresetTitle(l, preset)),
+          ),
+          action: SnackBarAction(
+            label: l.photoWorkflowAppliedUndo,
+            onPressed: () {
+              w.settings.restoreScenarioPresetSnapshot(previous);
+              w.fontFile = previousFontFile;
+              settingsRevision++;
+              w.edit();
+              if (mounted) notify(l.scenarioPresetRestored);
+            },
+          ),
+        ),
+      );
+  }
+
   void openPaperAreaFromGuide() {
     openGuideTarget(GuideTarget.paper);
     unawaited(adjustPaperArea());
@@ -905,7 +945,31 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       replace(text, keepPreparation: true);
       return true;
     },
+    unconvertedTexSpans: _unconvertedTexSpans,
+    onCopyUnconvertedTexAiPrompt: () {
+      final prompt = buildUnconvertedTexAiPrompt(
+        editor.text,
+        _unconvertedTexSpans,
+        chinese: Localizations.localeOf(context).languageCode != 'en',
+      );
+      unawaited(
+        Clipboard.setData(ClipboardData(text: prompt)).then((_) {
+          if (mounted) notify(l.unconvertedTexAiPromptCopied);
+        }),
+      );
+    },
+    onJumpToUnconvertedTex: (span) {
+      final len = editor.text.length;
+      final start = span.start.clamp(0, len);
+      final end = span.end.clamp(start, len);
+      editor.selection = TextSelection(baseOffset: start, extentOffset: end);
+      editorFocus.requestFocus();
+    },
+    onDismissUnconvertedTex: () => setState(() => _unconvertedTexSpans = const []),
     onChanged: (_) {
+      if (_unconvertedTexSpans.isNotEmpty) {
+        setState(() => _unconvertedTexSpans = const []);
+      }
       preparation.forgetFormatting();
       syncEditorText(collapseIllustrations: true);
       w.edit();
@@ -1119,6 +1183,10 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       w.fontFile = null;
       w.edit();
     },
+    onApplyScenarioPreset: applyScenarioPreset,
+    applyScenarioRecommendedFont: applyScenarioRecommendedFont,
+    onApplyScenarioRecommendedFontChanged: (value) =>
+        setState(() => applyScenarioRecommendedFont = value),
     onSavePreset: () => action(() async {
       if (await w.savePreset()) notify(l.saved);
     }),
@@ -1292,6 +1360,9 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       english: english,
       packages: w.activeTexPackages,
     );
+    if (mounted) {
+      setState(() => _unconvertedTexSpans = findUnconvertedTexSpans(editor.text));
+    }
   }
 
   Future<void> letterDialog() async {
