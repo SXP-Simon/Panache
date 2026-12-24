@@ -506,14 +506,15 @@ fn render_planes(
     let edition = fine_edit::LayoutVersion::for_document(&r.text, &r.params);
     let fine_layout = edition.math_layout(&r.text, &r.params);
     let normalize = if fine_layout >= fine_edit::LayoutVersion::Fine10 {
-        text::normalize_prepared
+        text::normalize_prepared_with_syntax
     } else {
-        text::normalize_for_layout
+        text::normalize_for_layout_with_syntax
     };
     let normalized = normalize(
         &r.text,
         p.english_spacing,
         p.first_line_indent || p.monospaced,
+        edition.cancel_syntax(),
     );
     use fine_edit::LayoutVersion;
     use text::circuit::LabelSyntax;
@@ -535,6 +536,7 @@ fn render_planes(
             edition.root_syntax(),
             edition.eval_syntax(),
             edition.binom_syntax(),
+            edition.cancel_syntax(),
         )
     } else {
         text::parse_with_circuit_labels(
@@ -544,6 +546,7 @@ fn render_planes(
             edition.root_syntax(),
             edition.eval_syntax(),
             edition.binom_syntax(),
+            edition.cancel_syntax(),
         )
     };
     let source = p
@@ -592,6 +595,7 @@ fn render_planes(
     glyphs.root_syntax = edition.root_syntax();
     glyphs.eval_syntax = edition.eval_syntax();
     glyphs.binom_syntax = edition.binom_syntax();
+    glyphs.cancel_syntax = edition.cancel_syntax();
     let canvas = if transparent {
         std::mem::take(&mut background)
     } else {

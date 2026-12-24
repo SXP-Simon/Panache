@@ -175,7 +175,7 @@ impl Adjustments {
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 // Fine29 adds handwritten contour/surface integrals, classical analysis/cardinal, geometry, morphism, and diagonal ellipsis glyphs.
-// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, named nodes, midway nodes on non-short branches, outward horizontal/node labels, plot coordinates, rectangles, and circles), MathPen symbol, structured math (horizontal braces, ⟦ root: ... ⟧, Unicode root index guard, ⟦ eval: ... ⟧ evaluation bars, ⟦ binom: ... ⟧ binomials), and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
+// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, named nodes, midway nodes on non-short branches, outward horizontal/node labels, plot coordinates, rectangles, and circles), MathPen symbol, structured math (horizontal braces, ⟦ root: ... ⟧, Unicode root index guard, ⟦ eval: ... ⟧ evaluation bars, ⟦ binom: ... ⟧ binomials, ⟦ cancel: ... ⟧ strike-throughs), and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -477,7 +477,7 @@ impl LayoutVersion {
                             Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
                                 count_circuits(a) + count_circuits(b)
                             }
-                            Node::Accent(body, _) | Node::Boxed { body, .. } => {
+                            Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => {
                                 count_circuits(body)
                             }
                             Node::Scripts { upper, lower } => {
@@ -504,6 +504,7 @@ impl LayoutVersion {
                     crate::text::RootSyntax::General,
                     crate::text::EvalSyntax::General,
                     crate::text::BinomSyntax::General,
+                    crate::text::CancelSyntax::General,
                 );
                 if count_circuits(&nodes) > count_circuits(&legacy) {
                     edition = edition.with_feature(Self::Fine30);
@@ -584,6 +585,7 @@ impl LayoutVersion {
                 || root_syntax_changes(&prepared, &nodes)
                 || eval_syntax_changes(&prepared, &nodes)
                 || binom_syntax_changes(&prepared, &nodes)
+                || cancel_syntax_changes(&prepared, &nodes)
             {
                 edition = edition.with_feature(Self::Fine30);
             }
@@ -674,6 +676,14 @@ impl LayoutVersion {
             crate::text::BinomSyntax::Legacy
         }
     }
+
+    pub(crate) fn cancel_syntax(self) -> crate::text::CancelSyntax {
+        if self >= Self::Fine30 {
+            crate::text::CancelSyntax::General
+        } else {
+            crate::text::CancelSyntax::Legacy
+        }
+    }
 }
 
 pub(crate) fn uses_bmp_blackboard_subset(text: &str, p: &Parameters) -> bool {
@@ -742,7 +752,7 @@ fn slash_scripts_change(text: &str, nodes: &[crate::text::Node]) -> bool {
 }
 
 fn root_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
-    use crate::text::{self as parser, BinomSyntax, EvalSyntax, Node, RootSyntax, SlashScripts};
+    use crate::text::{self as parser, BinomSyntax, CancelSyntax, EvalSyntax, Node, RootSyntax, SlashScripts};
     let escaped = text.contains('⟦') && text.contains(r"\u");
     let candidate = escaped || text.contains("root:") || text.contains('√');
     (candidate
@@ -753,6 +763,7 @@ fn root_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
                 RootSyntax::Legacy,
                 EvalSyntax::General,
                 BinomSyntax::General,
+                CancelSyntax::General,
             ))
         || nodes.iter().any(|node| match node {
             Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
@@ -764,6 +775,7 @@ fn root_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
                             RootSyntax::Legacy,
                             EvalSyntax::General,
                             BinomSyntax::General,
+                CancelSyntax::General,
                         )
             }),
             _ => false,
@@ -771,7 +783,7 @@ fn root_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
 }
 
 fn eval_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
-    use crate::text::{self as parser, BinomSyntax, EvalSyntax, Node, RootSyntax, SlashScripts};
+    use crate::text::{self as parser, BinomSyntax, CancelSyntax, EvalSyntax, Node, RootSyntax, SlashScripts};
     let escaped = text.contains('⟦') && text.contains(r"\u");
     let candidate = escaped || text.contains("eval");
     (candidate
@@ -782,6 +794,7 @@ fn eval_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
                 RootSyntax::General,
                 EvalSyntax::Legacy,
                 BinomSyntax::General,
+                CancelSyntax::General,
             ))
         || nodes.iter().any(|node| match node {
             Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
@@ -793,6 +806,7 @@ fn eval_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
                             RootSyntax::General,
                             EvalSyntax::Legacy,
                             BinomSyntax::General,
+                CancelSyntax::General,
                         )
             }),
             _ => false,
@@ -800,7 +814,7 @@ fn eval_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
 }
 
 fn binom_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
-    use crate::text::{self as parser, BinomSyntax, EvalSyntax, Node, RootSyntax, SlashScripts};
+    use crate::text::{self as parser, BinomSyntax, CancelSyntax, EvalSyntax, Node, RootSyntax, SlashScripts};
     let escaped = text.contains('⟦') && text.contains(r"\u");
     let candidate = escaped || text.contains("binom:");
     (candidate
@@ -811,6 +825,7 @@ fn binom_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
                 RootSyntax::General,
                 EvalSyntax::General,
                 BinomSyntax::Legacy,
+                CancelSyntax::General,
             ))
         || nodes.iter().any(|node| match node {
             Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
@@ -822,6 +837,40 @@ fn binom_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
                             RootSyntax::General,
                             EvalSyntax::General,
                             BinomSyntax::Legacy,
+                            CancelSyntax::General,
+                        )
+            }),
+            _ => false,
+        })
+}
+
+fn cancel_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
+    use crate::text::{
+        self as parser, BinomSyntax, CancelSyntax, EvalSyntax, Node, RootSyntax, SlashScripts,
+    };
+    let escaped = text.contains('⟦') && text.contains(r"\u");
+    let candidate = escaped || text.contains("cancel");
+    (candidate
+        && nodes
+            != parser::parse_with_syntax(
+                text,
+                SlashScripts::Symmetric,
+                RootSyntax::General,
+                EvalSyntax::General,
+                BinomSyntax::General,
+                CancelSyntax::Legacy,
+            ))
+        || nodes.iter().any(|node| match node {
+            Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
+                (label.contains("cancel") || (label.contains('⟦') && label.contains(r"\u")))
+                    && parser::parse(label)
+                        != parser::parse_with_syntax(
+                            label,
+                            SlashScripts::Symmetric,
+                            RootSyntax::General,
+                            EvalSyntax::General,
+                            BinomSyntax::General,
+                            CancelSyntax::Legacy,
                         )
             }),
             _ => false,
@@ -842,7 +891,9 @@ fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
                     .flatten()
                     .any(|cell| contains_written_math(cell, neat))
         }
-        Node::Accent(body, _) | Node::Boxed { body, .. } => contains_written_math(body, neat),
+        Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => {
+            contains_written_math(body, neat)
+        }
         Node::Scripts { upper, lower } => {
             contains_written_math(upper, neat) || contains_written_math(lower, neat)
         }
@@ -898,7 +949,7 @@ fn contains_descender_superscript(nodes: &[crate::text::Node]) -> bool {
         Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
             contains_descender_superscript(a) || contains_descender_superscript(b)
         }
-        Node::Accent(body, _) | Node::Boxed { body, .. } => contains_descender_superscript(body),
+        Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => contains_descender_superscript(body),
         Node::Scripts { upper, lower } => {
             contains_descender_superscript(upper) || contains_descender_superscript(lower)
         }
@@ -954,7 +1005,7 @@ fn contains_prime_script(nodes: &[crate::text::Node]) -> bool {
             Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
                 contains_prime_script(a) || contains_prime_script(b)
             }
-            Node::Accent(body, _) | Node::Boxed { body, .. } => contains_prime_script(body),
+            Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => contains_prime_script(body),
             Node::Scripts { upper, lower } => {
                 contains_prime_script(upper) || contains_prime_script(lower)
             }
@@ -1021,7 +1072,7 @@ fn contains_baseline_aligned_matrix(nodes: &[crate::text::Node]) -> bool {
         Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
             contains_baseline_aligned_matrix(a) || contains_baseline_aligned_matrix(b)
         }
-        Node::Accent(body, _) | Node::Boxed { body, .. } => contains_baseline_aligned_matrix(body),
+        Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => contains_baseline_aligned_matrix(body),
         Node::Scripts { upper, lower } => {
             contains_baseline_aligned_matrix(upper) || contains_baseline_aligned_matrix(lower)
         }
@@ -1063,7 +1114,7 @@ fn contains_fine30_structure(nodes: &[crate::text::Node]) -> bool {
         Node::Fraction(a, b) | Node::Radical(a, b) => {
             contains_fine30_structure(a) || contains_fine30_structure(b)
         }
-        Node::Accent(body, _) | Node::Boxed { body, .. } => contains_fine30_structure(body),
+        Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => contains_fine30_structure(body),
         Node::Scripts { upper, lower } => {
             contains_fine30_structure(upper) || contains_fine30_structure(lower)
         }
@@ -1238,7 +1289,7 @@ mod layout_version_tests {
                     Node::Scripts { upper, lower } => {
                         count_fractions(upper) + count_fractions(lower)
                     }
-                    Node::Accent(body, _) | Node::Boxed { body, .. } => count_fractions(body),
+                    Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => count_fractions(body),
                     Node::Arrow(arrow) => {
                         count_fractions(&arrow.above) + count_fractions(&arrow.below)
                     }
@@ -2823,6 +2874,78 @@ mod layout_version_tests {
         let neat = Parameters::default();
         assert!(LayoutVersion::for_document("⇌ √(x)", &neat) == LayoutVersion::Fine22);
         assert!(LayoutVersion::for_document("⇌ ⟦ binom: n ; k ⟧", &neat) == LayoutVersion::Fine30);
+    }
+
+    #[test]
+    fn changed_cancel_syntax_selects_fine30_and_replays_legacy_drafts() {
+        let mut p = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Default::default()
+        };
+        for source in [
+            "⟦ cancel: x-1 ⟧",
+            "⟦ cancel[back]: s ⟧",
+            "⟦ cancel[cross]: 0 ⟧",
+            r#"⟦ matrix: "⟦ \u0063ancel: x ⟧" ; "1" ⟧"#,
+            r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{⟦ cancel: x ⟧};\end{circuitikz}",
+        ] {
+            assert!(
+                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine30,
+                "{source}"
+            );
+            p.fine_edits = Some(Adjustments {
+                key: layout_key(source, &p, LayoutVersion::Fine19.prefix()),
+                glyphs: vec![],
+            });
+            assert!(
+                LayoutVersion::for_document(source, &p).cancel_syntax()
+                    == crate::text::CancelSyntax::Legacy
+            );
+            p.fine_edits = Some(Adjustments {
+                key: layout_key(source, &p, LayoutVersion::Fine28.prefix()),
+                glyphs: vec![],
+            });
+            assert!(
+                LayoutVersion::for_document(source, &p).cancel_syntax()
+                    == crate::text::CancelSyntax::Legacy
+            );
+            p.fine_edits = None;
+        }
+        assert!(LayoutVersion::for_document("cancel: x", &p) == LayoutVersion::Fine19);
+        let mut spaced = Parameters {
+            fine_edit: true,
+            english_spacing: true,
+            ..Default::default()
+        };
+        let spaced_src = "x ⟦ cancel: a b ⟧ y";
+        assert!(LayoutVersion::for_document(spaced_src, &spaced) == LayoutVersion::Fine30);
+        spaced.fine_edits = Some(Adjustments {
+            key: layout_key(spaced_src, &spaced, LayoutVersion::Fine29.prefix()),
+            glyphs: vec![],
+        });
+        assert!(
+            LayoutVersion::for_document(spaced_src, &spaced).cancel_syntax()
+                == crate::text::CancelSyntax::Legacy
+        );
+        spaced.fine_edits = Some(Adjustments {
+            key: layout_key(spaced_src, &spaced, LayoutVersion::Fine28.prefix()),
+            glyphs: vec![],
+        });
+        let replay = LayoutVersion::for_document(spaced_src, &spaced);
+        assert!(replay.cancel_syntax() == crate::text::CancelSyntax::Legacy);
+        assert_eq!(
+            crate::text::normalize_prepared_with_syntax(
+                spaced_src,
+                true,
+                false,
+                replay.cancel_syntax(),
+            ),
+            "x ⟦ cancel:  a  b ⟧ y"
+        );
+        let neat = Parameters::default();
+        assert!(LayoutVersion::for_document("⇌ √(x)", &neat) == LayoutVersion::Fine22);
+        assert!(LayoutVersion::for_document("⇌ ⟦ cancel: x ⟧", &neat) == LayoutVersion::Fine30);
     }
 
     #[test]

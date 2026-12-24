@@ -102,7 +102,9 @@ fn rendered_characters(source: &str) -> Vec<char> {
                     collect(upper, chars);
                     collect(lower, chars);
                 }
-                Node::Accent(body, _) | Node::Boxed { body, .. } => collect(body, chars),
+                Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => {
+                    collect(body, chars)
+                }
                 Node::Arrow(text::Arrow { above, below, .. }) => {
                     collect(above, chars);
                     collect(below, chars);
@@ -158,6 +160,7 @@ fn rendered_characters(source: &str) -> Vec<char> {
                 text::RootSyntax::Legacy,
                 text::EvalSyntax::Legacy,
                 text::BinomSyntax::Legacy,
+                text::CancelSyntax::Legacy,
             ),
             &mut chars,
         );

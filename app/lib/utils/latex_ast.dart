@@ -148,7 +148,7 @@ const _operandChars = r'\p{L}\p{N}.%⁺⁻⁼⁽⁾₊₋₌₍₎';
 final _afterCompactSlash = RegExp('(?<=[$_operandChars)}⟧]/)', unicode: true);
 final _beforeCompactSlash = RegExp(
   '/(?:[$_operandChars(√∛∜⟦]|'
-  r'\\(?:[dt]?frac|sqrt)(?![A-Za-z]))',
+  r'\\(?:[dt]?frac|sqrt|[bx]?cancel)(?![A-Za-z]))',
   unicode: true,
 );
 final _afterDenominator = RegExp('(?<=/[$_operandChars]*)', unicode: true);
@@ -163,7 +163,7 @@ String groupDivisionOperand(String source, int start, int end, String value) {
   // denominator when a/b is immediately followed by (c)/(d).
   final needsBoundary =
       (start > 0 && source[start - 1] == '/') ||
-      value.startsWith('(') ||
+      operand.startsWith('(') ||
       _fractions.containsValue(value);
   return needsBoundary && _afterDenominator.matchAsPrefix(source, start) != null
       ? ' $operand'
@@ -172,6 +172,7 @@ String groupDivisionOperand(String source, int start, int end, String value) {
 
 bool _structuredOperand(GreenNode? node, String value) => switch (node) {
   FracNode() || SqrtNode() => true,
+  EnclosureNode() => value.startsWith('⟦ cancel'),
   MultiscriptsNode() =>
     value.startsWith('⟦ eval') ||
         value.contains('^(') ||
@@ -217,6 +218,21 @@ bool _needsStructuredQuotes(String value) {
 String _encodeStructuredField(String value) =>
     _needsStructuredQuotes(value) ? jsonEncode(value) : value;
 
+String _buildCancelProtocol(String rawBody, String header) {
+  final body = rawBody.trim();
+  if (body.isEmpty) {
+    throw const FormatException('Empty cancel argument');
+  }
+  if (RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(body)) {
+    throw const FormatException('Control character in cancel');
+  }
+  final fields = '$header: ${_encodeStructuredField(body)}';
+  if (fields.length > 16000) {
+    throw const FormatException('Cancel exceeds protocol limit');
+  }
+  return '⟦ $fields ⟧';
+}
+
 String _binomial(FracNode n, _Child child) {
   final upper = child(n.numerator).trim();
   final lower = child(n.denominator).trim();
@@ -234,7 +250,6 @@ String _binomial(FracNode n, _Child child) {
   }
   return '⟦ $fields ⟧';
 }
-
 final _baseBeforeRadical = RegExp(
   r'[\p{L}\p{N})\]}|⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ⁺⁻⁼⁽⁾ⁱˣʸᵏᵐ₊₋₌₍₎]$',
   unicode: true,
@@ -537,6 +552,19 @@ String _scripts(GreenNode? sub, GreenNode? sup, _Child child) {
   return '$lower$upper';
 }
 
+bool _isCancelNode(GreenNode? node, String value) => switch (node) {
+  EnclosureNode() => value.startsWith('⟦ cancel'),
+  EquationRowNode() when node.children.length == 1 => _isCancelNode(
+    node.children.single,
+    value,
+  ),
+  StyleNode() when node.children.length == 1 => _isCancelNode(
+    node.children.single,
+    value,
+  ),
+  _ => false,
+};
+
 String _multiscript(MultiscriptsNode n, _Child child) {
   if (n.presub != null || n.presup != null) {
     throw const FormatException('Prescripts');
@@ -565,6 +593,7 @@ String _multiscript(MultiscriptsNode n, _Child child) {
   final base = child(n.base);
   final ungrouped =
       _uprightLabel(n.base, base) ||
+      _isCancelNode(n.base, base) ||
       _frakturLabel(n.base, base) ||
       RegExp(
         r'^(?:lim|liminf|limsup|max|min|sup|inf|det|sin|cos|tan|cot|sec|csc|'
@@ -698,10 +727,26 @@ String _under(UnderNode n, _Child child) {
 }
 
 String _enclosure(EnclosureNode n, _Child child) {
-  if (n.notation.isNotEmpty) {
-    throw const FormatException('Mathematical strike enclosure');
+  final tokens = {
+    for (final entry in n.notation)
+      for (final token in entry.split(','))
+        if (token.trim().isNotEmpty) token.trim(),
+  };
+  if (tokens.isEmpty) {
+    return child(n.base);
   }
-  return child(n.base);
+  if (tokens.length == 1 && tokens.contains('updiagonalstrike')) {
+    return _buildCancelProtocol(child(n.base), 'cancel');
+  }
+  if (tokens.length == 1 && tokens.contains('downdiagonalstrike')) {
+    return _buildCancelProtocol(child(n.base), 'cancel[back]');
+  }
+  if (tokens.length == 2 &&
+      tokens.contains('updiagonalstrike') &&
+      tokens.contains('downdiagonalstrike')) {
+    return _buildCancelProtocol(child(n.base), 'cancel[cross]');
+  }
+  throw const FormatException('Mathematical strike enclosure');
 }
 
 String _space(SpaceNode n, String mode) {

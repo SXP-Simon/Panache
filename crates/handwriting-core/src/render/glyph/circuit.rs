@@ -554,6 +554,7 @@ impl Glyphs<'_> {
                 self.root_syntax,
                 self.eval_syntax,
                 self.binom_syntax,
+                self.cancel_syntax,
             );
             let g = self.sequence_at(&nodes, label_size, depth + 1)?;
             let (x, y) = draw.point(p);
@@ -1126,6 +1127,7 @@ mod tests {
                 crate::text::RootSyntax::Legacy,
                 crate::text::EvalSyntax::Legacy,
                 crate::text::BinomSyntax::Legacy,
+                crate::text::CancelSyntax::Legacy,
             );
             assert!(
                 !combined
@@ -1232,6 +1234,7 @@ mod tests {
             crate::text::RootSyntax::Legacy,
             crate::text::EvalSyntax::Legacy,
             crate::text::BinomSyntax::Legacy,
+                crate::text::CancelSyntax::Legacy,
         );
         assert!(
             !combined_nodes

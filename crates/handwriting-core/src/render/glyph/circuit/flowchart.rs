@@ -108,6 +108,7 @@ pub(super) fn nodes(
             glyphs.root_syntax,
             glyphs.eval_syntax,
             glyphs.binom_syntax,
+            glyphs.cancel_syntax,
         );
         let label = glyphs.sequence_at(&text, size, depth + 1)?;
         label_pixels += label.mask.len();

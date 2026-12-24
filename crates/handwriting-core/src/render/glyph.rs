@@ -143,6 +143,7 @@ pub(super) struct Glyphs<'a> {
     pub(super) root_syntax: crate::text::RootSyntax,
     pub(super) eval_syntax: crate::text::EvalSyntax,
     pub(super) binom_syntax: crate::text::BinomSyntax,
+    pub(super) cancel_syntax: crate::text::CancelSyntax,
 }
 type Path = (Vec<(i32, i32)>, i32);
 pub(super) type PositionedGlyph = (Glyph, i32, i32);
@@ -181,6 +182,7 @@ impl<'a> Glyphs<'a> {
             root_syntax: crate::text::RootSyntax::General,
             eval_syntax: crate::text::EvalSyntax::General,
             binom_syntax: crate::text::BinomSyntax::General,
+            cancel_syntax: crate::text::CancelSyntax::General,
         }
     }
     pub(super) fn legacy_mask(&self) -> bool {
@@ -430,6 +432,7 @@ impl<'a> Glyphs<'a> {
             Node::HorizontalBrace { over, body, label } => {
                 self.horizontal_brace(*over, body, label, size, depth)
             }
+            Node::Cancel { body, style } => self.cancel(body, *style, size, depth),
             Node::Table(table) => self.table(table, size, depth + 1),
             Node::Circuit(circuit) => self.circuit(circuit, size, depth + 1),
             Node::Fraction(num, den) => self.fraction(num, den, size, depth),

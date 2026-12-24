@@ -31,6 +31,10 @@ pub enum Node {
         body: Vec<Node>,
         label: Vec<Node>,
     },
+    Cancel {
+        body: Vec<Node>,
+        style: CancelStyle,
+    },
     Table(Table),
     Circuit(circuit::Circuit),
     Image {
@@ -70,7 +74,7 @@ pub(crate) mod literal;
 mod math;
 mod structured;
 mod table;
-pub use structured::{Arrow, ArrowKind, BoxStyle};
+pub use structured::{Arrow, ArrowKind, BoxStyle, CancelStyle};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SlashScripts {
@@ -108,20 +112,50 @@ pub(crate) enum BinomSyntax {
     General,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum CancelSyntax {
+    Legacy,
+    General,
+}
+
 pub fn normalize(text: &str, english_spacing: bool) -> String {
     normalize_prepared(text, english_spacing, false)
 }
 
 pub(crate) fn normalize_prepared(text: &str, english: bool, preserve_indent: bool) -> String {
+    normalize_prepared_with_syntax(text, english, preserve_indent, CancelSyntax::General)
+}
+
+pub(crate) fn normalize_prepared_with_syntax(
+    text: &str,
+    english: bool,
+    preserve_indent: bool,
+    cancel_syntax: CancelSyntax,
+) -> String {
     literal::normalize(text, |masked| {
-        normalize_for_layout(masked, english, preserve_indent)
+        normalize_for_layout_with_syntax(masked, english, preserve_indent, cancel_syntax)
     })
 }
 
+#[cfg(test)]
 pub(crate) fn normalize_for_layout(
     text: &str,
     english_spacing: bool,
     preserve_indent: bool,
+) -> String {
+    normalize_for_layout_with_syntax(
+        text,
+        english_spacing,
+        preserve_indent,
+        CancelSyntax::General,
+    )
+}
+
+pub(crate) fn normalize_for_layout_with_syntax(
+    text: &str,
+    english_spacing: bool,
+    preserve_indent: bool,
+    cancel_syntax: CancelSyntax,
 ) -> String {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut s = String::new();
@@ -171,7 +205,7 @@ pub(crate) fn normalize_for_layout(
                 if chars[index] == '⟦' {
                     let end = pairs[index].unwrap_or(chars.len());
                     let content = &chars[index + 1..end];
-                    if structured::header(content).is_some() {
+                    if structured::header_with_syntax(content, cancel_syntax).is_some() {
                         spaced(&chars[start..index].iter().collect::<String>(), &mut out);
                         let next = (end + 1).min(chars.len());
                         out.extend(&chars[index..next]);
@@ -180,8 +214,16 @@ pub(crate) fn normalize_for_layout(
                         continue;
                     }
                     if end < chars.len()
-                        && table::parse(content, 0, SlashScripts::Symmetric, RootSyntax::General, EvalSyntax::General, BinomSyntax::General)
-                            .is_some()
+                        && table::parse(
+                            content,
+                            0,
+                            SlashScripts::Symmetric,
+                            RootSyntax::General,
+                            EvalSyntax::General,
+                            BinomSyntax::General,
+                            cancel_syntax,
+                        )
+                        .is_some()
                     {
                         return line.to_owned();
                     }
@@ -203,11 +245,18 @@ pub(crate) fn normalize_for_layout(
 }
 
 pub fn parse(text: &str) -> Vec<Node> {
-    parse_with_syntax(text, SlashScripts::Symmetric, RootSyntax::General, EvalSyntax::General, BinomSyntax::General)
+    parse_with_syntax(
+        text,
+        SlashScripts::Symmetric,
+        RootSyntax::General,
+        EvalSyntax::General,
+        BinomSyntax::General,
+        CancelSyntax::General,
+    )
 }
 
 pub(crate) fn parse_with_slash_scripts(text: &str, slash_scripts: SlashScripts) -> Vec<Node> {
-    parse_with_syntax(text, slash_scripts, RootSyntax::General, EvalSyntax::General, BinomSyntax::General)
+    parse_with_syntax(text, slash_scripts, RootSyntax::General, EvalSyntax::General, BinomSyntax::General, CancelSyntax::General)
 }
 
 pub(crate) fn parse_with_syntax(
@@ -216,6 +265,7 @@ pub(crate) fn parse_with_syntax(
     root_syntax: RootSyntax,
     eval_syntax: EvalSyntax,
     binom_syntax: BinomSyntax,
+    cancel_syntax: CancelSyntax,
 ) -> Vec<Node> {
     parse_with_literal_frames(
         text,
@@ -224,13 +274,14 @@ pub(crate) fn parse_with_syntax(
         root_syntax,
         eval_syntax,
         binom_syntax,
+        cancel_syntax,
     )
 }
 
 pub(crate) fn contains_box(nodes: &[Node]) -> bool {
     nodes.iter().any(|node| match node {
         Node::Boxed { .. } => true,
-        Node::Accent(body, _) => contains_box(body),
+        Node::Accent(body, _) | Node::Cancel { body, .. } => contains_box(body),
         Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
             contains_box(a) || contains_box(b)
         }
@@ -284,6 +335,7 @@ pub(crate) fn parse_with_literal_frames(
     root_syntax: RootSyntax,
     eval_syntax: EvalSyntax,
     binom_syntax: BinomSyntax,
+    cancel_syntax: CancelSyntax,
 ) -> Vec<Node> {
     literal::parse(text, |masked| {
         parse_with_circuit_labels(
@@ -293,6 +345,7 @@ pub(crate) fn parse_with_literal_frames(
             root_syntax,
             eval_syntax,
             binom_syntax,
+            cancel_syntax,
         )
     })
 }
@@ -304,15 +357,16 @@ pub(crate) fn parse_with_circuit_labels(
     root_syntax: RootSyntax,
     eval_syntax: EvalSyntax,
     binom_syntax: BinomSyntax,
+    cancel_syntax: CancelSyntax,
 ) -> Vec<Node> {
     if let Some(nodes) =
-        circuit::document(text, syntax, slash_scripts, root_syntax, eval_syntax, binom_syntax)
+        circuit::document(text, syntax, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)
     {
         return nodes;
     }
     let spans = crate::inline_document::image_payloads_legacy(text);
     if spans.is_empty() {
-        return parse_document(text, slash_scripts, root_syntax, eval_syntax, binom_syntax);
+        return parse_document(text, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax);
     }
     // 2026-10-16：先用短标记替换图片，避免 base64 进入公式字符和括号索引数组。
     let mut compact = String::new();
@@ -346,7 +400,9 @@ pub(crate) fn parse_with_circuit_labels(
                     restore(upper, images);
                     restore(lower, images);
                 }
-                Node::Accent(a, _) | Node::Boxed { body: a, .. } => restore(a, images),
+                Node::Accent(a, _) | Node::Boxed { body: a, .. } | Node::Cancel { body: a, .. } => {
+                    restore(a, images)
+                }
                 Node::Arrow(Arrow { above, below, .. }) => {
                     restore(above, images);
                     restore(below, images);
@@ -378,7 +434,7 @@ pub(crate) fn parse_with_circuit_labels(
             }
         }
     }
-    let mut nodes = parse_document(&compact, slash_scripts, root_syntax, eval_syntax, binom_syntax);
+    let mut nodes = parse_document(&compact, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax);
     restore(&mut nodes, &images);
     nodes
 }
@@ -388,6 +444,7 @@ fn parse_document(
     root_syntax: RootSyntax,
     eval_syntax: EvalSyntax,
     binom_syntax: BinomSyntax,
+    cancel_syntax: CancelSyntax,
 ) -> Vec<Node> {
     let mut out = Vec::new();
     let mut fenced: Option<(char, usize)> = None;
@@ -433,9 +490,18 @@ fn parse_document(
                 root_syntax,
                 eval_syntax,
                 binom_syntax,
+        cancel_syntax,
             ));
         } else {
-            out.extend(parse_inline(line, 0, slash_scripts, root_syntax, eval_syntax, binom_syntax));
+            out.extend(parse_inline(
+                line,
+                0,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            ));
         }
     }
     // 边界分页标记不产生空白页。
@@ -567,6 +633,7 @@ fn nodes(
     root_syntax: RootSyntax,
     eval_syntax: EvalSyntax,
     binom_syntax: BinomSyntax,
+    cancel_syntax: CancelSyntax,
 ) -> Vec<Node> {
     parse_inline(
         &cs.iter().collect::<String>(),
@@ -575,6 +642,7 @@ fn nodes(
         root_syntax,
         eval_syntax,
         binom_syntax,
+        cancel_syntax,
     )
 }
 fn slash_possible_starts(cs: &[char], pairs: &[Option<usize>]) -> Vec<bool> {
@@ -633,6 +701,7 @@ fn parse_inline(
     root_syntax: RootSyntax,
     eval_syntax: EvalSyntax,
     binom_syntax: BinomSyntax,
+    cancel_syntax: CancelSyntax,
 ) -> Vec<Node> {
     let cs: Vec<_> = s.chars().collect();
     if depth > 24 {
@@ -666,13 +735,27 @@ fn parse_inline(
         if cs[i] == '⟦' {
             if let Some(end) = pairs[i] {
                 let content = &cs[i + 1..end];
-                let node = match structured::header(content) {
-                    Some((header, fields)) => {
-                        structured::parse(header, fields, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax)
-                    }
-                    None => {
-                        table::parse(content, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax).map(Node::Table)
-                    }
+                let node = match structured::header_with_syntax(content, cancel_syntax) {
+                    Some((header, fields)) => structured::parse(
+                        header,
+                        fields,
+                        depth,
+                        slash_scripts,
+                        root_syntax,
+                        eval_syntax,
+                        binom_syntax,
+                        cancel_syntax,
+                    ),
+                    None => table::parse(
+                        content,
+                        depth,
+                        slash_scripts,
+                        root_syntax,
+                        eval_syntax,
+                        binom_syntax,
+                        cancel_syntax,
+                    )
+                    .map(Node::Table),
                 };
                 if let Some(node) = node {
                     out.push(node);
@@ -682,7 +765,7 @@ fn parse_inline(
                 i = end + 1;
                 continue;
             }
-            if structured::header(&cs[i + 1..]).is_some() {
+            if structured::header_with_syntax(&cs[i + 1..], cancel_syntax).is_some() {
                 out.extend(cs[i..].iter().copied().map(Node::Char));
                 break;
             }
@@ -708,7 +791,7 @@ fn parse_inline(
             }
         }
         if let Some((radical, end)) =
-            math::radical(&cs, &pairs, i, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax)
+            math::radical(&cs, &pairs, i, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)
         {
             out.push(radical);
             i = end;
@@ -725,14 +808,14 @@ fn parse_inline(
         {
             if slash_possible.as_ref().is_some_and(|p| p[i])
                 && let Some((fraction, next)) =
-                    math::slash_fraction(&cs, &pairs, i, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax)
+                    math::slash_fraction(&cs, &pairs, i, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)
             {
                 out.push(fraction);
                 i = next;
                 continue;
             }
             out.push(Node::Accent(
-                nodes(&cs[i + 1..end], depth, slash_scripts, root_syntax, eval_syntax, binom_syntax),
+                nodes(&cs[i + 1..end], depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax),
                 cs[end + 1],
             ));
             i = end + 2;
@@ -752,7 +835,7 @@ fn parse_inline(
             let (part, upper, end) = if explicit {
                 let end = pairs[i + 1].unwrap();
                 (
-                    nodes(&cs[i + 2..end], depth, slash_scripts, root_syntax, eval_syntax, binom_syntax),
+                    nodes(&cs[i + 2..end], depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax),
                     cs[i] == '^',
                     end + 1,
                 )
@@ -797,7 +880,7 @@ fn parse_inline(
         }
         if slash_possible.as_ref().is_none_or(|p| p[i])
             && let Some((fraction, end)) =
-                math::slash_fraction(&cs, &pairs, i, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax)
+                math::slash_fraction(&cs, &pairs, i, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)
         {
             out.push(fraction);
             i = end;
