@@ -1006,6 +1006,8 @@ fn prime_scripts_stack_in_one_column_and_anchor_subscripts_to_baseline() {
 
                 // Non-interference: prose quotes, contractions, unsubscripted primes, and normal scripts stay identical.
                 for unchanged in ["'x₂'", "don't", "f′(x)", "xₙ²", "f₀^(′2)"] {
+                    current.begin_unit(0);
+                    legacy.begin_unit(0);
                     let nodes = text::parse(unchanged);
                     let cur = current.sequence(&nodes, size).unwrap();
                     let old = legacy.sequence(&nodes, size).unwrap();
