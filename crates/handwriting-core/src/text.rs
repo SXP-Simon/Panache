@@ -194,6 +194,23 @@ pub(crate) fn contains_box(nodes: &[Node]) -> bool {
     })
 }
 
+pub(crate) const DESCENDER_SCRIPT_BASES: [char; 20] = [
+    'f', 'g', 'j', 'p', 'q', 'y', 'µ', 'β', 'γ', 'ζ', 'η', 'μ', 'ξ', 'ρ', 'ς', 'φ', 'χ', 'ψ', 'ϕ',
+    'ϱ',
+];
+
+pub(crate) fn is_descender_base_char(c: char) -> bool {
+    DESCENDER_SCRIPT_BASES.contains(&c)
+}
+
+pub(crate) fn is_descender_script_base(node: &Node) -> bool {
+    match node {
+        Node::Char(c) => is_descender_base_char(*c),
+        Node::Accent(inner, _) => inner.iter().any(is_descender_script_base),
+        _ => false,
+    }
+}
+
 pub(crate) fn parse_with_literal_frames(
     text: &str,
     syntax: circuit::LabelSyntax,

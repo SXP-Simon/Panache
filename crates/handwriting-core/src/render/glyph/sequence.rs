@@ -27,11 +27,13 @@ impl Glyphs<'_> {
         let mut x: f32 = 0.;
         let mut children: Vec<PositionedGlyph> = Vec::new();
         let mut child_bytes = 0usize;
-        for node in nodes {
+        for (idx, node) in nodes.iter().enumerate() {
             let (glyph, at) = if let (Node::Scripts { upper, lower }, Some((base, base_x, _))) =
                 (node, children.last())
             {
-                let glyph = self.scripts(upper, lower, size, base, depth + 1)?;
+                let clamp_upper = idx > 0 && crate::text::is_descender_script_base(&nodes[idx - 1]);
+                let glyph =
+                    self.scripts_for_base(upper, lower, size, base, clamp_upper, depth + 1)?;
                 let at = base_x + base.right() + (size * 0.035).round().max(1.) as i32 - glyph.left;
                 (glyph, at)
             } else {
@@ -109,6 +111,17 @@ impl Glyphs<'_> {
         base: &Glyph,
         depth: usize,
     ) -> Result<Glyph> {
+        self.scripts_for_base(upper, lower, size, base, false, depth)
+    }
+    fn scripts_for_base(
+        &mut self,
+        upper: &[Node],
+        lower: &[Node],
+        size: f32,
+        base: &Glyph,
+        clamp_upper: bool,
+        depth: usize,
+    ) -> Result<Glyph> {
         let mut advance: f32 = 0.;
         let mut children = Vec::new();
         for (nodes, is_upper) in [(upper, true), (lower, false)] {
@@ -118,7 +131,12 @@ impl Glyphs<'_> {
             let glyph =
                 self.math_sequence_at(nodes, (size * 0.65).round().max(8.).min(size), depth + 1)?;
             let dy = if is_upper {
-                base.top + (base.mask.height() as f32 * 0.40).round() as i32 - glyph.bottom()
+                let upper_height = if self.baseline_superscripts && clamp_upper && base.top < 0 {
+                    (base.bottom().min(0) - base.top).max(1) as u32
+                } else {
+                    base.mask.height()
+                };
+                base.top + (upper_height as f32 * 0.40).round() as i32 - glyph.bottom()
             } else {
                 base.bottom() - (base.mask.height() as f32 * 0.12).round() as i32 - glyph.top
             };

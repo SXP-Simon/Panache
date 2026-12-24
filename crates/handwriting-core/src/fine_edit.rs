@@ -205,6 +205,7 @@ pub(crate) enum LayoutVersion {
     Fine27,
     Fine28,
     Fine29,
+    Fine30,
 }
 
 impl LayoutVersion {
@@ -240,6 +241,7 @@ impl LayoutVersion {
             Self::Fine27 => b"panache-fine-27\0",
             Self::Fine28 => b"panache-fine-28\0",
             Self::Fine29 => b"panache-fine-29\0",
+            Self::Fine30 => b"panache-fine-30\0",
         }
     }
 
@@ -276,6 +278,7 @@ impl LayoutVersion {
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
+                Self::Fine30,
                 Self::Fine29,
                 Self::Fine28,
                 Self::Fine27,
@@ -332,7 +335,9 @@ impl LayoutVersion {
                 || text.contains("voltmeter")
                 || text.contains("ellipse")
                 || text.contains("plot"));
+        let check_descender = may_have_descender_superscript(text);
         if may_have_diagram
+            || check_descender
             || text.contains(['⟦', '√', '∛', '∜'])
             || has_tex_command(text, &["sqrt"])
             || has_fraction(text)
@@ -360,6 +365,9 @@ impl LayoutVersion {
                     edition = edition.with_feature(Self::Fine27);
                 }
             }
+            if check_descender && contains_descender_superscript(&nodes) {
+                edition = edition.with_feature(Self::Fine30);
+            }
             if edition >= Self::Fine22 {
                 return edition;
             }
@@ -379,10 +387,12 @@ impl LayoutVersion {
 
     // Preserve standalone keys. A second distinct feature needs a combined key,
     // otherwise an older saved edit could silently switch parsers or glyphs.
-    // Fine29 is a superset of Fine22–28 so any combination with Fine29 stays on Fine29.
+    // Fine30 is a superset of Fine22–29; Fine29 is a superset of Fine22–28.
     fn with_feature(self, feature: Self) -> Self {
         if self < Self::Fine22 || self == feature {
             feature
+        } else if self == Self::Fine30 || feature == Self::Fine30 {
+            Self::Fine30
         } else if self == Self::Fine29 || feature == Self::Fine29 {
             Self::Fine29
         } else {
@@ -492,6 +502,58 @@ fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
     })
 }
 
+fn may_have_descender_superscript(text: &str) -> bool {
+    const SUPERSCRIPT_TRIGGERS: [char; 22] = [
+        '^', '⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹', '⁺', '⁻', '⁼', '⁽', '⁾', 'ⁿ', 'ⁱ',
+        'ˣ', 'ʸ', 'ᵏ', 'ᵐ',
+    ];
+    let json_escaped = text.contains('⟦') && text.contains(r"\u");
+    let has_sup = json_escaped || text.contains(SUPERSCRIPT_TRIGGERS);
+    has_sup
+        && (json_escaped
+            || text.contains(crate::text::circuit::BEGIN)
+            || text.contains(crate::text::DESCENDER_SCRIPT_BASES))
+}
+
+fn contains_descender_superscript(nodes: &[crate::text::Node]) -> bool {
+    use crate::text::Node;
+    if nodes.windows(2).any(|pair| {
+        matches!(
+            pair,
+            [base, Node::Scripts { upper, .. }]
+                if !upper.is_empty() && crate::text::is_descender_script_base(base)
+        )
+    }) {
+        return true;
+    }
+    nodes.iter().any(|node| match node {
+        Node::Fraction(a, b) | Node::Radical(a, b) => {
+            contains_descender_superscript(a) || contains_descender_superscript(b)
+        }
+        Node::Accent(body, _) | Node::Boxed { body, .. } => contains_descender_superscript(body),
+        Node::Scripts { upper, lower } => {
+            contains_descender_superscript(upper) || contains_descender_superscript(lower)
+        }
+        Node::Arrow(arrow) => {
+            contains_descender_superscript(&arrow.above)
+                || contains_descender_superscript(&arrow.below)
+        }
+        Node::Stack { base, above, below } => {
+            contains_descender_superscript(base)
+                || contains_descender_superscript(above)
+                || contains_descender_superscript(below)
+        }
+        Node::Table(table) => table
+            .rows
+            .iter()
+            .flatten()
+            .any(|cell| contains_descender_superscript(cell)),
+        Node::Circuit(circuit) => circuit_labels(circuit)
+            .any(|label| contains_descender_superscript(&crate::text::parse(label))),
+        _ => false,
+    })
+}
+
 /// Older clients replay the common adjustment fields against their own tile bounds.
 pub(crate) fn draft_keys(text: &str, p: &Parameters) -> (String, Option<String>) {
     let version = LayoutVersion::for_document(text, p);
@@ -564,6 +626,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine27,
             LayoutVersion::Fine28,
             LayoutVersion::Fine29,
+            LayoutVersion::Fine30,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -1192,6 +1255,66 @@ mod layout_version_tests {
                 };
                 assert!(LayoutVersion::for_document(radical_sample, &with_saved) == Fine14);
                 assert_eq!(document_key(radical_sample, &with_saved), saved);
+            }
+        }
+    }
+
+    #[test]
+    fn descender_superscripts_select_fine30_and_preserve_saved_keys() {
+        use LayoutVersion::*;
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Parameters::default()
+            };
+            for text in [
+                "y²",
+                "g^(μν)",
+                "p⃗²",
+                "φ₁²",
+                r#"⟦ matrix: "\u0079\u00b2" ⟧"#,
+                r"\begin{circuitikz}\draw (0,0) to[R,l=$\gamma^{2}$] (2,0);\end{circuitikz}",
+                "y² + ∯ S",
+            ] {
+                assert!(
+                    LayoutVersion::for_document(text, &p) == Fine30,
+                    "{style:?} {text}"
+                );
+            }
+            for non_descender in [
+                "x² + r²",
+                "(m/s)^{2}",
+                "y₁ + g_(μν)",
+                "`y²`",
+                "\u{2063}\u{2060}y²\u{2063}\u{2064}",
+                "https://example.org/y²",
+            ] {
+                assert!(
+                    LayoutVersion::for_document(non_descender, &p) != Fine30,
+                    "{style:?} {non_descender}"
+                );
+            }
+            let sample = "y² + ∯ S";
+            let old_versions: &[LayoutVersion] = if style == crate::MathWritingStyle::Neat {
+                &[Fine11, Fine21, Fine29]
+            } else {
+                &[Fine19, Fine21, Fine29]
+            };
+            for &old in old_versions {
+                let saved = layout_key(sample, &p, old.prefix());
+                let with_saved = Parameters {
+                    fine_edits: Some(Adjustments {
+                        key: saved.clone(),
+                        glyphs: vec![],
+                    }),
+                    ..p.clone()
+                };
+                assert!(LayoutVersion::for_document(sample, &with_saved) == old);
+                assert_eq!(document_key(sample, &with_saved), saved);
             }
         }
     }

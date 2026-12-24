@@ -13,7 +13,7 @@ Rust 引擎负责分式、根式、上下标、重音、二维手写表格和纸
 - Unicode 没有对应字形的上下标使用显式 `^(...)` / `_(...)` 结构交给引擎排版。
 - 手写引擎优先使用所选字体；缺字时按需使用随包备用字体，界面字体不覆盖纸张字体。
 - 黑板粗体大写使用可显示的 Unicode 字形，必要时由内部 AMS 子集补字；无对应字形的小写与数字样式保留源文。
-- 公式内按实际墨迹宽度排字，上下标参考实际基底定位；复合结构作为整体换行与扰动，正文汉字仍保留原书写节奏。
+- 公式内按实际墨迹宽度排字，上下标参考实际基底定位；带下伸笔画的拉丁与希腊字母（如 `f g j p q y` 与 `β γ ζ η μ ξ ρ φ χ ψ` 及其重音形式）的上标锚定于基线以上的字身高度而不再随下伸笔画下沉，下标位置与有效旧版精调稿布局保持不变；复合结构作为整体换行与扰动，正文汉字仍保留原书写节奏。
 - 未识别的命令、不能安全转换的结构和超出解析预算的公式保留原文。
   常用工程单位（含 `\m`、`\s`、`\celsius`、`\GHz`、`\uF`、`\kohm`、`\GPa` 等简写宏、显式 `+-`/`\pm` 不确定度及 `\qty{0.10}{mol/L}` 等有界斜线字面单位；不含括号不确定度 `\num{1.23(4)}` 与点号单位 `m.s^{-2}`）、部分 `mhchem` 反应式（含紧邻箭头的单/双条件与带空格的方括号配合物、有机单/双/三键 `-`/`=`/`#`、物种开头后接元素或括号的 `cis-`/`trans-`/`sec-`/`tert-` 前缀——手写渲染统一为正体——及中性自由基点 `^.`/`^{.}`；自由基离子如 `O2^.-` 与核素前置上下标暂留原文）、有限 CircuiTikZ 电路以及定向环路与高重积分（`\ointclockwise`/`\varointclockwise`、`\ointctrclockwise`/`\varointctrclockwise`、`\iiiint`、`\idotsint`）、扩展冒号定义与近似（`\coloneq`、`\eqcolon`、`\Coloneqq`/`\Coloneq`、`\Eqqcolon`/`\Eqcolon`、`\colonapprox`/`\Colonapprox`、`\colonsim`/`\Colonsim`；其中冒号定义按 `txfonts`/`newtxmath`/`unicode-math` 约定输出 `≔`/`≕`/`∷=`/`=∷`，覆盖 `flutter_math_fork` 的 `colonequals`/`mathtools` 映射，如需 `∹` 可继续使用 `\minuscolon`）、对应与冠等关系及态射/反对角省略号（`\corresponds`/`\wedgeq`、`\veeeq`、`\stareq`、`\eqdef`、`\origof`、`\imageof`、`\iddots`/`\adots`）有专门处理。任意 `siunitx` 选项和完整 TikZ/TeX 扩展仍不在支持范围。
 - 普通矩阵和多行环境转为文本化结构，不保证复现 TeX 的所有对齐、字号和装饰效果。

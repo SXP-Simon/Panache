@@ -131,6 +131,7 @@ pub(super) struct Glyphs<'a> {
     pub(super) written_kappas: bool,
     pub(super) written_calculus: bool,
     pub(super) written_integrals: bool,
+    pub(super) baseline_superscripts: bool,
     pub(super) slash_scripts: crate::text::SlashScripts,
 }
 type Path = (Vec<(i32, i32)>, i32);
@@ -160,6 +161,7 @@ impl<'a> Glyphs<'a> {
             written_kappas: true,
             written_calculus: true,
             written_integrals: true,
+            baseline_superscripts: true,
             slash_scripts: crate::text::SlashScripts::Denominator,
         }
     }
