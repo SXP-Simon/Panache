@@ -521,9 +521,8 @@ fn render_planes(
         LayoutVersion::Fine23 => LabelSyntax::Meters,
         LayoutVersion::Fine24 => LabelSyntax::Ellipse,
         LayoutVersion::Fine27 => LabelSyntax::Plots,
-        LayoutVersion::Fine28 | LayoutVersion::Fine29 | LayoutVersion::Fine30 => {
-            LabelSyntax::Combined
-        }
+        LayoutVersion::Fine28 | LayoutVersion::Fine29 => LabelSyntax::Combined,
+        LayoutVersion::Fine30 => LabelSyntax::ElementaryPlots,
         _ if fine_layout >= LayoutVersion::Fine11 => LabelSyntax::UprightUnits,
         _ if fine_layout >= LayoutVersion::Fine8 => LabelSyntax::ExtendedUnits,
         _ => LabelSyntax::Legacy,

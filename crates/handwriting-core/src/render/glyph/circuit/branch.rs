@@ -14,7 +14,11 @@ pub(super) fn draw(
     let frame = BranchFrame::between(a, b);
     match segment.kind.as_str() {
         "short" => {
-            draw.line(a, b);
+            if segment.dash.is_dashed() {
+                draw.dashed_line(a, b, segment.dash, segment.end_arrow);
+            } else {
+                draw.line(a, b);
+            }
             if segment.end_arrow {
                 draw.arrowhead(a, b);
             }

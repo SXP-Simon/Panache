@@ -175,7 +175,7 @@ impl Adjustments {
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 // Fine29 adds handwritten contour/surface integrals, classical analysis/cardinal, geometry, morphism, and diagonal ellipsis glyphs.
-// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit, MathPen symbol, structured math, and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
+// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots and dashed paths), MathPen symbol, structured math, and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -340,7 +340,8 @@ impl LayoutVersion {
             && (text.contains("ammeter")
                 || text.contains("voltmeter")
                 || text.contains("ellipse")
-                || text.contains("plot"));
+                || text.contains("plot")
+                || text.contains("dashed"));
         let check_descender = may_have_descender_superscript(text);
         let may_have_prime_script = (text.contains(['\'', '′', '″', '‴', '⁗'])
             || escaped(&["0027", "2032", "2033", "2034", "2057"]))
@@ -378,7 +379,12 @@ impl LayoutVersion {
                 if c.decorations.iter().any(|d| d.kind == "ellipse") {
                     edition = edition.with_feature(Self::Fine24);
                 }
-                if !c.plots.is_empty() {
+                if c.elementary_plots
+                    || c.plot_dashes.iter().any(|d| d.is_dashed())
+                    || c.segments.iter().any(|s| s.dash.is_dashed())
+                {
+                    edition = edition.with_feature(Self::Fine30);
+                } else if !c.plots.is_empty() {
                     edition = edition.with_feature(Self::Fine27);
                 }
             }
@@ -807,6 +813,44 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
 #[cfg(test)]
 mod layout_version_tests {
     use super::*;
+
+    #[test]
+    fn elementary_plots_and_dashed_paths_select_fine30_and_keep_old_drafts() {
+        use LayoutVersion::*;
+        let mut p = Parameters {
+            fine_edit: true,
+            ..Parameters::default()
+        };
+        let quad = r"\begin{circuitikz}\draw[domain=-2:2] plot (\x,{\x^2-1});\end{circuitikz}";
+        let trig = r"\begin{circuitikz}\draw[domain=-pi:pi] plot (\x,{sin(\x)});\end{circuitikz}";
+        let dashed_line = r"\begin{circuitikz}\draw[dashed] (0,0) -- (2,0);\end{circuitikz}";
+        let dashed_plot =
+            r"\begin{circuitikz}\draw[dashed, domain=-1:1] plot (\x,{\x^2});\end{circuitikz}";
+        let styled_plot =
+            r"\begin{circuitikz}\draw[domain=0:1, thin] plot (\x,{\x^2});\end{circuitikz}";
+        assert!(LayoutVersion::for_document(quad, &p) == Fine27);
+        for sample in [trig, dashed_line, dashed_plot, styled_plot] {
+            assert!(
+                LayoutVersion::for_document(sample, &p) == Fine30,
+                "{sample}"
+            );
+            for old in [Fine11, Fine27, Fine28, Fine29] {
+                p.fine_edits = Some(Adjustments {
+                    key: layout_key(sample, &p, old.prefix()),
+                    glyphs: vec![],
+                });
+                assert!(LayoutVersion::for_document(sample, &p) == old, "{sample}");
+            }
+            p.fine_edits = None;
+        }
+        assert!(LayoutVersion::for_document(&format!("{trig}\n⇌ ∂ κ"), &p) == Fine30);
+        let loose = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Parameters::default()
+        };
+        assert!(LayoutVersion::for_document(trig, &loose) == Fine30);
+    }
 
     #[test]
     fn cjk_slash_guards_prose_while_preserving_fractions_and_old_drafts() {
