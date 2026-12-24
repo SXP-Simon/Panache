@@ -2,6 +2,35 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/models/settings.dart';
 
 void main() {
+  test('stroke memory follows font pairs and the active digit source', () {
+    final s = Settings()
+      ..font = '华阳手写体.ttf'
+      ..latinFont = 'kalam'
+      ..latinDigits = true
+      ..latinThickness = -0.5
+      ..digitThickness = 0.3;
+    s.latinFont = 'handlee';
+    expect((s.latinThickness, s.digitThickness), (0, 0));
+    s.latinThickness = 0.4;
+    s.digitThickness = 0.2;
+    s.latinFont = 'kalam';
+    expect((s.latinThickness, s.digitThickness), (-0.5, 0.3));
+    s.latinDigits = false;
+    expect(s.digitThickness, 0);
+    s.digitThickness = -0.1;
+    s.latinFont = 'handlee';
+    expect((s.latinThickness, s.digitThickness), (0.4, -0.1));
+    s.font = '云烟体.ttf';
+    expect((s.latinThickness, s.digitThickness), (0, 0));
+    final portable = Settings()..restore(s.toJson());
+    portable.font = '华阳手写体.ttf';
+    expect(portable.latinThickness, 0);
+    portable.restoreStrokeMemory(s.strokeMemory);
+    expect((portable.latinThickness, portable.digitThickness), (0.4, -0.1));
+    portable.latinDigits = true;
+    expect(portable.digitThickness, 0.2);
+  });
+
   for (final key in ['han_variation', 'latin_flow']) {
     test('$key is opt-in, bounded and saved with the draft', () {
       final field = parameters.singleWhere((p) => p.key == key);

@@ -145,6 +145,7 @@ class Workspace extends ChangeNotifier {
   Upload? get fontFile => _fontFile;
   set fontFile(Upload? value) {
     _fontFile = value;
+    settings.uploadedFontHash = value?.contentHash;
     ++_fontRevision;
     _fontRestorePending = false;
   }
@@ -306,6 +307,7 @@ class Workspace extends ChangeNotifier {
         _savedFont = restoredFont;
         if (fontRevision == _fontRevision && !disposed) {
           _fontFile = restoredFont;
+          settings.uploadedFontHash = restoredFont?.contentHash;
         }
       } catch (_) {
         // Missing or damaged uploaded fonts fall back to the selected bundled font.
@@ -338,6 +340,7 @@ class Workspace extends ChangeNotifier {
       if (data['text'] case final String draftText) text = draftText;
       if (data['settings'] case final Map<String, dynamic> values) {
         settings.restore(values);
+        settings.restoreStrokeMemory(data['strokeMemory']);
       }
       restoreUploadedFont = data['uploadedFont'] == true;
       if (data['images'] case final Map<String, dynamic> entries) {
@@ -458,6 +461,7 @@ class Workspace extends ChangeNotifier {
     final snapshot = jsonEncode({
       'text': text,
       'settings': settings.toJson(),
+      'strokeMemory': settings.strokeMemory,
       'texPackages': texPackageSnapshot.toJson(),
       'images': images,
       'uploadedFont': font != null || _fontRestorePending,

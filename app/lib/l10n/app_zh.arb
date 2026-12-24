@@ -664,7 +664,7 @@
   "inheritLatinFont": "跟随主字体",
   "latinThickness": "英文粗细补偿",
   "digitThickness": "数字粗细补偿",
-  "scriptThicknessHint": "分别调整 A–Z、a–z 和 0–9 的笔画，两者使用同一字体时也能分开调。设为 0 可恢复原笔画。",
+  "scriptThicknessHint": "字母和数字共用字体时也能分开调。切回这组字体会恢复上次的补偿，设为 0 可恢复原笔画。",
   "latinFontScale": "英文字号比例",
   "digitsLatin": "数字跟随英文字体",
   "indentFirstLine": "段首空两格",

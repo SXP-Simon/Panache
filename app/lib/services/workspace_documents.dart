@@ -40,11 +40,11 @@ class WorkspaceDocuments {
     if (data is! Map<String, dynamic>) {
       throw const FormatException('Expected a settings object');
     }
-    final previousFont = workspace.settings.font;
-    workspace.settings.restore(data);
-    if (!workspace.fonts.contains(workspace.settings.font)) {
-      workspace.settings.font = previousFont;
+    // Bind the imported offsets to the face actually used for this preset.
+    if (!workspace.fonts.contains(data['font_option'])) {
+      data.remove('font_option');
     }
+    workspace.settings.restore(data);
     workspace.edit();
   }
 

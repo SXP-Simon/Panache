@@ -101,7 +101,37 @@ class Settings {
   String? font;
   String? latinFont;
   int latinScale = 100;
-  double latinThickness = 0, digitThickness = 0;
+
+  // Keep calibration local to the two faces seen together on paper. When
+  // digits follow the primary, changing only the Latin face leaves them alone.
+  String? uploadedFontHash;
+  final _strokeMemory = <String, double>{};
+  String get _primaryKey => uploadedFontHash == null
+      ? 'font:${font ?? ''}'
+      : 'upload:$uploadedFontHash';
+  String get _letterKey => 'letters:${latinFont ?? ''}:$_primaryKey';
+  String get _digitKey =>
+      'digits:${latinDigits ? latinFont ?? '' : ''}:$_primaryKey';
+
+  double get latinThickness => _strokeMemory[_letterKey] ?? 0;
+  set latinThickness(double value) => _strokeMemory[_letterKey] = value;
+  double get digitThickness => _strokeMemory[_digitKey] ?? 0;
+  set digitThickness(double value) => _strokeMemory[_digitKey] = value;
+
+  // Preset exports carry only the current offsets. Workspace storage also
+  // remembers inactive combinations without naming uploaded font files.
+  Map<String, double> get strokeMemory => Map.unmodifiable(_strokeMemory);
+  void restoreStrokeMemory(Object? data) {
+    if (data is! Map) return;
+    _strokeMemory.clear();
+    for (final entry in data.entries) {
+      final value = inkThicknessParameter.valueFromDraft(entry.value);
+      if (entry.key is String && value != null) {
+        _strokeMemory[entry.key as String] = double.parse(value);
+      }
+    }
+  }
+
   bool latinDigits = false, firstLineIndent = false, monospaced = false;
   String? _paperPattern;
   bool transparentBackground = false;
