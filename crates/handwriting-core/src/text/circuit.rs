@@ -661,6 +661,7 @@ pub(super) fn document(
     source: &str,
     label_syntax: LabelSyntax,
     slash_scripts: super::SlashScripts,
+    root_syntax: super::RootSyntax,
 ) -> Option<Vec<super::Node>> {
     if !source.contains(BEGIN) {
         return None;
@@ -715,6 +716,7 @@ pub(super) fn document(
             &source[previous..start],
             recursive_syntax,
             slash_scripts,
+            root_syntax,
         ));
         if let Some(circuit) = parse_with_label_syntax(&source[start..end], label_syntax) {
             nodes.push(super::Node::Circuit(circuit));
@@ -733,6 +735,7 @@ pub(super) fn document(
         &source[previous..],
         recursive_syntax,
         slash_scripts,
+        root_syntax,
     ));
     Some(nodes)
 }

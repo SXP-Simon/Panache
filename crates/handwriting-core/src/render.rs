@@ -528,9 +528,19 @@ fn render_planes(
         _ => LabelSyntax::Legacy,
     };
     let nodes = if fine_layout >= fine_edit::LayoutVersion::Fine10 {
-        text::parse_with_literal_frames(&normalized, label_syntax, edition.slash_scripts())
+        text::parse_with_literal_frames(
+            &normalized,
+            label_syntax,
+            edition.slash_scripts(),
+            edition.root_syntax(),
+        )
     } else {
-        text::parse_with_circuit_labels(&normalized, label_syntax, edition.slash_scripts())
+        text::parse_with_circuit_labels(
+            &normalized,
+            label_syntax,
+            edition.slash_scripts(),
+            edition.root_syntax(),
+        )
     };
     let source = p
         .fine_edit
@@ -575,6 +585,7 @@ fn render_planes(
     glyphs.matrix_row_baselines = edition >= LayoutVersion::Fine30;
     glyphs.tall_delimiters = tall_delimiters;
     glyphs.slash_scripts = edition.slash_scripts();
+    glyphs.root_syntax = edition.root_syntax();
     let canvas = if transparent {
         std::mem::take(&mut background)
     } else {

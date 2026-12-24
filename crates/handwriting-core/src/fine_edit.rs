@@ -175,7 +175,7 @@ impl Adjustments {
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 // Fine29 adds handwritten contour/surface integrals, classical analysis/cardinal, geometry, morphism, and diagonal ellipsis glyphs.
-// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, named nodes, midway nodes on non-short branches, outward horizontal/node labels, plot coordinates, rectangles, and circles), MathPen symbol, structured math, and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
+// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, named nodes, midway nodes on non-short branches, outward horizontal/node labels, plot coordinates, rectangles, and circles), MathPen symbol, structured math (horizontal braces, ⟦ root: ... ⟧, Unicode root index guard), and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -498,6 +498,7 @@ impl LayoutVersion {
                     &prepared,
                     crate::text::circuit::LabelSyntax::Combined,
                     crate::text::SlashScripts::Symmetric,
+                    crate::text::RootSyntax::General,
                 );
                 if count_circuits(&nodes) > count_circuits(&legacy) {
                     edition = edition.with_feature(Self::Fine30);
@@ -575,6 +576,7 @@ impl LayoutVersion {
                 || (text.contains('⟦') && contains_baseline_aligned_matrix(&nodes))
                 || (text.contains('⟦') && contains_fine30_structure(&nodes))
                 || crate::render::glyph::contains_tall_delimiter_span(&nodes)
+                || root_syntax_changes(&prepared, &nodes)
             {
                 edition = edition.with_feature(Self::Fine30);
             }
@@ -641,6 +643,14 @@ impl LayoutVersion {
             crate::text::SlashScripts::Legacy
         }
     }
+
+    pub(crate) fn root_syntax(self) -> crate::text::RootSyntax {
+        if self >= Self::Fine30 {
+            crate::text::RootSyntax::General
+        } else {
+            crate::text::RootSyntax::Legacy
+        }
+    }
 }
 
 pub(crate) fn uses_bmp_blackboard_subset(text: &str, p: &Parameters) -> bool {
@@ -703,6 +713,26 @@ fn slash_scripts_change(text: &str, nodes: &[crate::text::Node]) -> bool {
                 has_compact_slash(label)
                     && parser::parse(label)
                         != parser::parse_with_slash_scripts(label, SlashScripts::Legacy)
+            }),
+            _ => false,
+        })
+}
+
+fn root_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
+    use crate::text::{self as parser, Node, RootSyntax, SlashScripts};
+    let escaped = text.contains('⟦') && text.contains(r"\u");
+    let candidate = escaped || text.contains("root:") || text.contains('√');
+    (candidate
+        && nodes != parser::parse_with_syntax(text, SlashScripts::Symmetric, RootSyntax::Legacy))
+        || nodes.iter().any(|node| match node {
+            Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
+                (label.contains("root:") || label.contains('√'))
+                    && parser::parse(label)
+                        != parser::parse_with_syntax(
+                            label,
+                            SlashScripts::Symmetric,
+                            RootSyntax::Legacy,
+                        )
             }),
             _ => false,
         })
@@ -2546,6 +2576,52 @@ mod layout_version_tests {
                 p.fine_edits = None;
             }
         }
+    }
+
+    #[test]
+    fn changed_root_syntax_selects_fine30_and_replays_legacy_drafts() {
+        let mut p = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Default::default()
+        };
+        for source in [
+            "⟦ root: |aₖ| ; index=k ⟧",
+            "x³√(x)",
+            "ᵏ√(x)",
+            r#"⟦ matrix: "x\u00B3\u221A(x)" ; "1" ⟧"#,
+            r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{x³√(x)};\end{circuitikz}",
+        ] {
+            assert!(
+                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine30,
+                "{source}"
+            );
+            for old in [
+                LayoutVersion::Fine19,
+                LayoutVersion::Fine28,
+                LayoutVersion::Fine29,
+            ] {
+                p.fine_edits = Some(Adjustments {
+                    key: layout_key(source, &p, old.prefix()),
+                    glyphs: vec![],
+                });
+                assert!(
+                    LayoutVersion::for_document(source, &p).root_syntax()
+                        == crate::text::RootSyntax::Legacy
+                );
+            }
+            p.fine_edits = None;
+        }
+        // Drafts with ordinary roots keep their existing Fine19 / Fine14 keys.
+        assert!(LayoutVersion::for_document("x ³√(x)", &p) == LayoutVersion::Fine19);
+        assert!(LayoutVersion::for_document("√(x)", &p) == LayoutVersion::Fine19);
+        let neat = Parameters::default();
+        assert!(LayoutVersion::for_document("x ³√(x)", &neat) == LayoutVersion::Fine21);
+        assert!(LayoutVersion::for_document("x³√(x)", &neat) == LayoutVersion::Fine30);
+        assert!(
+            LayoutVersion::for_document("⇌ ⟦ root: x ; index=k ⟧", &neat) == LayoutVersion::Fine30
+        );
+        assert!(LayoutVersion::for_document("⇌ ³√(x)", &neat) == LayoutVersion::Fine22);
     }
 
     #[test]

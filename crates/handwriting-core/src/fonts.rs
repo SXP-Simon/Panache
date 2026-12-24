@@ -148,6 +148,7 @@ fn rendered_characters(source: &str) -> Vec<char> {
                 &normalized,
                 text::circuit::LabelSyntax::Legacy,
                 text::SlashScripts::Legacy,
+                text::RootSyntax::Legacy,
             ),
             &mut chars,
         );

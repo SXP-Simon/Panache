@@ -140,6 +140,7 @@ pub(super) struct Glyphs<'a> {
     pub(super) matrix_row_baselines: bool,
     pub(super) tall_delimiters: bool,
     pub(super) slash_scripts: crate::text::SlashScripts,
+    pub(super) root_syntax: crate::text::RootSyntax,
 }
 type Path = (Vec<(i32, i32)>, i32);
 pub(super) type PositionedGlyph = (Glyph, i32, i32);
@@ -175,6 +176,7 @@ impl<'a> Glyphs<'a> {
             matrix_row_baselines: true,
             tall_delimiters: true,
             slash_scripts: crate::text::SlashScripts::Symmetric,
+            root_syntax: crate::text::RootSyntax::General,
         }
     }
     pub(super) fn legacy_mask(&self) -> bool {
