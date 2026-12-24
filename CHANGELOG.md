@@ -22,6 +22,7 @@
 ### 函数图与辅助线
 
 - **支持初等函数图像采样与虚线辅助线绘制**：Rust `circuitikz` 绘图新增有界递归下降表达式解析（`sin`/`cos`/`tan`/`exp`/`ln`/`sqrt`/`abs`、常数 `pi`/`\pi`/`e`、`+ - * / ^` 与隐式乘法、`domain=-pi:pi` 常量端点）以及区间极点/定义域校验，并新增 `\draw[dashed]` / `[densely dashed]` 虚线线段与虚线曲线（通过新布局版本 `Fine29` 启用，保留 `Fine27`/`Fine28` 旧稿回放兼容）。
+- **CircuiTikZ 可调元件、受控源与独立命名节点**：新增可调电阻（`vR` / `variable resistor`）、可调电容（`vC` / `variable capacitor`）、菱形受控电压源（`cV` / `cvsource` / `controlled voltage source` / `american controlled voltage source`）与受控电流源（`cI` / `cisource` / `controlled current source` / `american controlled current source`），以及顶层 `\node[...] (可选名称) at (x,y) {标签};` 与路径内可选命名节点 `node[...] (名称) {标签}`，支持在电路与流程图中直接按节点名连线；相关语法归入 `LayoutVersion::Fine29` 以保留历史精调草稿（`Fine28` 及更早版本）。
 
 ## v1.28.0 (2026-12-22)
 

@@ -42,6 +42,8 @@ pub struct Decoration {
 pub struct Circuit {
     pub american: bool,
     pub flowchart: bool,
+    pub extended_nodes: bool,
+    pub positioned_nodes: bool,
     pub segments: Vec<Segment>,
     pub decorations: Vec<Decoration>,
     pub plots: Vec<Vec<Point>>,
@@ -65,7 +67,7 @@ pub(crate) enum LabelSyntax {
     Ellipse,
     Plots,
     Combined,
-    ElementaryPlots,
+    ExtendedCircuit,
 }
 
 enum Route {
@@ -179,14 +181,28 @@ impl<'a> Parser<'a> {
         }
         Some(p)
     }
-    fn node(&mut self, path_midpoint: Option<Point>) -> Option<()> {
-        let options = if self.source[self.at..].trim_start().starts_with('[') {
-            self.group('[', ']')?
-        } else {
-            String::new()
-        };
-        let text = self.group('{', '}')?;
-        let options = split_options(&options)?;
+    fn node_name(&mut self) -> Option<String> {
+        let name = self.group('(', ')')?;
+        let name = name.trim();
+        if name.is_empty()
+            || name.len() > 64
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        {
+            return None;
+        }
+        Some(name.to_owned())
+    }
+    fn push_decoration(
+        &mut self,
+        options: &str,
+        text: &str,
+        default_point: Point,
+        path_midpoint: Option<Point>,
+        name: Option<String>,
+    ) -> Option<()> {
+        let options = split_options(options)?;
         const ANCHORS: &[&str] = &[
             "above",
             "below",
@@ -197,19 +213,19 @@ impl<'a> Parser<'a> {
             "below left",
             "below right",
         ];
-        let (point, kind) = match options.as_slice() {
-            ["midway"] => (path_midpoint?, ""),
+        let (point, kind, is_midway) = match options.as_slice() {
+            ["midway"] => (path_midpoint?, "", true),
             ["midway", anchor] | [anchor, "midway"] if ANCHORS.contains(anchor) => {
-                (path_midpoint?, *anchor)
+                (path_midpoint?, *anchor, true)
             }
             ["ellipse"]
                 if self.circuit.flowchart
                     && matches!(
                         self.label_syntax,
-                        LabelSyntax::Ellipse | LabelSyntax::Combined | LabelSyntax::ElementaryPlots
+                        LabelSyntax::Ellipse | LabelSyntax::Combined | LabelSyntax::ExtendedCircuit
                     ) =>
             {
-                (self.current, "ellipse")
+                (default_point, "ellipse", false)
             }
             [kind]
                 if ANCHORS.contains(kind)
@@ -217,10 +233,17 @@ impl<'a> Parser<'a> {
                         && matches!(*kind, "circle" | "rectangle" | "diamond"))
                     || matches!(*kind, "" | "ground" | "rground" | "circ" | "ocirc") =>
             {
-                (self.current, *kind)
+                (default_point, *kind, false)
             }
             _ => return None,
         };
+        if let Some(node_name) = name {
+            if is_midway || self.names.len() >= 128 || self.names.insert(node_name, point).is_some()
+            {
+                return None;
+            }
+            self.circuit.extended_nodes = true;
+        }
         if text.chars().count() > 256
             || (matches!(kind, "ground" | "rground" | "circ" | "ocirc") && !text.is_empty())
         {
@@ -235,9 +258,67 @@ impl<'a> Parser<'a> {
             text: if text.is_empty() {
                 String::new()
             } else {
-                labels::normalize(&text, self.label_syntax)?
+                labels::normalize(text, self.label_syntax)?
             },
         });
+        Some(())
+    }
+    fn node(&mut self, path_midpoint: Option<Point>) -> Option<()> {
+        let mut options = None;
+        let mut name = None;
+        loop {
+            self.space();
+            let rest = &self.source[self.at..];
+            if rest.starts_with('[') && options.is_none() {
+                options = Some(self.group('[', ']')?);
+            } else if self.label_syntax == LabelSyntax::ExtendedCircuit
+                && rest.starts_with('(')
+                && name.is_none()
+            {
+                name = Some(self.node_name()?);
+            } else {
+                break;
+            }
+        }
+        let text = self.group('{', '}')?;
+        self.push_decoration(
+            options.as_deref().unwrap_or(""),
+            &text,
+            self.current,
+            path_midpoint,
+            name,
+        )
+    }
+    fn standalone_node(&mut self) -> Option<()> {
+        let mut options = None;
+        let mut name = None;
+        let mut point = None;
+        loop {
+            self.space();
+            if self.eat("at") {
+                if point.is_some() {
+                    return None;
+                }
+                point = Some(self.point()?);
+                continue;
+            }
+            let rest = &self.source[self.at..];
+            if rest.starts_with('[') && options.is_none() {
+                options = Some(self.group('[', ']')?);
+            } else if rest.starts_with('(') && name.is_none() {
+                name = Some(self.node_name()?);
+            } else {
+                break;
+            }
+        }
+        let point = point?;
+        let text = self.group('{', '}')?;
+        if !self.eat(";") {
+            return None;
+        }
+        self.push_decoration(options.as_deref().unwrap_or(""), &text, point, None, name)?;
+        self.circuit.extended_nodes = true;
+        self.circuit.positioned_nodes = true;
         Some(())
     }
     fn segment(&mut self, component: Component, end: Point) -> Option<()> {
@@ -262,7 +343,7 @@ impl<'a> Parser<'a> {
         let mut dash = DashStyle::Solid;
         if self.source[self.at..].trim_start().starts_with('[') {
             let styles = self.group('[', ']')?;
-            let allow_elementary = self.label_syntax == LabelSyntax::ElementaryPlots;
+            let allow_elementary = self.label_syntax == LabelSyntax::ExtendedCircuit;
             if allow_elementary {
                 let options = split_options(&styles)?;
                 let mut domain = None;
@@ -400,7 +481,7 @@ impl<'a> Parser<'a> {
     }
 }
 pub fn parse(source: &str) -> Option<Circuit> {
-    parse_with_label_syntax(source, LabelSyntax::ElementaryPlots)
+    parse_with_label_syntax(source, LabelSyntax::ExtendedCircuit)
 }
 
 fn parse_with_label_syntax(source: &str, label_syntax: LabelSyntax) -> Option<Circuit> {
@@ -415,6 +496,8 @@ fn parse_with_label_syntax(source: &str, label_syntax: LabelSyntax) -> Option<Ci
         circuit: Circuit {
             american: false,
             flowchart: false,
+            extended_nodes: false,
+            positioned_nodes: false,
             segments: Vec::new(),
             decorations: Vec::new(),
             plots: Vec::new(),
@@ -456,6 +539,8 @@ fn parse_with_label_syntax(source: &str, label_syntax: LabelSyntax) -> Option<Ci
             }
         } else if p.eat("\\draw") {
             p.path()?;
+        } else if label_syntax == LabelSyntax::ExtendedCircuit && p.eat("\\node") {
+            p.standalone_node()?;
         } else {
             return None;
         }

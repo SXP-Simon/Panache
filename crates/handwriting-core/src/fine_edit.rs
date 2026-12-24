@@ -175,7 +175,7 @@ impl Adjustments {
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 // Fine29 adds handwritten contour/surface integrals, classical analysis/cardinal, geometry, morphism, and diagonal ellipsis glyphs.
-// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots and dashed paths), MathPen symbol, structured math, and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
+// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, and named nodes), MathPen symbol, structured math, and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -341,7 +341,17 @@ impl LayoutVersion {
                 || text.contains("voltmeter")
                 || text.contains("ellipse")
                 || text.contains("plot")
-                || text.contains("dashed"));
+                || text.contains("dashed")
+                || text.contains("vR")
+                || text.contains("vC")
+                || text.contains("cV")
+                || text.contains("cI")
+                || text.contains("cvsource")
+                || text.contains("cisource")
+                || text.contains("variable ")
+                || text.contains("controlled ")
+                || text.contains("\\node")
+                || (text.contains("node") && text.contains('(')));
         let check_descender = may_have_descender_superscript(text);
         let may_have_prime_script = (text.contains(['\'', '′', '″', '‴', '⁗'])
             || escaped(&["0027", "2032", "2033", "2034", "2057"]))
@@ -386,6 +396,13 @@ impl LayoutVersion {
                     edition = edition.with_feature(Self::Fine30);
                 } else if !c.plots.is_empty() {
                     edition = edition.with_feature(Self::Fine27);
+                }
+                if c.extended_nodes
+                    || c.segments
+                        .iter()
+                        .any(|s| matches!(s.kind.as_str(), "vR" | "vC" | "cV" | "cI"))
+                {
+                    edition = edition.with_feature(Self::Fine30);
                 }
             }
             if (check_descender && contains_descender_superscript(&nodes))
@@ -1040,6 +1057,40 @@ mod layout_version_tests {
             });
             assert!(LayoutVersion::for_document(text, &loose) == old);
         }
+    }
+
+    #[test]
+    fn extended_circuit_selects_fine30_and_keeps_old_drafts() {
+        use LayoutVersion::*;
+        let cases = [
+            r"\begin{circuitikz}\draw (0,0) to[vR,l=$R_p$] (3,0);\end{circuitikz}",
+            r"\begin{circuitikz}\draw (0,0) to[variable resistor] (3,0);\end{circuitikz}",
+            r"\begin{circuitikz}\draw (0,0) to[vC,l=$C_v$] (3,0);\end{circuitikz}",
+            r"\begin{circuitikz}\draw (0,0) to[cV,l=$\mu U_1$] (3,0);\end{circuitikz}",
+            r"\begin{circuitikz}\draw (0,0) to[cI,l=$\beta I_b$] (3,0);\end{circuitikz}",
+            r"\begin{circuitikz}\draw (0,0) to[controlled current source] (3,0);\end{circuitikz}",
+            r"\begin{circuitikz}\draw (0,0) to[R] (2,0) node[ocirc] (tap) {};\draw (tap) to[C] (2,-2);\end{circuitikz}",
+            r"\begin{circuitikz}\draw (0,0) to[R] (2,0);\node[above] at (2,0) {$U_o$};\end{circuitikz}",
+            r"\begin{circuitikz}[flowchart]\node[ellipse] (s) at (0,0) {开始};\node[rectangle] (t) at (0,-2) {结束};\draw[->] (s) -- (t);\end{circuitikz}",
+        ];
+        for text in cases {
+            let mut p = Parameters {
+                fine_edit: true,
+                ..Parameters::default()
+            };
+            assert!(LayoutVersion::for_document(text, &p) == Fine30, "{text}");
+            for old in [Fine28, Fine29] {
+                p.fine_edits = Some(Adjustments {
+                    key: layout_key(text, &p, old.prefix()),
+                    glyphs: vec![],
+                });
+                assert!(LayoutVersion::for_document(text, &p) == old, "{text}");
+            }
+        }
+        let mixed = format!("⇌\n∂\n{}", cases[2]);
+        assert!(LayoutVersion::for_document(&mixed, &Parameters::default()) == Fine30);
+        let legacy = r"\begin{circuitikz}\draw (0,0) to[R,l=$R$] (2,0);\end{circuitikz}";
+        assert!(LayoutVersion::for_document(legacy, &Parameters::default()) < Fine29);
     }
 
     #[test]
