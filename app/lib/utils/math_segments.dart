@@ -344,7 +344,7 @@ final _spacingArgument = RegExp(
 final _slashRun = RegExp(r'\\+');
 final _controlToken = RegExp(r'[a-zA-Z{}|%&#$_,;:! ]');
 final _rowEnvironment = RegExp(
-  r'\\begin\{(?:equation\*?|aligned|align\*?|alignat\*?|alignedat|gather\*?|gathered|split|multline\*?|flalign\*?|cases|dcases\*?|rcases\*?|[pbBvV]?matrix|d?array|subarray)\}',
+  r'\\begin\{(?:equation\*?|aligned|align\*?|alignat\*?|alignedat|gather\*?|gathered|split|multline\*?|flalign\*?|cases\*?|dcases\*?|rcases\*?|[pbBvV]?(?:small)?matrix\*?|d?array|subarray)\}',
 );
 final _copiedAlignedRow = RegExp(r'(?<!\\)\\{3}[ \t]+&');
 final _copiedSubscript = RegExp(
@@ -793,9 +793,36 @@ enum _Delimiter {
   _Delimiter delimiter,
 ) {
   final single = delimiter == _Delimiter.inlineDollar;
+  var braceDepth = 0;
+  var envDepth = 0;
+  int? fallbackEnd;
   for (var end = content; end < text.length; end++) {
     if (single && (text[end] == '\n' || text[end] == '\r')) {
-      return (end: end, closed: false);
+      return fallbackEnd == null
+          ? (end: end, closed: false)
+          : (end: fallbackEnd, closed: true);
+    }
+    if (single && !_escaped(text, end)) {
+      if (text[end] == r'\') {
+        final env = _env.matchAsPrefix(
+          text.substring(end, (end + 100).clamp(0, text.length)),
+        );
+        if (env != null) {
+          if (env[1] == 'begin') {
+            envDepth++;
+          } else if (envDepth > 0) {
+            envDepth--;
+          }
+          end += env[0]!.length - 1;
+          continue;
+        }
+      } else if (text[end] == '{') {
+        braceDepth++;
+        continue;
+      } else if (text[end] == '}' && braceDepth > 0) {
+        braceDepth--;
+        continue;
+      }
     }
     if (!text.startsWith(delimiter.close, end) || _escaped(text, end)) continue;
     if (single &&
@@ -803,9 +830,15 @@ enum _Delimiter {
             (end + 1 < text.length && text[end + 1] == r'$'))) {
       continue;
     }
+    if (single && (braceDepth > 0 || envDepth > 0)) {
+      fallbackEnd ??= end;
+      continue;
+    }
     return (end: end, closed: true);
   }
-  return (end: text.length, closed: false);
+  return fallbackEnd == null
+      ? (end: text.length, closed: false)
+      : (end: fallbackEnd, closed: true);
 }
 
 int? _currencyEnd(

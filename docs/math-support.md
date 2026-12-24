@@ -50,6 +50,7 @@ Rust 引擎负责分式、根式、上下标、重音、二维手写表格和纸
 - 重复分隔线若被第三方解析器合并则保留整段源码，避免改变增广列等含义。Markdown 清洗本身不执行 LaTeX 转换，但会统一清理转义标题、成对转义粗体/下划线与硬换行，并按反斜杠奇偶性保留转义字面 `*`、`_`（正文 `x\_1`、`x\_{a{b}}` 不误转为下标）。
 - 复制的双重或四重转义公式同时识别仅含 TeX 控制符号（`\{`、`\}`、`\|`、`\%`、`\&`、`\#`、`\$`、`\_` 与 `\,`、`\;`、`\:`、`\!`、`\ `）的片段；仅部分转义时还原间距命令（`\,`、`\;`、`\:`、`\!`），并保留矩阵、`aligned`/`alignat`/`alignedat`/`darray`/`subarray` 等多行环境的换行分隔符 `\\`。
 - 正文中的裸成对 `\left...\right`（可含 `\middle`）会连同紧随其后的可选空载组 `{}`、导数撇号 `'` 与最多各一组上下标一并视为同一公式区域受清洗保护；扫描限定在单行内且严格校验 `\left` 词边界与转义，不会因 `\leftarrow`/`\leftrightarrow` 或未闭合 `\left` 越界跳过后续行内公式或代码。
+- 支持 `mathtools` 的定界小矩阵（`psmallmatrix`、`bsmallmatrix`、`Bsmallmatrix`、`vsmallmatrix`、`Vsmallmatrix`）、带可选 `[l|c|r]` 列对齐的星号矩阵（`matrix*`、`pmatrix*`、`bmatrix*`、`Bmatrix*`、`vmatrix*`、`Vmatrix*` 与 `smallmatrix*` 系列）、第二列按文本模式处理的 `cases*`/`dcases*`（支持内嵌 `$...$`/`\(...\)` 与中文条件），以及 `\mathclap`/`\mathllap`/`\mathrlap`；非法列对齐、环境失配与超过两列的 `cases*` 保留源码。
 
 ## 选择数学符号笔形
 

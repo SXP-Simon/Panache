@@ -209,7 +209,18 @@ const _accentPrefixModifiers = {
   'bm',
 };
 
-const _argCommands = {'ce', 'num', 'si', 'unit', 'SI', 'qty', 'label'};
+const _argCommands = {
+  'ce',
+  'num',
+  'si',
+  'unit',
+  'SI',
+  'qty',
+  'label',
+  'mathclap',
+  'mathllap',
+  'mathrlap',
+};
 
 final _spacingSuffix = RegExp(
   r'(?:\\(?:q?quad|enspace|thinspace|medspace|thickspace|[,;: ])|~)\s*$',
@@ -698,6 +709,7 @@ String _normalizeCourseLatex(
     source = normalizeTensorLatex(source);
     source = normalizePhysicsLatex(source);
   }
+  source = _normalizeMathtoolsEnvironments(source, depth);
   final leftRights = _extendedDelimHint.hasMatch(source)
       ? _scanLeftRights(source)
       : const <int, _LeftRightMatch>{};
@@ -981,6 +993,9 @@ String _normalizeCourseLatex(
           continue;
         }
         replacement = null;
+      case 'mathclap' || 'mathllap' || 'mathrlap':
+        replacement =
+            '{${_normalizeCourseLatex(first.body, enableReactionArrows: enableReactionArrows, forPreview: forPreview, depth: depth + 1, macroDepth: macroDepth + 1)}}';
       case 'ce':
         replacement = _chemicalFormula(first.body, enableReactionArrows);
       case 'num':
@@ -1721,4 +1736,402 @@ String? _chemicalFormula(String source, bool enableReactionArrows) {
     }
   }
   return result.join(' ');
+}
+
+final _mathtoolsEnvTag = RegExp(r'\\(begin|end)\{([A-Za-z][A-Za-z0-9*]*)\}');
+final _mathtoolsTextCmd = RegExp(
+  r'\\(?:text|textrm|textbf|textit|texttt|textsf|textnormal|textup|textmd|textsl|textsc|emph|mbox|hbox)(?![A-Za-z])',
+);
+final _mathtoolsMatrixName = RegExp(r'^([pbBvV]?)(small)?matrix\*$');
+final _mathtoolsAlignOpt = RegExp(r'[ \t]*\[([lcr])\]');
+final _mathtoolsAlignStart = RegExp(r'[ \t]*\[');
+final _mathtoolsRowBreakOpt = RegExp(
+  r'[ \t]*\[[ \t]*[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)[ \t]*(?:[a-zA-Z]+|\\[a-zA-Z]+)|\\[a-zA-Z]+)[ \t]*\]',
+);
+
+int? _skipVerbOrText(String source, int index) {
+  if (source[index] != r'\') return null;
+  final verbEnd = skipProtectedVerbEnd(source, index);
+  if (verbEnd != null) return verbEnd;
+  final textCmd = _mathtoolsTextCmd.matchAsPrefix(source, index);
+  if (textCmd != null) {
+    final arg = _argument(source, textCmd.end);
+    if (arg != null) return arg.end;
+  }
+  return null;
+}
+
+({int bodyEnd, int fullEnd})? _findMatchingEnvEnd(
+  String source,
+  int contentStart,
+  String name,
+) {
+  final stack = <String>[name];
+  var cursor = contentStart;
+  while (cursor < source.length) {
+    if (source[cursor] == r'\') {
+      final verbEnd = skipProtectedVerbEnd(source, cursor);
+      if (verbEnd != null) {
+        cursor = verbEnd;
+        continue;
+      }
+      final tag = _mathtoolsEnvTag.matchAsPrefix(source, cursor);
+      if (tag != null) {
+        final fullEnd = tag.end;
+        if (tag[1] == 'begin') {
+          stack.add(tag[2]!);
+          if (stack.length > 64) return null;
+        } else {
+          if (stack.removeLast() != tag[2]) return null;
+          if (stack.isEmpty) return (bodyEnd: cursor, fullEnd: fullEnd);
+        }
+        cursor = fullEnd;
+        continue;
+      }
+      cursor += 2;
+      continue;
+    }
+    cursor++;
+  }
+  return null;
+}
+
+const _smallMatrixDelims = {
+  'p': ('(', ')'),
+  'b': ('[', ']'),
+  'B': (r'\{', r'\}'),
+  'v': (r'\lvert', r'\rvert'),
+  'V': (r'\lVert', r'\rVert'),
+};
+
+String _normalizeMathtoolsEnvironments(String source, [int depth = 0]) {
+  if (depth > 32 || !source.contains(r'\begin{')) return source;
+  final out = StringBuffer();
+  var cursor = 0;
+  while (cursor < source.length) {
+    if (source[cursor] != r'\') {
+      out.write(source[cursor++]);
+      continue;
+    }
+    final skipped = _skipVerbOrText(source, cursor);
+    if (skipped != null) {
+      out.write(source.substring(cursor, skipped));
+      cursor = skipped;
+      continue;
+    }
+    final open = _mathtoolsEnvTag.matchAsPrefix(source, cursor);
+    if (open == null || open[1] != 'begin') {
+      out.write(source[cursor++]);
+      if (cursor < source.length && source[cursor - 1] == r'\') {
+        out.write(source[cursor++]);
+      }
+      continue;
+    }
+    final name = open[2]!;
+    final openEnd = open.end;
+    final match = _findMatchingEnvEnd(source, openEnd, name);
+    if (match == null) {
+      out.write(source.substring(cursor, openEnd));
+      cursor = openEnd;
+      continue;
+    }
+    final rawInner = source.substring(openEnd, match.bodyEnd);
+    final isDelimSmall = const {
+      'psmallmatrix',
+      'bsmallmatrix',
+      'Bsmallmatrix',
+      'vsmallmatrix',
+      'Vsmallmatrix',
+    }.contains(name);
+    final starredMatrix = _mathtoolsMatrixName.firstMatch(name);
+    if (isDelimSmall) {
+      final (left, right) = _smallMatrixDelims[name[0]]!;
+      final inner = _normalizeMathtoolsEnvironments(rawInner, depth + 1);
+      out.write(
+        '\\left$left\\begin{smallmatrix}$inner\\end{smallmatrix}\\right$right',
+      );
+    } else if (starredMatrix != null) {
+      var innerStart = openEnd;
+      if (_mathtoolsAlignStart.matchAsPrefix(source, innerStart) != null) {
+        final opt = _mathtoolsAlignOpt.matchAsPrefix(source, innerStart);
+        if (opt == null) {
+          out.write(source.substring(cursor, match.fullEnd));
+          cursor = match.fullEnd;
+          continue;
+        }
+        innerStart = opt.end;
+      }
+      final inner = _normalizeMathtoolsEnvironments(
+        source.substring(innerStart, match.bodyEnd),
+        depth + 1,
+      );
+      final prefix = starredMatrix[1]!;
+      final isSmall = starredMatrix[2] != null;
+      if (isSmall) {
+        if (prefix.isEmpty) {
+          out.write('\\begin{smallmatrix}$inner\\end{smallmatrix}');
+        } else {
+          final (left, right) = _smallMatrixDelims[prefix]!;
+          out.write(
+            '\\left$left\\begin{smallmatrix}$inner\\end{smallmatrix}\\right$right',
+          );
+        }
+      } else if (prefix == 'V') {
+        out.write(
+          r'\left\Vert\begin{matrix}'
+          '$inner'
+          r'\end{matrix}\right\Vert',
+        );
+      } else {
+        out.write('\\begin{${prefix}matrix}$inner\\end{${prefix}matrix}');
+      }
+    } else if (name == 'cases*' || name == 'dcases*') {
+      final target = name == 'dcases*' ? 'dcases' : 'cases';
+      final rewritten = _rewriteCasesStar(rawInner, target, depth + 1);
+      out.write(rewritten ?? source.substring(cursor, match.fullEnd));
+    } else {
+      final inner = _normalizeMathtoolsEnvironments(rawInner, depth + 1);
+      out.write('\\begin{$name}$inner\\end{$name}');
+    }
+    cursor = match.fullEnd;
+  }
+  return out.toString();
+}
+
+String? _rewriteCasesStar(String rawInner, String target, int depth) {
+  final rows = <(String body, String sep)>[];
+  var rowStart = 0;
+  var braceDepth = 0;
+  var envDepth = 0;
+  var inDollar = false;
+  var inParen = false;
+  for (var i = 0; i < rawInner.length; i++) {
+    final c = rawInner[i];
+    if (c == r'\' && !isOddPrecedingBackslashes(rawInner, i)) {
+      final skipped = _skipVerbOrText(rawInner, i);
+      if (skipped != null) {
+        i = skipped - 1;
+        continue;
+      }
+      if (!inDollar && rawInner.startsWith(r'\(', i)) {
+        inParen = true;
+        i++;
+        continue;
+      }
+      if (inParen && rawInner.startsWith(r'\)', i)) {
+        inParen = false;
+        i++;
+        continue;
+      }
+      if (rawInner.startsWith(r'\\', i) &&
+          braceDepth == 0 &&
+          envDepth == 0 &&
+          !inDollar &&
+          !inParen) {
+        var sepEnd = i + 2;
+        final opt = _mathtoolsRowBreakOpt.matchAsPrefix(rawInner, sepEnd);
+        if (opt != null) sepEnd = opt.end;
+        rows.add((
+          rawInner.substring(rowStart, i),
+          rawInner.substring(i, sepEnd),
+        ));
+        rowStart = sepEnd;
+        i = sepEnd - 1;
+        continue;
+      }
+      final tag = _mathtoolsEnvTag.matchAsPrefix(rawInner, i);
+      if (tag != null) {
+        if (tag[1] == 'begin') {
+          envDepth++;
+        } else if (envDepth > 0) {
+          envDepth--;
+        }
+        i = tag.end - 1;
+        continue;
+      }
+      i++;
+      continue;
+    }
+    if (c == r'$' && !inParen && !isOddPrecedingBackslashes(rawInner, i)) {
+      inDollar = !inDollar;
+      continue;
+    }
+    if (!inDollar && !inParen && !isOddPrecedingBackslashes(rawInner, i)) {
+      if (c == '{') braceDepth++;
+      if (c == '}' && braceDepth > 0) braceDepth--;
+    }
+  }
+  rows.add((rawInner.substring(rowStart), ''));
+
+  final out = StringBuffer('\\begin{$target}');
+  for (final (row, sep) in rows) {
+    if (row.trim().isEmpty) {
+      out.write(row);
+      out.write(sep);
+      continue;
+    }
+    final ampPositions = <int>[];
+    braceDepth = 0;
+    envDepth = 0;
+    inDollar = false;
+    inParen = false;
+    for (var i = 0; i < row.length; i++) {
+      final c = row[i];
+      if (c == r'\' && !isOddPrecedingBackslashes(row, i)) {
+        final skipped = _skipVerbOrText(row, i);
+        if (skipped != null) {
+          i = skipped - 1;
+          continue;
+        }
+        if (!inDollar && row.startsWith(r'\(', i)) {
+          inParen = true;
+          i++;
+          continue;
+        }
+        if (inParen && row.startsWith(r'\)', i)) {
+          inParen = false;
+          i++;
+          continue;
+        }
+        final tag = _mathtoolsEnvTag.matchAsPrefix(row, i);
+        if (tag != null) {
+          if (tag[1] == 'begin') {
+            envDepth++;
+          } else if (envDepth > 0) {
+            envDepth--;
+          }
+          i = tag.end - 1;
+          continue;
+        }
+        i++;
+        continue;
+      }
+      if (c == r'$' && !inParen && !isOddPrecedingBackslashes(row, i)) {
+        inDollar = !inDollar;
+        continue;
+      }
+      if (c == '{' && !inDollar && !inParen) braceDepth++;
+      if (c == '}' && !inDollar && !inParen && braceDepth > 0) braceDepth--;
+      if (c == '&' &&
+          braceDepth == 0 &&
+          envDepth == 0 &&
+          !inDollar &&
+          !inParen) {
+        ampPositions.add(i);
+      }
+    }
+    if (ampPositions.length >= 2) return null;
+    if (ampPositions.isEmpty) {
+      out.write(_normalizeMathtoolsEnvironments(row, depth));
+      out.write(sep);
+      continue;
+    }
+    final split = ampPositions.single;
+    final col1 = _normalizeMathtoolsEnvironments(row.substring(0, split), depth);
+    final col2 = _casesStarCondition(row.substring(split + 1).trim(), depth);
+    out.write('$col1&$col2$sep');
+  }
+  out.write('\\end{$target}');
+  return out.toString();
+}
+
+String _escapeUnescapedAmpersand(String text) =>
+    text.replaceAllMapped(RegExp(r'(\\.)|&'), (m) => m[1] ?? r'\&');
+
+String _casesStarCondition(String source, int depth) {
+  if (source.isEmpty) return '';
+  final out = StringBuffer();
+  void emitPlain(String segment) {
+    if (segment.isEmpty) return;
+    if (!RegExp(r'[\\^_{}]').hasMatch(segment)) {
+      out.write('\\text{${_escapeUnescapedAmpersand(segment)}}');
+      return;
+    }
+    var pos = 0;
+    for (final m in RegExp(r'[ \t]*[^\x00-\x7f]+[ \t]*').allMatches(segment)) {
+      if (m.start > pos) out.write(segment.substring(pos, m.start));
+      out.write('\\text{${_escapeUnescapedAmpersand(m[0]!)}}');
+      pos = m.end;
+    }
+    if (pos < segment.length) out.write(segment.substring(pos));
+  }
+
+  var plainStart = 0;
+  for (var i = 0; i < source.length;) {
+    if (source[i] == r'$' &&
+        !isOddPrecedingBackslashes(source, i) &&
+        !(i + 1 < source.length && source[i + 1] == r'$')) {
+      var end = i + 1;
+      while (end < source.length) {
+        final skipped = _skipVerbOrText(source, end);
+        if (skipped != null) {
+          end = skipped;
+          continue;
+        }
+        if (source[end] == r'$' && !isOddPrecedingBackslashes(source, end)) {
+          break;
+        }
+        end++;
+      }
+      if (end < source.length) {
+        emitPlain(source.substring(plainStart, i));
+        out.write(
+          _normalizeMathtoolsEnvironments(source.substring(i + 1, end), depth),
+        );
+        i = end + 1;
+        plainStart = i;
+        continue;
+      }
+    }
+    if (source[i] == r'\' &&
+        !isOddPrecedingBackslashes(source, i) &&
+        source.startsWith(r'\(', i)) {
+      var close = i + 2;
+      while (close < source.length) {
+        final skipped = _skipVerbOrText(source, close);
+        if (skipped != null) {
+          close = skipped;
+          continue;
+        }
+        if (source.startsWith(r'\)', close) &&
+            !isOddPrecedingBackslashes(source, close)) {
+          break;
+        }
+        close++;
+      }
+      if (close < source.length) {
+        emitPlain(source.substring(plainStart, i));
+        out.write(
+          _normalizeMathtoolsEnvironments(
+            source.substring(i + 2, close),
+            depth,
+          ),
+        );
+        i = close + 2;
+        plainStart = i;
+        continue;
+      }
+    }
+    final skipped = _skipVerbOrText(source, i);
+    if (skipped != null) {
+      emitPlain(source.substring(plainStart, i));
+      final textCmd = _mathtoolsTextCmd.matchAsPrefix(source, i);
+      if (textCmd != null) {
+        final arg = _argument(source, textCmd.end);
+        if (arg != null) {
+          out.write('${textCmd[0]}{${_escapeUnescapedAmpersand(arg.body)}}');
+        } else {
+          out.write(source.substring(i, skipped));
+        }
+      } else {
+        out.write(source.substring(i, skipped));
+      }
+      i = skipped;
+      plainStart = i;
+      continue;
+    }
+    i += source[i] == r'\' && i + 1 < source.length ? 2 : 1;
+  }
+  emitPlain(source.substring(plainStart));
+  return out.toString();
 }
