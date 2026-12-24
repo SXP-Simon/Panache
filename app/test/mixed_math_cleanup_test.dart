@@ -6,7 +6,7 @@ void main() {
   test('混合正文中的成对定界、括号幂和求值上下限整体转写', () {
     final cases = <String, String>{
       r'精确值：\left. \frac{1}{3}x^3 \right\vert{}_{-1}^{1} = \frac{2}{3}':
-          '精确值：⅓x³|₋₁¹ = ⅔',
+          '精确值：⟦ eval: ⅓x³ ; lower=-1 ; upper=1 ⟧ = ⅔',
       r'右边：\frac{1}{2}\left[ (\frac{1}{2}-\frac{1}{2\sqrt{3}})^3 + (\frac{1}{2}+\frac{1}{2\sqrt{3}})^3 \right]':
           '右边：½[(½-(1)/(2√(3)))³+(½+(1)/(2√(3)))³]',
       r'展开：2 \times \left( (\frac{1}{2})^3 + 3 \times \frac{1}{2} \times (\frac{1}{2\sqrt{3}})^2 \right)':

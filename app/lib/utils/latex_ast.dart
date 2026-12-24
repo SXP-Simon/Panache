@@ -1458,21 +1458,6 @@ String _multiscript(MultiscriptsNode n, _Child child) {
       child,
     );
   }
-  final unwrapped = n.base.children.length == 1
-      ? n.base.children.single
-      : n.base;
-  if (unwrapped is FunctionNode) {
-    final arg = child(unwrapped.argument);
-    final argNode = unwrapped.argument.children.length == 1
-        ? unwrapped.argument.children.single
-        : null;
-    // flutter_math_fork's \operatorname* consumes the operand before trailing
-    // scripts, turning "\liminf_{n\to\infty} a_n" into Multiscripts(Func(..., a), sub: n).
-    if (argNode is SymbolNode &&
-        RegExp(r'^[A-Za-z\u0370-\u03ff]$').hasMatch(arg)) {
-      return '${child(unwrapped.functionName)} $arg${_scripts(n.sub, n.sup, child)}';
-    }
-  }
   final base = child(n.base);
   final ungrouped = _isUngroupedScriptBase(n.base, base);
   return '${ungrouped ? base : _group(base)}${_scripts(n.sub, n.sup, child)}';
@@ -1656,22 +1641,6 @@ String _over(OverNode n, _Child child) {
     );
   }
   return _formatStack(child(n.base), above: above);
-}
-
-bool _ungroupedLimitBase(GreenNode? node, String rendered, _Child child) {
-  if (rendered == 'lim' || _uprightLabel(node, rendered)) return true;
-  if (node is EquationRowNode && node.children.length == 1) {
-    return _ungroupedLimitBase(node.children.single, rendered, child);
-  }
-  if (node is OverNode) {
-    final inner = child(node.base);
-    return inner == 'lim' || _uprightLabel(node.base, inner);
-  }
-  if (node is UnderNode) {
-    final inner = child(node.base);
-    return inner == 'lim' || _uprightLabel(node.base, inner);
-  }
-  return false;
 }
 
 String _under(UnderNode n, _Child child) {

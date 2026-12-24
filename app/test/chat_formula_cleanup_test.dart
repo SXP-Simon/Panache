@@ -77,7 +77,7 @@ void main() {
     expect('lim_(n→∞)'.allMatches(report.output), hasLength(6));
     expect(report.output, contains('∑ₖ₌₁ⁿ'));
     expect(report.output, contains('∫₀¹'));
-    expect(report.output, contains('(arctan x|)₀¹'));
+    expect(report.output, contains('⟦ eval: arctan x ; lower=0 ; upper=1 ⟧'));
   });
 
   test('聊天下标修复保留 TeX 字面下划线', () {

@@ -52,17 +52,8 @@ void main() {
     expect(renderLatexNode(root, 0, 'cases'), '√(a  b)');
   });
 
-  test('无法写作上标的根指数保留原有错误', () {
+  test('无法写作上标的根指数输出结构化根式标记', () {
     final root = TexParser(r'\sqrt[q]{x}', settings).parse();
-    expect(
-      () => renderLatexNode(root),
-      throwsA(
-        isA<FormatException>().having(
-          (e) => e.message,
-          'message',
-          'Unsupported root index',
-        ),
-      ),
-    );
+    expect(renderLatexNode(root), '⟦ root: x ; index=q ⟧');
   });
 }

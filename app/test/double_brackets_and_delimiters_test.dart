@@ -109,11 +109,12 @@ void main() {
       r'x\\llbracket',
       r'x\leftrightarrow y',
       r'x\leftarrow y',
-      r'x\leftsquigarrow y',
+      r'x\leftmoon y',
     ];
     for (final literal in protectedLiterals) {
       expect(normalizeCourseLatex(literal), literal, reason: literal);
     }
+    expect(normalizeCourseLatex(r'x\leftsquigarrow y'), 'x{⇜} y');
     expect(
       prepareHandwritingText(r'x\\llbracket'),
       'x\nllbracket',
