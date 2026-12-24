@@ -1,3 +1,4 @@
+import 'commutative_diagram_latex.dart';
 import 'inference_latex.dart';
 import 'markdown_literals.dart';
 import 'math_environment_latex.dart';
@@ -548,6 +549,19 @@ MathSegment? _segmentAt(
   }
   final enclosure = RegExp(r'^\\(?:A?boxed|fbox)\s*\{').firstMatch(tail);
   if (enclosure != null) return _enclosure(text, start, start + enclosure.end);
+  final xy = xymatrixCommandSpan(text, start);
+  if (xy != null) {
+    final body = text.substring(start, xy.end);
+    final valid = withinMathBudget(body);
+    return MathSegment(
+      start,
+      xy.end,
+      body,
+      math: valid,
+      display: !xy.inline,
+      safeMathLiteral: !valid,
+    );
+  }
   final bpEnd = bussproofDisplayEnd(text, start);
   if (bpEnd != null) {
     final body = text.substring(start, bpEnd);
