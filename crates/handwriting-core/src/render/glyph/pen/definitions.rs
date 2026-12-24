@@ -435,7 +435,7 @@ mod tests {
     }
 
     #[test]
-    fn glyphs_dispatch_respects_written_definitions_flag() {
+    fn glyphs_dispatch_respects_written_fine30_flag() {
         let book = book("霞鹜文楷");
         let p = Parameters {
             math_writing_style: MathWritingStyle::Neat,
@@ -444,13 +444,13 @@ mod tests {
         };
         let mut enabled = Glyphs::with_parameters(&book, &p).unwrap();
         let mut disabled = Glyphs::with_parameters(&book, &p).unwrap();
-        disabled.written_definitions = false;
+        disabled.written_fine30 = false;
         for c in ['≔', '≕', '⋖', '≆', '⊟', '⊡'] {
             let a = enabled.unit(&[crate::text::Node::Char(c)], 40., 0).unwrap();
             let b = disabled
                 .unit(&[crate::text::Node::Char(c)], 40., 0)
                 .unwrap();
-            assert_ne!(a.mask, b.mask, "{c} should toggle with written_definitions");
+            assert_ne!(a.mask, b.mask, "{c} should toggle with written_fine30");
         }
     }
 
