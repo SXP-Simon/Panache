@@ -44,7 +44,7 @@ void main() {
     );
     expect(
       convertLatex(r'$\operatorname*{arg\,max}\limits_x^k f(x)$'),
-      'arg maxᵏₓ f(x)',
+      '⟦ stack: arg max ; above=k ; below=x ⟧ f(x)',
     );
     expect(convertLatex(r'$(\operatorname{diag}(A))^2$'), '(diag(A))²');
     expect(
