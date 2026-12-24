@@ -43,7 +43,7 @@ impl Glyphs<'_> {
             let (width, height) = plan.extent();
             let ratio = (self.page_room.0 / width).min(self.page_room.1 / height);
             let smaller = (current * ratio).floor();
-            written = self.write_formulas(diagram, smaller.clamp(8., current - 1.), depth)?;
+            written = self.write_formulas(diagram, smaller.min(current - 1.).max(8.), depth)?;
             plan = Arrangement::settle(diagram, &written.measures, 0.55);
         }
         let measures = &written.measures;

@@ -200,6 +200,22 @@ fn tight_pages_reduce_the_writing_instead_of_overflowing() {
     }
 }
 
+#[test]
+fn writing_near_the_smallest_size_survives_a_tight_page() {
+    let book = book("云烟体");
+    let d = parse(
+        r#"{"grid":[1.8,2.4],"nodes":[[0,0,"X+Y"],[0,1,"Z"]],"edges":[{"from":0,"to":1,"labels":[{"text":"f"}]}]}"#,
+    );
+    for size in [1., 7.5, 8., 8.01, 8.5, 8.99, 9., 9.5] {
+        let mut glyphs = Glyphs::new(&book);
+        let natural = glyphs.diagram(&d, size, 0).unwrap();
+        glyphs.page_room = (natural.mask.width() as f32 * 0.4, f32::INFINITY);
+        let tight = glyphs.diagram(&d, size, 0).unwrap();
+        assert!(tight.mask.pixels().any(|p| p[0] > 100), "{size}");
+        assert!(tight.mask.width() <= natural.mask.width(), "{size}");
+    }
+}
+
 fn ink(json: &str, style: MathWritingStyle) -> u64 {
     let book = book("云烟体");
     let mut glyphs = Glyphs::new(&book);
