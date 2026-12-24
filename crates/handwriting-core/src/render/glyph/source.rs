@@ -97,6 +97,13 @@ impl Glyphs<'_> {
         {
             return Ok(glyph);
         }
+        if self.written_fine30
+            && let Some(glyph) = self
+                .pen
+                .algebra_symbol(self.book.primary(), c, size, variant)?
+        {
+            return Ok(glyph);
+        }
         if self.written_harpoons && matches!(c, '⇌' | '⇋') {
             return self
                 .pen

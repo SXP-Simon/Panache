@@ -351,6 +351,15 @@ impl LayoutVersion {
         ]) {
             edition = edition.with_feature(Self::Fine30);
         }
+        if text.contains([
+            '⊢', '⊣', '⊬', '⊨', '⊭', '≺', '≻', '≼', '≽', '⋠', '⋡', '⊲', '⊳', '⊴', '⊵', '⋈', '⋉',
+            '⋊',
+        ]) || escaped(&[
+            "22a2", "22a3", "22ac", "22a8", "22ad", "227a", "227b", "227c", "227d", "22e0", "22e1",
+            "22b2", "22b3", "22b4", "22b5", "22c8", "22c9", "22ca",
+        ]) {
+            edition = edition.with_feature(Self::Fine30);
+        }
         if text.contains(['ℂ', 'ℍ', 'ℕ', 'ℙ', 'ℚ', 'ℝ', 'ℤ'])
             || escaped(&["2102", "210d", "2115", "2119", "211a", "211d", "2124"])
         {
@@ -1151,6 +1160,60 @@ mod layout_version_tests {
         let text = r#"⟦ matrix: "\u21CC" ; "\u2202" ⟧"#;
         assert!(LayoutVersion::for_document(text, &loose) == Fine28);
         for old in [Fine19, Fine21, Fine22, Fine26, Fine28] {
+            loose.fine_edits = Some(Adjustments {
+                key: layout_key(text, &loose, old.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(text, &loose) == old);
+        }
+    }
+
+    #[test]
+    fn algebra_symbols_select_fine30_and_preserve_saved_keys() {
+        use LayoutVersion::*;
+        let p = Parameters::default();
+        for sym in [
+            "⊢", "⊣", "⊬", "⊨", "⊭", "≺", "≻", "≼", "≽", "⋠", "⋡", "⊲", "⊳", "⊴", "⊵", "⋈", "⋉",
+            "⋊",
+        ] {
+            assert!(LayoutVersion::for_document(sym, &p) == Fine30, "{sym}");
+        }
+        let escaped = r#"⟦ matrix: "a\u227Cb" ; "N\u22B4G" ⟧"#;
+        let escaped_upper = r#"⟦ matrix: "R\u22C8S" ; "x\u22E0y" ⟧"#;
+        assert!(LayoutVersion::for_document(escaped, &p) == Fine30);
+        assert!(LayoutVersion::for_document(escaped_upper, &p) == Fine30);
+        assert!(LayoutVersion::for_document("a < b + c", &p) == Fine11);
+
+        for snippet in [
+            "⇌⇋",
+            r"\begin{circuitikz}\draw (0,0) to[voltmeter] (2,0);\end{circuitikz}",
+            r"\begin{circuitikz}[flowchart]\draw (0,0) node[ellipse]{Start};\end{circuitikz}",
+            "κϰ",
+            "∂ℏ∇",
+            r"\begin{circuitikz}\draw[domain=-1:1] plot (\x,{\x^2});\end{circuitikz}",
+        ] {
+            assert!(LayoutVersion::for_document(&format!("N⊴G\n{snippet}"), &p) == Fine30);
+            assert!(LayoutVersion::for_document(&format!("{snippet}\nN⊴G"), &p) == Fine30);
+        }
+        let mut neat = Parameters {
+            fine_edit: true,
+            ..Parameters::default()
+        };
+        let text = "Γ ⊨ φ, a ≼ b, R ⋈ S";
+        for old in [Fine11, Fine22, Fine26, Fine28, Fine29] {
+            neat.fine_edits = Some(Adjustments {
+                key: layout_key(text, &neat, old.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(text, &neat) == old);
+        }
+        let mut loose = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Parameters::default()
+        };
+        assert!(LayoutVersion::for_document(text, &loose) == Fine30);
+        for old in [Fine19, Fine21, Fine28, Fine29] {
             loose.fine_edits = Some(Adjustments {
                 key: layout_key(text, &loose, old.prefix()),
                 glyphs: vec![],
