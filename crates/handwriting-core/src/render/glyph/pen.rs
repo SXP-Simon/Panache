@@ -5,6 +5,7 @@ use crate::text::ArrowKind;
 use image::GrayImage;
 
 mod algebra;
+mod arrows;
 mod brackets;
 mod calculus;
 pub(super) mod greek;
