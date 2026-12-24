@@ -24,7 +24,7 @@ void main() {
       r'$\qty(\frac{a}{b})$',
       r'$\SI{9.81}{m.s^{-2}}$',
       r'$\mystery{x}+\alpha$',
-      r'$\begin{tikzcd}A\arrow[r]&B\end{tikzcd}$',
+      r'$\begin{tikzcd}A\arrow[r, squiggly]&B\end{tikzcd}$',
     ]) {
       test(source, () => expect(convertLatex(source), source));
     }

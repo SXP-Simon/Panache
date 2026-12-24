@@ -94,6 +94,8 @@ String _replaceSegments(
   return out.toString();
 }
 
+final _diagramSource = RegExp(r'\\begin\{(?:circuitikz|tikzcd|tikzpicture)\}');
+
 String cleanMarkdown(
   String text, {
   String tableMode = 'latex',
@@ -129,7 +131,7 @@ String cleanMarkdown(
   s = _replaceSegments(
     s,
     (source, _) =>
-        !source.startsWith('`') && source.contains(r'\begin{circuitikz}')
+        !source.startsWith('`') && _diagramSource.hasMatch(source)
         ? protected.save(source)
         : null,
   );

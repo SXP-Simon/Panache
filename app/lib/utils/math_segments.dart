@@ -440,7 +440,8 @@ MathSegment _enclosure(String text, int start, int contentStart) {
   return MathSegment(start, end, body, math: valid, safeMathLiteral: !valid);
 }
 
-int? _environmentEnd(String text, int contentStart, String name) {
+/// Offset just after the `\end` that closes an environment, or null.
+int? texEnvironmentEnd(String text, int contentStart, String name) {
   final stack = <String>[name];
   var end = contentStart;
   while (end < text.length) {
@@ -482,7 +483,7 @@ int? _environmentEnd(String text, int contentStart, String name) {
 
 MathSegment _environment(String text, int start, RegExpMatch opening) {
   final name = opening[2]!;
-  final close = _environmentEnd(text, start + opening.end, name);
+  final close = texEnvironmentEnd(text, start + opening.end, name);
   final end = close ?? text.length;
   final body = text.substring(start, end);
   // Circuit topology and labels belong to the engine and must stay editable.

@@ -290,6 +290,16 @@ impl MathPen {
         self.draw_variant(size, w + size * 0.08, &paths, variant)
     }
 
+    /// Height of the mathematical axis relative to the baseline, and the length
+    /// and half-width of an open arrowhead.
+    pub(super) fn arrow_metrics(&self, size: f32) -> (f32, f32, f32) {
+        (
+            self.axis * size,
+            (size * (self.height + 0.18)).max(6.) * 0.28,
+            (self.height * size * 0.33).max(2.5),
+        )
+    }
+
     fn slant_paths(&self, axis: f32, paths: &mut [Vec<(f32, f32)>]) {
         for path in paths {
             for p in path {

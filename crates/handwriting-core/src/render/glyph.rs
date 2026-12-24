@@ -139,6 +139,9 @@ pub(super) struct Glyphs<'a> {
     pub(super) baseline_superscripts: bool,
     pub(super) matrix_row_baselines: bool,
     pub(super) tall_delimiters: bool,
+    /// Width and height of the text area. Diagrams tighten their gaps, then write
+    /// smaller, to fit it.
+    pub(super) page_room: (f32, f32),
     pub(super) slash_scripts: crate::text::SlashScripts,
 }
 type Path = (Vec<(i32, i32)>, i32);
@@ -174,6 +177,7 @@ impl<'a> Glyphs<'a> {
             baseline_superscripts: true,
             matrix_row_baselines: true,
             tall_delimiters: true,
+            page_room: (f32::INFINITY, f32::INFINITY),
             slash_scripts: crate::text::SlashScripts::Symmetric,
         }
     }
@@ -417,6 +421,7 @@ impl<'a> Glyphs<'a> {
             Node::Stack { base, above, below } => self.stack(base, above, below, size, depth),
             Node::Table(table) => self.table(table, size, depth + 1),
             Node::Circuit(circuit) => self.circuit(circuit, size, depth + 1),
+            Node::Diagram(diagram) => self.diagram(diagram, size, depth + 1),
             Node::Fraction(num, den) => self.fraction(num, den, size, depth),
             Node::Radical(body, index) => self.radical(body, index, size, depth),
             Node::Scripts { upper, lower } => {
@@ -514,6 +519,7 @@ impl<'a> Glyphs<'a> {
 }
 
 mod circuit;
+mod diagram;
 mod sequence;
 mod structured;
 mod table;

@@ -180,6 +180,7 @@ fn restore(nodes: Vec<Node>, chunks: &HashMap<char, &str>) -> Vec<Node> {
                     }
                 }
             }
+            Node::Diagram(diagram) => diagram.formulas_mut().for_each(children),
             _ => {}
         }
         out.push(node);

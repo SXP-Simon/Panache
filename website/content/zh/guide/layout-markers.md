@@ -34,3 +34,18 @@
 | 流程图 | 电路图 |
 | --- | --- |
 | [![流程图近景：节点、箭头和标签随纸面透视倾斜](asset:examples/process-states-detail-4d6d2092bf9d.webp)](asset:examples/process-states-detail-4d6d2092bf9d.webp) | [![电路图近景：开关、电阻、电容和电源落在点线之间](asset:examples/rc-circuit-detail-cac3dc4f1dee.webp)](asset:examples/rc-circuit-detail-cac3dc4f1dee.webp) |
+
+## 交换图
+
+把完整的 `tikzcd` 环境粘贴到正文，点「生成预览」。斜向、跨格和弯曲箭头、长标签、虚线与双线都会用当前字体的笔宽写出：
+
+```tex
+\[
+\begin{tikzcd}
+A \arrow[r, "f"] \arrow[dr, "g\circ f"'] & B \arrow[d, "g"] \\
+& C
+\end{tikzcd}
+\]
+```
+
+需要自己指定位置时，用 `tikzpicture` 的 `\node (A) at (0,0) {$A$};` 放置对象，再用 `\draw[->] (A) -- node[above] {$f$} (B);` 连线。引擎不认识的写法会整张保留源码。支持范围见[数学排版说明](https://github.com/SXP-Simon/Panache/blob/main/docs/math-support.md#交换图)。

@@ -737,6 +737,8 @@ fn render_planes(
                 pages.y = pages.previous_bottom + p.line_spacing;
             }
             node => {
+                let usable_height = h as f32 - p.top_margin - p.bottom_margin;
+                glyphs.page_room = (paragraph.usable_width(), usable_height);
                 let composition::PreparedGlyph {
                     glyph,
                     compound,
@@ -749,7 +751,6 @@ fn render_planes(
                 {
                     previous.break_after = previous.break_after.max(homework::BreakPriority::Math);
                 }
-                let usable_height = h as f32 - p.top_margin - p.bottom_margin;
                 let cell = fixed_cell(unit, p);
                 let unscaled_dims = glyph.mask.dimensions();
                 let mut g = glyph.fit(
@@ -827,7 +828,7 @@ fn render_planes(
                             _ => None,
                         },
                         is_grid_table: matches!(node, Node::Table(table) if table.kind == text::TableKind::Grid),
-                        is_native_diagram: matches!(node, Node::Circuit(_)),
+                        is_native_diagram: matches!(node, Node::Circuit(_) | Node::Diagram(_)),
                         is_text: unit.iter().all(|node| matches!(node, Node::Char(_))),
                         glyph: g,
                         // The loose forms of these letters are drawn in one stroke.
@@ -837,7 +838,7 @@ fn render_planes(
                             || (fine_layout >= fine_edit::LayoutVersion::Fine19
                                 && p.math_writing_style == crate::MathWritingStyle::Loose
                                 && matches!(unit, [Node::Char('ξ' | 'ζ' | 'ν')])),
-                        align_to_rulings: matches!(node, Node::Circuit(_) | Node::Table(_))
+                        align_to_rulings: matches!(node, Node::Circuit(_) | Node::Diagram(_) | Node::Table(_))
                             && (p.background_ruled || p.underlined || p.paper_pattern.is_some()),
                         x: x.round() as i32,
                         dy,

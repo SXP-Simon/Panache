@@ -1,4 +1,4 @@
-use super::{Node, SlashScripts, parse_inline, table::split_top};
+use super::{Node, SlashScripts, diagram, parse_inline, table::split_top};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arrow {
@@ -29,6 +29,7 @@ pub(super) enum Header {
     Arrow,
     Box(BoxStyle),
     Stack,
+    Diagram,
 }
 
 pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
@@ -40,6 +41,7 @@ pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
         ("box[dashed]:", Header::Box(BoxStyle::Dashed)),
         ("box[double]:", Header::Box(BoxStyle::Double)),
         ("stack:", Header::Stack),
+        ("diagram:", Header::Diagram),
     ] {
         if source
             .get(..name.len())
@@ -74,6 +76,9 @@ pub(super) fn parse(
 ) -> Option<Node> {
     if fields.len() > 16_000 || depth > 24 || fields.iter().any(|c| c.is_control()) {
         return None;
+    }
+    if matches!(header, Header::Diagram) {
+        return diagram::parse(fields, depth, slash_scripts).map(Node::Diagram);
     }
     let parts = split_top(fields, ';')?;
     let (first, labels) = parts.split_first()?;

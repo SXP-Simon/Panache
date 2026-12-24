@@ -7,8 +7,11 @@ import 'course_latex.dart';
 import 'latex_ast.dart';
 import 'math_segments.dart';
 import 'physics_latex.dart';
+import 'tikz_diagram.dart';
 
-String? _formula(String source) {
+String? _formula(String source) => convertTikzDiagrams(source, _parsedFormula);
+
+String? _parsedFormula(String source) {
   if (!withinMathBudget(source)) return null;
   // The upstream AST retains only one separator per edge. Keep formulas with
   // repeated rules verbatim rather than silently losing an augmented group.
@@ -454,7 +457,10 @@ class _Conversion {
   String? formula(String source) {
     String? result;
     try {
-      result = packages.isEmpty ? _formula(source) : packages.convertFormula(source, _formula, used);
+      result = packages.isEmpty
+          ? _formula(source)
+          : convertTikzDiagrams(source,
+              (tex) => packages.convertFormula(tex, _parsedFormula, used));
     } on TexPackageDiagnostic catch (d) {
       diagnostics.add(d);
     }
