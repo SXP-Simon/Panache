@@ -147,6 +147,7 @@ uv run --script crates/panache-mcp/tests/set_symbols.py /path/to/baseline-mcp /p
 - 启用「手写边框与堆叠」后，`\boxed{x}`、`\dashedbox{x}`、`\doublebox{x}` 分别绘制实线、虚线、双线方框，`\stackop{A}{n}{i}` 把 `n` 和 `i` 放在主体上下方。箭头、方框、堆叠和水平花括号均可嵌套；Rust 按主体和标注的实际尺寸排版。
 - 标准命令 `\overset`、`\stackrel`、`\underset`（双侧嵌套自动合并，简单 `\lim` 保留既有格式）始终输出 `⟦ stack: ... ⟧`。`\overbrace{x+y}^{2}`、`\underbrace{a+\cdots+a}_{n}` 始终输出 `⟦ brace[over]: ... ; above=... ⟧`、`⟦ brace[under]: ... ; below=... ⟧`，按正文实际墨迹宽度绘制手写水平花括号；字段含未配对括号（如 `[0,1)`）或协议分隔符时自动加引号保护。
 - 支持核素与同位素前置上下标 `${}^{235}_{92}\mathrm{U}`、`${}^{4}_{2}\mathrm{He}^{2+}`、`\ce{^{14}_{6}C}`、`\ce{^14C}` 与 `\ce{3^{1}_{0}n}`，转为 `⟦ prescript: base ; above=... ; below=... ⟧` 并右对齐贴合元素符号左侧，避免错误吸附到前导 `+` 或系数上；`\ce` 前置同位素当前面向单原子核素与数值原子序数（含 β⁻/β⁺ 衰变电子/正电子 `^{0}_{-1}e`、`^{0}_{+1}e`），无花括号 `^` 仅匹配数字以避免误吞元素符号。
+- 内置公式规范化支持 `\mapsfrom` / `\longmapsfrom` → `↤`、`\leftsquigarrow` → `⇜`、`\ncong` → `≇`（修正为与 `\not\cong` 一致的 `U+2247`）、`\napprox` → `≉`、`\nsimeq` → `≄`、`\nequiv` → `≢` 与 `\Colon` → `∷`；上述别名不改写 `\verb`/`\verb*` 同行定界内容以及 `\text`/`\textrm`/`\textbf`/`\textit`/`\texttt`/`\textnormal`/`\textsf`/`\textup`/`\textmd`/`\mbox`/`\hbox`/`\fbox` 花括号内原文。
 
 ## 可重复验证
 

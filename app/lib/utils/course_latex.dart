@@ -608,6 +608,13 @@ String? _zeroArgCourseMacro(String source, String name, int end) =>
       'origof' => '{⊶}',
       'imageof' => '{⊷}',
       'iddots' || 'adots' => '{⋰}',
+      'mapsfrom' || 'longmapsfrom' => '{↤}',
+      'leftsquigarrow' => '{⇜}',
+      'ncong' => r'{\not\cong}',
+      'napprox' => r'{\not\approx}',
+      'nsimeq' => r'{\not\simeq}',
+      'nequiv' => r'{\not\equiv}',
+      'Colon' => r'{\dblcolon}',
       _ => null,
     };
 

@@ -86,6 +86,8 @@
 ### 公式整理与 LaTeX 转换
 
 - **否定关系、同余间距与多词算子下标**：在公式标准化中新增 `\nmodels` / `\not\models`（`⊭`）、`\not\preceq`（`⋠`）与 `\not\succeq`（`⋡`）支持（并将 `\not` 纳入裸公式单参扫描，保留 `\text{...}`/`\verb` 原文）；修复 `\mod` 因连续细空格输出 `"mod  m"` 双空格的问题；放宽多词正体算子标签（如 `\operatorname*{arg\,max}`、`ess sup`、`lim inf`、`lim sup`）的无括号判断，并修正 `flutter_math_fork` 将 `\liminf_{n\to\infty} a_n` 等尾随下标错误包裹到整个算子外部的问题。
+- **siunitx 简写单位、不确定度与斜线字面单位**：支持 `\m`、`\s`、`\celsius`、`\GHz`、`\uF`、`\mA`、`\kohm`、`\kPa`、`\MPa`、`\GPa`、`\mL`、`\angstrom` 等常用简写宏（阻止重复前缀如 `\kilo\kohm`）、宏单位后 `^2`/`^{-3}` 幂次、显式 `+-`/`\pm` 不确定度（含科学计数法并按规范加括号），以及无点号的有界斜线字面单位（如 `\qty{0.10}{mol/L}`、`m/s^2`、`J/(mol K)`）。`\num{1.23(4)}` 与点号单位 `\SI{9.81}{m.s^{-2}}` 仍保留原文回退。
+- **反向映射、左波浪箭头、等价否定与双冒号比例宏**：支持 `\mapsfrom` / `\longmapsfrom` → `↤`、`\leftsquigarrow` → `⇜`、`\napprox` → `≉`、`\nsimeq` → `≄`、`\nequiv` → `≢`、`\Colon` → `∷`，并修正 `\ncong` 被上游映射为 `≆` 的码位问题，与 `\not\cong` 统一输出标准全等否定 `≇`（`U+2247`）；上述别名不改写 `\verb`/`\verb*` 同行定界内容以及 `\text`/`\textrm`/`\textbf`/`\textit`/`\texttt`/`\textnormal`/`\textsf`/`\textup`/`\textmd`/`\mbox`/`\hbox`/`\fbox` 花括号内原文。
 
 ## v1.28.0 (2026-12-22)
 
