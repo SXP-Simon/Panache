@@ -363,3 +363,22 @@ fn small_double_arrows_clear_both_sides_of_the_ink() {
         }
     }
 }
+
+#[test]
+fn descriptions_near_either_end_do_not_cover_arrowheads() {
+    for pos in [0., 0.1, 0.9, 1.] {
+        let mut d = parse(
+            r#"{"grid":[1.8,2.4],"nodes":[[0,0,"A"],[0,1,"B"]],"edges":[{"from":0,"to":1,"tail":"arrow","head":"two","labels":[{"text":"f","side":"center"}]}]}"#,
+        );
+        d.arrows[0].labels[0].at = pos;
+        let (_, mut m) = settled(&d, 1.);
+        m.labels[0][0] = (32., 24.);
+        let plan = Arrangement::settle(&d, &m, 1.);
+        let mut marks = Vec::new();
+        endpoints(&d.arrows[0], &plan.routes[0], &m, &mut marks);
+        assert_eq!(marks.len(), 3);
+        for mark in marks {
+            assert!(!plan.tags[0][0].touches(&mark, m.stroke / 2.), "{pos}");
+        }
+    }
+}

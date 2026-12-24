@@ -3,7 +3,7 @@ use super::{Glyph, Glyphs, PositionedGlyph};
 use crate::{
     Error, Result,
     render::sample_coverage,
-    text::diagram::{Diagram, Head, Line, Side, Tail},
+    text::diagram::{Diagram, Head, Line, Morphism, Side, Tail},
 };
 use image::{GrayImage, Luma};
 
@@ -212,17 +212,21 @@ impl Glyphs<'_> {
                     }
                 }
             }
-            tail_strokes(arrow.tail, &path, m, &mut strokes);
-            let tips = match arrow.head {
-                Head::None => 0,
-                Head::Arrow => 1,
-                Head::Two => 2,
-            };
-            for tip in 0..tips {
-                strokes.push(chevron(&path, tip as f32 * m.barb * 0.62, m));
-            }
+            endpoints(arrow, &path, m, &mut strokes);
         }
         strokes
+    }
+}
+
+fn endpoints(arrow: &Morphism, path: &Route, m: &Measures, strokes: &mut Vec<Stroke>) {
+    tail_strokes(arrow.tail, path, m, strokes);
+    let tips = match arrow.head {
+        Head::None => 0,
+        Head::Arrow => 1,
+        Head::Two => 2,
+    };
+    for tip in 0..tips {
+        strokes.push(chevron(path, tip as f32 * m.barb * 0.62, m));
     }
 }
 

@@ -765,6 +765,14 @@ impl Arrangement {
                 });
             }
         }
+        // A description masks the shaft only. Never hide the direction of travel.
+        if label.side == Side::Center && arrow.line != Line::None {
+            let mut marks = Vec::new();
+            super::endpoints(arrow, &self.routes[index], m, &mut marks);
+            if marks.iter().any(|mark| tag.touches(mark, m.label_gap())) {
+                found.push(Crowded::Along(index));
+            }
+        }
         for (other, route) in self.routes.iter().enumerate() {
             let rival = &diagram.arrows[other];
             // Only a label centered on its own arrow interrupts it.
