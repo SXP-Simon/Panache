@@ -164,7 +164,7 @@ impl Glyphs<'_> {
                     ..self.touch_at(c, ordinal)
                 };
             }
-            '⌊' | '⌋' | '⌈' | '⌉' | '⟨' | '⟩' if self.written_brackets => {
+            '⌊' | '⌋' | '⌈' | '⌉' | '⟨' | '⟩' if self.written_fine30 => {
                 return PenGesture {
                     hand: previous,
                     ..self.touch_at(c, ordinal)
