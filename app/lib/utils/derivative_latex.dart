@@ -1,3 +1,5 @@
+import 'verb_literal.dart';
+
 // Bounded CTAN derivative and commath macro aliases.
 // Semantics follow derivative.pdf and commath.pdf; unsupported key-value
 // options and malformed invocations stay intact verbatim.
@@ -23,20 +25,25 @@ final _hasDerivativeCommand = RegExp(
   r'intoo|intcc|intoc|intco)(?![A-Za-z])',
 );
 
-const _physicsCommands = {'dv', 'pdv', 'abs', 'norm'};
+const _physicsCommands = {
+  'dv',
+  'pdv',
+  'abs',
+  'norm',
+  'braket',
+  'expval',
+  'ketbra',
+  'mel',
+  'matrixel',
+  'comm',
+  'acomm',
+  'va',
+  'vb',
+  'vu',
+};
 
 const _literalCommands = {
-  'text',
-  'textrm',
-  'textbf',
-  'textit',
-  'texttt',
-  'textnormal',
-  'textsf',
-  'textup',
-  'textmd',
-  'mbox',
-  'hbox',
+  ...latexTextBoxCommands,
   'fbox',
   'operatorname',
   'ce',

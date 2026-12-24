@@ -36,7 +36,7 @@ pub struct RenderRequest {
 }
 mod composition;
 mod fine;
-mod glyph;
+pub(crate) mod glyph;
 mod homework;
 mod illustration;
 mod ink;
@@ -45,10 +45,10 @@ mod line;
 mod optical;
 mod paragraph;
 mod rhythm;
-mod units;
+pub(crate) mod units;
 use glyph::{Glyph, Glyphs};
 use ink::{blank_paper, normal, paint_math_unit, paste_mask};
-use units::{fixed_cell, keeps_grid_cell, layout_units};
+use units::{fixed_cell, keeps_grid_cell, layout_units_with_features};
 // 2026-10-15：先缓存整行，知道最高根式/最低分母后再统一落笔，避免后出现的公式撞进上一行。
 struct LineUnit {
     letter: Option<char>,
@@ -506,14 +506,15 @@ fn render_planes(
     let edition = fine_edit::LayoutVersion::for_document(&r.text, &r.params);
     let fine_layout = edition.math_layout(&r.text, &r.params);
     let normalize = if fine_layout >= fine_edit::LayoutVersion::Fine10 {
-        text::normalize_prepared
+        text::normalize_prepared_with_syntax
     } else {
-        text::normalize_for_layout
+        text::normalize_for_layout_with_syntax
     };
     let normalized = normalize(
         &r.text,
         p.english_spacing,
         p.first_line_indent || p.monospaced,
+        edition.cancel_syntax(),
     );
     use fine_edit::LayoutVersion;
     use text::circuit::LabelSyntax;
@@ -522,14 +523,31 @@ fn render_planes(
         LayoutVersion::Fine24 => LabelSyntax::Ellipse,
         LayoutVersion::Fine27 => LabelSyntax::Plots,
         LayoutVersion::Fine28 | LayoutVersion::Fine29 => LabelSyntax::Combined,
+        LayoutVersion::Fine30 => LabelSyntax::ExtendedCircuit,
         _ if fine_layout >= LayoutVersion::Fine11 => LabelSyntax::UprightUnits,
         _ if fine_layout >= LayoutVersion::Fine8 => LabelSyntax::ExtendedUnits,
         _ => LabelSyntax::Legacy,
     };
     let nodes = if fine_layout >= fine_edit::LayoutVersion::Fine10 {
-        text::parse_with_literal_frames(&normalized, label_syntax, edition.slash_scripts())
+        text::parse_with_literal_frames(
+            &normalized,
+            label_syntax,
+            edition.slash_scripts(),
+            edition.root_syntax(),
+            edition.eval_syntax(),
+            edition.binom_syntax(),
+            edition.cancel_syntax(),
+        )
     } else {
-        text::parse_with_circuit_labels(&normalized, label_syntax, edition.slash_scripts())
+        text::parse_with_circuit_labels(
+            &normalized,
+            label_syntax,
+            edition.slash_scripts(),
+            edition.root_syntax(),
+            edition.eval_syntax(),
+            edition.binom_syntax(),
+            edition.cancel_syntax(),
+        )
     };
     let source = p
         .fine_edit
@@ -542,10 +560,12 @@ fn render_planes(
             )
         })
         .flatten();
+    let prime_scripts = edition >= LayoutVersion::Fine30;
+    let tall_delimiters = edition >= LayoutVersion::Fine30;
     let units = if homework_mode {
-        homework::units(&nodes)
+        homework::units_with_features(&nodes, prime_scripts, tall_delimiters)
     } else {
-        layout_units(&nodes)
+        layout_units_with_features(&nodes, prime_scripts, tall_delimiters)
     };
     let mut composer = composition::UnitComposer::new(p, &r.text, source.as_deref(), (w, h));
     let mut glyphs = Glyphs::with_parameters(&r.fonts, p)?;
@@ -554,18 +574,29 @@ fn render_planes(
     glyphs.written_math = edition >= LayoutVersion::Fine21;
     glyphs.written_harpoons = matches!(
         edition,
-        LayoutVersion::Fine22 | LayoutVersion::Fine28 | LayoutVersion::Fine29
+        LayoutVersion::Fine22 | LayoutVersion::Fine28 | LayoutVersion::Fine29 | LayoutVersion::Fine30
     );
     glyphs.written_kappas = matches!(
         edition,
-        LayoutVersion::Fine25 | LayoutVersion::Fine28 | LayoutVersion::Fine29
+        LayoutVersion::Fine25 | LayoutVersion::Fine28 | LayoutVersion::Fine29 | LayoutVersion::Fine30
     );
     glyphs.written_calculus = matches!(
         edition,
-        LayoutVersion::Fine26 | LayoutVersion::Fine28 | LayoutVersion::Fine29
+        LayoutVersion::Fine26 | LayoutVersion::Fine28 | LayoutVersion::Fine29 | LayoutVersion::Fine30
     );
-    glyphs.written_integrals = edition == LayoutVersion::Fine29;
+    glyphs.outward_circuit_labels = edition >= LayoutVersion::Fine30;
+    glyphs.written_integrals = edition >= LayoutVersion::Fine29;
+    glyphs.written_fine30 = edition >= LayoutVersion::Fine30;
+    glyphs.staggered_scripts = edition >= LayoutVersion::Fine30;
+    glyphs.prime_scripts = prime_scripts;
+    glyphs.baseline_superscripts = edition >= LayoutVersion::Fine30;
+    glyphs.matrix_row_baselines = edition >= LayoutVersion::Fine30;
+    glyphs.tall_delimiters = tall_delimiters;
     glyphs.slash_scripts = edition.slash_scripts();
+    glyphs.root_syntax = edition.root_syntax();
+    glyphs.eval_syntax = edition.eval_syntax();
+    glyphs.binom_syntax = edition.binom_syntax();
+    glyphs.cancel_syntax = edition.cancel_syntax();
     let canvas = if transparent {
         std::mem::take(&mut background)
     } else {
