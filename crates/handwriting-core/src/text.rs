@@ -64,6 +64,18 @@ pub use structured::{Arrow, ArrowKind, BoxStyle};
 pub(crate) enum SlashScripts {
     Legacy,
     Denominator,
+    Symmetric,
+}
+
+pub(crate) fn is_cjk_prose_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x2e80..=0xa4cf
+            | 0xac00..=0xd7af
+            | 0xf900..=0xfaff
+            | 0xff00..=0xffef
+            | 0x20000..=0x323af
+    )
 }
 
 pub fn normalize(text: &str, english_spacing: bool) -> String {
@@ -138,7 +150,7 @@ pub(crate) fn normalize_for_layout(
                         continue;
                     }
                     if end < chars.len()
-                        && table::parse(content, 0, SlashScripts::Denominator).is_some()
+                        && table::parse(content, 0, SlashScripts::Symmetric).is_some()
                     {
                         return line.to_owned();
                     }
@@ -160,7 +172,7 @@ pub(crate) fn normalize_for_layout(
 }
 
 pub fn parse(text: &str) -> Vec<Node> {
-    parse_with_slash_scripts(text, SlashScripts::Denominator)
+    parse_with_slash_scripts(text, SlashScripts::Symmetric)
 }
 
 pub(crate) fn parse_with_slash_scripts(text: &str, slash_scripts: SlashScripts) -> Vec<Node> {
@@ -462,12 +474,63 @@ fn protected_end(cs: &[char], pairs: &[Option<usize>], start: usize) -> Option<u
 fn nodes(cs: &[char], depth: usize, slash_scripts: SlashScripts) -> Vec<Node> {
     parse_inline(&cs.iter().collect::<String>(), depth + 1, slash_scripts)
 }
+fn slash_possible_starts(cs: &[char], pairs: &[Option<usize>]) -> Vec<bool> {
+    let mut possible = vec![false; cs.len()];
+    let mut frames = vec![(0usize, cs.len())];
+    while let Some((lo, hi)) = frames.pop() {
+        let mut run_indices = Vec::new();
+        let mut run_has_slash = false;
+        let mut i = lo;
+        while i < hi {
+            if let Some(close) = pairs[i]
+                && close < hi
+                && matches!(cs[i], '(' | '{')
+            {
+                run_indices.push(i);
+                if i + 1 < close {
+                    frames.push((i + 1, close));
+                }
+                i = close + 1;
+                continue;
+            }
+            if cs[i] == '/' {
+                run_has_slash = true;
+            } else if cs[i].is_whitespace()
+                || matches!(
+                    cs[i],
+                    '+' | '-' | '=' | ',' | ';' | '，' | '；' | '。' | '：'
+                )
+            {
+                if run_has_slash {
+                    for idx in run_indices.drain(..) {
+                        possible[idx] = true;
+                    }
+                } else {
+                    run_indices.clear();
+                }
+                run_has_slash = false;
+                i += 1;
+                continue;
+            }
+            run_indices.push(i);
+            i += 1;
+        }
+        if run_has_slash {
+            for idx in run_indices {
+                possible[idx] = true;
+            }
+        }
+    }
+    possible
+}
 fn parse_inline(s: &str, depth: usize, slash_scripts: SlashScripts) -> Vec<Node> {
     let cs: Vec<_> = s.chars().collect();
     if depth > 24 {
         return cs.into_iter().map(Node::Char).collect();
     }
     let pairs = bracket_matches(&cs);
+    let slash_possible =
+        (slash_scripts == SlashScripts::Symmetric).then(|| slash_possible_starts(&cs, &pairs));
     let mut next_square = vec![None; cs.len() + 1];
     let mut next_round = vec![None; cs.len() + 1];
     for j in (0..cs.len()).rev() {
@@ -546,6 +609,14 @@ fn parse_inline(s: &str, depth: usize, slash_scripts: SlashScripts) -> Vec<Node>
             && let Some(end) = pairs[i]
             && cs.get(end + 1).is_some_and(|&c| accent(c))
         {
+            if slash_possible.as_ref().is_some_and(|p| p[i])
+                && let Some((fraction, next)) =
+                    math::slash_fraction(&cs, &pairs, i, depth, slash_scripts)
+            {
+                out.push(fraction);
+                i = next;
+                continue;
+            }
             out.push(Node::Accent(
                 nodes(&cs[i + 1..end], depth, slash_scripts),
                 cs[end + 1],
@@ -610,7 +681,10 @@ fn parse_inline(s: &str, depth: usize, slash_scripts: SlashScripts) -> Vec<Node>
             i = end;
             continue;
         }
-        if let Some((fraction, end)) = math::slash_fraction(&cs, &pairs, i, depth, slash_scripts) {
+        if slash_possible.as_ref().is_none_or(|p| p[i])
+            && let Some((fraction, end)) =
+                math::slash_fraction(&cs, &pairs, i, depth, slash_scripts)
+        {
             out.push(fraction);
             i = end;
             continue;
