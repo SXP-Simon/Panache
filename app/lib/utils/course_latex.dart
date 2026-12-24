@@ -2,8 +2,178 @@ import '../tex_packages/tex_package_syntax.dart';
 import 'physics_latex.dart';
 import 'siunitx_latex.dart';
 
-String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) {
-  source = normalizePhysicsLatex(source);
+final _commandPattern = RegExp(r'\\([A-Za-z]+|.)', dotAll: true);
+final _limitsAfterOp = RegExp(r'\s*\\(?:no)?limits(?![A-Za-z])');
+final _scriptAfterOp = RegExp(r'\s*[_^]');
+final _asciiLetter = RegExp(r'[A-Za-z]');
+
+const _literalCommands = {
+  'text',
+  'textrm',
+  'textbf',
+  'textit',
+  'texttt',
+  'textnormal',
+  'textsf',
+  'textup',
+  'textmd',
+  'mbox',
+  'hbox',
+  'fbox',
+};
+
+const _argCommands = {'ce', 'num', 'si', 'unit', 'SI', 'qty'};
+
+int? _verbEnd(String source, int end) {
+  var i = end;
+  if (i < source.length && source[i] == '*') i++;
+  if (i >= source.length) return null;
+  final delim = source[i];
+  if (delim == '\n' || delim == '\r') return null;
+  if (i == end && _asciiLetter.hasMatch(delim)) return null;
+  final nextLf = source.indexOf('\n', i + 1);
+  final nextCr = source.indexOf('\r', i + 1);
+  final lineEnd = nextLf != -1 && nextCr != -1
+      ? (nextLf < nextCr ? nextLf : nextCr)
+      : (nextLf != -1 ? nextLf : nextCr);
+  final close = source.indexOf(delim, i + 1);
+  if (close != -1 && (lineEnd == -1 || close < lineEnd)) {
+    return close + 1;
+  }
+  return null;
+}
+
+String? _zeroArgCourseMacro(String source, String name, int end) =>
+    switch (name) {
+      'ointclockwise' || 'varointclockwise' =>
+        _limitsAfterOp.matchAsPrefix(source, end) != null
+            ? r'\mathop{∲}'
+            : _scriptAfterOp.matchAsPrefix(source, end) != null
+            ? r'\mathop{∲}\nolimits'
+            : r'{\mathop{∲}\nolimits}',
+      'ointctrclockwise' || 'varointctrclockwise' =>
+        _limitsAfterOp.matchAsPrefix(source, end) != null
+            ? r'\mathop{∳}'
+            : _scriptAfterOp.matchAsPrefix(source, end) != null
+            ? r'\mathop{∳}\nolimits'
+            : r'{\mathop{∳}\nolimits}',
+      'iiiint' =>
+        _limitsAfterOp.matchAsPrefix(source, end) != null ||
+                _scriptAfterOp.matchAsPrefix(source, end) != null
+            ? r'\iint\!\iint'
+            : r'{\iint\!\iint}',
+      'idotsint' =>
+        _limitsAfterOp.matchAsPrefix(source, end) != null ||
+                _scriptAfterOp.matchAsPrefix(source, end) != null
+            ? r'\int\!\cdots\!\int'
+            : r'{\int\!\cdots\!\int}',
+      'coloneq' => r'{\coloneqq}',
+      'eqcolon' => r'{\eqqcolon}',
+      'Coloneqq' || 'Coloneq' => r'{\dblcolon=}',
+      'Eqqcolon' || 'Eqcolon' => r'{=\dblcolon}',
+      'colonapprox' => r'{:\approx}',
+      'Colonapprox' => r'{\dblcolon\approx}',
+      'colonsim' => r'{:\sim}',
+      'Colonsim' => r'{\dblcolon\sim}',
+      'corresponds' || 'wedgeq' => '{≙}',
+      'veeeq' => '{≚}',
+      'stareq' => '{≛}',
+      'eqdef' => r'{\triangleq}',
+      'origof' => '{⊶}',
+      'imageof' => '{⊷}',
+      'iddots' || 'adots' => '{⋰}',
+      _ => null,
+    };
+
+const _maxCourseDepth = 16;
+final _unbracedAsciiLetter = RegExp(r'[ \t]*([A-Za-z])');
+
+const _frakturCapitals = [
+  '𝔄',
+  '𝔅',
+  'ℭ',
+  '𝔇',
+  '𝔈',
+  '𝔉',
+  '𝔊',
+  'ℌ',
+  'ℑ',
+  '𝔍',
+  '𝔎',
+  '𝔏',
+  '𝔐',
+  '𝔑',
+  '𝔒',
+  '𝔓',
+  '𝔔',
+  'ℜ',
+  '𝔖',
+  '𝔗',
+  '𝔘',
+  '𝔙',
+  '𝔚',
+  '𝔛',
+  '𝔜',
+  'ℨ',
+];
+
+bool isFrakturRune(int rune) =>
+    (rune >= 0x1d504 &&
+        rune <= 0x1d51c &&
+        rune != 0x1d506 &&
+        rune != 0x1d50b &&
+        rune != 0x1d50c &&
+        rune != 0x1d515) ||
+    (rune >= 0x1d51e && rune <= 0x1d537) ||
+    rune == 0x212d ||
+    rune == 0x210c ||
+    rune == 0x2111 ||
+    rune == 0x211c ||
+    rune == 0x2128;
+
+String frakturLetters(String value) {
+  if (value.isEmpty) {
+    throw const FormatException('Unsupported fraktur symbol');
+  }
+  final out = StringBuffer();
+  for (final rune in value.runes) {
+    if (rune >= 65 && rune <= 90) {
+      out.write(_frakturCapitals[rune - 65]);
+    } else if (rune >= 97 && rune <= 122) {
+      out.writeCharCode(0x1d51e + rune - 97);
+    } else if (isFrakturRune(rune)) {
+      out.writeCharCode(rune);
+    } else {
+      throw const FormatException('Unsupported fraktur symbol');
+    }
+  }
+  return out.toString();
+}
+
+bool _hasUnescapedPercentOrNewline(String value) {
+  for (var i = 0; i < value.length; i++) {
+    final ch = value[i];
+    if (ch == r'\') {
+      i++;
+      continue;
+    }
+    if (ch == '%' || ch == '\n' || ch == '\r') return true;
+  }
+  return false;
+}
+
+String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) =>
+    _normalizeCourseLatex(source, enableReactionArrows: enableReactionArrows);
+
+String _normalizeCourseLatex(
+  String source, {
+  bool enableReactionArrows = false,
+  int depth = 0,
+}) {
+  if (depth >= _maxCourseDepth) return source;
+  if (depth == 0) {
+    source = normalizePhysicsLatex(source);
+  }
   final out = StringBuffer();
   var cursor = 0;
   while (cursor < source.length) {
@@ -11,14 +181,72 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
       out.write(source[cursor++]);
       continue;
     }
-    final command = RegExp(r'^\\([A-Za-z]+|.)')
-        .firstMatch(source.substring(cursor));
+    final command = _commandPattern.matchAsPrefix(source, cursor);
     if (command == null) {
       out.write(source[cursor++]);
       continue;
     }
     final name = command[1]!;
-    final end = cursor + command[0]!.length;
+    final end = command.end;
+    if (name == 'verb') {
+      final stop = _verbEnd(source, end);
+      if (stop != null) {
+        out.write(source.substring(cursor, stop));
+        cursor = stop;
+      } else {
+        out.write(command[0]);
+        cursor = end;
+      }
+      continue;
+    }
+    if (_literalCommands.contains(name)) {
+      final first = _argument(source, end);
+      if (first != null) {
+        out.write(source.substring(cursor, first.end));
+        cursor = first.end;
+      } else {
+        out.write(command[0]);
+        cursor = end;
+      }
+      continue;
+    }
+    if (name == 'textfrak') {
+      final first = _argument(source, end);
+      if (first != null) {
+        if (_hasUnescapedPercentOrNewline(first.body)) {
+          out.write(source.substring(cursor, first.end));
+        } else {
+          final inner = _normalizeCourseLatex(
+            first.body,
+            enableReactionArrows: enableReactionArrows,
+            depth: depth + 1,
+          );
+          out.write('\\mathfrak{$inner}');
+        }
+        cursor = first.end;
+        continue;
+      }
+      final bare = _unbracedAsciiLetter.matchAsPrefix(source, end);
+      if (bare != null) {
+        out.write('\\mathfrak{${bare[1]!}}');
+        cursor = bare.end;
+        continue;
+      }
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
+    final zeroArg = _zeroArgCourseMacro(source, name, end);
+    if (zeroArg != null) {
+      out.write(zeroArg);
+      cursor = end;
+      continue;
+    }
+    if (!_argCommands.contains(name)) {
+      out.write(command[0]);
+      cursor = end;
+      continue;
+    }
     final first = _argument(source, end);
     if (first == null) {
       out.write(command[0]);
@@ -28,8 +256,6 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
     var consumed = first.end;
     final String? replacement;
     switch (name) {
-      case 'text' || 'textrm' || 'textbf' || 'textit' || 'texttt' || 'verb':
-        replacement = null;
       case 'ce':
         replacement = _chemicalFormula(first.body, enableReactionArrows);
       case 'num':
@@ -54,13 +280,21 @@ String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) 
 }
 
 ({String body, int end})? _argument(String source, int start) {
-  while (start < source.length && RegExp(r'\s').hasMatch(source[start])) {
+  while (start < source.length && _whitespace.hasMatch(source[start])) {
     start++;
   }
   if (start >= source.length || source[start] != '{') return null;
   var depth = 1;
   for (var i = start + 1; i < source.length; i++) {
     if (source[i] == r'\') {
+      final command = _commandPattern.matchAsPrefix(source, i);
+      if (command != null && command[1] == 'verb') {
+        final stop = _verbEnd(source, command.end);
+        if (stop != null) {
+          i = stop - 1;
+          continue;
+        }
+      }
       i++;
       continue;
     }

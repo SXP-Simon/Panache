@@ -567,7 +567,7 @@ mod tests {
     }
 
     #[test]
-    fn glyphs_dispatch_respects_written_forcing_flag() {
+    fn glyphs_dispatch_respects_written_fine30_flag() {
         let fb = book("云烟体");
         let p = Parameters {
             math_writing_style: MathWritingStyle::Neat,
@@ -576,13 +576,13 @@ mod tests {
         };
         let mut enabled = Glyphs::with_parameters(&fb, &p).unwrap();
         let mut disabled = Glyphs::with_parameters(&fb, &p).unwrap();
-        disabled.written_forcing = false;
+        disabled.written_fine30 = false;
         for c in ['⊀', '⋬', '≁', '⊪', '⋔', '≬', '↭'] {
             let a = enabled.unit(&[crate::text::Node::Char(c)], 40., 0).unwrap();
             let b = disabled
                 .unit(&[crate::text::Node::Char(c)], 40., 0)
                 .unwrap();
-            assert_ne!(a.mask, b.mask, "{c} should toggle with written_forcing");
+            assert_ne!(a.mask, b.mask, "{c} should toggle with written_fine30");
         }
     }
 }

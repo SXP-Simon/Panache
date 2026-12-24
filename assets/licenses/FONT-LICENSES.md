@@ -29,8 +29,8 @@ OFL 允许将字体与软件一起分发和销售，但不能单独销售字体�
 
 客户端的标题字体 Playfair Display 使用 Google Fonts 分发的原始可变字体，仅供界面排版。版权声明和完整许可随包提供。[字体来源](https://github.com/google/fonts/tree/main/ofl/playfairdisplay) · [OFL 1.1 许可](PlayfairDisplay-OFL.txt)
 
-内部数学备用字体 `HandwritingMathSymbols.ttf` 来自 KaTeX AMS，`PanacheMathScript.ttf` 来自 KaTeX Caligraphic。两个原始 TTF 的内部许可字段均指定 **SIL OFL 1.1**，随附[完整字体许可与版权](katex-math-fonts-OFL.txt)；KaTeX 仓库的 MIT 许可不替代字体许可。
+内部数学备用字体 `HandwritingMathSymbols.ttf` 来自 KaTeX AMS，`PanacheMathScript.ttf` 来自 KaTeX Caligraphic，`PanacheMathFraktur.ttf` 来自 KaTeX Fraktur。原始 TTF 的内部许可字段均指定 **SIL OFL 1.1**，随附[完整字体许可与版权](katex-math-fonts-OFL.txt)；KaTeX 仓库的 MIT 许可不替代字体许可。
 
-两个字库分别重映射黑板粗体和花体大写字母，均已修改家族名称以遵守 Reserved Font Name；只在所选手写字体缺字时回退，不作为用户可选字体。分别通过 `scripts/build-math-symbol-font.py` 和 `scripts/build-math-script-font.py` 从 KaTeX 原始 TTF 重建；后者接受 `--source` 与 `--output` 参数。字体内原始版权与许可记录保留。
+三个字库分别重映射黑板粗体大写、花体大写以及哥特体大小写字母，均已修改家族名称以遵守 Reserved Font Name；只在所选手写字体缺字时回退，不作为用户可选字体。分别通过 `scripts/build-math-symbol-font.py`、`scripts/build-math-script-font.py` 和 `scripts/build-math-fraktur-font.py` 从 KaTeX 原始 TTF 重建；后两者接受 `--source` 与 `--output` 参数。字体内原始版权与许可记录保留。
 
 `Panache-AGPL-3.0.txt` 是根目录 `LICENSE` 的完整副本；`project-MIT.txt` 保留上游 handwriting-web 的 MIT 声明；`handright-BSD-3-Clause.txt` 和 `handright-NOTICE.txt` 是 `crates/handwriting-core/` 对应文件的完整副本，供 Flutter 各平台作为资产读取。更新原文件时同步更新副本；测试检查二者一致。
