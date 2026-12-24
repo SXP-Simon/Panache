@@ -43,7 +43,7 @@ void main() {
       expect(cleanMarkdown(cleaned), cleaned, reason: 'clean idempotent: ${entry.key}');
     }
     const adjointStar = r'共轭星号：\left(A+B\right)^{\ast} + \left(C+D\right)^*';
-    expect(prepareHandwritingText(adjointStar), '共轭星号：(A+B)^(*) + (C+D)^*');
+    expect(prepareHandwritingText(adjointStar), '共轭星号：(A+B)^(*) + (C+D)^(*)');
     expect(convertLatex(cleanMarkdown(adjointStar)), '共轭星号：(A+B)^(*) + (C+D)^(*)');
   });
 

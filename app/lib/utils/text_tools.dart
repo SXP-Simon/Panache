@@ -203,6 +203,96 @@ String _replaceSegments(
   return out.toString();
 }
 
+// Exclude CJK Lo characters so prose like *说明* still cleans as emphasis,
+// while covering Latin, Greek, math alphanumerics, letterlike symbols, digits,
+// combining marks, and Unicode super/subscripts.
+const _nonCjkWord =
+    r'\p{Lu}\p{Ll}\p{Lt}\p{Lm}\p{Nd}_\u00B2\u00B3\u00B9\u2070-\u209F\u2100-\u214F';
+final _singleStarEmphasis = RegExp(
+  '(^|(?<![$_nonCjkWord\'\\p{M}\\)\\]}⟩〛⟧⟫⌉⌋⌝⌟|‖′″‴⁗°\\uE102\\uE132])\'|'
+  '[^$_nonCjkWord*\'\\p{M}\\)\\]}⟩〛⟧⟫⌉⌋⌝⌟|‖′″‴⁗°\\uE102\\uE132])'
+  '\\*([^\\s*][^*\\n]*?)\\*(?=[^$_nonCjkWord*]|\$)',
+  unicode: true,
+);
+final _mathScriptBase = RegExp(
+  r'[\p{L}\p{N}\p{M}\p{Sm}\p{So}\u00B2\u00B3\u00B9\u2070-\u209F\u2100-\u214F'
+  r')\]\}⟩〛⟧⟫⌉⌋⌝⌟|‖′″‴⁗°\uE101\uE111\uE131\u2060\u2064]',
+  unicode: true,
+);
+
+bool _hasMathScriptBase(String source, int index) {
+  while (index > 0 && source.codeUnitAt(index - 1) == 0x27) {
+    index--;
+  }
+  if (index <= 0) return false;
+  final cu = source.codeUnitAt(index - 1);
+  var prevStart = index - 1;
+  if (cu >= 0xDC00 && cu <= 0xDFFF && index >= 2) {
+    final high = source.codeUnitAt(index - 2);
+    if (high >= 0xD800 && high <= 0xDBFF) prevStart = index - 2;
+  }
+  final prev = source.substring(prevStart, index);
+  return prev != '_' && _mathScriptBase.hasMatch(prev);
+}
+
+// Protect Panache explicit scripts (`_(...)`, `^(...)`, `^*`, `_*`, `^{*}`,
+// `_{*}`, and staggered `\u2060` anchors) in O(N) time before Markdown emphasis removal.
+String _protectMathScripts(String source, String Function(String) save) {
+  if (!source.contains('_') && !source.contains('^')) return source;
+  final closes = <int, int>{};
+  final stack = <int>[];
+  for (var i = 0; i < source.length; i++) {
+    final ch = source[i];
+    if (ch == r'\') {
+      if (i + 1 < source.length && source[i + 1] != '\n') i++;
+      continue;
+    }
+    if (ch == '\n') {
+      stack.clear();
+    } else if (ch == '(') {
+      stack.add(i);
+    } else if (ch == ')' && stack.isNotEmpty) {
+      closes[stack.removeLast()] = i;
+    }
+  }
+  final out = StringBuffer();
+  var cursor = 0;
+  for (var i = 0; i < source.length; i++) {
+    final ch = source[i];
+    if ((ch != '^' && ch != '_') || !_hasMathScriptBase(source, i)) continue;
+    final next = i + 1 < source.length ? source[i + 1] : '';
+    var matchEnd = -1;
+    if (next == '*' && (i + 2 >= source.length || source[i + 2] != '*')) {
+      matchEnd = i + 2;
+    } else if (next == '{' && source.startsWith('{*}', i + 1)) {
+      matchEnd = i + 4;
+    } else if (next == '{' && i > 0 && source.codeUnitAt(i - 1) == 0x2060) {
+      matchEnd = i + 2;
+    } else if (next == '(') {
+      final close = closes[i + 1];
+      if (close != null && close > i + 2) {
+        final closedAsItalic =
+            ch == '_' &&
+            close + 1 < source.length &&
+            source[close + 1] == '_' &&
+            (close + 2 >= source.length ||
+                (source[close + 2] != '(' && source[close + 2] != '{'));
+        if (!closedAsItalic) matchEnd = close + 1;
+      }
+    }
+    if (matchEnd > i) {
+      out
+        ..write(source.substring(cursor, i))
+        ..write(save(source.substring(i, matchEnd)));
+      cursor = matchEnd;
+      i = matchEnd - 1;
+    }
+  }
+  if (cursor == 0) return source;
+  out.write(source.substring(cursor));
+  return out.toString();
+}
+
 String cleanMarkdown(
   String text, {
   String tableMode = 'latex',
@@ -228,9 +318,9 @@ String cleanMarkdown(
   );
   s = code.text;
   final protected = MarkdownPlaceholders('${markdownTokenStart}HW', '\uE101');
-  final scriptStars = MarkdownPlaceholders(
-    '${markdownTokenStart}HWSTAR',
-    '\uE101',
+  final mathScripts = MarkdownPlaceholders(
+    '${markdownTokenStart}HWSCRIPT',
+    '\uE102',
   );
 
   // A diagram can contain pipes and Markdown-looking labels. Mask its entire
@@ -274,11 +364,6 @@ String cleanMarkdown(
   });
   final bodyCode = earlyCode ?? _protectInlineCodeAndVerbs(s);
   if (earlyCode == null) s = bodyCode.text;
-  // Converted script stars and staggered script anchors must not become Markdown emphasis on a second cleanup.
-  s = s.replaceAllMapped(
-    RegExp(r'\u2060?[_^](?:\(\*\)|\{\*\}|\*)|\u2060[_^](?=[({])'),
-    (match) => scriptStars.save(match[0]!),
-  );
   final bareMath = StringBuffer();
   var cursor = 0;
   for (final match in RegExp(r'\\left\b').allMatches(s)) {
@@ -361,6 +446,7 @@ String cleanMarkdown(
       (m) => _hasEvenSlashes(s, m.start) ? '' : m[0]!,
     );
   }
+  s = _protectMathScripts(s, mathScripts.save);
   s = _cleanLines(s, tableMode, english);
   for (final marker in ['***', '___', '**', '__', '~~', '==']) {
     s = _stripPairedMarker(s, marker);
@@ -382,7 +468,7 @@ String cleanMarkdown(
             .hasMatch(s.substring(m.end));
     return (before && after) ? r'\_' : '_';
   });
-  s = protected.restore(s);
+  s = protected.restore(mathScripts.restore(s));
   s = s
       .split('\n')
       .where((line) => line.trim().isNotEmpty && line.trim() != '---')
@@ -396,7 +482,6 @@ String cleanMarkdown(
         .join('\n')
         .trim();
   }
-  s = scriptStars.restore(s);
   return preparedCode
       .restore(code.restore(bodyCode.restore(s)))
       .replaceAll(quotedStart, markdownTokenStart)
@@ -460,14 +545,63 @@ String _replacePairedUnescaped(
 String _stripPairedMarker(String text, String marker) =>
     _replacePairedUnescaped(text, marker, '');
 
+String _prevChar(String text, int index) {
+  final cu = text.codeUnitAt(index - 1);
+  if (cu >= 0xDC00 && cu <= 0xDFFF && index >= 2) {
+    final high = text.codeUnitAt(index - 2);
+    if (high >= 0xD800 && high <= 0xDBFF) {
+      return text.substring(index - 2, index);
+    }
+  }
+  return text[index - 1];
+}
+
+String _nextChar(String text, int index) {
+  final cu = text.codeUnitAt(index);
+  if (cu >= 0xD800 && cu <= 0xDBFF && index + 1 < text.length) {
+    final low = text.codeUnitAt(index + 1);
+    if (low >= 0xDC00 && low <= 0xDFFF) {
+      return text.substring(index, index + 2);
+    }
+  }
+  return text[index];
+}
+
 String _stripSingleEmphasis(String text, String mark) {
-  final wordOrMark = RegExp('[\\w${RegExp.escape(mark)}]');
+  final isStar = mark == '*';
+  final leftBlock = RegExp(
+    isStar
+        ? '[$_nonCjkWord*\'\\p{M}\\)\\]}⟩〛⟧⟫⌉⌋⌝⌟|‖′″‴⁗°\\uE102\\uE132]'
+        : '[$_nonCjkWord\'\\p{M}′″‴⁗°]',
+    unicode: true,
+  );
+  final leftBeforeQuote = RegExp(
+    isStar
+        ? '[$_nonCjkWord\'\\p{M}\\)\\]}⟩〛⟧⟫⌉⌋⌝⌟|‖′″‴⁗°\\uE102\\uE132]'
+        : '[$_nonCjkWord\'\\p{M}′″‴⁗°]',
+    unicode: true,
+  );
+  final rightBlock = RegExp(
+    isStar ? '[$_nonCjkWord*]' : '[$_nonCjkWord]',
+    unicode: true,
+  );
   final out = StringBuffer();
   var cursor = 0;
   while (cursor < text.length) {
     final open = text.indexOf(mark, cursor);
     if (open < 0) break;
-    final prevOk = open == 0 || !wordOrMark.hasMatch(text[open - 1]);
+    var prevOk = open == 0;
+    if (!prevOk) {
+      final prev = _prevChar(text, open);
+      if (prev == "'") {
+        final beforeQuote = open - prev.length;
+        prevOk =
+            beforeQuote == 0 ||
+            !leftBeforeQuote.hasMatch(_prevChar(text, beforeQuote));
+      } else {
+        prevOk = !leftBlock.hasMatch(prev);
+      }
+    }
     final next = open + 1 < text.length ? text[open + 1] : '';
     final startOk =
         next.isNotEmpty &&
@@ -488,7 +622,7 @@ String _stripSingleEmphasis(String text, String mark) {
       }
       final afterOk =
           candidate + 1 >= text.length ||
-          !wordOrMark.hasMatch(text[candidate + 1]);
+          !rightBlock.hasMatch(_nextChar(text, candidate + 1));
       final innerLast = text[candidate - 1];
       if (candidate > open + 1 &&
           innerLast.trim().isNotEmpty &&
@@ -754,6 +888,8 @@ String _tableText(String value) {
   if (value.isEmpty) return '';
   final code = _protectInlineCodeAndVerbs(value);
   value = stripMarkdownLinks(code.text).replaceAll(r'\|', '|');
+  final scripts = MarkdownPlaceholders('${markdownTokenStart}TBLSCRIPT', '\uE132');
+  value = _protectMathScripts(value, scripts.save);
   for (final marker in ['***', '___', '**', '__', '~~']) {
     value = value.replaceAllMapped(
       RegExp('${RegExp.escape(marker)}(.+?)${RegExp.escape(marker)}'),
@@ -761,10 +897,10 @@ String _tableText(String value) {
     );
   }
   value = value.replaceAllMapped(
-    RegExp(r'(^|[^\w*])\*([^\s*][^*\n]*?)\*(?=[^\w*]|$)'),
+    _singleStarEmphasis,
     (match) => '${match[1]}${match[2]}',
   );
-  value = code.restore(value);
+  value = code.restore(scripts.restore(value));
   const escapes = <String, String>{
     '\\': r'\textbackslash{}',
     '{': r'\{',

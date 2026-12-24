@@ -211,8 +211,13 @@ String? _formula(String source) {
   }
 }
 
+final _parenthesizedScript = RegExp(r'[_^]\(');
+
 bool _isBare(String text) {
-  if (!RegExp(r'[\\^_]').hasMatch(text)) return false;
+  if (!RegExp(r'[\\^_]').hasMatch(text) ||
+      _parenthesizedScript.hasMatch(text)) {
+    return false;
+  }
   final rest = text
       .replaceAll(
         RegExp(r'\\(?:text|mbox|hbox|operatorname|mathrm)\s*\{[^{}]*\}'),
@@ -449,6 +454,10 @@ int _scriptsEnd(String line, int end) {
   }
   while (end < line.length) {
     if (line[end] == '_' || line[end] == '^') {
+      if (end + 1 < line.length &&
+          (line[end + 1] == '(' || line[end + 1] == '[')) {
+        break;
+      }
       final after = _argumentEnd(line, end + 1);
       if (after == end + 1) break;
       end = after;
@@ -580,10 +589,14 @@ String _convertBareTokens(String line, _Conversion? conversion) {
     }
     if (match[8] != null) {
       final after = _argumentEnd(line, start);
-      if (after > start &&
-          after < line.length &&
-          (line[after] == '^' || line[after] == '_')) {
-        end = _scriptsEnd(line, after);
+      final afterScripts =
+          after > start &&
+              after < line.length &&
+              (line[after] == '^' || line[after] == '_')
+          ? _scriptsEnd(line, after)
+          : after;
+      if (afterScripts > after) {
+        end = afterScripts;
       } else {
         writeOut(line.substring(start, end));
         cursor = end;
