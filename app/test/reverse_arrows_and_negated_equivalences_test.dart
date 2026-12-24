@@ -17,8 +17,8 @@ void main() {
     r'$a \nequiv b$': 'a≢b',
     r'$a : b \Colon c : d$': 'a:b∷c:d',
     r'$A \mapsfrom_i^2 B$': 'A↤ᵢ²B',
-    r'$\overset{f}\mapsfrom$': '↤^(f)',
-    r'$\overset{?}\ncong$': '≇^(?)',
+    r'$\overset{f}\mapsfrom$': '⟦ stack: ↤ ; above=f ⟧',
+    r'$\overset{?}\ncong$': '⟦ stack: ≇ ; above=? ⟧',
     r'$\begin{pmatrix} A \mapsfrom B & M \ncong N \end{pmatrix}$':
         '⟦ pmatrix: A↤B  M≇N ⟧',
     r'f: A \mapsfrom B': 'f:A↤B',
@@ -36,15 +36,16 @@ void main() {
   }
 
   test('保护文本命令、verb、转义换行与长词前缀', () {
-    for (final literal in [
-      r'\text{literal \mapsfrom \ncong \Colon}',
-      r'\mbox{\mapsfrom \Colon}',
-      r'\hbox{\napprox \nsimeq}',
-      r'\textsf{\ncong}',
-      r'\fbox{\mapsfrom}',
-    ]) {
-      expect(normalizeCourseLatex(literal), literal);
-      expect(prepareHandwritingText('\$$literal\$'), '\$$literal\$');
+    for (final entry in const {
+      r'\text{literal \mapsfrom \ncong \Colon}':
+          r'\text{literal \mapsfrom \ncong \Colon}',
+      r'\mbox{\mapsfrom \Colon}': r'\text{\mapsfrom \Colon}',
+      r'\hbox{\napprox \nsimeq}': r'\text{\napprox \nsimeq}',
+      r'\textsf{\ncong}': r'\textsf{\ncong}',
+      r'\fbox{\mapsfrom}': r'\fbox{\mapsfrom}',
+    }.entries) {
+      expect(normalizeCourseLatex(entry.key), entry.value);
+      expect(prepareHandwritingText('\$${entry.key}\$'), '\$${entry.key}\$');
     }
     expect(
       prepareHandwritingText(r'$\verb|\mapsfrom \ncong| + x \ncong y$'),
