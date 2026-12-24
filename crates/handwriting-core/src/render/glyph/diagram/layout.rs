@@ -107,8 +107,23 @@ impl Frame {
         }
     }
 
+    /// Leave a point outside the padded ink alone. For a shifted anchor
+    /// inside it, follow the outgoing tangent back to the border.
+    fn clip(&self, p: Point, heading: Point) -> Point {
+        if !(self.border.left..=self.border.right).contains(&p.0)
+            || !(self.border.top..=self.border.bottom).contains(&p.1)
+        {
+            return p;
+        }
+        self.exit_from(p, heading)
+    }
+
     /// The point where a ray from the center crosses the border.
     fn exit(&self, heading: Point) -> Point {
+        self.exit_from(self.center, heading)
+    }
+
+    fn exit_from(&self, (x, y): Point, heading: Point) -> Point {
         let reach = |v: f32, low: f32, high: f32| {
             if v > 1e-6 {
                 high / v
@@ -118,13 +133,12 @@ impl Frame {
                 f32::INFINITY
             }
         };
-        let (x, y) = self.center;
         let t = reach(heading.0, self.border.left - x, self.border.right - x).min(reach(
             heading.1,
             self.border.top - y,
             self.border.bottom - y,
         ));
-        offset(self.center, heading, t)
+        offset((x, y), heading, t)
     }
 }
 
@@ -155,6 +169,11 @@ impl Route {
         };
         let start = offset(anchor(a, chord, bend), left, shift);
         let end = offset(anchor(b, (-chord.0, -chord.1), -bend), left, shift);
+        let (start, end) = if shift != 0. {
+            (a.clip(start, leave), b.clip(end, arrive))
+        } else {
+            (start, end)
+        };
         if bend == 0. {
             return Self {
                 points: vec![start, end],
@@ -839,4 +858,32 @@ pub(super) fn closer_than(a: &[Point], b: &[Point], clearance: f32) -> bool {
                 (b0 - a1).max(a0 - b1) >= clearance
             })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shifted_diagonals_leave_tall_nodes_at_the_padded_border() {
+        let frame = |x: f32| {
+            let ink = Rect {
+                left: x - 20.,
+                right: x + 20.,
+                top: x - 70.,
+                bottom: x + 70.,
+            };
+            Frame {
+                center: (x, x),
+                ink,
+                border: ink.grown(11., 10.),
+            }
+        };
+        for shift in [-23., 23.] {
+            let route = Route::between(&frame(0.), &frame(220.), 0., shift, 12.);
+            let (start, end) = (route.points[0], route.points[1]);
+            assert!(start.0 >= 31. - 0.001 && end.0 <= 189. + 0.001);
+            assert!((start.0 - start.1 - shift * 2_f32.sqrt()).abs() < 0.001);
+        }
+    }
 }
