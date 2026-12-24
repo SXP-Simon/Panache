@@ -340,4 +340,68 @@ void main() {
     expect(w.busy, isFalse);
     expect(w.retryAt, isNotNull);
   });
+
+  test('AI key updates are sent as PUT /api/ai/config', () async {
+    late http.Request captured;
+    final api = HandwritingApi(
+      'http://localhost:5006',
+      client: MockClient((request) async {
+        captured = request;
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode({
+              'available': true,
+              'local_config': true,
+              'providers': [
+                {
+                  'id': 'deepseek',
+                  'name': 'DeepSeek',
+                  'base_url': 'https://api.deepseek.com/v1',
+                  'configured': true,
+                  'key_source': 'file',
+                  'key_hint': '••••1234',
+                },
+              ],
+            }),
+          ),
+          200,
+        );
+      }),
+    );
+    addTearDown(api.close);
+    final data = await api.aiSetKey('deepseek', 'test-key-1234');
+    expect(captured.method, 'PUT');
+    expect(captured.url.path, '/api/ai/config');
+    expect(jsonDecode(captured.body), {
+      'provider': 'deepseek',
+      'api_key': 'test-key-1234',
+    });
+    expect(data['local_config'], isTrue);
+    expect((data['providers'] as List).single['key_source'], 'file');
+  });
+
+  test('AI key save surfaces server error message', () async {
+    final api = HandwritingApi(
+      'http://localhost:5006',
+      client: MockClient(
+        (_) async => http.Response.bytes(
+          utf8.encode(
+            '{"error_code":"ai_invalid_key","message":"API Key 不能包含空白或控制字符"}',
+          ),
+          400,
+        ),
+      ),
+    );
+    addTearDown(api.close);
+    await expectLater(
+      api.aiSetKey('deepseek', 'bad key'),
+      throwsA(
+        isA<ApiException>().having(
+          (e) => e.code,
+          'code',
+          'ai_invalid_key',
+        ),
+      ),
+    );
+  });
 }
