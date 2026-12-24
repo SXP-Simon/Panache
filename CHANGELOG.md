@@ -4,6 +4,7 @@
 
 ### 数学与书写
 
+- **对称紧凑斜线分式操作数解析**：在 `crates/handwriting-core` 的 `LayoutVersion::Fine30` 与 `SlashScripts::Symmetric` 中修复紧凑斜线分式的左右不对称与后缀截断问题，对称支持两侧函数调用（如 `P(AB)/P(B)`、`f(x)/g(x)`）、括号基底后缀（如 `(x+1)²/2`、`1/(z+w)̄`、`(M)/(n+1)!`）、组合重音与导数撇号（如 `1/x̄`、`y′/y`、`f′′(x)/f′(x)`）、数值或单字母阶乘（如 `xⁿ/n!`）及偏导/分析符号（如 `∂y/∂x`、`1/℘(z)`、`1/∞`）；同时保持系数与中文前缀、相邻分式、`yes/no!` 和 `!=` 的边界，并保留 `Fine2`–`Fine29` 旧版精调稿的原有解析结果与布局键。
 - **环路曲面积分、复变基数、几何态射与对角省略号手写补字**：在 `crates/handwriting-core` 的 `LayoutVersion::Fine29` 中为 18 个随包字体高缺失符号（`∯ ∰ ∲ ∳`、`℘ ℜ ℑ ℶ ℷ ℸ`、`∟ ⊿ ⊶ ⊷ ⊸ ⊹ ⋰ ⋱`）提供按主字体笔宽、字高、轴线与斜率绘制的手写补字及潦草变体；工整模式保留悠哉手写体原生 18/18、霞鹜文楷 6/18 与霞鹜漫黑 4/18 可见字形，补齐云烟体等 0/18 缺字字体及随包李国夫手写体；有效旧版精调稿完整保留原有字形与布局键。
 - **定向环路与重积分、扩展冒号定义、对应关系与反对角省略号宏**：在 `normalizeCourseLatex` 中支持 25 个常用无参宏——定向环路与高重积分 `\ointclockwise`/`\varointclockwise`（`∲`）、`\ointctrclockwise`/`\varointctrclockwise`（`∳`）、`\iiiint`（`∬∬`）、`\idotsint`（`∫···∫`），扩展冒号定义与近似 `\coloneq`（`≔`）、`\eqcolon`（`≕`，有意覆盖 `flutter_math_fork` 沿用 `colonequals`/`mathtools` 的 `∹` 映射，如需 `∹` 可继续使用 `\minuscolon`）、`\Coloneqq`/`\Coloneq`（`∷=`）、`\Eqqcolon`/`\Eqcolon`（`=∷`）、`\colonapprox`（`:≈`）、`\Colonapprox`（`∷≈`）、`\colonsim`（`:~`）、`\Colonsim`（`∷~`）（统一采用 `txfonts`/`newtxmath`/`unicode-math` 冒号约定），以及对应关系、冠等、态射与反对角省略号 `\corresponds`/`\wedgeq`（`≙`）、`\veeeq`（`≚`）、`\stareq`（`≛`）、`\eqdef`（`≜`）、`\origof`（`⊶`）、`\imageof`（`⊷`）、`\iddots`/`\adots`（`⋰`）；积分宏按后续是否紧跟 `\limits`/`\nolimits`/上下标保留极限附着与单参 `\overset` 结构，并保护新增宏与课程宏（`\ce`/`\num`/`\si`/`\qty`）不受 `\verb`/`\verb*` 与 `\text`/`\textrm`/`\texttt`/`\mbox`/`\fbox` 等字面文本命令误改写。
 
