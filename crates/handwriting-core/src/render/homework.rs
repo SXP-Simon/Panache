@@ -1,5 +1,4 @@
 //! 2026-10-24：作业笔记只派生正文版心和断行单元，不改原文或纸张背景。
-use super::units::layout_units;
 use crate::{Parameters, text::Node};
 
 pub(super) fn parameters(source: &Parameters, width: u32, height: u32) -> Parameters {
@@ -298,8 +297,13 @@ fn is_word_hyphen(prev: Option<&[Node]>, next: Option<&[Node]>) -> bool {
     prev_word && next_word
 }
 
+#[cfg(test)]
 pub(super) fn units(nodes: &[Node]) -> Vec<&[Node]> {
-    let bases = layout_units(nodes);
+    units_with_prime_scripts(nodes, true)
+}
+
+pub(super) fn units_with_prime_scripts(nodes: &[Node], prime_scripts: bool) -> Vec<&[Node]> {
+    let bases = super::units::layout_units_with_prime_scripts(nodes, prime_scripts);
     let mut groups = word_groups(&bases).peekable();
     let mut joined: Vec<&[Node]> = Vec::new();
     while let Some(mut span) = groups.next() {
@@ -525,10 +529,14 @@ pub(super) fn paragraph(units: &[&[Node]], font_size: f32) -> Paragraph {
 }
 
 fn ascii_word_text(unit: &[Node]) -> Option<String> {
+    let has_scripts = unit.iter().any(|n| matches!(n, Node::Scripts { .. }));
     let mut s = String::new();
     for node in unit {
         match node {
             Node::Char(c) if c.is_ascii_alphabetic() => s.push(*c),
+            Node::Char(c) if has_scripts && !s.is_empty() && super::units::is_prime_char(*c) => {
+                break;
+            }
             Node::Scripts { .. } => break,
             _ => return None,
         }
@@ -1264,6 +1272,47 @@ mod tests {
         assert_eq!(adjusted.bottom_margin, roomy.bottom_margin);
         assert!(adjusted.left_margin > roomy.left_margin);
         assert!(adjusted.left_margin - roomy.left_margin < 50.);
+    }
+    #[test]
+    fn prime_scripts_keep_trailing_scripts_attached_and_match_operators() {
+        for sample in ["f₀′²", "f₀′₂", "f₀′′²", "f₀′_(2)", "y₀′^(2)"] {
+            let nodes = text::parse(sample);
+            let grouped = units_with_prime_scripts(&nodes, true);
+            assert_eq!(
+                grouped.len(),
+                1,
+                "{sample}: expected single unit, got {grouped:?}"
+            );
+            assert!(
+                grouped
+                    .iter()
+                    .all(|u| !matches!(u[0], Node::Scripts { .. })),
+                "{sample}: isolated script unit in {grouped:?}"
+            );
+        }
+        let sin_nodes = text::parse("sin′₂ x");
+        let sin_units = units_with_prime_scripts(&sin_nodes, true);
+        assert_eq!(ascii_word_text(sin_units[0]).as_deref(), Some("sin"));
+        assert!(is_math_operator_unit(sin_units[0]));
+
+        let max_nodes = text::parse("max'₀ x");
+        let max_units = units_with_prime_scripts(&max_nodes, true);
+        assert_eq!(ascii_word_text(max_units[0]).as_deref(), Some("max"));
+        assert!(is_math_operator_unit(max_units[0]));
+
+        let dont_nodes = text::parse("don't");
+        let dont_units = units_with_prime_scripts(&dont_nodes, true);
+        assert_eq!(ascii_word_text(&dont_nodes), None);
+        assert!(!is_math_operator_unit(dont_units[0]));
+
+        let eq_nodes = text::parse("f(x)=′₀");
+        let eq_units = units_with_prime_scripts(&eq_nodes, true);
+        assert!(
+            eq_units
+                .iter()
+                .all(|u| !matches!(u[0], Node::Scripts { .. })),
+            "f(x)=′₀ produced isolated script unit: {eq_units:?}"
+        );
     }
 
     #[test]
