@@ -222,7 +222,7 @@ fn cluster_len(units: &[&[Node]]) -> usize {
     if let Some(len) = micro_unit_len(units, limit) {
         return len;
     }
-    let Node::Char(open @ ('(' | '[' | '（')) = units[0][0] else {
+    let &[Node::Char(open @ ('(' | '[' | '（'))] = units[0] else {
         return 1;
     };
     let close = match open {
@@ -233,19 +233,24 @@ fn cluster_len(units: &[&[Node]]) -> usize {
     let mut depth = 1;
     let mut cjk_count = 0usize;
     for (i, unit) in units.iter().enumerate().skip(1).take(24) {
-        match &unit[0] {
-            node if structural(node) => break,
-            Node::Char(c) if *c == open => depth += 1,
-            Node::Char(c) if *c == close => {
+        if unit.iter().any(structural) {
+            break;
+        }
+        if let Some(&Node::Char(c)) = unit.first()
+            && unit[1..].iter().all(|n| matches!(n, Node::Scripts { .. }))
+        {
+            if c == open {
+                depth += 1;
+            } else if c == close {
                 depth -= 1;
                 if depth == 0 {
                     // Keep CJK prose parentheticals like （瑕点在端点） as individual glyphs so
                     // word spacing, optical kerning, and natural wrapping still apply.
                     return if cjk_count >= 2 { 1 } else { i + 1 };
                 }
+            } else if is_cjk(c) {
+                cjk_count += 1;
             }
-            Node::Char(c) if is_cjk(*c) => cjk_count += 1,
-            _ => (),
         }
     }
     1
@@ -299,11 +304,25 @@ fn is_word_hyphen(prev: Option<&[Node]>, next: Option<&[Node]>) -> bool {
 
 #[cfg(test)]
 pub(super) fn units(nodes: &[Node]) -> Vec<&[Node]> {
-    units_with_prime_scripts(nodes, true)
+    units_with_features(nodes, true, false)
 }
 
+#[cfg(test)]
 pub(super) fn units_with_prime_scripts(nodes: &[Node], prime_scripts: bool) -> Vec<&[Node]> {
-    let bases = super::units::layout_units_with_prime_scripts(nodes, prime_scripts);
+    units_with_features(nodes, prime_scripts, false)
+}
+
+#[cfg(test)]
+pub(super) fn units_with_delimiters(nodes: &[Node], tall_delimiters: bool) -> Vec<&[Node]> {
+    units_with_features(nodes, false, tall_delimiters)
+}
+
+pub(super) fn units_with_features(
+    nodes: &[Node],
+    prime_scripts: bool,
+    tall_delimiters: bool,
+) -> Vec<&[Node]> {
+    let bases = super::units::layout_units_with_features(nodes, prime_scripts, tall_delimiters);
     let mut groups = word_groups(&bases).peekable();
     let mut joined: Vec<&[Node]> = Vec::new();
     while let Some(mut span) = groups.next() {

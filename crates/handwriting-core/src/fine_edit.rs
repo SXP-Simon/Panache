@@ -385,6 +385,7 @@ impl LayoutVersion {
             if (check_descender && contains_descender_superscript(&nodes))
                 || slash_operands_change(&prepared, &nodes)
                 || (text.contains('⟦') && contains_baseline_aligned_matrix(&nodes))
+                || crate::render::glyph::contains_tall_delimiter_span(&nodes)
             {
                 edition = edition.with_feature(Self::Fine30);
             }
@@ -1156,17 +1157,20 @@ mod layout_version_tests {
             );
             p.fine_edits = None;
         }
-        for source in [
-            "m/s²",
-            "(m/s)^{2}",
-            "`m/s^{2}`",
-            "https://example.invalid/m/s^{2}",
-        ] {
+        for source in ["m/s²", "`m/s^{2}`", "https://example.invalid/m/s^{2}"] {
             assert!(
                 LayoutVersion::for_document(source, &p) == LayoutVersion::Fine19,
                 "{source}"
             );
         }
+        // `(m/s)^{2}` wraps a 2D fraction in parentheses, so new drafts use Fine30 while Fine19 replays cleanly.
+        assert!(LayoutVersion::for_document("(m/s)^{2}", &p) == LayoutVersion::Fine30);
+        p.fine_edits = Some(Adjustments {
+            key: layout_key("(m/s)^{2}", &p, LayoutVersion::Fine19.prefix()),
+            glyphs: vec![],
+        });
+        assert!(LayoutVersion::for_document("(m/s)^{2}", &p) == LayoutVersion::Fine19);
+        p.fine_edits = None;
     }
 
     #[test]
@@ -1936,7 +1940,7 @@ mod layout_version_tests {
             }
             for non_descender in [
                 "x² + r²",
-                "(m/s)^{2}",
+                "(x+1)^{2}",
                 "y₁ + g_(μν)",
                 "`y²`",
                 "\u{2063}\u{2060}y²\u{2063}\u{2064}",

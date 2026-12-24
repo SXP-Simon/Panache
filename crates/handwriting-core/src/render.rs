@@ -36,7 +36,7 @@ pub struct RenderRequest {
 }
 mod composition;
 mod fine;
-mod glyph;
+pub(crate) mod glyph;
 mod homework;
 mod illustration;
 mod ink;
@@ -48,7 +48,7 @@ mod rhythm;
 pub(crate) mod units;
 use glyph::{Glyph, Glyphs};
 use ink::{blank_paper, normal, paint_math_unit, paste_mask};
-use units::{fixed_cell, keeps_grid_cell, layout_units_with_prime_scripts};
+use units::{fixed_cell, keeps_grid_cell, layout_units_with_features};
 // 2026-10-15：先缓存整行，知道最高根式/最低分母后再统一落笔，避免后出现的公式撞进上一行。
 struct LineUnit {
     letter: Option<char>,
@@ -545,10 +545,11 @@ fn render_planes(
         })
         .flatten();
     let prime_scripts = edition >= LayoutVersion::Fine30;
+    let tall_delimiters = edition >= LayoutVersion::Fine30;
     let units = if homework_mode {
-        homework::units_with_prime_scripts(&nodes, prime_scripts)
+        homework::units_with_features(&nodes, prime_scripts, tall_delimiters)
     } else {
-        layout_units_with_prime_scripts(&nodes, prime_scripts)
+        layout_units_with_features(&nodes, prime_scripts, tall_delimiters)
     };
     let mut composer = composition::UnitComposer::new(p, &r.text, source.as_deref(), (w, h));
     let mut glyphs = Glyphs::with_parameters(&r.fonts, p)?;
@@ -571,6 +572,7 @@ fn render_planes(
     glyphs.prime_scripts = prime_scripts;
     glyphs.baseline_superscripts = edition >= LayoutVersion::Fine30;
     glyphs.matrix_row_baselines = edition >= LayoutVersion::Fine30;
+    glyphs.tall_delimiters = tall_delimiters;
     glyphs.slash_scripts = edition.slash_scripts();
     let canvas = if transparent {
         std::mem::take(&mut background)

@@ -73,11 +73,32 @@ pub(crate) fn is_prime_script_base(node: &Node) -> bool {
     )
 }
 
-pub(super) fn layout_units_with_prime_scripts(nodes: &[Node], prime_scripts: bool) -> Vec<&[Node]> {
+pub(super) fn layout_units_with_features(
+    nodes: &[Node],
+    prime_scripts: bool,
+    tall_delimiters: bool,
+) -> Vec<&[Node]> {
+    let spans = if tall_delimiters {
+        super::glyph::delimiters::top_level_tall_spans(nodes)
+    } else {
+        Vec::new()
+    };
+    let mut span_idx = 0usize;
     let mut units = Vec::new();
     let mut index = 0;
     while index < nodes.len() {
         let start = index;
+        if let Some(span) = spans.get(span_idx)
+            && start == span.open_start
+        {
+            span_idx += 1;
+            index = span.close_start + span.close_len;
+            while matches!(nodes.get(index), Some(Node::Scripts { .. })) {
+                index += 1;
+            }
+            units.push(&nodes[start..index]);
+            continue;
+        }
         index += 1;
         let prime_base = is_prime_script_base(&nodes[start]);
         let base = prime_base || matches!(&nodes[start], Node::Char(c) if !c.is_whitespace());
@@ -147,12 +168,22 @@ pub(super) fn fixed_cell(nodes: &[Node], p: &Parameters) -> Option<f32> {
 }
 
 #[cfg(test)]
+pub(super) fn layout_units_with_prime_scripts(nodes: &[Node], prime_scripts: bool) -> Vec<&[Node]> {
+    layout_units_with_features(nodes, prime_scripts, false)
+}
+
+#[cfg(test)]
+pub(super) fn layout_units_with_delimiters(nodes: &[Node], tall_delimiters: bool) -> Vec<&[Node]> {
+    layout_units_with_features(nodes, false, tall_delimiters)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::text;
 
     fn layout_units(nodes: &[Node]) -> Vec<&[Node]> {
-        layout_units_with_prime_scripts(nodes, true)
+        layout_units_with_features(nodes, true, true)
     }
 
     #[test]

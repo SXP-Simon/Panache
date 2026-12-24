@@ -27,13 +27,28 @@ impl Glyphs<'_> {
         let mut x: f32 = 0.;
         let mut children: Vec<PositionedGlyph> = Vec::new();
         let mut child_bytes = 0usize;
+        let spans = if self.tall_delimiters {
+            delimiters::top_level_tall_spans(nodes)
+        } else {
+            Vec::new()
+        };
+        let mut span_idx = 0usize;
         let mut last_non_prime_base: Option<usize> = None;
         let mut index = 0usize;
         while index < nodes.len() {
             let node = &nodes[index];
             let mut consumed = 1usize;
             let mut is_script_attachment = false;
-            let (glyph, at) = if self.prime_scripts
+            let mut consumed_span = false;
+            let (glyph, at) = if let Some(span) = spans.get(span_idx)
+                && index == span.open_start
+            {
+                span_idx += 1;
+                consumed_span = true;
+                consumed = span.close_start + span.close_len - index;
+                let glyph = self.delimited_span(span, nodes, size, depth)?;
+                (glyph, x.round() as i32)
+            } else if self.prime_scripts
                 && let Node::Scripts { upper, lower } = node
                 && upper.is_empty()
                 && !lower.is_empty()
@@ -159,7 +174,9 @@ impl Glyphs<'_> {
             let pushed_idx = children.len();
             let has_ink = glyph.ink;
             children.push((glyph, at, 0));
-            if !is_script_attachment {
+            if consumed_span {
+                last_non_prime_base = None;
+            } else if !is_script_attachment {
                 if super::super::units::is_prime_script_base(node) && has_ink {
                     last_non_prime_base = Some(pushed_idx);
                 } else if !matches!(node, Node::Char(c) if super::super::units::is_prime_char(*c)) {
@@ -309,11 +326,19 @@ impl Glyphs<'_> {
                     } else {
                         upper_base.mask.height()
                     };
-                upper_base.top + (upper_height as f32 * 0.40).round() as i32 - glyph.bottom()
+                let inset = if self.tall_delimiters {
+                    (upper_height as f32 * 0.40).min(size * 0.32)
+                } else {
+                    upper_height as f32 * 0.40
+                };
+                upper_base.top + inset.round() as i32 - glyph.bottom()
             } else {
-                lower_base.bottom()
-                    - (lower_base.mask.height() as f32 * 0.12).round() as i32
-                    - glyph.top
+                let inset = if self.tall_delimiters {
+                    (lower_base.mask.height() as f32 * 0.12).min(size * 0.14)
+                } else {
+                    lower_base.mask.height() as f32 * 0.12
+                };
+                lower_base.bottom() - inset.round() as i32 - glyph.top
             };
             advance = advance.max(glyph.advance + (size * 0.025).round().max(1.));
             children.push((glyph, 0, dy));
