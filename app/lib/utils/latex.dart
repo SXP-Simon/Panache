@@ -8,6 +8,7 @@ import 'course_latex.dart';
 import 'derivation_latex.dart';
 import 'derivative_latex.dart';
 import 'document_latex.dart';
+import 'inference_latex.dart';
 import 'latex_ast.dart';
 import 'linear_systems_latex.dart';
 import 'math_environment_latex.dart';
@@ -497,6 +498,8 @@ int _commandArity(String name) {
     'SIproduct',
     'qtyproduct',
     'tensor',
+    'inferrule',
+    'infer',
   };
   const one = {
     'sqrt',
@@ -649,6 +652,10 @@ int _commandEnd(String line, int end, String name, int arity, CompiledTexPackage
       end = arg.end;
     }
     return _scriptsEnd(line, end);
+  }
+  if (name == 'inferrule' || name == 'infer') {
+    final infEnd = inferenceCommandEnd(line, end, name);
+    return infEnd == null ? end : _scriptsEnd(line, infEnd);
   }
   if (name == 'sideset') {
     for (var i = 0; i < 2; i++) {
@@ -890,6 +897,8 @@ String _convertBareTokens(String line, _Conversion? conversion) {
             'cancel',
             'bcancel',
             'xcancel',
+            'inferrule',
+            'infer',
           }.contains(name) ||
           (name == 'genfrac' && !value.startsWith('⟦')) ||
           ((scriptPart != null || name == 'tensor' || name == 'indices') &&

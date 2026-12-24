@@ -1,6 +1,7 @@
 import '../tex_packages/tex_package_syntax.dart';
 import 'derivation_latex.dart';
 import 'derivative_latex.dart';
+import 'inference_latex.dart';
 import 'linear_systems_latex.dart';
 import 'math_environment_latex.dart';
 import 'physics_latex.dart';
@@ -951,6 +952,7 @@ String _normalizeCourseLatex(
       source = derivation;
     }
     source = normalizeTensorLatex(source);
+    source = normalizeInferenceLatex(source);
     final hasDerivative = hasDerivativeLatexCommand(source);
     if (!(hasDerivative && tryNormalizeDerivativeLatex(source) == null)) {
       if (hasActivePhysicsLatexCommand(source)) {

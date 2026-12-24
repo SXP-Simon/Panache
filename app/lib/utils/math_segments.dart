@@ -1,3 +1,4 @@
+import 'inference_latex.dart';
 import 'markdown_literals.dart';
 import 'math_environment_latex.dart';
 import 'verb_literal.dart';
@@ -547,6 +548,12 @@ MathSegment? _segmentAt(
   }
   final enclosure = RegExp(r'^\\(?:A?boxed|fbox)\s*\{').firstMatch(tail);
   if (enclosure != null) return _enclosure(text, start, start + enclosure.end);
+  final bpEnd = bussproofDisplayEnd(text, start);
+  if (bpEnd != null) {
+    final body = text.substring(start, bpEnd);
+    final valid = withinMathBudget(body);
+    return MathSegment(start, bpEnd, body, math: valid, safeMathLiteral: !valid);
+  }
   final env = _env.firstMatch(tail);
   if (env != null && env[1] == 'begin') return _environment(text, start, env);
   if (env != null && env[1] == 'end' && env[2] == 'subequations') {

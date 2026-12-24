@@ -4,6 +4,7 @@ import 'math_environment_latex.dart';
 import 'math_segments.dart';
 import 'image_data.dart';
 import 'image_markers.dart';
+import 'inference_latex.dart';
 import 'markdown_literals.dart';
 import 'tensor_latex.dart';
 import 'verb_literal.dart';
@@ -379,6 +380,10 @@ String cleanMarkdown(
   });
   final bodyCode = earlyCode ?? _protectInlineCodeAndVerbs(s);
   if (earlyCode == null) s = bodyCode.text;
+  final inferenceProtected = MarkdownPlaceholders(
+    '${markdownTokenStart}HWINF',
+    '\uE101',
+  );
   final bareMath = StringBuffer();
   var cursor = 0;
   for (final match in RegExp(r'\\left\b').allMatches(s)) {
@@ -391,6 +396,21 @@ String cleanMarkdown(
   }
   bareMath.write(s.substring(cursor));
   var unprotectedImages = bareMath.toString();
+  final bareInference = StringBuffer();
+  cursor = 0;
+  for (final match in RegExp(r'\\(?:inferrule|infer)(?![A-Za-z])')
+      .allMatches(unprotectedImages)) {
+    if (match.start < cursor) continue;
+    final end = bareInferenceSpanEnd(unprotectedImages, match.start);
+    if (end == null || end <= match.start) continue;
+    bareInference.write(unprotectedImages.substring(cursor, match.start));
+    bareInference.write(
+      inferenceProtected.save(unprotectedImages.substring(match.start, end)),
+    );
+    cursor = end;
+  }
+  bareInference.write(unprotectedImages.substring(cursor));
+  unprotectedImages = bareInference.toString();
   final bareTensor = StringBuffer();
   cursor = 0;
   for (final match in RegExp(r'\\(?:tensor|indices)(?![A-Za-z])')
@@ -483,7 +503,7 @@ String cleanMarkdown(
             .hasMatch(s.substring(m.end));
     return (before && after) ? r'\_' : '_';
   });
-  s = protected.restore(mathScripts.restore(s));
+  s = protected.restore(inferenceProtected.restore(mathScripts.restore(s)));
   s = _trimKeepIdeographic(
     s
         .split('\n')
