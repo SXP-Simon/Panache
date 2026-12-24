@@ -344,7 +344,7 @@ final _spacingArgument = RegExp(
 final _slashRun = RegExp(r'\\+');
 final _controlToken = RegExp(r'[a-zA-Z{}|%&#$_,;:! ]');
 final _rowEnvironment = RegExp(
-  r'\\begin\{(?:aligned|align\*?|alignat\*?|alignedat|gather\*?|gathered|split|multline\*?|flalign\*?|cases|dcases\*?|rcases\*?|[pbBvV]?matrix|d?array|subarray)\}',
+  r'\\begin\{(?:equation\*?|aligned|align\*?|alignat\*?|alignedat|gather\*?|gathered|split|multline\*?|flalign\*?|cases|dcases\*?|rcases\*?|[pbBvV]?matrix|d?array|subarray)\}',
 );
 final _copiedAlignedRow = RegExp(r'(?<!\\)\\{3}[ \t]+&');
 final _copiedSubscript = RegExp(

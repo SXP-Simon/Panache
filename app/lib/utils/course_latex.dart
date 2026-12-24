@@ -209,7 +209,49 @@ const _accentPrefixModifiers = {
   'bm',
 };
 
-const _argCommands = {'ce', 'num', 'si', 'unit', 'SI', 'qty'};
+const _argCommands = {'ce', 'num', 'si', 'unit', 'SI', 'qty', 'label'};
+
+final _spacingSuffix = RegExp(
+  r'(?:\\(?:q?quad|enspace|thinspace|medspace|thickspace|[,;: ])|~)\s*$',
+);
+final _spacingPrefix = RegExp(
+  r'^(?:\\(?:q?quad|enspace|thinspace|medspace|thickspace|[,;: ])|~)',
+);
+final _styleDeclaration = RegExp(
+  r'\\(?:displaystyle|textstyle|scriptstyle|scriptscriptstyle)(?![A-Za-z])',
+);
+final _verbCommand = RegExp(r'(?<!\\)\\verb(?![A-Za-z])');
+final _tagCommandName = RegExp(r'\\([A-Za-z]+)');
+final _emptyResidue = RegExp(
+  r'\\(?:begin|end)\{(?:equation\*?|aligned|align\*?|gather\*?|gathered|split|multline\*?|flalign\*?)\}'
+  r'|\\(?:mathrm|mathbf|mathit|mathsf|mathtt)\{\s*\}'
+  r'|\\(?:displaystyle|textstyle|scriptstyle|scriptscriptstyle)(?![A-Za-z])'
+  r'|\\(?:q?quad|enspace|thinspace|medspace|thickspace)(?![A-Za-z])'
+  r'|\\[,;:! ]|\\\\|(?<!\\)\\cr(?![A-Za-z])|[&~]',
+);
+
+int _skipTagMetadata(String source, int start) {
+  var pos = _skipWhitespace(source, start);
+  while (pos < source.length && source[pos] == r'\') {
+    final m = _tagCommandName.matchAsPrefix(source, pos);
+    if (m == null) break;
+    final name = m[1]!;
+    final end = m.end;
+    if (name == 'nonumber' || name == 'notag') {
+      pos = _skipWhitespace(source, end);
+      continue;
+    }
+    if (name == 'label') {
+      final arg = _argument(source, end);
+      if (arg != null && !_verbCommand.hasMatch(arg.body)) {
+        pos = _skipWhitespace(source, arg.end);
+        continue;
+      }
+    }
+    break;
+  }
+  return pos;
+}
 
 const _extendedMathOperators = {
   'arccot',
@@ -661,6 +703,7 @@ String _normalizeCourseLatex(
       : const <int, _LeftRightMatch>{};
   final out = StringBuffer();
   var cursor = 0;
+  var strippedDirective = false;
   while (cursor < source.length) {
     if (source[cursor] != r'\') {
       out.write(source[cursor++]);
@@ -688,6 +731,51 @@ String _normalizeCourseLatex(
       }
       out.write(command[0]);
       cursor = end;
+      continue;
+    }
+    if (name == 'nonumber' || name == 'notag') {
+      strippedDirective = true;
+      cursor = end;
+      continue;
+    }
+    if (name == 'tag') {
+      var argPos = _skipWhitespace(source, end);
+      var star = false;
+      if (argPos < source.length && source[argPos] == '*') {
+        star = true;
+        argPos++;
+      }
+      final tagArg = _argument(source, argPos);
+      if (tagArg == null || _verbCommand.hasMatch(tagArg.body)) {
+        out.write(command[0]);
+        cursor = end;
+        continue;
+      }
+      final safeTag = tagArg.body.replaceAllMapped(
+        RegExp(r'(\\.)|&', dotAll: true),
+        (x) => x[1] ?? r'\&',
+      );
+      final renderedTag = star ? '\\text{$safeTag}' : '\\text{($safeTag)}';
+      final prefix = out.toString();
+      final prefixNoStyles = prefix.replaceAll(_styleDeclaration, '');
+      final hasBefore =
+          prefixNoStyles.trim().isNotEmpty &&
+          !RegExp(
+            r'(?:\\begin\{[A-Za-z0-9*]+\}|\\\\|(?<!\\)\\cr|\{)\s*$',
+          ).hasMatch(prefixNoStyles);
+      final alreadySpaced = _spacingSuffix.hasMatch(prefixNoStyles);
+      final afterPos = _skipTagMetadata(source, tagArg.end);
+      final afterTail = source.substring(afterPos);
+      final hasAfter =
+          afterPos < source.length &&
+          !_spacingPrefix.hasMatch(afterTail) &&
+          !RegExp(
+            r'^(?:\\\\|(?<!\\)\\cr(?![A-Za-z])|\\end\{|\}|&)',
+          ).hasMatch(afterTail);
+      out.write(
+        '${hasBefore && !alreadySpaced ? r'\quad ' : ''}$renderedTag${hasAfter ? r'\quad ' : ''}',
+      );
+      cursor = tagArg.end;
       continue;
     }
     if (latexTextBoxCommands.contains(name)) {
@@ -886,6 +974,13 @@ String _normalizeCourseLatex(
     var consumed = first.end;
     final String? replacement;
     switch (name) {
+      case 'label':
+        if (!_verbCommand.hasMatch(first.body)) {
+          strippedDirective = true;
+          cursor = first.end;
+          continue;
+        }
+        replacement = null;
       case 'ce':
         replacement = _chemicalFormula(first.body, enableReactionArrows);
       case 'num':
@@ -907,6 +1002,16 @@ String _normalizeCourseLatex(
     cursor = consumed;
   }
   final normalized = out.toString();
+  if (strippedDirective) {
+    var residual = normalized;
+    String next;
+    do {
+      next = residual.replaceAll(_emptyResidue, '');
+      if (next == residual) break;
+      residual = next;
+    } while (true);
+    if (residual.trim().isEmpty) return source;
+  }
   return depth == 0 ? _guardOperatorNameArguments(normalized) : normalized;
 }
 

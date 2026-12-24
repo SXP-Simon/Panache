@@ -38,6 +38,7 @@ Rust 引擎负责分式、根式、上下标、重音、二维手写表格和纸
   常用工程单位、部分 `mhchem` 反应式与有限 CircuiTikZ 电路有专门处理。任意 `siunitx` 选项和完整 TikZ/TeX 扩展仍不在支持范围。
   常见反三角、双曲及工程算子（`arccot`、`arcsec`、`arccsc`、`sech`、`csch`、`arcsinh`/`arsinh`、`arccosh`/`arcosh`、`arctanh`/`artanh`、`arccoth`/`arcoth`、`arcsech`/`arsech`、`arccsch`/`arcsch`、`sgn`、`lcm`、`rot`、`erf`、`erfc`、`supp`）按直立算子转写（后接 `\vec` 等重音、`\sqrt`、`\left`/`\right`、连写算子或换行时一并兼容），`tg`/`ctg`/`cotg`/`th`/`cth`/`sh`/`ch`/`cosec`/`arctg`/`arcctg` 等算子幂次不加多余括号。
 - 普通矩阵和多行环境转为文本化结构，不保证复现 TeX 的所有对齐、字号和装饰效果。
+- 普通矩阵和多行环境转为文本化结构，不保证复现 TeX 的所有对齐、字号和装饰效果。`equation`/`equation*` 与 `\tag`/`\tag*` 会保留公式及可读编号（如 `(1)`），`\nonumber`/`\notag`/`\label{...}` 在有效公式内略去，独立出现时保留源码。
 - 带明确分隔线的独立 `array`、分布律转为可编辑表格结构，生成时按真实字形测量共同列宽及行基线，绘制二维手写单元格与分隔线。省略花括号的分数和外层 `boxed` 一并转写；过宽表格整体缩小、换页时不拆散单元格。表格结构标记与矩阵本来的方括号区分，生成时不绘制结构标记。
 - `\llbracket`/`\rrbracket` 转写输出 `〚`/`〛`（`U+301A`/`U+301B`），避免与内部 `⟦ ... ⟧` 结构标记冲突；支持 `\llangle`/`\rrangle` → `⟪`/`⟫`，并支持上述 4 个定界符及角引号 `\ulcorner`/`\urcorner`/`\llcorner`/`\lrcorner` 与 `\left`/`\middle`/`\right` 和 `\big`..`\Bigg`（含 `l`/`r`/`m` 变体）搭配。角引号 `⌜ ⌝ ⌞ ⌟` 的实际墨迹取决于所选纸张字体的字形覆盖。
 - `\begin{cases}` 以及 `\left\{` 包裹的 `aligned`/`alignedat`/`gathered` 和无分隔线 `array` 均转为两列 `⟦ cases: ... ⟧` 结构（`aligned` 含 2 个及以上 `&` 时保留第二条件列，无分隔线单列或三列以上 `array` 归一为两列，带分隔线时保留源码）。单元格内含有半开区间（如 `[0, 1)`、`(0, 1]`）等未配对括号、首尾空白或协议保留前缀时自动使用 JSON 引号保护。
