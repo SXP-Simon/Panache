@@ -56,30 +56,44 @@ String _blackboard(String s) => s.runes.map((r) {
   // and digits retain source rather than becoming unavailable Unicode glyphs.
   throw const FormatException('Unsupported blackboard symbol');
 }).join();
-String _symbol(String s) =>
-    const {
-      '−': '-',
-      '∣': '|',
-      '∥': '||',
-      '…': '...',
-      '⋯': '···',
-      '∼': '~',
-      '∗': '*',
-      '⋅': '·',
-      '⟹': '⇒',
-      '⟸': '⇐',
-      '⟺': '⇔',
-      '⟶': '→',
-      '⟵': '←',
-      '⟷': '↔',
-      '⟼': '↦',
-      '⪯': '≼',
-      '⪰': '≽',
-    }[s] ??
-    s;
+String _symbol(String s, {Mode mode = Mode.math}) {
+  if (mode == Mode.math) {
+    if (s == '⟦') return '〚';
+    if (s == '⟧') return '〛';
+  }
+  return const {
+        '−': '-',
+        '∣': '|',
+        '∥': '||',
+        '…': '...',
+        '⋯': '···',
+        '∼': '~',
+        '∗': '*',
+        '⋅': '·',
+        '⟹': '⇒',
+        '⟸': '⇐',
+        '⟺': '⇔',
+        '⟶': '→',
+        '⟵': '←',
+        '⟷': '↔',
+        '⟼': '↦',
+        '⪯': '≼',
+        '⪰': '≽',
+      }[s] ??
+      s;
+}
 String _group(String s) {
   if (s.runes.length <= 1) return s;
-  const pairs = {'(': ')', '[': ']', '{': '}', '⟨': '⟩'};
+  const pairs = {
+    '(': ')',
+    '[': ']',
+    '{': '}',
+    '⟨': '⟩',
+    '〚': '〛',
+    '⟪': '⟫',
+    '⌜': '⌝',
+    '⌞': '⌟',
+  };
   if (pairs.containsKey(s[0])) {
     final stack = <String>[];
     for (var i = 0; i < s.length; i++) {
@@ -118,7 +132,7 @@ String renderLatexNode(
   String child(GreenNode? v, [String? m]) =>
       renderLatexNode(v, depth + 1, m ?? mode);
   if (n == null) return '';
-  if (n is SymbolNode) return _symbol(n.symbol);
+  if (n is SymbolNode) return _symbol(n.symbol, mode: n.mode);
   if (n is EquationRowNode) return _rowParts(n.children, child).join();
   if (n is StyleNode) return _styled(n, child);
   if (n is FracNode) return _fraction(n, child);
