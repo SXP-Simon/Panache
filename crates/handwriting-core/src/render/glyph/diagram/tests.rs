@@ -84,6 +84,72 @@ fn labels_stay_on_their_side_of_arrows_in_every_direction() {
 }
 
 #[test]
+fn long_sloped_labels_leave_their_own_arrow_uncrossed() {
+    let targets = [
+        (0, 1),
+        (0, 2),
+        (1, 2),
+        (2, 2),
+        (2, 1),
+        (2, 0),
+        (1, 0),
+        (0, 0),
+    ];
+    let sides = [
+        r#""left""#,
+        r#""right""#,
+        r#"{"toward":[0,1]}"#,
+        r#"{"toward":[0,-1]}"#,
+        r#"{"toward":[1,0]}"#,
+        r#"{"toward":[-1,-1]}"#,
+    ];
+    for text in ["g∘f", "long+label", "Hom(A⊗B, C⊗D)+Hom(A, D)"] {
+        let sample = |(row, column): (i32, i32), bend: i32, side: &str| {
+            parse(&format!(
+                r#"{{"grid":[1.8,2.4],"nodes":[[1,1,"A"],[{row},{column},"B"]],"edges":[{{"from":0,"to":1,"bend":{bend},"labels":[{{"text":"{text}","side":{side},"sloped":true}}]}}]}}"#
+            ))
+        };
+        // The writing is the same everywhere, so measure it once.
+        let (_, m) = settled(&sample((0, 1), 0, sides[0]), 1.);
+        for target in targets {
+            for bend in [-60, -30, -12, 0, 12, 30, 60] {
+                for side in sides {
+                    let d = sample(target, bend, side);
+                    let case = format!("{text} toward {target:?}, bend {bend}, side {side}");
+                    let plan = Arrangement::settle(&d, &m, 1.);
+                    let (route, tag) = (&plan.routes[0], &plan.tags[0][0]);
+                    assert!(!tag.touches(&route.points, 1.), "{case}");
+                    assert!(plan.crowded(&d, &m).is_empty(), "{case}");
+                    let middle = route.at_distance(route.length() / 2.);
+                    let lean = left_of(route, tag.center) - left_of(route, middle);
+                    if side == sides[0] || side == sides[1] {
+                        assert_eq!(lean > 0., side == sides[0], "{case}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_long_label_inside_a_bend_opens_the_gap_instead_of_joining_the_row() {
+    let bent = |bend: i32, side: &str, sloped: bool| {
+        parse(&format!(
+            r#"{{"grid":[1.8,2.4],"nodes":[[0,0,"A"],[0,1,"B"]],"edges":[{{"from":0,"to":1,"bend":{bend},"labels":[{{"text":"x+y+z+u+v+w","side":"{side}","sloped":{sloped}}}]}}]}}"#
+        ))
+    };
+    let (_, m) = settled(&bent(60, "right", true), 1.);
+    for sloped in [true, false] {
+        for (bend, side, inward) in [(60, "right", 1.), (-60, "left", -1.)] {
+            let plan = Arrangement::settle(&bent(bend, side, sloped), &m, 1.);
+            let (route, tag) = (&plan.routes[0], &plan.tags[0][0]);
+            assert!(!tag.touches(&route.points, 1.));
+            assert!(left_of(route, tag.center) * inward > 0., "{bend} {sloped}");
+        }
+    }
+}
+
+#[test]
 fn a_row_is_level_and_bends_turn_toward_the_requested_side() {
     let d = parse(
         r#"{"grid":[1.8,2.4],"nodes":[[0,0,"X_{0}"],[0,1,"y"],[0,2,"Z²"]],"edges":[{"from":0,"to":1},{"from":1,"to":2},{"from":0,"to":2,"bend":-35},{"from":0,"to":2,"bend":35}]}"#,

@@ -49,6 +49,10 @@ impl Measures {
     fn pad(&self) -> (f32, f32) {
         (self.size * 0.24, self.size * 0.20)
     }
+    /// Space between a label and its own arrow.
+    fn label_gap(&self) -> f32 {
+        self.size * 0.16 + self.stroke / 2.
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -304,7 +308,7 @@ impl Tag {
     fn new(route: &Route, label: &Label, at: f32, (w, h): (f32, f32), m: &Measures) -> Self {
         let (point, heading) = route.station(at);
         let half = (w / 2., h / 2.);
-        let gap = m.size * 0.16 + m.stroke / 2.;
+        let gap = m.label_gap();
         let left = (heading.1, -heading.0);
         if label.sloped {
             // Writing along the arrow always reads from left to right.
@@ -313,23 +317,25 @@ impl Tag {
             } else {
                 heading
             };
-            let up = (along.1, -along.0);
-            let lift = |side: f32| side * (half.1 + gap);
-            let center = match label.side {
-                Side::Center => point,
-                Side::Left => offset(point, left, lift(1.)),
-                Side::Right => offset(point, left, lift(-1.)),
-                Side::Toward(x, y) => offset(
-                    offset(point, along, f32::from(x) * (half.0 + gap)),
-                    up,
-                    lift(f32::from(y)),
-                ),
-            };
-            return Self {
-                center,
+            let tag = Self {
+                center: point,
                 angle: (-along.1).atan2(along.0),
                 half,
             };
+            let (above, below) = ((along.1, -along.0), (-along.1, along.0));
+            let (normal, ahead) = match label.side {
+                Side::Center => return tag,
+                Side::Left => (left, 0.),
+                Side::Right => ((-left.0, -left.1), 0.),
+                // `left` and `right` alone would write on the shaft itself.
+                Side::Toward(x, y) => (if y < 0 { below } else { above }, f32::from(x)),
+            };
+            let center = offset(point, along, ahead * (half.0 + gap));
+            return Self {
+                center: offset(center, normal, half.1 + gap),
+                ..tag
+            }
+            .clear_of(route, point, normal, m);
         }
         let reach = |n: Point| half.0 * n.0.abs() + half.1 * n.1.abs() + gap;
         let (center, normal) = match label.side {
@@ -370,19 +376,28 @@ impl Tag {
                 )
             }
         };
-        let mut tag = Self {
+        Self {
             center,
             angle: 0.,
             half,
-        };
-        // The inside of a bend curves toward the label.
-        for _ in 0..40 {
-            if !tag.touches(&route.points, gap * 0.8) {
+        }
+        .clear_of(route, point, normal, m)
+    }
+
+    /// The inside of a bend curves toward the label, so move it off its own arrow.
+    /// A label that would drift far from its station needs a longer arrow instead.
+    fn clear_of(mut self, route: &Route, station: Point, normal: Point, m: &Measures) -> Self {
+        let span = (self.corners().into_iter())
+            .map(|corner| length(station, corner))
+            .fold(0., f32::max);
+        let step = m.size * 0.05;
+        for _ in 0..(span * 0.2 / step).ceil() as usize {
+            if !self.touches(&route.points, m.label_gap() * 0.8) {
                 break;
             }
-            tag.center = offset(tag.center, normal, m.size * 0.05);
+            self.center = offset(self.center, normal, step);
         }
-        tag
+        self
     }
 
     pub(super) fn corners(&self) -> [Point; 4] {
@@ -712,7 +727,8 @@ impl Arrangement {
         }
         for (other, route) in self.routes.iter().enumerate() {
             let rival = &diagram.arrows[other];
-            if other != index
+            // Only a label centered on its own arrow interrupts it.
+            if (other != index || label.side != Side::Center)
                 && rival.line != Line::None
                 && tag.touches(&route.points, m.size * 0.07)
             {
