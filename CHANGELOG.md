@@ -2,6 +2,12 @@
 
 ## 未发布
 
+### AI 文本撰写
+
+- **AI 辅助录入**：工作台编辑器工具栏新增「AI 辅助录入」，输入写作要求（可选参考当前正文）即可让 AI 模型按 Panache 的正文与公式约定生成文字，插入后自动执行「整理文本」并适配已启用的 TeX 扩展包；应用设置新增「AI 模型服务」，可选择服务商、拉取并保存默认模型。
+- **模型密钥可在设置界面配置**：应用设置 →「AI 模型服务」可为各服务商填写 API Key，保存后写入服务端数据目录下的 `ai-config.json`（权限 0600，可用 `HANDWRITING_AI_CONFIG_FILE` 指定），也可继续使用容器环境变量；两者同时存在时以界面保存的为准，可一键清除回退到环境变量。界面只显示密钥来源与掩码末四位，浏览器不保存密钥。
+- **MCP 与 HTTP 接口**：新增 `/api/ai/config`（GET/PUT）、`/api/ai/models`、`/api/ai/chat`，以及 HTTP MCP 端点 `POST /mcp`（`panache_ai_generate_text`、`panache_ai_list_providers`、`panache_ai_list_models`）；桌面 stdio MCP 同步提供 `ai_generate_text` 等工具。
+
 ### 数学与书写
 
 

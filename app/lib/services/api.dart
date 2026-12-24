@@ -226,5 +226,85 @@ class HandwritingApi {
     return [response.bodyBytes];
   }
 
+  /// AI 撰写辅助：读取服务端已配置的 AI 服务商（密钥来自环境变量或服务端本地配置）。
+  Future<Map<String, dynamic>> aiConfig() async {
+    final data = await getJson('/api/ai/config');
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
+
+  /// AI 撰写辅助：拉取某个服务商的可用模型列表。
+  Future<List<String>> aiModels(String? provider) async {
+    final query = provider == null || provider.isEmpty
+        ? ''
+        : '?provider=${Uri.encodeQueryComponent(provider)}';
+    final data = await getJson('/api/ai/models$query');
+    if (data is Map && data['models'] is List) {
+      return [for (final m in data['models'] as List) '$m'];
+    }
+    return const [];
+  }
+
+  /// AI 撰写辅助：在应用设置里保存某个服务商的 API Key，写入服务端本地配置文件。
+  /// 传入空串表示清除界面保存的密钥（若容器环境变量里有则回退到环境变量）。
+  Future<Map<String, dynamic>> aiSetKey(String provider, String apiKey) async {
+    final response = await checked(
+      client.put(
+        uri('/api/ai/config'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          ...headers,
+        },
+        body: jsonEncode({'provider': provider, 'api_key': apiKey}),
+      ),
+    );
+    final data = jsonDecode(utf8.decode(response.bodyBytes));
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
+
+  /// AI 撰写辅助：按写作要求生成正文（超时比普通请求长，服务端默认 120 秒）。
+  Future<String> aiChat({
+    String? provider,
+    String? model,
+    required String instruction,
+    String? context,
+    bool chinese = true,
+  }) async {
+    final response = await client
+        .post(
+          uri('/api/ai/chat'),
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            ...headers,
+          },
+          body: jsonEncode({
+            if (provider != null && provider.isNotEmpty) 'provider': provider,
+            if (model != null && model.isNotEmpty) 'model': model,
+            'instruction': instruction,
+            if (context != null && context.isNotEmpty) 'context': context,
+            'chinese': chinese,
+          }),
+        )
+        .timeout(const Duration(seconds: 240));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      dynamic data;
+      try {
+        data = jsonDecode(utf8.decode(response.bodyBytes));
+      } catch (_) {
+        /* Non-JSON HTTP error. */
+      }
+      throw ApiException(
+        data is Map
+            ? '${data['message'] ?? data['error'] ?? response.statusCode}'
+            : 'HTTP ${response.statusCode}',
+        status: response.statusCode,
+        code: data is Map ? data['error_code'] as String? : null,
+      );
+    }
+    final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map;
+    return '${data['text'] ?? ''}';
+  }
+
   void close() => client.close();
 }

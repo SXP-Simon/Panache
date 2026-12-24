@@ -11,6 +11,10 @@ import 'package:url_launcher/url_launcher.dart';
 import '../l10n/app_localizations.dart';
 import '../models/engine_failure.dart';
 import '../utils/unconverted_tex.dart';
+import '../services/api.dart';
+import '../services/ai_preferences.dart';
+import 'dialogs/ai_settings_dialog.dart';
+import 'dialogs/ai_write_dialog.dart';
 import 'dialogs/connection_dialog.dart';
 import 'dialogs/document_import_dialog.dart';
 import 'dialogs/illustration_dialog.dart';
@@ -28,7 +32,6 @@ import 'dialogs/text_tools_dialogs.dart';
 import 'dialogs/tex_packages_dialog.dart';
 import 'dialogs/tex_packages/guide_dialog.dart';
 import 'dialogs/text_preview_dialog.dart';
-import '../models/upload.dart';
 import '../services/illustration_import.dart';
 import '../services/document_picker.dart';
 import '../services/workspace.dart';
@@ -118,6 +121,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   bool restored = false;
   bool firstFrameReady = false;
   bool recoveryShown = false;
+  final aiPrefs = AiPreferences();
   UpdatePromptCoordinator? updatePrompts;
   late final EditorPreparation preparation;
   List<UnconvertedTexSpan> _unconvertedTexSpans = const [];
@@ -184,6 +188,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       },
     );
     showPreparedDraft(w.text);
+    unawaited(aiPrefs.restore());
     editor.addListener(rememberEditorSelection);
     w.addListener(refresh);
     widget.updates?.addListener(refreshUpdates);
@@ -848,6 +853,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
           managedBackend: w.managedBackend,
           locked: locked,
           onConnection: connectionDialog,
+          onAiSettings: aiSettingsDialog,
           onToggleLocale: widget.toggleLocale,
           onToggleTheme: widget.toggleTheme,
           themeColor: widget.themeColor,
@@ -981,6 +987,13 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       moreLabel: l.editingTools,
       hint: l.editingToolsHint,
       actions: [
+        EditorAction(
+          l.aiAssist,
+          Icons.auto_awesome_outlined,
+          locked ? null : aiWriteDialog,
+          identifier: 'ai-assist',
+          description: l.aiAssistHelp,
+        ),
         EditorAction(
           l.importText,
           Icons.upload_file_outlined,
@@ -1374,6 +1387,39 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       replace(
         encodeEditorText(formatLetter(input.body, input.signature, input.date)),
       );
+    }
+  }
+
+  Future<void> aiSettingsDialog() async {
+    final saved = await showAiSettingsDialog(
+      context,
+      api: w.api,
+      prefs: aiPrefs,
+    );
+    if (mounted && saved == true) notify(l.aiDefaultModelSaved);
+  }
+
+  Future<void> aiWriteDialog() async {
+    if (locked) return;
+    final text = await showAiWriteDialog(
+      context,
+      api: w.api,
+      prefs: aiPrefs,
+      editorText: editor.text,
+    );
+    if (!mounted || text == null || locked) return;
+    insert(text);
+    notify(l.aiInserted);
+    // AI 输出的是带 $...$ 的 LaTeX 源文本，直接预览只会显示源码；
+    // 与「整理文本」一致地跑一遍转换（含当前启用的 TeX 扩展包），公式才能被渲染。
+    if (documentToolsLocked) return;
+    await preparation.run(
+      preparation.tableMode,
+      english: english,
+      packages: w.activeTexPackages,
+    );
+    if (mounted) {
+      setState(() => _unconvertedTexSpans = findUnconvertedTexSpans(editor.text));
     }
   }
 

@@ -35,7 +35,7 @@ An AI client used Panache to lay out the same sample STEM assignment on two phot
 - **From anywhere**: paste text, or import TXT, DOCX, PDF, or RTF. For a PDF, extract the text and repaginate it, rewrite each original page by hand, or fill in a form or scan.
 - **Fine-tune**: compare fonts in a live handwriting specimen. After previewing, select handwriting to move or rotate it, adjust the ink, or align it with the lines on the paper.
 - **Deliver**: save a single page as PNG, or export the whole document as a PDF or a ZIP of images. Camera and exposure details from the paper photo go into the export; GPS location and capture time do not.
-- **Hand it to AI**: the Windows, macOS, and Linux desktop apps include a local MCP server, so an AI client can draft, review the rendered pages, revise, and export.
+- **Hand it to AI**: the Windows, macOS, and Linux desktop apps include a local MCP server, so an AI client can draft, review the rendered pages, revise, and export. The web workbench also has **AI assist**: describe what to write and an AI model drafts text that follows Panache's text and formula conventions, with the API key configured in App settings (saved to the server's local config file) or through container environment variables.
 
 ## Samples
 

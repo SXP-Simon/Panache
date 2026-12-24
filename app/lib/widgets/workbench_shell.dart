@@ -35,6 +35,7 @@ class WorkbenchShell extends StatelessWidget {
     required this.managedBackend,
     required this.locked,
     required this.onConnection,
+    this.onAiSettings,
     required this.onToggleLocale,
     required this.onToggleTheme,
     required this.workspaceBuilder,
@@ -52,6 +53,7 @@ class WorkbenchShell extends StatelessWidget {
   final ValueChanged<int> onDestinationSelected;
   final bool connected, managedBackend, locked;
   final VoidCallback onConnection, onToggleLocale, onToggleTheme;
+  final VoidCallback? onAiSettings;
   final Widget Function(bool wide, double width) workspaceBuilder;
   final Widget Function() informationBuilder;
 
@@ -213,6 +215,18 @@ class WorkbenchShell extends StatelessWidget {
                 ),
                 if (mcpConfig != null)
                   mcpConnectionTile(context, sheetContext, l, mcpConfig),
+                if (onAiSettings != null)
+                  ListTile(
+                    key: const ValueKey('ai-settings'),
+                    leading: const Icon(Icons.auto_awesome_outlined),
+                    title: Text(l.aiSettings),
+                    subtitle: Text(l.aiSettingsSubtitle),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      onAiSettings!();
+                    },
+                  ),
                 ListTile(
                   leading: const Icon(Icons.translate),
                   title: Text(l.language),
