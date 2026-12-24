@@ -78,6 +78,31 @@ void _budget(int length) {
 String _encodeStructuredField(String value) =>
     value.trim() != value || RegExp(r'[;⟦⟧"\\=]').hasMatch(value) ? jsonEncode(value) : value;
 
+bool _isAsciiLetter(int codeUnit) =>
+    (codeUnit >= 65 && codeUnit <= 90) || (codeUnit >= 97 && codeUnit <= 122);
+
+bool _endsWithControlWord(String value) {
+  var i = value.length;
+  while (i > 0 && _isAsciiLetter(value.codeUnitAt(i - 1))) {
+    i--;
+  }
+  if (i == value.length) return false;
+  var backslashes = 0;
+  while (i > 0 && value.codeUnitAt(i - 1) == 92) {
+    backslashes++;
+    i--;
+  }
+  return backslashes.isOdd;
+}
+
+bool _startsWithAsciiLetter(String value) =>
+    value.isNotEmpty && _isAsciiLetter(value.codeUnitAt(0));
+
+bool _needsSpaceAfter(bool endsWithControlWord, String after, int index) =>
+    endsWithControlWord &&
+    index < after.length &&
+    _isAsciiLetter(after.codeUnitAt(index));
+
 class _Expansion {
   _Expansion(this.packages, this.render, this.used);
   final CompiledTexPackages packages;
@@ -117,17 +142,35 @@ class _Expansion {
     if (++count > 128) _fail('expansion_limit', 'Too many expansions in one formula');
   }
 
-  String substitute(String template, RegExp pattern, String Function(int) value) {
+  String substitute(
+    String template,
+    RegExp pattern,
+    String Function(int) value, {
+    bool separateControlWords = false,
+  }) {
     _budget(template.length);
     final out = StringBuffer();
     var cursor = 0;
+    var endsWithControl = false;
+    void writePiece(String piece, {bool separateLeft = false}) {
+      if (piece.isEmpty) return;
+      if (separateLeft && endsWithControl && _startsWithAsciiLetter(piece)) {
+        out.write(' ');
+        endsWithControl = false;
+      }
+      out.write(piece);
+      if (separateControlWords) {
+        endsWithControl = _endsWithControlWord(piece);
+      }
+    }
+
     for (final m in pattern.allMatches(template)) {
-      out.write(template.substring(cursor, m.start));
-      out.write(value(int.parse(m[1]!)));
+      writePiece(template.substring(cursor, m.start));
+      writePiece(value(int.parse(m[1]!)), separateLeft: separateControlWords);
       _budget(out.length);
       cursor = m.end;
     }
-    out.write(template.substring(cursor));
+    writePiece(template.substring(cursor), separateLeft: separateControlWords);
     _budget(out.length);
     return out.toString();
   }
@@ -160,6 +203,26 @@ class _Expansion {
     final chemistry = packages.hasCapability('mhchem-reaction-arrows');
     final out = StringBuffer();
     var cursor = 0;
+    var endsWithControl = false;
+    void writeRaw(String piece) {
+      if (piece.isEmpty) return;
+      out.write(piece);
+      endsWithControl = _endsWithControlWord(piece);
+    }
+
+    void writeExpanded(String chunk, int afterEnd) {
+      if (chunk.isEmpty) return;
+      if (endsWithControl && _startsWithAsciiLetter(chunk)) {
+        out.write(' ');
+      }
+      out.write(chunk);
+      endsWithControl = _endsWithControlWord(chunk);
+      if (_needsSpaceAfter(endsWithControl, source, afterEnd)) {
+        out.write(' ');
+        endsWithControl = false;
+      }
+    }
+
     for (final token in expandableCommands(source, enterChemistry: chemistry)) {
       if (token.start < cursor) continue;
       final command = token[0]!;
@@ -173,8 +236,8 @@ class _Expansion {
         final reaction = '\\ce{$body}';
         final normalized = normalizeCourseLatex(reaction, enableReactionArrows: true);
         if (normalized == reaction) _fail('invalid_chemistry', 'Unsupported chemical formula', command);
-        out.write(source.substring(cursor, token.start));
-        out.write(expand(normalized, depth + 1));
+        writeRaw(source.substring(cursor, token.start));
+        writeRaw(expand(normalized, depth + 1));
         _budget(out.length);
         cursor = arg.end;
         continue;
@@ -202,10 +265,15 @@ class _Expansion {
         args.add(arg.body);
         end = arg.end;
       }
-      String fill(String template) => substitute(template, parameter, (n) => args[n - 1]);
-      out.write(source.substring(cursor, token.start));
+      String fill(String template) => substitute(
+        template,
+        parameter,
+        (n) => args[n - 1],
+        separateControlWords: true,
+      );
+      writeRaw(source.substring(cursor, token.start));
       if (macro != null) {
-        out.write(expand(fill(macro.template), depth + 1));
+        writeExpanded(expand(fill(macro.template), depth + 1), end);
       } else {
         final d = drawing!;
         final kind = fill(d.arrowKind ?? '');
@@ -224,8 +292,19 @@ class _Expansion {
             // shaft. Keep the labels and orient the shaft for this invocation.
             preview = preview.replaceAll(RegExp(r'\\rightarrow(?![A-Za-z])'), arrowSymbols[kind]!);
           }
-          out.write(expand(substitute(preview, parameter, (n) => values[n - 1]),
-              depth + 1, nativePreviewCommand: command));
+          writeExpanded(
+            expand(
+              substitute(
+                preview,
+                parameter,
+                (n) => values[n - 1],
+                separateControlWords: true,
+              ),
+              depth + 1,
+              nativePreviewCommand: command,
+            ),
+            end,
+          );
         } else {
           String slot(String? template) {
             if (template == null) return '';
@@ -256,7 +335,7 @@ class _Expansion {
             marker = 'PNCHDRW${markerIndex++}END';
           } while (original.contains(marker) || source.contains(marker));
           markers[marker] = '⟦ $fields ⟧';
-          out.write('\\text{$marker}');
+          writeRaw('\\text{$marker}');
         }
       }
       _budget(out.length);

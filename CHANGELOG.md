@@ -2,6 +2,27 @@
 
 ## 未发布
 
+### 数学与书写
+
+- **作业模式小数、千分位与数值单位整体断行**：作业笔记排版在行尾换行时将小数、前导小数点数字、严格千分位数字、点号缩写（如 `a.s.`、`i.i.d.`）、度分秒与百分号等紧邻后缀保持为同一单元，并避免将数值与紧随的 SI/工程单位（如 `4.7 kΩ`、`25 °C`、`3.0×10⁸ m/s`、`(9.81±0.02) m/s²`）拆到两行；标准排版模式行为不变。
+- **对称紧凑斜线分式操作数解析**：在 `crates/handwriting-core` 的 `LayoutVersion::Fine30` 与 `SlashScripts::Symmetric` 中修复紧凑斜线分式的左右不对称与后缀截断问题，对称支持两侧函数调用（如 `P(AB)/P(B)`、`f(x)/g(x)`）、括号基底后缀（如 `(x+1)²/2`、`1/(z+w)̄`、`(M)/(n+1)!`）、组合重音与导数撇号（如 `1/x̄`、`y′/y`、`f′′(x)/f′(x)`）、数值或单字母阶乘（如 `xⁿ/n!`）及偏导/分析符号（如 `∂y/∂x`、`1/℘(z)`、`1/∞`）；同时保持系数与中文前缀、相邻分式、`yes/no!` 和 `!=` 的边界，并保留 `Fine2`–`Fine29` 旧版精调稿的原有解析结果与布局键。
+- **带下伸笔画基底字母上标基线锚定**：在 `crates/handwriting-core` 的 `LayoutVersion::Fine30` 中修复 `Glyphs::scripts_for_base` 对含下伸笔画的拉丁与希腊字母（`f g j p q y` 与 `µ β γ ζ η μ ξ ρ ς φ χ ψ ϕ ϱ` 及其重音形式，如 `p⃗²`）按整幅 `mask.height()` 计算上标纵向位置导致上标明显下沉的问题，改为仅按基线以上字身高度（`bottom().min(0) - top`）定位上标；下标、高定界符、大型算子与分式/根式保持原逻辑，有效旧版精调稿（`Fine2`–`Fine29`）完整保留原有布局与精调键。
+- **矩阵、分段函数与正合列同行基线与数学轴对齐**：在 `crates/handwriting-core` 的 `LayoutVersion::Fine30` 与 `TableCells` 中修复非 `Grid` 矩阵、`cases` 分段函数与正合列矩阵按单格墨迹框独立居中导致同行字母（如 `p`/`g`/`y` 与 `x²`）、分式及带上下标注水平箭头杆高低错位的问题，改为按整行基线相对纵向并集（`min(top)`..`max(bottom())`）计算行高并将同行所有单元格锚定至同一基线与数学轴；独立带分隔线表格（`TableKind::Grid`）保持原有视觉居中不变，潦草模式 `Fine30` 锚定 `math-loose-7`，有效旧版精调稿（`Fine2`–`Fine29`）保留原有布局与精调键。
+- **跨行二维数学定界符随内容高度手写伸缩**：在 `crates/handwriting-core` 的 `LayoutVersion::Fine30` 中，为包裹分式、堆叠、方框或矩阵等二维结构的 `()`、`[]`、`{}`、半开区间 `( ... ]`/`[ ... )`、`|...|`、`||...||`/`‖...‖`、`⌊⌋`、`⌈⌉`、`⟨⟩`、`〚〛`、`⟪⟫` 及内部条件分隔竖线 `|` 按内容实际墨迹高度绘制手写伸缩括号（同时补齐默认字体下二维取整括号的可见笔迹），并保持对称水平留白、整体不可拆断换行与尾随上下标贴合右定界符上下肩；单行公式与含中文/英文散文的普通括号维持原有字形与布局键，有效旧版精调稿（`Fine2`–`Fine29`）完整保留原字形与边界。
+- **环路曲面积分、复变基数、几何态射与对角省略号手写补字**：在 `crates/handwriting-core` 的 `LayoutVersion::Fine29` 中为 18 个随包字体高缺失符号（`∯ ∰ ∲ ∳`、`℘ ℜ ℑ ℶ ℷ ℸ`、`∟ ⊿ ⊶ ⊷ ⊸ ⊹ ⋰ ⋱`）提供按主字体笔宽、字高、轴线与斜率绘制的手写补字及潦草变体；工整模式保留悠哉手写体原生 18/18、霞鹜文楷 6/18 与霞鹜漫黑 4/18 可见字形，补齐云烟体等 0/18 缺字字体及随包李国夫手写体；有效旧版精调稿完整保留原有字形与布局键。
+- **定向环路与重积分、扩展冒号定义、对应关系与反对角省略号宏**：在 `normalizeCourseLatex` 中支持 25 个常用无参宏——定向环路与高重积分 `\ointclockwise`/`\varointclockwise`（`∲`）、`\ointctrclockwise`/`\varointctrclockwise`（`∳`）、`\iiiint`（`∬∬`）、`\idotsint`（`∫···∫`），扩展冒号定义与近似 `\coloneq`（`≔`）、`\eqcolon`（`≕`，有意覆盖 `flutter_math_fork` 沿用 `colonequals`/`mathtools` 的 `∹` 映射，如需 `∹` 可继续使用 `\minuscolon`）、`\Coloneqq`/`\Coloneq`（`∷=`）、`\Eqqcolon`/`\Eqcolon`（`=∷`）、`\colonapprox`（`:≈`）、`\Colonapprox`（`∷≈`）、`\colonsim`（`:~`）、`\Colonsim`（`∷~`）（统一采用 `txfonts`/`newtxmath`/`unicode-math` 冒号约定），以及对应关系、冠等、态射与反对角省略号 `\corresponds`/`\wedgeq`（`≙`）、`\veeeq`（`≚`）、`\stareq`（`≛`）、`\eqdef`（`≜`）、`\origof`（`⊶`）、`\imageof`（`⊷`）、`\iddots`/`\adots`（`⋰`）；积分宏按后续是否紧跟 `\limits`/`\nolimits`/上下标保留极限附着与单参 `\overset` 结构，并保护新增宏与课程宏（`\ce`/`\num`/`\si`/`\qty`）不受 `\verb`/`\verb*` 与 `\text`/`\textrm`/`\texttt`/`\mbox`/`\fbox` 等字面文本命令误改写。
+- **过滤字体非 Unicode MacRoman `cmap` 子表**：`FontBook::load` 在交由 `fontdue` 解析前仅针对存在映射冲突（或非 Format 0/6 子表）的混合编码字体剔除非 Unicode 的 `cmap` 编码记录（如 `platform_id=1, encoding_id=0`），修复 `云烟体.ttf`、`华阳手写体.ttf` 等字体将未覆盖的 `Å`（`U+00C5`）、`¬`（`U+00AC`）、`½`（`U+00BD`，见于 `华阳手写体.ttf`）、`É`（`U+00C9`）、`Ö`（`U+00D6`）、`ä`（`U+00E4`）误映射为 `≈`/`¨`/`Ω`/`…`/`÷`/`‰` 而绕过备用字体的缺陷；无冲突字体（如 `李国夫手写体.ttf`）保留原始字节与 `file_hash`，主字体 Unicode `cmap` 已有字符及仅含非 Unicode 记录的传统字体保持原样。
+- **哥特体数学字母与内部备用字库**：支持 `\mathfrak`、`\frak` 与 `yfonts` `\textfrak`（含 52 个大小写哥特体字母及多字母李代数/函子无多余括号的下标排版），并在 `crates/handwriting-core` 中新增基于 KaTeX Fraktur（SIL OFL 1.1）的按需内部子集字库 `PanacheMathFraktur.ttf`（不映射 ASCII、保留主字体原生 `ℭℌℑℜℨ` 覆盖）与多字母哥特体防断词换行支持；含数字、空白、运算符或未转义 `%` 时安全回退源文。
+- **黑板粗体 BMP 常用数集补字**：`FontBook::with_text_fallbacks` 与新增的 `with_request_fallbacks` 现在将 7 个 BMP 字母样符号（`ℂ ℍ ℕ ℙ ℚ ℝ ℤ`）与 19 个增补区黑板大写（`U+1D538`–`U+1D550`，跳过 6 个未分配空洞）共 26 个黑板粗体大写统一交由内部 AMS 子集 `HandwritingMathSymbols.ttf` 补字（仍优先保留用户所选主字体如 `悠哉手写体.ttf` 的已有可见字形）；这 7 个黑板字符本身不再在其余 8/9 随包字体（含 `李国夫手写体.ttf` 空轮廓 cmap 项）下绕过内部子集冷加载全部 4 个外部大字体（约 45.6 MiB），也消除 `ℙ`/`ℝ` 与 `𝔼`/`𝔻` 风格割裂。同时引入 `LayoutVersion::Fine29` 并接入 `handwriting-bridge`、`handwriting-server`、`panache-mcp`，保证已保存的 `Fine28` 及更早 `fine_edit` 精调草稿沿用原有回退字形与锚点。
+- **避免无括号中文斜线词组被误排为上下分式**：Rust 文本解析新增 `NonCjkDenominator` 模式并由新布局版本 `Fine29` 启用（保留旧稿 `fine_edit` 回放兼容），使 `烯烃/炔烃`、`输入/输出`、`12元/kg`、`60km/小时` 等无括号中文斜线词组保持行内 `/`，同时继续支持正文中的 `1/2`、`x/2`、括号分式 `(路程)/(时间)` 与 `\frac{\text{路程}}{\text{时间}}` 上下分式。
+- **导数撇号与下标同列叠放及基线锚定**：修复 `$y'_0$`、`$y''_{n,m}$`、`$f'_{n+1}(x)$`、`$(u+v)'_{x=a}$` 等公式中撇号脱离基底漂移至下标右侧的问题，以及 `y″₀`、`f′_(n+1)(x)`、`′₀`、`f′_(0)^(2)` 中撇号后下标悬空的问题；在 `LayoutVersion::Fine29` 下将撇号与下标同列紧凑叠放并锚定到基底基线，同时保持 `Fine2`–`Fine28` 历史精调键与普通引号、无下标撇号不变。
+
+
+
+### 函数图与辅助线
+
+- **支持初等函数图像采样与虚线辅助线绘制**：Rust `circuitikz` 绘图新增有界递归下降表达式解析（`sin`/`cos`/`tan`/`exp`/`ln`/`sqrt`/`abs`、常数 `pi`/`\pi`/`e`、`+ - * / ^` 与隐式乘法、`domain=-pi:pi` 常量端点）以及区间极点/定义域校验，并新增 `\draw[dashed]` / `[densely dashed]` 虚线线段与虚线曲线（通过新布局版本 `Fine29` 启用，保留 `Fine27`/`Fine28` 旧稿回放兼容）。
+- **CircuiTikZ 可调元件、受控源与独立命名节点**：新增可调电阻（`vR` / `variable resistor`）、可调电容（`vC` / `variable capacitor`）、菱形受控电压源（`cV` / `cvsource` / `controlled voltage source` / `american controlled voltage source`）与受控电流源（`cI` / `cisource` / `controlled current source` / `american controlled current source`），以及顶层 `\node[...] (可选名称) at (x,y) {标签};` 与路径内可选命名节点 `node[...] (名称) {标签}`，支持在电路与流程图中直接按节点名连线；相关语法归入 `LayoutVersion::Fine29` 以保留历史精调草稿（`Fine28` 及更早版本）。
 ### 电路图与标注排版
 
 - **CircuiTikZ 支路 `node[midway]` 与垂直向外锚定**：支持在 `to[open]`、`to[R]`、`to[C]`、`to[L]` 等非 `short` 元件支路后紧跟 `node[midway]`（及方位锚点）而不导致整块电路解析失败；为 `node[above]`/`node[below]`（含 `above left`/`above right`/`below left`/`below right`）与水平/缓斜支路标签（`l=`/`a=`/`v=`/`i=`）引入垂直向外锚定（底边/顶边朝远离导线或元件方向生长），避免高分式与双层下标压线穿板，并通过 `LayoutVersion::Fine29` 隔离旧版已保存电路精调稿。
