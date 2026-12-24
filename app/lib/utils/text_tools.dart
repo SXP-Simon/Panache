@@ -1,3 +1,4 @@
+import 'algorithm_latex.dart';
 import 'document_latex.dart';
 import 'math_segments.dart';
 import 'image_data.dart';
@@ -318,11 +319,16 @@ String cleanMarkdown(
     encodeLiteral: carryLiteralCode ? encodeLiteral : null,
   );
   s = code.text;
+  final algPrefixes = MarkdownPlaceholders(
+    '${markdownTokenStart}HWALG',
+    '\uE101',
+  );
   final docBullets = MarkdownPlaceholders(
     '${markdownTokenStart}HWBUL',
     '\uE101',
   );
   if (transformMath != null) {
+    s = normalizeAlgorithmLatex(s, protectLinePrefix: algPrefixes.save);
     s = normalizeDocumentLatex(s, protectListMarker: docBullets.save);
   }
   final protected = MarkdownPlaceholders('${markdownTokenStart}HW', '\uE101');
@@ -477,24 +483,48 @@ String cleanMarkdown(
     return (before && after) ? r'\_' : '_';
   });
   s = protected.restore(mathScripts.restore(s));
-  s = s
-      .split('\n')
-      .where((line) => line.trim().isNotEmpty && line.trim() != '---')
-      .join('\n')
-      .trim();
+  s = _trimKeepIdeographic(
+    s
+        .split('\n')
+        .where((line) => line.trim().isNotEmpty && line.trim() != '---')
+        .join('\n'),
+  );
   // Keep literal code masked until both cleanup stages have finished.
   if (transformMath != null) {
-    s = transformMath(s)
-        .split('\n')
-        .where((line) => line.trim().isNotEmpty)
-        .join('\n')
-        .trim();
+    s = _trimKeepIdeographic(
+      transformMath(s)
+          .split('\n')
+          .where((line) => line.trim().isNotEmpty)
+          .join('\n'),
+    );
   }
-  s = docBullets.restore(s);
+  s = docBullets.restore(algPrefixes.restore(s));
   return preparedCode
       .restore(code.restore(bodyCode.restore(s)))
       .replaceAll(quotedStart, markdownTokenStart)
       .replaceAll(quotedTableStart, tableCodeTokenStart);
+}
+
+String _trimKeepIdeographic(String value) {
+  var start = 0;
+  while (start < value.length) {
+    final ch = value[start];
+    if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+      start++;
+    } else {
+      break;
+    }
+  }
+  var end = value.length;
+  while (end > start) {
+    final ch = value[end - 1];
+    if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+      end--;
+    } else {
+      break;
+    }
+  }
+  return value.substring(start, end);
 }
 
 bool _hasEvenSlashes(String text, int index) {

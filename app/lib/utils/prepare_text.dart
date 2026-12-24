@@ -17,8 +17,11 @@ String prepareHandwritingText(
     tableMode: tableMode,
     carryLiteralCode: true,
     english: english,
-    transformMath: (text) =>
-        convertLatexWithoutPreamble(text, packages: preamble.packages),
+    transformMath: (text) => convertLatexWithoutPreamble(
+      text,
+      packages: preamble.packages,
+      normalizeAlgorithms: false,
+    ),
   );
 }
 
@@ -39,6 +42,7 @@ TexConversionReport prepareHandwritingTextDetailed(
       report = convertLatexDetailedWithoutPreamble(
         text,
         packages: preamble.packages,
+        normalizeAlgorithms: false,
       );
       return report.output;
     },

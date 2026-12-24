@@ -3,6 +3,7 @@ import 'package:flutter_math_fork/tex.dart';
 import '../tex_packages/tex_package.dart';
 import '../tex_packages/tex_package_engine.dart';
 import '../tex_packages/tex_package_syntax.dart';
+import 'algorithm_latex.dart';
 import 'course_latex.dart';
 import 'derivation_latex.dart';
 import 'derivative_latex.dart';
@@ -922,11 +923,16 @@ String _convertBareTokens(String line, _Conversion? conversion) {
   return out.toString();
 }
 
-String convertLatex(String text, {Iterable<TexPackage> packages = const []}) {
+String convertLatex(
+  String text, {
+  Iterable<TexPackage> packages = const [],
+  bool normalizeAlgorithms = true,
+}) {
   final preamble = extractLatexPreamble(text, basePackages: packages);
   return convertLatexWithoutPreamble(
     preamble.body,
     packages: preamble.packages,
+    normalizeAlgorithms: normalizeAlgorithms,
   );
 }
 
@@ -934,27 +940,50 @@ String convertLatex(String text, {Iterable<TexPackage> packages = const []}) {
 String convertLatexWithoutPreamble(
   String text, {
   Iterable<TexPackage> packages = const [],
+  bool normalizeAlgorithms = true,
 }) => packages.isEmpty
-    ? _convertText(text)
-    : _convertLatexDetailed(text, packages).output;
+    ? _convertText(text, null, normalizeAlgorithms)
+    : _convertLatexDetailed(
+        text,
+        packages,
+        normalizeAlgorithms: normalizeAlgorithms,
+      ).output;
 
 String prepareFormulaForPreview(String formula, {Iterable<TexPackage> packages = const []}) =>
     CompiledTexPackages.compile(packages).prepareFormulaForPreview(formula);
 
-TexConversionReport convertLatexDetailed(String text, {Iterable<TexPackage> packages = const []}) {
+TexConversionReport convertLatexDetailed(
+  String text, {
+  Iterable<TexPackage> packages = const [],
+  bool normalizeAlgorithms = true,
+}) {
   final preamble = extractLatexPreamble(text, basePackages: packages);
-  return _convertLatexDetailed(preamble.body, preamble.packages);
+  return _convertLatexDetailed(
+    preamble.body,
+    preamble.packages,
+    normalizeAlgorithms: normalizeAlgorithms,
+  );
 }
 
 /// Detailed counterpart of [convertLatexWithoutPreamble].
 TexConversionReport convertLatexDetailedWithoutPreamble(
   String text, {
   Iterable<TexPackage> packages = const [],
-}) => _convertLatexDetailed(text, packages);
+  bool normalizeAlgorithms = true,
+}) => _convertLatexDetailed(
+  text,
+  packages,
+  normalizeAlgorithms: normalizeAlgorithms,
+);
 
-TexConversionReport _convertLatexDetailed(String text, Iterable<TexPackage> packages) {
+TexConversionReport _convertLatexDetailed(
+  String text,
+  Iterable<TexPackage> packages, {
+  bool normalizeAlgorithms = true,
+}) {
   final conversion = _Conversion(CompiledTexPackages.compile(packages));
-  return TexConversionReport(output: _convertText(text, conversion),
+  return TexConversionReport(
+      output: _convertText(text, conversion, normalizeAlgorithms),
       diagnostics: conversion.diagnostics, usedCommands: conversion.used,
       formulasConverted: conversion.converted, formulasFallback: conversion.fallback);
 }
@@ -1013,7 +1042,14 @@ class _Conversion {
   }
 }
 
-String _convertText(String text, [_Conversion? conversion]) {
+String _convertText(
+  String text, [
+  _Conversion? conversion,
+  bool normalizeAlgorithms = true,
+]) {
+  if (normalizeAlgorithms) {
+    text = normalizeAlgorithmLatex(text);
+  }
   text = normalizeDocumentLatex(text);
   text = normalizeProseLatex(text);
   final out = StringBuffer();
