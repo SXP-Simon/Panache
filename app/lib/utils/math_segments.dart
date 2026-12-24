@@ -344,7 +344,7 @@ final _spacingArgument = RegExp(
 final _slashRun = RegExp(r'\\+');
 final _controlToken = RegExp(r'[a-zA-Z{}|%&#$_,;:! ]');
 final _rowEnvironment = RegExp(
-  r'\\begin\{(?:equation\*?|aligned|align\*?|alignat\*?|alignedat|gather\*?|gathered|split|multline\*?|flalign\*?|cases\*?|dcases\*?|rcases\*?|[pbBvV]?(?:small)?matrix\*?|d?array|subarray)\}',
+  r'\\begin\{(?:equation\*?|aligned|align\*?|alignat\*?|alignedat|gather\*?|gathered|split|multline(?:d|\*?)|flalign\*?|cases\*?|dcases\*?|rcases\*?|[pbBvV]?(?:small)?matrix\*?|d?array|subarray)\}',
 );
 final _copiedAlignedRow = RegExp(r'(?<!\\)\\{3}[ \t]+&');
 final _copiedSubscript = RegExp(
@@ -544,7 +544,7 @@ MathSegment? _segmentAt(
       return MathSegment(start, verb.end, text.substring(start, verb.end));
     }
   }
-  final enclosure = RegExp(r'^\\(?:boxed|fbox)\s*\{').firstMatch(tail);
+  final enclosure = RegExp(r'^\\(?:A?boxed|fbox)\s*\{').firstMatch(tail);
   if (enclosure != null) return _enclosure(text, start, start + enclosure.end);
   final env = _env.firstMatch(tail);
   if (env != null && env[1] == 'begin') return _environment(text, start, env);

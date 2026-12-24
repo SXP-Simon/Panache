@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../utils/course_latex.dart';
+import '../utils/derivation_latex.dart';
 import '../utils/tensor_latex.dart';
 import 'tex_package.dart';
 import 'tex_package_operators.dart';
@@ -137,6 +138,17 @@ class _Expansion {
       }
       out.write(source.substring(cursor));
       source = out.toString();
+      _budget(source.length);
+    }
+    if (hasDerivationLatexConstruct(source)) {
+      final preNormalized = tryNormalizeDerivationLatex(
+        source,
+        isOverridden: (name) => packages.commandArity(name) != null,
+      );
+      if (preNormalized == null) {
+        _fail('formula_fallback', 'Unsupported derivation or fraction modifier');
+      }
+      source = preNormalized;
       _budget(source.length);
     }
     final expanded = expand(source, 0);

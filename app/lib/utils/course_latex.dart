@@ -1,4 +1,5 @@
 import '../tex_packages/tex_package_syntax.dart';
+import 'derivation_latex.dart';
 import 'derivative_latex.dart';
 import 'physics_latex.dart';
 import 'siunitx_latex.dart';
@@ -930,6 +931,11 @@ String _normalizeCourseLatex(
 }) {
   if (depth > _maxCourseLatexDepth) return source;
   if (depth == 0) {
+    if (hasDerivationLatexConstruct(source)) {
+      final derivation = tryNormalizeDerivationLatex(source);
+      if (derivation == null) return source;
+      source = derivation;
+    }
     source = normalizeTensorLatex(source);
     final hasDerivative = hasDerivativeLatexCommand(source);
     if (!(hasDerivative && tryNormalizeDerivativeLatex(source) == null)) {

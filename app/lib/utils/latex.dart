@@ -4,6 +4,7 @@ import '../tex_packages/tex_package.dart';
 import '../tex_packages/tex_package_engine.dart';
 import '../tex_packages/tex_package_syntax.dart';
 import 'course_latex.dart';
+import 'derivation_latex.dart';
 import 'derivative_latex.dart';
 import 'latex_ast.dart';
 import 'math_segments.dart';
@@ -173,7 +174,13 @@ String? _formula(String source) {
     return null;
   }
   try {
-    var normalized = _escapeTextAmpersands(source);
+    var normalized = source;
+    if (hasDerivationLatexConstruct(normalized)) {
+      final derivation = tryNormalizeDerivationLatex(normalized);
+      if (derivation == null) return null;
+      normalized = derivation;
+    }
+    normalized = _escapeTextAmpersands(normalized);
     normalized = normalized.replaceAllMapped(
       RegExp(
         r'\\(begin|end)\{(equation\*?|align\*?|gather\*?|gathered|split|multline\*?|flalign\*?)\}',
@@ -197,8 +204,13 @@ String? _formula(String source) {
     normalized = normalized
         .replaceAll(r'\begin{Vmatrix}', r'\left\Vert\begin{matrix}')
         .replaceAll(r'\end{Vmatrix}', r'\end{matrix}\right\Vert');
+    final courseNormalized = normalizeCourseLatex(normalized);
+    if (hasDerivationLatexConstruct(courseNormalized) &&
+        tryNormalizeDerivationLatex(courseNormalized) == null) {
+      return null;
+    }
     final tree = TexParser(
-      normalizeCourseLatex(normalized),
+      courseNormalized,
       const TexParserSettings(
         displayMode: true,
         throwOnError: true,
@@ -312,6 +324,26 @@ String _bareLine(
   bool physicsNormalized = false,
 }) {
   if (!withinMathBudget(line)) return line;
+  if (hasDerivationLatexConstruct(line)) {
+    final normalized = tryNormalizeDerivationLatex(
+      line,
+      isOverridden: (name) => conversion?.packages.commandArity(name) != null,
+    );
+    if (normalized == null) return line;
+    if (normalized != line) {
+      final result = _bareLine(
+        normalized,
+        hasNextLine: hasNextLine,
+        conversion: conversion,
+      );
+      if (result == normalized &&
+          (hasDerivationLatexConstruct(normalized) ||
+              normalized.contains(r'\'))) {
+        return line;
+      }
+      return result;
+    }
+  }
   // Keep all physics arguments in view before the generic token scanner.
   if (!physicsNormalized) {
     final hasActivePhysics = hasActivePhysicsLatexCommand(line);
@@ -417,6 +449,7 @@ int _commandArity(String name) {
     'frac',
     'dfrac',
     'tfrac',
+    'cfrac',
     'nicefrac',
     'sfrac',
     'binom',
@@ -822,6 +855,7 @@ String _convertBareTokens(String line, _Conversion? conversion) {
             'frac',
             'dfrac',
             'tfrac',
+            'cfrac',
             'nicefrac',
             'sfrac',
             'sqrt',
