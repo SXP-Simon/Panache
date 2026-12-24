@@ -4,8 +4,10 @@
 
 ### 数学与书写
 
+- **作业模式小数、千分位与数值单位整体断行**：作业笔记排版在行尾换行时将小数、前导小数点数字、严格千分位数字、点号缩写（如 `a.s.`、`i.i.d.`）、度分秒与百分号等紧邻后缀保持为同一单元，并避免将数值与紧随的 SI/工程单位（如 `4.7 kΩ`、`25 °C`、`3.0×10⁸ m/s`、`(9.81±0.02) m/s²`）拆到两行；标准排版模式行为不变。
 - **环路曲面积分、复变基数、几何态射与对角省略号手写补字**：在 `crates/handwriting-core` 的 `LayoutVersion::Fine29` 中为 18 个随包字体高缺失符号（`∯ ∰ ∲ ∳`、`℘ ℜ ℑ ℶ ℷ ℸ`、`∟ ⊿ ⊶ ⊷ ⊸ ⊹ ⋰ ⋱`）提供按主字体笔宽、字高、轴线与斜率绘制的手写补字及潦草变体；工整模式保留悠哉手写体原生 18/18、霞鹜文楷 6/18 与霞鹜漫黑 4/18 可见字形，补齐云烟体等 0/18 缺字字体及随包李国夫手写体；有效旧版精调稿完整保留原有字形与布局键。
 - **定向环路与重积分、扩展冒号定义、对应关系与反对角省略号宏**：在 `normalizeCourseLatex` 中支持 25 个常用无参宏——定向环路与高重积分 `\ointclockwise`/`\varointclockwise`（`∲`）、`\ointctrclockwise`/`\varointctrclockwise`（`∳`）、`\iiiint`（`∬∬`）、`\idotsint`（`∫···∫`），扩展冒号定义与近似 `\coloneq`（`≔`）、`\eqcolon`（`≕`，有意覆盖 `flutter_math_fork` 沿用 `colonequals`/`mathtools` 的 `∹` 映射，如需 `∹` 可继续使用 `\minuscolon`）、`\Coloneqq`/`\Coloneq`（`∷=`）、`\Eqqcolon`/`\Eqcolon`（`=∷`）、`\colonapprox`（`:≈`）、`\Colonapprox`（`∷≈`）、`\colonsim`（`:~`）、`\Colonsim`（`∷~`）（统一采用 `txfonts`/`newtxmath`/`unicode-math` 冒号约定），以及对应关系、冠等、态射与反对角省略号 `\corresponds`/`\wedgeq`（`≙`）、`\veeeq`（`≚`）、`\stareq`（`≛`）、`\eqdef`（`≜`）、`\origof`（`⊶`）、`\imageof`（`⊷`）、`\iddots`/`\adots`（`⋰`）；积分宏按后续是否紧跟 `\limits`/`\nolimits`/上下标保留极限附着与单参 `\overset` 结构，并保护新增宏与课程宏（`\ce`/`\num`/`\si`/`\qty`）不受 `\verb`/`\verb*` 与 `\text`/`\textrm`/`\texttt`/`\mbox`/`\fbox` 等字面文本命令误改写。
+- **过滤字体非 Unicode MacRoman `cmap` 子表**：`FontBook::load` 在交由 `fontdue` 解析前仅针对存在映射冲突（或非 Format 0/6 子表）的混合编码字体剔除非 Unicode 的 `cmap` 编码记录（如 `platform_id=1, encoding_id=0`），修复 `云烟体.ttf`、`华阳手写体.ttf` 等字体将未覆盖的 `Å`（`U+00C5`）、`¬`（`U+00AC`）、`½`（`U+00BD`，见于 `华阳手写体.ttf`）、`É`（`U+00C9`）、`Ö`（`U+00D6`）、`ä`（`U+00E4`）误映射为 `≈`/`¨`/`Ω`/`…`/`÷`/`‰` 而绕过备用字体的缺陷；无冲突字体（如 `李国夫手写体.ttf`）保留原始字节与 `file_hash`，主字体 Unicode `cmap` 已有字符及仅含非 Unicode 记录的传统字体保持原样。
 - **哥特体数学字母与内部备用字库**：支持 `\mathfrak`、`\frak` 与 `yfonts` `\textfrak`（含 52 个大小写哥特体字母及多字母李代数/函子无多余括号的下标排版），并在 `crates/handwriting-core` 中新增基于 KaTeX Fraktur（SIL OFL 1.1）的按需内部子集字库 `PanacheMathFraktur.ttf`（不映射 ASCII、保留主字体原生 `ℭℌℑℜℨ` 覆盖）与多字母哥特体防断词换行支持；含数字、空白、运算符或未转义 `%` 时安全回退源文。
 
 ## v1.28.0 (2026-12-22)
