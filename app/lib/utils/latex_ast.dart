@@ -1235,7 +1235,9 @@ String _styled(StyleNode n, _Child child) {
   final body = _rowParts(n.children, child).join();
   final family = n.optionsDiff.mathFontOptions?.fontFamily;
   if (family == 'AMS') return _blackboard(body);
-  if (family == 'Caligraphic') return calligraphicCapitals(body);
+  if (family == 'Caligraphic' || family == 'Script') {
+    return calligraphicCapitals(body);
+  }
   if (family == 'Fraktur') return frakturLetters(body);
   if (family != null &&
       !{'Main', 'Math', 'SansSerif', 'Typewriter'}.contains(family)) {
@@ -1298,6 +1300,53 @@ String _scripts(GreenNode? sub, GreenNode? sup, _Child child) {
   return '$lower$upper';
 }
 
+GreenNode? _unwrapSingleNode(GreenNode? node) {
+  var current = node;
+  while (current is EquationRowNode && current.children.length == 1) {
+    current = current.children.single;
+  }
+  return current;
+}
+
+bool _isPureLimNode(GreenNode? node) {
+  final raw = _unwrapSingleNode(node);
+  final List<GreenNode?>? children = switch (raw) {
+    StyleNode(:final children) => children,
+    EquationRowNode(:final children) => children,
+    _ => null,
+  };
+  if (children == null) return false;
+  final letters = StringBuffer();
+  for (final item in children) {
+    if (item is! SymbolNode) return false;
+    letters.write(item.symbol);
+  }
+  return letters.toString() == 'lim';
+}
+
+bool _isLimArrowBelow(GreenNode? node) {
+  final raw = _unwrapSingleNode(node);
+  return raw is SymbolNode &&
+      (_symbol(raw.symbol) == '→' || _symbol(raw.symbol) == '←');
+}
+
+bool _isExtendedLimScriptBase(GreenNode? node) {
+  final raw = _unwrapSingleNode(node);
+  if (raw == null) return false;
+  if (raw is AccentNode && raw.label == '¯') return _isPureLimNode(raw.base);
+  if (raw is AccentUnderNode && raw.label == '¯') {
+    return _isPureLimNode(raw.base);
+  }
+  if (raw is UnderNode) {
+    if (_isPureLimNode(raw.base) && _isLimArrowBelow(raw.below)) return true;
+    return _isExtendedLimScriptBase(raw.base);
+  }
+  if (raw is OverNode) {
+    return _isExtendedLimScriptBase(raw.base);
+  }
+  return false;
+}
+
 final _operatorBase = RegExp(
   r'^(?:lim(?:\s+(?:inf|sup))?|liminf|limsup|arg(?:\s+(?:min|max))?|argmin|'
   r'argmax|plim|max|min|sup|inf|det|sin|cos|tan|cot|sec|csc|cosec|tg|ctg|'
@@ -1332,6 +1381,7 @@ bool _isCancelNode(GreenNode? node, String value) => switch (node) {
 
 bool _isUngroupedScriptBase(GreenNode? node, String base) =>
     _uprightLabel(node, base) ||
+    _isExtendedLimScriptBase(node) ||
     _isCancelNode(node, base) ||
     _frakturLabel(node, base) ||
     _isAccentedNode(node) ||
@@ -1346,6 +1396,7 @@ bool _isOperatorNameNode(GreenNode? node) => switch (_unwrapSingle(node)) {
   MultiscriptsNode(:final base) => _isOperatorNameNode(base),
   _ => false,
 };
+
 String _multiscript(MultiscriptsNode n, _Child child) {
   if (n.presub != null || n.presup != null) {
     final base = child(n.base);

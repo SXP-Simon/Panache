@@ -55,6 +55,7 @@ Rust 引擎负责分式、根式、上下标、重音、二维手写表格和纸
 - 正文中的裸成对 `\left...\right`（可含 `\middle`）会连同紧随其后的可选空载组 `{}`、导数撇号 `'` 与最多各一组上下标一并视为同一公式区域受清洗保护；扫描限定在单行内且严格校验 `\left` 词边界与转义，不会因 `\leftarrow`/`\leftrightarrow` 或未闭合 `\left` 越界跳过后续行内公式或代码。
 - 支持 `mathtools` 的定界小矩阵（`psmallmatrix`、`bsmallmatrix`、`Bsmallmatrix`、`vsmallmatrix`、`Vsmallmatrix`）、带可选 `[l|c|r]` 列对齐的星号矩阵（`matrix*`、`pmatrix*`、`bmatrix*`、`Bmatrix*`、`vmatrix*`、`Vmatrix*` 与 `smallmatrix*` 系列）、第二列按文本模式处理的 `cases*`/`dcases*`（支持内嵌 `$...$`/`\(...\)` 与中文条件），以及 `\mathclap`/`\mathllap`/`\mathrlap`；非法列对齐、环境失配与超过两列的 `cases*` 保留源码。
 - 广义分式 `\genfrac{L}{R}{bar}{style}{num}{den}`（支持空线宽默认值、零/正尺寸、0–3 字号样式与常用对称/非对称/单侧定界符）在 `normalizeCourseLatex` 中规范化为等价标准 TeX，手写转写与公式预览均支持勒让德/雅可比符号（如 `\genfrac{(}{)}{}{}{a}{p}`）、第一/二类斯特林数（`{n \brack k}`、`{n \brace k}` 及等价 `\genfrac`，复用 `⟦ bmatrix: ... ⟧`/`⟦ Bmatrix: ... ⟧`/`⟦ vmatrix: ... ⟧`/`⟦ Vmatrix: ... ⟧` 二维手写渲染）与无定界符无分数线堆叠（`{a \atop b}` / `\genfrac{}{}{0pt}{}{a}{b}`，正文为 `⟦ matrix: a ; b ⟧`，上下标内为 `a, b`）。`\genfrac{(}{)}{0pt}{}{n}{k}` 与 `\binom{n}{k}` 仍输出 `C(n, k)`；非法定界符、负数/非法线宽、非法样式、空上下项及字面 `\verb`/`\texttt` 保留原文。
+- `amsmath` 扩展极限算子 `\varliminf`、`\varlimsup`、`\injlim`、`\projlim`、`\varinjlim`、`\varprojlim` 在 `normalizeCourseLatex` 中展开为等价 `\mathop{...}`（同时支持手写转写与 `Math.tex` 预览，其中 `Math.tex` 预览下 `\mathop{...}` 需显式 `\limits` 才将上下标排在上下方；保护 `\verb` 与 `\text*` 字面命令；无外层冗余括号的 `(lim)̲`/`(lim)̄`/`lim_(→)`/`lim_(←)` 保留完整底线/顶线与箭头下标）。`\mathscr{A..Z}` 及公式内直写的 Unicode 花体大写字母（`ℬℰℱℋℐℒℳℛ`）复用随包花体大写字形映射；小写 `\mathscr{a..z}` 仍保留原文回退。
 
 ## 选择数学符号笔形
 

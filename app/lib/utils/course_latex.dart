@@ -770,6 +770,12 @@ String? _zeroArgCourseMacro(String source, String name, int end) =>
       'origof' => '{⊶}',
       'imageof' => '{⊷}',
       'iddots' || 'adots' => '{⋰}',
+      'varliminf' => _wrapLimitOp(source, end, r'\mathop{\underline{\mathrm{lim}}}'),
+      'varlimsup' => _wrapLimitOp(source, end, r'\mathop{\overline{\mathrm{lim}}}'),
+      'injlim' => _wrapLimitOp(source, end, r'\mathop{\mathrm{inj\,lim}}'),
+      'projlim' => _wrapLimitOp(source, end, r'\mathop{\mathrm{proj\,lim}}'),
+      'varinjlim' => _wrapLimitOp(source, end, r'\mathop{\underset{\rightarrow}{\mathrm{lim}}}'),
+      'varprojlim' => _wrapLimitOp(source, end, r'\mathop{\underset{\leftarrow}{\mathrm{lim}}}'),
       'angstrom' => r'{\mathrm{Å}}',
       'celsius' || 'textcelsius' => r'{\degree\mathrm{C}}',
       'fahrenheit' || 'textfahrenheit' => r'{\degree\mathrm{F}}',
@@ -787,6 +793,12 @@ String? _zeroArgCourseMacro(String source, String name, int end) =>
       'Colon' => r'{\dblcolon}',
       _ => null,
     };
+
+String _wrapLimitOp(String source, int end, String op) =>
+    _limitsAfterOp.matchAsPrefix(source, end) != null ||
+            _scriptAfterOp.matchAsPrefix(source, end) != null
+        ? op
+        : '{$op}';
 
 final _genfracSizePattern = RegExp(
   r'^([+-]?(?:\d+(?:\.\d*)?|\.\d+))[ ]*(pt|pc|in|bp|cm|mm|dd|cc|sp|em|ex|px)$',
