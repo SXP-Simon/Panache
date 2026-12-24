@@ -42,10 +42,18 @@ pub(super) fn split_options(source: &str) -> Option<Vec<&str>> {
 fn component_name(name: &str) -> Option<&'static str> {
     Some(match name {
         "R" | "resistor" => "R",
+        "vR" | "variable resistor" => "vR",
         "C" | "capacitor" => "C",
+        "vC" | "variable capacitor" => "vC",
         "L" | "inductor" => "L",
         "V" | "vsource" => "V",
         "I" | "isource" => "I",
+        "cV" | "cvsource" | "controlled voltage source" | "american controlled voltage source" => {
+            "cV"
+        }
+        "cI" | "cisource" | "controlled current source" | "american controlled current source" => {
+            "cI"
+        }
         "sV" | "sinusoidal voltage source" => "sV",
         "ammeter" => "ammeter",
         "voltmeter" => "voltmeter",
@@ -108,8 +116,12 @@ impl Component {
         if matches!(kind, "ammeter" | "voltmeter")
             && !matches!(
                 label_syntax,
-                LabelSyntax::Meters | LabelSyntax::Combined | LabelSyntax::ShapesAndCoordinates
+                LabelSyntax::Meters | LabelSyntax::Combined | LabelSyntax::ExtendedCircuit
             )
+        {
+            return None;
+        }
+        if matches!(kind, "vR" | "vC" | "cV" | "cI") && label_syntax != LabelSyntax::ExtendedCircuit
         {
             return None;
         }
@@ -170,7 +182,7 @@ impl<'a> PendingLabel<'a> {
     }
 
     fn resolve(self, component: &str) -> Label {
-        let voltage_direction = if matches!(component, "V" | "sV" | "battery1") {
+        let voltage_direction = if matches!(component, "V" | "cV" | "sV" | "battery1") {
             1.
         } else {
             -1.

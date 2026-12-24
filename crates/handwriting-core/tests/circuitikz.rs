@@ -13,12 +13,13 @@ fn shared_circuit_fixtures_are_atomic() {
         assert_eq!(circuit::parse(source).is_some(), valid, "{}", case["id"]);
         if valid {
             let expected: &[&str] = match case["id"].as_str().unwrap() {
-                "school-parabola" | "flowchart-maximum" => &[],
+                "school-parabola" | "flowchart-maximum" | "flowchart-named-nodes" => &[],
                 "rc-lowpass" | "named-relative" | "component-shorthand" => &["C", "R", "V"],
                 "rlc-ac" => &["C", "L", "R", "sV"],
                 "parallel-current" => &["C", "I", "R"],
                 "switch-capacitor" => &["C", "R", "battery1", "switch"],
                 "voltmeter-ammeter" => &["R", "ammeter", "battery1", "switch", "voltmeter"],
+                "dependent-source-amplifier" => &["cI", "cV", "vC", "vR"],
                 "diode-bridge" => &["D", "D", "D", "D", "R"],
                 "orthogonal-ports" | "unit-labels" => &["C", "R"],
                 "reverse-led" => &["R", "led"],
@@ -26,6 +27,23 @@ fn shared_circuit_fixtures_are_atomic() {
                 _ => panic!("new fixture requires semantic assertion"),
             };
             let circuit = circuit::parse(source).unwrap();
+            if case["id"] == "dependent-source-amplifier" {
+                assert!(circuit.american);
+                assert!(circuit.extended_nodes && circuit.positioned_nodes);
+                assert_eq!(circuit.decorations.len(), 1);
+                assert_eq!(circuit.decorations[0].point, circuit::Point(6., 3.));
+                assert_eq!(circuit.decorations[0].kind, "above");
+            }
+            if case["id"] == "flowchart-named-nodes" {
+                assert!(circuit.flowchart && circuit.extended_nodes && circuit.positioned_nodes);
+                assert_eq!(circuit.decorations.len(), 3);
+                assert_eq!(circuit.segments.len(), 2);
+                assert!(circuit.segments.iter().all(|edge| edge.end_arrow));
+                assert_eq!(circuit.segments[0].start, circuit::Point(0., 0.));
+                assert_eq!(circuit.segments[0].end, circuit::Point(0., -2.5));
+                assert_eq!(circuit.segments[1].start, circuit::Point(0., -2.5));
+                assert_eq!(circuit.segments[1].end, circuit::Point(0., -5.));
+            }
             if case["id"] == "flowchart-maximum" {
                 assert!(circuit.flowchart);
                 assert_eq!(circuit.segments.len(), 6);
@@ -132,9 +150,27 @@ fn invalid_or_over_budget_plots_reject_the_whole_drawing() {
         r"\draw[domain=-2:2] plot (\x,{1 2});",
         r"\draw[domain=-2:2] plot (\x,{1++2});",
         r"\draw[domain=-2:2] plot (\x,{1+});",
-        r"\draw[domain=-2:2] plot (\x,{\x^3});",
-        r"\draw[domain=-2:2] plot (\x,{\x+\x});",
-        r"\draw[domain=-2:2] plot (\x,{sin(\x)});",
+        r"\draw[domain=-2:2] plot (\x,{1/\x});",
+        r"\draw[domain=-2:2] plot (\x,{1/\x^2});",
+        r"\draw[domain=-2:2] plot (\x,{\x^-2});",
+        r"\draw[domain=0:1] plot (\x,{0.001/(\x-0.3)^2});",
+        r"\draw[domain=0:1] plot (\x,{0.01/abs(\x-0.3)});",
+        r"\draw[domain=0:1] plot (\x,{ln((\x-0.3)^2)});",
+        r"\draw[domain=0:1] plot (\x,{0.001*abs(\x-0.3)^-1});",
+        r"\draw[domain=-2:2] plot (\x,{tan(\x)});",
+        r"\draw[domain=0:0.5] plot (\x,{tan(1.5+0.072*exp(-(900*(\x-0.0039))^2))});",
+        r"\draw[domain=0:25] plot (\x,{sin(20*\x)});",
+        r"\draw[domain=-1:2] plot (\x,{ln(\x)});",
+        r"\draw[domain=0:2] plot (\x,{ln(\x)});",
+        r"\draw[domain=0.5:2] plot (\x,{ln(\x r)});",
+        r"\draw[domain=-1:2] plot (\x,{sqrt(\x)});",
+        r"\draw[domain=0:360] plot (\x,{sin(\x)});",
+        r"\draw[domain=\x:2] plot (\x,{\x});",
+        r"\draw[domain=-2:2] plot (\x,{\x^0.5});",
+        r"\draw[domain=-2:2] plot (\x,{(\x-0.5)^-1});",
+        r"\draw[domain=-2:2] plot (\x,{1e3});",
+        r"\draw[dashed] (0,0) to[R] (2,0);",
+        r"\draw[dashed, ->, domain=0:1] plot (\x,{\x});",
         r"\draw[domain=-2:2] plot (\y,{\x});",
         r"\draw[domain=-2:2] plot (\x,{500*\x^2});",
         // The peak exceeds 1000 although every regular sample is in range.
@@ -249,6 +285,61 @@ fn plot_coordinates_rectangle_and_circle_parse_with_strict_bounds() {
     }
     let nodes = text::parse(&env(r"\draw (0,0) circle (1cm);"));
     assert!(!matches!(nodes.as_slice(), [Node::Circuit(_)]));
+}
+
+#[test]
+fn elementary_functions_and_dashed_paths_sample_and_preserve_poles() {
+    use circuit::{DashStyle, Point};
+    let graph = circuit::parse(&env(r"\draw[domain=-pi:pi] plot (\x,{sin(\x)});
+        \draw[dashed, domain=-pi:pi] plot (\x,{cos(\x r)});
+        \draw[domain=-1:2, densely dashed] plot (\x,{exp(-\x)});
+        \draw[domain=0.5:3] plot (\x,{e^-\x^2});
+        \draw[domain=0.5:3] plot (\x,{ln(\x)});
+        \draw[domain=-1:1] plot (\x,{sqrt(1-\x^2)});
+        \draw[domain=0.5:4] plot (\x,{1/\x});
+        \draw[domain=-2:2] plot (\x,{-\x^2 + abs(\x)});
+        \draw[dashed] (1,0) -- (1,1);
+        \draw[densely dashed, ->] (0,0) -- (2,0);"))
+    .unwrap();
+    assert_eq!(graph.plots.len(), 8);
+    assert_eq!(
+        graph.plot_dashes,
+        vec![
+            DashStyle::Solid,
+            DashStyle::Dashed,
+            DashStyle::DenselyDashed,
+            DashStyle::Solid,
+            DashStyle::Solid,
+            DashStyle::Solid,
+            DashStyle::Solid,
+            DashStyle::Solid,
+        ]
+    );
+    assert!(graph.plots[0].contains(&Point(0., 0.)));
+    assert!((graph.plots[1][0].1 + 1.).abs() < 1e-4);
+    assert!((graph.plots[3][0].1 - (-0.25f32).exp()).abs() < 1e-4);
+    assert!((graph.plots[4][0].1 - 0.5f32.ln()).abs() < 1e-4);
+    assert!((graph.plots[5][0].1).abs() < 1e-5);
+    assert!((graph.plots[6][0].1 - 2.).abs() < 1e-4);
+    assert!((graph.plots[7][0].1 + 2.).abs() < 1e-4);
+    assert_eq!(graph.segments.len(), 2);
+    assert_eq!(graph.segments[0].dash, DashStyle::Dashed);
+    assert!(!graph.segments[0].end_arrow);
+    assert_eq!(graph.segments[1].dash, DashStyle::DenselyDashed);
+    assert!(graph.segments[1].end_arrow);
+    assert!(circuit::parse(&env(r"\draw[domain=0:2] plot (\x,{0.2/(\x^2-2*\x+1.05)});")).is_some());
+    assert!(
+        circuit::parse(&env(
+            r"\draw[domain=0.5:1] plot (\x,{sin(cos(tan(exp(ln(\x)))))});"
+        ))
+        .is_some()
+    );
+    assert!(
+        circuit::parse(&env(
+            r"[flowchart]\draw (0,0) node[rectangle]{A};\draw (4,0) node[rectangle]{B};\draw[dashed, ->] (0,0) -- (4,0);"
+        ))
+        .is_some_and(|c| c.segments[0].dash == DashStyle::Dashed && c.segments[0].end_arrow)
+    );
 }
 
 #[test]

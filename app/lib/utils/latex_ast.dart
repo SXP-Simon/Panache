@@ -210,11 +210,22 @@ List<String> _rowParts(List<GreenNode?> items, _Child child) {
   return parts;
 }
 
+bool _frakturLabel(GreenNode? node, String text) {
+  if (node is EquationRowNode && node.children.length == 1) {
+    return _frakturLabel(node.children.single, text);
+  }
+  if (node is! StyleNode || text.isEmpty || !text.runes.every(isFrakturRune)) {
+    return false;
+  }
+  return node.optionsDiff.mathFontOptions?.fontFamily == 'Fraktur';
+}
+
 String _styled(StyleNode n, _Child child) {
   final body = _rowParts(n.children, child).join();
   final family = n.optionsDiff.mathFontOptions?.fontFamily;
   if (family == 'AMS') return _blackboard(body);
   if (family == 'Caligraphic') return calligraphicCapitals(body);
+  if (family == 'Fraktur') return frakturLetters(body);
   if (family != null &&
       !{'Main', 'Math', 'SansSerif', 'Typewriter'}.contains(family)) {
     throw const FormatException('Unsupported math font');
@@ -263,6 +274,7 @@ String _multiscript(MultiscriptsNode n, _Child child) {
   final base = child(n.base);
   final ungrouped =
       _uprightLabel(n.base, base) ||
+      _frakturLabel(n.base, base) ||
       RegExp(
         r'^(?:lim|liminf|limsup|max|min|sup|inf|det|sin|cos|tan|cot|sec|csc|'
         r'arcsin|arccos|arctan|sinh|cosh|tanh|coth|exp|log|ln|lg|arg|deg|dim|'

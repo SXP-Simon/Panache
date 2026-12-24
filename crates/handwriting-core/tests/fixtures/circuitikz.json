@@ -113,5 +113,25 @@
     "id": "unclosed-environment",
     "valid": false,
     "source": "\\begin{circuitikz}\n\\draw (0,0) to[R] (3,0);"
+  },
+  {
+    "id": "dependent-source-amplifier",
+    "valid": true,
+    "source": "\\begin{circuitikz}[american]\n\\draw (0,0) to[vR,l=$R_p$] (3,0) to[cV,l=$\\mu U_1$] (3,3) to[vC,l=$C_v$] (0,3) -- (0,0);\n\\draw (3,3) -- (6,3) to[cI,l=$\\beta I_b$,*-*] (6,0) -- (3,0);\n\\node[above] at (6,3) {$U_o$};\n\\end{circuitikz}"
+  },
+  {
+    "id": "flowchart-named-nodes",
+    "valid": true,
+    "source": "\\begin{circuitikz}[flowchart]\n\\node[ellipse] (start) at (0,0) {开始};\n\\node[rectangle] (step) at (0,-2.5) {计算 y = x+1};\n\\node[diamond] (check) at (0,-5) {y ≥ 0};\n\\draw[->] (start) -- (step);\n\\draw[->] (step) -- (check);\n\\end{circuitikz}"
+  },
+  {
+    "id": "duplicate-node-name",
+    "valid": false,
+    "source": "\\begin{circuitikz}[flowchart]\n\\node[ellipse] (dup) at (0,0) {A};\n\\node[rectangle] (dup) at (0,-2) {B};\n\\end{circuitikz}"
+  },
+  {
+    "id": "standalone-midway-node",
+    "valid": false,
+    "source": "\\begin{circuitikz}\n\\node[midway] at (0,0) {x};\n\\draw (0,0) -- (2,0);\n\\end{circuitikz}"
   }
 ]
