@@ -112,6 +112,13 @@ fn rendered_characters(source: &str) -> Vec<char> {
                     collect(above, chars);
                     collect(below, chars);
                 }
+                Node::EvalBar {
+                    body, lower, upper, ..
+                } => {
+                    collect(body, chars);
+                    collect(lower, chars);
+                    collect(upper, chars);
+                }
                 Node::HorizontalBrace { body, label, .. } => {
                     collect(body, chars);
                     collect(label, chars);
@@ -149,6 +156,7 @@ fn rendered_characters(source: &str) -> Vec<char> {
                 text::circuit::LabelSyntax::Legacy,
                 text::SlashScripts::Legacy,
                 text::RootSyntax::Legacy,
+                text::EvalSyntax::Legacy,
             ),
             &mut chars,
         );

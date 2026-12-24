@@ -53,6 +53,8 @@
 
 - **任意根指数与幂乘根式辨析**：新增 `⟦ root: body ; index=... ⟧` 结构语法（复用现有 `Node::Radical`），修复 `\sqrt[k]{|a_k|}`、`\sqrt[n+1]{x_n}`、`\sqrt[2k]{a}`、`\sqrt[p]{...}` 根指数脱落、拆裂或抛错暴露源码的问题；同时在 Rust `radical_prefix` 增加前驱基底保护并在 Dart 转换中隔开前驱基底与 Unicode 根指数，彻底修复 `$x^3\sqrt{x}$` 幂次被误吞成立方根 `$x\sqrt[3]{x}$` 及 `$a^2\sqrt[3]{b}$` 误变为 `a²³√(b)` 的算式篡改，并通过 `LayoutVersion::Fine29` 保留既有精细编辑草稿的回放键。
 
+- **定积分与导数求值竖线（牛顿-莱布尼茨记号）**：新增 `Node::EvalBar` 及 `⟦ eval: ... ; lower=... ; upper=... ⟧` / `⟦ eval[double]: ... ⟧` 结构语法，将 `\left. ... \right|_a^b`、`\right\|_1^e`、`\evalat{...}{...}{...}` 与 `F(x)\Big|_a^b` 等求值竖线渲染为随被求值式自适应拉伸的手绘单/双竖线并对齐上下限（消除 `((x³)/(3)|)₀¹` 硬套括号与短竖线塌缩），并通过 `LayoutVersion::Fine29` 隔离既有 `fine_edits` 回放键。
+
 ## v1.28.0 (2026-12-22)
 
 ### 新手引导与实拍纸体验

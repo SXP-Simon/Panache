@@ -19,6 +19,12 @@ pub enum Node {
         above: Vec<Node>,
         below: Vec<Node>,
     },
+    EvalBar {
+        body: Vec<Node>,
+        lower: Vec<Node>,
+        upper: Vec<Node>,
+        double: bool,
+    },
     HorizontalBrace {
         over: bool,
         body: Vec<Node>,
@@ -85,6 +91,12 @@ pub(crate) fn is_cjk_prose_char(c: char) -> bool {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RootSyntax {
+    Legacy,
+    General,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EvalSyntax {
     Legacy,
     General,
 }
@@ -161,7 +173,7 @@ pub(crate) fn normalize_for_layout(
                         continue;
                     }
                     if end < chars.len()
-                        && table::parse(content, 0, SlashScripts::Symmetric, RootSyntax::General)
+                        && table::parse(content, 0, SlashScripts::Symmetric, RootSyntax::General, EvalSyntax::General)
                             .is_some()
                     {
                         return line.to_owned();
@@ -184,23 +196,25 @@ pub(crate) fn normalize_for_layout(
 }
 
 pub fn parse(text: &str) -> Vec<Node> {
-    parse_with_syntax(text, SlashScripts::Symmetric, RootSyntax::General)
+    parse_with_syntax(text, SlashScripts::Symmetric, RootSyntax::General, EvalSyntax::General)
 }
 
 pub(crate) fn parse_with_slash_scripts(text: &str, slash_scripts: SlashScripts) -> Vec<Node> {
-    parse_with_syntax(text, slash_scripts, RootSyntax::General)
+    parse_with_syntax(text, slash_scripts, RootSyntax::General, EvalSyntax::General)
 }
 
 pub(crate) fn parse_with_syntax(
     text: &str,
     slash_scripts: SlashScripts,
     root_syntax: RootSyntax,
+    eval_syntax: EvalSyntax,
 ) -> Vec<Node> {
     parse_with_literal_frames(
         text,
         circuit::LabelSyntax::ExtendedCircuit,
         slash_scripts,
         root_syntax,
+        eval_syntax,
     )
 }
 
@@ -214,6 +228,9 @@ pub(crate) fn contains_box(nodes: &[Node]) -> bool {
         Node::Stack { base, above, below } => {
             contains_box(base) || contains_box(above) || contains_box(below)
         }
+        Node::EvalBar {
+            body, lower, upper, ..
+        } => contains_box(body) || contains_box(lower) || contains_box(upper),
         Node::HorizontalBrace { body, label, .. } => contains_box(body) || contains_box(label),
         Node::Table(table) => table.rows.iter().flatten().any(|cell| contains_box(cell)),
         Node::Circuit(circuit) => circuit
@@ -254,9 +271,10 @@ pub(crate) fn parse_with_literal_frames(
     syntax: circuit::LabelSyntax,
     slash_scripts: SlashScripts,
     root_syntax: RootSyntax,
+    eval_syntax: EvalSyntax,
 ) -> Vec<Node> {
     literal::parse(text, |masked| {
-        parse_with_circuit_labels(masked, syntax, slash_scripts, root_syntax)
+        parse_with_circuit_labels(masked, syntax, slash_scripts, root_syntax, eval_syntax)
     })
 }
 
@@ -265,13 +283,14 @@ pub(crate) fn parse_with_circuit_labels(
     syntax: circuit::LabelSyntax,
     slash_scripts: SlashScripts,
     root_syntax: RootSyntax,
+    eval_syntax: EvalSyntax,
 ) -> Vec<Node> {
-    if let Some(nodes) = circuit::document(text, syntax, slash_scripts, root_syntax) {
+    if let Some(nodes) = circuit::document(text, syntax, slash_scripts, root_syntax, eval_syntax) {
         return nodes;
     }
     let spans = crate::inline_document::image_payloads_legacy(text);
     if spans.is_empty() {
-        return parse_document(text, slash_scripts, root_syntax);
+        return parse_document(text, slash_scripts, root_syntax, eval_syntax);
     }
     // 2026-10-16：先用短标记替换图片，避免 base64 进入公式字符和括号索引数组。
     let mut compact = String::new();
@@ -315,6 +334,13 @@ pub(crate) fn parse_with_circuit_labels(
                     restore(above, images);
                     restore(below, images);
                 }
+                Node::EvalBar {
+                    body, lower, upper, ..
+                } => {
+                    restore(body, images);
+                    restore(lower, images);
+                    restore(upper, images);
+                }
                 Node::HorizontalBrace { body, label, .. } => {
                     restore(body, images);
                     restore(label, images);
@@ -330,11 +356,11 @@ pub(crate) fn parse_with_circuit_labels(
             }
         }
     }
-    let mut nodes = parse_document(&compact, slash_scripts, root_syntax);
+    let mut nodes = parse_document(&compact, slash_scripts, root_syntax, eval_syntax);
     restore(&mut nodes, &images);
     nodes
 }
-fn parse_document(text: &str, slash_scripts: SlashScripts, root_syntax: RootSyntax) -> Vec<Node> {
+fn parse_document(text: &str, slash_scripts: SlashScripts, root_syntax: RootSyntax, eval_syntax: EvalSyntax) -> Vec<Node> {
     let mut out = Vec::new();
     let mut fenced: Option<(char, usize)> = None;
     for (i, line) in text.split('\n').enumerate() {
@@ -377,9 +403,10 @@ fn parse_document(text: &str, slash_scripts: SlashScripts, root_syntax: RootSynt
                 0,
                 slash_scripts,
                 root_syntax,
+                eval_syntax,
             ));
         } else {
-            out.extend(parse_inline(line, 0, slash_scripts, root_syntax));
+            out.extend(parse_inline(line, 0, slash_scripts, root_syntax, eval_syntax));
         }
     }
     // 边界分页标记不产生空白页。
@@ -509,12 +536,14 @@ fn nodes(
     depth: usize,
     slash_scripts: SlashScripts,
     root_syntax: RootSyntax,
+    eval_syntax: EvalSyntax,
 ) -> Vec<Node> {
     parse_inline(
         &cs.iter().collect::<String>(),
         depth + 1,
         slash_scripts,
         root_syntax,
+        eval_syntax,
     )
 }
 fn slash_possible_starts(cs: &[char], pairs: &[Option<usize>]) -> Vec<bool> {
@@ -571,6 +600,7 @@ fn parse_inline(
     depth: usize,
     slash_scripts: SlashScripts,
     root_syntax: RootSyntax,
+    eval_syntax: EvalSyntax,
 ) -> Vec<Node> {
     let cs: Vec<_> = s.chars().collect();
     if depth > 24 {
@@ -606,10 +636,10 @@ fn parse_inline(
                 let content = &cs[i + 1..end];
                 let node = match structured::header(content) {
                     Some((header, fields)) => {
-                        structured::parse(header, fields, depth, slash_scripts, root_syntax)
+                        structured::parse(header, fields, depth, slash_scripts, root_syntax, eval_syntax)
                     }
                     None => {
-                        table::parse(content, depth, slash_scripts, root_syntax).map(Node::Table)
+                        table::parse(content, depth, slash_scripts, root_syntax, eval_syntax).map(Node::Table)
                     }
                 };
                 if let Some(node) = node {
@@ -646,7 +676,7 @@ fn parse_inline(
             }
         }
         if let Some((radical, end)) =
-            math::radical(&cs, &pairs, i, depth, slash_scripts, root_syntax)
+            math::radical(&cs, &pairs, i, depth, slash_scripts, root_syntax, eval_syntax)
         {
             out.push(radical);
             i = end;
@@ -663,14 +693,14 @@ fn parse_inline(
         {
             if slash_possible.as_ref().is_some_and(|p| p[i])
                 && let Some((fraction, next)) =
-                    math::slash_fraction(&cs, &pairs, i, depth, slash_scripts, root_syntax)
+                    math::slash_fraction(&cs, &pairs, i, depth, slash_scripts, root_syntax, eval_syntax)
             {
                 out.push(fraction);
                 i = next;
                 continue;
             }
             out.push(Node::Accent(
-                nodes(&cs[i + 1..end], depth, slash_scripts, root_syntax),
+                nodes(&cs[i + 1..end], depth, slash_scripts, root_syntax, eval_syntax),
                 cs[end + 1],
             ));
             i = end + 2;
@@ -690,7 +720,7 @@ fn parse_inline(
             let (part, upper, end) = if explicit {
                 let end = pairs[i + 1].unwrap();
                 (
-                    nodes(&cs[i + 2..end], depth, slash_scripts, root_syntax),
+                    nodes(&cs[i + 2..end], depth, slash_scripts, root_syntax, eval_syntax),
                     cs[i] == '^',
                     end + 1,
                 )
@@ -735,7 +765,7 @@ fn parse_inline(
         }
         if slash_possible.as_ref().is_none_or(|p| p[i])
             && let Some((fraction, end)) =
-                math::slash_fraction(&cs, &pairs, i, depth, slash_scripts, root_syntax)
+                math::slash_fraction(&cs, &pairs, i, depth, slash_scripts, root_syntax, eval_syntax)
         {
             out.push(fraction);
             i = end;

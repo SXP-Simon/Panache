@@ -71,6 +71,7 @@ pub(crate) fn is_prime_script_base(node: &Node) -> bool {
             | Node::Boxed { .. }
             | Node::Stack { .. }
             | Node::HorizontalBrace { .. }
+            | Node::EvalBar { .. }
     )
 }
 

@@ -1,5 +1,5 @@
 //! 行内根式与分式。识别失败时由调用方按原位置继续匹配。
-use super::{Node, RootSyntax, SlashScripts, nodes, script_char, token};
+use super::{EvalSyntax, Node, RootSyntax, SlashScripts, nodes, script_char, token};
 
 pub(super) fn radical(
     chars: &[char],
@@ -8,16 +8,30 @@ pub(super) fn radical(
     depth: usize,
     slash_scripts: SlashScripts,
     root_syntax: RootSyntax,
+    eval_syntax: EvalSyntax,
 ) -> Option<(Node, usize)> {
-    let (index, after_sign) =
-        radical_prefix(chars, pairs, start, depth, slash_scripts, root_syntax)?;
+    let (index, after_sign) = radical_prefix(
+        chars,
+        pairs,
+        start,
+        depth,
+        slash_scripts,
+        root_syntax,
+        eval_syntax,
+    )?;
     let body = skip_spaces(chars, after_sign);
     if matches!(chars.get(body), Some('(' | '{'))
         && let Some(close) = pairs[body]
     {
         return Some((
             Node::Radical(
-                nodes(&chars[body + 1..close], depth, slash_scripts, root_syntax),
+                nodes(
+                    &chars[body + 1..close],
+                    depth,
+                    slash_scripts,
+                    root_syntax,
+                    eval_syntax,
+                ),
                 index,
             ),
             close + 1,
@@ -33,7 +47,7 @@ pub(super) fn radical(
     let end = body + count;
     Some((
         Node::Radical(
-            nodes(&chars[body..end], depth, slash_scripts, root_syntax),
+            nodes(&chars[body..end], depth, slash_scripts, root_syntax, eval_syntax),
             index,
         ),
         end,
@@ -47,6 +61,7 @@ fn radical_prefix(
     depth: usize,
     slash_scripts: SlashScripts,
     root_syntax: RootSyntax,
+    eval_syntax: EvalSyntax,
 ) -> Option<(Vec<Node>, usize)> {
     let root_digits = match root_syntax {
         RootSyntax::Legacy => "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ",
@@ -71,6 +86,7 @@ fn radical_prefix(
                         depth,
                         slash_scripts,
                         root_syntax,
+                        eval_syntax,
                     ),
                     close + 1,
                 ));
@@ -141,6 +157,7 @@ pub(super) fn slash_fraction(
     depth: usize,
     slash_scripts: SlashScripts,
     root_syntax: RootSyntax,
+    eval_syntax: EvalSyntax,
 ) -> Option<(Node, usize)> {
     if slash_scripts == SlashScripts::Symmetric {
         return symmetric_slash_fraction(chars, pairs, start, depth);
@@ -182,8 +199,8 @@ pub(super) fn slash_fraction(
     }
     Some((
         Node::Fraction(
-            nodes(numerator, depth, slash_scripts, root_syntax),
-            nodes(denominator, depth, slash_scripts, root_syntax),
+            nodes(numerator, depth, slash_scripts, root_syntax, eval_syntax),
+            nodes(denominator, depth, slash_scripts, root_syntax, eval_syntax),
         ),
         end,
     ))
@@ -299,8 +316,20 @@ fn symmetric_slash_fraction(
     }
     Some((
         Node::Fraction(
-            nodes(numerator, depth, SlashScripts::Symmetric, RootSyntax::General),
-            nodes(denominator, depth, SlashScripts::Symmetric, RootSyntax::General),
+            nodes(
+                numerator,
+                depth,
+                SlashScripts::Symmetric,
+                RootSyntax::General,
+                EvalSyntax::General,
+            ),
+            nodes(
+                denominator,
+                depth,
+                SlashScripts::Symmetric,
+                RootSyntax::General,
+                EvalSyntax::General,
+            ),
         ),
         end,
     ))

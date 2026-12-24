@@ -141,6 +141,7 @@ pub(super) struct Glyphs<'a> {
     pub(super) tall_delimiters: bool,
     pub(super) slash_scripts: crate::text::SlashScripts,
     pub(super) root_syntax: crate::text::RootSyntax,
+    pub(super) eval_syntax: crate::text::EvalSyntax,
 }
 type Path = (Vec<(i32, i32)>, i32);
 pub(super) type PositionedGlyph = (Glyph, i32, i32);
@@ -177,6 +178,7 @@ impl<'a> Glyphs<'a> {
             tall_delimiters: true,
             slash_scripts: crate::text::SlashScripts::Symmetric,
             root_syntax: crate::text::RootSyntax::General,
+            eval_syntax: crate::text::EvalSyntax::General,
         }
     }
     pub(super) fn legacy_mask(&self) -> bool {
@@ -417,6 +419,12 @@ impl<'a> Glyphs<'a> {
             Node::Arrow(arrow) => self.annotated_arrow(arrow, size, depth),
             Node::Boxed { body, style } => self.boxed(body, *style, size, depth),
             Node::Stack { base, above, below } => self.stack(base, above, below, size, depth),
+            Node::EvalBar {
+                body,
+                lower,
+                upper,
+                double,
+            } => self.eval_bar(body, lower, upper, *double, size, depth),
             Node::HorizontalBrace { over, body, label } => {
                 self.horizontal_brace(*over, body, label, size, depth)
             }

@@ -533,6 +533,7 @@ fn render_planes(
             label_syntax,
             edition.slash_scripts(),
             edition.root_syntax(),
+            edition.eval_syntax(),
         )
     } else {
         text::parse_with_circuit_labels(
@@ -540,6 +541,7 @@ fn render_planes(
             label_syntax,
             edition.slash_scripts(),
             edition.root_syntax(),
+            edition.eval_syntax(),
         )
     };
     let source = p
@@ -586,6 +588,7 @@ fn render_planes(
     glyphs.tall_delimiters = tall_delimiters;
     glyphs.slash_scripts = edition.slash_scripts();
     glyphs.root_syntax = edition.root_syntax();
+    glyphs.eval_syntax = edition.eval_syntax();
     let canvas = if transparent {
         std::mem::take(&mut background)
     } else {

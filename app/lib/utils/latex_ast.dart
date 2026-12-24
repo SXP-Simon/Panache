@@ -173,7 +173,8 @@ String groupDivisionOperand(String source, int start, int end, String value) {
 bool _structuredOperand(GreenNode? node, String value) => switch (node) {
   FracNode() || SqrtNode() => true,
   MultiscriptsNode() =>
-    value.contains('^(') ||
+    value.startsWith('⟦ eval') ||
+        value.contains('^(') ||
         value.contains('_(') ||
         _structuredOperand(node.base, value),
   EquationRowNode() when node.children.length == 1 => _structuredOperand(
@@ -243,8 +244,175 @@ bool _isIndexedUnicodeRadical(GreenNode? node, String value) {
       _unicodeIndexedRadicalStart.hasMatch(value);
 }
 
+String _buildEvalProtocol(
+  String body, {
+  String lower = '',
+  String upper = '',
+  bool doubleBar = false,
+}) {
+  final trimmedBody = body.trim();
+  final trimmedLower = lower.trim();
+  final trimmedUpper = upper.trim();
+  if (trimmedBody.isEmpty || (trimmedLower.isEmpty && trimmedUpper.isEmpty)) {
+    throw const FormatException('Invalid evaluation bar');
+  }
+  if (RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(trimmedBody) ||
+      RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(trimmedLower) ||
+      RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(trimmedUpper)) {
+    throw const FormatException('Control character in evaluation bar');
+  }
+  final head = doubleBar ? 'eval[double]' : 'eval';
+  final buf = StringBuffer('$head: ${_encodeStructuredField(trimmedBody)}');
+  if (trimmedLower.isNotEmpty) {
+    buf.write(' ; lower=${_encodeStructuredField(trimmedLower)}');
+  }
+  if (trimmedUpper.isNotEmpty) {
+    buf.write(' ; upper=${_encodeStructuredField(trimmedUpper)}');
+  }
+  final fields = buf.toString();
+  if (fields.length > 16000) {
+    throw const FormatException('Evaluation bar exceeds protocol limit');
+  }
+  return '⟦ $fields ⟧';
+}
+
+GreenNode? _unwrapSingleRow(GreenNode? node) {
+  while (node is EquationRowNode && node.children.length == 1) {
+    node = node.children.single;
+  }
+  return node;
+}
+
+SymbolNode? _sizedBarSymbol(GreenNode? node) {
+  final unwrapped = _unwrapSingleRow(node);
+  if (unwrapped is! SymbolNode) return null;
+  final sym = _symbol(unwrapped.symbol);
+  if (sym != '|' && sym != '||') return null;
+  final family = unwrapped.overrideFont?.fontFamily;
+  return (family != null && family.startsWith('Size')) ? unwrapped : null;
+}
+
+(MultiscriptsNode, SymbolNode)? _sizedEvalBarScript(GreenNode? node) {
+  final unwrapped = _unwrapSingleRow(node);
+  if (unwrapped is! MultiscriptsNode) return null;
+  if (unwrapped.presub != null || unwrapped.presup != null) return null;
+  if (unwrapped.sub == null && unwrapped.sup == null) return null;
+  final sym = _sizedBarSymbol(unwrapped.base);
+  if (sym == null) return null;
+  if (sym.overrideAtomType == AtomType.open ||
+      sym.overrideAtomType == AtomType.rel) {
+    return null;
+  }
+  return (unwrapped, sym);
+}
+
+const _evalBoundaryTokens = {
+  '=',
+  '≠',
+  '<',
+  '>',
+  '≤',
+  '≥',
+  '≈',
+  '≡',
+  '~',
+  '⊂',
+  '⊆',
+  '⊃',
+  '⊇',
+  '∈',
+  '∉',
+  '→',
+  '←',
+  '↔',
+  '⇒',
+  '⇐',
+  '⇔',
+  ',',
+  ';',
+  ':',
+};
+
 List<String> _rowParts(List<GreenNode?> items, _Child child) {
   final parts = items.map(child).toList();
+  for (var i = 1; i < items.length; i++) {
+    final matched = _sizedEvalBarScript(items[i]);
+    if (matched == null) continue;
+    final (ms, barSym) = matched;
+    var start = i;
+    var depth = 0;
+    var hitOuterOpen = false;
+    for (var j = i - 1; j >= 0; j--) {
+      if (items[j] case SpaceNode(alignerOrSpacer: true)) break;
+      final p = parts[j].trim();
+      if (depth == 0 && _evalBoundaryTokens.contains(p)) break;
+      if (depth == 0 && (p == '+' || p == '-')) {
+        var unary = true;
+        for (var k = j - 1; k >= 0; k--) {
+          if (items[k] case SpaceNode(alignerOrSpacer: true)) break;
+          final prev = parts[k].trim();
+          if (prev.isEmpty) continue;
+          if (_evalBoundaryTokens.contains(prev) ||
+              RegExp(r'[(\[{⟦]$').hasMatch(prev)) {
+            break;
+          }
+          unary = false;
+          break;
+        }
+        if (unary) start = j;
+        break;
+      }
+      for (var c = p.length - 1; c >= 0; c--) {
+        switch (p[c]) {
+          case ')' || ']' || '}' || '⟧':
+            depth++;
+          case '(' || '[' || '{' || '⟦':
+            if (depth > 0) {
+              depth--;
+            } else {
+              hitOuterOpen = true;
+            }
+        }
+      }
+      if (hitOuterOpen) break;
+      if (p.isNotEmpty) start = j;
+    }
+    if (start >= i) continue;
+    final kind = _symbol(barSym.symbol);
+    var openMinusClose = 0;
+    var ordCount = 0;
+    for (var m = start; m < i; m++) {
+      if (parts[m].startsWith('⟦ eval')) continue;
+      final candidate = _unwrapSingleRow(items[m]);
+      final inner = candidate is MultiscriptsNode ? candidate.base : candidate;
+      final s = _sizedBarSymbol(inner);
+      if (s == null || _symbol(s.symbol) != kind) continue;
+      if (s.overrideAtomType == AtomType.open) {
+        openMinusClose++;
+      } else if (s.overrideAtomType == AtomType.close) {
+        openMinusClose--;
+      } else if (s.overrideAtomType == AtomType.ord ||
+          s.overrideAtomType == null) {
+        ordCount++;
+      }
+    }
+    if (openMinusClose > 0 || (openMinusClose == 0 && ordCount.isOdd)) {
+      continue;
+    }
+    final body = parts.sublist(start, i).join().trim();
+    final lower = ms.sub == null ? '' : child(ms.sub).trim();
+    final upper = ms.sup == null ? '' : child(ms.sup).trim();
+    if (body.isEmpty || (lower.isEmpty && upper.isEmpty)) continue;
+    for (var k = start; k < i; k++) {
+      parts[k] = '';
+    }
+    parts[i] = _buildEvalProtocol(
+      body,
+      lower: lower,
+      upper: upper,
+      doubleBar: kind == '||',
+    );
+  }
   if (parts.any((part) => part.contains('/'))) {
     // Alignment markers are invisible here but split independent cells.
     final spans = [
@@ -353,6 +521,27 @@ String _scripts(GreenNode? sub, GreenNode? sup, _Child child) {
 String _multiscript(MultiscriptsNode n, _Child child) {
   if (n.presub != null || n.presup != null) {
     throw const FormatException('Prescripts');
+  }
+  if (n.sub != null || n.sup != null) {
+    final unwrapped = _unwrapSingleRow(n.base);
+    if (unwrapped is LeftRightNode &&
+        _symbol(unwrapped.leftDelim ?? '').isEmpty &&
+        unwrapped.middle.isEmpty &&
+        unwrapped.body.length == 1) {
+      final right = _symbol(unwrapped.rightDelim ?? '');
+      if (right == '|' || right == '||') {
+        final lower = n.sub == null ? '' : child(n.sub).trim();
+        final upper = n.sup == null ? '' : child(n.sup).trim();
+        if (lower.isNotEmpty || upper.isNotEmpty) {
+          return _buildEvalProtocol(
+            child(unwrapped.body.single),
+            lower: lower,
+            upper: upper,
+            doubleBar: right == '||',
+          );
+        }
+      }
+    }
   }
   final base = child(n.base);
   final ungrouped =

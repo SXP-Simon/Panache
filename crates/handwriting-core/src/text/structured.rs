@@ -1,4 +1,4 @@
-use super::{Node, RootSyntax, SlashScripts, parse_inline, table::split_top};
+use super::{EvalSyntax, Node, RootSyntax, SlashScripts, parse_inline, table::split_top};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arrow {
@@ -31,6 +31,7 @@ pub(super) enum Header {
     Stack,
     Brace(bool),
     Root,
+    Eval { double: bool },
 }
 
 pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
@@ -45,6 +46,8 @@ pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
         ("brace[over]:", Header::Brace(true)),
         ("brace[under]:", Header::Brace(false)),
         ("root:", Header::Root),
+        ("eval:", Header::Eval { double: false }),
+        ("eval[double]:", Header::Eval { double: true }),
     ] {
         if source
             .get(..name.len())
@@ -61,6 +64,7 @@ fn expression(
     depth: usize,
     slash_scripts: SlashScripts,
     root_syntax: RootSyntax,
+    eval_syntax: EvalSyntax,
 ) -> Option<Vec<Node>> {
     let value = value.trim();
     let decoded;
@@ -73,7 +77,7 @@ fn expression(
     if value.chars().any(char::is_control) {
         return None;
     }
-    Some(parse_inline(value, depth + 1, slash_scripts, root_syntax))
+    Some(parse_inline(value, depth + 1, slash_scripts, root_syntax, eval_syntax))
 }
 
 pub(super) fn parse(
@@ -82,12 +86,40 @@ pub(super) fn parse(
     depth: usize,
     slash_scripts: SlashScripts,
     root_syntax: RootSyntax,
+    eval_syntax: EvalSyntax,
 ) -> Option<Node> {
     if fields.len() > 16_000 || depth >= 24 || fields.iter().any(|c| c.is_control()) {
         return None;
     }
     let parts = split_top(fields, ';')?;
     let (first, labels) = parts.split_first()?;
+    if let Header::Eval { double } = header {
+        if eval_syntax != EvalSyntax::General {
+            return None;
+        }
+        let mut lower = None;
+        let mut upper = None;
+        for label in labels {
+            let (key, value) = label.split_once('=')?;
+            let slot = match key.trim() {
+                "lower" if lower.is_none() => &mut lower,
+                "upper" if upper.is_none() => &mut upper,
+                _ => return None,
+            };
+            *slot = Some(expression(value, depth, slash_scripts, root_syntax, eval_syntax)?);
+        }
+        let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax)?;
+        let lower = lower.unwrap_or_default();
+        let upper = upper.unwrap_or_default();
+        return (nonblank(&body) && (nonblank(&lower) || nonblank(&upper))).then_some(
+            Node::EvalBar {
+                body,
+                lower,
+                upper,
+                double,
+            },
+        );
+    }
     if matches!(header, Header::Root) {
         if root_syntax != RootSyntax::General {
             return None;
@@ -97,8 +129,8 @@ pub(super) fn parse(
         if key.trim() != "index" {
             return None;
         }
-        let body = expression(first, depth, slash_scripts, root_syntax)?;
-        let index = expression(value, depth, slash_scripts, root_syntax)?;
+        let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax)?;
+        let index = expression(value, depth, slash_scripts, root_syntax, eval_syntax)?;
         return (nonblank(&body) && nonblank(&index)).then_some(Node::Radical(body, index));
     }
     let mut above = None;
@@ -110,7 +142,7 @@ pub(super) fn parse(
             "below" if below.is_none() => &mut below,
             _ => return None,
         };
-        *slot = Some(expression(value, depth, slash_scripts, root_syntax)?);
+        *slot = Some(expression(value, depth, slash_scripts, root_syntax, eval_syntax)?);
     }
     let has_above = above.is_some();
     let has_below = below.is_some();
@@ -132,15 +164,15 @@ pub(super) fn parse(
             below,
         })),
         Header::Box(style) if labels.is_empty() => {
-            let body = expression(first, depth, slash_scripts, root_syntax)?;
+            let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax)?;
             nonblank(&body).then_some(Node::Boxed { body, style })
         }
         Header::Stack if nonblank(&above) || nonblank(&below) => {
-            let base = expression(first, depth, slash_scripts, root_syntax)?;
+            let base = expression(first, depth, slash_scripts, root_syntax, eval_syntax)?;
             nonblank(&base).then_some(Node::Stack { base, above, below })
         }
         Header::Brace(true) if !has_below && (!has_above || nonblank(&above)) => {
-            let body = expression(first, depth, slash_scripts, root_syntax)?;
+            let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax)?;
             nonblank(&body).then_some(Node::HorizontalBrace {
                 over: true,
                 body,
@@ -148,7 +180,7 @@ pub(super) fn parse(
             })
         }
         Header::Brace(false) if !has_above && (!has_below || nonblank(&below)) => {
-            let body = expression(first, depth, slash_scripts, root_syntax)?;
+            let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax)?;
             nonblank(&body).then_some(Node::HorizontalBrace {
                 over: false,
                 body,
@@ -294,6 +326,70 @@ mod tests {
     }
 
     #[test]
+    fn eval_bar_protocol_parses_single_double_and_rejects_legacy_or_malformed() {
+        assert_eq!(
+            parse("⟦ eval: (x³)/(3) ; lower=0 ; upper=1 ⟧"),
+            [Node::EvalBar {
+                body: parse("(x³)/(3)"),
+                lower: parse("0"),
+                upper: parse("1"),
+                double: false,
+            }]
+        );
+        assert_eq!(
+            parse("⟦ eval[double]: (u²+1)/(u) ; lower=1 ; upper=e ⟧"),
+            [Node::EvalBar {
+                body: parse("(u²+1)/(u)"),
+                lower: parse("1"),
+                upper: parse("e"),
+                double: true,
+            }]
+        );
+        assert_eq!(
+            parse("⟦ eval: (df)/(dx) ; lower=x=0 ⟧"),
+            [Node::EvalBar {
+                body: parse("(df)/(dx)"),
+                lower: parse("x=0"),
+                upper: vec![],
+                double: false,
+            }]
+        );
+        assert_eq!(
+            parse("⟦ eval: F(x) ; upper=b ⟧"),
+            [Node::EvalBar {
+                body: parse("F(x)"),
+                lower: vec![],
+                upper: parse("b"),
+                double: false,
+            }]
+        );
+        for invalid in [
+            "⟦ eval: F(x) ⟧",
+            "⟦ eval: ; lower=0 ; upper=1 ⟧",
+            "⟦ eval: F(x) ; lower=0 ; lower=1 ⟧",
+            "⟦ eval: F(x) ; above=1 ⟧",
+            "⟦ eval: F(x) ; lower=\"\" ⟧",
+            "⟦ eval[triple]: F(x) ; lower=0 ⟧",
+        ] {
+            assert_eq!(
+                parse(invalid),
+                invalid.chars().map(Node::Char).collect::<Vec<_>>(),
+                "{invalid}"
+            );
+        }
+        let legacy_src = "⟦ eval: F(x) ; lower=a ; upper=b ⟧";
+        assert_eq!(
+            crate::text::parse_with_syntax(
+                legacy_src,
+                SlashScripts::Symmetric,
+                RootSyntax::General,
+                EvalSyntax::Legacy
+            ),
+            legacy_src.chars().map(Node::Char).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn horizontal_braces_parse_optional_labels_and_reject_mismatched_sides() {
         assert_eq!(
             parse("⟦ brace[over]: x+y ; above=2 ⟧"),
@@ -391,8 +487,14 @@ mod tests {
             parse("ᵏ√(x)"),
             [Node::Radical(vec![Node::Char('x')], vec![Node::Char('k')])]
         );
-        let legacy =
-            |s| crate::text::parse_with_syntax(s, SlashScripts::Symmetric, RootSyntax::Legacy);
+        let legacy = |s| {
+            crate::text::parse_with_syntax(
+                s,
+                SlashScripts::Symmetric,
+                RootSyntax::Legacy,
+                EvalSyntax::Legacy,
+            )
+        };
         let legacy_root = "⟦ root: |aₖ| ; index=k ⟧";
         assert_eq!(
             legacy(legacy_root),

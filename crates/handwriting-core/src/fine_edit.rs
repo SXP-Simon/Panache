@@ -175,7 +175,7 @@ impl Adjustments {
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 // Fine29 adds handwritten contour/surface integrals, classical analysis/cardinal, geometry, morphism, and diagonal ellipsis glyphs.
-// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, named nodes, midway nodes on non-short branches, outward horizontal/node labels, plot coordinates, rectangles, and circles), MathPen symbol, structured math (horizontal braces, ⟦ root: ... ⟧, Unicode root index guard), and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
+// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, named nodes, midway nodes on non-short branches, outward horizontal/node labels, plot coordinates, rectangles, and circles), MathPen symbol, structured math (horizontal braces, ⟦ root: ... ⟧, Unicode root index guard, ⟦ eval: ... ⟧ evaluation bars), and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -490,6 +490,9 @@ impl LayoutVersion {
                             Node::HorizontalBrace { body, label, .. } => {
                                 count_circuits(body) + count_circuits(label)
                             }
+                            Node::EvalBar {
+                                body, lower, upper, ..
+                            } => count_circuits(body) + count_circuits(lower) + count_circuits(upper),
                             _ => 0,
                         })
                         .sum()
@@ -499,6 +502,7 @@ impl LayoutVersion {
                     crate::text::circuit::LabelSyntax::Combined,
                     crate::text::SlashScripts::Symmetric,
                     crate::text::RootSyntax::General,
+                    crate::text::EvalSyntax::General,
                 );
                 if count_circuits(&nodes) > count_circuits(&legacy) {
                     edition = edition.with_feature(Self::Fine30);
@@ -577,6 +581,7 @@ impl LayoutVersion {
                 || (text.contains('⟦') && contains_fine30_structure(&nodes))
                 || crate::render::glyph::contains_tall_delimiter_span(&nodes)
                 || root_syntax_changes(&prepared, &nodes)
+                || eval_syntax_changes(&prepared, &nodes)
             {
                 edition = edition.with_feature(Self::Fine30);
             }
@@ -651,6 +656,14 @@ impl LayoutVersion {
             crate::text::RootSyntax::Legacy
         }
     }
+
+    pub(crate) fn eval_syntax(self) -> crate::text::EvalSyntax {
+        if self >= Self::Fine30 {
+            crate::text::EvalSyntax::General
+        } else {
+            crate::text::EvalSyntax::Legacy
+        }
+    }
 }
 
 pub(crate) fn uses_bmp_blackboard_subset(text: &str, p: &Parameters) -> bool {
@@ -719,11 +732,17 @@ fn slash_scripts_change(text: &str, nodes: &[crate::text::Node]) -> bool {
 }
 
 fn root_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
-    use crate::text::{self as parser, Node, RootSyntax, SlashScripts};
+    use crate::text::{self as parser, EvalSyntax, Node, RootSyntax, SlashScripts};
     let escaped = text.contains('⟦') && text.contains(r"\u");
     let candidate = escaped || text.contains("root:") || text.contains('√');
     (candidate
-        && nodes != parser::parse_with_syntax(text, SlashScripts::Symmetric, RootSyntax::Legacy))
+        && nodes
+            != parser::parse_with_syntax(
+                text,
+                SlashScripts::Symmetric,
+                RootSyntax::Legacy,
+                EvalSyntax::General,
+            ))
         || nodes.iter().any(|node| match node {
             Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
                 (label.contains("root:") || label.contains('√'))
@@ -732,6 +751,34 @@ fn root_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
                             label,
                             SlashScripts::Symmetric,
                             RootSyntax::Legacy,
+                            EvalSyntax::General,
+                        )
+            }),
+            _ => false,
+        })
+}
+
+fn eval_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
+    use crate::text::{self as parser, EvalSyntax, Node, RootSyntax, SlashScripts};
+    let escaped = text.contains('⟦') && text.contains(r"\u");
+    let candidate = escaped || text.contains("eval");
+    (candidate
+        && nodes
+            != parser::parse_with_syntax(
+                text,
+                SlashScripts::Symmetric,
+                RootSyntax::General,
+                EvalSyntax::Legacy,
+            ))
+        || nodes.iter().any(|node| match node {
+            Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
+                (label.contains("eval") || (label.contains('⟦') && label.contains(r"\u")))
+                    && parser::parse(label)
+                        != parser::parse_with_syntax(
+                            label,
+                            SlashScripts::Symmetric,
+                            RootSyntax::General,
+                            EvalSyntax::Legacy,
                         )
             }),
             _ => false,
@@ -763,6 +810,13 @@ fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
             contains_written_math(base, neat)
                 || contains_written_math(above, neat)
                 || contains_written_math(below, neat)
+        }
+        Node::EvalBar {
+            body, lower, upper, ..
+        } => {
+            contains_written_math(body, neat)
+                || contains_written_math(lower, neat)
+                || contains_written_math(upper, neat)
         }
         Node::HorizontalBrace { body, label, .. } => {
             contains_written_math(body, neat) || contains_written_math(label, neat)
@@ -817,6 +871,13 @@ fn contains_descender_superscript(nodes: &[crate::text::Node]) -> bool {
         Node::HorizontalBrace { body, label, .. } => {
             contains_descender_superscript(body) || contains_descender_superscript(label)
         }
+        Node::EvalBar {
+            body, lower, upper, ..
+        } => {
+            contains_descender_superscript(body)
+                || contains_descender_superscript(lower)
+                || contains_descender_superscript(upper)
+        }
         Node::Table(table) => table
             .rows
             .iter()
@@ -864,6 +925,13 @@ fn contains_prime_script(nodes: &[crate::text::Node]) -> bool {
             }
             Node::HorizontalBrace { body, label, .. } => {
                 contains_prime_script(body) || contains_prime_script(label)
+            }
+            Node::EvalBar {
+                body, lower, upper, ..
+            } => {
+                contains_prime_script(body)
+                    || contains_prime_script(lower)
+                    || contains_prime_script(upper)
             }
             Node::Table(table) => table
                 .rows
@@ -926,6 +994,13 @@ fn contains_baseline_aligned_matrix(nodes: &[crate::text::Node]) -> bool {
         Node::HorizontalBrace { body, label, .. } => {
             contains_baseline_aligned_matrix(body) || contains_baseline_aligned_matrix(label)
         }
+        Node::EvalBar {
+            body, lower, upper, ..
+        } => {
+            contains_baseline_aligned_matrix(body)
+                || contains_baseline_aligned_matrix(lower)
+                || contains_baseline_aligned_matrix(upper)
+        }
         Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
             label.contains('⟦') && contains_baseline_aligned_matrix(&crate::text::parse(label))
         }),
@@ -936,7 +1011,7 @@ fn contains_baseline_aligned_matrix(nodes: &[crate::text::Node]) -> bool {
 fn contains_fine30_structure(nodes: &[crate::text::Node]) -> bool {
     use crate::text::Node;
     nodes.iter().any(|node| match node {
-        Node::HorizontalBrace { .. } => true,
+        Node::HorizontalBrace { .. } | Node::EvalBar { .. } => true,
         Node::Table(table) => table
             .rows
             .iter()
@@ -1130,6 +1205,9 @@ mod layout_version_tests {
                     Node::HorizontalBrace { body, label, .. } => {
                         count_fractions(body) + count_fractions(label)
                     }
+                    Node::EvalBar {
+                        body, lower, upper, ..
+                    } => count_fractions(body) + count_fractions(lower) + count_fractions(upper),
                     Node::Table(table) => table
                         .rows
                         .iter()
@@ -2622,6 +2700,48 @@ mod layout_version_tests {
             LayoutVersion::for_document("⇌ ⟦ root: x ; index=k ⟧", &neat) == LayoutVersion::Fine30
         );
         assert!(LayoutVersion::for_document("⇌ ³√(x)", &neat) == LayoutVersion::Fine22);
+    }
+
+    #[test]
+    fn changed_eval_syntax_selects_fine30_and_replays_legacy_drafts() {
+        let mut p = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Default::default()
+        };
+        for source in [
+            "⟦ eval: (x³)/(3) ; lower=0 ; upper=1 ⟧",
+            "⟦ eval[double]: u ; lower=1 ; upper=e ⟧",
+            r#"⟦ matrix: "⟦ \u0065val: x ; lower=0 ⟧" ; "1" ⟧"#,
+            r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{⟦ eval: x ; lower=0 ⟧};\end{circuitikz}",
+        ] {
+            assert!(
+                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine30,
+                "{source}"
+            );
+            for old in [
+                LayoutVersion::Fine19,
+                LayoutVersion::Fine28,
+                LayoutVersion::Fine29,
+            ] {
+                p.fine_edits = Some(Adjustments {
+                    key: layout_key(source, &p, old.prefix()),
+                    glyphs: vec![],
+                });
+                assert!(
+                    LayoutVersion::for_document(source, &p).eval_syntax()
+                        == crate::text::EvalSyntax::Legacy
+                );
+            }
+            p.fine_edits = None;
+        }
+        assert!(LayoutVersion::for_document("F(x)|₀¹", &p) == LayoutVersion::Fine19);
+        let neat = Parameters::default();
+        assert!(LayoutVersion::for_document("⇌ √(x)", &neat) == LayoutVersion::Fine22);
+        assert!(
+            LayoutVersion::for_document("⇌ ⟦ eval: F(x) ; lower=0 ⟧", &neat)
+                == LayoutVersion::Fine30
+        );
     }
 
     #[test]
