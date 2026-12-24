@@ -67,6 +67,17 @@ pub(crate) enum SlashScripts {
     Symmetric,
 }
 
+pub(crate) fn is_cjk_prose_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x2e80..=0xa4cf
+            | 0xac00..=0xd7af
+            | 0xf900..=0xfaff
+            | 0xff00..=0xffef
+            | 0x20000..=0x323af
+    )
+}
+
 pub fn normalize(text: &str, english_spacing: bool) -> String {
     normalize_prepared(text, english_spacing, false)
 }

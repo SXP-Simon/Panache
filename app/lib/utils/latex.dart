@@ -210,6 +210,8 @@ int _commandArity(String name) {
     'mathbb',
     'mathcal',
     'mathfrak',
+    'frak',
+    'textfrak',
     'mathbf',
     'mathit',
     'mathsf',

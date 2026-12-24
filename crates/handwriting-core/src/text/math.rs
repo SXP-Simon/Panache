@@ -123,12 +123,12 @@ pub(super) fn slash_fraction(
     if token(chars[start]) && start > 0 && token(chars[start - 1]) {
         return None;
     }
-    let (numerator, slash) = operand(chars, pairs, start)?;
+    let (numerator, slash) = operand(chars, pairs, start, slash_scripts)?;
     if chars.get(slash) != Some(&'/') {
         return None;
     }
     let denominator_start = slash + 1;
-    let (mut denominator, mut end) = operand(chars, pairs, denominator_start)?;
+    let (mut denominator, mut end) = operand(chars, pairs, denominator_start, slash_scripts)?;
     if chars[denominator_start] != '('
         && chars.get(end) == Some(&'(')
         && let Some(close) = pairs[end]
@@ -165,10 +165,7 @@ pub(super) fn slash_fraction(
 }
 
 fn is_cjk_ideograph(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x2e80..=0xa4cf | 0xac00..=0xd7af | 0xf900..=0xfaff | 0xff00..=0xffef | 0x20000..=0x323af
-    )
+    super::is_cjk_prose_char(c)
 }
 
 fn is_math_symbol_atom(c: char) -> bool {
@@ -176,7 +173,7 @@ fn is_math_symbol_atom(c: char) -> bool {
 }
 
 fn atom_token(c: char) -> bool {
-    token(c) || is_math_symbol_atom(c)
+    (token(c) && !is_cjk_ideograph(c)) || is_math_symbol_atom(c)
 }
 
 fn is_math_letter(c: char) -> bool {
@@ -269,6 +266,12 @@ fn symmetric_slash_fraction(
         return None;
     }
     let (denominator, end) = symmetric_operand(chars, pairs, slash + 1)?;
+    if (chars.get(start) != Some(&'(') && numerator.iter().any(|&c| is_cjk_ideograph(c)))
+        || (chars.get(slash + 1) != Some(&'(')
+            && denominator.iter().any(|&c| is_cjk_ideograph(c)))
+    {
+        return None;
+    }
     Some((
         Node::Fraction(
             nodes(numerator, depth, SlashScripts::Symmetric),
@@ -331,6 +334,7 @@ fn operand<'a>(
     chars: &'a [char],
     pairs: &[Option<usize>],
     start: usize,
+    _slash_scripts: SlashScripts,
 ) -> Option<(&'a [char], usize)> {
     if chars.get(start) == Some(&'(') {
         let close = pairs[start]?;
