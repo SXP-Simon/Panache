@@ -160,7 +160,7 @@ impl<'a> Glyphs<'a> {
             written_kappas: true,
             written_calculus: true,
             written_integrals: true,
-            slash_scripts: crate::text::SlashScripts::NonCjkDenominator,
+            slash_scripts: crate::text::SlashScripts::Symmetric,
         }
     }
     pub(super) fn legacy_mask(&self) -> bool {

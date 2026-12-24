@@ -175,7 +175,7 @@ impl Adjustments {
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 // Fine29 adds handwritten contour/surface integrals, classical analysis/cardinal, geometry, morphism, and diagonal ellipsis glyphs.
-// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard), circuit, MathPen symbol, structured math, and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
+// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit, MathPen symbol, structured math, and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -369,7 +369,7 @@ impl LayoutVersion {
                     edition = edition.with_feature(Self::Fine27);
                 }
             }
-            if cjk_slash_changes(&prepared, &nodes) {
+            if slash_operands_change(&prepared, &nodes) {
                 edition = edition.with_feature(Self::Fine30);
             }
             if edition >= Self::Fine22 {
@@ -428,7 +428,7 @@ impl LayoutVersion {
 
     pub(crate) fn slash_scripts(self) -> crate::text::SlashScripts {
         if self >= Self::Fine30 {
-            crate::text::SlashScripts::NonCjkDenominator
+            crate::text::SlashScripts::Symmetric
         } else if self >= Self::Fine21 {
             crate::text::SlashScripts::Denominator
         } else {
@@ -466,16 +466,14 @@ fn circuit_labels(circuit: &crate::text::circuit::Circuit) -> impl Iterator<Item
         )
 }
 
-fn cjk_slash_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
+fn slash_operands_change(text: &str, nodes: &[crate::text::Node]) -> bool {
     use crate::text::{self as parser, Node, SlashScripts};
     let escaped = text.contains('⟦') && text.contains(r"\u");
-    let candidate =
-        escaped || (has_compact_slash(text) && text.chars().any(parser::is_cjk_prose_char));
+    let candidate = escaped || has_compact_slash(text);
     (candidate && nodes != parser::parse_with_slash_scripts(text, SlashScripts::Denominator))
         || nodes.iter().any(|node| match node {
             Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
                 has_compact_slash(label)
-                    && label.chars().any(parser::is_cjk_prose_char)
                     && parser::parse(label)
                         != parser::parse_with_slash_scripts(label, SlashScripts::Denominator)
             }),
@@ -708,7 +706,7 @@ mod layout_version_tests {
         assert!(LayoutVersion::for_document("m/s²", &p) == LayoutVersion::Fine21);
         assert!(
             LayoutVersion::for_document("输入/输出", &p).slash_scripts()
-                == SlashScripts::NonCjkDenominator
+                == SlashScripts::Symmetric
         );
         for nested in [
             r#"⟦ matrix: "\u8f93\u5165\u002f\u8f93\u51fa" ; "a" ⟧"#,
@@ -1001,6 +999,127 @@ mod layout_version_tests {
                 LayoutVersion::for_document(source, &p) == LayoutVersion::Fine19,
                 "{source}"
             );
+        }
+    }
+
+    #[test]
+    fn symmetric_slash_operands_select_fine30_and_replay_saved_drafts() {
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let mut p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Default::default()
+            };
+            for source in [
+                "P(AB)/P(B)",
+                "(x+1)²/2",
+                "1/x̄",
+                "y′/y",
+                "xⁿ/n!",
+                "∂y/∂x",
+                r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{$P(AB)/P(B)$};\end{circuitikz}",
+                r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{$1/x̄$};\end{circuitikz}",
+                r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{$∂y/∂x$};\end{circuitikz}",
+                r#"⟦ matrix: "P(AB)\u002fP(B)" ; "7" ⟧"#,
+                r#"⟦ matrix: "1/x\u0304" ; "7" ⟧"#,
+                "∲ S + P(AB)/P(B)",
+                "∂u/∂t = ∂²u/∂x²",
+                "A ⇌ B，P(AB)/P(B)",
+            ] {
+                assert!(
+                    LayoutVersion::for_document(source, &p) == LayoutVersion::Fine30,
+                    "{style:?}: {source}"
+                );
+            }
+            if style == crate::MathWritingStyle::Loose {
+                // Fine30 must stay anchored to math-loose-7 instead of falling back to math-loose-5/6.
+                let sample = "P(AB)/P(B)";
+                let mut expected_hash = Sha256::new();
+                expected_hash.update(LayoutVersion::Fine30.prefix());
+                expected_hash.update(sample.as_bytes());
+                expected_hash.update([0u8, 0u8, 0u8]);
+                expected_hash.update(b"math-loose-7");
+                assert_eq!(
+                    document_key(sample, &p),
+                    format!("{:x}", expected_hash.finalize())
+                );
+            }
+            let current_simple = if style == crate::MathWritingStyle::Loose {
+                LayoutVersion::Fine19
+            } else {
+                LayoutVersion::Fine21
+            };
+            for source in ["a/b", "m/s²"] {
+                assert!(
+                    LayoutVersion::for_document(source, &p) == current_simple,
+                    "{style:?}: {source}"
+                );
+            }
+            for source in ["m/s^{2}", "m/f(x)_{i}"] {
+                assert!(
+                    LayoutVersion::for_document(source, &p) == LayoutVersion::Fine21,
+                    "{style:?}: {source}"
+                );
+            }
+            let sample = "P(AB)/P(B)";
+            let replay_cases: Vec<(LayoutVersion, crate::text::SlashScripts)> =
+                if style == crate::MathWritingStyle::Loose {
+                    vec![
+                        (LayoutVersion::Fine19, crate::text::SlashScripts::Legacy),
+                        (
+                            LayoutVersion::Fine21,
+                            crate::text::SlashScripts::Denominator,
+                        ),
+                        (
+                            LayoutVersion::Fine29,
+                            crate::text::SlashScripts::Denominator,
+                        ),
+                    ]
+                } else {
+                    vec![
+                        (LayoutVersion::Fine11, crate::text::SlashScripts::Legacy),
+                        (
+                            LayoutVersion::Fine21,
+                            crate::text::SlashScripts::Denominator,
+                        ),
+                        (
+                            LayoutVersion::Fine22,
+                            crate::text::SlashScripts::Denominator,
+                        ),
+                        (
+                            LayoutVersion::Fine28,
+                            crate::text::SlashScripts::Denominator,
+                        ),
+                        (
+                            LayoutVersion::Fine29,
+                            crate::text::SlashScripts::Denominator,
+                        ),
+                    ]
+                };
+            for (old, expected_scripts) in replay_cases {
+                p.fine_edits = Some(Adjustments {
+                    key: layout_key(sample, &p, old.prefix()),
+                    glyphs: vec![],
+                });
+                let replayed = LayoutVersion::for_document(sample, &p);
+                assert!(replayed == old, "{style:?}: {sample}");
+                assert!(replayed.slash_scripts() == expected_scripts);
+                p.fine_edits = None;
+            }
+            if style == crate::MathWritingStyle::Neat {
+                let radical_sample = "√(x) + P(AB)/P(B)";
+                p.fine_edits = Some(Adjustments {
+                    key: layout_key(radical_sample, &p, LayoutVersion::Fine14.prefix()),
+                    glyphs: vec![],
+                });
+                let replayed = LayoutVersion::for_document(radical_sample, &p);
+                assert!(replayed == LayoutVersion::Fine14);
+                assert!(replayed.slash_scripts() == crate::text::SlashScripts::Legacy);
+                p.fine_edits = None;
+            }
         }
     }
 
