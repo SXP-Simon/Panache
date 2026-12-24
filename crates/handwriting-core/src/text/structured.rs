@@ -1,4 +1,4 @@
-use super::{EvalSyntax, Node, RootSyntax, SlashScripts, parse_inline, table::split_top};
+use super::{BinomSyntax, EvalSyntax, Node, RootSyntax, SlashScripts, parse_inline, table::split_top};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arrow {
@@ -32,6 +32,7 @@ pub(super) enum Header {
     Brace(bool),
     Root,
     Eval { double: bool },
+    Binom,
 }
 
 pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
@@ -48,6 +49,7 @@ pub(super) fn header(source: &[char]) -> Option<(Header, &[char])> {
         ("root:", Header::Root),
         ("eval:", Header::Eval { double: false }),
         ("eval[double]:", Header::Eval { double: true }),
+        ("binom:", Header::Binom),
     ] {
         if source
             .get(..name.len())
@@ -65,6 +67,7 @@ fn expression(
     slash_scripts: SlashScripts,
     root_syntax: RootSyntax,
     eval_syntax: EvalSyntax,
+    binom_syntax: BinomSyntax,
 ) -> Option<Vec<Node>> {
     let value = value.trim();
     let decoded;
@@ -77,7 +80,7 @@ fn expression(
     if value.chars().any(char::is_control) {
         return None;
     }
-    Some(parse_inline(value, depth + 1, slash_scripts, root_syntax, eval_syntax))
+    Some(parse_inline(value, depth + 1, slash_scripts, root_syntax, eval_syntax, binom_syntax))
 }
 
 pub(super) fn parse(
@@ -87,12 +90,22 @@ pub(super) fn parse(
     slash_scripts: SlashScripts,
     root_syntax: RootSyntax,
     eval_syntax: EvalSyntax,
+    binom_syntax: BinomSyntax,
 ) -> Option<Node> {
     if fields.len() > 16_000 || depth >= 24 || fields.iter().any(|c| c.is_control()) {
         return None;
     }
     let parts = split_top(fields, ';')?;
     let (first, labels) = parts.split_first()?;
+    if matches!(header, Header::Binom) {
+        if binom_syntax != BinomSyntax::General {
+            return None;
+        }
+        let [second] = labels else { return None };
+        let upper = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax)?;
+        let lower = expression(second, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax)?;
+        return (nonblank(&upper) && nonblank(&lower)).then_some(Node::Binomial(upper, lower));
+    }
     if let Header::Eval { double } = header {
         if eval_syntax != EvalSyntax::General {
             return None;
@@ -106,9 +119,9 @@ pub(super) fn parse(
                 "upper" if upper.is_none() => &mut upper,
                 _ => return None,
             };
-            *slot = Some(expression(value, depth, slash_scripts, root_syntax, eval_syntax)?);
+            *slot = Some(expression(value, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax)?);
         }
-        let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax)?;
+        let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax)?;
         let lower = lower.unwrap_or_default();
         let upper = upper.unwrap_or_default();
         return (nonblank(&body) && (nonblank(&lower) || nonblank(&upper))).then_some(
@@ -129,8 +142,8 @@ pub(super) fn parse(
         if key.trim() != "index" {
             return None;
         }
-        let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax)?;
-        let index = expression(value, depth, slash_scripts, root_syntax, eval_syntax)?;
+        let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax)?;
+        let index = expression(value, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax)?;
         return (nonblank(&body) && nonblank(&index)).then_some(Node::Radical(body, index));
     }
     let mut above = None;
@@ -142,7 +155,7 @@ pub(super) fn parse(
             "below" if below.is_none() => &mut below,
             _ => return None,
         };
-        *slot = Some(expression(value, depth, slash_scripts, root_syntax, eval_syntax)?);
+        *slot = Some(expression(value, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax)?);
     }
     let has_above = above.is_some();
     let has_below = below.is_some();
@@ -164,15 +177,15 @@ pub(super) fn parse(
             below,
         })),
         Header::Box(style) if labels.is_empty() => {
-            let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax)?;
+            let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax)?;
             nonblank(&body).then_some(Node::Boxed { body, style })
         }
         Header::Stack if nonblank(&above) || nonblank(&below) => {
-            let base = expression(first, depth, slash_scripts, root_syntax, eval_syntax)?;
+            let base = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax)?;
             nonblank(&base).then_some(Node::Stack { base, above, below })
         }
         Header::Brace(true) if !has_below && (!has_above || nonblank(&above)) => {
-            let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax)?;
+            let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax)?;
             nonblank(&body).then_some(Node::HorizontalBrace {
                 over: true,
                 body,
@@ -180,7 +193,7 @@ pub(super) fn parse(
             })
         }
         Header::Brace(false) if !has_above && (!has_below || nonblank(&below)) => {
-            let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax)?;
+            let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax)?;
             nonblank(&body).then_some(Node::HorizontalBrace {
                 over: false,
                 body,
@@ -326,6 +339,53 @@ mod tests {
     }
 
     #[test]
+    fn binomial_protocol_parses_pairs_and_rejects_legacy_or_malformed() {
+        assert_eq!(
+            parse("⟦ binom: n ; k ⟧"),
+            [Node::Binomial(parse("n"), parse("k"))]
+        );
+        assert_eq!(
+            parse("⟦ binom: N-M ; n-k ⟧"),
+            [Node::Binomial(parse("N-M"), parse("n-k"))]
+        );
+        assert_eq!(
+            parse("⟦ binom: ⟦ binom: n ; r ⟧ ; k ⟧"),
+            [Node::Binomial(
+                vec![Node::Binomial(parse("n"), parse("r"))],
+                parse("k"),
+            )]
+        );
+        assert_eq!(
+            parse("⟦ binom: a=1 ; b=2 ⟧"),
+            [Node::Binomial(parse("a=1"), parse("b=2"))]
+        );
+        for invalid in [
+            "⟦ binom: n ⟧",
+            "⟦ binom: n ; k ; m ⟧",
+            "⟦ binom: ; k ⟧",
+            "⟦ binom: n ; \"\" ⟧",
+            "⟦ binom: \" \" ; k ⟧",
+        ] {
+            assert_eq!(
+                parse(invalid),
+                invalid.chars().map(Node::Char).collect::<Vec<_>>(),
+                "{invalid}"
+            );
+        }
+        let legacy_src = "⟦ binom: n ; k ⟧";
+        assert_eq!(
+            crate::text::parse_with_syntax(
+                legacy_src,
+                SlashScripts::Symmetric,
+                RootSyntax::General,
+                EvalSyntax::General,
+                BinomSyntax::Legacy
+            ),
+            legacy_src.chars().map(Node::Char).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn eval_bar_protocol_parses_single_double_and_rejects_legacy_or_malformed() {
         assert_eq!(
             parse("⟦ eval: (x³)/(3) ; lower=0 ; upper=1 ⟧"),
@@ -383,7 +443,8 @@ mod tests {
                 legacy_src,
                 SlashScripts::Symmetric,
                 RootSyntax::General,
-                EvalSyntax::Legacy
+                EvalSyntax::Legacy,
+                BinomSyntax::General
             ),
             legacy_src.chars().map(Node::Char).collect::<Vec<_>>()
         );
@@ -493,6 +554,7 @@ mod tests {
                 SlashScripts::Symmetric,
                 RootSyntax::Legacy,
                 EvalSyntax::Legacy,
+                BinomSyntax::Legacy,
             )
         };
         let legacy_root = "⟦ root: |aₖ| ; index=k ⟧";

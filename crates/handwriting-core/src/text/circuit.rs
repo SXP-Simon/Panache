@@ -663,6 +663,7 @@ pub(super) fn document(
     slash_scripts: super::SlashScripts,
     root_syntax: super::RootSyntax,
     eval_syntax: super::EvalSyntax,
+    binom_syntax: super::BinomSyntax,
 ) -> Option<Vec<super::Node>> {
     if !source.contains(BEGIN) {
         return None;
@@ -719,6 +720,7 @@ pub(super) fn document(
             slash_scripts,
             root_syntax,
             eval_syntax,
+            binom_syntax,
         ));
         if let Some(circuit) = parse_with_label_syntax(&source[start..end], label_syntax) {
             nodes.push(super::Node::Circuit(circuit));
@@ -739,6 +741,7 @@ pub(super) fn document(
         slash_scripts,
         root_syntax,
         eval_syntax,
+        binom_syntax,
     ));
     Some(nodes)
 }

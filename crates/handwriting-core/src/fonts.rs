@@ -92,7 +92,7 @@ fn rendered_characters(source: &str) -> Vec<char> {
         for node in nodes {
             match node {
                 Node::Char(c) if !c.is_control() => chars.push(*c),
-                Node::Fraction(a, b) | Node::Radical(a, b) => {
+                Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
                     chars.push('x');
                     collect(a, chars);
                     collect(b, chars);
@@ -157,6 +157,7 @@ fn rendered_characters(source: &str) -> Vec<char> {
                 text::SlashScripts::Legacy,
                 text::RootSyntax::Legacy,
                 text::EvalSyntax::Legacy,
+                text::BinomSyntax::Legacy,
             ),
             &mut chars,
         );

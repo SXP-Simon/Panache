@@ -145,9 +145,9 @@ typedef _Child = String Function(GreenNode?, [String?]);
 // Match the same unspaced operands as the Rust slash parser. For a bare TeX
 // command the neighboring structured operand may still be in source notation.
 const _operandChars = r'\p{L}\p{N}.%⁺⁻⁼⁽⁾₊₋₌₍₎';
-final _afterCompactSlash = RegExp('(?<=[$_operandChars)}]/)', unicode: true);
+final _afterCompactSlash = RegExp('(?<=[$_operandChars)}⟧]/)', unicode: true);
 final _beforeCompactSlash = RegExp(
-  '/(?:[$_operandChars(√∛∜]|'
+  '/(?:[$_operandChars(√∛∜⟦]|'
   r'\\(?:[dt]?frac|sqrt)(?![A-Za-z]))',
   unicode: true,
 );
@@ -185,6 +185,7 @@ bool _structuredOperand(GreenNode? node, String value) => switch (node) {
     node.children.single,
     value,
   ),
+  LeftRightNode() => value.startsWith('⟦ binom:'),
   _ => false,
 };
 
@@ -215,6 +216,24 @@ bool _needsStructuredQuotes(String value) {
 
 String _encodeStructuredField(String value) =>
     _needsStructuredQuotes(value) ? jsonEncode(value) : value;
+
+String _binomial(FracNode n, _Child child) {
+  final upper = child(n.numerator).trim();
+  final lower = child(n.denominator).trim();
+  if (upper.isEmpty || lower.isEmpty) {
+    throw const FormatException('Empty binomial argument');
+  }
+  if (RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(upper) ||
+      RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(lower)) {
+    throw const FormatException('Control character in binomial');
+  }
+  final fields =
+      'binom: ${_encodeStructuredField(upper)} ; ${_encodeStructuredField(lower)}';
+  if (fields.length > 16000) {
+    throw const FormatException('Binomial exceeds protocol limit');
+  }
+  return '⟦ $fields ⟧';
+}
 
 final _baseBeforeRadical = RegExp(
   r'[\p{L}\p{N})\]}|⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ⁺⁻⁼⁽⁾ⁱˣʸᵏᵐ₊₋₌₍₎]$',
@@ -701,7 +720,7 @@ String _delimited(LeftRightNode n, _Child child) {
       right == ')' &&
       single is FracNode &&
       single.barSize?.value == 0) {
-    return 'C(${child(single.numerator)}, ${child(single.denominator)})';
+    return _binomial(single, child);
   }
   if (single is MatrixNode || single is EquationArrayNode) {
     final kind = const {

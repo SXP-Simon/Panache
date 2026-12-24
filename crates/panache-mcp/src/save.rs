@@ -312,6 +312,7 @@ fn formula_needs_preview(markdown: &str, prepared: &str) -> bool {
                     | Node::Stack { .. }
                     | Node::HorizontalBrace { .. }
                     | Node::EvalBar { .. }
+                    | Node::Binomial(..)
                     | Node::Scripts { .. }
                     | Node::Accent(..) => true,
                     _ => false,

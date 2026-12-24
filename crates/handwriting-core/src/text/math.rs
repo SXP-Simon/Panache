@@ -1,5 +1,5 @@
 //! 行内根式与分式。识别失败时由调用方按原位置继续匹配。
-use super::{EvalSyntax, Node, RootSyntax, SlashScripts, nodes, script_char, token};
+use super::{BinomSyntax, EvalSyntax, Node, RootSyntax, SlashScripts, nodes, script_char, token};
 
 pub(super) fn radical(
     chars: &[char],
@@ -9,6 +9,7 @@ pub(super) fn radical(
     slash_scripts: SlashScripts,
     root_syntax: RootSyntax,
     eval_syntax: EvalSyntax,
+    binom_syntax: BinomSyntax,
 ) -> Option<(Node, usize)> {
     let (index, after_sign) = radical_prefix(
         chars,
@@ -18,6 +19,7 @@ pub(super) fn radical(
         slash_scripts,
         root_syntax,
         eval_syntax,
+        binom_syntax,
     )?;
     let body = skip_spaces(chars, after_sign);
     if matches!(chars.get(body), Some('(' | '{'))
@@ -31,6 +33,7 @@ pub(super) fn radical(
                     slash_scripts,
                     root_syntax,
                     eval_syntax,
+                    binom_syntax,
                 ),
                 index,
             ),
@@ -47,7 +50,7 @@ pub(super) fn radical(
     let end = body + count;
     Some((
         Node::Radical(
-            nodes(&chars[body..end], depth, slash_scripts, root_syntax, eval_syntax),
+            nodes(&chars[body..end], depth, slash_scripts, root_syntax, eval_syntax, binom_syntax),
             index,
         ),
         end,
@@ -62,6 +65,7 @@ fn radical_prefix(
     slash_scripts: SlashScripts,
     root_syntax: RootSyntax,
     eval_syntax: EvalSyntax,
+    binom_syntax: BinomSyntax,
 ) -> Option<(Vec<Node>, usize)> {
     let root_digits = match root_syntax {
         RootSyntax::Legacy => "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ",
@@ -87,6 +91,7 @@ fn radical_prefix(
                         slash_scripts,
                         root_syntax,
                         eval_syntax,
+                        binom_syntax,
                     ),
                     close + 1,
                 ));
@@ -158,6 +163,7 @@ pub(super) fn slash_fraction(
     slash_scripts: SlashScripts,
     root_syntax: RootSyntax,
     eval_syntax: EvalSyntax,
+    binom_syntax: BinomSyntax,
 ) -> Option<(Node, usize)> {
     if slash_scripts == SlashScripts::Symmetric {
         return symmetric_slash_fraction(chars, pairs, start, depth);
@@ -199,8 +205,8 @@ pub(super) fn slash_fraction(
     }
     Some((
         Node::Fraction(
-            nodes(numerator, depth, slash_scripts, root_syntax, eval_syntax),
-            nodes(denominator, depth, slash_scripts, root_syntax, eval_syntax),
+            nodes(numerator, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax),
+            nodes(denominator, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax),
         ),
         end,
     ))
@@ -322,6 +328,7 @@ fn symmetric_slash_fraction(
                 SlashScripts::Symmetric,
                 RootSyntax::General,
                 EvalSyntax::General,
+                BinomSyntax::General,
             ),
             nodes(
                 denominator,
@@ -329,6 +336,7 @@ fn symmetric_slash_fraction(
                 SlashScripts::Symmetric,
                 RootSyntax::General,
                 EvalSyntax::General,
+                BinomSyntax::General,
             ),
         ),
         end,

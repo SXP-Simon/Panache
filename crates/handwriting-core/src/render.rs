@@ -534,6 +534,7 @@ fn render_planes(
             edition.slash_scripts(),
             edition.root_syntax(),
             edition.eval_syntax(),
+            edition.binom_syntax(),
         )
     } else {
         text::parse_with_circuit_labels(
@@ -542,6 +543,7 @@ fn render_planes(
             edition.slash_scripts(),
             edition.root_syntax(),
             edition.eval_syntax(),
+            edition.binom_syntax(),
         )
     };
     let source = p
@@ -589,6 +591,7 @@ fn render_planes(
     glyphs.slash_scripts = edition.slash_scripts();
     glyphs.root_syntax = edition.root_syntax();
     glyphs.eval_syntax = edition.eval_syntax();
+    glyphs.binom_syntax = edition.binom_syntax();
     let canvas = if transparent {
         std::mem::take(&mut background)
     } else {

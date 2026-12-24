@@ -55,6 +55,8 @@
 
 - **定积分与导数求值竖线（牛顿-莱布尼茨记号）**：新增 `Node::EvalBar` 及 `⟦ eval: ... ; lower=... ; upper=... ⟧` / `⟦ eval[double]: ... ⟧` 结构语法，将 `\left. ... \right|_a^b`、`\right\|_1^e`、`\evalat{...}{...}{...}` 与 `F(x)\Big|_a^b` 等求值竖线渲染为随被求值式自适应拉伸的手绘单/双竖线并对齐上下限（消除 `((x³)/(3)|)₀¹` 硬套括号与短竖线塌缩），并通过 `LayoutVersion::Fine29` 隔离既有 `fine_edits` 回放键。
 
+- **二项式系数上下堆叠圆括号排版**：新增 `Node::Binomial` 及 `⟦ binom: upper ; lower ⟧` 结构语法，将 `\binom`、`\dbinom`、`\tbinom` 与 `{n \choose k}` 由编程式 `C(n, k)` 改为复用手绘伸缩圆括号的上下堆叠居中排版（无分数线），并通过 `LayoutVersion::Fine29` 隔离既有 `fine_edits` 回放键。
+
 ## v1.28.0 (2026-12-22)
 
 ### 新手引导与实拍纸体验
