@@ -1,9 +1,14 @@
+import '../utils/verb_literal.dart';
+
 final texToken = RegExp(r'\\(?:[A-Za-z]+|[\s\S])');
 final parameter = RegExp(r'#([1-9])');
 final _spaces = RegExp(r'\s*');
-const protectedTexCommands = {
-  r'\text', r'\textrm', r'\textbf', r'\textit', r'\texttt', r'\verb',
-  r'\begin', r'\end', r'\ce',
+final protectedTexCommands = {
+  for (final command in latexTextBoxCommands) '\\$command',
+  r'\verb',
+  r'\begin',
+  r'\end',
+  r'\ce',
 };
 
 typedef TexArgument = ({String body, int end});
@@ -41,7 +46,11 @@ Iterable<RegExpMatch> expandableCommands(String source, {bool enterChemistry = f
   for (final token in texToken.allMatches(source)) {
     if (token.start < skip) continue;
     if (protectedTexCommands.contains(token[0]) && !(enterChemistry && token[0] == r'\ce')) {
-      skip = readTexArgument(source, token.end)?.end ?? token.end;
+      skip = token[0] == r'\verb'
+          ? skipProtectedVerbEnd(source, token.start) ??
+                readTexArgument(source, token.end)?.end ??
+                token.end
+          : readTexArgument(source, token.end)?.end ?? token.end;
     } else {
       yield token;
     }
@@ -50,6 +59,8 @@ Iterable<RegExpMatch> expandableCommands(String source, {bool enterChemistry = f
 
 const arrowSymbols = {
   '->': r'\rightarrow', '<-': r'\leftarrow', '<->': r'\leftrightarrow',
-  '<=>': r'\rightleftharpoons', '=>': r'\Rightarrow', '<=': r'\Leftarrow',
-  '<==>': r'\Leftrightarrow',
+  '<=>': r'\rightleftharpoons', 'rev<=>': r'\leftrightharpoons',
+  '=>': r'\Rightarrow', '<=': r'\Leftarrow', '<==>': r'\Leftrightarrow',
+  '|->': r'\mapsto', 'hook->': r'\hookrightarrow', '<-hook': r'\hookleftarrow',
+  '==': '=',
 };

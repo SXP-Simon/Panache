@@ -30,11 +30,15 @@ const chemistryCourseCases = <String, String>{
   r'$\ce{A#B}$': "A≡B",
   r'$\ce{Fe^{II}}$': "Fe^(II)",
   r'离子 \ce{NH4+}。': "离子 NH₄⁺。",
+  r'$\ce{^{14}_{6}C}$': '⟦ prescript: C ; above=14 ; below=6 ⟧',
+  r'$\ce{^{235}_{92}U + ^{1}_{0}n -> ^{141}_{56}Ba + ^{92}_{36}Kr + 3^{1}_{0}n}$':
+      '⟦ prescript: U ; above=235 ; below=92 ⟧+⟦ prescript: n ; above=1 ; below=0 ⟧→⟦ prescript: Ba ; above=141 ; below=56 ⟧+⟦ prescript: Kr ; above=92 ; below=36 ⟧+3⟦ prescript: n ; above=1 ; below=0 ⟧',
+  r'$\ce{^{4}_{2}He^2+}$': '⟦ prescript: He ; above=4 ; below=2 ⟧²⁺',
+  r'$\ce{^{14}C}$': '⟦ prescript: C ; above=14 ⟧',
   r'$\begin{alignat}{2}x+y&=3,&\qquad x-y&=1\\2x&=4,&x&=2\end{alignat}$':
       "x+y=3,   x-y=1\n2x=4,  x=2",
 };
 const chemistryUnsupportedCases = [
-  r'$\ce{^{14}_{6}C}$',
   r'$\ce{Fe^{IIII}}$',
   r'$\ce{Fe^{+0}}$',
   r'$\ce{Zn | | Cu}$',
