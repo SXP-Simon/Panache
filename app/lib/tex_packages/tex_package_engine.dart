@@ -267,6 +267,26 @@ class _Expansion {
       }
       final arity = packages.commandArity(command);
       if (arity == null) continue;
+      if (command == r'\expval' && arity == 1) {
+        final first = readTexArgument(source, token.end);
+        if (first != null &&
+            RegExp(r'\s*\{').matchAsPrefix(source, first.end) != null) {
+          final second = readTexArgument(source, first.end);
+          if (second == null ||
+              second.body.trim().isEmpty ||
+              RegExp(r'\s*\{').matchAsPrefix(source, second.end) != null) {
+            _fail('invalid_argument', r'Malformed multi-argument \expval', command);
+          }
+          tick();
+          out.write(source.substring(cursor, token.start));
+          out.write(
+            '\\expval{${expand(first.body, depth + 1)}}{${expand(second.body, depth + 1)}}',
+          );
+          _budget(out.length);
+          cursor = second.end;
+          continue;
+        }
+      }
       tick();
       used.add(command);
       final macro = packages.macros[command], drawing = packages.drawings[command];

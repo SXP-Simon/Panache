@@ -9,6 +9,158 @@ import 'math_segments.dart';
 import 'physics_latex.dart';
 import 'tensor_latex.dart';
 import 'tikz_diagram.dart';
+import 'verb_literal.dart';
+
+final _latexCommand = RegExp(r'\\([A-Za-z]+|.)');
+
+int? _findMathCloseInText(String body, int start, {required String close}) {
+  var i = start + (close == r'\)' || close == r'$$' ? 2 : 1);
+  while (i < body.length) {
+    final c = body[i];
+    if (close == r'$' && (c == '\n' || c == '\r')) return null;
+    if (c == r'\') {
+      final verbEnd = skipProtectedVerbEnd(body, i);
+      if (verbEnd != null) {
+        i = verbEnd;
+        continue;
+      }
+      if (close == r'\)' &&
+          i + 1 < body.length &&
+          body[i + 1] == ')' &&
+          !isOddPrecedingBackslashes(body, i)) {
+        return i;
+      }
+      i += 2;
+      continue;
+    }
+    if (close == r'$$' &&
+        c == r'$' &&
+        i + 1 < body.length &&
+        body[i + 1] == r'$' &&
+        !isOddPrecedingBackslashes(body, i)) {
+      return i;
+    }
+    if (close == r'$' &&
+        c == r'$' &&
+        !isOddPrecedingBackslashes(body, i) &&
+        !(i + 1 < body.length && body[i + 1] == r'$')) {
+      return i;
+    }
+    i++;
+  }
+  return null;
+}
+
+String _escapeAmpersandsInTextBody(String body) {
+  final out = StringBuffer();
+  var cursor = 0;
+  while (cursor < body.length) {
+    final ch = body[cursor];
+    if (ch == r'\') {
+      final verbEnd = skipProtectedVerbEnd(body, cursor);
+      if (verbEnd != null) {
+        out.write(body.substring(cursor, verbEnd));
+        cursor = verbEnd;
+        continue;
+      }
+      if (cursor + 1 < body.length && body[cursor + 1] == '(') {
+        final close = _findMathCloseInText(body, cursor, close: r'\)');
+        if (close != null) {
+          out.write(r'\(');
+          out.write(_escapeTextAmpersands(body.substring(cursor + 2, close)));
+          out.write(r'\)');
+          cursor = close + 2;
+          continue;
+        }
+      }
+      if (cursor + 1 < body.length) {
+        out.write(body.substring(cursor, cursor + 2));
+        cursor += 2;
+        continue;
+      }
+    } else if (ch == r'$') {
+      final delim = cursor + 1 < body.length && body[cursor + 1] == r'$'
+          ? r'$$'
+          : r'$';
+      final close = _findMathCloseInText(body, cursor, close: delim);
+      if (close != null) {
+        out.write(delim);
+        out.write(
+          _escapeTextAmpersands(body.substring(cursor + delim.length, close)),
+        );
+        out.write(delim);
+        cursor = close + delim.length;
+        continue;
+      }
+    }
+    out.write(ch == '&' ? r'\&' : ch);
+    cursor++;
+  }
+  return out.toString();
+}
+
+String _escapeTextAmpersands(String source) {
+  final out = StringBuffer();
+  var cursor = 0;
+  while (cursor < source.length) {
+    final ch = source[cursor];
+    if (ch == r'\') {
+      final verbEnd = skipProtectedVerbEnd(source, cursor);
+      if (verbEnd != null) {
+        out.write(source.substring(cursor, verbEnd));
+        cursor = verbEnd;
+        continue;
+      }
+      final cmd = _latexCommand.matchAsPrefix(source, cursor);
+      if (cmd == null) {
+        out.write(ch);
+        cursor++;
+        continue;
+      }
+      final name = cmd[1]!;
+      final cmdEnd = cmd.end;
+      if (latexTextBoxCommands.contains(name)) {
+        var open = cmdEnd;
+        while (open < source.length && source[open].trim().isEmpty) {
+          open++;
+        }
+        if (open < source.length && source[open] == '{') {
+          var depth = 1;
+          var i = open + 1;
+          while (i < source.length && depth > 0) {
+            if (source[i] == r'\') {
+              final nestedVerbEnd = skipProtectedVerbEnd(source, i);
+              if (nestedVerbEnd != null) {
+                i = nestedVerbEnd;
+                continue;
+              }
+              i += 2;
+              continue;
+            }
+            if (source[i] == '{') depth++;
+            if (source[i] == '}' && --depth == 0) break;
+            i++;
+          }
+          if (depth == 0) {
+            out.write(source.substring(cursor, open + 1));
+            out.write(
+              _escapeAmpersandsInTextBody(source.substring(open + 1, i)),
+            );
+            out.write('}');
+            cursor = i + 1;
+            continue;
+          }
+        }
+      }
+      out.write(cmd[0]!);
+      cursor = cmdEnd;
+      continue;
+    }
+    out.write(ch);
+    cursor++;
+  }
+  return out.toString();
+}
 
 String? _formula(String source) => convertTikzDiagrams(source, _parsedFormula);
 
@@ -23,10 +175,7 @@ String? _parsedFormula(String source) {
     return null;
   }
   try {
-    var normalized = source.replaceAllMapped(
-      RegExp(r'\\(?:text|textrm|textbf|textit)\s*\{[^{}]*\}'),
-      (m) => m[0]!.replaceAllMapped(RegExp(r'(\\.)|&'), (x) => x[1] ?? r'\&'),
-    );
+    var normalized = _escapeTextAmpersands(source);
     normalized = normalized.replaceAllMapped(
       RegExp(
         r'\\(begin|end)\{(align\*?|gather\*?|gathered|split|multline\*?|flalign\*?)\}',
@@ -65,10 +214,18 @@ String? _parsedFormula(String source) {
   }
 }
 
+final _parenthesizedScript = RegExp(r'[_^]\(');
+
 bool _isBare(String text) {
-  if (!RegExp(r'[\\^_]').hasMatch(text)) return false;
+  if (!RegExp(r'[\\^_]').hasMatch(text) ||
+      _parenthesizedScript.hasMatch(text)) {
+    return false;
+  }
   final rest = text
-      .replaceAll(RegExp(r'\\(?:text|operatorname|mathrm)\s*\{[^{}]*\}'), ' ')
+      .replaceAll(
+        RegExp(r'\\(?:text|mbox|hbox|operatorname|mathrm)\s*\{[^{}]*\}'),
+        ' ',
+      )
       .replaceAll(RegExp(r'\\[a-zA-Z]+|\\.'), ' ')
       .replaceAll(RegExp(r'\b(?:sin|cos|tan|log|ln|lim|max|min|det)\b'), ' ');
   return !RegExp(r'[a-zA-Z]{2,}').hasMatch(rest) &&
@@ -88,6 +245,11 @@ int _argumentEnd(String text, int start) {
     var depth = 1;
     while (++cursor < text.length && depth > 0) {
       if (text[cursor] == r'\') {
+        final verbEnd = skipProtectedVerbEnd(text, cursor);
+        if (verbEnd != null) {
+          cursor = verbEnd - 1;
+          continue;
+        }
         cursor++;
         continue;
       }
@@ -98,26 +260,68 @@ int _argumentEnd(String text, int start) {
   }
   final token = RegExp(r'^(?:\\[a-zA-Z]+|\\.|[^\s])')
       .firstMatch(text.substring(cursor));
-  return token == null ? start : cursor + token[0]!.length;
+  if (token == null) return start;
+  final raw = token[0]!;
+  cursor += raw.length;
+  if (raw.length > 1 && raw[0] == r'\') {
+    final name = raw.substring(1);
+    final arity = _commandArity(name);
+    if (arity > 0) {
+      if (name == 'sqrt') {
+        final next = _spaces.matchAsPrefix(text, cursor)!.end;
+        if (next < text.length && text[next] == '[') {
+          final afterOpt = _argumentEnd(text, next);
+          if (afterOpt == next) return start;
+          cursor = afterOpt;
+        }
+      }
+      for (var i = 0; i < arity; i++) {
+        final next = _spaces.matchAsPrefix(text, cursor)!.end;
+        if (next >= text.length || text[next] != '{') return start;
+        final after = _argumentEnd(text, next);
+        if (after == next) return start;
+        cursor = after;
+      }
+    }
+  }
+  return cursor;
 }
 
-String _bareText(String text, [_Conversion? conversion]) {
+String _bareText(
+  String text, [
+  _Conversion? conversion,
+  bool physicsNormalized = false,
+]) {
   final lines = text.split('\n');
   return [
     for (var i = 0; i < lines.length; i++)
-      _bareLine(lines[i], hasNextLine: i < lines.length - 1, conversion: conversion),
+      _bareLine(
+        lines[i],
+        hasNextLine: i < lines.length - 1,
+        conversion: conversion,
+        physicsNormalized: physicsNormalized,
+      ),
   ].join('\n');
 }
 
 final _lineBreak = RegExp(r'\\\\[ \t]*(?:\[[^\]]*\])?[ \t]*$');
 final _bareItemPrefix = RegExp(r'^([ \t]*\([0-9]+\)[ \t]+)(.+)$');
 
-String _bareLine(String line, {required bool hasNextLine, _Conversion? conversion}) {
+String _bareLine(
+  String line, {
+  required bool hasNextLine,
+  _Conversion? conversion,
+  bool physicsNormalized = false,
+}) {
   if (!withinMathBudget(line)) return line;
   // Keep all physics arguments in view before the generic token scanner.
-  if (RegExp(r'\\(?:dv|pdv|abs|norm)(?![A-Za-z])').hasMatch(line)) {
-    final normalized = normalizePhysicsLatex(line);
-    return normalized == line ? line : _bareText(normalized, conversion);
+  if (!physicsNormalized &&
+      RegExp(
+        r'\\(?:dv|pdv|abs|norm|braket|expval|ketbra|mel|matrixel|comm|acomm|va|vb|vu)(?![A-Za-z])',
+      ).hasMatch(line)) {
+    final normalized = tryNormalizePhysicsLatex(line);
+    if (normalized == null) return line;
+    if (normalized != line) return _bareText(normalized, conversion, true);
   }
   if (_lineBreak.hasMatch(line)) {
     final prefix = line.replaceFirst(_lineBreak, '');
@@ -208,14 +412,10 @@ int _commandArity(String name) {
     'vphantom',
     'boxed',
     'fbox',
+    ...latexTextBoxCommands,
     'cancel',
     'bcancel',
     'xcancel',
-    'text',
-    'textrm',
-    'textbf',
-    'textit',
-    'texttt',
     'bm',
     'boldsymbol',
     'bold',
@@ -275,6 +475,10 @@ int _scriptsEnd(String line, int end) {
   }
   while (end < line.length) {
     if (line[end] == '_' || line[end] == '^') {
+      if (end + 1 < line.length &&
+          (line[end + 1] == '(' || line[end + 1] == '[')) {
+        break;
+      }
       final after = _argumentEnd(line, end + 1);
       if (after == end + 1) break;
       end = after;
@@ -406,10 +610,14 @@ String _convertBareTokens(String line, _Conversion? conversion) {
     }
     if (match[8] != null) {
       final after = _argumentEnd(line, start);
-      if (after > start &&
-          after < line.length &&
-          (line[after] == '^' || line[after] == '_')) {
-        end = _scriptsEnd(line, after);
+      final afterScripts =
+          after > start &&
+              after < line.length &&
+              (line[after] == '^' || line[after] == '_')
+          ? _scriptsEnd(line, after)
+          : after;
+      if (afterScripts > after) {
+        end = afterScripts;
       } else {
         writeOut(line.substring(start, end));
         cursor = end;
@@ -424,10 +632,30 @@ String _convertBareTokens(String line, _Conversion? conversion) {
       if (paired > start) end = paired;
     }
     if (name != null) {
+      if (name == 'verb') {
+        final verb = matchVerbLiteral(line, start);
+        if (verb != null) {
+          writeOut(verb.body);
+          cursor = verb.end;
+          prevConvertedEnd = -1;
+          prevEndedWithAlphaWord = false;
+          continue;
+        }
+      }
       if (_delimSizingCommands.contains(name)) {
-        final delim = _delimToken.firstMatch(line.substring(end));
-        if (delim != null) {
-          end = _scriptsEnd(line, end + delim[0]!.length);
+        var next = end;
+        while (next < line.length &&
+            (line[next] == ' ' || line[next] == '\t')) {
+          next++;
+        }
+        if (next < line.length && line[next] == '{') {
+          final after = _argumentEnd(line, next);
+          if (after > next) end = _scriptsEnd(line, after);
+        } else {
+          final delim = _delimToken.firstMatch(line.substring(end));
+          if (delim != null) {
+            end = _scriptsEnd(line, end + delim[0]!.length);
+          }
         }
       } else {
         final arity =
@@ -574,7 +802,13 @@ String _convertText(String text, [_Conversion? conversion]) {
   for (final segment in scanMathSegments(text, packageCommandEnd: scanCommand)) {
     writeOut(_bareText(text.substring(cursor, segment.start), conversion));
     final raw = text.substring(segment.start, segment.end);
-    final chunk = segment.math ? (conversion?.formula ?? _formula)(segment.body) ?? raw : raw;
+    final String chunk;
+    if (segment.math) {
+      chunk = (conversion?.formula ?? _formula)(segment.body) ?? raw;
+    } else {
+      final verb = matchVerbLiteral(raw, 0);
+      chunk = verb != null && verb.end == raw.length ? verb.body : raw;
+    }
     if (segment.math && needsSpaceBeforeUnicodeRadical(lastOutChar, chunk)) {
       writeOut(' ');
     }

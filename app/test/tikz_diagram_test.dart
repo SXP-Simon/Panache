@@ -85,6 +85,25 @@ void main() {
     expect(prepareHandwritingText(prepared), prepared);
   });
 
+  test('objects and labels convert exactly like the formulas around them', () {
+    for (final tex in [
+      r'\hat{\theta}_{\mathrm{MLE}}',
+      r'\limsup_{k\to\infty} a_k',
+      r'\operatorname{rank} A_1',
+      r'\llbracket x \rrbracket',
+      r'\textsc{Set}',
+      r'\text{P & Q}',
+    ]) {
+      final plain = convertLatex('\\($tex\\)');
+      expect(plain, isNot(contains(r'\')), reason: tex);
+      final d = diagram(cd('{$tex} \\arrow[r, "{$tex}"] & B'));
+      expect((d['nodes'] as List).first, [0, 0, plain], reason: tex);
+      expect(d['edges'], [
+        {'from': 0, 'to': 1, 'labels': [{'text': plain}]}, //
+      ], reason: tex);
+    }
+  });
+
   test('directions, spans and explicit cells reach the intended objects', () {
     final d = diagram(cd(
       r'A \arrow[drr] \arrow[d] & B \arrow[l] & \\ '
