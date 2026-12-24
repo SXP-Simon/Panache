@@ -10,8 +10,21 @@ impl Glyphs<'_> {
         if self.math_writing_style == MathWritingStyle::Loose
             && (matches!(c, '+' | '=' | '<' | '>' | '{' | '}' | '±' | 'µ' | '×' | '÷' | '¬' |
                 '\u{0370}'..='\u{03ff}' | '\u{2100}'..='\u{22ff}' | '\u{2a00}'..='\u{2aff}')
-                || (self.written_corners
-                    && matches!(c, '⌜' | '⌝' | '⌞' | '⌟' | '⟪' | '⟫' | '〚' | '〛')))
+                || (self.written_fine30
+                    && matches!(
+                        c,
+                        '\u{2308}'..='\u{230b}'
+                            | '\u{27e8}'..='\u{27eb}'
+                            | '⌜'
+                            | '⌝'
+                            | '⌞'
+                            | '⌟'
+                            | '〚'
+                            | '〛'
+                            | '⌢'
+                            | '⌣'
+                            | '⟼'
+                    )))
         {
             Some(self.symbol_gesture(c))
         } else {
@@ -28,6 +41,11 @@ impl Glyphs<'_> {
     ) -> Result<Glyph> {
         if self.written_calculus
             && let Some(glyph) = self.pen.calculus(c, size, gesture)?
+        {
+            return Ok(glyph);
+        }
+        if self.written_fine30
+            && let Some(glyph) = self.pen.bracket(c, size, gesture)?
         {
             return Ok(glyph);
         }
@@ -70,7 +88,54 @@ impl Glyphs<'_> {
         {
             return Ok(glyph);
         }
-        if self.written_corners
+        if self.written_integrals
+            && let Some(glyph) = self
+                .pen
+                .integrals_symbol(self.book.primary(), c, size, variant)?
+        {
+            return Ok(glyph);
+        }
+        if self.written_fine30
+            && let Some(glyph) = self.pen.operator(self.book.primary(), c, size, gesture)?
+        {
+            return Ok(glyph);
+        }
+        if self.written_fine30
+            && let Some(glyph) =
+                self.pen
+                    .inequality_relation(self.book.primary(), c, size, gesture)?
+        {
+            return Ok(glyph);
+        }
+        if self.written_fine30
+            && let Some(glyph) = self
+                .pen
+                .algebra_symbol(self.book.primary(), c, size, variant)?
+        {
+            return Ok(glyph);
+        }
+        if self.written_fine30
+            && let Some(glyph) = self
+                .pen
+                .arrow_symbol(self.book.primary(), c, size, variant)?
+        {
+            return Ok(glyph);
+        }
+        if self.written_fine30
+            && let Some(glyph) =
+                self.pen
+                    .definition_symbol(self.book.primary(), c, size, variant)?
+        {
+            return Ok(glyph);
+        }
+        if self.written_fine30
+            && let Some(glyph) = self
+                .pen
+                .forcing_symbol(self.book.primary(), c, size, variant)?
+        {
+            return Ok(glyph);
+        }
+        if self.written_fine30
             && let Some(glyph) = self
                 .pen
                 .corner_symbol(self.book.primary(), c, size, variant)?

@@ -574,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn glyphs_dispatch_and_character_gesture_gate_written_corners() {
+    fn glyphs_dispatch_and_character_gesture_gate_written_fine30() {
         let b = book("云烟体");
         let p = Parameters {
             math_writing_style: MathWritingStyle::Loose,
@@ -583,29 +583,29 @@ mod tests {
         };
         let mut enabled = Glyphs::with_parameters(&b, &p).unwrap();
         let mut disabled = Glyphs::with_parameters(&b, &p).unwrap();
-        disabled.written_corners = false;
+        disabled.written_fine30 = false;
 
         for c in ['⌜', '⌝', '⌞', '⌟', '⟪', '⟫', '〚', '〛'] {
             let before = disabled.symbol_index;
             assert!(
                 disabled.character_gesture(c).is_none(),
-                "written_corners=false must not assign gesture to {c}"
+                "written_fine30=false must not assign gesture to {c}"
             );
             assert_eq!(
                 disabled.symbol_index, before,
-                "written_corners=false must not advance symbol_index for {c}"
+                "written_fine30=false must not advance symbol_index for {c}"
             );
             assert!(
                 enabled.character_gesture(c).is_some(),
-                "written_corners=true should assign gesture to {c}"
+                "written_fine30=true should assign gesture to {c}"
             );
         }
 
-        disabled.written_corners = false;
-        enabled.written_corners = true;
+        disabled.written_fine30 = false;
+        enabled.written_fine30 = true;
         let neat = Parameters::default();
         let mut neat_off = Glyphs::with_parameters(&b, &neat).unwrap();
-        neat_off.written_corners = false;
+        neat_off.written_fine30 = false;
         let mut neat_on = Glyphs::with_parameters(&b, &neat).unwrap();
         let corner_off = neat_off.draw_character('⌜', 36., false, None).unwrap();
         let corner_on = neat_on.draw_character('⌜', 36., false, None).unwrap();
