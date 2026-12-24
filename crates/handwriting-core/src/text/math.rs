@@ -1,48 +1,20 @@
 //! 行内根式与分式。识别失败时由调用方按原位置继续匹配。
-use super::{
-    BinomSyntax, CancelSyntax, EvalSyntax, Node, RootSyntax, SlashScripts, nodes, script_char,
-    token,
-};
+use super::{InlineSyntax, Node, RootSyntax, SlashScripts, nodes, script_char, token};
 
 pub(super) fn radical(
     chars: &[char],
     pairs: &[Option<usize>],
     start: usize,
     depth: usize,
-    slash_scripts: SlashScripts,
-    root_syntax: RootSyntax,
-    eval_syntax: EvalSyntax,
-    binom_syntax: BinomSyntax,
-    cancel_syntax: CancelSyntax,
+    syntax: InlineSyntax,
 ) -> Option<(Node, usize)> {
-    let (index, after_sign) = radical_prefix(
-        chars,
-        pairs,
-        start,
-        depth,
-        slash_scripts,
-        root_syntax,
-        eval_syntax,
-        binom_syntax,
-        cancel_syntax,
-    )?;
+    let (index, after_sign) = radical_prefix(chars, pairs, start, depth, syntax)?;
     let body = skip_spaces(chars, after_sign);
     if matches!(chars.get(body), Some('(' | '{'))
         && let Some(close) = pairs[body]
     {
         return Some((
-            Node::Radical(
-                nodes(
-                    &chars[body + 1..close],
-                    depth,
-                    slash_scripts,
-                    root_syntax,
-                    eval_syntax,
-                    binom_syntax,
-                    cancel_syntax,
-                ),
-                index,
-            ),
+            Node::Radical(nodes(&chars[body + 1..close], depth, syntax), index),
             close + 1,
         ));
     }
@@ -55,18 +27,7 @@ pub(super) fn radical(
     }
     let end = body + count;
     Some((
-        Node::Radical(
-            nodes(
-                &chars[body..end],
-                depth,
-                slash_scripts,
-                root_syntax,
-                eval_syntax,
-                binom_syntax,
-                cancel_syntax,
-            ),
-            index,
-        ),
+        Node::Radical(nodes(&chars[body..end], depth, syntax), index),
         end,
     ))
 }
@@ -76,13 +37,9 @@ fn radical_prefix(
     pairs: &[Option<usize>],
     start: usize,
     depth: usize,
-    slash_scripts: SlashScripts,
-    root_syntax: RootSyntax,
-    eval_syntax: EvalSyntax,
-    binom_syntax: BinomSyntax,
-    cancel_syntax: CancelSyntax,
+    syntax: InlineSyntax,
 ) -> Option<(Vec<Node>, usize)> {
-    let root_digits = match root_syntax {
+    let root_digits = match syntax.root {
         RootSyntax::Legacy => "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ",
         RootSyntax::General => "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿⁱˣʸᵏᵐ",
     };
@@ -100,15 +57,7 @@ fn radical_prefix(
                 && let Some(close) = pairs[index_start]
             {
                 return Some((
-                    nodes(
-                        &chars[index_start + 1..close],
-                        depth,
-                        slash_scripts,
-                        root_syntax,
-                        eval_syntax,
-                        binom_syntax,
-                        cancel_syntax,
-                    ),
+                    nodes(&chars[index_start + 1..close], depth, syntax),
                     close + 1,
                 ));
             }
@@ -116,7 +65,7 @@ fn radical_prefix(
         }
         c if root_digits.contains(c) => {
             // Preserve x³ in x³√(x) and a²³ in a²³√(b) as superscripts on their own base.
-            if root_syntax == RootSyntax::General
+            if syntax.root == RootSyntax::General
                 && start > 0
                 && matches!(chars[start - 1], prev if prev.is_alphanumeric() || ")]}|".contains(prev) || script_char(prev).is_some())
             {
@@ -176,24 +125,21 @@ pub(super) fn slash_fraction(
     pairs: &[Option<usize>],
     start: usize,
     depth: usize,
-    slash_scripts: SlashScripts,
-    root_syntax: RootSyntax,
-    eval_syntax: EvalSyntax,
-    binom_syntax: BinomSyntax,
-    cancel_syntax: CancelSyntax,
+    syntax: InlineSyntax,
 ) -> Option<(Node, usize)> {
-    if slash_scripts == SlashScripts::Symmetric {
+    if syntax.slash_scripts == SlashScripts::Symmetric {
         return symmetric_slash_fraction(chars, pairs, start, depth);
     }
     if token(chars[start]) && start > 0 && token(chars[start - 1]) {
         return None;
     }
-    let (numerator, slash) = operand(chars, pairs, start, slash_scripts)?;
+    let (numerator, slash) = operand(chars, pairs, start, syntax.slash_scripts)?;
     if chars.get(slash) != Some(&'/') {
         return None;
     }
     let denominator_start = slash + 1;
-    let (mut denominator, mut end) = operand(chars, pairs, denominator_start, slash_scripts)?;
+    let (mut denominator, mut end) =
+        operand(chars, pairs, denominator_start, syntax.slash_scripts)?;
     if chars[denominator_start] != '('
         && chars.get(end) == Some(&'(')
         && let Some(close) = pairs[end]
@@ -201,7 +147,7 @@ pub(super) fn slash_fraction(
         end = close + 1;
         denominator = &chars[denominator_start..end];
     }
-    if slash_scripts == SlashScripts::Denominator {
+    if syntax.slash_scripts == SlashScripts::Denominator {
         let operand_end = end;
         let mut saw_script =
             operand_end > denominator_start && script_char(chars[operand_end - 1]).is_some();
@@ -231,24 +177,8 @@ pub(super) fn slash_fraction(
     }
     Some((
         Node::Fraction(
-            nodes(
-                numerator,
-                depth,
-                slash_scripts,
-                root_syntax,
-                eval_syntax,
-                binom_syntax,
-                cancel_syntax,
-            ),
-            nodes(
-                denominator,
-                depth,
-                slash_scripts,
-                root_syntax,
-                eval_syntax,
-                binom_syntax,
-                cancel_syntax,
-            ),
+            nodes(numerator, depth, syntax),
+            nodes(denominator, depth, syntax),
         ),
         end,
     ))
@@ -373,24 +303,8 @@ fn symmetric_slash_fraction(
     }
     Some((
         Node::Fraction(
-            nodes(
-                numerator,
-                depth,
-                SlashScripts::Symmetric,
-                RootSyntax::General,
-                EvalSyntax::General,
-                BinomSyntax::General,
-                CancelSyntax::General,
-            ),
-            nodes(
-                denominator,
-                depth,
-                SlashScripts::Symmetric,
-                RootSyntax::General,
-                EvalSyntax::General,
-                BinomSyntax::General,
-                CancelSyntax::General,
-            ),
+            nodes(numerator, depth, InlineSyntax::CURRENT),
+            nodes(denominator, depth, InlineSyntax::CURRENT),
         ),
         end,
     ))
