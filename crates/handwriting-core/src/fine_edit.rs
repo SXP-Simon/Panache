@@ -404,6 +404,15 @@ impl LayoutVersion {
         ]) {
             edition = edition.with_feature(Self::Fine30);
         }
+        if text.contains([
+            '′', '″', '‴', '⁗', '‵', '‶', '‷', 'ℓ', 'ℵ', '℧', '∘', '∙', '⋄', '⋇', '≀', '⊙', '⊚',
+            '⊛', '⊝',
+        ]) || escaped(&[
+            "2032", "2033", "2034", "2057", "2035", "2036", "2037", "2113", "2135", "2127", "2218",
+            "2219", "22c4", "22c7", "2240", "2299", "229a", "229b", "229d",
+        ]) {
+            edition = edition.with_feature(Self::Fine30);
+        }
         if text.contains(['ℂ', 'ℍ', 'ℕ', 'ℙ', 'ℚ', 'ℝ', 'ℤ'])
             || escaped(&["2102", "210d", "2115", "2119", "211a", "211d", "2124"])
         {
@@ -1209,6 +1218,106 @@ mod layout_version_tests {
                 glyphs: vec![],
             });
             assert!(LayoutVersion::for_document(text, &loose) == old);
+        }
+    }
+
+    #[test]
+    fn primes_script_and_circled_operators_select_fine30_and_preserve_saved_keys() {
+        use LayoutVersion::*;
+        let symbols = [
+            '′', '″', '‴', '⁗', '‵', '‶', '‷', 'ℓ', 'ℵ', '℧', '∘', '∙', '⋄', '⋇', '≀', '⊙', '⊚',
+            '⊛', '⊝',
+        ];
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Parameters::default()
+            };
+            for c in symbols {
+                let text = format!("a {c} b");
+                assert!(
+                    LayoutVersion::for_document(&text, &p) == Fine30,
+                    "{style:?} {c}"
+                );
+            }
+            for escaped in [
+                r#"⟦ matrix: "\u2032" ; "\u2033" ⟧"#,
+                r#"⟦ matrix: "\u2034" ; "\u2057" ⟧"#,
+                r#"⟦ matrix: "\u2035" ; "\u2036" ⟧"#,
+                r#"⟦ matrix: "\u2037" ; "\u2113" ⟧"#,
+                r#"⟦ matrix: "\u2135" ; "\u2127" ⟧"#,
+                r#"⟦ matrix: "\u2218" ; "\u2219" ⟧"#,
+                r#"⟦ matrix: "\u22C4" ; "\u22C7" ⟧"#,
+                r#"⟦ matrix: "\u2240" ; "\u2299" ⟧"#,
+                r#"⟦ matrix: "\u229A" ; "\u229B" ⟧"#,
+                r#"⟦ matrix: "\u229D" ; "x" ⟧"#,
+            ] {
+                assert!(
+                    LayoutVersion::for_document(escaped, &p) == Fine30,
+                    "{style:?} {escaped}"
+                );
+            }
+            let combos = [
+                "⇌⇋",
+                r"\begin{circuitikz}\draw (0,0) to[voltmeter] (2,0);\end{circuitikz}",
+                r"\begin{circuitikz}[flowchart]\draw (0,0) node[ellipse]{Start};\end{circuitikz}",
+                "κϰ",
+                "∂ℏ∇",
+                r"\begin{circuitikz}\draw[domain=-1:1] plot (\x,{\x^2});\end{circuitikz}",
+            ];
+            for other in combos {
+                let forward = format!("y⁗\n{other}");
+                let backward = format!("{other}\nx⊛h");
+                assert!(
+                    LayoutVersion::for_document(&forward, &p) == Fine30,
+                    "{forward}"
+                );
+                assert!(
+                    LayoutVersion::for_document(&backward, &p) == Fine30,
+                    "{backward}"
+                );
+            }
+            let sample = "y⁗ + 2y‴ - y″ + y′ + x‵ + ℓ + ℵ₀ + ℧ + f∘g + a∙b + A⋄B + a⋇b + G≀H + x⊛h";
+            let old_versions: &[LayoutVersion] = if style == crate::MathWritingStyle::Neat {
+                &[
+                    Fine11, Fine20, Fine21, Fine22, Fine23, Fine24, Fine25, Fine26, Fine27, Fine28,
+                    Fine29,
+                ]
+            } else {
+                &[Fine19, Fine21, Fine22, Fine26, Fine28, Fine29]
+            };
+            for &old in old_versions {
+                let saved = layout_key(sample, &p, old.prefix());
+                let with_saved = Parameters {
+                    fine_edits: Some(Adjustments {
+                        key: saved.clone(),
+                        glyphs: vec![],
+                    }),
+                    ..p.clone()
+                };
+                assert!(
+                    LayoutVersion::for_document(sample, &with_saved) == old,
+                    "{style:?} failed to preserve saved key"
+                );
+                assert_eq!(document_key(sample, &with_saved), saved);
+            }
+            if style == crate::MathWritingStyle::Neat {
+                let radical_sample = "√(x) + y⁗";
+                let saved = layout_key(radical_sample, &p, Fine14.prefix());
+                let with_saved = Parameters {
+                    fine_edits: Some(Adjustments {
+                        key: saved.clone(),
+                        glyphs: vec![],
+                    }),
+                    ..p.clone()
+                };
+                assert!(LayoutVersion::for_document(radical_sample, &with_saved) == Fine14);
+                assert_eq!(document_key(radical_sample, &with_saved), saved);
+            }
         }
     }
 
@@ -2734,10 +2843,23 @@ mod layout_version_tests {
                     "{style:?} {text}"
                 );
             }
-            for text in ["f′(x)", "don't forget x₂", "'x₂'", "f′²"] {
+            for text in ["don't forget x₂", "'x₂'"] {
                 assert!(
                     LayoutVersion::for_document(text, &p) != Fine30,
                     "{style:?} {text} should not select Fine30"
+                );
+            }
+            // #226 renders Unicode ′ (U+2032) via pen/primes.rs under Fine30;
+            // still assert the prime-script layout detector itself stays false.
+            for text in ["f′(x)", "f′²"] {
+                let prepared = crate::text::normalize_prepared(
+                    text,
+                    p.english_spacing,
+                    p.first_line_indent || p.monospaced,
+                );
+                assert!(
+                    !contains_prime_script(&crate::text::parse(&prepared)),
+                    "{style:?} {text} should not trigger prime_scripts"
                 );
             }
             for other in [

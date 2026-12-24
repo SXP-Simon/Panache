@@ -13,7 +13,9 @@ impl Glyphs<'_> {
                 || (self.written_fine30
                     && matches!(
                         c,
-                        '\u{2308}'..='\u{230b}'
+                        '\u{2032}'..='\u{2037}'
+                            | '\u{2057}'
+                            | '\u{2308}'..='\u{230b}'
                             | '\u{27e8}'..='\u{27eb}'
                             | '⌜'
                             | '⌝'
@@ -146,6 +148,13 @@ impl Glyphs<'_> {
             && let Some(glyph) =
                 self.pen
                     .divisibility_symbol(self.book.primary(), c, size, variant)?
+        {
+            return Ok(glyph);
+        }
+        if self.written_fine30
+            && let Some(glyph) =
+                self.pen
+                    .primes_and_operators(self.book.primary(), c, size, variant)?
         {
             return Ok(glyph);
         }

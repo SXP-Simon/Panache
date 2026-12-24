@@ -17,6 +17,7 @@ mod inequalities;
 mod integrals;
 mod loose;
 mod operators;
+mod primes;
 mod sample;
 mod sets;
 
