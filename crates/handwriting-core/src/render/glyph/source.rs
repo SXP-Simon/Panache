@@ -13,7 +13,17 @@ impl Glyphs<'_> {
                 || (self.written_fine30
                     && matches!(
                         c,
-                        '\u{2308}'..='\u{230b}' | '\u{27e8}'..='\u{27e9}' | '⌢' | '⌣' | '⟼'
+                        '\u{2308}'..='\u{230b}'
+                            | '\u{27e8}'..='\u{27eb}'
+                            | '⌜'
+                            | '⌝'
+                            | '⌞'
+                            | '⌟'
+                            | '〚'
+                            | '〛'
+                            | '⌢'
+                            | '⌣'
+                            | '⟼'
                     )))
         {
             Some(self.symbol_gesture(c))
@@ -122,6 +132,13 @@ impl Glyphs<'_> {
             && let Some(glyph) = self
                 .pen
                 .forcing_symbol(self.book.primary(), c, size, variant)?
+        {
+            return Ok(glyph);
+        }
+        if self.written_fine30
+            && let Some(glyph) = self
+                .pen
+                .corner_symbol(self.book.primary(), c, size, variant)?
         {
             return Ok(glyph);
         }

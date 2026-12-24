@@ -386,6 +386,15 @@ impl LayoutVersion {
         ]) {
             edition = edition.with_feature(Self::Fine30);
         }
+        if text.contains([
+            '⌜', '⌝', '⌞', '⌟', '⟪', '⟫', '〚', '〛', '∡', '∢', '⊺', '⋆', '≍', '≭', '↺', '↻', '↶',
+            '↷',
+        ]) || escaped(&[
+            "231c", "231d", "231e", "231f", "27ea", "27eb", "301a", "301b", "2221", "2222", "22ba",
+            "22c6", "224d", "226d", "21ba", "21bb", "21b6", "21b7",
+        ]) {
+            edition = edition.with_feature(Self::Fine30);
+        }
         if text.contains(['ℂ', 'ℍ', 'ℕ', 'ℙ', 'ℚ', 'ℝ', 'ℤ'])
             || escaped(&["2102", "210d", "2115", "2119", "211a", "211d", "2124"])
         {
@@ -1191,6 +1200,88 @@ mod layout_version_tests {
                 glyphs: vec![],
             });
             assert!(LayoutVersion::for_document(text, &loose) == old);
+        }
+    }
+
+    #[test]
+    fn corners_select_fine30_and_preserve_saved_keys() {
+        use LayoutVersion::*;
+        let symbols = [
+            '⌜', '⌝', '⌞', '⌟', '⟪', '⟫', '〚', '〛', '∡', '∢', '⊺', '⋆', '≍', '≭', '↺', '↻', '↶',
+            '↷',
+        ];
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Parameters::default()
+            };
+            for c in symbols {
+                let text = format!("a {c} b");
+                assert!(
+                    LayoutVersion::for_document(&text, &p) == Fine30,
+                    "{style:?} {c}"
+                );
+            }
+            for escaped in [
+                r#"⟦ matrix: "\u231c" ; "\u231F" ⟧"#,
+                r#"⟦ matrix: "\u27ea" ; "\u301B" ⟧"#,
+                r#"⟦ matrix: "\u2221" ; "\u226D" ⟧"#,
+                r#"⟦ matrix: "\u21ba" ; "\u21B7" ⟧"#,
+            ] {
+                assert!(
+                    LayoutVersion::for_document(escaped, &p) == Fine30,
+                    "{style:?} {escaped}"
+                );
+            }
+            let combos = [
+                "⇌⇋",
+                r"\begin{circuitikz}\draw (0,0) to[voltmeter] (2,0);\end{circuitikz}",
+                r"\begin{circuitikz}[flowchart]\draw (0,0) node[ellipse]{Start};\end{circuitikz}",
+                "κϰ",
+                "∂ℏ∇",
+                r"\begin{circuitikz}\draw[domain=-1:1] plot (\x,{\x^2});\end{circuitikz}",
+            ];
+            for other in combos {
+                let forward = format!("⌜φ⌝\n{other}");
+                let backward = format!("{other}\n⟪u,v⟫");
+                assert!(
+                    LayoutVersion::for_document(&forward, &p) == Fine30,
+                    "{forward}"
+                );
+                assert!(
+                    LayoutVersion::for_document(&backward, &p) == Fine30,
+                    "{backward}"
+                );
+            }
+            let sample = "⌜φ⌝ ⟪u,v⟫ 〚X〛 ∡ ≍ ↺ ↶";
+            let old_versions: &[LayoutVersion] = if style == crate::MathWritingStyle::Neat {
+                &[
+                    Fine11, Fine20, Fine21, Fine22, Fine23, Fine24, Fine25, Fine26, Fine27, Fine28,
+                    Fine29,
+                ]
+            } else {
+                &[Fine19, Fine21, Fine22, Fine26, Fine28, Fine29]
+            };
+            for &old in old_versions {
+                let saved = layout_key(sample, &p, old.prefix());
+                let with_saved = Parameters {
+                    fine_edits: Some(Adjustments {
+                        key: saved.clone(),
+                        glyphs: vec![],
+                    }),
+                    ..p.clone()
+                };
+                assert!(
+                    LayoutVersion::for_document(sample, &with_saved) == old,
+                    "{style:?} replay {:?}",
+                    old.prefix()
+                );
+                assert_eq!(document_key(sample, &with_saved), saved);
+            }
         }
     }
 
