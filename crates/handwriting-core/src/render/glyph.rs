@@ -133,6 +133,9 @@ pub(super) struct Glyphs<'a> {
     pub(super) written_kappas: bool,
     pub(super) written_calculus: bool,
     pub(super) written_integrals: bool,
+    pub(super) prime_scripts: bool,
+    pub(super) baseline_superscripts: bool,
+    pub(super) matrix_row_baselines: bool,
     pub(super) tall_delimiters: bool,
     pub(super) slash_scripts: crate::text::SlashScripts,
 }
@@ -163,8 +166,11 @@ impl<'a> Glyphs<'a> {
             written_kappas: true,
             written_calculus: true,
             written_integrals: true,
+            prime_scripts: true,
+            baseline_superscripts: true,
+            matrix_row_baselines: true,
             tall_delimiters: true,
-            slash_scripts: crate::text::SlashScripts::Denominator,
+            slash_scripts: crate::text::SlashScripts::Symmetric,
         }
     }
     pub(super) fn legacy_mask(&self) -> bool {
