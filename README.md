@@ -59,6 +59,8 @@ Turn packages on or off, import, or export them in the library. Write your cours
 | --- | --- | --- |
 | [![Package library: all ten built-in packages enabled, with toggle, import, and export](docs/assets/images/panache-tex-library-38e655cee64f.webp)](docs/assets/images/panache-tex-library-38e655cee64f.webp) | [![Create and edit: a form defining a reaction-arrow command, with live equation preview and validation on the right](docs/assets/images/panache-tex-editor-5526a6179c84.webp)](docs/assets/images/panache-tex-editor-5526a6179c84.webp) | [![Playground: equation preview on the left, real handwriting of a reaction arrow with conditions on the right](docs/assets/images/panache-tex-playground-7b04fb9a7eb5.webp)](docs/assets/images/panache-tex-playground-7b04fb9a7eb5.webp) |
 
+For commutative diagrams, paste a complete `tikzcd` environment into the editor and generate a preview. Use `CD` or `xymatrix` for orthogonal arrows, and `tikzcd` for diagonal or curved arrows. [Examples and limits](docs/math-support.md#交换图)
+
 [TeX package guide](docs/tex-packages.md) · [Supported math](docs/math-support.md)
 
 ## Local MCP for AI clients

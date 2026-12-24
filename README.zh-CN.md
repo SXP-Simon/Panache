@@ -59,6 +59,8 @@
 | --- | --- | --- |
 | [![扩展包库：十个内置扩展包全部启用，可开关、导入和导出](docs/assets/images/panache-tex-library-38e655cee64f.webp)](docs/assets/images/panache-tex-library-38e655cee64f.webp) | [![创建与编辑：用表单定义反应箭头命令，右侧实时显示公式预览和校验结果](docs/assets/images/panache-tex-editor-5526a6179c84.webp)](docs/assets/images/panache-tex-editor-5526a6179c84.webp) | [![演练场：左侧是公式预览，右侧是带条件的反应箭头的真实手写预览](docs/assets/images/panache-tex-playground-7b04fb9a7eb5.webp)](docs/assets/images/panache-tex-playground-7b04fb9a7eb5.webp) |
 
+画交换图时，把完整的 `tikzcd` 环境粘到正文，点击「生成预览」。横竖箭头也能用 `CD` 或 `xymatrix`，斜向或弯曲箭头用 `tikzcd`。参见[示例和支持范围](docs/math-support.md#交换图)。
+
 [扩展包指南](docs/tex-packages.md) · [公式支持范围](docs/math-support.md)
 
 ## 用 AI 客户端生成手写稿
