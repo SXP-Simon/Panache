@@ -31,7 +31,7 @@ const latexCurriculumCases = <String, List<(String, String, String)>>{
     ),
     ('分布函数', r'$F_X(x)=P(X\leq x)$', 'F_(X)(x)=P(X≤x)'),
     ('标准化', r'$Z=\frac{X-\mu}{\sigma}$', 'Z=(X-μ)/(σ)'),
-    ('二项系数', r'$\binom{n}{k}=\frac{n!}{k!(n-k)!}$', 'C(n, k)=(n!)/(k!(n-k)!)'),
+    ('二项系数', r'$\binom{n}{k}=\frac{n!}{k!(n-k)!}$', '⟦ binom: n ; k ⟧=(n!)/(k!(n-k)!)'),
     ('独立事件', r'$P(A\cap B)=P(A)P(B)$', 'P(A∩B)=P(A)P(B)'),
   ],
   '复变函数': [

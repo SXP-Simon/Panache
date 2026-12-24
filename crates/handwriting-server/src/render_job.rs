@@ -86,7 +86,7 @@ impl Server {
         let text = fields
             .remove("text")
             .ok_or_else(|| Error::new("invalid_parameter", "缺少 text"))?;
-        let fonts = FontBook::with_text_fallbacks(primary, &text, |name| {
+        let fonts = FontBook::with_request_fallbacks(primary, &text, &p, |name| {
             if self.0.fonts.iter().any(|available| available == name) {
                 self.font(name).map(Some)
             } else {

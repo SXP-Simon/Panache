@@ -334,7 +334,10 @@ void main() {
       );
 
       const verbSample = r'\verb|\begin{subequations}| 和 \verb*|\begin{eqnarray}|';
-      expect(prepareHandwritingText(verbSample), verbSample);
+      expect(
+        prepareHandwritingText(verbSample),
+        '${encodePreparedCode(r'\begin{subequations}')} 和 ${encodePreparedCode(r'\begin{eqnarray}')}',
+      );
 
       final encoded = encodePreparedCode(r'\begin{math}x^2\end{math}');
       expect(prepareHandwritingText(encoded), encoded);
@@ -346,7 +349,7 @@ void main() {
       const verbEqn =
           r'\begin{eqnarray} x & = & \text{\label{a}} + \verb|\end{eqnarray}| \end{eqnarray}';
       expect(scanMathSegments(verbEqn).single.end, verbEqn.length);
-      expect(convertLatex(verbEqn), verbEqn);
+      expect(convertLatex(verbEqn), r'x=+\end{eqnarray}');
       expect(
         prepareFormulaForPreview(verbEqn),
         '\\begin{aligned}\nx & = \\text{\\label{a}} + \\verb|\\end{eqnarray}|\n\\end{aligned}',

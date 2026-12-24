@@ -11,7 +11,7 @@ void main() {
     // Oriented contour & higher-fold multiple integrals (6)
     r'$\ointclockwise_C f(z)\,dz$': '∲_(C)f(z) dz',
     r'$\varointclockwise_C f(z)\,dz$': '∲_(C)f(z) dz',
-    r'$\varointclockwise\limits_C f(z)\,dz$': '∲_(C)f(z) dz',
+    r'$\varointclockwise\limits_C f(z)\,dz$': '⟦ stack: ∲ ; below=C ⟧f(z) dz',
     r'$\varointclockwise f(z)\,dz$': '∲f(z) dz',
     r'$\ointctrclockwise_{\partial D}^2 f(z)\,dz$': '∳_(∂D)²f(z) dz',
     r'$\varointctrclockwise_C g(z)\,dz$': '∳_(C)g(z) dz',
@@ -81,11 +81,11 @@ void main() {
 
     // Unbraced \overset (skip second-pass re-parse for parenthesized bases on origin/main; fixed separately in PR #218)
     for (final (input, expected, checkSecondPass) in [
-      (r'$\overset{?}\varointclockwise$', '∲^(?)', true),
-      (r'$\overset{?}\coloneq$', '≔^(?)', true),
-      (r'$\overset{?}\Coloneqq$', '(∷=)^(?)', false),
-      (r'$\overset{?}\corresponds$', '≙^(?)', true),
-      (r'$\overset{?}\iiiint$', '(∬∬)^(?)', false),
+      (r'$\overset{?}\varointclockwise$', '⟦ stack: ∲ ; above=? ⟧', true),
+      (r'$\overset{?}\coloneq$', '⟦ stack: ≔ ; above=? ⟧', true),
+      (r'$\overset{?}\Coloneqq$', '⟦ stack: "∷=" ; above=? ⟧', true),
+      (r'$\overset{?}\corresponds$', '⟦ stack: ≙ ; above=? ⟧', true),
+      (r'$\overset{?}\iiiint$', '⟦ stack: ∬∬ ; above=? ⟧', true),
     ]) {
       final out = prepareHandwritingText(input);
       expect(out, expected, reason: input);
@@ -98,7 +98,10 @@ void main() {
     // Bare mixed prose lines (preserve prose space after bare converted operator tokens)
     for (final (input, expected) in [
       (r'环路 \varointclockwise_C f(z)\,dz', '环路 ∲_(C) f(z) dz'),
-      (r'边界 \varointclockwise\limits_C f(z)\,dz', '边界 ∲_(C) f(z) dz'),
+      (
+        r'边界 \varointclockwise\limits_C f(z)\,dz',
+        '边界 ⟦ stack: ∲ ; below=C ⟧ f(z) dz',
+      ),
       (
         r'柯西 \ointctrclockwise_{\partial D}^2 f(z)\,dz',
         '柯西 ∳_(∂D)² f(z) dz',
@@ -116,21 +119,22 @@ void main() {
   });
 
   test('保护文本命令、verb、CRLF 换行、邻接字母与长词前缀', () {
-    for (final literal in [
-      r'\text{keep {\coloneq} and \varointclockwise}',
-      r'\textrm{\iddots \origof}',
-      r'\texttt{\Coloneqq \corresponds}',
-      r'\mbox{\eqdef \stareq}',
-      r'\fbox{\iiiint \idotsint}',
-      r'\textnormal{\coloneq}',
-      r'\textsf{\corresponds}',
-      r'\textup{\Coloneqq}',
-      r'\textmd{\eqcolon}',
-      r'\hbox{\iddots}',
-    ]) {
-      expect(normalizeCourseLatex(literal), literal, reason: literal);
-      expect(prepareHandwritingText('\$$literal\$'), isNot(contains('≔')));
-      expect(prepareHandwritingText('\$$literal\$'), isNot(contains('∲')));
+    for (final entry in {
+      r'\text{keep {\coloneq} and \varointclockwise}':
+          r'\text{keep {\coloneq} and \varointclockwise}',
+      r'\textrm{\iddots \origof}': r'\textrm{\iddots \origof}',
+      r'\texttt{\Coloneqq \corresponds}': r'\texttt{\Coloneqq \corresponds}',
+      r'\mbox{\eqdef \stareq}': r'\text{\eqdef \stareq}',
+      r'\fbox{\iiiint \idotsint}': r'\fbox{\iiiint \idotsint}',
+      r'\textnormal{\coloneq}': r'\textnormal{\coloneq}',
+      r'\textsf{\corresponds}': r'\textsf{\corresponds}',
+      r'\textup{\Coloneqq}': r'\textup{\Coloneqq}',
+      r'\textmd{\eqcolon}': r'\textmd{\eqcolon}',
+      r'\hbox{\iddots}': r'\text{\iddots}',
+    }.entries) {
+      expect(normalizeCourseLatex(entry.key), entry.value, reason: entry.key);
+      expect(prepareHandwritingText('\$${entry.key}\$'), isNot(contains('≔')));
+      expect(prepareHandwritingText('\$${entry.key}\$'), isNot(contains('∲')));
     }
 
     for (final verb in [
@@ -155,15 +159,15 @@ void main() {
     );
     expect(
       normalizeCourseLatex('\\verb|\\coloneq\r\n\\coloneq'),
-      '\\verb|{\\coloneqq}\r\n{\\coloneqq}',
+      '\\verb|\\coloneq\r\n{\\coloneqq}',
     );
     expect(
       normalizeCourseLatex('\\verb|\\coloneq\r\\coloneq'),
-      '\\verb|{\\coloneqq}\r{\\coloneqq}',
+      '\\verb|\\coloneq\r{\\coloneqq}',
     );
     expect(
       normalizeCourseLatex('\\verb|\\coloneq\n\\coloneq'),
-      '\\verb|{\\coloneqq}\n{\\coloneqq}',
+      '\\verb|\\coloneq\n{\\coloneqq}',
     );
 
     // Adjacent ASCII letters stay separate and longer control words stay untouched

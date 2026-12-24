@@ -4,13 +4,14 @@ use image::{GrayImage, Luma};
 use imageproc::region_labelling::{Connectivity, connected_components};
 use std::collections::HashSet;
 
-const KINDS: [TableKind; 6] = [
+const KINDS: [TableKind; 7] = [
     TableKind::Brackets,
     TableKind::Parentheses,
     TableKind::Braces,
     TableKind::Determinant,
     TableKind::Norm,
     TableKind::Cases,
+    TableKind::RightCases,
 ];
 
 fn components(mask: &GrayImage) -> usize {
@@ -45,7 +46,7 @@ fn handwritten_delimiters_keep_connected_pairs_and_clear_the_cells() {
                         .handwritten_delimiters(kind, width, height, size)
                         .unwrap();
                     let expected = match kind {
-                        TableKind::Cases => 1,
+                        TableKind::Cases | TableKind::RightCases => 1,
                         TableKind::Norm => 4,
                         _ => 2,
                     };
@@ -61,8 +62,13 @@ fn handwritten_delimiters_keep_connected_pairs_and_clear_the_cells() {
                     for (x, _, pixel) in glyph.mask.enumerate_pixels() {
                         let x = x as i32 + glyph.left;
                         if pixel[0] > 16 {
+                            let outside = match kind {
+                                TableKind::Cases => x < inset,
+                                TableKind::RightCases => x > width,
+                                _ => x < inset || x > inset + width,
+                            };
                             assert!(
-                                x < inset || (kind != TableKind::Cases && x > inset + width),
+                                outside,
                                 "{font} {kind:?} {size}: delimiter touches a cell at {x}"
                             );
                         }
@@ -83,6 +89,71 @@ fn handwritten_delimiters_keep_connected_pairs_and_clear_the_cells() {
             }
         }
     }
+}
+
+#[test]
+fn right_cases_points_right_and_collapses_empty_second_column() {
+    let book = book("霞鹜文楷");
+    let params = Parameters {
+        math_writing_style: MathWritingStyle::Neat,
+        seed: 23,
+        ..Parameters::default()
+    };
+    let (width, height, size) = (120, 140, 36.);
+    let mut glyphs = Glyphs::with_parameters(&book, &params).unwrap();
+    glyphs.written_math = true;
+    let (inset, glyph) = glyphs
+        .handwritten_delimiters(TableKind::RightCases, width, height, size)
+        .unwrap();
+    let nib_pad = glyphs.pen.thickness(size) + 4.;
+    assert!(
+        glyph.advance >= (width + inset) as f32
+            && glyph.advance <= (width + inset) as f32 + nib_pad,
+        "unexpected RightCases advance {} for width={width} inset={inset} nib_pad={nib_pad}",
+        glyph.advance
+    );
+    assert!(glyph.advance < (width + inset * 2) as f32);
+    let max_x_in = |y_min: u32, y_max: u32| -> i32 {
+        glyph
+            .mask
+            .enumerate_pixels()
+            .filter(|(_, y, p)| p[0] > 16 && *y >= y_min && *y <= y_max)
+            .map(|(x, _, _)| x as i32 + glyph.left)
+            .max()
+            .expect("expected right brace ink")
+    };
+    let mid = (height / 2 - glyph.top) as u32;
+    let top_curl = (2 - glyph.top).max(0) as u32;
+    let bot_curl = (height - 2 - glyph.top).max(0) as u32;
+    assert!(max_x_in(mid.saturating_sub(2), mid + 2) > max_x_in(top_curl, top_curl + 4));
+    assert!(
+        max_x_in(mid.saturating_sub(2), mid + 2) > max_x_in(bot_curl.saturating_sub(4), bot_curl)
+    );
+
+    let (plain_inset, strokes) = delimiters(TableKind::RightCases, width, height, size);
+    assert_eq!(strokes.len(), 1);
+    let points = &strokes[0].0;
+    assert!(points.iter().all(|(x, _)| *x > width));
+    let (mid_x, mid_y) = *points.iter().max_by_key(|(x, _)| *x).unwrap();
+    let end_x = points.first().unwrap().0;
+    assert_eq!(mid_y, height / 2);
+    assert!(
+        mid_x > end_x,
+        "plain right brace tip must point right: {mid_x} vs {end_x}"
+    );
+    assert_eq!(mid_x, width + plain_inset);
+
+    let one_parsed = text::parse("⟦ rcases: x=1  \"\" ; y=2  \"\" ⟧");
+    let [crate::text::Node::Table(one_col)] = one_parsed.as_slice() else {
+        panic!("expected 1-col rcases table");
+    };
+    let two_parsed = text::parse("⟦ rcases: x=1  a ; y=2  b ⟧");
+    let [crate::text::Node::Table(two_col)] = two_parsed.as_slice() else {
+        panic!("expected 2-col rcases table");
+    };
+    let one = glyphs.table(one_col, size, 0).unwrap();
+    let two = glyphs.table(two_col, size, 0).unwrap();
+    assert!(one.advance < two.advance);
 }
 
 #[test]
