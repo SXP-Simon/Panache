@@ -479,9 +479,7 @@ pub(crate) fn contains_tall_delimiter_span(nodes: &[Node]) -> bool {
                 || contains_tall_delimiter_span(above)
                 || contains_tall_delimiter_span(below)
         }
-        Node::Binomial(a, b) => {
-            contains_tall_delimiter_span(a) || contains_tall_delimiter_span(b)
-        }
+        Node::Binomial(a, b) => contains_tall_delimiter_span(a) || contains_tall_delimiter_span(b),
         Node::HorizontalBrace { body, label, .. } => {
             contains_tall_delimiter_span(body) || contains_tall_delimiter_span(label)
         }

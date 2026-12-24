@@ -215,7 +215,15 @@ impl Glyphs<'_> {
                 let (glyph, top, bottom, height) =
                     self.prescript_with_base(base, above, below, size, depth)?;
                 next_script_bounds = Some((top, bottom, height));
-                script_anchor = Some((ScriptBase { top, bottom, height }, false, false));
+                script_anchor = Some((
+                    ScriptBase {
+                        top,
+                        bottom,
+                        height,
+                    },
+                    false,
+                    false,
+                ));
                 (glyph, x.round() as i32)
             } else {
                 // Both preparers use ASCII '-' for subtraction. Its meaning is
@@ -376,7 +384,9 @@ impl Glyphs<'_> {
         depth: usize,
     ) -> Result<Glyph> {
         let metrics = ScriptBase::of(base);
-        self.scripts_with_bases(upper, lower, size, metrics, metrics, None, false, false, depth)
+        self.scripts_with_bases(
+            upper, lower, size, metrics, metrics, None, false, false, depth,
+        )
     }
     #[allow(clippy::too_many_arguments)]
     fn scripts_with_bases(

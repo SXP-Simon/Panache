@@ -1,4 +1,7 @@
-use super::{BinomSyntax, CancelSyntax, EvalSyntax, Node, RootSyntax, SlashScripts, parse_inline, table::split_top};
+use super::{
+    BinomSyntax, CancelSyntax, EvalSyntax, Node, RootSyntax, SlashScripts, parse_inline,
+    table::split_top,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arrow {
@@ -113,7 +116,15 @@ fn expression(
     if value.chars().any(char::is_control) {
         return None;
     }
-    Some(parse_inline(value, depth + 1, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax))
+    Some(parse_inline(
+        value,
+        depth + 1,
+        slash_scripts,
+        root_syntax,
+        eval_syntax,
+        binom_syntax,
+        cancel_syntax,
+    ))
 }
 
 pub(super) fn parse(
@@ -140,8 +151,24 @@ pub(super) fn parse(
             return None;
         }
         let [second] = labels else { return None };
-        let upper = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
-        let lower = expression(second, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+        let upper = expression(
+            first,
+            depth,
+            slash_scripts,
+            root_syntax,
+            eval_syntax,
+            binom_syntax,
+            cancel_syntax,
+        )?;
+        let lower = expression(
+            second,
+            depth,
+            slash_scripts,
+            root_syntax,
+            eval_syntax,
+            binom_syntax,
+            cancel_syntax,
+        )?;
         return (nonblank(&upper) && nonblank(&lower)).then_some(Node::Binomial(upper, lower));
     }
     if let Header::Eval { double } = header {
@@ -157,9 +184,25 @@ pub(super) fn parse(
                 "upper" if upper.is_none() => &mut upper,
                 _ => return None,
             };
-            *slot = Some(expression(value, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?);
+            *slot = Some(expression(
+                value,
+                depth,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            )?);
         }
-        let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+        let body = expression(
+            first,
+            depth,
+            slash_scripts,
+            root_syntax,
+            eval_syntax,
+            binom_syntax,
+            cancel_syntax,
+        )?;
         let lower = lower.unwrap_or_default();
         let upper = upper.unwrap_or_default();
         return (nonblank(&body) && (nonblank(&lower) || nonblank(&upper))).then_some(
@@ -180,8 +223,24 @@ pub(super) fn parse(
         if key.trim() != "index" {
             return None;
         }
-        let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
-        let index = expression(value, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+        let body = expression(
+            first,
+            depth,
+            slash_scripts,
+            root_syntax,
+            eval_syntax,
+            binom_syntax,
+            cancel_syntax,
+        )?;
+        let index = expression(
+            value,
+            depth,
+            slash_scripts,
+            root_syntax,
+            eval_syntax,
+            binom_syntax,
+            cancel_syntax,
+        )?;
         return (nonblank(&body) && nonblank(&index)).then_some(Node::Radical(body, index));
     }
     let mut above = None;
@@ -193,7 +252,15 @@ pub(super) fn parse(
             "below" if below.is_none() => &mut below,
             _ => return None,
         };
-        *slot = Some(expression(value, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?);
+        *slot = Some(expression(
+            value,
+            depth,
+            slash_scripts,
+            root_syntax,
+            eval_syntax,
+            binom_syntax,
+            cancel_syntax,
+        )?);
     }
     let has_above = above.is_some();
     let has_below = below.is_some();
@@ -220,15 +287,39 @@ pub(super) fn parse(
             below,
         })),
         Header::Box(style) if labels.is_empty() => {
-            let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+            let body = expression(
+                first,
+                depth,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            )?;
             nonblank(&body).then_some(Node::Boxed { body, style })
         }
         Header::Stack if nonblank(&above) || nonblank(&below) => {
-            let base = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+            let base = expression(
+                first,
+                depth,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            )?;
             nonblank(&base).then_some(Node::Stack { base, above, below })
         }
         Header::Brace(true) if !has_below && (!has_above || nonblank(&above)) => {
-            let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+            let body = expression(
+                first,
+                depth,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            )?;
             nonblank(&body).then_some(Node::HorizontalBrace {
                 over: true,
                 body,
@@ -236,7 +327,15 @@ pub(super) fn parse(
             })
         }
         Header::Brace(false) if !has_above && (!has_below || nonblank(&below)) => {
-            let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+            let body = expression(
+                first,
+                depth,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            )?;
             nonblank(&body).then_some(Node::HorizontalBrace {
                 over: false,
                 body,
@@ -244,11 +343,27 @@ pub(super) fn parse(
             })
         }
         Header::Cancel(style) if labels.is_empty() => {
-            let body = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+            let body = expression(
+                first,
+                depth,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            )?;
             nonblank(&body).then_some(Node::Cancel { body, style })
         }
         Header::Prescript if nonblank(&above) || nonblank(&below) => {
-            let base = expression(first, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)?;
+            let base = expression(
+                first,
+                depth,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            )?;
             nonblank(&base).then_some(Node::Prescript { base, above, below })
         }
         _ => None,

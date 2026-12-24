@@ -264,7 +264,14 @@ pub fn parse(text: &str) -> Vec<Node> {
 }
 
 pub(crate) fn parse_with_slash_scripts(text: &str, slash_scripts: SlashScripts) -> Vec<Node> {
-    parse_with_syntax(text, slash_scripts, RootSyntax::General, EvalSyntax::General, BinomSyntax::General, CancelSyntax::General)
+    parse_with_syntax(
+        text,
+        slash_scripts,
+        RootSyntax::General,
+        EvalSyntax::General,
+        BinomSyntax::General,
+        CancelSyntax::General,
+    )
 }
 
 pub(crate) fn parse_with_syntax(
@@ -322,7 +329,9 @@ pub(crate) fn contains_box(nodes: &[Node]) -> bool {
 pub(crate) fn contains_prescript(nodes: &[Node]) -> bool {
     nodes.iter().any(|node| match node {
         Node::Prescript { .. } => true,
-        Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => contains_prescript(body),
+        Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => {
+            contains_prescript(body)
+        }
         Node::Fraction(a, b) | Node::Radical(a, b) => {
             contains_prescript(a) || contains_prescript(b)
         }
@@ -407,14 +416,27 @@ pub(crate) fn parse_with_circuit_labels(
     binom_syntax: BinomSyntax,
     cancel_syntax: CancelSyntax,
 ) -> Vec<Node> {
-    if let Some(nodes) =
-        circuit::document(text, syntax, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)
-    {
+    if let Some(nodes) = circuit::document(
+        text,
+        syntax,
+        slash_scripts,
+        root_syntax,
+        eval_syntax,
+        binom_syntax,
+        cancel_syntax,
+    ) {
         return nodes;
     }
     let spans = crate::inline_document::image_payloads_legacy(text);
     if spans.is_empty() {
-        return parse_document(text, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax);
+        return parse_document(
+            text,
+            slash_scripts,
+            root_syntax,
+            eval_syntax,
+            binom_syntax,
+            cancel_syntax,
+        );
     }
     // 2026-10-16：先用短标记替换图片，避免 base64 进入公式字符和括号索引数组。
     let mut compact = String::new();
@@ -482,7 +504,14 @@ pub(crate) fn parse_with_circuit_labels(
             }
         }
     }
-    let mut nodes = parse_document(&compact, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax);
+    let mut nodes = parse_document(
+        &compact,
+        slash_scripts,
+        root_syntax,
+        eval_syntax,
+        binom_syntax,
+        cancel_syntax,
+    );
     restore(&mut nodes, &images);
     nodes
 }
@@ -538,7 +567,7 @@ fn parse_document(
                 root_syntax,
                 eval_syntax,
                 binom_syntax,
-        cancel_syntax,
+                cancel_syntax,
             ));
         } else {
             out.extend(parse_inline(
@@ -852,9 +881,17 @@ fn parse_inline(
                 continue;
             }
         }
-        if let Some((radical, end)) =
-            math::radical(&cs, &pairs, i, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)
-        {
+        if let Some((radical, end)) = math::radical(
+            &cs,
+            &pairs,
+            i,
+            depth,
+            slash_scripts,
+            root_syntax,
+            eval_syntax,
+            binom_syntax,
+            cancel_syntax,
+        ) {
             out.push(radical);
             i = end;
             continue;
@@ -869,15 +906,32 @@ fn parse_inline(
             && cs.get(end + 1).is_some_and(|&c| accent(c))
         {
             if slash_possible.as_ref().is_some_and(|p| p[i])
-                && let Some((fraction, next)) =
-                    math::slash_fraction(&cs, &pairs, i, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)
+                && let Some((fraction, next)) = math::slash_fraction(
+                    &cs,
+                    &pairs,
+                    i,
+                    depth,
+                    slash_scripts,
+                    root_syntax,
+                    eval_syntax,
+                    binom_syntax,
+                    cancel_syntax,
+                )
             {
                 out.push(fraction);
                 i = next;
                 continue;
             }
             out.push(Node::Accent(
-                nodes(&cs[i + 1..end], depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax),
+                nodes(
+                    &cs[i + 1..end],
+                    depth,
+                    slash_scripts,
+                    root_syntax,
+                    eval_syntax,
+                    binom_syntax,
+                    cancel_syntax,
+                ),
                 cs[end + 1],
             ));
             i = end + 2;
@@ -906,7 +960,15 @@ fn parse_inline(
             let (part, upper, end) = if explicit {
                 let end = pairs[i + 1].unwrap();
                 (
-                    nodes(&cs[i + 2..end], depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax),
+                    nodes(
+                        &cs[i + 2..end],
+                        depth,
+                        slash_scripts,
+                        root_syntax,
+                        eval_syntax,
+                        binom_syntax,
+                        cancel_syntax,
+                    ),
                     cs[i] == '^',
                     end + 1,
                 )
@@ -951,8 +1013,17 @@ fn parse_inline(
             continue;
         }
         if slash_possible.as_ref().is_none_or(|p| p[i])
-            && let Some((fraction, end)) =
-                math::slash_fraction(&cs, &pairs, i, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)
+            && let Some((fraction, end)) = math::slash_fraction(
+                &cs,
+                &pairs,
+                i,
+                depth,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            )
         {
             out.push(fraction);
             i = end;

@@ -26,8 +26,7 @@ impl MathPen {
     ) -> Result<Option<Glyph>> {
         if !matches!(
             c,
-            '↪'
-                | '↩'
+            '↪' | '↩'
                 | '↠'
                 | '↞'
                 | '↣'

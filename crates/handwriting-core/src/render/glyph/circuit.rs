@@ -1234,7 +1234,7 @@ mod tests {
             crate::text::RootSyntax::Legacy,
             crate::text::EvalSyntax::Legacy,
             crate::text::BinomSyntax::Legacy,
-                crate::text::CancelSyntax::Legacy,
+            crate::text::CancelSyntax::Legacy,
         );
         assert!(
             !combined_nodes

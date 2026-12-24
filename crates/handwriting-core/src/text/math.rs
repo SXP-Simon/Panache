@@ -1,5 +1,8 @@
 //! 行内根式与分式。识别失败时由调用方按原位置继续匹配。
-use super::{CancelSyntax, BinomSyntax, EvalSyntax, Node, RootSyntax, SlashScripts, nodes, script_char, token};
+use super::{
+    BinomSyntax, CancelSyntax, EvalSyntax, Node, RootSyntax, SlashScripts, nodes, script_char,
+    token,
+};
 
 pub(super) fn radical(
     chars: &[char],
@@ -53,8 +56,15 @@ pub(super) fn radical(
     let end = body + count;
     Some((
         Node::Radical(
-            nodes(&chars[body..end], depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax),
-        
+            nodes(
+                &chars[body..end],
+                depth,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            ),
             index,
         ),
         end,
@@ -221,10 +231,24 @@ pub(super) fn slash_fraction(
     }
     Some((
         Node::Fraction(
-            nodes(numerator, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax),
-            nodes(denominator, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax),
-        
-        
+            nodes(
+                numerator,
+                depth,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            ),
+            nodes(
+                denominator,
+                depth,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            ),
         ),
         end,
     ))
@@ -343,8 +367,7 @@ fn symmetric_slash_fraction(
     }
     let (denominator, end) = symmetric_operand(chars, pairs, slash + 1)?;
     if (chars.get(start) != Some(&'(') && numerator.iter().any(|&c| is_cjk_ideograph(c)))
-        || (chars.get(slash + 1) != Some(&'(')
-            && denominator.iter().any(|&c| is_cjk_ideograph(c)))
+        || (chars.get(slash + 1) != Some(&'(') && denominator.iter().any(|&c| is_cjk_ideograph(c)))
     {
         return None;
     }
