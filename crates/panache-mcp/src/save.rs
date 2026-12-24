@@ -310,6 +310,8 @@ fn formula_needs_preview(markdown: &str, prepared: &str) -> bool {
                     | Node::Arrow(_)
                     | Node::Boxed { .. }
                     | Node::Stack { .. }
+                    | Node::HorizontalBrace { .. }
+                    | Node::EvalBar { .. }
                     | Node::Scripts { .. }
                     | Node::Accent(..) => true,
                     _ => false,

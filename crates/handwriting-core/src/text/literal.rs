@@ -180,6 +180,10 @@ fn restore(nodes: Vec<Node>, chunks: &HashMap<char, &str>) -> Vec<Node> {
                 children(lower);
                 children(upper);
             }
+            Node::HorizontalBrace { body, label, .. } => {
+                children(body);
+                children(label);
+            }
             Node::Table(table) => {
                 for row in &mut table.rows {
                     for cell in row {
@@ -198,7 +202,8 @@ fn restore(nodes: Vec<Node>, chunks: &HashMap<char, &str>) -> Vec<Node> {
 mod tests {
     use super::*;
     use crate::text::{
-        EvalSyntax, SlashScripts, circuit, normalize_prepared, parse, parse_with_circuit_labels,
+        EvalSyntax, RootSyntax, SlashScripts, circuit, normalize_prepared, parse,
+        parse_with_circuit_labels,
     };
 
     fn frame(body: &str) -> String {
@@ -274,6 +279,7 @@ mod tests {
                     &source,
                     circuit::LabelSyntax::Legacy,
                     SlashScripts::Legacy,
+                    RootSyntax::Legacy,
                     EvalSyntax::Legacy,
                 ) != nodes
             );
@@ -283,6 +289,7 @@ mod tests {
             &old,
             circuit::LabelSyntax::Legacy,
             SlashScripts::Legacy,
+            RootSyntax::Legacy,
             EvalSyntax::Legacy,
         );
         assert!(!legacy.iter().any(|n| matches!(n, Node::Circuit(_))));
@@ -302,6 +309,7 @@ mod tests {
                 &source,
                 circuit::LabelSyntax::ExtendedUnits,
                 SlashScripts::Legacy,
+                RootSyntax::Legacy,
                 EvalSyntax::Legacy,
             );
             let mut new = parse(&source);
@@ -330,6 +338,7 @@ mod tests {
                 &source,
                 circuit::LabelSyntax::Legacy,
                 SlashScripts::Legacy,
+                RootSyntax::Legacy,
                 EvalSyntax::Legacy,
             );
             let new = parse(&source);

@@ -14,7 +14,7 @@ void main() {
     );
     expect(
       convertLatex(r'$\left.\frac{\mathrm{d}f}{\mathrm{d}x}\right|_{x=0}$'),
-      '⟦ eval: (df)/(dx) ; lower=x=0 ⟧',
+      '⟦ eval: (df)/(dx) ; lower="x=0" ⟧',
     );
     expect(
       convertLatex(r'$\left.\frac{u^2+1}{u}\right\|_1^e$'),

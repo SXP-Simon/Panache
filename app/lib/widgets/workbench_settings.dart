@@ -6,29 +6,30 @@ import '../models/upload.dart';
 import 'settings/ink_settings.dart';
 import 'settings/layout_settings.dart';
 import 'settings/paper_settings.dart';
+import 'settings/scenario_preset_cards.dart';
 import 'settings/settings_fields.dart';
 import 'workbench_controls.dart';
 
 export 'settings/settings_fields.dart' show SettingsFieldLabel;
 
 enum SettingsSection {
+  presets,
   layout,
   paper,
-  ink,
-  presets;
+  ink;
 
   String label(AppLocalizations l) => switch (this) {
+    presets => l.presets,
     layout => l.fontAndLayout,
     paper => l.mobilePaper,
     ink => l.inkTools,
-    presets => l.presets,
   };
 
   IconData get icon => switch (this) {
+    presets => Icons.auto_awesome_outlined,
     layout => Icons.font_download_outlined,
     paper => Icons.description_outlined,
     ink => Icons.gesture,
-    presets => Icons.bookmarks_outlined,
   };
 }
 
@@ -54,6 +55,9 @@ class WorkbenchSettings extends StatelessWidget {
     required this.onRemoveFont,
     required this.onDefaultPreset,
     required this.onSmallPreset,
+    this.onApplyScenarioPreset,
+    this.applyScenarioRecommendedFont = true,
+    this.onApplyScenarioRecommendedFontChanged,
     required this.onSavePreset,
     required this.onLoadPreset,
     required this.onExportPreset,
@@ -89,6 +93,9 @@ class WorkbenchSettings extends StatelessWidget {
       onUploadBackground,
       onDetectBackground,
       onRemoveBackground;
+  final ValueChanged<ScenarioPreset>? onApplyScenarioPreset;
+  final bool applyScenarioRecommendedFont;
+  final ValueChanged<bool>? onApplyScenarioRecommendedFontChanged;
   final ValueChanged<bool>? onLayoutDrag;
   final ValueChanged<String?> onSelectFont;
   final ValueChanged<Color> onColorSelected;
@@ -163,6 +170,44 @@ class WorkbenchSettings extends StatelessWidget {
             child: ListView(
               key: PageStorageKey(activeSection),
               children: [
+                if (show(SettingsSection.presets)) ...[
+                  if (onApplyScenarioPreset case final applyScenario?)
+                    scenarioPresetsGroup(
+                      l,
+                      settings: settings,
+                      hasBackground: background != null,
+                      locked: locked,
+                      onApply: applyScenario,
+                      applyRecommendedFont: applyScenarioRecommendedFont,
+                      onApplyRecommendedFontChanged:
+                          onApplyScenarioRecommendedFontChanged,
+                    ),
+                  settingsGroup(
+                    'presets',
+                    l.presets,
+                    Icons.bookmarks_outlined,
+                    [
+                      Wrap(
+                        spacing: 6,
+                        children: [
+                          for (final preset in [
+                            (l.defaultPreset, onDefaultPreset),
+                            (l.smallPreset, onSmallPreset),
+                            (l.savePreset, onSavePreset),
+                            (l.loadPreset, onLoadPreset),
+                            (l.exportPreset, onExportPreset),
+                            (l.importPreset, onImportPreset),
+                          ])
+                            ActionChip(
+                              label: Text(preset.$1),
+                              onPressed: locked ? null : preset.$2,
+                            ),
+                        ],
+                      ),
+                    ],
+                    collapsible: false,
+                  ),
+                ],
                 if (show(SettingsSection.layout)) ...[
                   fontSettings(
                     l,
@@ -202,32 +247,6 @@ class WorkbenchSettings extends StatelessWidget {
                   ),
                 if (show(SettingsSection.ink))
                   ...inkSettings(l, fields, inkControls),
-                if (show(SettingsSection.presets))
-                  settingsGroup(
-                    'presets',
-                    l.presets,
-                    Icons.bookmarks_outlined,
-                    [
-                      Wrap(
-                        spacing: 6,
-                        children: [
-                          for (final preset in [
-                            (l.defaultPreset, onDefaultPreset),
-                            (l.smallPreset, onSmallPreset),
-                            (l.savePreset, onSavePreset),
-                            (l.loadPreset, onLoadPreset),
-                            (l.exportPreset, onExportPreset),
-                            (l.importPreset, onImportPreset),
-                          ])
-                            ActionChip(
-                              label: Text(preset.$1),
-                              onPressed: locked ? null : preset.$2,
-                            ),
-                        ],
-                      ),
-                    ],
-                    collapsible: false,
-                  ),
               ],
             ),
           ),

@@ -21,7 +21,7 @@ pub(super) fn loose_glyphs(book: &FontBook) -> Glyphs<'_> {
     .unwrap()
 }
 
-fn books() -> &'static [FontBook] {
+pub(super) fn books() -> &'static [FontBook] {
     static BOOKS: OnceLock<Vec<FontBook>> = OnceLock::new();
     BOOKS.get_or_init(|| {
         ["云烟体", "李国夫手写体"]
@@ -734,6 +734,65 @@ fn scripts_follow_actual_base_height_and_natural_ink_width() {
 }
 
 #[test]
+fn descender_superscripts_anchor_above_baseline_and_preserve_legacy_mode() {
+    for book in books() {
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let p = Parameters {
+                math_writing_style: style,
+                seed: 23,
+                ..Parameters::default()
+            };
+            let mut elevated = Glyphs::with_parameters(book, &p).unwrap();
+            let mut legacy = Glyphs::with_parameters(book, &p).unwrap();
+            legacy.baseline_superscripts = false;
+            let size = 48.;
+            let x_nodes = text::parse("x²");
+            let (_, x_parts) = elevated.sequence_parts(&x_nodes, size, 0, true).unwrap();
+            let x_sup_bottom = x_parts[1].0.bottom() + x_parts[1].2;
+            let xvec_nodes = text::parse("x⃗²");
+            let (_, xvec_parts) = elevated.sequence_parts(&xvec_nodes, size, 0, true).unwrap();
+            let xvec_sup_bottom = xvec_parts[1].0.bottom() + xvec_parts[1].2;
+            for (sample, ref_bottom) in [
+                ("y²", x_sup_bottom),
+                ("g²", x_sup_bottom),
+                ("p²", x_sup_bottom),
+                ("q²", x_sup_bottom),
+                ("φ²", x_sup_bottom),
+                ("μ²", x_sup_bottom),
+                ("p⃗²", xvec_sup_bottom),
+            ] {
+                let nodes = text::parse(sample);
+                let (_, new_parts) = elevated.sequence_parts(&nodes, size, 0, true).unwrap();
+                let (_, old_parts) = legacy.sequence_parts(&nodes, size, 0, true).unwrap();
+                let base = &new_parts[0].0;
+                let new_sup_bottom = new_parts[1].0.bottom() + new_parts[1].2;
+                let old_sup_bottom = old_parts[1].0.bottom() + old_parts[1].2;
+                if base.top < 0 && base.bottom() > 3 {
+                    assert!(
+                        new_sup_bottom < old_sup_bottom,
+                        "{:?} {style:?} {sample}: expected elevated superscript ({new_sup_bottom} < {old_sup_bottom})",
+                        book.primary().name()
+                    );
+                }
+                assert!(
+                    (new_sup_bottom - ref_bottom).abs() <= (size * 0.22) as i32,
+                    "{:?} {style:?} {sample}: superscript drifted too far from reference ({new_sup_bottom} vs {ref_bottom})",
+                    book.primary().name()
+                );
+            }
+            // Subscript placement remains unchanged relative to legacy mode.
+            let sub_nodes = text::parse("gₙ");
+            let (_, new_sub) = elevated.sequence_parts(&sub_nodes, size, 0, true).unwrap();
+            let (_, old_sub) = legacy.sequence_parts(&sub_nodes, size, 0, true).unwrap();
+            assert_eq!(new_sub[1].2, old_sub[1].2);
+        }
+    }
+}
+
+#[test]
 fn table_grid_has_uniform_strokes_and_visually_centered_cells() {
     for book in books() {
         let mut gs = Glyphs::new(book);
@@ -806,4 +865,260 @@ fn table_grid_has_uniform_strokes_and_visually_centered_cells() {
             }
         }
     }
+}
+
+#[test]
+fn prime_scripts_stack_in_one_column_and_anchor_subscripts_to_baseline() {
+    let books = books();
+    for style in [
+        crate::MathWritingStyle::Neat,
+        crate::MathWritingStyle::Loose,
+    ] {
+        let p = Parameters {
+            math_writing_style: style,
+            ..Parameters::default()
+        };
+        for book in books {
+            for size in [24., 40., 70.] {
+                let mut current = Glyphs::with_parameters(book, &p).unwrap();
+                let mut legacy = Glyphs::with_parameters(book, &p).unwrap();
+                legacy.prime_scripts = false;
+
+                for sample in ["y₀′", "y₀′′", "y₀′′′′", "fₙ₊₁′", "(u+v)ₓ₌ₐ′"]
+                {
+                    let nodes = text::parse(sample);
+                    let cur = current.sequence(&nodes, size).unwrap();
+                    let old = legacy.sequence(&nodes, size).unwrap();
+                    assert!(
+                        cur.advance < old.advance,
+                        "{style:?} {size} {sample}: expected compact advance {} < {}",
+                        cur.advance,
+                        old.advance
+                    );
+                }
+
+                // Shared column width should match max(base+prime, base+subscript) within rounding tolerance.
+                let y_prime = current.sequence(&text::parse("y′"), size).unwrap();
+                let y_sub = current.sequence(&text::parse("y₀"), size).unwrap();
+                let y_both = current.sequence(&text::parse("y₀′"), size).unwrap();
+                assert!(
+                    y_both.advance <= y_prime.advance.max(y_sub.advance) + (size * 0.08).max(3.0),
+                    "{style:?} {size}: y₀′ advance {} exceeded max({}, {})",
+                    y_both.advance,
+                    y_prime.advance,
+                    y_sub.advance
+                );
+                let f_call_cur = current.sequence(&text::parse("fₙ₊₁′(x)"), size).unwrap();
+                let f_call_old = legacy.sequence(&text::parse("fₙ₊₁′(x)"), size).unwrap();
+                assert!(
+                    f_call_cur.advance < f_call_old.advance,
+                    "{style:?} {size}: fₙ₊₁′(x) advance {} should be tighter than {}",
+                    f_call_cur.advance,
+                    f_call_old.advance
+                );
+
+                // Vertical separation inside stacked prime+subscript glyph.
+                let prime_glyph = current.glyph('′', size).unwrap();
+                if prime_glyph.ink {
+                    let y_base = current.glyph('y', size).unwrap();
+                    let col = current
+                        .sequence(
+                            &[
+                                Node::Char('y'),
+                                Node::Scripts {
+                                    upper: vec![],
+                                    lower: vec![Node::Char('0')],
+                                },
+                                Node::Char('′'),
+                            ],
+                            size,
+                        )
+                        .unwrap();
+                    // Verify there is at least one blank row separating the prime ink from subscript ink.
+                    let x_start = (y_base.right() - col.left).max(0) as u32;
+                    let mut blank_between = false;
+                    let mut seen_top = false;
+                    let mut seen_gap = false;
+                    for y in 0..col.mask.height() {
+                        let has_ink = (x_start..col.mask.width()).any(|x| col.mask[(x, y)][0] > 0);
+                        if has_ink {
+                            if seen_gap {
+                                blank_between = true;
+                                break;
+                            }
+                            seen_top = true;
+                        } else if seen_top {
+                            seen_gap = true;
+                        }
+                    }
+                    assert!(
+                        blank_between,
+                        "{style:?} {size}: expected blank row between prime and subscript in y₀′"
+                    );
+                    assert!(col.top <= y_prime.top + 1);
+                    assert!(col.bottom() >= y_base.bottom());
+                }
+
+                // Order symmetry: post-subscript Unicode prime and pre-subscript prime match identically.
+                for (post, pre) in [
+                    ("y₀′", "y′₀"),
+                    ("y₀′′′′", "y′′′′₀"),
+                    ("fₙ₊₁′", "f′ₙ₊₁"),
+                    ("fₙ₊₁′", "f′_(n+1)"),
+                    ("y₀′′", "y′′₀"),
+                ] {
+                    current.begin_unit(0);
+                    let a = current.sequence(&text::parse(post), size).unwrap();
+                    current.begin_unit(0);
+                    let b = current.sequence(&text::parse(pre), size).unwrap();
+                    assert_eq!(a.advance, b.advance, "{style:?} {size} {post} vs {pre}");
+                    assert_eq!(a.mask, b.mask, "{style:?} {size} {post} vs {pre}");
+                }
+
+                // Rule B baseline anchor fallback for standalone prime or paired upper+lower scripts.
+                for sample in ["′₀", "f′_(0)^(2)"] {
+                    let nodes = text::parse(sample);
+                    let cur = current.sequence(&nodes, size).unwrap();
+                    let old = legacy.sequence(&nodes, size).unwrap();
+                    assert!(
+                        cur.bottom() > old.bottom() + (size * 0.20) as i32,
+                        "{style:?} {size} {sample}: expected subscript anchored lower ({} > {} + {})",
+                        cur.bottom(),
+                        old.bottom(),
+                        (size * 0.20) as i32
+                    );
+                }
+
+                // Quadruple prime U+2057: never panics and anchors subscript on all books.
+                let quad_nodes = text::parse("y⁗₀");
+                let quad_cur = current.sequence(&quad_nodes, size).unwrap();
+                let quad_old = legacy.sequence(&quad_nodes, size).unwrap();
+                if current.glyph('⁗', size).unwrap().ink {
+                    assert!(
+                        quad_cur.advance < quad_old.advance,
+                        "{style:?} {size}: y⁗₀ advance {} < {}",
+                        quad_cur.advance,
+                        quad_old.advance
+                    );
+                } else {
+                    assert!(quad_cur.ink);
+                }
+
+                // Non-interference: prose quotes, contractions, unsubscripted primes, and normal scripts stay identical.
+                for unchanged in ["'x₂'", "don't", "f′(x)", "xₙ²", "f₀^(′2)"] {
+                    current.begin_unit(0);
+                    legacy.begin_unit(0);
+                    let nodes = text::parse(unchanged);
+                    let cur = current.sequence(&nodes, size).unwrap();
+                    let old = legacy.sequence(&nodes, size).unwrap();
+                    assert_eq!(
+                        cur.advance, old.advance,
+                        "{style:?} {size} {unchanged} advance changed"
+                    );
+                    assert_eq!(
+                        cur.mask, old.mask,
+                        "{style:?} {size} {unchanged} mask changed"
+                    );
+                }
+            }
+        }
+    }
+
+    // Smoke-check all 9 bundled fonts at 40 px.
+    for name in [
+        "云烟体",
+        "李国夫手写体",
+        "华阳手写体",
+        "悠哉手写体",
+        "神韵英子楷书",
+        "青叶手写体",
+        "志莽行书",
+        "霞鹜文楷",
+        "霞鹜漫黑",
+    ] {
+        let fb = book(name);
+        let mut cur_g = Glyphs::new(&fb);
+        let mut old_g = Glyphs::new(&fb);
+        old_g.prime_scripts = false;
+
+        let f_nodes = text::parse("fₙ₊₁′");
+        let f_cur = cur_g.sequence(&f_nodes, 40.).unwrap();
+        let f_old = old_g.sequence(&f_nodes, 40.).unwrap();
+        assert!(
+            f_cur.advance < f_old.advance,
+            "{name}: fₙ₊₁′ advance {} < {}",
+            f_cur.advance,
+            f_old.advance
+        );
+
+        let y_nodes = text::parse("y″₀");
+        let y_sub = cur_g.sequence(&text::parse("y₀"), 40.).unwrap();
+        let y_cur = cur_g.sequence(&y_nodes, 40.).unwrap();
+        let y_old = old_g.sequence(&y_nodes, 40.).unwrap();
+        if cur_g.glyph('″', 40.).unwrap().ink {
+            assert_eq!(
+                y_cur.bottom(),
+                y_sub.bottom(),
+                "{name}: y″₀ bottom {} should match y₀ bottom {}",
+                y_cur.bottom(),
+                y_sub.bottom()
+            );
+            assert!(
+                y_cur.bottom() > y_old.bottom(),
+                "{name}: y″₀ bottom {} should sit below legacy {}",
+                y_cur.bottom(),
+                y_old.bottom()
+            );
+        } else {
+            assert!(y_cur.ink, "{name}: y″₀ should stay inked");
+        }
+    }
+
+    // Verify layout_units keeps closing ASCII quote separate while grouping prime-script units.
+    let quoted = text::parse("'x₂'");
+    let quoted_units = super::super::units::layout_units_with_prime_scripts(&quoted, true);
+    assert_eq!(quoted_units.len(), 3);
+    assert_eq!(quoted_units[0], &[Node::Char('\'')]);
+    assert_eq!(quoted_units[2], &[Node::Char('\'')]);
+
+    let post_unit = text::parse("fₙ₊₁′");
+    assert_eq!(
+        super::super::units::layout_units_with_prime_scripts(&post_unit, true).len(),
+        1
+    );
+    let pre_unit = text::parse("f'_(n+1)");
+    assert_eq!(
+        super::super::units::layout_units_with_prime_scripts(&pre_unit, true).len(),
+        1
+    );
+
+    // Trailing scripts after post-subscript Unicode prime(s) stay attached to the same unit.
+    for sample in ["f₀′²", "f₀′₂", "f₀′′²", "f₀′_(2)", "y₀′^(2)"] {
+        let nodes = text::parse(sample);
+        let units = super::super::units::layout_units_with_prime_scripts(&nodes, true);
+        assert_eq!(units.len(), 1, "{sample}: got {units:?}");
+        assert!(units.iter().all(|u| !matches!(u[0], Node::Scripts { .. })));
+    }
+
+    // Operators and punctuation are not treated as prime-script bases (matches spaced Rule B fallback).
+    let mut g = Glyphs::new(&books[0]);
+    let standalone = g.sequence(&text::parse("′₀"), 40.).unwrap();
+    for expr in ["f(x)=′₀", "a,′₀", "(′₀)"] {
+        let rendered = g.sequence(&text::parse(expr), 40.).unwrap();
+        assert_eq!(
+            rendered.bottom(),
+            standalone.bottom(),
+            "{expr}: expected baseline bottom {} matching standalone ′₀ {}",
+            rendered.bottom(),
+            standalone.bottom()
+        );
+    }
+    // Missing/non-base node resets last_non_prime_base so ′₀ does not borrow across '=' or ' '.
+    let cross_eq = g.sequence(&text::parse("y=′₀"), 40.).unwrap();
+    let y_sub = g.sequence(&text::parse("y₀"), 40.).unwrap();
+    assert_ne!(
+        cross_eq.bottom(),
+        y_sub.bottom(),
+        "y=′₀ must not borrow descender base y across '='"
+    );
 }
