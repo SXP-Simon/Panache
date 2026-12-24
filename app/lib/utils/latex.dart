@@ -190,12 +190,17 @@ int _commandArity(String name) {
     'tbinom',
     'overset',
     'underset',
+    'rule',
     'stackrel',
     'SI',
     'qty',
   };
   const one = {
     'sqrt',
+    'hspace',
+    'phantom',
+    'hphantom',
+    'vphantom',
     'boxed',
     'fbox',
     'cancel',
@@ -276,9 +281,17 @@ int _commandEnd(String line, int end, String name, int arity, CompiledTexPackage
     }
     return _scriptsEnd(line, end);
   }
-  if (name == 'sqrt') {
+  if (name == 'hspace') {
     final next = _spaces.matchAsPrefix(line, end)!.end;
-    if (next < line.length && line[next] == '[') end = _argumentEnd(line, next);
+    if (next < line.length && line[next] == '*') end = next + 1;
+  }
+  if (name == 'sqrt' || name == 'rule') {
+    final next = _spaces.matchAsPrefix(line, end)!.end;
+    if (next < line.length && line[next] == '[') {
+      final optEnd = _argumentEnd(line, next);
+      if (optEnd == next) return end;
+      end = optEnd;
+    }
   }
   for (var i = 0; i < arity; i++) {
     final next = _spaces.matchAsPrefix(line, end)!.end;

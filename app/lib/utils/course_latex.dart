@@ -236,6 +236,14 @@ String _normalizeCourseLatex(
       cursor = end;
       continue;
     }
+    if (name == 'hspace') {
+      final star = RegExp(r'^\s*\*').firstMatch(source.substring(end));
+      if (star != null && _argument(source, end + star.end) != null) {
+        out.write(r'\hspace');
+        cursor = end + star.end;
+        continue;
+      }
+    }
     final zeroArg = _zeroArgCourseMacro(source, name, end);
     if (zeroArg != null) {
       out.write(zeroArg);

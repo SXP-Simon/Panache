@@ -60,6 +60,7 @@
 ### 核物理与化学同位素记号
 
 - **支持同位素与核反应前置上下标（`⟦ prescript: ... ⟧`）**：Rust 引擎新增 `Node::Prescript` 与右对齐前置脚标排版（与 `units.rs` 绑定为同一换行单元并支持后置电荷/下标），Dart LaTeX 与 `\ce{...}` 解析器支持 `MultiscriptsNode` 前置脚标、空基底 `${}^{235}_{92}\mathrm{U}` / `3{}^{1}_{0}\mathrm{n}` / `${}^{4}_{2}\mathrm{He}^{2+}` 与 `\ce{^{14}_{6}C}`、`\ce{^{14}C}`、`\ce{^{1}_{0}n}`，并通过 `LayoutVersion::Fine29` 保留旧稿回放兼容。
+- **试卷填空题空白下划线与薄横线手写渲染**：支持 `\underline{\hspace{...}}`、`\underline{\hspace*{...}}`、`\underline{\quad...}`、`\underline{\ \ \ }`、`\underline{~~~}`、`\underline{\text{   }}`/`\underline{\text{　　}}`、`\underline{\phantom{...}}`、`\underline{\rule[shift]{w}{h}}` 及独立薄横线 `\rule[shift]{w}{h}`（行内与裸公式均可），按实际长度换算为等比例手写下划线；Rust 引擎修复无墨迹空白基底的 `Node::Accent` 坍缩为 1 像素点的问题，按 `body.advance` 与 `'x'` 字形基线绘制连续手写下划线。粗实心矩形（如 `\rule{1cm}{1cm}`）、大幅位移横线及含未知命令的 `\phantom` 保留源码回退。
 
 ## v1.28.0 (2026-12-22)
 

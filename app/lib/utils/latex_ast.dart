@@ -136,6 +136,11 @@ String renderLatexNode(
   if (n is MatrixNode) return _matrix(n, mode, child);
   if (n is EquationArrayNode) return _equationArray(n, mode, child);
   if (n is EnclosureNode) return _enclosure(n, child);
+  if (n is PhantomNode) {
+    final rendered = child(n.phantomChild);
+    if (n.zeroWidth || rendered.isEmpty) return '';
+    return mode == 'cases' ? '  ' : ' ';
+  }
   if (n is SpaceNode) return _space(n, mode);
   throw FormatException('Unsupported ${n.runtimeType}');
 }
@@ -789,12 +794,89 @@ String _accent(AccentNode n, _Child child) {
   return mark.isEmpty ? base : '${_group(base)}$mark';
 }
 
+double _measurementToPt(Measurement m) {
+  final pt = m.unit.toPt;
+  if (pt != null) return m.value * pt;
+  return switch (m.unit) {
+    Unit.em || Unit.cssEm => m.value * 10.0,
+    Unit.ex => m.value * 4.3,
+    Unit.mu => m.value * (10.0 / 18.0),
+    _ => double.nan,
+  };
+}
+
+double _measurementToEm(Measurement m) => _measurementToPt(m) / 10.0;
+
+bool _isHorizontalBlankRule(SpaceNode n, {required bool allowZeroHeight}) {
+  final widthEm = _measurementToEm(n.width);
+  final heightPt = _measurementToPt(n.height);
+  final shiftPt = _measurementToPt(n.shift);
+  if (!widthEm.isFinite || widthEm <= 0) return false;
+  if (!heightPt.isFinite || !shiftPt.isFinite) return false;
+  final validHeight = allowZeroHeight
+      ? (heightPt >= 0 && heightPt <= 2.5)
+      : (heightPt > 0 && heightPt <= 2.5);
+  return validHeight && shiftPt >= -6.0 && shiftPt <= 3.0;
+}
+
+int? _blankUnderlineSpaces(GreenNode? node, _Child child) {
+  if (node == null) return 0;
+  if (node is EquationRowNode || node is StyleNode) {
+    var total = 0;
+    for (final item in node.children) {
+      final count = _blankUnderlineSpaces(item, child);
+      if (count == null) return null;
+      total += count;
+    }
+    return total;
+  }
+  if (node is SymbolNode) {
+    if (node.symbol.isEmpty) return 0;
+    if (node.symbol.runes.every(
+      (r) => r == 0x20 || r == 0x00a0 || r == 0x3000,
+    )) {
+      return node.symbol.runes.fold<int>(
+        0,
+        (sum, r) => sum + (r == 0x3000 ? 4 : 1),
+      );
+    }
+    return null;
+  }
+  if (node is PhantomNode) {
+    final rendered = child(node.phantomChild);
+    if (node.zeroWidth) return 0;
+    return rendered.runes.fold<int>(
+      0,
+      (sum, r) => sum + (r > 0x2eff ? 4 : 2),
+    );
+  }
+  if (node is SpaceNode) {
+    if (node.alignerOrSpacer) return 0;
+    if (node.fill) {
+      if (node.width.value <= 0) {
+        return _measurementToPt(node.height) >= 0 ? 0 : null;
+      }
+      if (!_isHorizontalBlankRule(node, allowZeroHeight: true)) return null;
+      return (_measurementToEm(node.width) * 4).clamp(1.0, 80.0).round();
+    }
+    final em = _measurementToEm(node.width);
+    if (!em.isFinite || em <= 0) return 0;
+    return (em * 4).clamp(1.0, 80.0).round();
+  }
+  return null;
+}
+
 String _underAccent(AccentUnderNode n, _Child child) {
   if (n.label == '⏟') {
     return _formatBrace(over: false, body: child(n.base));
   }
   if (n.label != '¯') {
     throw const FormatException('Unsupported under accent');
+  }
+  if (n.label == '⏟') return child(n.base);
+  final blankSpaces = _blankUnderlineSpaces(n.base, child);
+  if (blankSpaces != null) {
+    return blankSpaces == 0 ? '' : '(${' ' * blankSpaces.clamp(2, 80)})\u0332';
   }
   final base = child(n.base);
   return '${_group(base)}\u0332';
@@ -883,7 +965,23 @@ String _enclosure(EnclosureNode n, _Child child) {
 
 String _space(SpaceNode n, String mode) {
   if (n.alignerOrSpacer || n.width.value <= 0) return '';
-  if (n.fill) throw const FormatException('Rule');
+  if (n.fill) {
+    final hPt = _measurementToPt(n.height);
+    final sPt = _measurementToPt(n.shift);
+    final wEm = _measurementToEm(n.width);
+    if (wEm.isFinite &&
+        wEm > 0 &&
+        hPt == 0 &&
+        sPt.isFinite &&
+        sPt >= -6.0 &&
+        sPt <= 3.0) {
+      return mode == 'cases' ? '  ' : ' ';
+    }
+    if (_isHorizontalBlankRule(n, allowZeroHeight: false)) {
+      return '(${' ' * (wEm * 4).clamp(2.0, 80.0).round()})\u0332';
+    }
+    throw const FormatException('Rule');
+  }
   return mode == 'cases' ? '  ' : ' ';
 }
 

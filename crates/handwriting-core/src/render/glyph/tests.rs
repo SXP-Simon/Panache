@@ -699,6 +699,37 @@ fn accents_span_whole_base_and_leave_clear_air() {
 }
 
 #[test]
+fn inkless_underline_accents_scale_with_space_count() {
+    for book in books() {
+        let mut gs = Glyphs::new(book);
+        let reference = gs.sequence(&text::parse("x\u{0332}"), 40.).unwrap();
+        let short = gs.sequence(&text::parse("(    )\u{0332}"), 40.).unwrap();
+        let long = gs
+            .sequence(&text::parse("(            )\u{0332}"), 40.)
+            .unwrap();
+        let single = gs.sequence(&text::parse(" \u{0332}"), 40.).unwrap();
+        let empty = gs.sequence(&text::parse("()\u{0332}"), 40.).unwrap();
+        for g in [&short, &long, &single, &empty] {
+            assert!(g.ink);
+            assert!(g.mask.width() >= 18);
+            assert!((g.top - reference.bottom()).abs() <= 6);
+            assert!(g.bottom() <= reference.bottom() + 6);
+        }
+        for upper in [" \u{0304}", " \u{20d7}"] {
+            let g = gs.sequence(&text::parse(upper), 40.).unwrap();
+            assert!(g.ink);
+            assert!(g.mask.width() >= 18);
+        }
+        assert!(
+            long.mask.width() > short.mask.width() * 2,
+            "expected long ({}) > 2 * short ({})",
+            long.mask.width(),
+            short.mask.width()
+        );
+    }
+}
+
+#[test]
 fn scripts_follow_actual_base_height_and_natural_ink_width() {
     for book in books() {
         for size in [24., 40., 70.] {

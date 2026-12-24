@@ -447,13 +447,25 @@ impl<'a> Glyphs<'a> {
             }
             Node::Accent(nodes, mark) => {
                 let body = self.math_sequence_at(nodes, size, depth + 1)?;
-                let mut left = body.left;
-                let mut right = body.right() - 1;
                 let gap = (size * 0.10).round().max(2.) as i32;
-                let mut y = if *mark == '\u{0332}' {
-                    body.bottom() + gap
+                let (mut left, mut right, mut y) = if body.ink {
+                    let y = if *mark == '\u{0332}' {
+                        body.bottom() + gap
+                    } else {
+                        body.top - gap
+                    };
+                    (body.left, body.right() - 1, y)
                 } else {
-                    body.top - gap
+                    let sample = self.glyph('x', size)?;
+                    let span = (body.advance.round() as i32)
+                        .max((size * 0.5).round() as i32)
+                        .max(2);
+                    let y = if *mark == '\u{0332}' {
+                        sample.bottom() + gap
+                    } else {
+                        sample.top - gap
+                    };
+                    (0, span - 1, y)
                 };
                 let center = (left + right) / 2;
                 let mut paths = Vec::new();
