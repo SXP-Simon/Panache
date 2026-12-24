@@ -28,6 +28,7 @@ const chemistryCourseCases = <String, String>{
   r'$\ce{C6H5-CHO}$': "C₆H₅-CHO",
   r'$\ce{A=B}$': "A=B",
   r'$\ce{A#B}$': "A≡B",
+  r'$\ce{Fe^{II}}$': "Fe^(II)",
   r'离子 \ce{NH4+}。': "离子 NH₄⁺。",
   r'$\ce{^{14}_{6}C}$': '⟦ prescript: C ; above=14 ; below=6 ⟧',
   r'$\ce{^{235}_{92}U + ^{1}_{0}n -> ^{141}_{56}Ba + ^{92}_{36}Kr + 3^{1}_{0}n}$':
@@ -38,7 +39,11 @@ const chemistryCourseCases = <String, String>{
       "x+y=3,   x-y=1\n2x=4,  x=2",
 };
 const chemistryUnsupportedCases = [
-  r'$\ce{Fe^{II}}$',
+  r'$\ce{Fe^{IIII}}$',
+  r'$\ce{Fe^{+0}}$',
+  r'$\ce{Zn | | Cu}$',
+  r'$\ce{Zn ||| Cu}$',
+  r'$\ce{Zn^2+(aq, \SI{1}{M})}$',
   r'$\ce{A=}$',
   r'$\ce{A#}$',
   r'$\ce{=CH2}$',

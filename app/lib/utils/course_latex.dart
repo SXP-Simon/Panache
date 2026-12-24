@@ -1604,6 +1604,127 @@ String calligraphicCapitals(String value) {
 }
 
 // A bounded mhchem subset. Bare counts remain subscripts; charge magnitude uses ^.
+const _phaseTagPattern =
+    r'(?:aq|cr|cd|fl|lc|vit|am|sln|ads|mon|pol|'
+    r'sat\.?|conc\.?|dil\.?|'
+    r'graphite|diamond|white|red|rhombic|monoclinic|'
+    r's|l|g)';
+final _simplePhaseState = RegExp('^$_phaseTagPattern\$');
+final _paramPhaseState = RegExp('^($_phaseTagPattern),\\s*(.+)\$');
+final _phasePrefixAttempt = RegExp('^$_phaseTagPattern\\s*,');
+final _phaseDegree = RegExp(
+  r'\^(?:\{\\circ\}|\\circ)(?:[ \t]*(?=[CFK]\b))?|°',
+);
+final _phaseWhitespace = RegExp(r'\s+');
+final _phaseTimes = RegExp(r'\\times(?![A-Za-z])[ \t]*');
+final _phaseCdot = RegExp(r'\\cdot(?![A-Za-z])[ \t]*');
+final _phaseExponent = RegExp(
+  r'\^(?:\{([+-]?\d{1,2})\}|([+-]?\d{1,2})(?!\d))',
+);
+final _phaseSubscript = RegExp(r'_(?:\{([A-Za-z0-9]{1,4})\}|([A-Za-z0-9]))');
+final _phaseLiteral = RegExp(r'[A-Za-z0-9.,=/+-]+');
+final _phaseAsciiAlnum = RegExp(r'[A-Za-z0-9]');
+final _phaseAsciiLetter = RegExp(r'[A-Za-z]');
+final _phaseBadEdge = RegExp(r'^[/,*·=]|[/,*·=]$');
+
+String? _convertPhaseParam(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty ||
+      trimmed.length > 48 ||
+      trimmed.contains('//') ||
+      _phaseBadEdge.hasMatch(trimmed)) {
+    return null;
+  }
+  final out = StringBuffer();
+  var cursor = 0;
+  var prevBinaryOp = false;
+  var hasOperand = false;
+  while (cursor < trimmed.length) {
+    final degree = _phaseDegree.matchAsPrefix(trimmed, cursor);
+    if (degree != null) {
+      out.write(r'^{\circ}');
+      cursor = degree.end;
+      prevBinaryOp = false;
+      hasOperand = true;
+      continue;
+    }
+    final ws = _phaseWhitespace.matchAsPrefix(trimmed, cursor);
+    if (ws != null) {
+      out.write(r'\ ');
+      cursor = ws.end;
+      continue;
+    }
+    final times = _phaseTimes.matchAsPrefix(trimmed, cursor);
+    if (times != null) {
+      if (!hasOperand || prevBinaryOp || times.end >= trimmed.length) {
+        return null;
+      }
+      out.write(r'\times ');
+      cursor = times.end;
+      prevBinaryOp = true;
+      continue;
+    }
+    final cdot = _phaseCdot.matchAsPrefix(trimmed, cursor);
+    if (cdot != null) {
+      if (!hasOperand || prevBinaryOp || cdot.end >= trimmed.length) {
+        return null;
+      }
+      out.write(r'\cdot ');
+      cursor = cdot.end;
+      prevBinaryOp = true;
+      continue;
+    }
+    final ch = trimmed[cursor];
+    if (ch == r'\') return null;
+    if (ch == '*' || ch == '·') {
+      if (!hasOperand || prevBinaryOp || cursor + 1 >= trimmed.length) {
+        return null;
+      }
+      out.write(r'\cdot ');
+      cursor++;
+      prevBinaryOp = true;
+      continue;
+    }
+    final exp = _phaseExponent.matchAsPrefix(trimmed, cursor);
+    if (exp != null) {
+      if (cursor == 0 ||
+          !_phaseAsciiAlnum.hasMatch(trimmed[cursor - 1]) ||
+          (exp.end < trimmed.length && trimmed[exp.end] == '^')) {
+        return null;
+      }
+      out.write('^{${exp[1] ?? exp[2]}}');
+      cursor = exp.end;
+      prevBinaryOp = false;
+      hasOperand = true;
+      continue;
+    }
+    final sub = _phaseSubscript.matchAsPrefix(trimmed, cursor);
+    if (sub != null) {
+      if (cursor == 0 ||
+          !_phaseAsciiLetter.hasMatch(trimmed[cursor - 1]) ||
+          (sub.end < trimmed.length && trimmed[sub.end] == '_')) {
+        return null;
+      }
+      out.write('_{${sub[1] ?? sub[2]}}');
+      cursor = sub.end;
+      prevBinaryOp = false;
+      hasOperand = true;
+      continue;
+    }
+    final lit = _phaseLiteral.matchAsPrefix(trimmed, cursor);
+    if (lit != null) {
+      out.write(lit[0]);
+      cursor = lit.end;
+      prevBinaryOp = false;
+      hasOperand = true;
+      continue;
+    }
+    return null;
+  }
+  if (prevBinaryOp) return null;
+  return out.toString();
+}
+
 String? _chemicalSpecies(String source) {
   var value = source.trim(), suffix = '';
   final gas = RegExp(r'\s+([v^])$').firstMatch(value);
@@ -1611,10 +1732,24 @@ String? _chemicalSpecies(String source) {
     suffix = gas[1] == 'v' ? r'\downarrow' : r'\uparrow';
     value = value.substring(0, gas.start).trim();
   }
-  final state = RegExp(r'\((aq|s|l|g)\)$').firstMatch(value);
-  if (state != null) {
-    suffix = '\\mathrm{${state[0]}}$suffix';
-    value = value.substring(0, state.start);
+  if (value.endsWith(')')) {
+    final open = value.lastIndexOf('(');
+    if (open >= 0) {
+      final inner = value.substring(open + 1, value.length - 1);
+      if (_simplePhaseState.hasMatch(inner)) {
+        if (open == 0) return null;
+        suffix = '\\mathrm{($inner)}$suffix';
+        value = value.substring(0, open);
+      } else if (_paramPhaseState.firstMatch(inner) case final pm?) {
+        if (open == 0) return null;
+        final convertedParam = _convertPhaseParam(pm[2]!);
+        if (convertedParam == null) return null;
+        suffix = '\\mathrm{(${pm[1]},\\ $convertedParam)}$suffix';
+        value = value.substring(0, open);
+      } else if (_phasePrefixAttempt.hasMatch(inner)) {
+        return null;
+      }
+    }
   }
   var radical = '';
   final dot = RegExp(r'\^(?:\{\.\}|\.)$').firstMatch(value);
@@ -1657,11 +1792,17 @@ String? _chemicalSpecies(String source) {
   final prescript = hasPrescript
       ? '{}${preSup.isNotEmpty ? '^{$preSup}' : ''}${preSub.isNotEmpty ? '_{$preSub}' : ''}'
       : '';
-  final body = hasPrescript && rest == 'n' ? 'n' : _chemicalSpeciesBody(rest);
-  if (body == null) return null;
+  final ({String tex, bool endsWithOxidation})? parsed =
+      hasPrescript && rest == 'n'
+      ? (tex: 'n', endsWithOxidation: false)
+      : _chemicalSpeciesBody(rest);
+  if (parsed == null) return null;
+  if ((charge.isNotEmpty || radical.isNotEmpty) && parsed.endsWithOxidation) {
+    return null;
+  }
   return hasPrescript
-      ? '$prefix$prescript\\mathrm{$body}$charge$radical$suffix'
-      : '\\mathrm{$prefix$body$charge}$radical$suffix';
+      ? '$prefix$prescript\\mathrm{${parsed.tex}}$charge$radical$suffix'
+      : '\\mathrm{$prefix${parsed.tex}$charge}$radical$suffix';
 }
 
 final _isotopePrescript = RegExp(
@@ -1669,12 +1810,18 @@ final _isotopePrescript = RegExp(
 );
 final _elementSymbol = RegExp(r'[A-Z][a-z]?|e');
 final _atomCount = RegExp(r'\d+');
+final _oxidationState = RegExp(
+  r'\^\{([+-]?(?:VIII|VII|VI|IV|IX|III|II|I|V)|0)\}',
+);
 final _stereoPrefix = RegExp(r'^(cis|trans|sec|tert)-(?=[A-Z(\[])');
 
-String? _chemicalSpeciesBody(String value) {
+({String tex, bool endsWithOxidation})? _chemicalSpeciesBody(String value) {
   final result = StringBuffer();
   final closingBrackets = <String>[];
   var canEndGroup = false;
+  var canAttachOxidation = false;
+  var hasAtomCount = false;
+  var lastAtomHasOxidation = false;
   var cursor = 0;
   final stereo = _stereoPrefix.firstMatch(value);
   if (stereo != null) {
@@ -1686,13 +1833,28 @@ String? _chemicalSpeciesBody(String value) {
     if (element != null) {
       result.write(element[0]);
       canEndGroup = true;
+      canAttachOxidation = element[0] != 'e';
+      hasAtomCount = false;
+      lastAtomHasOxidation = false;
       cursor = element.end;
       continue;
     }
+    if (canAttachOxidation) {
+      final ox = _oxidationState.matchAsPrefix(value, cursor);
+      if (ox != null) {
+        result.write('^{${ox[1]}}');
+        canAttachOxidation = false;
+        canEndGroup = true;
+        lastAtomHasOxidation = true;
+        cursor = ox.end;
+        continue;
+      }
+    }
     final count = _atomCount.matchAsPrefix(value, cursor);
-    if (count != null && canEndGroup) {
+    if (count != null && canEndGroup && !hasAtomCount) {
       if (count.end - cursor > 3) return null;
       result.write('_{${count[0]}}');
+      hasAtomCount = true;
       cursor = count.end;
       continue;
     }
@@ -1700,6 +1862,9 @@ String? _chemicalSpeciesBody(String value) {
     if (canEndGroup && (char == '-' || char == '=' || char == '#')) {
       result.write(char == '#' ? r'{\equiv}' : char);
       canEndGroup = false;
+      canAttachOxidation = false;
+      hasAtomCount = false;
+      lastAtomHasOxidation = false;
       cursor++;
       continue;
     }
@@ -1707,12 +1872,18 @@ String? _chemicalSpeciesBody(String value) {
       if (closingBrackets.length >= 8) return null;
       closingBrackets.add(char == '(' ? ')' : ']');
       canEndGroup = false;
+      canAttachOxidation = false;
+      hasAtomCount = false;
+      lastAtomHasOxidation = false;
     } else if (char == ')' || char == ']') {
       if (!canEndGroup ||
           closingBrackets.isEmpty ||
           closingBrackets.removeLast() != char) {
         return null;
       }
+      canAttachOxidation = false;
+      hasAtomCount = false;
+      lastAtomHasOxidation = false;
     } else {
       return null;
     }
@@ -1720,7 +1891,7 @@ String? _chemicalSpeciesBody(String value) {
     cursor++;
   }
   if (!canEndGroup || closingBrackets.isNotEmpty) return null;
-  return result.toString();
+  return (tex: result.toString(), endsWithOxidation: lastAtomHasOxidation);
 }
 
 final _whitespace = RegExp(r'\s');
@@ -1755,6 +1926,9 @@ List<String> _splitAdducts(String part) {
   return pieces;
 }
 
+bool _isArrowBoundaryChar(String ch) => ch == '<' || ch == '-' || ch == '=';
+bool _isArrowTrailingChar(String ch) => ch == '>' || ch == '-' || ch == '=';
+
 String? _chemicalFormula(String source, bool enableReactionArrows) {
   if (source.length > 4096 || source.trim().isEmpty) return null;
   const arrows = {
@@ -1763,54 +1937,149 @@ String? _chemicalFormula(String source, bool enableReactionArrows) {
     '<->': r'\leftrightarrow',
     '<=>': r'\rightleftharpoons',
   };
-  final delimiter = RegExp(r'\s*(<=>|<->|->|<-)\s*|\s+(\+)\s+');
-  final parts = <String>[];
-  var cursor = 0;
+  const arrowOrder = ['<=>', '<->', '->', '<-'];
   final value = source.trim();
-  final conditions = <int, String>{};
-  for (final match in delimiter.allMatches(value)) {
-    if (match.start < cursor) continue;
-    parts.add(value.substring(cursor, match.start));
-    parts.add(match[1] ?? match[2]!);
-    cursor = match.end;
-    if (enableReactionArrows && match[1] != null) {
-      final arrowEnd = value.indexOf(match[1]!, match.start) + match[1]!.length;
-      final labels = <String>[];
-      var condCursor = arrowEnd;
-      while (labels.length < 2 && value.startsWith('[', condCursor)) {
-        final arg = readTexArgument(value, condCursor, optional: true);
-        if (arg == null || arg.body.length > 256 ||
-            RegExp(r'\\SI(?![A-Za-z])|[\x00-\x1f\x7f]').hasMatch(arg.body)) {
-          return null;
+  final parts = <String>[];
+  final operators = <int, String>{};
+  final stack = <String>[];
+  var cursor = 0;
+  var i = 0;
+
+  void pushDelimiter(int start, int end, String token, String op) {
+    var leftEnd = start;
+    while (leftEnd > cursor && _whitespace.hasMatch(value[leftEnd - 1])) {
+      leftEnd--;
+    }
+    parts.add(value.substring(cursor, leftEnd));
+    operators[parts.length] = op;
+    parts.add(token);
+    var next = end;
+    while (next < value.length && _whitespace.hasMatch(value[next])) {
+      next++;
+    }
+    cursor = next;
+    i = next;
+  }
+
+  while (i < value.length) {
+    if (parts.length >= 127) return null;
+    final ch = value[i];
+    if (ch == r'\') {
+      i += i + 1 < value.length ? 2 : 1;
+      continue;
+    }
+    if (ch == '{' || ch == '[' || ch == '(') {
+      stack.add(
+        ch == '{'
+            ? '}'
+            : ch == '['
+            ? ']'
+            : ')',
+      );
+      i++;
+      continue;
+    }
+    if (ch == '}' || ch == ']' || ch == ')') {
+      if (stack.isEmpty || stack.removeLast() != ch) return null;
+      i++;
+      continue;
+    }
+    if (stack.isNotEmpty) {
+      i++;
+      continue;
+    }
+
+    String? matchedArrow;
+    for (final arrow in arrowOrder) {
+      if (value.startsWith(arrow, i)) {
+        final prevOk = i == 0 || !_isArrowBoundaryChar(value[i - 1]);
+        final end = i + arrow.length;
+        final nextOk =
+            end == value.length || !_isArrowTrailingChar(value[end]);
+        if (prevOk && nextOk) {
+          matchedArrow = arrow;
+          break;
         }
-        labels.add(_chemicalSpecies(arg.body) ?? arg.body);
-        condCursor = arg.end;
-      }
-      if (labels.length == 2 && value.startsWith('[', condCursor)) return null;
-      if (labels.isNotEmpty) {
-        final above = labels.first, below = labels.elementAtOrNull(1) ?? '';
-        conditions[parts.length - 1] = '\\cearrow{${match[1]}}{$above}{$below}';
-        while (condCursor < value.length &&
-            _whitespace.hasMatch(value[condCursor])) {
-          condCursor++;
-        }
-        cursor = condCursor;
       }
     }
+    if (matchedArrow != null) {
+      final arrowEnd = i + matchedArrow.length;
+      if (enableReactionArrows &&
+          arrowEnd < value.length &&
+          value[arrowEnd] == '[') {
+        final labels = <String>[];
+        var condCursor = arrowEnd;
+        while (labels.length < 2 && value.startsWith('[', condCursor)) {
+          final arg = readTexArgument(value, condCursor, optional: true);
+          if (arg == null ||
+              arg.body.length > 256 ||
+              RegExp(r'\\SI(?![A-Za-z])|[\x00-\x1f\x7f]').hasMatch(arg.body)) {
+            return null;
+          }
+          labels.add(_chemicalSpecies(arg.body) ?? arg.body);
+          condCursor = arg.end;
+        }
+        if (labels.length == 2 && value.startsWith('[', condCursor)) {
+          return null;
+        }
+        if (labels.isNotEmpty) {
+          final above = labels.first, below = labels.elementAtOrNull(1) ?? '';
+          pushDelimiter(
+            i,
+            condCursor,
+            matchedArrow,
+            '\\cearrow{$matchedArrow}{$above}{$below}',
+          );
+          continue;
+        }
+      }
+      pushDelimiter(i, arrowEnd, matchedArrow, arrows[matchedArrow]!);
+      continue;
+    }
+
+    if (ch == '+' &&
+        i > 0 &&
+        _whitespace.hasMatch(value[i - 1]) &&
+        i + 1 < value.length &&
+        _whitespace.hasMatch(value[i + 1])) {
+      pushDelimiter(i, i + 1, '+', '+');
+      continue;
+    }
+
+    if (ch == '|') {
+      if (i > 0 && value[i - 1] == '|') return null;
+      if (i + 1 < value.length && value[i + 1] == '|') {
+        if (i + 2 < value.length && value[i + 2] == '|') return null;
+        pushDelimiter(i, i + 2, '||', r'\,\Vert\,');
+      } else {
+        pushDelimiter(i, i + 1, '|', r'\,|\,');
+      }
+      continue;
+    }
+
+    if (ch == ',') {
+      pushDelimiter(i, i + 1, ',', r',\ ');
+      continue;
+    }
+
+    i++;
   }
+  if (stack.isNotEmpty) return null;
   parts.add(value.substring(cursor));
   if (parts.length > 127) return null;
   final result = <String>[];
   for (var index = 0; index < parts.length; index++) {
     final part = parts[index];
     if (index.isOdd) {
-      final op = conditions[index] ?? (part == '+' ? '+' : arrows[part]);
+      final op = operators[index];
       if (op == null) return null;
       result.add(op);
     } else {
+      if (part.trim().isEmpty) return null;
       final pieces = _splitAdducts(part);
       final converted = <String>[];
       for (final piece in pieces) {
+        if (piece.trim().isEmpty) return null;
         final formula = _chemicalSpecies(piece);
         if (formula == null) return null;
         converted.add(formula);
