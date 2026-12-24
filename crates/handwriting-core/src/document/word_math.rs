@@ -169,6 +169,9 @@ fn notation(node: &Element) -> Output {
                 let mark = prop("accPr", "chr", "\u{0302}");
                 let mark = match mark.as_str() {
                     "→" => "\u{20d7}",
+                    "←" => "\u{20d6}",
+                    "↔" => "\u{20e1}",
+                    "˚" | "°" => "\u{030a}",
                     "^" | "ˆ" => "\u{0302}",
                     "~" | "˜" => "\u{0303}",
                     _ => &mark,
@@ -176,7 +179,7 @@ fn notation(node: &Element) -> Output {
                 if mark.is_empty() {
                     return part("e");
                 }
-                if mark.chars().count() == 1 && "\u{0304}\u{0305}\u{0302}\u{20d7}\u{0307}\u{0308}\u{0303}\u{0332}\u{0306}\u{0301}\u{0300}\u{030c}".contains(mark) {
+                if mark.chars().count() == 1 && "\u{0304}\u{0305}\u{0302}\u{20d7}\u{20d6}\u{20e1}\u{0307}\u{0308}\u{030a}\u{20db}\u{20dc}\u{0303}\u{0332}\u{0306}\u{0301}\u{0300}\u{030c}".contains(mark) {
                     return sequence!["(", part("e"), ")", mark];
                 }
                 return stack(part("e"), "above", mark.into());
@@ -443,5 +446,23 @@ mod tests {
             "text_limit"
         );
         assert!(partial.is_empty());
+    }
+
+    #[test]
+    fn extended_accents_map_to_combining_marks() {
+        for (input, expected) in [
+            ("←", "(x)\u{20d6}"),
+            ("↔", "(x)\u{20e1}"),
+            ("˚", "(x)\u{030a}"),
+            ("°", "(x)\u{030a}"),
+            ("\u{20db}", "(x)\u{20db}"),
+            ("\u{20dc}", "(x)\u{20dc}"),
+        ] {
+            let xml = format!(
+                r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:acc><m:accPr><m:chr m:val="{input}"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc></m:oMath>"#
+            );
+            let node = super::super::parse(xml.as_bytes(), 1024).unwrap();
+            assert_eq!(extract(&node, 128).unwrap(), expected, "{input:?}");
+        }
     }
 }
