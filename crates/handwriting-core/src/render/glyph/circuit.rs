@@ -103,6 +103,111 @@ impl Drawing {
         self.line(a, contact);
         self.line(contact, b);
     }
+    fn dash_metrics(&self, style: crate::text::circuit::DashStyle) -> (f32, f32) {
+        match style {
+            crate::text::circuit::DashStyle::DenselyDashed => (
+                (self.scale * 0.11).clamp(4.0, 10.0) / self.scale,
+                (self.scale * 0.065).clamp(2.8, 6.5) / self.scale,
+            ),
+            _ => (
+                (self.scale * 0.19).clamp(7.5, 19.0) / self.scale,
+                (self.scale * 0.12).clamp(5.0, 12.0) / self.scale,
+            ),
+        }
+    }
+    fn dashed_line(
+        &mut self,
+        a: Point,
+        b: Point,
+        style: crate::text::circuit::DashStyle,
+        ensure_end: bool,
+    ) {
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let len = dx.hypot(dy);
+        if len <= 0. {
+            return;
+        }
+        let (dash, gap) = self.dash_metrics(style);
+        let ux = dx / len;
+        let uy = dy / len;
+        if ensure_end {
+            if len <= dash {
+                self.path(vec![a, b]);
+                return;
+            }
+            let count = ((len + gap) / (dash + gap)).round().max(2.0);
+            let step = (len - dash) / (count - 1.0);
+            let actual_dash = dash.min(step * 0.65);
+            let adjusted_step = (len - actual_dash) / (count - 1.0);
+            for i in 0..count as usize {
+                let start = (i as f32 * adjusted_step).min(len);
+                let end = (start + actual_dash).min(len);
+                if end > start {
+                    self.path(vec![
+                        Point(a.0 + ux * start, a.1 + uy * start),
+                        Point(a.0 + ux * end, a.1 + uy * end),
+                    ]);
+                }
+            }
+            return;
+        }
+        let mut pos = 0.0f32;
+        while pos < len {
+            let end = (pos + dash).min(len);
+            if end > pos {
+                self.path(vec![
+                    Point(a.0 + ux * pos, a.1 + uy * pos),
+                    Point(a.0 + ux * end, a.1 + uy * end),
+                ]);
+            }
+            pos += dash + gap;
+        }
+    }
+    fn dashed_path(&mut self, points: Vec<Point>, style: crate::text::circuit::DashStyle) {
+        if points.len() < 2 {
+            return;
+        }
+        let (dash, gap) = self.dash_metrics(style);
+        let mut drawing = true;
+        let mut remain = dash;
+        let mut current = vec![points[0]];
+        for pair in points.windows(2) {
+            let (mut p0, p1) = (pair[0], pair[1]);
+            let mut seg_len = (p1.0 - p0.0).hypot(p1.1 - p0.1);
+            while seg_len > 1e-5 {
+                if seg_len <= remain {
+                    if drawing {
+                        current.push(p1);
+                    }
+                    remain -= seg_len;
+                    break;
+                }
+                let t = remain / seg_len;
+                let mid = Point(p0.0 + (p1.0 - p0.0) * t, p0.1 + (p1.1 - p0.1) * t);
+                if drawing {
+                    current.push(mid);
+                    if current.len() >= 2 {
+                        self.path(std::mem::take(&mut current));
+                    } else {
+                        current.clear();
+                    }
+                    drawing = false;
+                    remain = gap;
+                } else {
+                    current.clear();
+                    current.push(mid);
+                    drawing = true;
+                    remain = dash;
+                }
+                p0 = mid;
+                seg_len = (p1.0 - p0.0).hypot(p1.1 - p0.1);
+            }
+        }
+        if drawing && current.len() >= 2 {
+            self.path(current);
+        }
+    }
     fn circle(&mut self, c: Point, r: f32) {
         self.contact_circle(c, r, 0.);
     }
@@ -269,7 +374,9 @@ impl Glyphs<'_> {
                 circuit
                     .decorations
                     .iter()
-                    .filter(|_| circuit.flowchart || !circuit.plots.is_empty())
+                    .filter(|_| {
+                        circuit.flowchart || !circuit.plots.is_empty() || circuit.positioned_nodes
+                    })
                     .map(|d| d.point),
             )
         {
@@ -310,10 +417,18 @@ impl Glyphs<'_> {
         } else {
             Vec::new()
         };
-        let mut labels: Vec<(String, Point, i32)> = Vec::new();
-        for points in &circuit.plots {
+        let outward = self.outward_circuit_labels;
+        let mut labels: Vec<(String, Point, i32, i32)> = Vec::new();
+        for (i, points) in circuit.plots.iter().enumerate() {
+            let dash = circuit.plot_dashes.get(i).copied().unwrap_or_default();
             if let [a, b] = points.as_slice() {
-                draw.line(*a, *b);
+                if dash.is_dashed() {
+                    draw.dashed_line(*a, *b, dash, false);
+                } else {
+                    draw.line(*a, *b);
+                }
+            } else if dash.is_dashed() {
+                draw.dashed_path(points.clone(), dash);
             } else {
                 draw.path(points.clone());
             }
@@ -322,9 +437,9 @@ impl Glyphs<'_> {
             if circuit.flowchart && segment.kind == "short" {
                 let segment = flowchart::clip(segment, &nodes)?;
                 draw.contacts.extend([segment.start, segment.end]);
-                branch::draw(&mut draw, &segment, circuit.american, &mut labels)?;
+                branch::draw(&mut draw, &segment, circuit.american, outward, &mut labels)?;
             } else {
-                branch::draw(&mut draw, segment, circuit.american, &mut labels)?;
+                branch::draw(&mut draw, segment, circuit.american, outward, &mut labels)?;
             }
         }
         for node in &nodes {
@@ -355,40 +470,104 @@ impl Glyphs<'_> {
                     ]);
                 }
                 _ => {
-                    let pos = match decoration.kind.as_str() {
-                        "above" => Point(p.0, p.1 + 0.3),
-                        "below" => Point(p.0, p.1 - 0.3),
-                        "left" => Point(p.0 - 0.45, p.1),
-                        "above left" => Point(p.0 - 0.35, p.1 + 0.3),
-                        "above right" => Point(p.0 + 0.35, p.1 + 0.3),
-                        "below left" => Point(p.0 - 0.35, p.1 - 0.3),
-                        "below right" => Point(p.0 + 0.35, p.1 - 0.3),
-                        "right" => Point(p.0 + 0.45, p.1),
-                        _ => p,
+                    // `open` has no component body so it stays at the wire clearance (0.16).
+                    let step = if outward {
+                        let vertical_anchor =
+                            decoration.kind.contains("above") || decoration.kind.contains("below");
+                        let above = decoration.kind.contains("above");
+                        circuit
+                            .segments
+                            .iter()
+                            .find_map(|s| {
+                                if matches!(s.kind.as_str(), "short" | "open") {
+                                    return None;
+                                }
+                                if ((s.start.0 + s.end.0) / 2. - p.0).abs() > 1e-4
+                                    || ((s.start.1 + s.end.1) / 2. - p.1).abs() > 1e-4
+                                {
+                                    return None;
+                                }
+                                let dx = s.end.0 - s.start.0;
+                                let dy = s.end.1 - s.start.1;
+                                let len = dx.hypot(dy);
+                                if vertical_anchor && len > 0. && (dy / len).abs() <= 0.5 {
+                                    let positive_side = if dx >= 0. { above } else { !above };
+                                    Some(branch::horizontal_clearance(&s.kind, positive_side))
+                                } else {
+                                    Some(0.34)
+                                }
+                            })
+                            .unwrap_or(0.16)
+                    } else {
+                        0.16
                     };
-                    let anchor = if decoration.kind.contains("left") {
+                    let pos = if outward {
+                        match decoration.kind.as_str() {
+                            "above" => Point(p.0, p.1 + step),
+                            "below" => Point(p.0, p.1 - step),
+                            "left" => Point(p.0 - 0.45, p.1),
+                            "above left" => Point(p.0 - 0.35, p.1 + step),
+                            "above right" => Point(p.0 + 0.35, p.1 + step),
+                            "below left" => Point(p.0 - 0.35, p.1 - step),
+                            "below right" => Point(p.0 + 0.35, p.1 - step),
+                            "right" => Point(p.0 + 0.45, p.1),
+                            _ => p,
+                        }
+                    } else {
+                        match decoration.kind.as_str() {
+                            "above" => Point(p.0, p.1 + 0.3),
+                            "below" => Point(p.0, p.1 - 0.3),
+                            "left" => Point(p.0 - 0.45, p.1),
+                            "above left" => Point(p.0 - 0.35, p.1 + 0.3),
+                            "above right" => Point(p.0 + 0.35, p.1 + 0.3),
+                            "below left" => Point(p.0 - 0.35, p.1 - 0.3),
+                            "below right" => Point(p.0 + 0.35, p.1 - 0.3),
+                            "right" => Point(p.0 + 0.45, p.1),
+                            _ => p,
+                        }
+                    };
+                    let h_anchor = if decoration.kind.contains("left") {
                         -1
                     } else if decoration.kind.contains("right") {
                         1
                     } else {
                         0
                     };
-                    labels.push((decoration.text.clone(), pos, anchor));
+                    let v_anchor = if !outward {
+                        0
+                    } else if decoration.kind.contains("above") {
+                        -1
+                    } else if decoration.kind.contains("below") {
+                        1
+                    } else {
+                        0
+                    };
+                    labels.push((decoration.text.clone(), pos, h_anchor, v_anchor));
                 }
             }
         }
         let label_size = if circuit.flowchart { size } else { size * 0.69 };
-        for (text, p, anchor) in labels {
-            let nodes =
-                crate::text::parse_with_syntax(&text, self.slash_scripts, self.cancel_syntax);
+        for (text, p, h_anchor, v_anchor) in labels {
+            let nodes = crate::text::parse_with_syntax(
+                &text,
+                self.slash_scripts,
+                self.root_syntax,
+                self.eval_syntax,
+                self.binom_syntax,
+                self.cancel_syntax,
+            );
             let g = self.sequence_at(&nodes, label_size, depth + 1)?;
             let (x, y) = draw.point(p);
-            let x = match anchor {
+            let x = match h_anchor {
                 -1 => x - g.right(),
                 1 => x - g.left,
                 _ => x - (g.left + g.right()) / 2,
             };
-            let y = y - (g.top + g.bottom()) / 2;
+            let y = match v_anchor {
+                -1 => y - g.bottom(),
+                1 => y - g.top,
+                _ => y - (g.top + g.bottom()) / 2,
+            };
             children.push((g, x, y));
         }
         // 偶数笔宽的流程图居于相邻像素之间，保持横竖边框对齐。
@@ -611,10 +790,14 @@ mod tests {
         let mut fingerprints = std::collections::HashSet::new();
         for kind in [
             "R",
+            "vR",
             "C",
+            "vC",
             "L",
             "V",
             "I",
+            "cV",
+            "cI",
             "sV",
             "ammeter",
             "voltmeter",
@@ -637,9 +820,10 @@ mod tests {
             );
         }
     }
+    // Covers circular and diamond two-lead sources and meters.
     #[test]
     fn round_components_keep_both_leads_connected_to_the_outline() {
-        for kind in ["V", "I", "sV", "ammeter", "voltmeter"] {
+        for kind in ["V", "I", "cV", "cI", "sV", "ammeter", "voltmeter"] {
             for end in ["4,0", "-4,0", "0,4", "0,-4", "4,4", "-4,4", "4,-4"] {
                 let g = glyph_to(kind, end);
                 let mut mask = g.mask.clone();
@@ -695,6 +879,154 @@ mod tests {
                     "{kind} {end}: a lead floats off its outline"
                 );
             }
+        }
+    }
+    #[test]
+    fn controlled_voltage_source_keeps_positive_terminal_at_end_and_upright() {
+        let delta = (40f32 * 1.75 * 0.34 * 0.44).round() as i32;
+        for (end, dx, dy) in [
+            ("4,0", delta, 0),
+            ("-4,0", -delta, 0),
+            ("0,4", 0, -delta),
+            ("0,-4", 0, delta),
+        ] {
+            let g = glyph_to("cV", end);
+            let center_x = g.mask.width() as i32 / 2;
+            let center_y = g.mask.height() as i32 / 2;
+            let count = |cx: i32, cy: i32| {
+                let mut ink = 0;
+                for y in cy - 5..=cy + 5 {
+                    for x in cx - 5..=cx + 5 {
+                        if g.mask[(x as u32, y as u32)][0] > 127 {
+                            ink += 1;
+                        }
+                    }
+                }
+                ink
+            };
+            assert!(
+                count(center_x + dx, center_y + dy) > count(center_x - dx, center_y - dy),
+                "cV {end}: '+' should carry more ink at the path end"
+            );
+        }
+        assert!(glyph_to("cV", "4,4").ink);
+    }
+    #[test]
+    fn variable_components_keep_upper_right_tuning_arrow_when_reversed() {
+        let euro = diagram(r"\draw (0,0) to[vR] (4,0);");
+        assert!(euro.ink);
+        for kind in ["vR", "vC"] {
+            for (start, end) in [
+                ("0,0", "4,0"),
+                ("4,0", "0,0"),
+                ("0,0", "0,4"),
+                ("0,4", "0,0"),
+            ] {
+                let g = diagram(&format!(r"\draw ({start}) to[{kind}] ({end});"));
+                let (w, h) = g.mask.dimensions();
+                let (cx, cy) = (w as i32 / 2, h as i32 / 2);
+                let ink_in = |x0: i32, x1: i32, y0: i32, y1: i32| {
+                    let mut n = 0;
+                    for y in y0.max(0)..y1.min(h as i32) {
+                        for x in x0.max(0)..x1.min(w as i32) {
+                            if g.mask[(x as u32, y as u32)][0] > 127 {
+                                n += 1;
+                            }
+                        }
+                    }
+                    n
+                };
+                // Arrowhead sits strictly in the upper-right quadrant around the component body.
+                let ur = ink_in(cx + 2, w as i32, 0, cy - 2);
+                let ul = ink_in(0, cx - 2, 0, cy - 2);
+                let lr = ink_in(cx + 2, w as i32, cy + 2, h as i32);
+                assert!(
+                    ur > ul && ur > lr,
+                    "{kind} ({start})->({end}): expected upper-right arrowhead, ur={ur} ul={ul} lr={lr}"
+                );
+            }
+        }
+    }
+    #[test]
+    fn standalone_and_named_nodes_register_coordinates_and_reject_invalid_forms() {
+        let src = concat!(
+            r"\begin{circuitikz}[flowchart]",
+            r"\node[ellipse] (start) at (0,0) {开始};",
+            r"\node (step) [rectangle] at (0,-2.5) {计算};",
+            r"\draw[->] (start) -- (step);",
+            r"\end{circuitikz}",
+        );
+        let c = crate::text::circuit::parse(src).unwrap();
+        assert!(c.extended_nodes && c.positioned_nodes);
+        assert_eq!(c.decorations.len(), 2);
+        assert_eq!(c.segments.len(), 1);
+        assert_eq!(c.segments[0].start, Point(0., 0.));
+        assert_eq!(c.segments[0].end, Point(0., -2.5));
+        let g = diagram(
+            r"[flowchart]\node[ellipse] (start) at (0,0) {开始};\node[rectangle] (step) at (0,-2.5) {结束};\draw[->] (start) -- (step);",
+        );
+        assert!(g.ink);
+        // Valid in-path named node reused in a subsequent branch.
+        let in_path = crate::text::circuit::parse(
+            r"\begin{circuitikz}\draw (0,0) to[R] (2,0) node[ocirc] (tap) {}; \draw (tap) to[C] (2,-2);\end{circuitikz}",
+        )
+        .unwrap();
+        assert!(in_path.extended_nodes && !in_path.positioned_nodes);
+        assert_eq!(in_path.segments[1].start, Point(2., 0.));
+        // Long component aliases.
+        for (alias, expected) in [
+            ("variable resistor", "vR"),
+            ("variable capacitor", "vC"),
+            ("cvsource", "cV"),
+            ("controlled voltage source", "cV"),
+            ("american controlled voltage source", "cV"),
+            ("cisource", "cI"),
+            ("controlled current source", "cI"),
+            ("american controlled current source", "cI"),
+        ] {
+            let parsed = crate::text::circuit::parse(&format!(
+                r"\begin{{circuitikz}}\draw (0,0) to[{alias}] (3,0);\end{{circuitikz}}"
+            ))
+            .unwrap();
+            assert_eq!(parsed.segments[0].kind, expected, "{alias}");
+        }
+        // Name length and shared 128-name table bounds.
+        let name64 = "a".repeat(64);
+        let name65 = "a".repeat(65);
+        assert!(
+            crate::text::circuit::parse(&format!(
+                r"\begin{{circuitikz}}\draw (0,0) to[R] (2,0) node[above] ({name64}) {{A}};\end{{circuitikz}}"
+            ))
+            .is_some()
+        );
+        assert!(
+            crate::text::circuit::parse(&format!(
+                r"\begin{{circuitikz}}\draw (0,0) to[R] (2,0) node[above] ({name65}) {{A}};\end{{circuitikz}}"
+            ))
+            .is_none()
+        );
+        let build_n = |n: usize| {
+            let mut s = String::from(r"\begin{circuitikz}[flowchart]");
+            for i in 0..n {
+                s.push_str(&format!(r"\node[rectangle] (n{i}) at ({i},0) {{x}};"));
+            }
+            s.push_str(r"\end{circuitikz}");
+            s
+        };
+        assert!(crate::text::circuit::parse(&build_n(128)).is_some());
+        assert!(crate::text::circuit::parse(&build_n(129)).is_none());
+        // Invalid forms stay rejected.
+        for bad in [
+            r"\begin{circuitikz}\node[midway] at (0,0) {x};\draw (0,0)--(1,0);\end{circuitikz}",
+            r"\begin{circuitikz}[flowchart]\node[ellipse] (a) at (0,0) {A};\node[rectangle] (a) at (0,-2) {B};\end{circuitikz}",
+            r"\begin{circuitikz}\coordinate (a) at (0,0);\node[above] (a) at (1,0) {B};\draw (0,0)--(1,0);\end{circuitikz}",
+            r"\begin{circuitikz}\node[above] at (0,0) {A};\end{circuitikz}",
+            r"\begin{circuitikz}\node[above] () at (0,0) {A};\draw (0,0)--(1,0);\end{circuitikz}",
+            r"\begin{circuitikz}\node[above] (开始) at (0,0) {A};\draw (0,0)--(1,0);\end{circuitikz}",
+            r"\begin{circuitikz}\node[above] (a,b) at (0,0) {A};\draw (0,0)--(1,0);\end{circuitikz}",
+            r"\begin{circuitikz}\draw (0,0) -- (2,0) node[midway] (m) {x};\end{circuitikz}",
+        ] {
+            assert!(crate::text::circuit::parse(bad).is_none(), "{bad}");
         }
     }
     #[test]
@@ -769,6 +1101,146 @@ mod tests {
         assert!(
             (10..g.mask.width() - 10)
                 .all(|x| { (y - 3..=y + 3).any(|row| g.mask[(x, row)][0] > 0) })
+        );
+    }
+
+    #[test]
+    fn shapes_and_coordinates_render_ink_and_stay_rejected_in_combined() {
+        let coords = r"\draw plot coordinates { (0,0) (1,2) (2,1) (3,3) };";
+        let rect = r"\draw (0,0) rectangle (3,2);";
+        let circle = r"\draw (0,0) circle (1.5);";
+        for body in [coords, rect, circle] {
+            let g = diagram(body);
+            assert!(
+                g.ink && g.mask.pixels().filter(|p| p[0] > 127).count() > 100,
+                "{body}"
+            );
+            let full = format!(
+                "{}{body}{}",
+                crate::text::circuit::BEGIN,
+                crate::text::circuit::END
+            );
+            let combined = crate::text::parse_with_literal_frames(
+                &full,
+                crate::text::circuit::LabelSyntax::Combined,
+                crate::text::SlashScripts::Denominator,
+                crate::text::RootSyntax::Legacy,
+                crate::text::EvalSyntax::Legacy,
+                crate::text::BinomSyntax::Legacy,
+                crate::text::CancelSyntax::Legacy,
+            );
+            assert!(
+                !combined
+                    .iter()
+                    .any(|n| matches!(n, crate::text::Node::Circuit(_))),
+                "Combined must reject {body}"
+            );
+        }
+        let ring = diagram(circle).mask;
+        let (w, h) = ring.dimensions();
+        let near = |x: u32, y: u32| {
+            ring.enumerate_pixels()
+                .any(|(i, j, p)| i.abs_diff(x) <= 8 && j.abs_diff(y) <= 8 && p[0] > 127)
+        };
+        assert!(near(0, h / 2) && near(w, h / 2) && near(w / 2, 0) && near(w / 2, h));
+        assert!(!near(w / 2, h / 2), "circle center should be empty");
+    }
+
+    #[test]
+    fn component_midway_nodes_and_outward_vertical_anchors_clear_wires() {
+        let book = crate::render::glyph::tests::book("霞鹜文楷");
+        let render_with = |source: &str, outward: bool| {
+            let circuit = crate::text::circuit::parse(source).unwrap();
+            let mut glyphs = Glyphs::new(&book);
+            glyphs.outward_circuit_labels = outward;
+            glyphs.circuit(&circuit, 40., 0).unwrap()
+        };
+        let open_mid = r"\begin{circuitikz}\draw (0,0) to[V,l=$U_s$] (0,2) -- (2,2) to[open,o-o] (2,0) node[midway]{$u_{oc}$} -- (0,0);\end{circuitikz}";
+        let res_mid =
+            r"\begin{circuitikz}\draw (0,0) to[R] (3,0) node[midway,above]{$R_1$};\end{circuitikz}";
+        let tall_wire =
+            r"\begin{circuitikz}\draw (0,0) -- (3,0) node[midway,above]{$1/(sC)$};\end{circuitikz}";
+        let tall_cap = r"\begin{circuitikz}\draw (0,0) to[C,l=$1/(sC)$] (3,0);\end{circuitikz}";
+        let rev_cap = r"\begin{circuitikz}\draw (3,0) to[C,l=$1/(sC)$] (0,0);\end{circuitikz}";
+        let volt_mid =
+            r"\begin{circuitikz}\draw (0,0) to[V] (3,0) node[midway,above]{$U_s$};\end{circuitikz}";
+        let led_mid =
+            r"\begin{circuitikz}\draw (0,0) to[led] (3,0) node[midway,above]{LED};\end{circuitikz}";
+        let rev_led_mid =
+            r"\begin{circuitikz}\draw (3,0) to[led] (0,0) node[midway,below]{LED};\end{circuitikz}";
+        let arrow_horiz = r"\begin{circuitikz}\draw (0,0) to[R,i>^=$i$] (3,0);\end{circuitikz}";
+        for src in [
+            open_mid,
+            res_mid,
+            tall_wire,
+            tall_cap,
+            rev_cap,
+            volt_mid,
+            led_mid,
+            rev_led_mid,
+            arrow_horiz,
+        ] {
+            assert!(render_with(src, true).ink, "should render ink for {src}");
+        }
+        let wire_old = render_with(tall_wire, false);
+        let wire_new = render_with(tall_wire, true);
+        let cap_old = render_with(tall_cap, false);
+        let cap_new = render_with(tall_cap, true);
+        let rev_cap_old = render_with(rev_cap, false);
+        let rev_cap_new = render_with(rev_cap, true);
+        let volt_old = render_with(volt_mid, false);
+        let volt_new = render_with(volt_mid, true);
+        let led_old = render_with(led_mid, false);
+        let led_new = render_with(led_mid, true);
+        let rev_led_old = render_with(rev_led_mid, false);
+        let rev_led_new = render_with(rev_led_mid, true);
+        assert!(
+            wire_new.mask.height() > wire_old.mask.height(),
+            "outward above fraction should grow upward instead of overlapping wire: old={} new={}",
+            wire_old.mask.height(),
+            wire_new.mask.height()
+        );
+        assert!(
+            cap_new.mask.height() > cap_old.mask.height(),
+            "outward capacitor fraction should grow upward clear of plates: old={} new={}",
+            cap_old.mask.height(),
+            cap_new.mask.height()
+        );
+        assert!(
+            rev_cap_new.mask.height() > rev_cap_old.mask.height(),
+            "reverse horizontal capacitor label should grow outward clear of plates: old={} new={}",
+            rev_cap_old.mask.height(),
+            rev_cap_new.mask.height()
+        );
+        assert!(
+            volt_new.mask.height() > volt_old.mask.height(),
+            "outward voltage source midway label should clear circle: old={} new={}",
+            volt_old.mask.height(),
+            volt_new.mask.height()
+        );
+        assert!(
+            led_new.mask.height() > led_old.mask.height()
+                && rev_led_new.mask.height() > rev_led_old.mask.height(),
+            "outward LED midway labels should clear emission arrows on both orientations"
+        );
+        assert_eq!(branch::horizontal_clearance("V", true), 0.50);
+        assert_eq!(branch::horizontal_clearance("led", true), 0.72);
+        assert_eq!(branch::horizontal_clearance("led", false), 0.34);
+        assert_eq!(branch::horizontal_clearance("R", true), 0.34);
+        let combined_nodes = crate::text::parse_with_literal_frames(
+            res_mid,
+            crate::text::circuit::LabelSyntax::Combined,
+            crate::text::SlashScripts::Denominator,
+            crate::text::RootSyntax::Legacy,
+            crate::text::EvalSyntax::Legacy,
+            crate::text::BinomSyntax::Legacy,
+                crate::text::CancelSyntax::Legacy,
+        );
+        assert!(
+            !combined_nodes
+                .iter()
+                .any(|n| matches!(n, crate::text::Node::Circuit(_))),
+            "LabelSyntax::Combined must still reject non-short midway nodes"
         );
     }
 }

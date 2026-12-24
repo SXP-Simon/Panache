@@ -59,6 +59,234 @@ impl Glyphs<'_> {
         )
     }
 
+    pub(super) fn binomial(
+        &mut self,
+        upper: &[Node],
+        lower: &[Node],
+        size: f32,
+        depth: usize,
+    ) -> Result<Glyph> {
+        let item_size = (size * 0.72).round().max(10.).min(size);
+        let upper = self.math_sequence_at(upper, item_size, depth + 1)?;
+        let lower = self.math_sequence_at(lower, item_size, depth + 1)?;
+        let x_glyph = self.glyph('x', size)?;
+        let axis = (x_glyph.top + x_glyph.bottom()) / 2;
+        let v_gap = (size * 0.16).round().max(3.) as i32;
+        let uy = axis - v_gap / 2 - upper.bottom();
+        let ly = axis + (v_gap - v_gap / 2) - lower.top;
+        let pad_y = (size * 0.08).round().max(2.) as i32;
+        let raw_top = uy + upper.top - pad_y;
+        let raw_bottom = ly + lower.bottom() + pad_y;
+        let min_h = (size * 1.12).round() as i32;
+        let paren_h = (raw_bottom - raw_top).max(min_h);
+        let offset = (raw_top + raw_bottom) / 2 - paren_h / 2;
+        let inner_w =
+            (upper.mask.width().max(lower.mask.width()) as i32).max((size * 0.34).round() as i32);
+        let (inset, delimiters) = self.handwritten_delimiters(
+            crate::text::TableKind::Parentheses,
+            inner_w,
+            paren_h,
+            size,
+        )?;
+        let side_i = (size * 0.06).round().max(1.) as i32;
+        let ux = side_i + inset + (inner_w - upper.mask.width() as i32) / 2 - upper.left;
+        let lx = side_i + inset + (inner_w - lower.mask.width() as i32) / 2 - lower.left;
+        let advance = (side_i * 2 + inner_w + inset * 2) as f32;
+        Self::compose_structure(
+            advance,
+            vec![
+                (upper, ux, uy),
+                (lower, lx, ly),
+                (delimiters, side_i, offset),
+            ],
+        )
+    }
+
+    pub(super) fn eval_bar(
+        &mut self,
+        body: &[Node],
+        lower: &[Node],
+        upper: &[Node],
+        double: bool,
+        size: f32,
+        depth: usize,
+    ) -> Result<Glyph> {
+        let body = self.math_sequence_at(body, size, depth + 1)?;
+        let limit_size = (size * 0.58).round().max(8.).min(size);
+        let upper = self.math_sequence_at(upper, limit_size, depth + 1)?;
+        let lower = self.math_sequence_at(lower, limit_size, depth + 1)?;
+
+        let pad_y = (size * 0.12).max(3.);
+        let bar_top = (body.top as f32 - pad_y).min(-size * 0.82);
+        let bar_bottom = (body.bottom() as f32 + pad_y)
+            .max(size * 0.30)
+            .max(bar_top + size * 1.12);
+        let height = bar_bottom - bar_top;
+
+        let stroke = self.pen.thickness(size);
+        let side = (size * 0.08).round().max(1.);
+        let side_i = side as i32;
+        let pre_gap = (size * 0.135).max(stroke + 2.0);
+        let post_gap = (size * 0.09).round().max(2.) as i32;
+        let bar_sep = if double {
+            (size * 0.11).max(stroke + 2.0)
+        } else {
+            0.
+        };
+        let loose = self.math_writing_style == crate::MathWritingStyle::Loose;
+        let ordinal = self.delimiter_index;
+        self.delimiter_index += 1;
+        let touch = loose.then(|| self.touch_at('|', ordinal));
+        let mut motion = if let Some(t) = touch {
+            let mut rule = vec![(0., 0.)];
+            t.extend_rule(&mut rule, height, size, self.pen.freehand_turns);
+            rule
+        } else {
+            let index = if self.pen.naturalness == 0. {
+                (self.pen.seed & 1) as usize
+            } else {
+                ordinal as usize
+            };
+            self.pen
+                .bowed_segment(
+                    size,
+                    self.pen.naturalness.max(0.25),
+                    index,
+                    (0., 0.),
+                    (0., height),
+                )
+                .map(|(x, y)| (y, x))
+                .collect()
+        };
+        let drift = motion.last().map_or(0., |point| point.1);
+        for (pos, off) in &mut motion {
+            *off -= *pos / height.max(1.) * drift;
+        }
+        let excursion = motion.iter().map(|p| p.1.abs()).fold(0., f32::max);
+        let limit = 2.0_f32.min(size * 0.05);
+        let sway_scale = (limit / excursion.max(limit)).min(1.);
+        let bar_pad = stroke.ceil() + limit.ceil() + 2.;
+        let xs: &[f32] = if double {
+            &[bar_pad, bar_pad + bar_sep]
+        } else {
+            &[bar_pad]
+        };
+        let paths: Vec<Vec<(f32, f32)>> = xs
+            .iter()
+            .map(|&bx| {
+                (0..=32)
+                    .map(|step| {
+                        let local_y = height * step as f32 / 32.;
+                        let next = motion
+                            .partition_point(|pt| pt.0 < local_y)
+                            .min(motion.len() - 1);
+                        let a = motion[next.saturating_sub(1)];
+                        let b = motion[next];
+                        let t = ((local_y - a.0) / (b.0 - a.0).max(f32::EPSILON)).clamp(0., 1.);
+                        let off = (a.1 + (b.1 - a.1) * t) * sway_scale;
+                        (bx + off, bar_top + local_y)
+                    })
+                    .collect()
+            })
+            .collect();
+        let bar_canvas_w = bar_pad * 2. + bar_sep;
+        let bar = self.pen.draw_contact(stroke, bar_canvas_w, &paths, touch)?;
+
+        let body_x = side_i - body.left;
+        let bar_x = side_i + body.mask.width() as i32 + pre_gap.round() as i32 - bar.left;
+        let bar_right = bar_x + bar.right();
+        let limit_x = bar_right + post_gap;
+        let ux = limit_x - upper.left;
+        let lx = limit_x - lower.left;
+        let mut uy = bar_top.round() as i32 + (upper.mask.height() as i32 * 2 / 5) - upper.bottom();
+        let mut ly = bar_bottom.round() as i32 - (lower.mask.height() as i32 * 2 / 5) - lower.top;
+        if upper.ink && lower.ink {
+            let min_gap = (size * 0.16).round().max(3.) as i32;
+            let current_gap = (ly + lower.top) - (uy + upper.bottom());
+            if current_gap < min_gap {
+                let push = (min_gap - current_gap + 1) / 2;
+                uy -= push;
+                ly += push;
+            }
+        }
+        let limit_w = (if upper.ink { upper.mask.width() } else { 0 }).max(if lower.ink {
+            lower.mask.width()
+        } else {
+            0
+        }) as i32;
+        let advance = (limit_x + limit_w + side_i) as f32;
+        let mut children = vec![(body, body_x, 0), (bar, bar_x, 0)];
+        if upper.ink {
+            children.push((upper, ux, uy));
+        }
+        if lower.ink {
+            children.push((lower, lx, ly));
+        }
+        Self::compose_structure(advance, children)
+    }
+
+    pub(super) fn horizontal_brace(
+        &mut self,
+        over: bool,
+        body: &[Node],
+        label: &[Node],
+        size: f32,
+        depth: usize,
+    ) -> Result<Glyph> {
+        let body = self.math_sequence_at(body, size, depth + 1)?;
+        let label_size = (size * 0.62).round().max(8.).min(size);
+        let label = if label.is_empty() {
+            Glyph::empty(0.)
+        } else {
+            self.math_sequence_at(label, label_size, depth + 1)?
+        };
+        let span = (body.mask.width() as f32).max((size * 0.72).max(14.));
+        let bh = (size * 0.21).clamp(3.5, 14.);
+        let stroke = self.pen.thickness(size);
+        let loose = self.math_writing_style == crate::MathWritingStyle::Loose;
+        // touch_at distinguishes braces from boxes by its '⏞' family key.
+        let gesture = (self.pen.naturalness > 0.).then(|| self.touch_at('⏞', self.box_index));
+        self.box_index += 1;
+        let tilt = gesture.map(|t| bh * 0.10 * t.entry()).unwrap_or(0.);
+        let shift = gesture
+            .map(|t| (span * 0.025).min(size * 0.14).min(6.) * t.exit())
+            .unwrap_or(0.);
+        let mut path = horizontal_brace_curve(span, bh, over, shift, tilt);
+        path.dedup_by(|a, b| (a.0 - b.0).hypot(a.1 - b.1) < 0.01);
+        let brace = self
+            .pen
+            .draw_contact(stroke, span, &[path], gesture.filter(|_| loose))?;
+        let side = (size * 0.10).round().max(1.) as i32;
+        let gap = (size * 0.07).round().max(2.) as i32;
+        let label_gap = (size * 0.06).round().max(2.) as i32;
+        let width = body
+            .mask
+            .width()
+            .max(brace.mask.width())
+            .max(label.mask.width());
+        let centered = |g: &Glyph| side + ((width - g.mask.width()) / 2) as i32 - g.left;
+        let bx = centered(&body);
+        let brx = centered(&brace);
+        let bry = if over {
+            body.top - gap - brace.bottom()
+        } else {
+            body.bottom() + gap - brace.top
+        };
+        let brace_top = brace.top;
+        let brace_bottom = brace.bottom();
+        let mut children = vec![(body, bx, 0), (brace, brx, bry)];
+        if label.ink {
+            let lx = centered(&label);
+            let ly = if over {
+                bry + brace_top - label_gap - label.bottom()
+            } else {
+                bry + brace_bottom + label_gap - label.top
+            };
+            children.push((label, lx, ly));
+        }
+        Self::compose_structure(width as f32 + (2 * side) as f32, children)
+    }
+
     pub(super) fn boxed(
         &mut self,
         nodes: &[Node],
@@ -292,4 +520,103 @@ fn written_border(
         paths.push(outline);
     }
     paths
+}
+
+fn horizontal_brace_curve(
+    span: f32,
+    bh: f32,
+    over: bool,
+    shift: f32,
+    tilt: f32,
+) -> Vec<(f32, f32)> {
+    let hook = (bh * 1.1).min(span * 0.22);
+    let mid = (span * 0.5 + shift).clamp(hook * 1.2, (span - hook * 1.2).max(hook * 1.2));
+    let base_y = if over { bh } else { 0. };
+    let peak_y = if over { 0. } else { bh };
+    let shoulder = bh * 0.46;
+    let curves = [
+        [
+            (0., base_y),
+            (0., shoulder),
+            (hook * 0.35, shoulder),
+            (hook, shoulder),
+        ],
+        [
+            (hook, shoulder),
+            ((mid - hook * 0.9).max(hook), shoulder),
+            (mid - hook * 0.14, shoulder),
+            (mid, peak_y),
+        ],
+        [
+            (mid, peak_y),
+            (mid + hook * 0.14, shoulder),
+            ((mid + hook * 0.9).min(span - hook), shoulder),
+            (span - hook, shoulder),
+        ],
+        [
+            (span - hook, shoulder),
+            (span - hook * 0.35, shoulder),
+            (span, shoulder),
+            (span, base_y),
+        ],
+    ];
+    curves
+        .into_iter()
+        .flat_map(|curve| {
+            (0..=10).map(move |step| {
+                let t = step as f32 / 10.;
+                let factors = [
+                    (1. - t).powi(3),
+                    3. * (1. - t).powi(2) * t,
+                    3. * (1. - t) * t * t,
+                    t.powi(3),
+                ];
+                let x = curve.iter().zip(factors).map(|(p, f)| p.0 * f).sum::<f32>();
+                let y = curve.iter().zip(factors).map(|(p, f)| p.1 * f).sum::<f32>();
+                (x, y + tilt * (x / span.max(1.) - 0.5))
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        render::glyph::{
+            Glyphs,
+            tests::{book, loose_glyphs},
+        },
+        text,
+    };
+
+    #[test]
+    fn horizontal_braces_keep_body_baseline_and_label_clearance() {
+        let fonts = book("云烟体");
+        for mut glyphs in [Glyphs::new(&fonts), loose_glyphs(&fonts)] {
+            for (source, over) in [
+                ("⟦ brace[over]: x+y ; above=2 ⟧", true),
+                ("⟦ brace[over]: x²+2xy+y² ; above=完全平方 ⟧", true),
+                ("⟦ brace[under]: a+a+···+a ; below=n 个 ⟧", false),
+                ("⟦ brace[under]: \"[0,1)\" ; below=I ⟧", false),
+                ("⟦ brace[over]: x ⟧", true),
+                ("⟦ brace[over]: y+g ; above=说明文字较宽 ⟧", true),
+            ] {
+                let nodes = text::parse(source);
+                let body_nodes = match &nodes[0] {
+                    text::Node::HorizontalBrace { body, .. } => body,
+                    other => panic!("expected HorizontalBrace, got {other:?}"),
+                };
+                let body = glyphs.math_sequence_at(body_nodes, 36., 0).unwrap();
+                let full = glyphs.unit(&nodes, 36., 0).unwrap();
+                assert!(full.ink, "{source}");
+                assert!(full.mask.width() >= body.mask.width(), "{source}");
+                assert!(full.mask.height() > body.mask.height(), "{source}");
+                if over {
+                    assert!(full.top < body.top, "{source}");
+                } else {
+                    assert!(full.bottom() > body.bottom(), "{source}");
+                }
+            }
+        }
+    }
 }

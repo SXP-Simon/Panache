@@ -102,8 +102,14 @@ pub(super) fn nodes(
         if result.iter().any(|f: &Frame| f.center == node.point) {
             return Err(Error::new("invalid_layout", "流程图的节点中心不能重合"));
         }
-        let text =
-            crate::text::parse_with_syntax(&node.text, glyphs.slash_scripts, glyphs.cancel_syntax);
+        let text = crate::text::parse_with_syntax(
+            &node.text,
+            glyphs.slash_scripts,
+            glyphs.root_syntax,
+            glyphs.eval_syntax,
+            glyphs.binom_syntax,
+            glyphs.cancel_syntax,
+        );
         let label = glyphs.sequence_at(&text, size, depth + 1)?;
         label_pixels += label.mask.len();
         if label_pixels > 16_000_000 {
