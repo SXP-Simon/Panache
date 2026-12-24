@@ -35,6 +35,8 @@ Rust 引擎负责分式、根式、上下标、重音、二维手写表格和纸
 - 带明确分隔线的独立 `array`、分布律转为可编辑表格结构，生成时按真实字形测量共同列宽及行基线并保持单元格视觉居中，绘制二维手写单元格与分隔线。省略花括号的分数和外层 `boxed` 一并转写；过宽表格整体缩小、换页时不拆散单元格。表格结构标记与矩阵本来的方括号区分，生成时不绘制结构标记。
   常用工程单位（含 `\m`、`\s`、`\celsius`、`\GHz`、`\uF`、`\kohm`、`\GPa` 等简写宏、显式 `+-`/`\pm` 不确定度及 `\qty{0.10}{mol/L}` 等有界斜线字面单位；不含括号不确定度 `\num{1.23(4)}` 与点号单位 `m.s^{-2}`）、部分 `mhchem` 反应式（含紧邻箭头的单/双条件与带空格的方括号配合物、有机单/双/三键 `-`/`=`/`#`、物种开头后接元素或括号的 `cis-`/`trans-`/`sec-`/`tert-` 前缀——手写渲染统一为正体——及中性自由基点 `^.`/`^{.}`；自由基离子如 `O2^.-` 与核素前置上下标暂留原文）与有限 CircuiTikZ 电路有专门处理。任意 `siunitx` 选项和完整 TikZ/TeX 扩展仍不在支持范围。
   常用工程单位、部分 `physics` 别名（含 2–4 变量混合 `\pdv`、双参 `\braket`、1/2 参 `\expval`、`\ketbra`、`\mel`/`\matrixel`、`\comm`/`\acomm` 与 `\va`/`\vb`/`\vu`；当前手写转写不保留 `\vb` 的粗体样式，需要显式矢量记号时可使用 `\va`）、部分 `mhchem` 反应式与有限 CircuiTikZ 电路有专门处理。任意 `siunitx` 选项和完整 TikZ/TeX 扩展仍不在支持范围。
+  常用工程单位、部分 `mhchem` 反应式与有限 CircuiTikZ 电路有专门处理。任意 `siunitx` 选项和完整 TikZ/TeX 扩展仍不在支持范围。
+  常见反三角、双曲及工程算子（`arccot`、`arcsec`、`arccsc`、`sech`、`csch`、`arcsinh`/`arsinh`、`arccosh`/`arcosh`、`arctanh`/`artanh`、`arccoth`/`arcoth`、`arcsech`/`arsech`、`arccsch`/`arcsch`、`sgn`、`lcm`、`rot`、`erf`、`erfc`、`supp`）按直立算子转写（后接 `\vec` 等重音、`\sqrt`、`\left`/`\right`、连写算子或换行时一并兼容），`tg`/`ctg`/`cotg`/`th`/`cth`/`sh`/`ch`/`cosec`/`arctg`/`arcctg` 等算子幂次不加多余括号。
 - 普通矩阵和多行环境转为文本化结构，不保证复现 TeX 的所有对齐、字号和装饰效果。
 - 带明确分隔线的独立 `array`、分布律转为可编辑表格结构，生成时按真实字形测量共同列宽及行基线，绘制二维手写单元格与分隔线。省略花括号的分数和外层 `boxed` 一并转写；过宽表格整体缩小、换页时不拆散单元格。表格结构标记与矩阵本来的方括号区分，生成时不绘制结构标记。
 - `\llbracket`/`\rrbracket` 转写输出 `〚`/`〛`（`U+301A`/`U+301B`），避免与内部 `⟦ ... ⟧` 结构标记冲突；支持 `\llangle`/`\rrangle` → `⟪`/`⟫`，并支持上述 4 个定界符及角引号 `\ulcorner`/`\urcorner`/`\llcorner`/`\lrcorner` 与 `\left`/`\middle`/`\right` 和 `\big`..`\Bigg`（含 `l`/`r`/`m` 变体）搭配。角引号 `⌜ ⌝ ⌞ ⌟` 的实际墨迹取决于所选纸张字体的字形覆盖。

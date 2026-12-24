@@ -1259,9 +1259,9 @@ String _scripts(GreenNode? sub, GreenNode? sup, _Child child) {
 
 final _operatorBase = RegExp(
   r'^(?:lim(?:\s+(?:inf|sup))?|liminf|limsup|arg(?:\s+(?:min|max))?|argmin|'
-  r'argmax|plim|max|min|sup|inf|det|sin|cos|tan|cot|sec|csc|arcsin|arccos|'
-  r'arctan|sinh|cosh|tanh|coth|exp|log|ln|lg|deg|dim|gcd|hom|ker|Pr|'
-  r'[|]+)$',
+  r'argmax|plim|max|min|sup|inf|det|sin|cos|tan|cot|sec|csc|cosec|tg|ctg|'
+  r'cotg|th|cth|sh|ch|arcsin|arccos|arctan|arctg|arcctg|sinh|cosh|tanh|coth|'
+  r'exp|log|ln|lg|deg|dim|gcd|hom|ker|Pr|[|]+)$',
 );
 
 bool _isAccentedNode(GreenNode? node) => switch (node) {
