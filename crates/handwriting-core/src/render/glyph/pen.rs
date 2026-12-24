@@ -4,10 +4,15 @@ use crate::Result;
 use crate::text::ArrowKind;
 use image::GrayImage;
 
+mod algebra;
 mod arrows;
+mod brackets;
 mod calculus;
 pub(super) mod greek;
+mod inequalities;
+mod integrals;
 mod loose;
+mod operators;
 mod sample;
 mod sets;
 

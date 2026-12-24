@@ -26,7 +26,7 @@ impl MathPen {
     ) -> Result<Option<Glyph>> {
         if !matches!(
             c,
-            '↦' | '↪'
+            '↪'
                 | '↩'
                 | '↠'
                 | '↞'
@@ -63,15 +63,6 @@ impl MathPen {
         };
         let mut paths = Vec::new();
         match c {
-            '↦' => {
-                paths.push(scale_path(&[(10., -24.), (10., 24.)], width, height));
-                paths.push(scale_path(&[(10., 0.), (88., 0.)], width, height));
-                paths.push(scale_path(
-                    &[(66., -24.), (88., 0.), (66., 24.)],
-                    width,
-                    height,
-                ));
-            }
             '↪' | '↩' => {
                 let hook =
                     quadratic_stroke(&[(28, -30), (6, -30), (6, -15), (6, 0), (28, 0)], 100.);
@@ -204,8 +195,8 @@ mod tests {
         render::glyph::{Glyphs, tests::book},
     };
 
-    const ALL: [char; 17] = [
-        '↦', '↪', '↩', '↠', '↞', '↣', '↢', '⇀', '⇁', '↼', '↽', '↾', '↿', '⇉', '⇇', '⇄', '⇆',
+    const ALL: [char; 16] = [
+        '↪', '↩', '↠', '↞', '↣', '↢', '⇀', '⇁', '↼', '↽', '↾', '↿', '⇉', '⇇', '⇄', '⇆',
     ];
 
     fn ink_pixels(g: &Glyph) -> usize {
@@ -415,8 +406,12 @@ mod tests {
                 "{c} should show two separated arrowheads at y={y}, got {spans} spans"
             );
         }
-        // ↦ has its vertical bar on the left; ↪ / ↩ have their hook above the shaft on left / right.
-        let mapsto = render_pen("李国夫手写体", '↦', 48., None, false);
+        // ↦ is owned by pen/operators.rs (#205); verify it through Glyphs dispatch alongside ↪ / ↩.
+        let li_book = book("李国夫手写体");
+        let mapsto = Glyphs::with_parameters(&li_book, &Parameters::default())
+            .unwrap()
+            .glyph('↦', 48.)
+            .unwrap();
         let col_ink = |g: &Glyph, x0: u32, x1: u32| {
             g.mask
                 .enumerate_pixels()
@@ -491,7 +486,7 @@ mod tests {
     }
 
     #[test]
-    fn glyphs_dispatch_respects_written_arrows_flag() {
+    fn glyphs_dispatch_respects_written_fine30_flag() {
         let book = book("霞鹜文楷");
         let p = Parameters {
             math_writing_style: MathWritingStyle::Neat,
@@ -500,13 +495,13 @@ mod tests {
         };
         let mut enabled = Glyphs::with_parameters(&book, &p).unwrap();
         let mut disabled = Glyphs::with_parameters(&book, &p).unwrap();
-        disabled.written_arrows = false;
+        disabled.written_fine30 = false;
         for c in ['↦', '↠', '⇀', '↾', '⇉'] {
             let a = enabled.unit(&[crate::text::Node::Char(c)], 40., 0).unwrap();
             let b = disabled
                 .unit(&[crate::text::Node::Char(c)], 40., 0)
                 .unwrap();
-            assert_ne!(a.mask, b.mask, "{c} should toggle with written_arrows");
+            assert_ne!(a.mask, b.mask, "{c} should toggle with written_fine30");
         }
     }
 }
