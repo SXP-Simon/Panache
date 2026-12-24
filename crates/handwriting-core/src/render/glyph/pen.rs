@@ -6,6 +6,7 @@ use image::GrayImage;
 
 mod calculus;
 pub(super) mod greek;
+mod integrals;
 mod loose;
 mod sample;
 mod sets;

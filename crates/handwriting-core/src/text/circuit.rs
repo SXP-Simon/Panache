@@ -10,6 +10,18 @@ pub struct Label {
     pub kind: char,
     pub direction: f32,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DashStyle {
+    #[default]
+    Solid,
+    Dashed,
+    DenselyDashed,
+}
+impl DashStyle {
+    pub fn is_dashed(self) -> bool {
+        !matches!(self, Self::Solid)
+    }
+}
 #[derive(Debug, Clone, PartialEq)]
 pub struct Segment {
     pub start: Point,
@@ -18,6 +30,7 @@ pub struct Segment {
     pub labels: Vec<Label>,
     pub marks: (char, char),
     pub end_arrow: bool,
+    pub dash: DashStyle,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Decoration {
@@ -34,6 +47,8 @@ pub struct Circuit {
     pub segments: Vec<Segment>,
     pub decorations: Vec<Decoration>,
     pub plots: Vec<Vec<Point>>,
+    pub plot_dashes: Vec<DashStyle>,
+    pub(crate) elementary_plots: bool,
 }
 
 pub const BEGIN: &str = "\\begin{circuitikz}";
@@ -317,6 +332,7 @@ impl<'a> Parser<'a> {
             labels: component.labels,
             marks: component.marks,
             end_arrow: false,
+            dash: DashStyle::Solid,
         });
         self.current = end;
         Some(())
@@ -324,12 +340,52 @@ impl<'a> Parser<'a> {
     fn path(&mut self) -> Option<()> {
         let start = self.circuit.segments.len();
         let mut end_arrow = false;
+        let mut dash = DashStyle::Solid;
         if self.source[self.at..].trim_start().starts_with('[') {
             let styles = self.group('[', ']')?;
-            if let Some(domain) = styles.trim().strip_prefix("domain=") {
+            let allow_elementary = self.label_syntax == LabelSyntax::ExtendedCircuit;
+            if allow_elementary {
+                let options = split_options(&styles)?;
+                let mut domain = None;
+                let mut plot_dash = DashStyle::Solid;
+                for style in &options {
+                    if let Some(d) = style.strip_prefix("domain=") {
+                        if domain.replace(d).is_some() {
+                            return None;
+                        }
+                    } else if *style == "dashed" {
+                        plot_dash = DashStyle::Dashed;
+                    } else if *style == "densely dashed" {
+                        plot_dash = DashStyle::DenselyDashed;
+                    } else if matches!(*style, "thin" | "semithick" | "thick") {
+                    } else if *style == "->" {
+                        end_arrow = true;
+                    } else {
+                        return None;
+                    }
+                }
+                if let Some(domain) = domain {
+                    if end_arrow
+                        || self.circuit.flowchart
+                        || self.circuit.plots.len() >= 8
+                        || !self.eat("plot")
+                    {
+                        return None;
+                    }
+                    let coordinates = self.group('(', ')')?;
+                    let (points, is_elementary) = plot::sample(domain, &coordinates)?;
+                    self.circuit.plots.push(points);
+                    self.circuit.plot_dashes.push(plot_dash);
+                    if is_elementary || plot_dash.is_dashed() || options.len() > 1 {
+                        self.circuit.elementary_plots = true;
+                    }
+                    return self.eat(";").then_some(());
+                }
+                dash = plot_dash;
+            } else if let Some(domain) = styles.trim().strip_prefix("domain=") {
                 if !matches!(
                     self.label_syntax,
-                    LabelSyntax::Plots | LabelSyntax::Combined | LabelSyntax::ExtendedCircuit
+                    LabelSyntax::Plots | LabelSyntax::Combined
                 ) || self.circuit.flowchart
                     || self.circuit.plots.len() >= 8
                     || !self.eat("plot")
@@ -337,14 +393,18 @@ impl<'a> Parser<'a> {
                     return None;
                 }
                 let coordinates = self.group('(', ')')?;
-                self.circuit.plots.push(plot::sample(domain, &coordinates)?);
+                self.circuit
+                    .plots
+                    .push(plot::sample_quadratic(domain, &coordinates)?);
+                self.circuit.plot_dashes.push(DashStyle::Solid);
                 return self.eat(";").then_some(());
-            }
-            for style in split_options(&styles)? {
-                match style {
-                    "->" => end_arrow = true,
-                    "thin" | "semithick" | "thick" => {}
-                    _ => return None,
+            } else {
+                for style in split_options(&styles)? {
+                    match style {
+                        "->" => end_arrow = true,
+                        "thin" | "semithick" | "thick" => {}
+                        _ => return None,
+                    }
                 }
             }
         }
@@ -354,6 +414,15 @@ impl<'a> Parser<'a> {
         loop {
             self.space();
             if self.eat(";") {
+                if dash.is_dashed() {
+                    let drawn = &mut self.circuit.segments[start..];
+                    if drawn.is_empty() || drawn.iter().any(|s| s.kind != "short") {
+                        return None;
+                    }
+                    for segment in drawn {
+                        segment.dash = dash;
+                    }
+                }
                 if end_arrow {
                     let last = self.circuit.segments[start..].last_mut()?;
                     if last.kind != "short" {
@@ -432,6 +501,8 @@ fn parse_with_label_syntax(source: &str, label_syntax: LabelSyntax) -> Option<Ci
             segments: Vec::new(),
             decorations: Vec::new(),
             plots: Vec::new(),
+            plot_dashes: Vec::new(),
+            elementary_plots: false,
         },
         current: Point(0., 0.),
         relative: Point(0., 0.),

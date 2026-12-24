@@ -103,6 +103,111 @@ impl Drawing {
         self.line(a, contact);
         self.line(contact, b);
     }
+    fn dash_metrics(&self, style: crate::text::circuit::DashStyle) -> (f32, f32) {
+        match style {
+            crate::text::circuit::DashStyle::DenselyDashed => (
+                (self.scale * 0.11).clamp(4.0, 10.0) / self.scale,
+                (self.scale * 0.065).clamp(2.8, 6.5) / self.scale,
+            ),
+            _ => (
+                (self.scale * 0.19).clamp(7.5, 19.0) / self.scale,
+                (self.scale * 0.12).clamp(5.0, 12.0) / self.scale,
+            ),
+        }
+    }
+    fn dashed_line(
+        &mut self,
+        a: Point,
+        b: Point,
+        style: crate::text::circuit::DashStyle,
+        ensure_end: bool,
+    ) {
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let len = dx.hypot(dy);
+        if len <= 0. {
+            return;
+        }
+        let (dash, gap) = self.dash_metrics(style);
+        let ux = dx / len;
+        let uy = dy / len;
+        if ensure_end {
+            if len <= dash {
+                self.path(vec![a, b]);
+                return;
+            }
+            let count = ((len + gap) / (dash + gap)).round().max(2.0);
+            let step = (len - dash) / (count - 1.0);
+            let actual_dash = dash.min(step * 0.65);
+            let adjusted_step = (len - actual_dash) / (count - 1.0);
+            for i in 0..count as usize {
+                let start = (i as f32 * adjusted_step).min(len);
+                let end = (start + actual_dash).min(len);
+                if end > start {
+                    self.path(vec![
+                        Point(a.0 + ux * start, a.1 + uy * start),
+                        Point(a.0 + ux * end, a.1 + uy * end),
+                    ]);
+                }
+            }
+            return;
+        }
+        let mut pos = 0.0f32;
+        while pos < len {
+            let end = (pos + dash).min(len);
+            if end > pos {
+                self.path(vec![
+                    Point(a.0 + ux * pos, a.1 + uy * pos),
+                    Point(a.0 + ux * end, a.1 + uy * end),
+                ]);
+            }
+            pos += dash + gap;
+        }
+    }
+    fn dashed_path(&mut self, points: Vec<Point>, style: crate::text::circuit::DashStyle) {
+        if points.len() < 2 {
+            return;
+        }
+        let (dash, gap) = self.dash_metrics(style);
+        let mut drawing = true;
+        let mut remain = dash;
+        let mut current = vec![points[0]];
+        for pair in points.windows(2) {
+            let (mut p0, p1) = (pair[0], pair[1]);
+            let mut seg_len = (p1.0 - p0.0).hypot(p1.1 - p0.1);
+            while seg_len > 1e-5 {
+                if seg_len <= remain {
+                    if drawing {
+                        current.push(p1);
+                    }
+                    remain -= seg_len;
+                    break;
+                }
+                let t = remain / seg_len;
+                let mid = Point(p0.0 + (p1.0 - p0.0) * t, p0.1 + (p1.1 - p0.1) * t);
+                if drawing {
+                    current.push(mid);
+                    if current.len() >= 2 {
+                        self.path(std::mem::take(&mut current));
+                    } else {
+                        current.clear();
+                    }
+                    drawing = false;
+                    remain = gap;
+                } else {
+                    current.clear();
+                    current.push(mid);
+                    drawing = true;
+                    remain = dash;
+                }
+                p0 = mid;
+                seg_len = (p1.0 - p0.0).hypot(p1.1 - p0.1);
+            }
+        }
+        if drawing && current.len() >= 2 {
+            self.path(current);
+        }
+    }
     fn circle(&mut self, c: Point, r: f32) {
         self.contact_circle(c, r, 0.);
     }
@@ -313,9 +418,16 @@ impl Glyphs<'_> {
             Vec::new()
         };
         let mut labels: Vec<(String, Point, i32)> = Vec::new();
-        for points in &circuit.plots {
+        for (i, points) in circuit.plots.iter().enumerate() {
+            let dash = circuit.plot_dashes.get(i).copied().unwrap_or_default();
             if let [a, b] = points.as_slice() {
-                draw.line(*a, *b);
+                if dash.is_dashed() {
+                    draw.dashed_line(*a, *b, dash, false);
+                } else {
+                    draw.line(*a, *b);
+                }
+            } else if dash.is_dashed() {
+                draw.dashed_path(points.clone(), dash);
             } else {
                 draw.path(points.clone());
             }
