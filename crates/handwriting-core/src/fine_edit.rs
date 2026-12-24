@@ -175,6 +175,7 @@ impl Adjustments {
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 // Fine29 adds handwritten contour/surface integrals, classical analysis/cardinal, geometry, morphism, and diagonal ellipsis glyphs.
+// Fine30 aligns non-Grid matrix, cases, and exact-sequence rows to a shared baseline and mathematical axis.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -205,6 +206,7 @@ pub(crate) enum LayoutVersion {
     Fine27,
     Fine28,
     Fine29,
+    Fine30,
 }
 
 impl LayoutVersion {
@@ -240,6 +242,7 @@ impl LayoutVersion {
             Self::Fine27 => b"panache-fine-27\0",
             Self::Fine28 => b"panache-fine-28\0",
             Self::Fine29 => b"panache-fine-29\0",
+            Self::Fine30 => b"panache-fine-30\0",
         }
     }
 
@@ -276,6 +279,7 @@ impl LayoutVersion {
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
+                Self::Fine30,
                 Self::Fine29,
                 Self::Fine28,
                 Self::Fine27,
@@ -360,6 +364,9 @@ impl LayoutVersion {
                     edition = edition.with_feature(Self::Fine27);
                 }
             }
+            if text.contains('⟦') && contains_baseline_aligned_matrix(&nodes) {
+                edition = edition.with_feature(Self::Fine30);
+            }
             if edition >= Self::Fine22 {
                 return edition;
             }
@@ -379,10 +386,12 @@ impl LayoutVersion {
 
     // Preserve standalone keys. A second distinct feature needs a combined key,
     // otherwise an older saved edit could silently switch parsers or glyphs.
-    // Fine29 is a superset of Fine22–28 so any combination with Fine29 stays on Fine29.
+    // Fine29 is a superset of Fine22–28; Fine30 is a superset of Fine22–29.
     fn with_feature(self, feature: Self) -> Self {
         if self < Self::Fine22 || self == feature {
             feature
+        } else if self == Self::Fine30 || feature == Self::Fine30 {
+            Self::Fine30
         } else if self == Self::Fine29 || feature == Self::Fine29 {
             Self::Fine29
         } else {
@@ -492,6 +501,55 @@ fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
     })
 }
 
+fn is_pure_ascii_digits(cell: &[crate::text::Node]) -> bool {
+    !cell.is_empty()
+        && cell
+            .iter()
+            .all(|n| matches!(n, crate::text::Node::Char(c) if c.is_ascii_digit()))
+}
+
+fn table_needs_row_baselines(table: &crate::text::Table) -> bool {
+    table.kind != crate::text::TableKind::Grid
+        && table.rows.iter().any(|row| {
+            let non_empty: Vec<_> = row.iter().filter(|cell| !cell.is_empty()).collect();
+            non_empty.len() >= 2 && !non_empty.iter().all(|cell| is_pure_ascii_digits(cell))
+        })
+}
+
+fn contains_baseline_aligned_matrix(nodes: &[crate::text::Node]) -> bool {
+    use crate::text::Node;
+    nodes.iter().any(|node| match node {
+        Node::Table(table) => {
+            table_needs_row_baselines(table)
+                || table
+                    .rows
+                    .iter()
+                    .flatten()
+                    .any(|cell| contains_baseline_aligned_matrix(cell))
+        }
+        Node::Fraction(a, b) | Node::Radical(a, b) => {
+            contains_baseline_aligned_matrix(a) || contains_baseline_aligned_matrix(b)
+        }
+        Node::Accent(body, _) | Node::Boxed { body, .. } => contains_baseline_aligned_matrix(body),
+        Node::Scripts { upper, lower } => {
+            contains_baseline_aligned_matrix(upper) || contains_baseline_aligned_matrix(lower)
+        }
+        Node::Arrow(arrow) => {
+            contains_baseline_aligned_matrix(&arrow.above)
+                || contains_baseline_aligned_matrix(&arrow.below)
+        }
+        Node::Stack { base, above, below } => {
+            contains_baseline_aligned_matrix(base)
+                || contains_baseline_aligned_matrix(above)
+                || contains_baseline_aligned_matrix(below)
+        }
+        Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
+            label.contains('⟦') && contains_baseline_aligned_matrix(&crate::text::parse(label))
+        }),
+        _ => false,
+    })
+}
+
 /// Older clients replay the common adjustment fields against their own tile bounds.
 pub(crate) fn draft_keys(text: &str, p: &Parameters) -> (String, Option<String>) {
     let version = LayoutVersion::for_document(text, p);
@@ -564,6 +622,7 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             LayoutVersion::Fine27,
             LayoutVersion::Fine28,
             LayoutVersion::Fine29,
+            LayoutVersion::Fine30,
         ]
         .iter()
         .any(|v| version == v.prefix())
@@ -780,6 +839,105 @@ mod layout_version_tests {
     }
 
     #[test]
+    fn matrix_row_baselines_select_fine30_and_replay_saved_drafts() {
+        use LayoutVersion::*;
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let mut p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Default::default()
+            };
+            for text in [
+                "⟦ cases: x  a ; y  b ⟧",
+                "⟦ pmatrix: 1  x₁  x₁² ; 1  p₂  y₂³ ⟧",
+                "⟦ bmatrix: p  a  b  x² ; g  c  q  y³ ⟧",
+                "⟦ matrix: 0  →  A  ⟦ arrow: -> ; above=f ⟧  B ⟧",
+                r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{$⟦ pmatrix: p | a ⟧$};\end{circuitikz}",
+                "\\begin{circuitikz}[flowchart]\\draw (0,0) node[rectangle]{Start};\\end{circuitikz}\n⟦ bmatrix: p  a ; g  b ⟧",
+                "∲ S\n⟦ cases: x  a ; y  b ⟧",
+                "⟦ cases: x  a ; y  b ⟧\n∲ S",
+                "∂u/∂t\n⟦ bmatrix: p  a ; g  b ⟧",
+                "⟦ bmatrix: p  a ; g  b ⟧\nA ⇌ B",
+            ] {
+                assert!(
+                    LayoutVersion::for_document(text, &p) == Fine30,
+                    "{style:?}: {text}"
+                );
+            }
+            if style == crate::MathWritingStyle::Loose {
+                let sample = "⟦ cases: x  a ; y  b ⟧";
+                let mut expected_hash = Sha256::new();
+                expected_hash.update(Fine30.prefix());
+                expected_hash.update(sample.as_bytes());
+                expected_hash.update([0u8, 0u8, 0u8]);
+                expected_hash.update(b"math-loose-7");
+                assert_eq!(
+                    document_key(sample, &p),
+                    format!("{:x}", expected_hash.finalize())
+                );
+            }
+            for text in ["⟦ matrix: 1  2 ; 3  4 ⟧", "⟦ box: ⟦ pmatrix: x ; y ⟧ ⟧"] {
+                let expected = if matches!(text, "⟦ matrix: 1  2 ; 3  4 ⟧") {
+                    LayoutVersion::current_math(text, &p)
+                } else {
+                    Fine21
+                };
+                assert!(
+                    LayoutVersion::for_document(text, &p) == expected,
+                    "{style:?}: {text}"
+                );
+            }
+            for text in ["⟦ bmatrix: 1  2 ; 3  4 ⟧", "⟦ cases: 1  0 ; 0  1 ⟧"] {
+                assert!(
+                    LayoutVersion::for_document(text, &p) == Fine21,
+                    "{style:?}: {text}"
+                );
+            }
+            let grid = "⟦ X | 0  1 ; ── ; P | (8)/(15)  (1)/(3) ⟧";
+            let expected_grid = if style == crate::MathWritingStyle::Loose {
+                Fine19
+            } else {
+                Fine21
+            };
+            assert!(LayoutVersion::for_document(grid, &p) == expected_grid);
+
+            for sample in [
+                "⟦ cases: x  a ; y  b ⟧",
+                "⟦ pmatrix: 1  x₁  x₁² ; 1  p₂  y₂³ ⟧",
+            ] {
+                let old_versions: &[LayoutVersion] = if style == crate::MathWritingStyle::Loose {
+                    &[Fine19, Fine20, Fine21, Fine28, Fine29]
+                } else {
+                    &[Fine11, Fine20, Fine21, Fine28, Fine29]
+                };
+                for &old in old_versions {
+                    p.fine_edits = Some(Adjustments {
+                        key: layout_key(sample, &p, old.prefix()),
+                        glyphs: vec![],
+                    });
+                    assert!(
+                        LayoutVersion::for_document(sample, &p) == old,
+                        "{style:?}: {sample}"
+                    );
+                    p.fine_edits = None;
+                }
+            }
+            if style == crate::MathWritingStyle::Neat {
+                let radical_matrix = "⟦ cases: √(x)  a ; y  b ⟧";
+                p.fine_edits = Some(Adjustments {
+                    key: layout_key(radical_matrix, &p, Fine14.prefix()),
+                    glyphs: vec![],
+                });
+                assert!(LayoutVersion::for_document(radical_matrix, &p) == Fine14);
+                p.fine_edits = None;
+            }
+        }
+    }
+
+    #[test]
     fn written_math_changes_only_rendered_structures_and_replays_saved_editions() {
         for style in [
             crate::MathWritingStyle::Neat,
@@ -792,7 +950,7 @@ mod layout_version_tests {
             };
             for text in [
                 "⟦ bmatrix: 1  2 ; 3  4 ⟧",
-                "⟦ cases: x  a ; y  b ⟧",
+                "⟦ cases: 1  0 ; 0  1 ⟧",
                 "⟦ box: ⟦ pmatrix: x ; y ⟧ ⟧",
             ] {
                 assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine21);

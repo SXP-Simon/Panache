@@ -21,7 +21,7 @@ pub(super) fn loose_glyphs(book: &FontBook) -> Glyphs<'_> {
     .unwrap()
 }
 
-fn books() -> &'static [FontBook] {
+pub(super) fn books() -> &'static [FontBook] {
     static BOOKS: OnceLock<Vec<FontBook>> = OnceLock::new();
     BOOKS.get_or_init(|| {
         ["云烟体", "李国夫手写体"]
