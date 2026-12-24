@@ -39,7 +39,7 @@
 
 命令名由英文字母组成，导入时会补齐开头的反斜杠。JSON 字符串里反斜杠写作 `\\`。`args` 是 0 到 9 的整数；`template` 中的 `#1` 到 `#9` 分别引用对应参数。设置 `optionalArgDefault` 后，方括号参数占用 `#1`，第一个必填参数从 `#2` 起算，即使默认值是 `""` 也需要 `args >= 1`。上例中 `\per{x}` 展开为 `\frac{x}{t}`，`\per[V]{Q}` 展开为 `\frac{Q}{V}`。必填参数用配对的花括号，可包含嵌套分组。
 
-展开和宏循环检测会跳过 `\text`、`\textrm`、`\textbf`、`\textit`、`\texttt`、`\verb`、`\begin`、`\end` 后的花括号参数。`\begin` 和 `\end` 保护的是环境名。`\ce` 的参数默认也受保护，启用 `mhchem-reaction-arrows` 后可以展开其中的命令。
+展开和宏循环检测会跳过 `\text`、`\textrm`、`\textbf`、`\textit`、`\texttt`、`\textsf`、`\textnormal`、`\textup`、`\textmd`、`\textsl`、`\textsc`、`\emph`、`\mbox`、`\hbox`、`\begin`、`\end` 后的花括号参数，以及 `\verb`/`\verb*` 后的同行定界符字面量（非空白、非 ASCII 字母、非花括号且为 BMP 范围内非代理项定界符；非标准的 `\verb{...}` 仍按花括号参数跳过）。`\begin` 和 `\end` 保护的是环境名。`\ce` 的参数默认也受保护，启用 `mhchem-reaction-arrows` 后可以展开其中的命令。
 
 ### 手写绘制与预览
 
@@ -51,7 +51,7 @@
 | `box` | `bodyTemplate` 为非空主体，`boxStyle` 可选 `solid`（默认）、`dashed` 或 `double` | `⟦ box[double]: x ⟧` |
 | `stack` | `bodyTemplate` 为非空主体，`aboveTemplate`、`belowTemplate` 至少一项非空 | `⟦ stack: A ; above=n ; below=i ⟧` |
 
-箭头支持 `->`、`<-`、`<->`、`<=>`、`=>`、`<=`、`<==>`。也可将 `arrowKind` 写为 `#1`，每次调用替换后必须得到上述值之一。方框的实线形式为 `⟦ box: x ⟧`，Rust 也接受 `box[solid]`。嵌套绘制和带分号、等号、引号或首尾空白的字段由转换器按需编码为 JSON 字符串。例如内层方框可写成 `⟦ box[double]: "⟦ box: x ⟧" ⟧`。
+箭头支持 `->`、`<-`、`<->`、`<=>`、`rev<=>`、`=>`、`<=`、`<==>`、`|->`、`hook->`、`<-hook`、`==`。也可将 `arrowKind` 写为 `#1`，每次调用替换后必须得到上述值之一。方框的实线形式为 `⟦ box: x ⟧`，Rust 也接受 `box[solid]`。嵌套绘制和带分号、等号、引号或首尾空白的字段由转换器按需编码为 JSON 字符串。例如内层方框可写成 `⟦ box[double]: "⟦ box: x ⟧" ⟧`。
 
 `previewTemplate` 接收同一组参数，填写 `flutter_math_fork` 能解析的 LaTeX。例如方框用 `\boxed{#1}`，带上标注的箭头可用 `\overset{#1}{\rightarrow}`。动态箭头模板中的 `\rightarrow` 会按实际方向替换。省略或留空时，预览根据原语推导箭头、方框或上下标注；预览中的标准方框可以对应纸面上的虚线或双线。把 Rust 结构输出放在预期结果中，把公式 LaTeX 放在预览模板中。
 
