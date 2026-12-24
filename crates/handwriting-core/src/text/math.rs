@@ -1,5 +1,8 @@
 //! 行内根式与分式。识别失败时由调用方按原位置继续匹配。
-use super::{Node, SlashScripts, nodes, script_char, token};
+use super::{
+    BinomSyntax, CancelSyntax, EvalSyntax, Node, RootSyntax, SlashScripts, nodes, script_char,
+    token,
+};
 
 pub(super) fn radical(
     chars: &[char],
@@ -7,14 +10,39 @@ pub(super) fn radical(
     start: usize,
     depth: usize,
     slash_scripts: SlashScripts,
+    root_syntax: RootSyntax,
+    eval_syntax: EvalSyntax,
+    binom_syntax: BinomSyntax,
+    cancel_syntax: CancelSyntax,
 ) -> Option<(Node, usize)> {
-    let (index, after_sign) = radical_prefix(chars, pairs, start, depth, slash_scripts)?;
+    let (index, after_sign) = radical_prefix(
+        chars,
+        pairs,
+        start,
+        depth,
+        slash_scripts,
+        root_syntax,
+        eval_syntax,
+        binom_syntax,
+        cancel_syntax,
+    )?;
     let body = skip_spaces(chars, after_sign);
     if matches!(chars.get(body), Some('(' | '{'))
         && let Some(close) = pairs[body]
     {
         return Some((
-            Node::Radical(nodes(&chars[body + 1..close], depth, slash_scripts), index),
+            Node::Radical(
+                nodes(
+                    &chars[body + 1..close],
+                    depth,
+                    slash_scripts,
+                    root_syntax,
+                    eval_syntax,
+                    binom_syntax,
+                    cancel_syntax,
+                ),
+                index,
+            ),
             close + 1,
         ));
     }
@@ -27,7 +55,18 @@ pub(super) fn radical(
     }
     let end = body + count;
     Some((
-        Node::Radical(nodes(&chars[body..end], depth, slash_scripts), index),
+        Node::Radical(
+            nodes(
+                &chars[body..end],
+                depth,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            ),
+            index,
+        ),
         end,
     ))
 }
@@ -38,8 +77,15 @@ fn radical_prefix(
     start: usize,
     depth: usize,
     slash_scripts: SlashScripts,
+    root_syntax: RootSyntax,
+    eval_syntax: EvalSyntax,
+    binom_syntax: BinomSyntax,
+    cancel_syntax: CancelSyntax,
 ) -> Option<(Vec<Node>, usize)> {
-    const ROOT_DIGITS: &str = "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ";
+    let root_digits = match root_syntax {
+        RootSyntax::Legacy => "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ",
+        RootSyntax::General => "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿⁱˣʸᵏᵐ",
+    };
     match chars[start] {
         '√' => Some((vec![], start + 1)),
         '∛' => Some((vec![Node::Char('3')], start + 1)),
@@ -54,17 +100,32 @@ fn radical_prefix(
                 && let Some(close) = pairs[index_start]
             {
                 return Some((
-                    nodes(&chars[index_start + 1..close], depth, slash_scripts),
+                    nodes(
+                        &chars[index_start + 1..close],
+                        depth,
+                        slash_scripts,
+                        root_syntax,
+                        eval_syntax,
+                        binom_syntax,
+                        cancel_syntax,
+                    ),
                     close + 1,
                 ));
             }
             Some((vec![], index_start))
         }
-        c if ROOT_DIGITS.contains(c) => {
+        c if root_digits.contains(c) => {
+            // Preserve x³ in x³√(x) and a²³ in a²³√(b) as superscripts on their own base.
+            if root_syntax == RootSyntax::General
+                && start > 0
+                && matches!(chars[start - 1], prev if prev.is_alphanumeric() || ")]}|".contains(prev) || script_char(prev).is_some())
+            {
+                return None;
+            }
             let end = start
                 + chars[start..]
                     .iter()
-                    .take_while(|&&c| ROOT_DIGITS.contains(c))
+                    .take_while(|&&c| root_digits.contains(c))
                     .count();
             if chars.get(end) != Some(&'√') {
                 return None;
@@ -116,6 +177,10 @@ pub(super) fn slash_fraction(
     start: usize,
     depth: usize,
     slash_scripts: SlashScripts,
+    root_syntax: RootSyntax,
+    eval_syntax: EvalSyntax,
+    binom_syntax: BinomSyntax,
+    cancel_syntax: CancelSyntax,
 ) -> Option<(Node, usize)> {
     if slash_scripts == SlashScripts::Symmetric {
         return symmetric_slash_fraction(chars, pairs, start, depth);
@@ -138,14 +203,23 @@ pub(super) fn slash_fraction(
     }
     if slash_scripts == SlashScripts::Denominator {
         let operand_end = end;
+        let mut saw_script =
+            operand_end > denominator_start && script_char(chars[operand_end - 1]).is_some();
         loop {
             if chars.get(end).is_some_and(|&c| script_char(c).is_some()) {
                 end += 1;
+                saw_script = true;
             } else if matches!(chars.get(end), Some('^' | '_'))
                 && matches!(chars.get(end + 1), Some('(' | '{'))
                 && let Some(close) = pairs.get(end + 1).copied().flatten()
             {
                 end = close + 1;
+                saw_script = true;
+            } else if saw_script
+                && chars.get(end) == Some(&super::STAGGERED_SCRIPT_SEPARATOR)
+                && super::has_script_at(chars, pairs, end + 1)
+            {
+                end += 1;
             } else {
                 break;
             }
@@ -157,8 +231,24 @@ pub(super) fn slash_fraction(
     }
     Some((
         Node::Fraction(
-            nodes(numerator, depth, slash_scripts),
-            nodes(denominator, depth, slash_scripts),
+            nodes(
+                numerator,
+                depth,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            ),
+            nodes(
+                denominator,
+                depth,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            ),
         ),
         end,
     ))
@@ -204,6 +294,7 @@ fn consume_postfixes(
     mut allow_factorial: bool,
 ) -> usize {
     let mut pos = start;
+    let mut saw_script = start > 0 && script_char(chars[start - 1]).is_some();
     loop {
         if chars
             .get(pos)
@@ -211,16 +302,25 @@ fn consume_postfixes(
         {
             pos += 1;
             allow_factorial = false;
+            saw_script = false;
         } else if chars.get(pos).is_some_and(|&c| script_char(c).is_some()) {
             pos += 1;
+            saw_script = true;
         } else if matches!(chars.get(pos), Some('^' | '_'))
             && matches!(chars.get(pos + 1), Some('(' | '{'))
             && let Some(close) = pairs.get(pos + 1).copied().flatten()
         {
             pos = close + 1;
+            saw_script = true;
+        } else if saw_script
+            && chars.get(pos) == Some(&super::STAGGERED_SCRIPT_SEPARATOR)
+            && super::has_script_at(chars, pairs, pos + 1)
+        {
+            pos += 1;
         } else if allow_factorial && let Some(after_bangs) = consume_factorial(chars, pos) {
             pos = after_bangs;
             allow_factorial = false;
+            saw_script = false;
         } else {
             break;
         }
@@ -273,8 +373,24 @@ fn symmetric_slash_fraction(
     }
     Some((
         Node::Fraction(
-            nodes(numerator, depth, SlashScripts::Symmetric),
-            nodes(denominator, depth, SlashScripts::Symmetric),
+            nodes(
+                numerator,
+                depth,
+                SlashScripts::Symmetric,
+                RootSyntax::General,
+                EvalSyntax::General,
+                BinomSyntax::General,
+                CancelSyntax::General,
+            ),
+            nodes(
+                denominator,
+                depth,
+                SlashScripts::Symmetric,
+                RootSyntax::General,
+                EvalSyntax::General,
+                BinomSyntax::General,
+                CancelSyntax::General,
+            ),
         ),
         end,
     ))
@@ -339,6 +455,17 @@ fn operand<'a>(
         let close = pairs[start]?;
         return Some((&chars[start + 1..close], close + 1));
     }
-    let count = chars[start..].iter().take_while(|&&c| token(c)).count();
-    (count > 0).then_some((&chars[start..start + count], start + count))
+    let mut pos = start;
+    while pos < chars.len()
+        && (token(chars[pos])
+            || (pos > start
+                && script_char(chars[pos - 1]).is_some()
+                && chars[pos] == super::STAGGERED_SCRIPT_SEPARATOR
+                && chars
+                    .get(pos + 1)
+                    .is_some_and(|&c| script_char(c).is_some())))
+    {
+        pos += 1;
+    }
+    (pos > start).then_some((&chars[start..pos], pos))
 }

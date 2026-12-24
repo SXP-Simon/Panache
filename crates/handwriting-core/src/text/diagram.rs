@@ -1,5 +1,5 @@
 //! 交换图协议：客户端把 TikZ 源码解析为对象、态射与标签；此处只接受结构完整的图，其余整块保留原文。
-use super::{Node, SlashScripts, parse_inline};
+use super::Node;
 use serde::Deserialize;
 
 const MAX_OBJECTS: usize = 128;
@@ -171,7 +171,8 @@ impl Diagram {
     }
 }
 
-pub(super) fn parse(source: &[char], depth: usize, slash_scripts: SlashScripts) -> Option<Diagram> {
+/// Reads a drawing block. `formula` parses objects and labels like the text around it.
+pub(super) fn parse(source: &[char], formula: impl Fn(&str) -> Vec<Node>) -> Option<Diagram> {
     let wire: Wire = serde_json::from_str(&source.iter().collect::<String>()).ok()?;
     let within = |value: f32, limit: f32| value.is_finite() && value.abs() <= limit;
     let placement = match wire.grid {
@@ -194,9 +195,7 @@ pub(super) fn parse(source: &[char], depth: usize, slash_scripts: SlashScripts) 
     if wire.nodes.is_empty() || wire.nodes.len() > MAX_OBJECTS || wire.edges.len() > MAX_ARROWS {
         return None;
     }
-    let formula = |text: &str| {
-        (!text.chars().any(char::is_control)).then(|| parse_inline(text, depth + 1, slash_scripts))
-    };
+    let formula = |text: &str| (!text.chars().any(char::is_control)).then(|| formula(text));
     let mut objects: Vec<Object> = Vec::with_capacity(wire.nodes.len());
     for (a, b, text) in wire.nodes {
         let valid = match placement {
@@ -262,7 +261,10 @@ pub(super) fn parse(source: &[char], depth: usize, slash_scripts: SlashScripts) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::{normalize, parse};
+    use crate::text::{
+        BinomSyntax, CancelSyntax, EvalSyntax, RootSyntax, SlashScripts, normalize, parse,
+        parse_with_syntax,
+    };
 
     fn diagram(json: &str) -> Option<Diagram> {
         match parse(&format!("⟦ diagram: {json} ⟧")).as_slice() {
@@ -301,6 +303,49 @@ mod tests {
         assert_eq!(dashed.labels[0].side, Side::Toward(1, -1));
         assert!(dashed.labels[0].sloped);
         assert_eq!(d.formulas().count(), 5);
+    }
+
+    #[test]
+    fn formulas_follow_the_syntax_edition_of_their_document() {
+        let texts = [
+            "⟦ root: x ; index=n+1 ⟧",
+            "⟦ binom: n ; k ⟧",
+            "⟦ eval: F(x) ; lower=a ; upper=b ⟧",
+            "x³√(x)",
+            "⟦ cancel: x ⟧",
+        ];
+        let [a, b, first, second, third] = texts;
+        let source = format!(
+            r#"⟦ diagram: {{"nodes":[[0,0,"{a}"],[3,0,"{b}"]],"edges":[{{"from":0,"to":1,"labels":[{{"text":"{first}"}},{{"text":"{second}"}},{{"text":"{third}"}}]}}]}} ⟧"#
+        );
+        type Edition = (RootSyntax, EvalSyntax, BinomSyntax, CancelSyntax);
+        let read = |text: &str, (root, eval, binom, cancel): Edition| {
+            parse_with_syntax(text, SlashScripts::Symmetric, root, eval, binom, cancel)
+        };
+        let general = (
+            RootSyntax::General,
+            EvalSyntax::General,
+            BinomSyntax::General,
+            CancelSyntax::General,
+        );
+        for edition in [
+            general,
+            (RootSyntax::Legacy, general.1, general.2, general.3),
+            (general.0, EvalSyntax::Legacy, general.2, general.3),
+            (general.0, general.1, BinomSyntax::Legacy, general.3),
+            (general.0, general.1, general.2, CancelSyntax::Legacy),
+        ] {
+            let nodes = read(&source, edition);
+            let [Node::Diagram(d)] = nodes.as_slice() else {
+                panic!("{nodes:?}")
+            };
+            let formulas: Vec<_> = d.formulas().cloned().collect();
+            assert_eq!(formulas, texts.map(|text| read(text, edition)));
+            assert_eq!(
+                formulas == texts.map(|text| read(text, general)),
+                edition == general
+            );
+        }
     }
 
     #[test]

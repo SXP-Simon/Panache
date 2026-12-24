@@ -70,6 +70,11 @@ pub(crate) fn is_prime_script_base(node: &Node) -> bool {
             | Node::Arrow(_)
             | Node::Boxed { .. }
             | Node::Stack { .. }
+            | Node::HorizontalBrace { .. }
+            | Node::EvalBar { .. }
+            | Node::Binomial(..)
+            | Node::Cancel { .. }
+            | Node::Prescript { .. }
     )
 }
 
@@ -101,7 +106,9 @@ pub(super) fn layout_units_with_features(
         }
         index += 1;
         let prime_base = is_prime_script_base(&nodes[start]);
-        let base = prime_base || matches!(&nodes[start], Node::Char(c) if !c.is_whitespace());
+        let base = prime_base
+            || matches!(&nodes[start], Node::Char(c) if !c.is_whitespace())
+            || matches!(&nodes[start], Node::Scripts { .. });
         if base {
             let mut prime_run = 0;
             if prime_scripts && prime_base {

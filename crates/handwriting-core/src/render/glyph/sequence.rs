@@ -34,13 +34,17 @@ impl Glyphs<'_> {
         };
         let mut span_idx = 0usize;
         let mut last_non_prime_base: Option<usize> = None;
+        let mut last_script_bounds: Option<(i32, i32, u32)> = None;
         let mut prev_was_tall_span = false;
+        let mut script_anchor: Option<(ScriptBase, bool, bool)> = None;
+        let mut phantom_anchor: Option<ScriptBase> = None;
         let mut index = 0usize;
         while index < nodes.len() {
             let node = &nodes[index];
             let mut consumed = 1usize;
             let mut is_script_attachment = false;
             let mut consumed_span = false;
+            let mut next_script_bounds = None;
             let (glyph, at) = if let Some(span) = spans.get(span_idx)
                 && index == span.open_start
             {
@@ -48,6 +52,7 @@ impl Glyphs<'_> {
                 consumed_span = true;
                 consumed = span.close_start + span.close_len - index;
                 let glyph = self.delimited_span(span, nodes, size, depth)?;
+                script_anchor = Some((ScriptBase::of(&glyph), false, true));
                 (glyph, x.round() as i32)
             } else if self.prime_scripts
                 && let Node::Scripts { upper, lower } = node
@@ -109,30 +114,35 @@ impl Glyphs<'_> {
                 )?;
                 let at = base_x + base_right + (size * 0.035).round().max(1.) as i32 - glyph.left;
                 (glyph, at)
-            } else if let (Node::Scripts { upper, lower }, Some((base, base_x, _))) =
-                (node, children.last())
+            } else if self.staggered_scripts
+                && let Node::Scripts { upper, lower } = node
             {
                 is_script_attachment = true;
-                let base_right = base.right();
-                let base_x = *base_x;
-                let base_clone = base.clone();
-                let clamp_upper =
-                    index > 0 && crate::text::is_descender_script_base(&nodes[index - 1]);
+                let (anchor, clamp_upper, clamp_tall) = if let Some(anchor) = script_anchor {
+                    anchor
+                } else if let Some(anchor) = phantom_anchor {
+                    (anchor, false, false)
+                } else {
+                    let anchor = ScriptBase::of(&self.glyph('x', size)?);
+                    phantom_anchor = Some(anchor);
+                    (anchor, false, false)
+                };
                 let glyph = if self.prime_scripts
                     && !lower.is_empty()
                     && index > 0
                     && matches!(nodes[index - 1], Node::Char(c) if super::super::units::is_prime_char(c))
                 {
                     let lower_base = match last_non_prime_base {
-                        Some(base_idx) => children[base_idx].0.clone(),
-                        None => self.glyph('x', size)?,
+                        Some(base_idx) => ScriptBase::of(&children[base_idx].0),
+                        None => ScriptBase::of(&self.glyph('x', size)?),
                     };
                     self.scripts_with_bases(
                         upper,
                         lower,
                         size,
-                        &base_clone,
-                        &lower_base,
+                        anchor,
+                        lower_base,
+                        None,
                         clamp_upper,
                         prev_was_tall_span,
                         depth + 1,
@@ -142,8 +152,58 @@ impl Glyphs<'_> {
                         upper,
                         lower,
                         size,
-                        &base_clone,
-                        &base_clone,
+                        anchor,
+                        anchor,
+                        None,
+                        clamp_upper,
+                        clamp_tall,
+                        depth + 1,
+                    )?
+                };
+                let at = if let Some((prev, prev_x, _)) = children.last() {
+                    prev_x + prev.right() + (size * 0.035).round().max(1.) as i32 - glyph.left
+                } else {
+                    x.round() as i32
+                };
+                (glyph, at)
+            } else if !self.staggered_scripts
+                && let (Node::Scripts { upper, lower }, Some((base, base_x, _))) =
+                    (node, children.last())
+            {
+                is_script_attachment = true;
+                let base_right = base.right();
+                let base_x = *base_x;
+                let base_metrics = ScriptBase::of(base);
+                let clamp_upper =
+                    index > 0 && crate::text::is_descender_script_base(&nodes[index - 1]);
+                let glyph = if self.prime_scripts
+                    && !lower.is_empty()
+                    && index > 0
+                    && matches!(nodes[index - 1], Node::Char(c) if super::super::units::is_prime_char(c))
+                {
+                    let lower_base = match last_non_prime_base {
+                        Some(base_idx) => ScriptBase::of(&children[base_idx].0),
+                        None => ScriptBase::of(&self.glyph('x', size)?),
+                    };
+                    self.scripts_with_bases(
+                        upper,
+                        lower,
+                        size,
+                        base_metrics,
+                        lower_base,
+                        None,
+                        clamp_upper,
+                        prev_was_tall_span,
+                        depth + 1,
+                    )?
+                } else {
+                    self.scripts_with_bases(
+                        upper,
+                        lower,
+                        size,
+                        base_metrics,
+                        base_metrics,
+                        last_script_bounds,
                         clamp_upper,
                         prev_was_tall_span,
                         depth + 1,
@@ -151,6 +211,20 @@ impl Glyphs<'_> {
                 };
                 let at = base_x + base_right + (size * 0.035).round().max(1.) as i32 - glyph.left;
                 (glyph, at)
+            } else if let Node::Prescript { base, above, below } = node {
+                let (glyph, top, bottom, height) =
+                    self.prescript_with_base(base, above, below, size, depth)?;
+                next_script_bounds = Some((top, bottom, height));
+                script_anchor = Some((
+                    ScriptBase {
+                        top,
+                        bottom,
+                        height,
+                    },
+                    false,
+                    false,
+                ));
+                (glyph, x.round() as i32)
             } else {
                 // Both preparers use ASCII '-' for subtraction. Its meaning is
                 // explicit in a radical, fraction or script. Prose keeps its hyphen.
@@ -167,8 +241,14 @@ impl Glyphs<'_> {
                 {
                     glyph = glyph.compact(size);
                 }
+                script_anchor = Some((
+                    ScriptBase::of(&glyph),
+                    crate::text::is_descender_script_base(node),
+                    false,
+                ));
                 (glyph, x.round() as i32)
             };
+            last_script_bounds = next_script_bounds;
             child_bytes = child_bytes.saturating_add(glyph.mask.len());
             if child_bytes > 16_000_000 {
                 return Err(Error::new("invalid_layout", "数学子结构超过内存预算"));
@@ -303,7 +383,10 @@ impl Glyphs<'_> {
         base: &Glyph,
         depth: usize,
     ) -> Result<Glyph> {
-        self.scripts_with_bases(upper, lower, size, base, base, false, false, depth)
+        let metrics = ScriptBase::of(base);
+        self.scripts_with_bases(
+            upper, lower, size, metrics, metrics, None, false, false, depth,
+        )
     }
     #[allow(clippy::too_many_arguments)]
     fn scripts_with_bases(
@@ -311,8 +394,9 @@ impl Glyphs<'_> {
         upper: &[Node],
         lower: &[Node],
         size: f32,
-        upper_base: &Glyph,
-        lower_base: &Glyph,
+        upper_base: ScriptBase,
+        lower_base: ScriptBase,
+        override_bounds: Option<(i32, i32, u32)>,
         clamp_upper: bool,
         clamp_tall_inset: bool,
         depth: usize,
@@ -326,29 +410,56 @@ impl Glyphs<'_> {
             let glyph =
                 self.math_sequence_at(nodes, (size * 0.65).round().max(8.).min(size), depth + 1)?;
             let dy = if is_upper {
-                let upper_height =
-                    if self.baseline_superscripts && clamp_upper && upper_base.top < 0 {
-                        (upper_base.bottom().min(0) - upper_base.top).max(1) as u32
-                    } else {
-                        upper_base.mask.height()
-                    };
-                let inset = if self.tall_delimiters && clamp_tall_inset {
-                    (upper_height as f32 * 0.40).min(size * 0.32)
-                } else {
-                    upper_height as f32 * 0.40
+                let (base_top, base_height) = match override_bounds {
+                    Some((top, _, height)) => (top, height),
+                    None => {
+                        let upper_height =
+                            if self.baseline_superscripts && clamp_upper && upper_base.top < 0 {
+                                (upper_base.bottom.min(0) - upper_base.top).max(1) as u32
+                            } else {
+                                upper_base.height
+                            };
+                        (upper_base.top, upper_height)
+                    }
                 };
-                upper_base.top + inset.round() as i32 - glyph.bottom()
+                let inset = if self.tall_delimiters && clamp_tall_inset {
+                    (base_height as f32 * 0.40).min(size * 0.32)
+                } else {
+                    base_height as f32 * 0.40
+                };
+                base_top + inset.round() as i32 - glyph.bottom()
             } else {
-                let inset = if self.tall_delimiters && clamp_tall_inset {
-                    (lower_base.mask.height() as f32 * 0.12).min(size * 0.14)
-                } else {
-                    lower_base.mask.height() as f32 * 0.12
+                let (base_bottom, base_height) = match override_bounds {
+                    Some((_, bottom, height)) => (bottom, height),
+                    None => (lower_base.bottom, lower_base.height),
                 };
-                lower_base.bottom() - inset.round() as i32 - glyph.top
+                let inset = if self.tall_delimiters && clamp_tall_inset {
+                    (base_height as f32 * 0.12).min(size * 0.14)
+                } else {
+                    base_height as f32 * 0.12
+                };
+                base_bottom - inset.round() as i32 - glyph.top
             };
             advance = advance.max(glyph.advance + (size * 0.025).round().max(1.));
             children.push((glyph, 0, dy));
         }
         Self::compose(advance, children, vec![])
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ScriptBase {
+    top: i32,
+    bottom: i32,
+    height: u32,
+}
+
+impl ScriptBase {
+    fn of(glyph: &Glyph) -> Self {
+        Self {
+            top: glyph.top,
+            bottom: glyph.bottom(),
+            height: glyph.mask.height(),
+        }
     }
 }

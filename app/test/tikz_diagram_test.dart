@@ -60,6 +60,31 @@ void main() {
     });
   }
 
+  test('objects and labels keep the structures of ordinary formulas', () {
+    final source = cd(
+      r'\sqrt[k]{a} \arrow[r, "\overbrace{x+y}^{2}"] '
+      r'\arrow[d, "x^3\sqrt{x}", swap] & \overset{f}{B} \\ '
+      r'\binom{n}{k} \arrow[r, "\left. F \right|_{a}^{b}"] & C',
+    );
+    final d = diagram(source);
+    expect(d['nodes'], [
+      [0, 0, '⟦ root: a ; index=k ⟧'],
+      [0, 1, '⟦ stack: B ; above=f ⟧'],
+      [1, 0, '⟦ binom: n ; k ⟧'],
+      [1, 1, 'C'],
+    ]);
+    expect([
+      for (final edge in d['edges'] as List)
+        ((edge as Map)['labels'] as List).single['text'],
+    ], [
+      '⟦ brace[over]: x+y ; above=2 ⟧',
+      'x³√(x)',
+      '⟦ eval: F ; lower=a ; upper=b ⟧',
+    ]);
+    final prepared = prepareHandwritingText(source);
+    expect(prepareHandwritingText(prepared), prepared);
+  });
+
   test('directions, spans and explicit cells reach the intended objects', () {
     final d = diagram(cd(
       r'A \arrow[drr] \arrow[d] & B \arrow[l] & \\ '

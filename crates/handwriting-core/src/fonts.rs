@@ -92,7 +92,7 @@ fn rendered_characters(source: &str) -> Vec<char> {
         for node in nodes {
             match node {
                 Node::Char(c) if !c.is_control() => chars.push(*c),
-                Node::Fraction(a, b) | Node::Radical(a, b) => {
+                Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
                     chars.push('x');
                     collect(a, chars);
                     collect(b, chars);
@@ -102,15 +102,28 @@ fn rendered_characters(source: &str) -> Vec<char> {
                     collect(upper, chars);
                     collect(lower, chars);
                 }
-                Node::Accent(body, _) | Node::Boxed { body, .. } => collect(body, chars),
+                Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => {
+                    collect(body, chars)
+                }
                 Node::Arrow(text::Arrow { above, below, .. }) => {
                     collect(above, chars);
                     collect(below, chars);
                 }
-                Node::Stack { base, above, below } => {
+                Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
                     collect(base, chars);
                     collect(above, chars);
                     collect(below, chars);
+                }
+                Node::EvalBar {
+                    body, lower, upper, ..
+                } => {
+                    collect(body, chars);
+                    collect(lower, chars);
+                    collect(upper, chars);
+                }
+                Node::HorizontalBrace { body, label, .. } => {
+                    collect(body, chars);
+                    collect(label, chars);
                 }
                 // 2026-10-22：表格也可能独占某个希腊字母或工程符号，递归收集嵌套公式。
                 Node::Circuit(circuit) => {
@@ -149,6 +162,10 @@ fn rendered_characters(source: &str) -> Vec<char> {
                 &normalized,
                 text::circuit::LabelSyntax::Legacy,
                 text::SlashScripts::Legacy,
+                text::RootSyntax::Legacy,
+                text::EvalSyntax::Legacy,
+                text::BinomSyntax::Legacy,
+                text::CancelSyntax::Legacy,
             ),
             &mut chars,
         );

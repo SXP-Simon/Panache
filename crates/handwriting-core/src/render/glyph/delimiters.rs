@@ -200,9 +200,12 @@ pub(super) fn has_tall_2d_math(nodes: &[Node]) -> bool {
         Node::Stack { base, above, below } => {
             !above.is_empty() || !below.is_empty() || has_tall_2d_math(base)
         }
+        Node::HorizontalBrace { .. } | Node::EvalBar { .. } | Node::Binomial(..) => true,
         Node::Arrow(arrow) => !arrow.above.is_empty() || !arrow.below.is_empty(),
         Node::Radical(body, index) => has_tall_2d_math(body) || has_tall_2d_math(index),
-        Node::Accent(body, _) => has_tall_2d_math(body),
+        Node::Accent(body, _) | Node::Cancel { body, .. } | Node::Prescript { base: body, .. } => {
+            has_tall_2d_math(body)
+        }
         Node::Scripts { upper, lower } => has_tall_2d_math(upper) || has_tall_2d_math(lower),
         _ => false,
     })
@@ -467,17 +470,30 @@ pub(crate) fn contains_tall_delimiter_span(nodes: &[Node]) -> bool {
         Node::Fraction(a, b) | Node::Radical(a, b) => {
             contains_tall_delimiter_span(a) || contains_tall_delimiter_span(b)
         }
-        Node::Accent(body, _) | Node::Boxed { body, .. } => contains_tall_delimiter_span(body),
+        Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => {
+            contains_tall_delimiter_span(body)
+        }
         Node::Scripts { upper, lower } => {
             contains_tall_delimiter_span(upper) || contains_tall_delimiter_span(lower)
         }
         Node::Arrow(arrow) => {
             contains_tall_delimiter_span(&arrow.above) || contains_tall_delimiter_span(&arrow.below)
         }
-        Node::Stack { base, above, below } => {
+        Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
             contains_tall_delimiter_span(base)
                 || contains_tall_delimiter_span(above)
                 || contains_tall_delimiter_span(below)
+        }
+        Node::Binomial(a, b) => contains_tall_delimiter_span(a) || contains_tall_delimiter_span(b),
+        Node::HorizontalBrace { body, label, .. } => {
+            contains_tall_delimiter_span(body) || contains_tall_delimiter_span(label)
+        }
+        Node::EvalBar {
+            body, lower, upper, ..
+        } => {
+            contains_tall_delimiter_span(body)
+                || contains_tall_delimiter_span(lower)
+                || contains_tall_delimiter_span(upper)
         }
         Node::Table(table) => table
             .rows

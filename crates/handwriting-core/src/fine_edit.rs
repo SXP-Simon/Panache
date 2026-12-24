@@ -175,7 +175,7 @@ impl Adjustments {
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 // Fine29 adds handwritten contour/surface integrals, classical analysis/cardinal, geometry, morphism, and diagonal ellipsis glyphs.
-// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, named nodes, midway nodes on non-short branches, outward horizontal/node labels, plot coordinates, rectangles, and circles), MathPen symbol, structured math, commutative diagrams, and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
+// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, named nodes, midway nodes on non-short branches, outward horizontal/node labels, plot coordinates, rectangles, and circles), MathPen symbol, structured math (horizontal braces, ⟦ root: ... ⟧, Unicode root index guard, ⟦ eval: ... ⟧ evaluation bars, ⟦ binom: ... ⟧ binomials, ⟦ cancel: ... ⟧ strike-throughs, ⟦ prescript: ... ⟧ prescripts), staggered consecutive Node::Scripts columns, and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -451,9 +451,11 @@ impl LayoutVersion {
                     .chars()
                     .any(|c| !c.is_ascii() && crate::text::script_char(c).is_some())
                 || (text.contains('⟦') && text.contains(r"\u")));
+        let may_have_consecutive_scripts = may_have_consecutive_scripts(text, escaped(&["2060"]));
         if may_have_diagram
             || check_descender
             || may_have_prime_script
+            || may_have_consecutive_scripts
             || text.contains(['⟦', '√', '∛', '∜'])
             || has_tex_command(text, &["sqrt"])
             || has_fraction(text)
@@ -474,18 +476,27 @@ impl LayoutVersion {
                             Node::Table(t) => {
                                 t.rows.iter().flatten().map(|c| count_circuits(c)).sum()
                             }
-                            Node::Fraction(a, b) | Node::Radical(a, b) => {
+                            Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
                                 count_circuits(a) + count_circuits(b)
                             }
-                            Node::Accent(body, _) | Node::Boxed { body, .. } => {
-                                count_circuits(body)
-                            }
+                            Node::Accent(body, _)
+                            | Node::Boxed { body, .. }
+                            | Node::Cancel { body, .. } => count_circuits(body),
                             Node::Scripts { upper, lower } => {
                                 count_circuits(upper) + count_circuits(lower)
                             }
                             Node::Arrow(a) => count_circuits(&a.above) + count_circuits(&a.below),
-                            Node::Stack { base, above, below } => {
+                            Node::Stack { base, above, below }
+                            | Node::Prescript { base, above, below } => {
                                 count_circuits(base) + count_circuits(above) + count_circuits(below)
+                            }
+                            Node::HorizontalBrace { body, label, .. } => {
+                                count_circuits(body) + count_circuits(label)
+                            }
+                            Node::EvalBar {
+                                body, lower, upper, ..
+                            } => {
+                                count_circuits(body) + count_circuits(lower) + count_circuits(upper)
                             }
                             _ => 0,
                         })
@@ -495,12 +506,19 @@ impl LayoutVersion {
                     &prepared,
                     crate::text::circuit::LabelSyntax::Combined,
                     crate::text::SlashScripts::Symmetric,
+                    crate::text::RootSyntax::General,
+                    crate::text::EvalSyntax::General,
+                    crate::text::BinomSyntax::General,
+                    crate::text::CancelSyntax::General,
                 );
                 if count_circuits(&nodes) > count_circuits(&legacy) {
                     edition = edition.with_feature(Self::Fine30);
                 }
             }
             if may_have_prime_script && contains_prime_script(&nodes) {
+                edition = edition.with_feature(Self::Fine30);
+            }
+            if may_have_consecutive_scripts && contains_consecutive_scripts(&nodes) {
                 edition = edition.with_feature(Self::Fine30);
             }
             for node in &nodes {
@@ -570,8 +588,16 @@ impl LayoutVersion {
             if (check_descender && contains_descender_superscript(&nodes))
                 || slash_operands_change(&prepared, &nodes)
                 || (text.contains('⟦') && contains_baseline_aligned_matrix(&nodes))
+                || (text.contains('⟦') && contains_fine30_structure(&nodes))
                 || crate::render::glyph::contains_tall_delimiter_span(&nodes)
+                || root_syntax_changes(&prepared, &nodes)
+                || eval_syntax_changes(&prepared, &nodes)
+                || binom_syntax_changes(&prepared, &nodes)
+                || cancel_syntax_changes(&prepared, &nodes)
             {
+                edition = edition.with_feature(Self::Fine30);
+            }
+            if crate::text::contains_prescript(&nodes) {
                 edition = edition.with_feature(Self::Fine30);
             }
             if edition >= Self::Fine22 {
@@ -635,6 +661,38 @@ impl LayoutVersion {
             crate::text::SlashScripts::Denominator
         } else {
             crate::text::SlashScripts::Legacy
+        }
+    }
+
+    pub(crate) fn root_syntax(self) -> crate::text::RootSyntax {
+        if self >= Self::Fine30 {
+            crate::text::RootSyntax::General
+        } else {
+            crate::text::RootSyntax::Legacy
+        }
+    }
+
+    pub(crate) fn eval_syntax(self) -> crate::text::EvalSyntax {
+        if self >= Self::Fine30 {
+            crate::text::EvalSyntax::General
+        } else {
+            crate::text::EvalSyntax::Legacy
+        }
+    }
+
+    pub(crate) fn binom_syntax(self) -> crate::text::BinomSyntax {
+        if self >= Self::Fine30 {
+            crate::text::BinomSyntax::General
+        } else {
+            crate::text::BinomSyntax::Legacy
+        }
+    }
+
+    pub(crate) fn cancel_syntax(self) -> crate::text::CancelSyntax {
+        if self >= Self::Fine30 {
+            crate::text::CancelSyntax::General
+        } else {
+            crate::text::CancelSyntax::Legacy
         }
     }
 }
@@ -704,10 +762,142 @@ fn slash_scripts_change(text: &str, nodes: &[crate::text::Node]) -> bool {
         })
 }
 
+fn root_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
+    use crate::text::{
+        self as parser, BinomSyntax, CancelSyntax, EvalSyntax, Node, RootSyntax, SlashScripts,
+    };
+    let escaped = text.contains('⟦') && text.contains(r"\u");
+    let candidate = escaped || text.contains("root:") || text.contains('√');
+    (candidate
+        && nodes
+            != parser::parse_with_syntax(
+                text,
+                SlashScripts::Symmetric,
+                RootSyntax::Legacy,
+                EvalSyntax::General,
+                BinomSyntax::General,
+                CancelSyntax::General,
+            ))
+        || nodes.iter().any(|node| match node {
+            Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
+                (label.contains("root:") || label.contains('√'))
+                    && parser::parse(label)
+                        != parser::parse_with_syntax(
+                            label,
+                            SlashScripts::Symmetric,
+                            RootSyntax::Legacy,
+                            EvalSyntax::General,
+                            BinomSyntax::General,
+                            CancelSyntax::General,
+                        )
+            }),
+            _ => false,
+        })
+}
+
+fn eval_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
+    use crate::text::{
+        self as parser, BinomSyntax, CancelSyntax, EvalSyntax, Node, RootSyntax, SlashScripts,
+    };
+    let escaped = text.contains('⟦') && text.contains(r"\u");
+    let candidate = escaped || text.contains("eval");
+    (candidate
+        && nodes
+            != parser::parse_with_syntax(
+                text,
+                SlashScripts::Symmetric,
+                RootSyntax::General,
+                EvalSyntax::Legacy,
+                BinomSyntax::General,
+                CancelSyntax::General,
+            ))
+        || nodes.iter().any(|node| match node {
+            Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
+                (label.contains("eval") || (label.contains('⟦') && label.contains(r"\u")))
+                    && parser::parse(label)
+                        != parser::parse_with_syntax(
+                            label,
+                            SlashScripts::Symmetric,
+                            RootSyntax::General,
+                            EvalSyntax::Legacy,
+                            BinomSyntax::General,
+                            CancelSyntax::General,
+                        )
+            }),
+            _ => false,
+        })
+}
+
+fn binom_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
+    use crate::text::{
+        self as parser, BinomSyntax, CancelSyntax, EvalSyntax, Node, RootSyntax, SlashScripts,
+    };
+    let escaped = text.contains('⟦') && text.contains(r"\u");
+    let candidate = escaped || text.contains("binom:");
+    (candidate
+        && nodes
+            != parser::parse_with_syntax(
+                text,
+                SlashScripts::Symmetric,
+                RootSyntax::General,
+                EvalSyntax::General,
+                BinomSyntax::Legacy,
+                CancelSyntax::General,
+            ))
+        || nodes.iter().any(|node| match node {
+            Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
+                (label.contains("binom:") || (label.contains('⟦') && label.contains(r"\u")))
+                    && parser::parse(label)
+                        != parser::parse_with_syntax(
+                            label,
+                            SlashScripts::Symmetric,
+                            RootSyntax::General,
+                            EvalSyntax::General,
+                            BinomSyntax::Legacy,
+                            CancelSyntax::General,
+                        )
+            }),
+            _ => false,
+        })
+}
+
+fn cancel_syntax_changes(text: &str, nodes: &[crate::text::Node]) -> bool {
+    use crate::text::{
+        self as parser, BinomSyntax, CancelSyntax, EvalSyntax, Node, RootSyntax, SlashScripts,
+    };
+    let escaped = text.contains('⟦') && text.contains(r"\u");
+    let candidate = escaped || text.contains("cancel");
+    (candidate
+        && nodes
+            != parser::parse_with_syntax(
+                text,
+                SlashScripts::Symmetric,
+                RootSyntax::General,
+                EvalSyntax::General,
+                BinomSyntax::General,
+                CancelSyntax::Legacy,
+            ))
+        || nodes.iter().any(|node| match node {
+            Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
+                (label.contains("cancel") || (label.contains('⟦') && label.contains(r"\u")))
+                    && parser::parse(label)
+                        != parser::parse_with_syntax(
+                            label,
+                            SlashScripts::Symmetric,
+                            RootSyntax::General,
+                            EvalSyntax::General,
+                            BinomSyntax::General,
+                            CancelSyntax::Legacy,
+                        )
+            }),
+            _ => false,
+        })
+}
+
 fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
     use crate::text::{Node, TableKind};
     nodes.iter().any(|node| match node {
-        Node::Fraction(a, b) | Node::Radical(a, b) => {
+        Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
             neat || contains_written_math(a, neat) || contains_written_math(b, neat)
         }
         Node::Table(table) => {
@@ -718,20 +908,108 @@ fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
                     .flatten()
                     .any(|cell| contains_written_math(cell, neat))
         }
-        Node::Accent(body, _) | Node::Boxed { body, .. } => contains_written_math(body, neat),
+        Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => {
+            contains_written_math(body, neat)
+        }
         Node::Scripts { upper, lower } => {
             contains_written_math(upper, neat) || contains_written_math(lower, neat)
         }
         Node::Arrow(arrow) => {
             contains_written_math(&arrow.above, neat) || contains_written_math(&arrow.below, neat)
         }
-        Node::Stack { base, above, below } => {
+        Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
             contains_written_math(base, neat)
                 || contains_written_math(above, neat)
                 || contains_written_math(below, neat)
         }
+        Node::EvalBar {
+            body, lower, upper, ..
+        } => {
+            contains_written_math(body, neat)
+                || contains_written_math(lower, neat)
+                || contains_written_math(upper, neat)
+        }
+        Node::HorizontalBrace { body, label, .. } => {
+            contains_written_math(body, neat) || contains_written_math(label, neat)
+        }
         Node::Circuit(circuit) => circuit_labels(circuit)
             .any(|label| contains_written_math(&crate::text::parse(label), neat)),
+        _ => false,
+    })
+}
+
+fn may_have_consecutive_scripts(text: &str, escaped_2060: bool) -> bool {
+    if escaped_2060 || (text.contains('⟦') && text.contains(r"\u")) {
+        return true;
+    }
+    let mut prev: Option<char> = None;
+    let mut prev_script_upper: Option<bool> = None;
+    for ch in text.chars() {
+        if ch == crate::text::STAGGERED_SCRIPT_SEPARATOR && prev != Some('\u{2063}') {
+            return true;
+        }
+        let ch_script_upper = if ch.is_ascii() {
+            None
+        } else {
+            crate::text::script_char(ch).map(|(_, upper)| upper)
+        };
+        let explicit_after_close = matches!(prev, Some(')' | '}'))
+            && (matches!(ch, '^' | '_') || ch_script_upper.is_some());
+        let consecutive_after_script = prev_script_upper.is_some_and(|upper| {
+            matches!(ch, '^' | '_') || ch_script_upper.is_some_and(|next| next != upper)
+        });
+        if explicit_after_close || consecutive_after_script {
+            return true;
+        }
+        prev = Some(ch);
+        prev_script_upper = ch_script_upper;
+    }
+    false
+}
+
+fn contains_consecutive_scripts(nodes: &[crate::text::Node]) -> bool {
+    use crate::text::Node;
+    if nodes
+        .windows(2)
+        .any(|w| matches!(w, [Node::Scripts { .. }, Node::Scripts { .. }]))
+    {
+        return true;
+    }
+    nodes.iter().any(|node| match node {
+        Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
+            contains_consecutive_scripts(a) || contains_consecutive_scripts(b)
+        }
+        Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => {
+            contains_consecutive_scripts(body)
+        }
+        Node::Scripts { upper, lower } => {
+            contains_consecutive_scripts(upper) || contains_consecutive_scripts(lower)
+        }
+        Node::Arrow(arrow) => {
+            contains_consecutive_scripts(&arrow.above) || contains_consecutive_scripts(&arrow.below)
+        }
+        Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
+            contains_consecutive_scripts(base)
+                || contains_consecutive_scripts(above)
+                || contains_consecutive_scripts(below)
+        }
+        Node::HorizontalBrace { body, label, .. } => {
+            contains_consecutive_scripts(body) || contains_consecutive_scripts(label)
+        }
+        Node::EvalBar {
+            body, lower, upper, ..
+        } => {
+            contains_consecutive_scripts(body)
+                || contains_consecutive_scripts(lower)
+                || contains_consecutive_scripts(upper)
+        }
+        Node::Table(table) => table
+            .rows
+            .iter()
+            .flatten()
+            .any(|cell| contains_consecutive_scripts(cell)),
+        Node::Circuit(circuit) => circuit_labels(circuit)
+            .any(|label| contains_consecutive_scripts(&crate::text::parse(label))),
         _ => false,
     })
 }
@@ -761,10 +1039,12 @@ fn contains_descender_superscript(nodes: &[crate::text::Node]) -> bool {
         return true;
     }
     nodes.iter().any(|node| match node {
-        Node::Fraction(a, b) | Node::Radical(a, b) => {
+        Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
             contains_descender_superscript(a) || contains_descender_superscript(b)
         }
-        Node::Accent(body, _) | Node::Boxed { body, .. } => contains_descender_superscript(body),
+        Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => {
+            contains_descender_superscript(body)
+        }
         Node::Scripts { upper, lower } => {
             contains_descender_superscript(upper) || contains_descender_superscript(lower)
         }
@@ -772,10 +1052,20 @@ fn contains_descender_superscript(nodes: &[crate::text::Node]) -> bool {
             contains_descender_superscript(&arrow.above)
                 || contains_descender_superscript(&arrow.below)
         }
-        Node::Stack { base, above, below } => {
+        Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
             contains_descender_superscript(base)
                 || contains_descender_superscript(above)
                 || contains_descender_superscript(below)
+        }
+        Node::HorizontalBrace { body, label, .. } => {
+            contains_descender_superscript(body) || contains_descender_superscript(label)
+        }
+        Node::EvalBar {
+            body, lower, upper, ..
+        } => {
+            contains_descender_superscript(body)
+                || contains_descender_superscript(lower)
+                || contains_descender_superscript(upper)
         }
         Node::Table(table) => table
             .rows
@@ -807,20 +1097,32 @@ fn contains_prime_script(nodes: &[crate::text::Node]) -> bool {
             return true;
         }
         let nested = match &nodes[i] {
-            Node::Fraction(a, b) | Node::Radical(a, b) => {
+            Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
                 contains_prime_script(a) || contains_prime_script(b)
             }
-            Node::Accent(body, _) | Node::Boxed { body, .. } => contains_prime_script(body),
+            Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => {
+                contains_prime_script(body)
+            }
             Node::Scripts { upper, lower } => {
                 contains_prime_script(upper) || contains_prime_script(lower)
             }
             Node::Arrow(arrow) => {
                 contains_prime_script(&arrow.above) || contains_prime_script(&arrow.below)
             }
-            Node::Stack { base, above, below } => {
+            Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
                 contains_prime_script(base)
                     || contains_prime_script(above)
                     || contains_prime_script(below)
+            }
+            Node::HorizontalBrace { body, label, .. } => {
+                contains_prime_script(body) || contains_prime_script(label)
+            }
+            Node::EvalBar {
+                body, lower, upper, ..
+            } => {
+                contains_prime_script(body)
+                    || contains_prime_script(lower)
+                    || contains_prime_script(upper)
             }
             Node::Table(table) => table
                 .rows
@@ -866,10 +1168,12 @@ fn contains_baseline_aligned_matrix(nodes: &[crate::text::Node]) -> bool {
                     .flatten()
                     .any(|cell| contains_baseline_aligned_matrix(cell))
         }
-        Node::Fraction(a, b) | Node::Radical(a, b) => {
+        Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
             contains_baseline_aligned_matrix(a) || contains_baseline_aligned_matrix(b)
         }
-        Node::Accent(body, _) | Node::Boxed { body, .. } => contains_baseline_aligned_matrix(body),
+        Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => {
+            contains_baseline_aligned_matrix(body)
+        }
         Node::Scripts { upper, lower } => {
             contains_baseline_aligned_matrix(upper) || contains_baseline_aligned_matrix(lower)
         }
@@ -877,13 +1181,56 @@ fn contains_baseline_aligned_matrix(nodes: &[crate::text::Node]) -> bool {
             contains_baseline_aligned_matrix(&arrow.above)
                 || contains_baseline_aligned_matrix(&arrow.below)
         }
-        Node::Stack { base, above, below } => {
+        Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
             contains_baseline_aligned_matrix(base)
                 || contains_baseline_aligned_matrix(above)
                 || contains_baseline_aligned_matrix(below)
         }
+        Node::HorizontalBrace { body, label, .. } => {
+            contains_baseline_aligned_matrix(body) || contains_baseline_aligned_matrix(label)
+        }
+        Node::EvalBar {
+            body, lower, upper, ..
+        } => {
+            contains_baseline_aligned_matrix(body)
+                || contains_baseline_aligned_matrix(lower)
+                || contains_baseline_aligned_matrix(upper)
+        }
         Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
             label.contains('⟦') && contains_baseline_aligned_matrix(&crate::text::parse(label))
+        }),
+        _ => false,
+    })
+}
+
+fn contains_fine30_structure(nodes: &[crate::text::Node]) -> bool {
+    use crate::text::Node;
+    nodes.iter().any(|node| match node {
+        Node::HorizontalBrace { .. } | Node::EvalBar { .. } | Node::Binomial(..) => true,
+        Node::Table(table) => table
+            .rows
+            .iter()
+            .flatten()
+            .any(|cell| contains_fine30_structure(cell)),
+        Node::Fraction(a, b) | Node::Radical(a, b) => {
+            contains_fine30_structure(a) || contains_fine30_structure(b)
+        }
+        Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => {
+            contains_fine30_structure(body)
+        }
+        Node::Scripts { upper, lower } => {
+            contains_fine30_structure(upper) || contains_fine30_structure(lower)
+        }
+        Node::Arrow(arrow) => {
+            contains_fine30_structure(&arrow.above) || contains_fine30_structure(&arrow.below)
+        }
+        Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
+            contains_fine30_structure(base)
+                || contains_fine30_structure(above)
+                || contains_fine30_structure(below)
+        }
+        Node::Circuit(circuit) => circuit_labels(circuit).any(|label| {
+            label.contains('⟦') && contains_fine30_structure(&crate::text::parse(label))
         }),
         _ => false,
     })
@@ -996,6 +1343,36 @@ mod layout_version_tests {
     use super::*;
 
     #[test]
+    fn prescript_selects_fine30_and_keeps_old_drafts() {
+        use LayoutVersion::*;
+        let mut p = Parameters {
+            fine_edit: true,
+            ..Parameters::default()
+        };
+        let sample = "⟦ prescript: U ; above=235 ; below=92 ⟧";
+        assert!(LayoutVersion::for_document(sample, &p) == Fine30);
+        let in_circuit = format!(
+            r"\begin{{circuitikz}}[flowchart]\draw (0,0) node[rectangle]{{{sample}}};\end{{circuitikz}}"
+        );
+        assert!(LayoutVersion::for_document(&in_circuit, &p) == Fine30);
+        assert!(LayoutVersion::for_document(&format!("{sample} ⇌ ∂ κ"), &p) == Fine30);
+        for old in [Fine11, Fine21, Fine28, Fine29] {
+            p.fine_edits = Some(Adjustments {
+                key: layout_key(sample, &p, old.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(sample, &p) == old);
+        }
+        p.fine_edits = None;
+        let loose = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..p
+        };
+        assert!(LayoutVersion::for_document(sample, &loose) == Fine30);
+    }
+
+    #[test]
     fn elementary_plots_and_dashed_paths_select_fine30_and_keep_old_drafts() {
         use LayoutVersion::*;
         let mut p = Parameters {
@@ -1045,13 +1422,21 @@ mod layout_version_tests {
                     Node::Scripts { upper, lower } => {
                         count_fractions(upper) + count_fractions(lower)
                     }
-                    Node::Accent(body, _) | Node::Boxed { body, .. } => count_fractions(body),
+                    Node::Accent(body, _)
+                    | Node::Boxed { body, .. }
+                    | Node::Cancel { body, .. } => count_fractions(body),
                     Node::Arrow(arrow) => {
                         count_fractions(&arrow.above) + count_fractions(&arrow.below)
                     }
-                    Node::Stack { base, above, below } => {
+                    Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
                         count_fractions(base) + count_fractions(above) + count_fractions(below)
                     }
+                    Node::HorizontalBrace { body, label, .. } => {
+                        count_fractions(body) + count_fractions(label)
+                    }
+                    Node::EvalBar {
+                        body, lower, upper, ..
+                    } => count_fractions(body) + count_fractions(lower) + count_fractions(upper),
                     Node::Table(table) => table
                         .rows
                         .iter()
@@ -2500,6 +2885,204 @@ mod layout_version_tests {
     }
 
     #[test]
+    fn changed_root_syntax_selects_fine30_and_replays_legacy_drafts() {
+        let mut p = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Default::default()
+        };
+        for source in [
+            "⟦ root: |aₖ| ; index=k ⟧",
+            "x³√(x)",
+            "ᵏ√(x)",
+            r#"⟦ matrix: "x\u00B3\u221A(x)" ; "1" ⟧"#,
+            r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{x³√(x)};\end{circuitikz}",
+        ] {
+            assert!(
+                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine30,
+                "{source}"
+            );
+            for old in [
+                LayoutVersion::Fine19,
+                LayoutVersion::Fine28,
+                LayoutVersion::Fine29,
+            ] {
+                p.fine_edits = Some(Adjustments {
+                    key: layout_key(source, &p, old.prefix()),
+                    glyphs: vec![],
+                });
+                assert!(
+                    LayoutVersion::for_document(source, &p).root_syntax()
+                        == crate::text::RootSyntax::Legacy
+                );
+            }
+            p.fine_edits = None;
+        }
+        // Drafts with ordinary roots keep their existing Fine19 / Fine14 keys.
+        assert!(LayoutVersion::for_document("x ³√(x)", &p) == LayoutVersion::Fine19);
+        assert!(LayoutVersion::for_document("√(x)", &p) == LayoutVersion::Fine19);
+        let neat = Parameters::default();
+        assert!(LayoutVersion::for_document("x ³√(x)", &neat) == LayoutVersion::Fine21);
+        assert!(LayoutVersion::for_document("x³√(x)", &neat) == LayoutVersion::Fine30);
+        assert!(
+            LayoutVersion::for_document("⇌ ⟦ root: x ; index=k ⟧", &neat) == LayoutVersion::Fine30
+        );
+        assert!(LayoutVersion::for_document("⇌ ³√(x)", &neat) == LayoutVersion::Fine22);
+    }
+
+    #[test]
+    fn changed_eval_syntax_selects_fine30_and_replays_legacy_drafts() {
+        let mut p = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Default::default()
+        };
+        for source in [
+            "⟦ eval: (x³)/(3) ; lower=0 ; upper=1 ⟧",
+            "⟦ eval[double]: u ; lower=1 ; upper=e ⟧",
+            r#"⟦ matrix: "⟦ \u0065val: x ; lower=0 ⟧" ; "1" ⟧"#,
+            r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{⟦ eval: x ; lower=0 ⟧};\end{circuitikz}",
+        ] {
+            assert!(
+                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine30,
+                "{source}"
+            );
+            for old in [
+                LayoutVersion::Fine19,
+                LayoutVersion::Fine28,
+                LayoutVersion::Fine29,
+            ] {
+                p.fine_edits = Some(Adjustments {
+                    key: layout_key(source, &p, old.prefix()),
+                    glyphs: vec![],
+                });
+                assert!(
+                    LayoutVersion::for_document(source, &p).eval_syntax()
+                        == crate::text::EvalSyntax::Legacy
+                );
+            }
+            p.fine_edits = None;
+        }
+        assert!(LayoutVersion::for_document("F(x)|₀¹", &p) == LayoutVersion::Fine19);
+        let neat = Parameters::default();
+        assert!(LayoutVersion::for_document("⇌ √(x)", &neat) == LayoutVersion::Fine22);
+        assert!(
+            LayoutVersion::for_document("⇌ ⟦ eval: F(x) ; lower=0 ⟧", &neat)
+                == LayoutVersion::Fine30
+        );
+    }
+
+    #[test]
+    fn changed_binom_syntax_selects_fine30_and_replays_legacy_drafts() {
+        let mut p = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Default::default()
+        };
+        for source in [
+            "⟦ binom: n ; k ⟧",
+            r#"⟦ matrix: "⟦ \u0062inom: n ; k ⟧" ; "1" ⟧"#,
+            r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{⟦ binom: n ; k ⟧};\end{circuitikz}",
+        ] {
+            assert!(
+                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine30,
+                "{source}"
+            );
+            for old in [
+                LayoutVersion::Fine19,
+                LayoutVersion::Fine28,
+                LayoutVersion::Fine29,
+            ] {
+                p.fine_edits = Some(Adjustments {
+                    key: layout_key(source, &p, old.prefix()),
+                    glyphs: vec![],
+                });
+                assert!(
+                    LayoutVersion::for_document(source, &p).binom_syntax()
+                        == crate::text::BinomSyntax::Legacy
+                );
+            }
+            p.fine_edits = None;
+        }
+        assert!(LayoutVersion::for_document("C(n, k)", &p) == LayoutVersion::Fine19);
+        let neat = Parameters::default();
+        assert!(LayoutVersion::for_document("⇌ √(x)", &neat) == LayoutVersion::Fine22);
+        assert!(LayoutVersion::for_document("⇌ ⟦ binom: n ; k ⟧", &neat) == LayoutVersion::Fine30);
+    }
+
+    #[test]
+    fn changed_cancel_syntax_selects_fine30_and_replays_legacy_drafts() {
+        let mut p = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Default::default()
+        };
+        for source in [
+            "⟦ cancel: x-1 ⟧",
+            "⟦ cancel[back]: s ⟧",
+            "⟦ cancel[cross]: 0 ⟧",
+            r#"⟦ matrix: "⟦ \u0063ancel: x ⟧" ; "1" ⟧"#,
+            r"\begin{circuitikz}[flowchart]\draw (0,0) node[rectangle]{⟦ cancel: x ⟧};\end{circuitikz}",
+        ] {
+            assert!(
+                LayoutVersion::for_document(source, &p) == LayoutVersion::Fine30,
+                "{source}"
+            );
+            p.fine_edits = Some(Adjustments {
+                key: layout_key(source, &p, LayoutVersion::Fine19.prefix()),
+                glyphs: vec![],
+            });
+            assert!(
+                LayoutVersion::for_document(source, &p).cancel_syntax()
+                    == crate::text::CancelSyntax::Legacy
+            );
+            p.fine_edits = Some(Adjustments {
+                key: layout_key(source, &p, LayoutVersion::Fine28.prefix()),
+                glyphs: vec![],
+            });
+            assert!(
+                LayoutVersion::for_document(source, &p).cancel_syntax()
+                    == crate::text::CancelSyntax::Legacy
+            );
+            p.fine_edits = None;
+        }
+        assert!(LayoutVersion::for_document("cancel: x", &p) == LayoutVersion::Fine19);
+        let mut spaced = Parameters {
+            fine_edit: true,
+            english_spacing: true,
+            ..Default::default()
+        };
+        let spaced_src = "x ⟦ cancel: a b ⟧ y";
+        assert!(LayoutVersion::for_document(spaced_src, &spaced) == LayoutVersion::Fine30);
+        spaced.fine_edits = Some(Adjustments {
+            key: layout_key(spaced_src, &spaced, LayoutVersion::Fine29.prefix()),
+            glyphs: vec![],
+        });
+        assert!(
+            LayoutVersion::for_document(spaced_src, &spaced).cancel_syntax()
+                == crate::text::CancelSyntax::Legacy
+        );
+        spaced.fine_edits = Some(Adjustments {
+            key: layout_key(spaced_src, &spaced, LayoutVersion::Fine28.prefix()),
+            glyphs: vec![],
+        });
+        let replay = LayoutVersion::for_document(spaced_src, &spaced);
+        assert!(replay.cancel_syntax() == crate::text::CancelSyntax::Legacy);
+        assert_eq!(
+            crate::text::normalize_prepared_with_syntax(
+                spaced_src,
+                true,
+                false,
+                replay.cancel_syntax(),
+            ),
+            "x ⟦ cancel:  a  b ⟧ y"
+        );
+        let neat = Parameters::default();
+        assert!(LayoutVersion::for_document("⇌ √(x)", &neat) == LayoutVersion::Fine22);
+        assert!(LayoutVersion::for_document("⇌ ⟦ cancel: x ⟧", &neat) == LayoutVersion::Fine30);
+    }
+
+    #[test]
     fn written_math_changes_only_rendered_structures_and_replays_saved_editions() {
         for style in [
             crate::MathWritingStyle::Neat,
@@ -3075,6 +3658,73 @@ mod layout_version_tests {
                 &[Fine11, Fine21, Fine29]
             } else {
                 &[Fine19, Fine21, Fine29]
+            };
+            for &old in old_versions {
+                let saved = layout_key(sample, &p, old.prefix());
+                let with_saved = Parameters {
+                    fine_edits: Some(Adjustments {
+                        key: saved.clone(),
+                        glyphs: vec![],
+                    }),
+                    ..p.clone()
+                };
+                assert!(LayoutVersion::for_document(sample, &with_saved) == old);
+                assert_eq!(document_key(sample, &with_saved), saved);
+            }
+        }
+    }
+
+    #[test]
+    fn staggered_scripts_select_fine30_and_preserve_saved_keys() {
+        use LayoutVersion::*;
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Parameters::default()
+            };
+            for text in [
+                "R^(μ)\u{2060}_(νρσ)",
+                "Tⁱ\u{2060}ⱼ",
+                "R^(a)\u{2060}^(b)",
+                "^(μ)\u{2060}_(ν)",
+                r#"⟦ matrix: "R^(a)\u2060_(b)" ⟧"#,
+                "\\begin{circuitikz}\\draw (0,0) to[R, l=T^(a)\u{2060}_(b)] (2,0);\\end{circuitikz}",
+            ] {
+                assert!(
+                    LayoutVersion::for_document(text, &p) == Fine30,
+                    "{style:?} {text}"
+                );
+            }
+            for non_staggered in [
+                "\u{2063}\u{2060}code\u{2063}\u{2064}",
+                "foo_bar_baz",
+                "x₁₂ + y³⁴",
+            ] {
+                assert!(
+                    !may_have_consecutive_scripts(non_staggered, false),
+                    "unexpected precheck hit for {non_staggered}"
+                );
+            }
+            for non_staggered in [
+                "\u{2063}\u{2060}code\u{2063}\u{2064}",
+                "R_(ν)^(μ)",
+                "Tⁱⱼ",
+                "x₁²",
+            ] {
+                assert!(
+                    LayoutVersion::for_document(non_staggered, &p) != Fine30,
+                    "{style:?} {non_staggered}"
+                );
+            }
+            let sample = "R^(μ)\u{2060}_(νρσ) + ∯ S";
+            let old_versions: &[LayoutVersion] = if style == crate::MathWritingStyle::Neat {
+                &[Fine11, Fine29]
+            } else {
+                &[Fine19, Fine29]
             };
             for &old in old_versions {
                 let saved = layout_key(sample, &p, old.prefix());

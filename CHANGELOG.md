@@ -10,6 +10,7 @@
 - **带下伸笔画基底字母上标基线锚定**：在 `crates/handwriting-core` 的 `LayoutVersion::Fine30` 中修复 `Glyphs::scripts_for_base` 对含下伸笔画的拉丁与希腊字母（`f g j p q y` 与 `µ β γ ζ η μ ξ ρ ς φ χ ψ ϕ ϱ` 及其重音形式，如 `p⃗²`）按整幅 `mask.height()` 计算上标纵向位置导致上标明显下沉的问题，改为仅按基线以上字身高度（`bottom().min(0) - top`）定位上标；下标、高定界符、大型算子与分式/根式保持原逻辑，有效旧版精调稿（`Fine2`–`Fine29`）完整保留原有布局与精调键。
 - **矩阵、分段函数与正合列同行基线与数学轴对齐**：在 `crates/handwriting-core` 的 `LayoutVersion::Fine30` 与 `TableCells` 中修复非 `Grid` 矩阵、`cases` 分段函数与正合列矩阵按单格墨迹框独立居中导致同行字母（如 `p`/`g`/`y` 与 `x²`）、分式及带上下标注水平箭头杆高低错位的问题，改为按整行基线相对纵向并集（`min(top)`..`max(bottom())`）计算行高并将同行所有单元格锚定至同一基线与数学轴；独立带分隔线表格（`TableKind::Grid`）保持原有视觉居中不变，潦草模式 `Fine30` 锚定 `math-loose-7`，有效旧版精调稿（`Fine2`–`Fine29`）保留原有布局与精调键。
 - **跨行二维数学定界符随内容高度手写伸缩**：在 `crates/handwriting-core` 的 `LayoutVersion::Fine30` 中，为包裹分式、堆叠、方框或矩阵等二维结构的 `()`、`[]`、`{}`、半开区间 `( ... ]`/`[ ... )`、`|...|`、`||...||`/`‖...‖`、`⌊⌋`、`⌈⌉`、`⟨⟩`、`〚〛`、`⟪⟫` 及内部条件分隔竖线 `|` 按内容实际墨迹高度绘制手写伸缩括号（同时补齐默认字体下二维取整括号的可见笔迹），并保持对称水平留白、整体不可拆断换行与尾随上下标贴合右定界符上下肩；单行公式与含中文/英文散文的普通括号维持原有字形与布局键，有效旧版精调稿（`Fine2`–`Fine29`）完整保留原字形与边界。
+- **交错张量指标排版与 `tensor` 宏包转写**：新增 `app/lib/utils/tensor_latex.dart` 支持 `\tensor`/`\tensor*` 与 `\indices`/`\indices*`（保留 `panache.quantum-dirac` 三参 `\tensor{T}{\mu}{\nu}` 兼容，拒绝非空前置指标及非法/未闭合参数），在 `latex_ast.dart` 与 `text_tools.dart` 中使用不可见槽位分隔符保留 `R^{\mu}{}_{\nu\rho\sigma}`、`F_{\mu}{}^{\nu}` 等交错上下标顺序并保护二次清洗；在 `crates/handwriting-core` 的 `LayoutVersion::Fine30` 中保留相邻 `Node::Scripts` 分列并将后续脚标垂直锚定到张量基底基线，支持斜线分式整体操作数与独立交错指标打包，同时完整保留 `Fine2`–`Fine29` 历史精调键。
 - **环路曲面积分、复变基数、几何态射与对角省略号手写补字**：在 `crates/handwriting-core` 的 `LayoutVersion::Fine29` 中为 18 个随包字体高缺失符号（`∯ ∰ ∲ ∳`、`℘ ℜ ℑ ℶ ℷ ℸ`、`∟ ⊿ ⊶ ⊷ ⊸ ⊹ ⋰ ⋱`）提供按主字体笔宽、字高、轴线与斜率绘制的手写补字及潦草变体；工整模式保留悠哉手写体原生 18/18、霞鹜文楷 6/18 与霞鹜漫黑 4/18 可见字形，补齐云烟体等 0/18 缺字字体及随包李国夫手写体；有效旧版精调稿完整保留原有字形与布局键。
 - **定向环路与重积分、扩展冒号定义、对应关系与反对角省略号宏**：在 `normalizeCourseLatex` 中支持 25 个常用无参宏——定向环路与高重积分 `\ointclockwise`/`\varointclockwise`（`∲`）、`\ointctrclockwise`/`\varointctrclockwise`（`∳`）、`\iiiint`（`∬∬`）、`\idotsint`（`∫···∫`），扩展冒号定义与近似 `\coloneq`（`≔`）、`\eqcolon`（`≕`，有意覆盖 `flutter_math_fork` 沿用 `colonequals`/`mathtools` 的 `∹` 映射，如需 `∹` 可继续使用 `\minuscolon`）、`\Coloneqq`/`\Coloneq`（`∷=`）、`\Eqqcolon`/`\Eqcolon`（`=∷`）、`\colonapprox`（`:≈`）、`\Colonapprox`（`∷≈`）、`\colonsim`（`:~`）、`\Colonsim`（`∷~`）（统一采用 `txfonts`/`newtxmath`/`unicode-math` 冒号约定），以及对应关系、冠等、态射与反对角省略号 `\corresponds`/`\wedgeq`（`≙`）、`\veeeq`（`≚`）、`\stareq`（`≛`）、`\eqdef`（`≜`）、`\origof`（`⊶`）、`\imageof`（`⊷`）、`\iddots`/`\adots`（`⋰`）；积分宏按后续是否紧跟 `\limits`/`\nolimits`/上下标保留极限附着与单参 `\overset` 结构，并保护新增宏与课程宏（`\ce`/`\num`/`\si`/`\qty`）不受 `\verb`/`\verb*` 与 `\text`/`\textrm`/`\texttt`/`\mbox`/`\fbox` 等字面文本命令误改写。
 - **过滤字体非 Unicode MacRoman `cmap` 子表**：`FontBook::load` 在交由 `fontdue` 解析前仅针对存在映射冲突（或非 Format 0/6 子表）的混合编码字体剔除非 Unicode 的 `cmap` 编码记录（如 `platform_id=1, encoding_id=0`），修复 `云烟体.ttf`、`华阳手写体.ttf` 等字体将未覆盖的 `Å`（`U+00C5`）、`¬`（`U+00AC`）、`½`（`U+00BD`，见于 `华阳手写体.ttf`）、`É`（`U+00C9`）、`Ö`（`U+00D6`）、`ä`（`U+00E4`）误映射为 `≈`/`¨`/`Ω`/`…`/`÷`/`‰` 而绕过备用字体的缺陷；无冲突字体（如 `李国夫手写体.ttf`）保留原始字节与 `file_hash`，主字体 Unicode `cmap` 已有字符及仅含非 Unicode 记录的传统字体保持原样。
@@ -47,6 +48,28 @@
 - **角引号、双括号、几何角、转置星号、渐近同阶与旋转箭头手写补字**：为随包 9 套字体高度缺失的 18 个符号（`⌜ ⌝ ⌞ ⌟` `0/9`、`⟪ ⟫` 仅 `霞鹜文楷`、`〚 〛` 与 `↶ ↷` 仅 `悠哉手写体`/`霞鹜文楷`、`∡ ∢ ⊺ ⋆ ≍ ≭ ↺ ↻` 仅 `悠哉手写体`；默认 `云烟体`、`李国夫手写体`、`霞鹜漫黑` 等 7 套均为 `0/18`）提供按主字体笔宽、轴线、字高与斜率采样的手写补绘与潦草变体；工整模式保留 `悠哉手写体` 12/18 与 `霞鹜文楷` 6/18 原生可见字形；通过 `LayoutVersion::Fine29` 隔离旧版精调稿并对 `U+2100..=U+22FF` 之外的 8 个定界符（`⌜ ⌝ ⌞ ⌟ ⟪ ⟫ 〚 〛`）的潦草笔势做 `written_corners` 门控以保护旧稿 `symbol_index`。
 - **不整除、不平行、成对不等号、点冠等号与条件独立符号手写补字**：为随包 9 套字体高度缺失的 18 个符号（`⫫` 为 `0/9`，`≰ ≱ ≗ ≘ ≙ ≚ ≛ ∹` 仅 `悠哉手写体`，`≶ ≷ ⋚ ⋛ ≑` 仅 `悠哉手写体`/`霞鹜文楷`，`∤ ∦ ≒ ≓` 仅 `悠哉手写体`/`霞鹜文楷`/`霞鹜漫黑`；默认 `云烟体`、`李国夫手写体` 等均为 `0/18`）提供按主字体笔宽、轴线、字高与斜率采样的手写补绘与潦草变体；工整模式保留 `悠哉手写体` 17/18、`霞鹜文楷` 9/18、`霞鹜漫黑` 4/18 原生可见字形；通过 `LayoutVersion::Fine29` 与 `written_divisibility` 隔离旧版精调稿（全部码位均位于 `U+2100..=U+22FF` 或 `U+2A00..=U+2AFF` 内，不改动 `character_gesture`）。
 - **高阶与反向撇号、手写字母基数及复合圈算子手写补字**：为 19 个随包字体缺失或容易空白的符号（`′ ″ ‴ ⁗ ‵ ‶ ‷`、`ℓ ℵ ℧`、`∘ ∙ ⋄ ⋇ ≀ ⊙ ⊚ ⊛ ⊝`）补齐随主字体笔宽、轴线、字高与斜率的手写字形及潦草变体；工整模式保留主字体已有的可见原生字形，补全 `⁗` 及缺乏这些符号的手写字体；既有旧版精调稿保持原有字形与布局不变。
+### 数学公式与手写结构
+
+- **水平花括号与上下居中堆叠标注**：`\overbrace` / `\underbrace`（含可选上下说明）不再丢弃花括号或被硬转为幂上标/右下标，改为绘制手写水平花括号（`⟦ brace[over]: ... ⟧`、`⟦ brace[under]: ... ⟧`）；`\overset` / `\stackrel` / `\underset`（含双侧嵌套，`lim` 简单极限保持既有格式）改为输出居中堆叠结构 `⟦ stack: ... ⟧`，修复 `=^(L'H)`、`(=_(n→∞))⁽¹⁾` 等违背手写习惯的表达。
+### 数学公式与排版
+
+- **任意根指数与幂乘根式辨析**：新增 `⟦ root: body ; index=... ⟧` 结构语法（复用现有 `Node::Radical`），修复 `\sqrt[k]{|a_k|}`、`\sqrt[n+1]{x_n}`、`\sqrt[2k]{a}`、`\sqrt[p]{...}` 根指数脱落、拆裂或抛错暴露源码的问题；同时在 Rust `radical_prefix` 增加前驱基底保护并在 Dart 转换中隔开前驱基底与 Unicode 根指数，彻底修复 `$x^3\sqrt{x}$` 幂次被误吞成立方根 `$x\sqrt[3]{x}$` 及 `$a^2\sqrt[3]{b}$` 误变为 `a²³√(b)` 的算式篡改，并通过 `LayoutVersion::Fine29` 保留既有精细编辑草稿的回放键。
+
+- **定积分与导数求值竖线（牛顿-莱布尼茨记号）**：新增 `Node::EvalBar` 及 `⟦ eval: ... ; lower=... ; upper=... ⟧` / `⟦ eval[double]: ... ⟧` 结构语法，将 `\left. ... \right|_a^b`、`\right\|_1^e`、`\evalat{...}{...}{...}` 与 `F(x)\Big|_a^b` 等求值竖线渲染为随被求值式自适应拉伸的手绘单/双竖线并对齐上下限（消除 `((x³)/(3)|)₀¹` 硬套括号与短竖线塌缩），并通过 `LayoutVersion::Fine29` 隔离既有 `fine_edits` 回放键。
+
+- **二项式系数上下堆叠圆括号排版**：新增 `Node::Binomial` 及 `⟦ binom: upper ; lower ⟧` 结构语法，将 `\binom`、`\dbinom`、`\tbinom` 与 `{n \choose k}` 由编程式 `C(n, k)` 改为复用手绘伸缩圆括号的上下堆叠居中排版（无分数线），并通过 `LayoutVersion::Fine29` 隔离既有 `fine_edits` 回放键。
+- **手写约分与划消线**：支持 `\cancel`、`\bcancel`、`\xcancel` 转为 `⟦ cancel: ... ⟧`、`⟦ cancel[back]: ... ⟧`、`⟦ cancel[cross]: ... ⟧`，由 Rust 引擎在公式墨迹上叠加随手绘自然度微微弯曲的对角划消线；覆盖分式约分、裂项相消、量纲消去与旁观离子表达式，并保持 `fine_edits` 旧稿按 `panache-fine-29` 隔离回放。`\sout` 继续保留原文回退。
+### 核物理与化学同位素记号
+
+- **支持同位素与核反应前置上下标（`⟦ prescript: ... ⟧`）**：Rust 引擎新增 `Node::Prescript` 与右对齐前置脚标排版（与 `units.rs` 绑定为同一换行单元并支持后置电荷/下标），Dart LaTeX 与 `\ce{...}` 解析器支持 `MultiscriptsNode` 前置脚标、空基底 `${}^{235}_{92}\mathrm{U}` / `3{}^{1}_{0}\mathrm{n}` / `${}^{4}_{2}\mathrm{He}^{2+}` 与 `\ce{^{14}_{6}C}`、`\ce{^{14}C}`、`\ce{^{1}_{0}n}`，并通过 `LayoutVersion::Fine29` 保留旧稿回放兼容。
+- **试卷填空题空白下划线与薄横线手写渲染**：支持 `\underline{\hspace{...}}`、`\underline{\hspace*{...}}`、`\underline{\quad...}`、`\underline{\ \ \ }`、`\underline{~~~}`、`\underline{\text{   }}`/`\underline{\text{　　}}`、`\underline{\phantom{...}}`、`\underline{\rule[shift]{w}{h}}` 及独立薄横线 `\rule[shift]{w}{h}`（行内与裸公式均可），按实际长度换算为等比例手写下划线；Rust 引擎修复无墨迹空白基底的 `Node::Accent` 坍缩为 1 像素点的问题，按 `body.advance` 与 `'x'` 字形基线绘制连续手写下划线。粗实心矩形（如 `\rule{1cm}{1cm}`）、大幅位移横线及含未知命令的 `\phantom` 保留源码回退。
+### 数学重音与符号
+
+- **定界括号基底重音与扩展重音**：`\overline`、`\underline` 等上下重音始终保留外层 `()`、`[]`、`{}`、`⟨⟩` 定界括号并横跨完整括号宽度；补齐 `\mathring` / `\r`（空心圆圈）、`\AA` / `\aa`（含 `\text{\AA}` 及直接输入的 `Å`/`Å`/`å` 归一化）、`\dddot` / `\ddddot`（三点/四点导数）、`\widecheck`、`\overleftarrow` 与 `\overleftrightarrow` 的端到端转写、预览兼容、Word 公式导入、裸文本识别与手写路径绘制。
+### 数学符号与扩展包
+
+- **可扩展长箭头与长等号**：在 `panache.mhchem-arrows` 内置包、扩展包 Schema/校验脚本与 Rust 引擎 `ArrowKind` 中新增 `\xleftrightharpoons`（`rev<=>`）、`\xmapsto`（`|->`）、`\xhookrightarrow`（`hook->`）、`\xhookleftarrow`（`<-hook`）与 `\xlongequal`（`==`），支持可选上下标注、裸文本参数扫描、工整/潦草手写笔迹与公式预览；同步在 `latex_ast.dart` 补齐 `\longmapsto`（`⟼` → `↦`），无包模式仍保持既有退化行为。
+- **`rcases` 与右大括号方程组**：在 `crates/handwriting-core` 新增 `TableKind::RightCases`（解析 `⟦ rcases: ... ⟧`、支持 OMML 空左边界右大括号导入、仅绘制右侧朝右大括号并折叠单列空条件留白），同步在 `app/lib/utils/latex_ast.dart` 将 `rcases`/`drcases` 与 `\left.\begin{aligned|matrix|array}...\right\}` 转为两列 `⟦ rcases: ... ⟧`（复用 `_matrixCell` 的括号配平、首尾空白、控制字符与保留前缀保护），带分隔线、超过两列或含嵌套多行控制字符的结构继续保留源码。
 
 ## v1.28.0 (2026-12-22)
 
