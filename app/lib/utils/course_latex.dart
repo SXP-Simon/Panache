@@ -1,6 +1,7 @@
 import '../tex_packages/tex_package_syntax.dart';
 import 'physics_latex.dart';
 import 'siunitx_latex.dart';
+import 'tensor_latex.dart';
 
 final _commandPattern = RegExp(r'\\([A-Za-z]+|.)', dotAll: true);
 final _limitsAfterOp = RegExp(r'\s*\\(?:no)?limits(?![A-Za-z])');
@@ -244,6 +245,7 @@ String _normalizeCourseLatex(
 }) {
   if (depth >= _maxCourseDepth) return source;
   if (depth == 0) {
+    source = normalizeTensorLatex(source);
     source = normalizePhysicsLatex(source);
   }
   final out = StringBuffer();

@@ -193,14 +193,23 @@ pub(super) fn slash_fraction(
     }
     if slash_scripts == SlashScripts::Denominator {
         let operand_end = end;
+        let mut saw_script =
+            operand_end > denominator_start && script_char(chars[operand_end - 1]).is_some();
         loop {
             if chars.get(end).is_some_and(|&c| script_char(c).is_some()) {
                 end += 1;
+                saw_script = true;
             } else if matches!(chars.get(end), Some('^' | '_'))
                 && matches!(chars.get(end + 1), Some('(' | '{'))
                 && let Some(close) = pairs.get(end + 1).copied().flatten()
             {
                 end = close + 1;
+                saw_script = true;
+            } else if saw_script
+                && chars.get(end) == Some(&super::STAGGERED_SCRIPT_SEPARATOR)
+                && super::has_script_at(chars, pairs, end + 1)
+            {
+                end += 1;
             } else {
                 break;
             }
@@ -261,6 +270,7 @@ fn consume_postfixes(
     mut allow_factorial: bool,
 ) -> usize {
     let mut pos = start;
+    let mut saw_script = start > 0 && script_char(chars[start - 1]).is_some();
     loop {
         if chars
             .get(pos)
@@ -268,16 +278,25 @@ fn consume_postfixes(
         {
             pos += 1;
             allow_factorial = false;
+            saw_script = false;
         } else if chars.get(pos).is_some_and(|&c| script_char(c).is_some()) {
             pos += 1;
+            saw_script = true;
         } else if matches!(chars.get(pos), Some('^' | '_'))
             && matches!(chars.get(pos + 1), Some('(' | '{'))
             && let Some(close) = pairs.get(pos + 1).copied().flatten()
         {
             pos = close + 1;
+            saw_script = true;
+        } else if saw_script
+            && chars.get(pos) == Some(&super::STAGGERED_SCRIPT_SEPARATOR)
+            && super::has_script_at(chars, pairs, pos + 1)
+        {
+            pos += 1;
         } else if allow_factorial && let Some(after_bangs) = consume_factorial(chars, pos) {
             pos = after_bangs;
             allow_factorial = false;
+            saw_script = false;
         } else {
             break;
         }
@@ -413,6 +432,17 @@ fn operand<'a>(
         let close = pairs[start]?;
         return Some((&chars[start + 1..close], close + 1));
     }
-    let count = chars[start..].iter().take_while(|&&c| token(c)).count();
-    (count > 0).then_some((&chars[start..start + count], start + count))
+    let mut pos = start;
+    while pos < chars.len()
+        && (token(chars[pos])
+            || (pos > start
+                && script_char(chars[pos - 1]).is_some()
+                && chars[pos] == super::STAGGERED_SCRIPT_SEPARATOR
+                && chars
+                    .get(pos + 1)
+                    .is_some_and(|&c| script_char(c).is_some())))
+    {
+        pos += 1;
+    }
+    (pos > start).then_some((&chars[start..pos], pos))
 }

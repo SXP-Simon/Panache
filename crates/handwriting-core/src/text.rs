@@ -674,6 +674,18 @@ fn protected_end(cs: &[char], pairs: &[Option<usize>], start: usize) -> Option<u
                 || word.rsplit('/').next().is_some_and(|s| s.contains('.'))));
     (date || path || word.contains("://") || word.starts_with("www.")).then_some(end)
 }
+pub(crate) const STAGGERED_SCRIPT_SEPARATOR: char = '\u{2060}';
+
+pub(super) fn has_script_at(cs: &[char], pairs: &[Option<usize>], idx: usize) -> bool {
+    let Some(&ch) = cs.get(idx) else {
+        return false;
+    };
+    script_char(ch).is_some()
+        || ("^_".contains(ch)
+            && matches!(cs.get(idx + 1), Some('(' | '{'))
+            && pairs.get(idx + 1).copied().flatten().is_some())
+}
+
 fn nodes(
     cs: &[char],
     depth: usize,
@@ -773,8 +785,10 @@ fn parse_inline(
         };
     }
     let mut out = Vec::new();
+    let mut stagger_next_script = false;
     let mut i = 0;
     while i < cs.len() {
+        let staggered = std::mem::take(&mut stagger_next_script);
         if let Some(end) = protected_end(&cs, &pairs, i) {
             out.extend(cs[i..end].iter().copied().map(Node::Char));
             i = end;
@@ -876,6 +890,15 @@ fn parse_inline(
             i += 1;
             continue;
         }
+        if !staggered
+            && cs[i] == STAGGERED_SCRIPT_SEPARATOR
+            && matches!(out.last(), Some(Node::Scripts { .. }))
+            && has_script_at(&cs, &pairs, i + 1)
+        {
+            stagger_next_script = true;
+            i += 1;
+            continue;
+        }
         let explicit = "^_".contains(cs[i])
             && cs.get(i + 1).is_some_and(|c| *c == '(' || *c == '{')
             && pairs.get(i + 1).copied().flatten().is_some();
@@ -900,10 +923,11 @@ fn parse_inline(
                 }
                 (part, upper, end)
             };
-            if let Some(Node::Scripts {
-                upper: sup,
-                lower: sub,
-            }) = out.last_mut()
+            if !staggered
+                && let Some(Node::Scripts {
+                    upper: sup,
+                    lower: sub,
+                }) = out.last_mut()
             {
                 let slot = if upper { sup } else { sub };
                 if slot.is_empty() {

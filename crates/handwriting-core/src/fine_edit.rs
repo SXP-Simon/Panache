@@ -175,7 +175,7 @@ impl Adjustments {
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 // Fine29 adds handwritten contour/surface integrals, classical analysis/cardinal, geometry, morphism, and diagonal ellipsis glyphs.
-// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, named nodes, midway nodes on non-short branches, outward horizontal/node labels, plot coordinates, rectangles, and circles), MathPen symbol, structured math (horizontal braces, ⟦ root: ... ⟧, Unicode root index guard, ⟦ eval: ... ⟧ evaluation bars, ⟦ binom: ... ⟧ binomials, ⟦ cancel: ... ⟧ strike-throughs, ⟦ prescript: ... ⟧ prescripts), and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
+// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, named nodes, midway nodes on non-short branches, outward horizontal/node labels, plot coordinates, rectangles, and circles), MathPen symbol, structured math (horizontal braces, ⟦ root: ... ⟧, Unicode root index guard, ⟦ eval: ... ⟧ evaluation bars, ⟦ binom: ... ⟧ binomials, ⟦ cancel: ... ⟧ strike-throughs, ⟦ prescript: ... ⟧ prescripts), staggered consecutive Node::Scripts columns, and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -451,9 +451,11 @@ impl LayoutVersion {
                     .chars()
                     .any(|c| !c.is_ascii() && crate::text::script_char(c).is_some())
                 || (text.contains('⟦') && text.contains(r"\u")));
+        let may_have_consecutive_scripts = may_have_consecutive_scripts(text, escaped(&["2060"]));
         if may_have_diagram
             || check_descender
             || may_have_prime_script
+            || may_have_consecutive_scripts
             || text.contains(['⟦', '√', '∛', '∜'])
             || has_tex_command(text, &["sqrt"])
             || has_fraction(text)
@@ -511,6 +513,9 @@ impl LayoutVersion {
                 }
             }
             if may_have_prime_script && contains_prime_script(&nodes) {
+                edition = edition.with_feature(Self::Fine30);
+            }
+            if may_have_consecutive_scripts && contains_consecutive_scripts(&nodes) {
                 edition = edition.with_feature(Self::Fine30);
             }
             for node in &nodes {
@@ -920,6 +925,83 @@ fn contains_written_math(nodes: &[crate::text::Node], neat: bool) -> bool {
         }
         Node::Circuit(circuit) => circuit_labels(circuit)
             .any(|label| contains_written_math(&crate::text::parse(label), neat)),
+        _ => false,
+    })
+}
+
+
+fn may_have_consecutive_scripts(text: &str, escaped_2060: bool) -> bool {
+    if escaped_2060 || (text.contains('⟦') && text.contains(r"\u")) {
+        return true;
+    }
+    let mut prev: Option<char> = None;
+    let mut prev_script_upper: Option<bool> = None;
+    for ch in text.chars() {
+        if ch == crate::text::STAGGERED_SCRIPT_SEPARATOR && prev != Some('\u{2063}') {
+            return true;
+        }
+        let ch_script_upper = if ch.is_ascii() {
+            None
+        } else {
+            crate::text::script_char(ch).map(|(_, upper)| upper)
+        };
+        let explicit_after_close = matches!(prev, Some(')' | '}'))
+            && (matches!(ch, '^' | '_') || ch_script_upper.is_some());
+        let consecutive_after_script = prev_script_upper.is_some_and(|upper| {
+            matches!(ch, '^' | '_') || ch_script_upper.is_some_and(|next| next != upper)
+        });
+        if explicit_after_close || consecutive_after_script {
+            return true;
+        }
+        prev = Some(ch);
+        prev_script_upper = ch_script_upper;
+    }
+    false
+}
+
+fn contains_consecutive_scripts(nodes: &[crate::text::Node]) -> bool {
+    use crate::text::Node;
+    if nodes
+        .windows(2)
+        .any(|w| matches!(w, [Node::Scripts { .. }, Node::Scripts { .. }]))
+    {
+        return true;
+    }
+    nodes.iter().any(|node| match node {
+        Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
+            contains_consecutive_scripts(a) || contains_consecutive_scripts(b)
+        }
+        Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => {
+            contains_consecutive_scripts(body)
+        }
+        Node::Scripts { upper, lower } => {
+            contains_consecutive_scripts(upper) || contains_consecutive_scripts(lower)
+        }
+        Node::Arrow(arrow) => {
+            contains_consecutive_scripts(&arrow.above) || contains_consecutive_scripts(&arrow.below)
+        }
+        Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
+            contains_consecutive_scripts(base)
+                || contains_consecutive_scripts(above)
+                || contains_consecutive_scripts(below)
+        }
+        Node::HorizontalBrace { body, label, .. } => {
+            contains_consecutive_scripts(body) || contains_consecutive_scripts(label)
+        }
+        Node::EvalBar {
+            body, lower, upper, ..
+        } => {
+            contains_consecutive_scripts(body)
+                || contains_consecutive_scripts(lower)
+                || contains_consecutive_scripts(upper)
+        }
+        Node::Table(table) => table
+            .rows
+            .iter()
+            .flatten()
+            .any(|cell| contains_consecutive_scripts(cell)),
+        Node::Circuit(circuit) => circuit_labels(circuit)
+            .any(|label| contains_consecutive_scripts(&crate::text::parse(label))),
         _ => false,
     })
 }
@@ -3557,6 +3639,73 @@ mod layout_version_tests {
                 &[Fine11, Fine21, Fine29]
             } else {
                 &[Fine19, Fine21, Fine29]
+            };
+            for &old in old_versions {
+                let saved = layout_key(sample, &p, old.prefix());
+                let with_saved = Parameters {
+                    fine_edits: Some(Adjustments {
+                        key: saved.clone(),
+                        glyphs: vec![],
+                    }),
+                    ..p.clone()
+                };
+                assert!(LayoutVersion::for_document(sample, &with_saved) == old);
+                assert_eq!(document_key(sample, &with_saved), saved);
+            }
+        }
+    }
+
+    #[test]
+    fn staggered_scripts_select_fine30_and_preserve_saved_keys() {
+        use LayoutVersion::*;
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Parameters::default()
+            };
+            for text in [
+                "R^(μ)\u{2060}_(νρσ)",
+                "Tⁱ\u{2060}ⱼ",
+                "R^(a)\u{2060}^(b)",
+                "^(μ)\u{2060}_(ν)",
+                r#"⟦ matrix: "R^(a)\u2060_(b)" ⟧"#,
+                "\\begin{circuitikz}\\draw (0,0) to[R, l=T^(a)\u{2060}_(b)] (2,0);\\end{circuitikz}",
+            ] {
+                assert!(
+                    LayoutVersion::for_document(text, &p) == Fine30,
+                    "{style:?} {text}"
+                );
+            }
+            for non_staggered in [
+                "\u{2063}\u{2060}code\u{2063}\u{2064}",
+                "foo_bar_baz",
+                "x₁₂ + y³⁴",
+            ] {
+                assert!(
+                    !may_have_consecutive_scripts(non_staggered, false),
+                    "unexpected precheck hit for {non_staggered}"
+                );
+            }
+            for non_staggered in [
+                "\u{2063}\u{2060}code\u{2063}\u{2064}",
+                "R_(ν)^(μ)",
+                "Tⁱⱼ",
+                "x₁²",
+            ] {
+                assert!(
+                    LayoutVersion::for_document(non_staggered, &p) != Fine30,
+                    "{style:?} {non_staggered}"
+                );
+            }
+            let sample = "R^(μ)\u{2060}_(νρσ) + ∯ S";
+            let old_versions: &[LayoutVersion] = if style == crate::MathWritingStyle::Neat {
+                &[Fine11, Fine29]
+            } else {
+                &[Fine19, Fine29]
             };
             for &old in old_versions {
                 let saved = layout_key(sample, &p, old.prefix());

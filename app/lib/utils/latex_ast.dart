@@ -5,6 +5,8 @@ import 'package:flutter_math_fork/ast.dart';
 
 import 'course_latex.dart';
 
+const staggeredScriptSeparator = '\u2060';
+
 const _superSource = '0123456789+-=()nixykm';
 const _superTarget = '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱˣʸᵏᵐ';
 const _subSource = '0123456789+-=()aehijklmnoprstuvxy';
@@ -176,6 +178,44 @@ String groupDivisionOperand(String source, int start, int end, String value) {
       : operand;
 }
 
+bool _isEmptyAstNode(GreenNode? node) => switch (node) {
+  null => true,
+  EquationRowNode() => node.children.every(_isEmptyAstNode),
+  StyleNode() => node.children.every(_isEmptyAstNode),
+  _ => false,
+};
+
+bool _endsWithMultiscript(GreenNode? node) => switch (node) {
+  MultiscriptsNode(sub: final s, sup: final u) => s != null || u != null,
+  EquationRowNode() =>
+    node.children.isNotEmpty && _endsWithMultiscript(node.children.last),
+  StyleNode() =>
+    node.children.isNotEmpty && _endsWithMultiscript(node.children.last),
+  _ => false,
+};
+
+bool _startsWithEmptyBaseMultiscript(GreenNode? node) => switch (node) {
+  MultiscriptsNode(
+    base: final b,
+    sub: final s,
+    sup: final u,
+    presub: null,
+    presup: null,
+  ) =>
+    (s != null || u != null) && _isEmptyAstNode(b),
+  EquationRowNode() when node.children.length == 1 =>
+    _startsWithEmptyBaseMultiscript(node.children.single),
+  StyleNode() when node.children.length == 1 =>
+    _startsWithEmptyBaseMultiscript(node.children.single),
+  _ => false,
+};
+
+bool _canAttachTrailingEmptyScript(GreenNode? prevNode, String prevText) =>
+    prevNode != null &&
+    prevNode is! SpaceNode &&
+    prevText.isNotEmpty &&
+    !RegExp(r'[\s+\-=,;/<>≤≥(\[{|]$').hasMatch(prevText);
+
 bool _structuredOperand(GreenNode? node, String value) =>
     value.startsWith('⟦ prescript:') ||
     switch (node) {
@@ -185,6 +225,7 @@ bool _structuredOperand(GreenNode? node, String value) =>
         value.startsWith('⟦ eval') ||
             value.contains('^(') ||
             value.contains('_(') ||
+            value.contains(staggeredScriptSeparator) ||
             _structuredOperand(node.base, value),
       EquationRowNode() when node.children.length == 1 => _structuredOperand(
         node.children.single,
@@ -578,18 +619,47 @@ String? _mergeEmptyBasePrescript(
       doubleBar: kind == '||',
     );
   }
+  final staggered = List<bool>.filled(keptItems.length, false);
+  final aligners = [
+    for (final item in keptItems) item is SpaceNode && item.alignerOrSpacer,
+  ];
+  var lastActive = -1;
+  for (var i = 0; i < keptItems.length; i++) {
+    if (aligners[i]) {
+      lastActive = i;
+      continue;
+    }
+    if (parts[i].isEmpty) continue;
+    if (_startsWithEmptyBaseMultiscript(keptItems[i]) &&
+        lastActive >= 0 &&
+        !aligners[lastActive]) {
+      final needSep =
+          _endsWithMultiscript(keptItems[lastActive]) || staggered[lastActive];
+      if (needSep ||
+          _canAttachTrailingEmptyScript(keptItems[lastActive], parts[lastActive])) {
+        keptItems[lastActive] = keptItems[i];
+        parts[lastActive] =
+            '${parts[lastActive]}${needSep ? staggeredScriptSeparator : ''}${parts[i]}';
+        staggered[lastActive] = staggered[lastActive] || needSep;
+        parts[i] = '';
+        continue;
+      }
+    }
+    lastActive = i;
+  }
   if (parts.any((part) => part.contains('/'))) {
     // Alignment markers are invisible here but split independent cells.
     final spans = [
-      for (var i = 0; i < keptItems.length; i++)
-        if (keptItems[i] case SpaceNode(alignerOrSpacer: true)) ' ' else parts[i],
+      for (var i = 0; i < keptItems.length; i++) aligners[i] ? ' ' : parts[i],
     ];
     final source = spans.join();
     var offset = 0;
     for (var i = 0; i < parts.length; i++) {
       final value = parts[i];
       final end = offset + spans[i].length;
-      if (_structuredOperand(keptItems[i], value)) {
+      if (!aligners[i] &&
+          value.isNotEmpty &&
+          (staggered[i] || _structuredOperand(keptItems[i], value))) {
         parts[i] = groupDivisionOperand(source, offset, end, value);
       }
       offset = end;

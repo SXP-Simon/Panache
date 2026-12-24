@@ -74,7 +74,7 @@ void main() {
       convertLatex(r'${}^{4}_{2}\mathrm{He}^{2+}$'),
       '⟦ prescript: He ; above=4 ; below=2 ⟧²⁺',
     );
-    expect(convertLatex(r'$T{}^i{}_j$'), 'Tⁱⱼ');
+    expect(convertLatex(r'$T{}^i{}_j$'), 'Tⁱ\u2060ⱼ');
     expect(convertLatex(r'$\ce{^{14}_{6}C -> ^{14}_{7}N + ^{0}_{-1}e}$'),
         '⟦ prescript: C ; above=14 ; below=6 ⟧→⟦ prescript: N ; above=14 ; below=7 ⟧+⟦ prescript: e ; above=0 ; below=-1 ⟧');
     expect(

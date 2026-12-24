@@ -587,6 +587,7 @@ fn render_planes(
     glyphs.outward_circuit_labels = edition >= LayoutVersion::Fine30;
     glyphs.written_integrals = edition >= LayoutVersion::Fine29;
     glyphs.written_fine30 = edition >= LayoutVersion::Fine30;
+    glyphs.staggered_scripts = edition >= LayoutVersion::Fine30;
     glyphs.prime_scripts = prime_scripts;
     glyphs.baseline_superscripts = edition >= LayoutVersion::Fine30;
     glyphs.matrix_row_baselines = edition >= LayoutVersion::Fine30;
