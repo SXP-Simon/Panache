@@ -25,6 +25,7 @@ fn request(text: &str, style: LayoutStyle, width: u32) -> RenderRequest {
         text: text.into(),
         fonts: FontBook::from_fonts(font, vec![]),
         background: None,
+        extra_backgrounds: Vec::new(),
         limits: Limits::default(),
         params: Parameters {
             layout_style: style,
@@ -186,4 +187,33 @@ fn homework_keeps_images_and_circuits_inside_the_body_and_cancels_between_pages(
     .unwrap_err();
     assert_eq!(error.code, "cancelled");
     assert_eq!(count, 1);
+}
+
+#[test]
+fn decimal_and_quantity_unit_wrapping_stays_within_margins() {
+    let source = "习题 1：电路与热力学\n\
+        1. 滤波电阻标称值为 1.0 kΩ, 2.2 kΩ, 4.7 kΩ，电容约为 10 μF, 22 μF。\n\
+        2. 温控范围 -40–85 °C，光速 3.0×10⁸ m/s，加速度 (9.81±0.02) m/s²，角度 30°15′45′′。\n\
+        3. 采样阈值 .5 μs，样本量 1,024，概率 99.5%，精度 12,345.67 m。";
+    let standard = pages(&request(source, LayoutStyle::Standard, 460));
+    for width in [260, 420, 600] {
+        let output = pages(&request(source, LayoutStyle::Homework, width));
+        assert!(!output.is_empty());
+        for image in output {
+            let ink: Vec<_> = image
+                .enumerate_pixels()
+                .filter(|(_, _, p)| p[0] < 180)
+                .collect();
+            assert!(!ink.is_empty());
+            assert!(
+                ink.iter()
+                    .all(|(x, y, _)| *x >= 19 && *x < width - 18 && *y >= 19 && *y < 461),
+                "ink out of margins at width={width}"
+            );
+        }
+    }
+    assert_eq!(
+        pages(&request(source, LayoutStyle::Standard, 460)),
+        standard
+    );
 }

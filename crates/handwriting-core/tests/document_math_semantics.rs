@@ -328,6 +328,7 @@ fn imported_stem_structures_render_visible_ink_inside_the_page() {
         text: source,
         fonts,
         background: None,
+        extra_backgrounds: Vec::new(),
         limits: Limits::default(),
         params: Parameters {
             width: Some(480),

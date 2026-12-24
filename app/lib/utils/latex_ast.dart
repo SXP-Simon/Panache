@@ -208,11 +208,22 @@ List<String> _rowParts(List<GreenNode?> items, _Child child) {
   return parts;
 }
 
+bool _frakturLabel(GreenNode? node, String text) {
+  if (node is EquationRowNode && node.children.length == 1) {
+    return _frakturLabel(node.children.single, text);
+  }
+  if (node is! StyleNode || text.isEmpty || !text.runes.every(isFrakturRune)) {
+    return false;
+  }
+  return node.optionsDiff.mathFontOptions?.fontFamily == 'Fraktur';
+}
+
 String _styled(StyleNode n, _Child child) {
   final body = _rowParts(n.children, child).join();
   final family = n.optionsDiff.mathFontOptions?.fontFamily;
   if (family == 'AMS') return _blackboard(body);
   if (family == 'Caligraphic') return calligraphicCapitals(body);
+  if (family == 'Fraktur') return frakturLetters(body);
   if (family != null &&
       !{'Main', 'Math', 'SansSerif', 'Typewriter'}.contains(family)) {
     throw const FormatException('Unsupported math font');
@@ -249,8 +260,8 @@ String _function(FunctionNode n, _Child child) {
 }
 
 String _scripts(GreenNode? sub, GreenNode? sup, _Child child) {
-  final lower = sub == null ? '' : _script(child(sub), false);
-  final upper = sup == null ? '' : _script(child(sup), true);
+  final lower = sub == null ? '' : _script(child(sub, 'script'), false);
+  final upper = sup == null ? '' : _script(child(sup, 'script'), true);
   return '$lower$upper';
 }
 
@@ -261,6 +272,7 @@ String _multiscript(MultiscriptsNode n, _Child child) {
   final base = child(n.base);
   final ungrouped =
       _uprightLabel(n.base, base) ||
+      _frakturLabel(n.base, base) ||
       RegExp(
         r'^(?:lim|liminf|limsup|max|min|sup|inf|det|sin|cos|tan|cot|sec|csc|'
         r'arcsin|arccos|arctan|sinh|cosh|tanh|coth|exp|log|ln|lg|arg|deg|dim|'
@@ -362,7 +374,7 @@ String _underAccent(AccentUnderNode n, _Child child) {
 
 String _over(OverNode n, _Child child) {
   final base = _unwrapSingle(n.base);
-  final above = child(n.above);
+  final above = child(n.above, 'script');
   if (base is AccentNode && base.label == '⏞') {
     return _formatBrace(over: true, body: child(base.base), label: above);
   }
@@ -374,7 +386,7 @@ String _over(OverNode n, _Child child) {
         _formatBrace(
           over: false,
           body: child(inner.base),
-          label: child(base.below),
+          label: child(base.below, 'script'),
         ),
         above: above,
       );
@@ -382,7 +394,7 @@ String _over(OverNode n, _Child child) {
     return _formatStack(
       child(base.base),
       above: above,
-      below: child(base.below),
+      below: child(base.below, 'script'),
     );
   }
   return _formatStack(child(n.base), above: above);
@@ -390,7 +402,7 @@ String _over(OverNode n, _Child child) {
 
 String _under(UnderNode n, _Child child) {
   final base = _unwrapSingle(n.base);
-  final below = child(n.below);
+  final below = child(n.below, 'script');
   if (base is AccentUnderNode && base.label == '⏟') {
     return _formatBrace(over: false, body: child(base.base), label: below);
   }
@@ -402,14 +414,14 @@ String _under(UnderNode n, _Child child) {
         _formatBrace(
           over: true,
           body: child(inner.base),
-          label: child(base.above),
+          label: child(base.above, 'script'),
         ),
         below: below,
       );
     }
     return _formatStack(
       child(base.base),
-      above: child(base.above),
+      above: child(base.above, 'script'),
       below: below,
     );
   }
@@ -514,6 +526,9 @@ String _matrix(MatrixNode n, String mode, _Child child) {
     }
     lines.add(cells.toString());
   }
+  if (mode == 'script' && !ruled && n.body.every((row) => row.length == 1)) {
+    return lines.map((line) => line.trim()).where((line) => line.isNotEmpty).join(', ');
+  }
   final rows = lines.join(' ; ');
   if (mode == 'standalone') return ruled ? '⟦ $rows ⟧' : '⟦ matrix: $rows ⟧';
   if (mode.endsWith('matrix') || mode == 'cases') return '⟦ $mode: $rows ⟧';
@@ -538,12 +553,15 @@ String _equationArray(EquationArrayNode n, String mode, _Child child) {
 }
 
 String _casesRow(List<GreenNode?> items, _Child child) {
-  final parts = _rowParts(items, child);
+  final unwrapped = items.length == 1 && items.single is StyleNode
+      ? (items.single as StyleNode).children
+      : items;
+  final parts = _rowParts(unwrapped, child);
   final cells = <String>[];
   var cell = StringBuffer();
   var inside = false;
-  for (var i = 0; i < items.length; i++) {
-    final item = items[i];
+  for (var i = 0; i < unwrapped.length; i++) {
+    final item = unwrapped[i];
     if (item is SpaceNode && item.alignerOrSpacer) {
       if (inside) {
         cells.add(cell.toString());

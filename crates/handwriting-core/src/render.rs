@@ -30,12 +30,13 @@ pub struct RenderRequest {
     pub text: String,
     pub params: Parameters,
     pub background: Option<Vec<u8>>,
+    pub extra_backgrounds: Vec<Vec<u8>>,
     pub fonts: FontBook,
     pub limits: Limits,
 }
 mod composition;
 mod fine;
-mod glyph;
+pub(crate) mod glyph;
 mod homework;
 mod illustration;
 mod ink;
@@ -44,13 +45,14 @@ mod line;
 mod optical;
 mod paragraph;
 mod rhythm;
-mod units;
+pub(crate) mod units;
 use glyph::{Glyph, Glyphs};
-use ink::{blank_paper, normal, paint_math_unit, paste_mask, perturb};
-use units::{fixed_cell, keeps_grid_cell, layout_units};
+use ink::{blank_paper, normal, paint_math_unit, paste_mask};
+use units::{fixed_cell, keeps_grid_cell, layout_units_with_features};
 // 2026-10-15：先缓存整行，知道最高根式/最低分母后再统一落笔，避免后出现的公式撞进上一行。
 struct LineUnit {
     letter: Option<char>,
+    motion: Option<[f64; 3]>,
     is_grid_table: bool,
     is_text: bool,
     is_native_diagram: bool,
@@ -72,11 +74,13 @@ struct Pages<'a, F>
 where
     F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>,
 {
-    // Transparent pages can start with a zeroed canvas of the same size.
-    background: Option<RgbaImage>,
+    // Transparent pages keep this empty and start each page with a zeroed canvas.
+    // Opaque pages cycle across `backgrounds[count % backgrounds.len()]`.
+    backgrounds: Vec<RgbaImage>,
     canvas: RgbaImage,
     ink_layer: Option<RgbaImage>,
     mask: GrayImage,
+    motion: glyph::flow::MotionMap,
     tiles: Vec<fine_edit::Tile>,
     tile_area: usize,
     p: &'a Parameters,
@@ -109,12 +113,23 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
         if self.p.fine_edit {
             return Ok(());
         }
-        perturb(
+        if !glyph::flow::enabled(self.p) {
+            return ink::perturb(
+                &mut self.mask,
+                self.ink_layer.as_mut().unwrap_or(&mut self.canvas),
+                self.p,
+                &mut self.rng,
+                self.cancel,
+            );
+        }
+        let motion = std::mem::take(&mut self.motion);
+        ink::perturb_with_motion(
             &mut self.mask,
             self.ink_layer.as_mut().unwrap_or(&mut self.canvas),
             self.p,
             &mut self.rng,
             self.cancel,
+            &|center| motion.lookup(center),
         )
     }
 
@@ -146,10 +161,11 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
             || self.count >= self.stop_after
             || (self.p.preview && !self.p.full_preview && !self.p.pdf_save);
         if !self.stopped {
-            self.canvas = self
-                .background
-                .clone()
-                .unwrap_or_else(|| RgbaImage::new(width, height));
+            self.canvas = if self.backgrounds.is_empty() {
+                RgbaImage::new(width, height)
+            } else {
+                self.backgrounds[self.count % self.backgrounds.len()].clone()
+            };
         }
         self.x = self.p.left_margin;
         self.y = self.p.top_margin + self.p.line_spacing;
@@ -165,6 +181,9 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
         let mut units = std::mem::take(&mut self.line);
         if self.p.writing_rhythm != 0 {
             rhythm::apply(&mut units, self.p);
+        }
+        if glyph::flow::enabled(self.p) {
+            glyph::flow::place(&mut units, self.p);
         }
         if self.p.optical_spacing != 0 {
             optical::apply(&mut units, self.p, self.canvas.width());
@@ -255,6 +274,10 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
                     self.cancel,
                 )?;
             } else {
+                if let Some(motion) = u.motion {
+                    self.motion
+                        .record(origin, u.glyph.mask.dimensions(), motion);
+                }
                 paste_mask(&mut self.mask, &u.glyph.mask, origin.0, origin.1);
             }
         }
@@ -401,6 +424,7 @@ fn render_planes(
     if p.fine_edit && p.fine_edits.as_ref().is_some_and(|edits| !edits.valid()) {
         return Err(Error::new("invalid_parameter", "fine_edits"));
     }
+    let mut extra_papers: Vec<RgbaImage> = Vec::new();
     let mut background = match (p.width, p.height) {
         (Some(w), Some(h)) => {
             p.validate(w, h, &r.limits)?;
@@ -420,6 +444,25 @@ fn render_planes(
             .to_rgba8();
             if transparent {
                 paper.as_mut().fill(0);
+            } else if !r.extra_backgrounds.is_empty() {
+                if r.extra_backgrounds.len() > 15 {
+                    return Err(Error::new("upload_limit", "轮换底纸数量不能超过 16 张"));
+                }
+                let (pw, ph) = paper.dimensions();
+                extra_papers.reserve(r.extra_backgrounds.len());
+                for raw in &r.extra_backgrounds {
+                    cancel.check()?;
+                    let mut extra = imaging::decode(raw, &r.limits)?.to_rgba8();
+                    if extra.dimensions() != (pw, ph) {
+                        extra = image::imageops::resize(
+                            &extra,
+                            pw,
+                            ph,
+                            image::imageops::FilterType::Lanczos3,
+                        );
+                    }
+                    extra_papers.push(extra);
+                }
             }
             paper
         }
@@ -442,13 +485,19 @@ fn render_planes(
         // The generated mask stores concentration, independent of the selected tint.
         layout.fill = [0, 0, 0, 255];
         if !transparent {
-            for pixel in background.pixels_mut() {
-                let opacity = u16::from(pixel[3]);
-                for channel in &mut pixel.0[..3] {
-                    *channel =
-                        ((u16::from(*channel) * opacity + 255 * (255 - opacity) + 127) / 255) as u8;
+            let flatten = |img: &mut RgbaImage| {
+                for pixel in img.pixels_mut() {
+                    let opacity = u16::from(pixel[3]);
+                    for channel in &mut pixel.0[..3] {
+                        *channel = ((u16::from(*channel) * opacity + 255 * (255 - opacity) + 127)
+                            / 255) as u8;
+                    }
+                    pixel[3] = 255;
                 }
-                pixel[3] = 255;
+            };
+            flatten(&mut background);
+            for extra in &mut extra_papers {
+                flatten(extra);
             }
         }
     }
@@ -472,7 +521,8 @@ fn render_planes(
         LayoutVersion::Fine23 => LabelSyntax::Meters,
         LayoutVersion::Fine24 => LabelSyntax::Ellipse,
         LayoutVersion::Fine27 => LabelSyntax::Plots,
-        LayoutVersion::Fine28 => LabelSyntax::Combined,
+        LayoutVersion::Fine28 | LayoutVersion::Fine29 => LabelSyntax::Combined,
+        LayoutVersion::Fine30 => LabelSyntax::ExtendedCircuit,
         _ if fine_layout >= LayoutVersion::Fine11 => LabelSyntax::UprightUnits,
         _ if fine_layout >= LayoutVersion::Fine8 => LabelSyntax::ExtendedUnits,
         _ => LabelSyntax::Legacy,
@@ -493,33 +543,61 @@ fn render_planes(
             )
         })
         .flatten();
+    let prime_scripts = edition >= LayoutVersion::Fine30;
+    let tall_delimiters = edition >= LayoutVersion::Fine30;
     let units = if homework_mode {
-        homework::units(&nodes)
+        homework::units_with_features(&nodes, prime_scripts, tall_delimiters)
     } else {
-        layout_units(&nodes)
+        layout_units_with_features(&nodes, prime_scripts, tall_delimiters)
     };
     let mut composer = composition::UnitComposer::new(p, &r.text, source.as_deref(), (w, h));
     let mut glyphs = Glyphs::with_parameters(&r.fonts, p)?;
     glyphs.set_layout_version(fine_layout);
     glyphs.written_boxes = edition >= LayoutVersion::Fine20;
     glyphs.written_math = edition >= LayoutVersion::Fine21;
-    glyphs.written_harpoons = matches!(edition, LayoutVersion::Fine22 | LayoutVersion::Fine28);
-    glyphs.written_kappas = matches!(edition, LayoutVersion::Fine25 | LayoutVersion::Fine28);
-    glyphs.written_calculus = matches!(edition, LayoutVersion::Fine26 | LayoutVersion::Fine28);
+    glyphs.written_harpoons = matches!(
+        edition,
+        LayoutVersion::Fine22 | LayoutVersion::Fine28 | LayoutVersion::Fine29 | LayoutVersion::Fine30
+    );
+    glyphs.written_kappas = matches!(
+        edition,
+        LayoutVersion::Fine25 | LayoutVersion::Fine28 | LayoutVersion::Fine29 | LayoutVersion::Fine30
+    );
+    glyphs.written_calculus = matches!(
+        edition,
+        LayoutVersion::Fine26 | LayoutVersion::Fine28 | LayoutVersion::Fine29 | LayoutVersion::Fine30
+    );
+    glyphs.outward_circuit_labels = edition >= LayoutVersion::Fine30;
+    glyphs.written_integrals = edition >= LayoutVersion::Fine29;
+    glyphs.written_fine30 = edition >= LayoutVersion::Fine30;
+    glyphs.prime_scripts = prime_scripts;
+    glyphs.baseline_superscripts = edition >= LayoutVersion::Fine30;
+    glyphs.matrix_row_baselines = edition >= LayoutVersion::Fine30;
+    glyphs.tall_delimiters = tall_delimiters;
     glyphs.slash_scripts = edition.slash_scripts();
+    let canvas = if transparent {
+        std::mem::take(&mut background)
+    } else {
+        background.clone()
+    };
+    let backgrounds = if transparent {
+        Vec::new()
+    } else {
+        let mut list = Vec::with_capacity(1 + extra_papers.len());
+        list.push(background);
+        list.extend(extra_papers);
+        list
+    };
     let mut pages = Pages {
-        canvas: if transparent {
-            std::mem::take(&mut background)
-        } else {
-            background.clone()
-        },
+        canvas,
         ink_layer: (p.ink_layers && !p.fine_edit).then(|| RgbaImage::new(w, h)),
-        background: (!transparent).then_some(background),
+        backgrounds,
         mask: if p.fine_edit {
             GrayImage::new(0, 0)
         } else {
             GrayImage::new(w, h)
         },
+        motion: Default::default(),
         tiles: Vec::new(),
         tile_area: 0,
         p,
@@ -654,6 +732,7 @@ fn render_planes(
                     glyph,
                     compound,
                     fine_parts,
+                    flow_parts,
                 } = composer.prepare(&mut glyphs, &mut pages.rng, unit, i, node_index)?;
                 if homework_mode
                     && homework::break_before(unit)
@@ -663,6 +742,7 @@ fn render_planes(
                 }
                 let usable_height = h as f32 - p.top_margin - p.bottom_margin;
                 let cell = fixed_cell(unit, p);
+                let unscaled_dims = glyph.mask.dimensions();
                 let mut g = glyph.fit(
                     paragraph.usable_width(),
                     usable_height,
@@ -690,37 +770,80 @@ fn render_planes(
                 };
                 let advance = g.step(unit, p, extra, compound);
                 pages.x = x + advance;
-                pages.line.push(LineUnit {
-                    letter: match unit {
-                        [Node::Char(c)] if !compound => Some(*c),
-                        _ => None,
-                    },
-                    is_grid_table: matches!(node, Node::Table(table) if table.kind == text::TableKind::Grid),
-                    is_native_diagram: matches!(node, Node::Circuit(_)),
-                    is_text: unit.iter().all(|node| matches!(node, Node::Char(_))),
-                    glyph: g,
-                    // The loose forms of these letters are drawn in one stroke.
-                    // At small sizes the coverage mask may split that stroke
-                    // into separate cores. Move the whole letter like a script.
-                    rigid: compound || cell.is_some()
-                        || (fine_layout >= fine_edit::LayoutVersion::Fine19
-                            && p.math_writing_style == crate::MathWritingStyle::Loose
-                            && matches!(unit, [Node::Char('ξ' | 'ζ' | 'ν')])) ,
-                    align_to_rulings: matches!(node, Node::Circuit(_) | Node::Table(_))
-                        && (p.background_ruled || p.underlined || p.paper_pattern.is_some()),
-                    x: x.round() as i32,
-                    dy,
-                    break_after: if homework_mode {
-                        homework::break_after_priority(&units, i)
-                    } else {
-                        homework::BreakPriority::None
-                    },
-                    id: node_index as u32,
-                    source: source
-                        .as_ref()
-                        .and_then(|positions| fine::contiguous_range(&positions[node_index..next_node_index])),
-                    fine_parts,
-                });
+                if let Some(children) = flow_parts
+                    && g.mask.dimensions() == unscaled_dims
+                    && cell.is_none()
+                {
+                    let base_x = x.round() as i32;
+                    let last = children.len().saturating_sub(1);
+                    for (k, ((child_glyph, child_x, _), child_node)) in
+                        children.into_iter().zip(unit.iter()).enumerate()
+                    {
+                        let Node::Char(c) = *child_node else {
+                            continue;
+                        };
+                        let circled = glyph::is_circled(c);
+                        pages.line.push(LineUnit {
+                            motion: None,
+                            letter: (!circled).then_some(c),
+                            is_grid_table: false,
+                            is_native_diagram: false,
+                            is_text: true,
+                            glyph: child_glyph,
+                            rigid: circled
+                                || !c.is_ascii_alphanumeric()
+                                || (fine_layout >= fine_edit::LayoutVersion::Fine19
+                                    && p.math_writing_style == crate::MathWritingStyle::Loose
+                                    && matches!(c, 'ξ' | 'ζ' | 'ν')),
+                            align_to_rulings: false,
+                            x: base_x + child_x,
+                            dy,
+                            break_after: if homework_mode && k == last {
+                                homework::break_after_priority(&units, i)
+                            } else {
+                                homework::BreakPriority::None
+                            },
+                            id: (node_index + k) as u32,
+                            source: source
+                                .as_ref()
+                                .and_then(|positions| positions.get(node_index + k).copied()),
+                            fine_parts: None,
+                        });
+                    }
+                } else {
+                    pages.line.push(LineUnit {
+                        motion: None,
+                        letter: match unit {
+                            [Node::Char(c)] if !compound => Some(*c),
+                            _ => None,
+                        },
+                        is_grid_table: matches!(node, Node::Table(table) if table.kind == text::TableKind::Grid),
+                        is_native_diagram: matches!(node, Node::Circuit(_)),
+                        is_text: unit.iter().all(|node| matches!(node, Node::Char(_))),
+                        glyph: g,
+                        // The loose forms of these letters are drawn in one stroke.
+                        // At small sizes the coverage mask may split that stroke
+                        // into separate cores. Move the whole letter like a script.
+                        rigid: compound || cell.is_some()
+                            || (fine_layout >= fine_edit::LayoutVersion::Fine19
+                                && p.math_writing_style == crate::MathWritingStyle::Loose
+                                && matches!(unit, [Node::Char('ξ' | 'ζ' | 'ν')])),
+                        align_to_rulings: matches!(node, Node::Circuit(_) | Node::Table(_))
+                            && (p.background_ruled || p.underlined || p.paper_pattern.is_some()),
+                        x: x.round() as i32,
+                        dy,
+                        break_after: if homework_mode {
+                            homework::break_after_priority(&units, i)
+                        } else {
+                            homework::BreakPriority::None
+                        },
+                        id: node_index as u32,
+                        source: source
+                            .as_ref()
+                            .and_then(|positions| fine::contiguous_range(&positions[node_index..next_node_index])),
+                        fine_parts,
+                    });
+                }
             }
         }
     }
@@ -738,6 +861,7 @@ mod ruled_tests {
     pub(super) fn sample_line() -> Vec<LineUnit> {
         vec![LineUnit {
             letter: None,
+            motion: None,
             is_grid_table: false,
             is_text: true,
             is_native_diagram: false,
@@ -808,10 +932,11 @@ mod ruled_tests {
             let cancel = Cancellation::default();
             let bg = blank_paper(180, 193, &p);
             let mut pages = Pages {
-                background: Some(bg.clone()),
+                backgrounds: vec![bg.clone()],
                 canvas: bg,
                 ink_layer: None,
                 mask: GrayImage::new(180, 193),
+                motion: Default::default(),
                 tiles: Vec::new(),
                 tile_area: 0,
                 p: &p,
@@ -867,5 +992,65 @@ mod ruled_tests {
                 .unwrap();
             assert!(painted_top >= p.top_margin as u32);
         }
+    }
+
+    #[test]
+    fn extra_backgrounds_cycle_across_pages_and_resize_to_primary() {
+        let font_bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/font_assets/霞鹜文楷.ttf"
+        ))
+        .unwrap();
+        let fonts = FontBook::new(&font_bytes, &[]).unwrap();
+        let encode_solid = |w: u32, h: u32, rgba: [u8; 4]| {
+            let img = RgbaImage::from_pixel(w, h, image::Rgba(rgba));
+            crate::export::png(&img).unwrap()
+        };
+        let sheet0 = encode_solid(240, 220, [250, 220, 220, 255]);
+        let sheet1 = encode_solid(200, 180, [220, 250, 220, 255]); // deliberately different dims
+        let sheet2 = encode_solid(240, 220, [220, 220, 250, 255]);
+        let text = (1..=12)
+            .map(|n| format!("第{n}行内容"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let req = RenderRequest {
+            text,
+            params: Parameters {
+                width: None,
+                height: None,
+                font_size: 32.,
+                line_spacing: 50.,
+                top_margin: 30.,
+                bottom_margin: 30.,
+                left_margin: 30.,
+                right_margin: 30.,
+                preview: false,
+                strikethrough_probability: 0.,
+                ..Parameters::default()
+            },
+            background: Some(sheet0),
+            extra_backgrounds: vec![sheet1, sheet2],
+            fonts,
+            limits: Limits::default(),
+        };
+        let mut rendered = Vec::new();
+        render(&req, &Cancellation::default(), |_, img| {
+            rendered.push(img);
+            Ok(())
+        })
+        .unwrap();
+        assert!(
+            rendered.len() >= 4,
+            "expected >=4 pages, got {}",
+            rendered.len()
+        );
+        for page in &rendered {
+            assert_eq!(page.dimensions(), (240, 220));
+        }
+        // Corner (0, 0) is inside the margin so it carries each rotated sheet's exact tone.
+        assert_eq!(rendered[0][(0, 0)], image::Rgba([250, 220, 220, 255]));
+        assert_eq!(rendered[1][(0, 0)], image::Rgba([220, 250, 220, 255]));
+        assert_eq!(rendered[2][(0, 0)], image::Rgba([220, 220, 250, 255]));
+        assert_eq!(rendered[3][(0, 0)], image::Rgba([250, 220, 220, 255]));
     }
 }

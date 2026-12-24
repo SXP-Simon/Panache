@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../l10n/app_localizations.dart';
 import '../utils/image_markers.dart';
+import '../utils/unconverted_tex.dart';
 import 'editor_illustration_strip.dart';
 import 'manuscript_text_field.dart';
 import 'workbench_controls.dart';
@@ -50,6 +51,10 @@ class WorkbenchEditor extends StatelessWidget {
     this.preparing = false,
     this.preparationStopping = false,
     this.onStopPreparation,
+    this.unconvertedTexSpans = const [],
+    this.onCopyUnconvertedTexAiPrompt,
+    this.onJumpToUnconvertedTex,
+    this.onDismissUnconvertedTex,
   });
   final TextEditingController controller;
   final FocusNode focusNode;
@@ -67,6 +72,142 @@ class WorkbenchEditor extends StatelessWidget {
   final int activeTexPackageCount;
   final bool texPackagesLocked;
   final VoidCallback? onOpenTexPackages, onOpenTexGuide;
+  final List<UnconvertedTexSpan> unconvertedTexSpans;
+  final VoidCallback? onCopyUnconvertedTexAiPrompt;
+  final ValueChanged<UnconvertedTexSpan>? onJumpToUnconvertedTex;
+  final VoidCallback? onDismissUnconvertedTex;
+
+  Widget _unconvertedTexBanner(ThemeData theme, AppLocalizations l) {
+    final colors = theme.colorScheme;
+    final shown = unconvertedTexSpans.take(6).toList();
+    final extra = unconvertedTexSpans.length - shown.length;
+    final kinds = unconvertedTexKinds(unconvertedTexSpans);
+    final hints = <String>[
+      if (kinds.contains(UnconvertedTexKind.unknownEnvironment))
+        l.unconvertedTexHintEnv,
+      if (kinds.contains(UnconvertedTexKind.unknownCommand))
+        l.unconvertedTexHintCommand,
+      if (kinds.contains(UnconvertedTexKind.unmatchedDelimiter))
+        l.unconvertedTexHintDelimiter,
+    ];
+    final sep = l.localeName.startsWith('zh') ? '；' : '; ';
+    return Container(
+      key: const ValueKey('unconverted-tex-banner'),
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+      decoration: BoxDecoration(
+        color: colors.tertiaryContainer.withValues(alpha: 0.52),
+        border: Border.all(
+          color: colors.tertiary.withValues(alpha: 0.45),
+        ),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 8,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 8,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(
+                  Icons.warning_amber_rounded,
+                  size: 18,
+                  color: colors.tertiary,
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  l.unconvertedTexBannerTitle(unconvertedTexSpans.length),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onTertiaryContainer,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (onDismissUnconvertedTex != null)
+                TextButton(
+                  key: const ValueKey('dismiss-unconverted-tex'),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: onDismissUnconvertedTex,
+                  child: Text(l.unconvertedTexDismiss),
+                ),
+            ],
+          ),
+          if (hints.isNotEmpty)
+            Text(
+              '${l.unconvertedTexFixHintPrefix}${hints.join(sep)}',
+              key: const ValueKey('unconverted-tex-fix-hints'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onTertiaryContainer,
+                height: 1.35,
+              ),
+            ),
+          if (onCopyUnconvertedTexAiPrompt != null)
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilledButton.tonalIcon(
+                  key: const ValueKey('copy-unconverted-tex-ai-prompt'),
+                  onPressed: locked ? null : onCopyUnconvertedTexAiPrompt,
+                  icon: const Icon(Icons.auto_awesome_outlined, size: 17),
+                  label: Text(l.unconvertedTexCopyAiPrompt),
+                ),
+                Text(
+                  l.unconvertedTexChipHint,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onTertiaryContainer.withValues(alpha: 0.85),
+                  ),
+                ),
+              ],
+            ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (var i = 0; i < shown.length; i++)
+                ActionChip(
+                  key: ValueKey('unconverted-tex-chip-$i'),
+                  visualDensity: VisualDensity.compact,
+                  avatar: Icon(
+                    Icons.my_location,
+                    size: 14,
+                    color: colors.tertiary,
+                  ),
+                  label: Text(
+                    shown[i].snippet,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontFamily: 'monospace',
+                    ),
+                  ),
+                  onPressed: locked || onJumpToUnconvertedTex == null
+                      ? null
+                      : () => onJumpToUnconvertedTex!(shown[i]),
+                ),
+              if (extra > 0)
+                Text(
+                  l.unconvertedTexMoreCount(extra),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onTertiaryContainer,
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _texPackagesHint(ThemeData theme, AppLocalizations l) {
     final colors = theme.colorScheme;
@@ -153,6 +294,7 @@ class WorkbenchEditor extends StatelessWidget {
     final theme = Theme.of(context);
     final markers = illustrationMarkers(controller.text);
     final showTexPackages = onOpenTexPackages != null || onOpenTexGuide != null;
+    final showTexWarning = unconvertedTexSpans.isNotEmpty;
     return WorkbenchPanel(
       title: l.editor,
       icon: Icons.edit_outlined,
@@ -201,6 +343,7 @@ class WorkbenchEditor extends StatelessWidget {
                 ),
               ],
               toolbar,
+              if (showTexWarning) _unconvertedTexBanner(theme, l),
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
@@ -208,7 +351,8 @@ class WorkbenchEditor extends StatelessWidget {
                   152,
                   constraints.maxHeight -
                       (markers.isEmpty ? 168 : 248) -
-                      (showTexPackages ? 44 : 0),
+                      (showTexPackages ? 44 : 0) -
+                      (showTexWarning ? 92 : 0),
                 ),
                 child: Actions(
                   actions: {

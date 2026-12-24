@@ -64,7 +64,7 @@ fn prepare(request: &Request, cancel: &Cancellation) -> Result<RenderRequest> {
         }
         FontBook::load(&fs::read(request.font_dir.join(name)).map_err(io_error)?)?
     };
-    let fonts = FontBook::with_text_fallbacks(primary, &text, |name| {
+    let fonts = FontBook::with_request_fallbacks(primary, &text, &params, |name| {
         if names.iter().any(|available| available == name) {
             FontBook::load(&fs::read(request.font_dir.join(name)).map_err(io_error)?).map(Some)
         } else {
@@ -77,10 +77,31 @@ fn prepare(request: &Request, cancel: &Cancellation) -> Result<RenderRequest> {
         .get("background_image")
         .map(|upload| read(&upload.path))
         .transpose()?;
+    let mut indexed: Vec<(usize, &Path)> = request
+        .files
+        .iter()
+        .filter_map(|(key, upload)| {
+            let index = key
+                .strip_prefix("background_image_")?
+                .parse::<usize>()
+                .ok()?;
+            (index >= 1).then_some((index, upload.path.as_path()))
+        })
+        .collect();
+    indexed.sort_by_key(|(index, _)| *index);
+    if indexed.len() > 15 {
+        return Err(Error::new("upload_limit", "轮换底纸数量不能超过 16 张"));
+    }
+    let mut extra_backgrounds = Vec::with_capacity(indexed.len());
+    for (_, path) in indexed {
+        cancel.check()?;
+        extra_backgrounds.push(read(path)?);
+    }
     Ok(RenderRequest {
         text,
         params,
         background,
+        extra_backgrounds,
         fonts,
         limits: limits(),
     })

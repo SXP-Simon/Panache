@@ -4,11 +4,16 @@ use crate::{Error, Parameters, Result, text::Node};
 use image::{GrayImage, Luma};
 use std::collections::HashMap;
 mod circled;
+pub(crate) mod delimiters;
+pub(crate) use delimiters::contains_tall_delimiter_span;
+pub(super) mod flow;
 mod fraction;
 mod gesture;
 mod han;
+mod lettering;
 use gesture::PenGesture;
 mod pen;
+mod pressure;
 mod radical;
 mod source;
 mod stroke;
@@ -127,6 +132,13 @@ pub(super) struct Glyphs<'a> {
     pub(super) written_harpoons: bool,
     pub(super) written_kappas: bool,
     pub(super) written_calculus: bool,
+    pub(super) outward_circuit_labels: bool,
+    pub(super) written_integrals: bool,
+    pub(super) written_fine30: bool,
+    pub(super) prime_scripts: bool,
+    pub(super) baseline_superscripts: bool,
+    pub(super) matrix_row_baselines: bool,
+    pub(super) tall_delimiters: bool,
     pub(super) slash_scripts: crate::text::SlashScripts,
 }
 type Path = (Vec<(i32, i32)>, i32);
@@ -155,7 +167,14 @@ impl<'a> Glyphs<'a> {
             written_harpoons: true,
             written_kappas: true,
             written_calculus: true,
-            slash_scripts: crate::text::SlashScripts::Denominator,
+            outward_circuit_labels: true,
+            written_integrals: true,
+            written_fine30: true,
+            prime_scripts: true,
+            baseline_superscripts: true,
+            matrix_row_baselines: true,
+            tall_delimiters: true,
+            slash_scripts: crate::text::SlashScripts::Symmetric,
         }
     }
     pub(super) fn legacy_mask(&self) -> bool {
@@ -177,6 +196,7 @@ impl<'a> Glyphs<'a> {
         let mut glyphs = Self::new(book);
         glyphs.math_writing_style = p.math_writing_style;
         glyphs.hand_drawn_tables = p.hand_drawn_tables;
+        glyphs.pen.dynamics = p.math_pen_dynamics;
         glyphs.latin_font = p
             .latin_font
             .map(crate::fonts::LatinFont::load)
@@ -193,13 +213,19 @@ impl<'a> Glyphs<'a> {
         if c == '\u{3000}' {
             return Ok(Glyph::empty(size));
         }
+        let (size, uses_latin) = self.glyph_size(c, size);
+        self.glyph_at_size(c, size, uses_latin)
+    }
+    fn glyph_size(&self, c: char, size: f32) -> (f32, bool) {
         let uses_latin = c.is_ascii_alphabetic() || (self.latin_digits && c.is_ascii_digit());
         let size = if uses_latin {
             size * self.latin_scale
         } else {
             size
         };
-        let size = size.clamp(1., 2048.).round();
+        (size.clamp(1., 2048.).round(), uses_latin)
+    }
+    fn glyph_at_size(&mut self, c: char, size: f32, uses_latin: bool) -> Result<Glyph> {
         let gesture = self.character_gesture(c);
         let key = (c, size as u32, gesture);
         if let Some(g) = self.cache.get(&key) {

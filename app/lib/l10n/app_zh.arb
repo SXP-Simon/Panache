@@ -1,4 +1,42 @@
 {
+  "unconvertedTexBannerTitle": "还有 {count} 处公式代码未转换",
+  "@unconvertedTexBannerTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "unconvertedTexCopyAiPrompt": "复制给 AI 修改",
+  "unconvertedTexAiPromptCopied": "已复制修改建议与原文片段，直接粘贴给 AI 改好后再贴回来就行。",
+  "unconvertedTexFixHintPrefix": "修改建议：",
+  "unconvertedTexHintEnv": "把未知环境改写成 aligned / cases 或拆成普通行",
+  "unconvertedTexHintCommand": "把自定义宏或生僻命令展开为常见标准公式或普通文字",
+  "unconvertedTexHintDelimiter": "补齐成对的 $ / $$ 或删掉多余未闭合的符号",
+  "unconvertedTexChipHint": "点下方标签也可直接定位原文：",
+  "unconvertedTexDismiss": "知道了",
+  "unconvertedTexMoreCount": "其余 {count} 处",
+  "@unconvertedTexMoreCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "latinFlowLabel": "英数字书写节奏",
+  "latinFlowHint": "让同一个单词里的字母和连续数字有相近的倾斜与起伏，重复字形也不会一模一样。可从 45%–65% 试起，设为 0 关闭。等宽排版和方格纸上不生效。",
+  "multiPaperAdd": "添加轮换底纸",
+  "multiPaperHint": "可多传 2–4 张同本作业纸照片，多页导出时会按顺序轮换，避免每页纸纹折痕一模一样。",
+  "multiPaperSheetLabel": "第 {index} 张",
+  "@multiPaperSheetLabel": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "multiPaperRemoveTooltip": "移除这张底纸",
+  "multiPaperPrimaryChanged": "主底纸已换为下一张；如果横线位置不同，点「对齐横线与区域」微调一下就行。",
   "hanVariationHint": "汉字结构变化可微调偏旁宽窄与上下重心。试试 60%，设为 0 保留原字形。小字会自动减弱效果。",
   "fontSpecimenLabel": "实时笔迹样张",
   "fontSpecimenEdit": "编辑试写文字",
@@ -597,6 +635,8 @@
   "fontAndLayout": "字体排版",
   "fontChoices": "字体选择",
   "mathWritingStyle": "数学符号笔形",
+  "mathPenDynamics": "模拟数学笔压",
+  "mathPenDynamicsHint": "手写根号、积分等符号时，转折略重、收笔轻提淡出，更接近中性笔手感；不影响普通字体。",
   "mathWritingNeat": "工整",
   "mathWritingLoose": "潦草手写",
   "mathWritingStyleHint": "讲义誊写可选工整，随手演算可选潦草。要统一调整正文和公式的笔画粗细，请打开「字迹滤镜」。",
@@ -681,5 +721,27 @@
   "inkEffectsHint": "拍纸写字时，100% 纯黑会显得太重、像贴上去的。把「浓淡」降到 75%–85%、「边缘柔化」加一点（0.5–0.8 px），字迹就会柔和很多，而且不会去掉底纸。",
   "variationHint": "让每个字的高低、大小、倾斜和墨色深浅都有点小变化，写出来才不像电脑打的。",
   "previewPaperReadyHint": "纸已经传好了。点「生成预览」看写上去的效果；如果横线没对齐，点上面「对齐横线与区域」拖四个角就行。",
-  "transparentPngHint": "去掉底纸，只导透明背景的字。想把纸上的字调淡，请去「笔迹 → 浓淡」。"
+  "transparentPngHint": "去掉底纸，只导透明背景的字。想把纸上的字调淡，请去「笔迹 → 浓淡」。",
+  "scenarioPresetsTitle": "常见场景一键预设",
+  "scenarioPresetsHint": "先选一个最像你当前作业的场景，一步调好字体、排版和笔迹；你对齐好的纸张横线和字号都不会动。",
+  "scenarioApplyRecommendedFont": "同时套用推荐手写字体",
+  "scenarioApplyRecommendedFontHint": "默认开启，按场景切换到更像真手写的内置字体；不满意可点底部「撤销」连同原字体一起还原。",
+  "scenarioPresetFontLabel": "字体：{font}",
+  "@scenarioPresetFontLabel": {"placeholders": {"font": {"type": "String"}}},
+  "scenarioPresetActive": "当前匹配",
+  "scenarioPhotoHomeworkTitle": "拍照作业本",
+  "scenarioPhotoHomeworkDesc": "适合拍自己的横线本，字迹偏自然潦草、柔和像真写在纸上。",
+  "scenarioPhotoHomeworkTags": "作业排版 · 浓淡 82% · 柔化 0.6 px · 节奏 40%",
+  "scenarioStemExercisesTitle": "数理推导作业",
+  "scenarioStemExercisesDesc": "适合高数、物理等带公式的题，笔迹略潦草且公式带轻抬笔感。",
+  "scenarioStemExercisesTags": "作业排版 · 随手公式 · 数学笔压 · 浓淡 88%",
+  "scenarioEnglishEssayTitle": "英文作文手稿",
+  "scenarioEnglishEssayDesc": "适合英语作文或阅读笔记，手写英文体配自然词距与连贯节奏。",
+  "scenarioEnglishEssayTags": "英文间距 · 节奏 55% · 光学字距 60% · 浓淡 86%",
+  "scenarioGridNotesTitle": "方格工整笔记",
+  "scenarioGridNotesDesc": "适合方格本抄笔记，一字一格更清秀整齐（没传底图时切方格纸）。",
+  "scenarioGridNotesTags": "等宽对齐 · 方格纸 · 浓淡 90% · 节奏 20%",
+  "scenarioPresetApplied": "已切换为「{name}」预设，对齐好的横线和尺寸都没动。",
+  "@scenarioPresetApplied": {"placeholders": {"name": {"type": "String"}}},
+  "scenarioPresetRestored": "已还原切换前的字体与预设参数。"
 }

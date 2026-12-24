@@ -188,13 +188,6 @@ impl Engine {
         edits: Option<Adjustments>,
         primary: Arc<fontdue::Font>,
     ) -> Result<RenderRequest> {
-        let fonts = FontBook::with_text_fallbacks(primary, &section.text, |name| {
-            if self.names.iter().any(|n| n == name) {
-                self.font(name).map(Some)
-            } else {
-                Ok(None)
-            }
-        })?;
         let mut params = crate::controls::parameters(draft, section.number, &draft.controls)?;
         params.fine_edit = edits.is_some() || section.text.contains("![");
         if let Some(paper) = draft.paper.as_ref().filter(|p| p.projection.is_some()) {
@@ -205,10 +198,18 @@ impl Engine {
             params.fine_edit = true;
         }
         params.fine_edits = edits;
+        let fonts = FontBook::with_request_fallbacks(primary, &section.text, &params, |name| {
+            if self.names.iter().any(|n| n == name) {
+                self.font(name).map(Some)
+            } else {
+                Ok(None)
+            }
+        })?;
         Ok(RenderRequest {
             text: section.text,
             params,
             background,
+            extra_backgrounds: Vec::new(),
             fonts,
             limits: Limits::default(),
         })
