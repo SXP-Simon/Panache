@@ -11,7 +11,7 @@ void main() {
     // Oriented contour & higher-fold multiple integrals (6)
     r'$\ointclockwise_C f(z)\,dz$': '∲_(C)f(z) dz',
     r'$\varointclockwise_C f(z)\,dz$': '∲_(C)f(z) dz',
-    r'$\varointclockwise\limits_C f(z)\,dz$': '∲_(C)f(z) dz',
+    r'$\varointclockwise\limits_C f(z)\,dz$': '⟦ stack: ∲ ; below=C ⟧f(z) dz',
     r'$\varointclockwise f(z)\,dz$': '∲f(z) dz',
     r'$\ointctrclockwise_{\partial D}^2 f(z)\,dz$': '∳_(∂D)²f(z) dz',
     r'$\varointctrclockwise_C g(z)\,dz$': '∳_(C)g(z) dz',
@@ -81,11 +81,11 @@ void main() {
 
     // Unbraced \overset (skip second-pass re-parse for parenthesized bases on origin/main; fixed separately in PR #218)
     for (final (input, expected, checkSecondPass) in [
-      (r'$\overset{?}\varointclockwise$', '∲^(?)', true),
-      (r'$\overset{?}\coloneq$', '≔^(?)', true),
-      (r'$\overset{?}\Coloneqq$', '(∷=)^(?)', false),
-      (r'$\overset{?}\corresponds$', '≙^(?)', true),
-      (r'$\overset{?}\iiiint$', '(∬∬)^(?)', false),
+      (r'$\overset{?}\varointclockwise$', '⟦ stack: ∲ ; above=? ⟧', true),
+      (r'$\overset{?}\coloneq$', '⟦ stack: ≔ ; above=? ⟧', true),
+      (r'$\overset{?}\Coloneqq$', '⟦ stack: "∷=" ; above=? ⟧', true),
+      (r'$\overset{?}\corresponds$', '⟦ stack: ≙ ; above=? ⟧', true),
+      (r'$\overset{?}\iiiint$', '⟦ stack: ∬∬ ; above=? ⟧', true),
     ]) {
       final out = prepareHandwritingText(input);
       expect(out, expected, reason: input);
@@ -98,7 +98,10 @@ void main() {
     // Bare mixed prose lines (preserve prose space after bare converted operator tokens)
     for (final (input, expected) in [
       (r'环路 \varointclockwise_C f(z)\,dz', '环路 ∲_(C) f(z) dz'),
-      (r'边界 \varointclockwise\limits_C f(z)\,dz', '边界 ∲_(C) f(z) dz'),
+      (
+        r'边界 \varointclockwise\limits_C f(z)\,dz',
+        '边界 ⟦ stack: ∲ ; below=C ⟧ f(z) dz',
+      ),
       (
         r'柯西 \ointctrclockwise_{\partial D}^2 f(z)\,dz',
         '柯西 ∳_(∂D)² f(z) dz',

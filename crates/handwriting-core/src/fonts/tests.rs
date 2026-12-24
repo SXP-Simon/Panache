@@ -417,8 +417,8 @@ fn non_unicode_macroman_cmap_records_do_not_hijack_missing_latin1_glyphs() {
                 "{font_name} must not expose MacRoman entry for {c} (U+{:04X})",
                 c as u32
             );
-            // ½ is parsed into Node::Fraction(1, 2) rather than loaded as a font glyph.
-            if c == '½' {
+            // ½ parses into Node::Fraction(1, 2) and Å decomposes into A + U+030A in normalization.
+            if matches!(c, '½' | 'Å') {
                 continue;
             }
             let book = FontBook::with_text_fallbacks(primary.clone(), &c.to_string(), |name| {
