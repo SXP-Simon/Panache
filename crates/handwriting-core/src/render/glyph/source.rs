@@ -11,7 +11,10 @@ impl Glyphs<'_> {
             && (matches!(c, '+' | '=' | '<' | '>' | '{' | '}' | '±' | 'µ' | '×' | '÷' | '¬' |
                 '\u{0370}'..='\u{03ff}' | '\u{2100}'..='\u{22ff}' | '\u{2a00}'..='\u{2aff}')
                 || (self.written_fine30
-                    && matches!(c, '\u{2308}'..='\u{230b}' | '\u{27e8}'..='\u{27e9}')))
+                    && matches!(
+                        c,
+                        '\u{2308}'..='\u{230b}' | '\u{27e8}'..='\u{27e9}' | '⌢' | '⌣' | '⟼'
+                    )))
         {
             Some(self.symbol_gesture(c))
         } else {
@@ -79,6 +82,11 @@ impl Glyphs<'_> {
             && let Some(glyph) = self
                 .pen
                 .integrals_symbol(self.book.primary(), c, size, variant)?
+        {
+            return Ok(glyph);
+        }
+        if self.written_fine30
+            && let Some(glyph) = self.pen.operator(self.book.primary(), c, size, gesture)?
         {
             return Ok(glyph);
         }

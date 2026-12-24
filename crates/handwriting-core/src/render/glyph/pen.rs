@@ -9,6 +9,7 @@ mod calculus;
 pub(super) mod greek;
 mod integrals;
 mod loose;
+mod operators;
 mod sample;
 mod sets;
 

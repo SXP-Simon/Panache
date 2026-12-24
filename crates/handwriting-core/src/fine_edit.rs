@@ -336,6 +336,13 @@ impl LayoutVersion {
         {
             edition = edition.with_feature(Self::Fine30);
         }
+        if text.contains(['⨁', '⨂', '⨀', '⨿', '∐', '⌣', '⌢', '↦', '⟼'])
+            || escaped(&[
+                "2a00", "2a01", "2a02", "2a3f", "2210", "2322", "2323", "21a6", "27fc",
+            ])
+        {
+            edition = edition.with_feature(Self::Fine30);
+        }
         if text.contains(['ℂ', 'ℍ', 'ℕ', 'ℙ', 'ℚ', 'ℝ', 'ℤ'])
             || escaped(&["2102", "210d", "2115", "2119", "211a", "211d", "2124"])
         {
@@ -1136,6 +1143,63 @@ mod layout_version_tests {
         let text = r#"⟦ matrix: "\u21CC" ; "\u2202" ⟧"#;
         assert!(LayoutVersion::for_document(text, &loose) == Fine28);
         for old in [Fine19, Fine21, Fine22, Fine26, Fine28] {
+            loose.fine_edits = Some(Adjustments {
+                key: layout_key(text, &loose, old.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(text, &loose) == old);
+        }
+    }
+
+    #[test]
+    fn written_operators_keep_saved_layouts_and_combine_order_independently() {
+        use LayoutVersion::*;
+        let p = Parameters::default();
+        for c in ['⨁', '⨂', '⨀', '⨿', '∐', '⌣', '⌢', '↦', '⟼'] {
+            assert!(
+                LayoutVersion::for_document(&c.to_string(), &p) == Fine30,
+                "{c} should select Fine30"
+            );
+        }
+        assert!(LayoutVersion::for_document(r#"⟦ matrix: "\u2a01" ⟧"#, &p) == Fine30);
+        assert!(LayoutVersion::for_document(r#"⟦ matrix: "\u2A01" ⟧"#, &p) == Fine30);
+        let earlier = [
+            "⇌⇋",
+            r"\begin{circuitikz}\draw (0,0) to[voltmeter] (2,0);\end{circuitikz}",
+            r"\begin{circuitikz}[flowchart]\draw (0,0) node[ellipse]{Start};\end{circuitikz}",
+            "κϰ",
+            "∂ℏ∇",
+            r"\begin{circuitikz}\draw[domain=-1:1] plot (\x,{\x^2});\end{circuitikz}",
+        ];
+        for snippet in earlier {
+            assert!(
+                LayoutVersion::for_document(&format!("x ↦ y\n{snippet}"), &p) == Fine30,
+                "Fine30 + {snippet}"
+            );
+            assert!(
+                LayoutVersion::for_document(&format!("{snippet}\nx ↦ y"), &p) == Fine30,
+                "{snippet} + Fine30"
+            );
+        }
+
+        let text = "x ↦ y\n∂f/∂x";
+        let mut neat = Parameters {
+            fine_edit: true,
+            ..p
+        };
+        for old in [Fine11, Fine26, Fine28, Fine29] {
+            neat.fine_edits = Some(Adjustments {
+                key: layout_key(text, &neat, old.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(text, &neat) == old);
+        }
+        let mut loose = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Parameters::default()
+        };
+        for old in [Fine19, Fine26, Fine28, Fine29] {
             loose.fine_edits = Some(Adjustments {
                 key: layout_key(text, &loose, old.prefix()),
                 glyphs: vec![],
