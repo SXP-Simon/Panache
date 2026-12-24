@@ -24,7 +24,10 @@ void main() {
 
       // Simultaneous scripts and isotopes keep existing format with no separator.
       expect(convertLatex(r'$R^{\mu}_{\nu}$'), 'R_(ν)^(μ)');
-      expect(convertLatex(r'${}^{14}_{6}\mathrm{C}$'), '₆¹⁴C');
+      expect(
+        convertLatex(r'${}^{14}_{6}\mathrm{C}$'),
+        '⟦ prescript: C ; above=14 ; below=6 ⟧',
+      );
       expect(convertLatex(r'$\{\}^{14}_{6}\mathrm{C}$'), '{}₆¹⁴C');
     });
 

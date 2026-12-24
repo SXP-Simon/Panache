@@ -64,7 +64,7 @@ fn prepare(request: &Request, cancel: &Cancellation) -> Result<RenderRequest> {
         }
         FontBook::load(&fs::read(request.font_dir.join(name)).map_err(io_error)?)?
     };
-    let fonts = FontBook::with_text_fallbacks(primary, &text, |name| {
+    let fonts = FontBook::with_request_fallbacks(primary, &text, &params, |name| {
         if names.iter().any(|available| available == name) {
             FontBook::load(&fs::read(request.font_dir.join(name)).map_err(io_error)?).map(Some)
         } else {
