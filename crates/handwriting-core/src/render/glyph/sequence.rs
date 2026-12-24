@@ -34,6 +34,7 @@ impl Glyphs<'_> {
         };
         let mut span_idx = 0usize;
         let mut last_non_prime_base: Option<usize> = None;
+        let mut prev_was_tall_span = false;
         let mut index = 0usize;
         while index < nodes.len() {
             let node = &nodes[index];
@@ -133,6 +134,7 @@ impl Glyphs<'_> {
                         &base_clone,
                         &lower_base,
                         clamp_upper,
+                        prev_was_tall_span,
                         depth + 1,
                     )?
                 } else {
@@ -143,6 +145,7 @@ impl Glyphs<'_> {
                         &base_clone,
                         &base_clone,
                         clamp_upper,
+                        prev_was_tall_span,
                         depth + 1,
                     )?
                 };
@@ -176,7 +179,9 @@ impl Glyphs<'_> {
             children.push((glyph, at, 0));
             if consumed_span {
                 last_non_prime_base = None;
+                prev_was_tall_span = true;
             } else if !is_script_attachment {
+                prev_was_tall_span = false;
                 if super::super::units::is_prime_script_base(node) && has_ink {
                     last_non_prime_base = Some(pushed_idx);
                 } else if !matches!(node, Node::Char(c) if super::super::units::is_prime_char(*c)) {
@@ -298,7 +303,7 @@ impl Glyphs<'_> {
         base: &Glyph,
         depth: usize,
     ) -> Result<Glyph> {
-        self.scripts_with_bases(upper, lower, size, base, base, false, depth)
+        self.scripts_with_bases(upper, lower, size, base, base, false, false, depth)
     }
     #[allow(clippy::too_many_arguments)]
     fn scripts_with_bases(
@@ -309,6 +314,7 @@ impl Glyphs<'_> {
         upper_base: &Glyph,
         lower_base: &Glyph,
         clamp_upper: bool,
+        clamp_tall_inset: bool,
         depth: usize,
     ) -> Result<Glyph> {
         let mut advance: f32 = 0.;
@@ -326,14 +332,14 @@ impl Glyphs<'_> {
                     } else {
                         upper_base.mask.height()
                     };
-                let inset = if self.tall_delimiters {
+                let inset = if self.tall_delimiters && clamp_tall_inset {
                     (upper_height as f32 * 0.40).min(size * 0.32)
                 } else {
                     upper_height as f32 * 0.40
                 };
                 upper_base.top + inset.round() as i32 - glyph.bottom()
             } else {
-                let inset = if self.tall_delimiters {
+                let inset = if self.tall_delimiters && clamp_tall_inset {
                     (lower_base.mask.height() as f32 * 0.12).min(size * 0.14)
                 } else {
                     lower_base.mask.height() as f32 * 0.12
