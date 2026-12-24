@@ -26,6 +26,9 @@
 ### 电路图与标注排版
 
 - **CircuiTikZ 支路 `node[midway]` 与垂直向外锚定**：支持在 `to[open]`、`to[R]`、`to[C]`、`to[L]` 等非 `short` 元件支路后紧跟 `node[midway]`（及方位锚点）而不导致整块电路解析失败；为 `node[above]`/`node[below]`（含 `above left`/`above right`/`below left`/`below right`）与水平/缓斜支路标签（`l=`/`a=`/`v=`/`i=`）引入垂直向外锚定（底边/顶边朝远离导线或元件方向生长），避免高分式与双层下标压线穿板，并通过 `LayoutVersion::Fine29` 隔离旧版已保存电路精调稿。
+### 函数图与几何图形
+
+- **CircuiTikZ `plot coordinates`、`rectangle` 与 `circle`**：在非 `[flowchart]` 的 `circuitikz` 环境中支持 `\draw plot coordinates { (x1,y1) (x2,y2) ... };`（2–128 点、绝对值不超过 1000、每图最多 16 条曲线或圆）、`(x1,y1) rectangle (x2,y2)` 矩形路径与 `(cx,cy) circle (r)` / `circle[radius=r]` 圆形路径（半径 `0.05`–`500`、圆周极值不超过 1000、64 段闭合折线且当前点留在圆心），并通过 `LayoutVersion::Fine29` 隔离旧版已保存电路精调稿。
 
 ## v1.28.0 (2026-12-22)
 

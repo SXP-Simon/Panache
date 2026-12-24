@@ -188,6 +188,106 @@ fn invalid_or_over_budget_plots_reject_the_whole_drawing() {
 }
 
 #[test]
+fn plot_coordinates_rectangle_and_circle_parse_with_strict_bounds() {
+    use circuit::Point;
+    let diagram = circuit::parse(&env(r"\draw[thick] plot coordinates {
+            % measured points
+            (0,0) (1,0.5) (2,2.5) (3,4)
+        };
+        \draw (0,0) rectangle (2,1.5) node[above right]{$B$};
+        \draw (1,1) circle (0.75) node[above]{$O$};
+        \draw (2,-1) circle % inline comment
+            [radius = 1.2];"))
+    .unwrap();
+    assert_eq!(diagram.plots.len(), 3);
+    assert_eq!(
+        diagram.plots[0],
+        [Point(0., 0.), Point(1., 0.5), Point(2., 2.5), Point(3., 4.)]
+    );
+    assert_eq!(diagram.plots[1].len(), 65);
+    assert_eq!(diagram.plots[1].first(), diagram.plots[1].last());
+    assert_eq!(diagram.plots[2].len(), 65);
+    assert_eq!(diagram.plots[2].first(), diagram.plots[2].last());
+    assert_eq!(diagram.segments.len(), 4);
+    assert_eq!(
+        diagram
+            .segments
+            .iter()
+            .map(|s| (s.start, s.end))
+            .collect::<Vec<_>>(),
+        [
+            (Point(0., 0.), Point(2., 0.)),
+            (Point(2., 0.), Point(2., 1.5)),
+            (Point(2., 1.5), Point(0., 1.5)),
+            (Point(0., 1.5), Point(0., 0.)),
+        ]
+    );
+    assert_eq!(diagram.decorations[0].point, Point(2., 1.5));
+    assert_eq!(diagram.decorations[1].point, Point(1., 1.));
+
+    // Valid budgets: 16 plots/circles total, 128 coordinate points, 32 rectangles (= 128 segments).
+    let pts_128 = (0..128)
+        .map(|i| format!("({i},{})", i % 5))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(circuit::parse(&env(&format!(r"\draw plot coordinates {{ {pts_128} }};"))).is_some());
+    assert!(circuit::parse(&env(&r"\draw (0,0) circle (0.5);".repeat(16))).is_some());
+    assert!(circuit::parse(&env(&r"\draw (0,0) circle (0.5);".repeat(17))).is_none());
+    assert!(circuit::parse(&env(&r"\draw (0,0) rectangle (1,1);".repeat(32))).is_some());
+    assert!(circuit::parse(&env(&r"\draw (0,0) rectangle (1,1);".repeat(33))).is_none());
+    // Existing domain= cap remains 8 regardless of order, while total plots can reach 16.
+    let domain_first = format!(
+        "{}{}",
+        r"\draw[domain=0:1] plot (\x,{3});".repeat(8),
+        r"\draw (0,0) circle (0.5);".repeat(8)
+    );
+    let circles_first = format!(
+        "{}{}",
+        r"\draw (0,0) circle (0.5);".repeat(8),
+        r"\draw[domain=0:1] plot (\x,{3});".repeat(8)
+    );
+    let too_many_domain = format!(
+        "{}{}",
+        r"\draw (0,0) circle (0.5);".repeat(2),
+        r"\draw[domain=0:1] plot (\x,{3});".repeat(9)
+    );
+    assert!(circuit::parse(&env(&domain_first)).is_some());
+    assert!(circuit::parse(&env(&circles_first)).is_some());
+    assert!(circuit::parse(&env(&too_many_domain)).is_none());
+
+    // Rejections: flowchart, arrows, degenerate shapes, out-of-range values, bad syntax.
+    let pts_129 = (0..129)
+        .map(|i| format!("({i},0)"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    for invalid in [
+        r"\draw plot coordinates { (0,0) };".to_owned(),
+        format!(r"\draw plot coordinates {{ {pts_129} }};"),
+        r"\draw[->] plot coordinates { (0,0) (1,1) };".to_owned(),
+        r"\draw plot coordinates { (0,0) junk (1,1) };".to_owned(),
+        r"\draw plot coordinates { (0,0) (1001,0) };".to_owned(),
+        r"\draw plot coordinates { (0,0) (1e2,0) };".to_owned(),
+        r"\draw (0,0) rectangle (0,2);".to_owned(),
+        r"\draw (0,0) rectangle (2,0);".to_owned(),
+        r"\draw[->] (0,0) rectangle (2,2);".to_owned(),
+        r"\draw (0,0) circle (0.04);".to_owned(),
+        r"\draw (0,0) circle (-1);".to_owned(),
+        r"\draw (0,0) circle (501);".to_owned(),
+        r"\draw (999,0) circle (2);".to_owned(),
+        r"\draw (0,0) circle (1cm);".to_owned(),
+        r"\draw (0,0) circle[radius=1,foo];".to_owned(),
+        r"\draw[->] (0,0) circle (1);".to_owned(),
+        r"[flowchart]\draw plot coordinates { (0,0) (1,1) };".to_owned(),
+        r"[flowchart]\draw (0,0) rectangle (2,2);".to_owned(),
+        r"[flowchart]\draw (0,0) circle (1);".to_owned(),
+    ] {
+        assert!(circuit::parse(&env(&invalid)).is_none(), "{invalid}");
+    }
+    let nodes = text::parse(&env(r"\draw (0,0) circle (1cm);"));
+    assert!(!matches!(nodes.as_slice(), [Node::Circuit(_)]));
+}
+
+#[test]
 fn elementary_functions_and_dashed_paths_sample_and_preserve_poles() {
     use circuit::{DashStyle, Point};
     let graph = circuit::parse(&env(r"\draw[domain=-pi:pi] plot (\x,{sin(\x)});

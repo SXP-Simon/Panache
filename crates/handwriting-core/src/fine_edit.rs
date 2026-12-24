@@ -175,7 +175,7 @@ impl Adjustments {
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 // Fine29 adds handwritten contour/surface integrals, classical analysis/cardinal, geometry, morphism, and diagonal ellipsis glyphs.
-// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, named nodes, midway nodes on non-short branches, and outward horizontal/node labels), MathPen symbol, structured math, and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
+// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, named nodes, midway nodes on non-short branches, outward horizontal/node labels, plot coordinates, rectangles, and circles), MathPen symbol, structured math, and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -336,26 +336,31 @@ impl LayoutVersion {
         {
             edition = edition.with_feature(Self::Fine30);
         }
-        let may_have_diagram = text.contains(crate::text::circuit::BEGIN)
-            && (text.contains("ammeter")
-                || text.contains("voltmeter")
-                || text.contains("ellipse")
-                || text.contains("plot")
-                || text.contains("dashed")
-                || text.contains("vR")
-                || text.contains("vC")
-                || text.contains("cV")
-                || text.contains("cI")
-                || text.contains("cvsource")
-                || text.contains("cisource")
-                || text.contains("variable ")
-                || text.contains("controlled ")
-                || text.contains("\\node")
-                || (text.contains("node") && text.contains('('))
-                || text.contains("midway")
-                || text.contains("above")
-                || text.contains("below")
-                || text.contains('='));
+        let may_have_shapes = text.contains(crate::text::circuit::BEGIN)
+            && (text.contains("coordinates")
+                || text.contains("rectangle")
+                || text.contains("circle"));
+        let may_have_diagram = may_have_shapes
+            || (text.contains(crate::text::circuit::BEGIN)
+                && (text.contains("ammeter")
+                    || text.contains("voltmeter")
+                    || text.contains("ellipse")
+                    || text.contains("plot")
+                    || text.contains("dashed")
+                    || text.contains("vR")
+                    || text.contains("vC")
+                    || text.contains("cV")
+                    || text.contains("cI")
+                    || text.contains("cvsource")
+                    || text.contains("cisource")
+                    || text.contains("variable ")
+                    || text.contains("controlled ")
+                    || text.contains("\\node")
+                    || (text.contains("node") && text.contains('('))
+                    || text.contains("midway")
+                    || text.contains("above")
+                    || text.contains("below")
+                    || text.contains('=')));
         let check_descender = may_have_descender_superscript(text);
         let may_have_prime_script = (text.contains(['\'', '′', '″', '‴', '⁗'])
             || escaped(&["0027", "2032", "2033", "2034", "2057"]))
@@ -377,6 +382,42 @@ impl LayoutVersion {
                 p.first_line_indent || p.monospaced,
             );
             let nodes = crate::text::parse(&prepared);
+            if may_have_shapes {
+                fn count_circuits(nodes: &[crate::text::Node]) -> usize {
+                    use crate::text::Node;
+                    nodes
+                        .iter()
+                        .map(|n| match n {
+                            Node::Circuit(_) => 1,
+                            Node::Table(t) => {
+                                t.rows.iter().flatten().map(|c| count_circuits(c)).sum()
+                            }
+                            Node::Fraction(a, b) | Node::Radical(a, b) => {
+                                count_circuits(a) + count_circuits(b)
+                            }
+                            Node::Accent(body, _) | Node::Boxed { body, .. } => {
+                                count_circuits(body)
+                            }
+                            Node::Scripts { upper, lower } => {
+                                count_circuits(upper) + count_circuits(lower)
+                            }
+                            Node::Arrow(a) => count_circuits(&a.above) + count_circuits(&a.below),
+                            Node::Stack { base, above, below } => {
+                                count_circuits(base) + count_circuits(above) + count_circuits(below)
+                            }
+                            _ => 0,
+                        })
+                        .sum()
+                }
+                let legacy = crate::text::parse_with_literal_frames(
+                    &prepared,
+                    crate::text::circuit::LabelSyntax::Combined,
+                    crate::text::SlashScripts::Symmetric,
+                );
+                if count_circuits(&nodes) > count_circuits(&legacy) {
+                    edition = edition.with_feature(Self::Fine30);
+                }
+            }
             if may_have_prime_script && contains_prime_script(&nodes) {
                 edition = edition.with_feature(Self::Fine30);
             }
@@ -1095,6 +1136,90 @@ mod layout_version_tests {
                 glyphs: vec![],
             });
             assert!(LayoutVersion::for_document(text, &loose) == old);
+        }
+    }
+
+    #[test]
+    fn plot_coordinates_and_shapes_select_fine30_and_preserve_saved_keys() {
+        use LayoutVersion::*;
+        let p = Parameters::default();
+        let coords =
+            r"\begin{circuitikz}\draw plot coordinates { (0,0) (1,1.5) (2,1) };\end{circuitikz}";
+        let rect = r"\begin{circuitikz}\draw (0,0) rectangle (3,2);\end{circuitikz}";
+        let circ = r"\begin{circuitikz}\draw (0,0) circle (1.5);\end{circuitikz}";
+        let circ_opt = r"\begin{circuitikz}\draw (0,0) circle[radius=1.5];\end{circuitikz}";
+        for text in [coords, rect, circ, circ_opt] {
+            assert!(LayoutVersion::for_document(text, &p) == Fine30, "{text}");
+            let loose = Parameters {
+                math_writing_style: crate::MathWritingStyle::Loose,
+                ..Parameters::default()
+            };
+            assert!(
+                LayoutVersion::for_document(text, &loose) == Fine30,
+                "loose {text}"
+            );
+        }
+        // Bare parabola keeps Fine27; parabola with node[above] upgrades to Fine30 for outward label anchoring.
+        let bare_parabola = r"\begin{circuitikz}
+\draw[domain=-2:2] plot (\x,{\x^2-1});
+\end{circuitikz}";
+        let parabola = r"\begin{circuitikz}
+\draw[->] (-3,0) -- (3,0) node[right]{x};
+\draw[->] (0,-2) -- (0,4) node[above]{y};
+\draw[domain=-2:2] plot (\x,{\x^2-1});
+\end{circuitikz}";
+        let flowchart_ellipse = r"\begin{circuitikz}[flowchart]
+\draw (0,0) node[ellipse]{Start};
+\draw (0,-2) node[rectangle]{Step};
+\end{circuitikz}";
+        let flowchart_circle = r"\begin{circuitikz}[flowchart]
+\draw (0,0) node[circle]{A};
+\draw (0,-2) node[rectangle]{B};
+\end{circuitikz}";
+        let unsupported_plot = r"\begin{circuitikz}
+\draw[->] (-3,0) -- (3,0);
+\draw[domain=-2:2] plot (\x,{1/\x});
+\end{circuitikz}";
+        assert!(LayoutVersion::for_document(bare_parabola, &p) == Fine27);
+        assert!(LayoutVersion::for_document(parabola, &p) == Fine30);
+        assert!(LayoutVersion::for_document(flowchart_ellipse, &p) == Fine24);
+        assert!(LayoutVersion::for_document(flowchart_circle, &p) == Fine11);
+        assert!(LayoutVersion::for_document(unsupported_plot, &p) == Fine11);
+
+        for snippet in [
+            "⇌⇋",
+            r"\begin{circuitikz}\draw (0,0) to[voltmeter] (2,0);\end{circuitikz}",
+            flowchart_ellipse,
+            "κϰ",
+            "∂ℏ∇",
+            bare_parabola,
+            parabola,
+        ] {
+            assert!(LayoutVersion::for_document(&format!("{coords}\n{snippet}"), &p) == Fine30);
+            assert!(LayoutVersion::for_document(&format!("{snippet}\n{coords}"), &p) == Fine30);
+        }
+        let mut neat = Parameters {
+            fine_edit: true,
+            ..Parameters::default()
+        };
+        for old in [Fine11, Fine27, Fine28, Fine29] {
+            neat.fine_edits = Some(Adjustments {
+                key: layout_key(circ, &neat, old.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(circ, &neat) == old);
+        }
+        let mut loose = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Parameters::default()
+        };
+        for old in [Fine19, Fine27, Fine28, Fine29] {
+            loose.fine_edits = Some(Adjustments {
+                key: layout_key(rect, &loose, old.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(rect, &loose) == old);
         }
     }
 

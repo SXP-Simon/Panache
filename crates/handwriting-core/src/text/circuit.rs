@@ -84,6 +84,7 @@ struct Parser<'a> {
     current: Point,
     relative: Point,
     rp: bool,
+    domain_plots: usize,
     label_syntax: LabelSyntax,
 }
 impl<'a> Parser<'a> {
@@ -367,7 +368,8 @@ impl<'a> Parser<'a> {
                 if let Some(domain) = domain {
                     if end_arrow
                         || self.circuit.flowchart
-                        || self.circuit.plots.len() >= 8
+                        || self.domain_plots >= 8
+                        || self.circuit.plots.len() >= 16
                         || !self.eat("plot")
                     {
                         return None;
@@ -376,6 +378,7 @@ impl<'a> Parser<'a> {
                     let (points, is_elementary) = plot::sample(domain, &coordinates)?;
                     self.circuit.plots.push(points);
                     self.circuit.plot_dashes.push(plot_dash);
+                    self.domain_plots += 1;
                     if is_elementary || plot_dash.is_dashed() || options.len() > 1 {
                         self.circuit.elementary_plots = true;
                     }
@@ -408,6 +411,21 @@ impl<'a> Parser<'a> {
                 }
             }
         }
+        if self.eat("plot") {
+            if self.label_syntax != LabelSyntax::ExtendedCircuit
+                || self.circuit.flowchart
+                || end_arrow
+                || dash.is_dashed()
+                || self.circuit.plots.len() >= 16
+                || !self.eat("coordinates")
+            {
+                return None;
+            }
+            let body = self.group('{', '}')?;
+            self.circuit.plots.push(plot::coordinates(&body)?);
+            self.circuit.plot_dashes.push(DashStyle::Solid);
+            return self.eat(";").then_some(());
+        }
         self.current = self.point()?;
         let first = self.current;
         let mut path_midpoint = None;
@@ -435,6 +453,55 @@ impl<'a> Parser<'a> {
             if self.eat("node") {
                 self.node(path_midpoint)?;
                 continue;
+            }
+            if self.label_syntax == LabelSyntax::ExtendedCircuit && !self.circuit.flowchart {
+                if self.eat("rectangle") {
+                    if end_arrow || self.circuit.segments.len() + 4 > 128 {
+                        return None;
+                    }
+                    let start_pt = self.current;
+                    let end = self.point()?;
+                    if (end.0 - start_pt.0).abs() <= 1e-4 || (end.1 - start_pt.1).abs() <= 1e-4 {
+                        return None;
+                    }
+                    let corners = [
+                        Point(end.0, start_pt.1),
+                        end,
+                        Point(start_pt.0, end.1),
+                        start_pt,
+                    ];
+                    for corner in corners {
+                        self.segment(Component::wire(), corner)?;
+                    }
+                    self.current = end;
+                    path_midpoint = None;
+                    continue;
+                }
+                if self.eat("circle") {
+                    if end_arrow || dash.is_dashed() || self.circuit.plots.len() >= 16 {
+                        return None;
+                    }
+                    self.space();
+                    let raw_radius = if self.source[self.at..].starts_with('[') {
+                        let options = self.group('[', ']')?;
+                        let items = split_options(&options)?;
+                        let [item] = items.as_slice() else {
+                            return None;
+                        };
+                        let (key, value) = item.split_once('=')?;
+                        if key.trim() != "radius" {
+                            return None;
+                        }
+                        value.trim().to_owned()
+                    } else {
+                        self.group('(', ')')?
+                    };
+                    let radius = plot::decimal(raw_radius.trim())?;
+                    self.circuit.plots.push(plot::circle(self.current, radius)?);
+                    self.circuit.plot_dashes.push(DashStyle::Solid);
+                    path_midpoint = None;
+                    continue;
+                }
             }
             let (component, route) = if self.eat("--") {
                 (Component::wire(), Route::Direct)
@@ -508,6 +575,7 @@ fn parse_with_label_syntax(source: &str, label_syntax: LabelSyntax) -> Option<Ci
         current: Point(0., 0.),
         relative: Point(0., 0.),
         rp: false,
+        domain_plots: 0,
         label_syntax,
     };
     p.space();
