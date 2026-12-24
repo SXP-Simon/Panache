@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 handwriting-core = { workspace = true, features = ["local-fonts"] }
+panache-ai = { workspace = true }
 axum = { workspace = true, features = ["multipart", "ws"] }
 serde.workspace = true
 tokio = { workspace = true, features = ["fs", "sync", "time"] }
