@@ -574,10 +574,7 @@ mod tests {
             let b = disabled
                 .unit(&[crate::text::Node::Char(c)], 40., 0)
                 .unwrap();
-            assert_ne!(
-                a.mask, b.mask,
-                "{c} should toggle with written_fine30"
-            );
+            assert_ne!(a.mask, b.mask, "{c} should toggle with written_fine30");
         }
     }
 }

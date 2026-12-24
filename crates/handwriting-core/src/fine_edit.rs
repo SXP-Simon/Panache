@@ -1096,8 +1096,7 @@ mod layout_version_tests {
         assert!(LayoutVersion::for_document("指数 ½，正文 a/b", &p) == LayoutVersion::Fine21);
         assert!(LayoutVersion::for_document("m/s²", &p) == LayoutVersion::Fine21);
         assert!(
-            LayoutVersion::for_document("输入/输出", &p).slash_scripts()
-                == SlashScripts::Symmetric
+            LayoutVersion::for_document("输入/输出", &p).slash_scripts() == SlashScripts::Symmetric
         );
         for nested in [
             r#"⟦ matrix: "\u8f93\u5165\u002f\u8f93\u51fa" ; "a" ⟧"#,

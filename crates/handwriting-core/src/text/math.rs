@@ -267,8 +267,7 @@ fn symmetric_slash_fraction(
     }
     let (denominator, end) = symmetric_operand(chars, pairs, slash + 1)?;
     if (chars.get(start) != Some(&'(') && numerator.iter().any(|&c| is_cjk_ideograph(c)))
-        || (chars.get(slash + 1) != Some(&'(')
-            && denominator.iter().any(|&c| is_cjk_ideograph(c)))
+        || (chars.get(slash + 1) != Some(&'(') && denominator.iter().any(|&c| is_cjk_ideograph(c)))
     {
         return None;
     }
