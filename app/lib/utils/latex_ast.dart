@@ -144,16 +144,171 @@ String renderLatexNode(
 
 typedef _Child = String Function(GreenNode?, [String?]);
 
-// Match the same unspaced operands as the Rust slash parser. For a bare TeX
-// command the neighboring structured operand may still be in source notation.
+// Match the same unspaced operands as crates/handwriting-core/src/text/math.rs
+// (slash_fraction). For a bare TeX command, neighboring structured operands
+// may still be in source notation; _bigOperatorChars and _rustParsesAsSingle*
+// keep AST prefix functions and big operators aligned with the Rust parser.
 const _operandChars = r'\p{L}\p{N}.%⁺⁻⁼⁽⁾₊₋₌₍₎';
+const _bigOperatorChars = '∑∏∐∫∬∭∮∯∰∲∳⋀⋁⋂⋃⨀⨁⨂⨄⨆';
 final _afterCompactSlash = RegExp('(?<=[$_operandChars)}]/)', unicode: true);
 final _beforeCompactSlash = RegExp(
-  '/(?:[$_operandChars(√∛∜]|'
+  '/(?:[$_operandChars(√∛∜$_bigOperatorChars]|'
   r'\\(?:[dt]?frac|sqrt)(?![A-Za-z]))',
   unicode: true,
 );
 final _afterDenominator = RegExp('(?<=/[$_operandChars]*)', unicode: true);
+final _singleOperandToken = RegExp('^[$_operandChars]+\$', unicode: true);
+final _leadingOperandToken = RegExp('[$_operandChars]+', unicode: true);
+final _trailingOperandChar = RegExp('[$_operandChars]\$', unicode: true);
+final _leadingOperandChar = RegExp('^[$_operandChars]', unicode: true);
+final _scriptCharToken = RegExp(
+  '[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱˣʸᵏᵐ₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓᵧ]',
+);
+final _validCloseSuffixStart = RegExp(
+  r'^[\^_′″‴⁗°\u0300-\u0332\u20d7⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱˣʸᵏᵐ₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓᵧ]',
+);
+
+const _openToClose = {'(': ')', '[': ']', '{': '}', '⟨': '⟩'};
+const _closeSet = {')', ']', '}', '⟩'};
+const _scopeBinderNames = {
+  'lim',
+  'liminf',
+  'limsup',
+  'injlim',
+  'projlim',
+  'varliminf',
+  'varlimsup',
+  'varinjlim',
+  'varprojlim',
+  'max',
+  'min',
+  'sup',
+  'inf',
+  'argmax',
+  'argmin',
+  'esssup',
+  'essinf',
+};
+
+int _skipStructuredBlock(String text, int start) {
+  var depth = 1;
+  var quoted = false;
+  var escaped = false;
+  for (var i = start + 1; i < text.length; i++) {
+    final ch = text[i];
+    if (quoted) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch == r'\') {
+        escaped = true;
+      } else if (ch == '"') {
+        quoted = false;
+      }
+      continue;
+    }
+    if (ch == '"') {
+      quoted = true;
+      continue;
+    }
+    if (ch == '⟦') {
+      depth++;
+    } else if (ch == '⟧') {
+      if (--depth == 0) return i + 1;
+    }
+  }
+  return -1;
+}
+
+bool _advanceBrackets(String text, List<String> stack) {
+  for (var i = 0; i < text.length; i++) {
+    final ch = text[i];
+    if (ch == '⟦') {
+      final after = _skipStructuredBlock(text, i);
+      if (after == -1) return false;
+      i = after - 1;
+      continue;
+    }
+    final expected = _openToClose[ch];
+    if (expected != null) {
+      stack.add(expected);
+    } else if (_closeSet.contains(ch)) {
+      if (stack.isEmpty || stack.removeLast() != ch) return false;
+    }
+  }
+  return true;
+}
+
+bool _hasBalancedBrackets(String text) {
+  final stack = <String>[];
+  return _advanceBrackets(text, stack) && stack.isEmpty;
+}
+
+int _matchingCloseIndex(String text, int openIndex) {
+  if (openIndex < 0 || openIndex >= text.length) return -1;
+  final firstClose = _openToClose[text[openIndex]];
+  if (firstClose == null) return -1;
+  final stack = <String>[firstClose];
+  for (var i = openIndex + 1; i < text.length; i++) {
+    final ch = text[i];
+    if (ch == '⟦') {
+      final after = _skipStructuredBlock(text, i);
+      if (after == -1) return -1;
+      i = after - 1;
+      continue;
+    }
+    final expected = _openToClose[ch];
+    if (expected != null) {
+      stack.add(expected);
+    } else if (_closeSet.contains(ch)) {
+      if (stack.isEmpty || stack.removeLast() != ch) return -1;
+      if (stack.isEmpty) return i;
+    }
+  }
+  return -1;
+}
+
+bool _isSingleParenGroup(String value) =>
+    value.startsWith('(') &&
+    _matchingCloseIndex(value, 0) == value.length - 1 &&
+    _hasBalancedBrackets(value);
+
+bool _containsVulgarFraction(String value) =>
+    _fractions.values.any(value.contains);
+
+bool _rustParsesAsSingleNumerator(String value) =>
+    (!_containsVulgarFraction(value) && _singleOperandToken.hasMatch(value)) ||
+    _isSingleParenGroup(value);
+
+bool _rustParsesAsSingleDenominator(String value) {
+  if (value.isEmpty || _containsVulgarFraction(value)) return false;
+  if (_isSingleParenGroup(value)) return true;
+  final head = _leadingOperandToken.matchAsPrefix(value);
+  if (head == null) return false;
+  var end = head.end;
+  if (end < value.length && value[end] == '(') {
+    final close = _matchingCloseIndex(value, end);
+    if (close == -1) return false;
+    end = close + 1;
+  }
+  while (end < value.length) {
+    if (_scriptCharToken.matchAsPrefix(value, end) != null) {
+      end += 1;
+    } else if ((value[end] == '^' || value[end] == '_') &&
+        end + 1 < value.length &&
+        (value[end + 1] == '(' || value[end + 1] == '{')) {
+      final close = _matchingCloseIndex(value, end + 1);
+      if (close == -1) return false;
+      end = close + 1;
+    } else {
+      break;
+    }
+  }
+  return end == value.length;
+}
+
+bool _closesItemSuffixValid(String suffix) =>
+    suffix.isEmpty ||
+    (_validCloseSuffixStart.hasMatch(suffix) && _hasBalancedBrackets(suffix));
 
 String groupDivisionOperand(String source, int start, int end, String value) {
   if (_afterCompactSlash.matchAsPrefix(source, start) != null) {
@@ -170,6 +325,118 @@ String groupDivisionOperand(String source, int start, int end, String value) {
   return needsBoundary && _afterDenominator.matchAsPrefix(source, start) != null
       ? ' $operand'
       : operand;
+}
+
+GreenNode? _unwrapOperandNode(GreenNode? node) {
+  var current = node;
+  while (current != null) {
+    if (current is EquationRowNode && current.children.length == 1) {
+      current = current.children.single;
+    } else if (current is StyleNode && current.children.length == 1) {
+      current = current.children.single;
+    } else {
+      break;
+    }
+  }
+  return current;
+}
+
+GreenNode? _lastMeaningfulNode(GreenNode? node) {
+  final current = _unwrapOperandNode(node);
+  if (current is EquationRowNode) {
+    for (var i = current.children.length - 1; i >= 0; i--) {
+      final item = current.children[i];
+      if (item is SpaceNode && (item.alignerOrSpacer || item.width.value <= 0)) {
+        continue;
+      }
+      return _lastMeaningfulNode(item);
+    }
+    return null;
+  }
+  if (current is StyleNode) {
+    for (var i = current.children.length - 1; i >= 0; i--) {
+      final item = current.children[i];
+      if (item is SpaceNode && (item.alignerOrSpacer || item.width.value <= 0)) {
+        continue;
+      }
+      return _lastMeaningfulNode(item);
+    }
+    return null;
+  }
+  return current;
+}
+
+bool _isFunctionNode(GreenNode? node) =>
+    _unwrapOperandNode(node) is FunctionNode;
+
+bool _isPrefixOperatorNode(GreenNode? node) {
+  final unwrapped = _unwrapOperandNode(node);
+  return unwrapped is FunctionNode || unwrapped is NaryOperatorNode;
+}
+
+String _functionBaseName(GreenNode? node, _Child child) {
+  var current = _unwrapOperandNode(node);
+  while (current != null) {
+    if (current is MultiscriptsNode) {
+      current = _unwrapOperandNode(current.base);
+    } else if (current is UnderNode) {
+      current = _unwrapOperandNode(current.base);
+    } else if (current is OverNode) {
+      current = _unwrapOperandNode(current.base);
+    } else {
+      break;
+    }
+  }
+  return child(current).replaceAll(RegExp(r'\s+'), '');
+}
+
+({String prefix, GreenNode? tailNode, String tailValue}) _splitScopeBinder(
+  GreenNode? node,
+  String fullValue,
+  _Child child,
+) {
+  final unwrapped = _unwrapOperandNode(node);
+  if (unwrapped is NaryOperatorNode) {
+    final head =
+        '${_symbol(unwrapped.operator)}${_scripts(unwrapped.lowerLimit, unwrapped.upperLimit, child)}';
+    if (fullValue.startsWith(head) && fullValue.length > head.length) {
+      final inner = _splitScopeBinder(
+        unwrapped.naryand,
+        fullValue.substring(head.length),
+        child,
+      );
+      return (
+        prefix: '$head${inner.prefix}',
+        tailNode: inner.tailNode,
+        tailValue: inner.tailValue,
+      );
+    }
+  }
+  if (unwrapped is FunctionNode &&
+      _scopeBinderNames.contains(
+        _functionBaseName(unwrapped.functionName, child),
+      )) {
+    final name = child(unwrapped.functionName);
+    final rawArg = child(unwrapped.argument);
+    if (rawArg.isNotEmpty) {
+      final first = unwrapped.argument.children.firstOrNull;
+      final noSpace = first is! FracNode && RegExp(r'^[\s([{]').hasMatch(rawArg);
+      final head = noSpace ? name : '$name ';
+      if (fullValue.startsWith(head) && fullValue.length > head.length) {
+        final inner = _splitScopeBinder(
+          unwrapped.argument,
+          fullValue.substring(head.length),
+          child,
+        );
+        return (
+          prefix: '$head${inner.prefix}',
+          tailNode: inner.tailNode,
+          tailValue: inner.tailValue,
+        );
+      }
+    }
+  }
+  return (prefix: '', tailNode: unwrapped, tailValue: fullValue);
 }
 
 bool _structuredOperand(GreenNode? node, String value) => switch (node) {
@@ -189,23 +456,167 @@ bool _structuredOperand(GreenNode? node, String value) => switch (node) {
   _ => false,
 };
 
+void _groupSegmentSlice(
+  List<GreenNode?> items,
+  List<String> parts,
+  List<bool> coalesced,
+  int from,
+  int to,
+  _Child child,
+) {
+  var hasSlash = false;
+  var hasActive = false;
+  for (var k = from; k < to; k++) {
+    final part = parts[k];
+    if (part.isEmpty) continue;
+    if (part.contains('/')) hasSlash = true;
+    if (!hasActive &&
+        (_isPrefixOperatorNode(items[k]) ||
+            _structuredOperand(items[k], part))) {
+      hasActive = true;
+    }
+    if (hasSlash && hasActive) break;
+  }
+  if (!hasSlash || !hasActive) return;
+
+  final sourceBuf = StringBuffer();
+  for (var k = from; k < to; k++) {
+    sourceBuf.write(parts[k]);
+  }
+  var localSource = sourceBuf.toString();
+  var offset = 0;
+
+  for (var i = from; i < to; i++) {
+    final value = parts[i];
+    if (value.isEmpty) continue;
+    final start = offset;
+    final end = start + value.length;
+    final node = items[i];
+    final isPrefixOp = _isPrefixOperatorNode(node);
+    if (!isPrefixOp && !_structuredOperand(node, value)) {
+      offset = end;
+      continue;
+    }
+
+    var updated = value;
+    if (!isPrefixOp) {
+      updated = groupDivisionOperand(localSource, start, end, value);
+    } else if (_hasBalancedBrackets(value)) {
+      if (_afterCompactSlash.matchAsPrefix(localSource, start) != null) {
+        updated = _rustParsesAsSingleDenominator(value) ? value : '($value)';
+      } else {
+        var operand = value;
+        if (_beforeCompactSlash.matchAsPrefix(localSource, end) != null) {
+          final split = _splitScopeBinder(node, value, child);
+          if (split.prefix.isNotEmpty && split.tailValue.isNotEmpty) {
+            final lastTail = _lastMeaningfulNode(split.tailNode);
+            final tailIsStructured =
+                _structuredOperand(split.tailNode, split.tailValue) ||
+                lastTail is FracNode ||
+                lastTail is SqrtNode;
+            final tailIsPrefixOp =
+                _isPrefixOperatorNode(split.tailNode) ||
+                _isPrefixOperatorNode(lastTail) ||
+                coalesced[i];
+            final scriptTokenCollision =
+                _trailingOperandChar.hasMatch(split.prefix) &&
+                _leadingOperandChar.hasMatch(split.tailValue);
+            final wrapTail =
+                scriptTokenCollision ||
+                (tailIsStructured && !_isSingleParenGroup(split.tailValue)) ||
+                (tailIsPrefixOp &&
+                    !_rustParsesAsSingleNumerator(split.tailValue));
+            operand = wrapTail ? '${split.prefix}(${split.tailValue})' : value;
+          } else {
+            operand = _rustParsesAsSingleNumerator(value) ? value : '($value)';
+          }
+        }
+        final afterNonEmptyDenominator =
+            start > 0 &&
+            localSource[start - 1] != '/' &&
+            _afterDenominator.matchAsPrefix(localSource, start) != null;
+        final needsSpace =
+            afterNonEmptyDenominator &&
+            (_isFunctionNode(node) || operand.startsWith('('));
+        updated = needsSpace ? ' $operand' : operand;
+      }
+    }
+
+    if (updated != value) {
+      parts[i] = updated;
+      localSource =
+          '${localSource.substring(0, start)}$updated${localSource.substring(end)}';
+      offset = start + updated.length;
+    } else {
+      offset = end;
+    }
+  }
+}
+
 List<String> _rowParts(List<GreenNode?> items, _Child child) {
   final parts = items.map(child).toList();
   if (!parts.any((part) => part.contains('/'))) return parts;
+  final coalesced = List<bool>.filled(items.length, false);
   // Alignment markers are invisible here but split independent cells.
-  final spans = [
-    for (var i = 0; i < items.length; i++)
-      if (items[i] case SpaceNode(alignerOrSpacer: true)) ' ' else parts[i],
-  ];
-  final source = spans.join();
-  var offset = 0;
-  for (var i = 0; i < parts.length; i++) {
-    final value = parts[i];
-    final end = offset + spans[i].length;
-    if (_structuredOperand(items[i], value)) {
-      parts[i] = groupDivisionOperand(source, offset, end, value);
+  var segStart = 0;
+  for (var idx = 0; idx <= items.length; idx++) {
+    final isSplit =
+        idx == items.length ||
+        (items[idx] is SpaceNode && (items[idx] as SpaceNode).alignerOrSpacer);
+    if (!isSplit) continue;
+    final segEnd = idx;
+    if (segStart < segEnd) {
+      for (var i = segEnd - 1; i >= segStart; i--) {
+        if (!_isPrefixOperatorNode(items[i]) || parts[i].isEmpty) continue;
+        final stack = <String>[];
+        if (!_advanceBrackets(parts[i], stack) || stack.isEmpty) continue;
+        var closeIdx = -1;
+        for (var j = i + 1; j < segEnd && closeIdx == -1; j++) {
+          final part = parts[j];
+          if (part.isEmpty) continue;
+          for (var k = 0; k < part.length; k++) {
+            final ch = part[k];
+            if (ch == '⟦') {
+              final after = _skipStructuredBlock(part, k);
+              if (after == -1) {
+                j = segEnd;
+                break;
+              }
+              k = after - 1;
+              continue;
+            }
+            final expected = _openToClose[ch];
+            if (expected != null) {
+              stack.add(expected);
+            } else if (_closeSet.contains(ch)) {
+              if (stack.isEmpty || stack.removeLast() != ch) {
+                j = segEnd;
+                break;
+              }
+              if (stack.isEmpty) {
+                if (_closesItemSuffixValid(part.substring(k + 1))) {
+                  closeIdx = j;
+                }
+                j = segEnd;
+                break;
+              }
+            }
+          }
+        }
+        if (closeIdx != -1) {
+          if (i + 1 < closeIdx) {
+            _groupSegmentSlice(items, parts, coalesced, i + 1, closeIdx, child);
+          }
+          parts[i] = parts.sublist(i, closeIdx + 1).join();
+          for (var m = i + 1; m <= closeIdx; m++) {
+            parts[m] = '';
+          }
+          coalesced[i] = true;
+        }
+      }
+      _groupSegmentSlice(items, parts, coalesced, segStart, segEnd, child);
     }
-    offset = end;
+    segStart = idx + 1;
   }
   return parts;
 }
