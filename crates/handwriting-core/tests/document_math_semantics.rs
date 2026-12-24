@@ -200,6 +200,13 @@ fn derivations_and_cases_keep_equation_rows() {
         text::parse(&import(&delimiter("{", "", &rows))),
         [table(TableKind::Cases, &[&["x+y=3", ""], &["x-y=1", ""]])]
     );
+    assert_eq!(
+        text::parse(&import(&delimiter("", "}", &rows))),
+        [table(
+            TableKind::RightCases,
+            &[&["x+y=3", ""], &["x-y=1", ""]]
+        )]
+    );
 }
 
 #[test]
