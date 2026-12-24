@@ -1,4 +1,5 @@
 import '../tex_packages/tex_package_syntax.dart';
+import 'derivative_latex.dart';
 import 'physics_latex.dart';
 import 'siunitx_latex.dart';
 
@@ -86,7 +87,19 @@ String? _zeroArgCourseMacro(String source, String name, int end) =>
     };
 
 String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) {
-  source = normalizePhysicsLatex(source);
+  final hasDerivative = hasDerivativeLatexCommand(source);
+  if (!(hasDerivative && tryNormalizeDerivativeLatex(source) == null)) {
+    if (hasActivePhysicsLatexCommand(source)) {
+      final afterPhysics = normalizePhysicsLatex(source);
+      if (afterPhysics != source) {
+        source = hasDerivative
+            ? normalizeDerivativeLatex(afterPhysics)
+            : afterPhysics;
+      }
+    } else if (hasDerivative) {
+      source = normalizeDerivativeLatex(source);
+    }
+  }
   final out = StringBuffer();
   var cursor = 0;
   while (cursor < source.length) {
