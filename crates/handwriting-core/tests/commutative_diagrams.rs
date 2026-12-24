@@ -1,10 +1,11 @@
 //! End-to-end rendering of commutative diagrams through the production page pipeline.
+#[path = "../examples/support/diagram_fonts.rs"]
+mod diagram_fonts;
 use handwriting_core::{
-    Cancellation, FontBook, Limits, MathWritingStyle, Parameters, RenderRequest, export, render,
+    Cancellation, Limits, MathWritingStyle, Parameters, RenderRequest, export, render,
     text::{self, Node},
 };
 use image::RgbaImage;
-use std::{fs, path::PathBuf};
 
 fn samples() -> Vec<(String, String)> {
     let cases: Vec<serde_json::Value> =
@@ -37,11 +38,7 @@ fn layout(width: u32, style: MathWritingStyle) -> Parameters {
 }
 
 fn pages(text: &str, font: &str, params: Parameters) -> Vec<RgbaImage> {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets");
-    let load = |name: &str| FontBook::load(&fs::read(dir.join(name)).unwrap());
-    let fonts =
-        FontBook::with_text_fallbacks(load(font).unwrap(), text, |name| load(name).map(Some))
-            .unwrap();
+    let fonts = diagram_fonts::for_text(font, text).unwrap();
     let request = RenderRequest {
         text: text.into(),
         fonts,

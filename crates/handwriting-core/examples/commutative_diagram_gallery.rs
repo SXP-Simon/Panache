@@ -1,7 +1,9 @@
 //! 交换图的真实引擎样张：斜向、跨格、弯曲、长标签、坐标投影与各种线型。
 //! Usage: commutative_diagram_gallery OUTPUT_DIR
+#[path = "support/diagram_fonts.rs"]
+mod diagram_fonts;
 use handwriting_core::{
-    Cancellation, FontBook, Limits, MathWritingStyle, Parameters, RenderRequest, export, render,
+    Cancellation, Limits, MathWritingStyle, Parameters, RenderRequest, export, render,
 };
 use std::{env, fs, path::PathBuf};
 
@@ -12,17 +14,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or("usage: commutative_diagram_gallery OUTPUT_DIR")?,
     );
     fs::create_dir_all(&output)?;
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets");
     let scenes: Vec<serde_json::Value> =
         serde_json::from_str(include_str!("../tests/fixtures/commutative-diagrams.json"))?;
     for scene in &scenes {
         let (Some(id), Some(text)) = (scene["id"].as_str(), scene["prepared"].as_str()) else {
             return Err("invalid fixture".into());
         };
-        let font = FontBook::load(&fs::read(dir.join("云烟体.ttf"))?)?;
-        let fonts = FontBook::with_text_fallbacks(font, text, |name| {
-            Ok(Some(FontBook::load(&fs::read(dir.join(name)).unwrap())?))
-        })?;
+        let fonts = diagram_fonts::for_text("云烟体.ttf", text)?;
         for (style, width) in [("neat", 1400), ("loose", 1400), ("narrow", 640)] {
             let request = RenderRequest {
                 text: text.into(),
