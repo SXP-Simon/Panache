@@ -748,7 +748,7 @@ mod tests {
     }
 
     #[test]
-    fn written_primes_flag_gates_fallback_and_loose_gesture_sequence() {
+    fn written_fine30_flag_gates_fallback_and_loose_gesture_sequence() {
         let b = book("云烟体");
         let non_primes = ['ℓ', 'ℵ', '℧', '∘', '∙', '⋄', '⋇', '≀', '⊙', '⊚', '⊛', '⊝'];
         let mut neat_masks = Vec::new();
@@ -758,28 +758,28 @@ mod tests {
                 ..Parameters::default()
             };
             let mut off = Glyphs::with_parameters(&b, &p).unwrap();
-            off.written_primes = false;
+            off.written_fine30 = false;
             assert!(
                 !off.glyph('⁗', 36.).unwrap().ink,
-                "{style:?} written_primes=false ⁗ should remain blank"
+                "{style:?} written_fine30=false ⁗ should remain blank"
             );
             if style == MathWritingStyle::Loose {
                 for c in ['′', '″', '‴', '⁗', '‵', '‶', '‷'] {
                     assert!(
                         off.character_gesture(c).is_none(),
-                        "written_primes=false must not allocate a Loose gesture for {c}"
+                        "written_fine30=false must not allocate a Loose gesture for {c}"
                     );
                 }
                 for c in non_primes {
                     assert!(
                         off.character_gesture(c).is_some(),
-                        "written_primes=false must keep existing Loose gesture for {c}"
+                        "written_fine30=false must keep existing Loose gesture for {c}"
                     );
                 }
             }
 
             let mut on = Glyphs::with_parameters(&b, &p).unwrap();
-            on.written_primes = true;
+            on.written_fine30 = true;
             for c in ALL {
                 let g = on.glyph(c, 36.).unwrap();
                 assert!(g.ink && ink_pixels(&g) > 0, "{style:?} {c} should have ink");
@@ -815,7 +815,7 @@ mod tests {
                 for c in ['′', '″', '‴', '⁗', '‵', '‶', '‷'] {
                     assert!(
                         on.character_gesture(c).is_some(),
-                        "written_primes=true must allocate a Loose gesture for {c}"
+                        "written_fine30=true must allocate a Loose gesture for {c}"
                     );
                 }
             }
