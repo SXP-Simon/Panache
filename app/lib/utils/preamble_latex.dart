@@ -1,6 +1,7 @@
 import '../tex_packages/tex_package.dart';
 import '../tex_packages/tex_package_validator.dart';
 import 'markdown_literals.dart';
+import 'verb_literal.dart';
 
 const _maxPreambleInputChars = 64000;
 const _maxAcceptedMacros = 64;
@@ -91,20 +92,7 @@ const _mathEnvs = {
   'array',
 };
 
-const _literalCommands = {
-  'text',
-  'textrm',
-  'textbf',
-  'textit',
-  'texttt',
-  'textnormal',
-  'textsf',
-  'textup',
-  'textmd',
-  'mbox',
-  'hbox',
-  'fbox',
-};
+const _literalCommands = {...latexTextBoxCommands, 'fbox'};
 
 const _reservedCommands = {
   r'\begin',
@@ -272,7 +260,7 @@ typedef _Edit = ({int start, int end, String replacement});
     }
 
     if (name == 'verb') {
-      i = _verbEnd(s, cmdEnd) ?? cmdEnd;
+      i = skipProtectedVerbEnd(s, i) ?? cmdEnd;
       continue;
     }
 
@@ -701,7 +689,7 @@ _scanDocumentMarkers(String s, List<_Span> protected) {
       continue;
     }
     if (name == 'verb') {
-      i = _verbEnd(s, cmdEnd) ?? cmdEnd;
+      i = skipProtectedVerbEnd(s, i) ?? cmdEnd;
       continue;
     }
     if (name == 'begin') {
@@ -806,9 +794,9 @@ int _skipMathDollar(
         return start + 2;
       }
       if (s[i] == r'\') {
-        if (s.startsWith(r'\verb', i) &&
-            (i + 5 == s.length || !_asciiLetter.hasMatch(s[i + 5]))) {
-          i = _verbEnd(s, i + 5) ?? (i + 2);
+        final verbEnd = skipProtectedVerbEnd(s, i);
+        if (verbEnd != null) {
+          i = verbEnd;
           continue;
         }
         i += 2;
@@ -839,9 +827,9 @@ int _skipMathDollar(
     }
     final c = s[i];
     if (c == r'\') {
-      if (s.startsWith(r'\verb', i) &&
-          (i + 5 == s.length || !_asciiLetter.hasMatch(s[i + 5]))) {
-        i = _verbEnd(s, i + 5) ?? (i + 2);
+      final verbEnd = skipProtectedVerbEnd(s, i);
+      if (verbEnd != null) {
+        i = verbEnd;
         continue;
       }
       i += 2;
@@ -885,30 +873,15 @@ int? _findDelimitedMathEnd(
     }
     if (s[i] == r'\') {
       if (s.startsWith(close, i)) return i + close.length;
-      if (s.startsWith(r'\verb', i) &&
-          (i + 5 == s.length || !_asciiLetter.hasMatch(s[i + 5]))) {
-        i = _verbEnd(s, i + 5) ?? (i + 2);
+      final verbEnd = skipProtectedVerbEnd(s, i);
+      if (verbEnd != null) {
+        i = verbEnd;
         continue;
       }
       i += 2;
       continue;
     }
     i++;
-  }
-  return null;
-}
-
-int? _verbEnd(String s, int end) {
-  var i = end;
-  if (i < s.length && s[i] == '*') i++;
-  if (i >= s.length) return null;
-  final delim = s[i];
-  if (delim == '\n' || delim == '\r') return null;
-  if (i == end && _asciiLetter.hasMatch(delim)) return null;
-  final lineEnd = s.indexOf('\n', i + 1);
-  final close = s.indexOf(delim, i + 1);
-  if (close != -1 && (lineEnd == -1 || close < lineEnd)) {
-    return close + 1;
   }
   return null;
 }
@@ -971,10 +944,8 @@ bool _isEscaped(String s, int index) {
     if (i - (start + 1) > maxChars) return null;
     final c = s[i];
     if (c == r'\') {
-      if (skipVerb &&
-          s.startsWith(r'\verb', i) &&
-          (i + 5 == s.length || !_asciiLetter.hasMatch(s[i + 5]))) {
-        final stop = _verbEnd(s, i + 5);
+      if (skipVerb) {
+        final stop = skipProtectedVerbEnd(s, i);
         if (stop != null) {
           i = stop;
           continue;

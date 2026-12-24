@@ -52,8 +52,8 @@ $x \in \R, y \in \C$
     final preamble = extractLatexPreamble(doc);
     final out = convertLatex(doc);
     expect(out, contains('Diag(1,2,3)'));
-    expect(out, contains('(ess sup)_(x∈Ω) |f(x)|'));
-    expect(out, contains('(ess sup)ₜ g(t)'));
+    expect(out, contains('ess sup_(x∈Ω) |f(x)|'));
+    expect(out, contains('ess supₜ g(t)'));
     expect(out, isNot(contains(r'\DeclareMathOperator')));
 
     expect(
@@ -313,6 +313,7 @@ $\boxed{x}$
 
     const miscGuards = r'''
 \verb*|\newcommand{\vs}{1}|
+\verb|\newcommand{\uv}{5}
 ~~~latex
 \newcommand{\tildecode}{2}
 ~~~
