@@ -605,7 +605,7 @@ String? _normalizeSlice(String source, _DocContext ctx) {
       if (qed != null) {
         final prev = out.lastChar;
         final needSpace = prev.isNotEmpty && !_cjkOpenPunct.hasMatch(prev);
-        final rep = needSpace ? ' □' : '□';
+        final rep = needSpace ? '\u3000□' : '□';
         if (!ctx.budget.canAdd(rep.length - (qed.end - i))) return null;
         out.write(rep);
         if (ctx.qed != null) ctx.qed!.seen = true;
@@ -828,7 +828,7 @@ String? _convertProofEnv(
   if (trimmedBody.isEmpty) return null;
 
   if (spec.needsQed && !qedTracker.seen && !trimmedBody.endsWith('□')) {
-    trimmedBody = '$trimmedBody □';
+    trimmedBody = '$trimmedBody\u3000□';
   }
   final isZh = _cjk.hasMatch(normTitle ?? '') || _cjk.hasMatch(trimmedBody);
   final heading = (normTitle != null && normTitle.isNotEmpty)
@@ -1140,6 +1140,7 @@ String? _convertListEnv(
       return null;
     }
 
+    final listIndent = nextListDepth > 1 ? '\u3000' * (nextListDepth - 1) : '';
     if (envName == 'enumerate') {
       String marker;
       if (normLabel != null) {
@@ -1150,20 +1151,22 @@ String? _convertListEnv(
         marker = '${_protectMarker(formatted, ctx)} ';
         counter++;
       }
-      lines.add('$marker$bodyText'.trimRight());
+      lines.add('$listIndent$marker$bodyText'.trimRight());
     } else if (envName == 'itemize') {
       final rawMarker = normLabel ?? bullet!;
       final marker = rawMarker.isEmpty ? '' : '${_protectMarker(rawMarker, ctx)} ';
-      lines.add('$marker$bodyText'.trimRight());
+      lines.add('$listIndent$marker$bodyText'.trimRight());
     } else {
       if (normLabel != null && normLabel.isNotEmpty) {
         final isZh = _cjk.hasMatch(normLabel) || _cjk.hasMatch(bodyText);
         final sep = _descEndPunct.hasMatch(normLabel)
             ? ' '
             : (isZh ? '：' : ': ');
-        lines.add(bodyText.isEmpty ? normLabel : '$normLabel$sep$bodyText');
+        lines.add(
+          '$listIndent${bodyText.isEmpty ? normLabel : '$normLabel$sep$bodyText'}',
+        );
       } else {
-        lines.add(bodyText);
+        lines.add('$listIndent$bodyText');
       }
     }
   }

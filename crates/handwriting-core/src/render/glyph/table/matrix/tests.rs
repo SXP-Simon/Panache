@@ -255,7 +255,7 @@ fn existing_sweeps_preserve_delimiter_endpoints_and_parallel_norm_strokes() {
                 };
                 let mut motion = vec![(0., 0.)];
                 touch.extend_rule(&mut motion, height, size, true);
-                let mut paths = written_paths(TableKind::Norm, width, height, size);
+                let mut paths = written_paths(TableKind::Norm, width, height, size, false);
                 follow_shaft(&mut paths, &mut motion, height, width * 0.18);
                 for (a, b) in paths[0].iter().zip(&paths[1]) {
                     assert!((b.0 - a.0 - width * 0.5).abs() < 0.001);

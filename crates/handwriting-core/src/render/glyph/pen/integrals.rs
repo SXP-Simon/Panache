@@ -1,26 +1,8 @@
 //! Handwritten closed/oriented contour integrals, classical analysis and cardinal symbols, geometry, morphisms, and diagonal ellipses.
-use super::{Glyph, MathPen, is_li_guofu};
-use crate::{Result, fonts::visible_glyph};
+use super::{Glyph, MathPen, freehand_loop, is_li_guofu, push_quad, quad_curve};
+use crate::{Result, fonts::visible_glyph, render::glyph::PenGesture};
 use fontdue::Font;
 use std::f32::consts::{PI, TAU};
-
-fn quad_curve(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), steps: usize) -> Vec<(f32, f32)> {
-    (0..=steps)
-        .map(|i| {
-            let t = i as f32 / steps as f32;
-            let u = 1. - t;
-            (
-                u * u * p0.0 + 2. * u * t * p1.0 + t * t * p2.0,
-                u * u * p0.1 + 2. * u * t * p1.1 + t * t * p2.1,
-            )
-        })
-        .collect()
-}
-
-fn push_quad(out: &mut Vec<(f32, f32)>, p1: (f32, f32), p2: (f32, f32), steps: usize) {
-    let p0 = *out.last().expect("curve start");
-    out.extend(quad_curve(p0, p1, p2, steps).into_iter().skip(1));
-}
 
 fn ellipse_arc(
     cx: f32,
@@ -47,6 +29,22 @@ fn ellipse_ring(cx: f32, cy: f32, rx: f32, ry: f32, steps: usize) -> Vec<(f32, f
         *last = first;
     }
     pts
+}
+
+fn ring_path(
+    cx: f32,
+    cy: f32,
+    rx: f32,
+    ry: f32,
+    seed: u64,
+    steps: usize,
+    fine30: bool,
+) -> Vec<(f32, f32)> {
+    if fine30 {
+        freehand_loop(cx, cy, rx, ry, -0.04, 0.12, seed, steps)
+    } else {
+        ellipse_ring(cx, cy, rx, ry, steps)
+    }
 }
 
 fn integral_stem(x_mid: f32, y_mid: f32, h: f32, hook_w: f32) -> Vec<(f32, f32)> {
@@ -87,15 +85,54 @@ fn filled_disc(paths: &mut Vec<Vec<(f32, f32)>>, cx: f32, cy: f32, r_outer: f32,
     paths.push(vec![(cx - 0.35, cy), (cx + 0.35, cy)]);
 }
 
+fn organic_disc(
+    paths: &mut Vec<Vec<(f32, f32)>>,
+    cx: f32,
+    cy: f32,
+    r_outer: f32,
+    thickness: f32,
+    seed: u64,
+    fine30: bool,
+) {
+    if !fine30 {
+        filled_disc(paths, cx, cy, r_outer, thickness);
+        return;
+    }
+    // Small dots use one short soft pen press; larger bulbs spiral inward continuously.
+    if r_outer <= thickness * 0.72 {
+        let d = (r_outer * 0.28).max(0.24);
+        paths.push(vec![(cx - d, cy + d * 0.3), (cx + d, cy - d * 0.3)]);
+        return;
+    }
+    let r = r_outer.max(0.45);
+    let step = (thickness * 0.42).max(0.35);
+    let mut pts = Vec::new();
+    let turns = ((r / step).ceil() as usize).clamp(1, 5);
+    let total = turns * 16;
+    for i in 0..=total {
+        let t = i as f32 / total as f32;
+        let angle = -2.0 + t * TAU * turns as f32;
+        let cur = r * (1. - t * 0.92);
+        let wobble = 1. + 0.04 * (2. * angle + (seed & 0xff) as f32 * 0.02).sin();
+        pts.push((
+            cx + cur * wobble * angle.cos(),
+            cy + cur * wobble * angle.sin(),
+        ));
+    }
+    paths.push(pts);
+    paths.push(vec![(cx - 0.25, cy + 0.1), (cx + 0.25, cy - 0.1)]);
+}
+
 impl MathPen {
     pub(in crate::render::glyph) fn integrals_symbol(
         &self,
         font: &Font,
         c: char,
         size: f32,
-        variant: Option<u8>,
+        gesture: Option<PenGesture>,
+        fine30: bool,
     ) -> Result<Option<Glyph>> {
-        if !matches!(
+        let supported = matches!(
             c,
             '∯' | '∰'
                 | '∲'
@@ -114,10 +151,12 @@ impl MathPen {
                 | '⊹'
                 | '⋰'
                 | '⋱'
-        ) {
+        ) || (fine30 && matches!(c, '⋮' | '⋯'));
+        if !supported {
             return Ok(None);
         }
-        if variant.is_none() && !is_li_guofu(font) && visible_glyph(font, c) {
+        let variant = gesture.map(|g| g.hand);
+        if !fine30 && variant.is_none() && !is_li_guofu(font) && visible_glyph(font, c) {
             return Ok(None);
         }
 
@@ -126,6 +165,7 @@ impl MathPen {
         let cap_h = (self.cap * size).max(thickness * 4.8 + 5.0);
         let x_h = (self.height * size).max(((thickness + 1.8) / 0.28).min(size));
         let base_w = (size * (self.height + 0.18)).max(x_h * 0.94);
+        let seed = self.seed ^ u64::from(c) ^ u64::from(variant.unwrap_or(0)).wrapping_mul(0x9e37);
         let width;
         let mut paths = Vec::new();
 
@@ -155,7 +195,7 @@ impl MathPen {
                     h,
                     hook_w,
                 ));
-                paths.push(ellipse_ring(cx, y_mid, rx, ry, 36));
+                paths.push(ring_path(cx, y_mid, rx, ry, seed, 36, fine30));
             }
             '∰' => {
                 let h = (cap_h * 1.36).max(thickness * 6.5 + 8.0);
@@ -177,7 +217,7 @@ impl MathPen {
                         hook_w,
                     ));
                 }
-                paths.push(ellipse_ring(cx, y_mid, rx, ry, 40));
+                paths.push(ring_path(cx, y_mid, rx, ry, seed, 40, fine30));
             }
             '∲' | '∳' => {
                 let h = (cap_h * 1.36).max(thickness * 6.5 + 8.0);
@@ -343,22 +383,59 @@ impl MathPen {
                 let h = cap_h * 0.96;
                 width = (base_w * 0.86).max(h * 0.84);
                 let y_bot = -h * 0.10;
-                paths.push(vec![
-                    (width * 0.18, -h * 0.98),
-                    (width * 0.22, -h * 0.88),
-                    (width * 0.72, -h * 0.88),
-                    (width * 0.72, y_bot),
-                ]);
-                paths.push(vec![(width * 0.14, y_bot), (width * 0.90, y_bot)]);
+                if fine30 {
+                    let mut top = quad_curve(
+                        (width * 0.18, -h * 0.95),
+                        (width * 0.26, -h * 0.87),
+                        (width * 0.66, -h * 0.89),
+                        8,
+                    );
+                    push_quad(
+                        &mut top,
+                        (width * 0.76, -h * 0.86),
+                        (width * 0.72, -h * 0.74),
+                        6,
+                    );
+                    push_quad(
+                        &mut top,
+                        (width * 0.70, -h * 0.42),
+                        (width * 0.72, y_bot),
+                        8,
+                    );
+                    paths.push(top);
+                    paths.push(quad_curve(
+                        (width * 0.14, y_bot),
+                        (width * 0.52, y_bot + h * 0.02),
+                        (width * 0.90, y_bot - h * 0.015),
+                        8,
+                    ));
+                } else {
+                    paths.push(vec![
+                        (width * 0.18, -h * 0.98),
+                        (width * 0.22, -h * 0.88),
+                        (width * 0.72, -h * 0.88),
+                        (width * 0.72, y_bot),
+                    ]);
+                    paths.push(vec![(width * 0.14, y_bot), (width * 0.90, y_bot)]);
+                }
             }
             'ℷ' => {
                 let h = cap_h * 0.96;
                 width = (base_w * 0.80).max(h * 0.76);
-                let mut main = vec![
-                    (width * 0.22, -h * 0.98),
-                    (width * 0.28, -h * 0.88),
-                    (width * 0.64, -h * 0.84),
-                ];
+                let mut main = if fine30 {
+                    quad_curve(
+                        (width * 0.22, -h * 0.95),
+                        (width * 0.30, -h * 0.86),
+                        (width * 0.64, -h * 0.84),
+                        8,
+                    )
+                } else {
+                    vec![
+                        (width * 0.22, -h * 0.98),
+                        (width * 0.28, -h * 0.88),
+                        (width * 0.64, -h * 0.84),
+                    ]
+                };
                 push_quad(&mut main, (width * 0.54, -h * 0.44), (width * 0.78, 0.), 10);
                 paths.push(main);
                 paths.push(quad_curve(
@@ -371,34 +448,87 @@ impl MathPen {
             'ℸ' => {
                 let h = cap_h * 0.96;
                 width = (base_w * 0.86).max(h * 0.84);
-                paths.push(vec![
-                    (width * 0.16, -h * 0.98),
-                    (width * 0.20, -h * 0.88),
-                    (width * 0.90, -h * 0.88),
-                ]);
-                paths.push(vec![(width * 0.70, -h * 0.88), (width * 0.58, 0.)]);
+                if fine30 {
+                    paths.push(quad_curve(
+                        (width * 0.16, -h * 0.94),
+                        (width * 0.32, -h * 0.86),
+                        (width * 0.90, -h * 0.89),
+                        10,
+                    ));
+                    paths.push(quad_curve(
+                        (width * 0.70, -h * 0.88),
+                        (width * 0.62, -h * 0.45),
+                        (width * 0.58, 0.),
+                        8,
+                    ));
+                } else {
+                    paths.push(vec![
+                        (width * 0.16, -h * 0.98),
+                        (width * 0.20, -h * 0.88),
+                        (width * 0.90, -h * 0.88),
+                    ]);
+                    paths.push(vec![(width * 0.70, -h * 0.88), (width * 0.58, 0.)]);
+                }
             }
             '∟' => {
                 let h = cap_h * 0.92;
                 width = (base_w * 0.86).max(h * 0.86);
                 let y_bot = -h * 0.14;
-                paths.push(vec![
-                    (width * 0.16, -h * 0.96),
-                    (width * 0.16, y_bot),
-                    (width * 0.88, y_bot),
-                ]);
+                if fine30 {
+                    let mut p = quad_curve(
+                        (width * 0.17, -h * 0.96),
+                        (width * 0.15, -h * 0.55),
+                        (width * 0.16, y_bot),
+                        8,
+                    );
+                    push_quad(
+                        &mut p,
+                        (width * 0.52, y_bot + h * 0.02),
+                        (width * 0.88, y_bot - h * 0.015),
+                        8,
+                    );
+                    paths.push(p);
+                } else {
+                    paths.push(vec![
+                        (width * 0.16, -h * 0.96),
+                        (width * 0.16, y_bot),
+                        (width * 0.88, y_bot),
+                    ]);
+                }
             }
             '⊿' => {
                 let h = cap_h * 0.92;
                 width = (base_w * 0.90).max(h * 0.92);
                 let y_bot = -h * 0.14;
                 let y_top = -h * 0.96;
-                paths.push(vec![
-                    (width * 0.12, y_bot),
-                    (width * 0.86, y_bot),
-                    (width * 0.86, y_top),
-                    (width * 0.12, y_bot),
-                ]);
+                if fine30 {
+                    let mut p = quad_curve(
+                        (width * 0.12, y_bot),
+                        (width * 0.49, y_bot + h * 0.02),
+                        (width * 0.86, y_bot - h * 0.01),
+                        8,
+                    );
+                    push_quad(
+                        &mut p,
+                        (width * 0.87, (y_bot + y_top) * 0.5),
+                        (width * 0.86, y_top),
+                        8,
+                    );
+                    push_quad(
+                        &mut p,
+                        (width * 0.48, (y_bot + y_top) * 0.52),
+                        (width * 0.12, y_bot),
+                        10,
+                    );
+                    paths.push(p);
+                } else {
+                    paths.push(vec![
+                        (width * 0.12, y_bot),
+                        (width * 0.86, y_bot),
+                        (width * 0.86, y_top),
+                        (width * 0.12, y_bot),
+                    ]);
+                }
             }
             '⊶' | '⊷' | '⊸' => {
                 let r_open = (x_h * 0.165).max(thickness * 1.10 + 1.35);
@@ -408,21 +538,37 @@ impl MathPen {
                 let x_right = width - pad - r_open;
                 match c {
                     '⊶' => {
-                        paths.push(ellipse_ring(x_left, axis, r_open, r_open, 28));
+                        paths.push(ring_path(x_left, axis, r_open, r_open, seed, 28, fine30));
                         paths.push(vec![(x_left + r_open, axis), (x_right - r_open, axis)]);
-                        filled_disc(&mut paths, x_right, axis, r_open, thickness);
+                        organic_disc(
+                            &mut paths,
+                            x_right,
+                            axis,
+                            r_open,
+                            thickness,
+                            seed ^ 1,
+                            fine30,
+                        );
                     }
                     '⊷' => {
-                        filled_disc(&mut paths, x_left, axis, r_open, thickness);
+                        organic_disc(
+                            &mut paths,
+                            x_left,
+                            axis,
+                            r_open,
+                            thickness,
+                            seed ^ 1,
+                            fine30,
+                        );
                         paths.push(vec![(x_left + r_open, axis), (x_right - r_open, axis)]);
-                        paths.push(ellipse_ring(x_right, axis, r_open, r_open, 28));
+                        paths.push(ring_path(x_right, axis, r_open, r_open, seed, 28, fine30));
                     }
                     '⊸' => {
                         paths.push(vec![
                             (pad + thickness * 0.3, axis),
                             (x_right - r_open, axis),
                         ]);
-                        paths.push(ellipse_ring(x_right, axis, r_open, r_open, 28));
+                        paths.push(ring_path(x_right, axis, r_open, r_open, seed, 28, fine30));
                     }
                     _ => unreachable!(),
                 }
@@ -442,14 +588,50 @@ impl MathPen {
                 let step = (x_h * 0.36).max(dot_r * 2.2 + thickness * 1.6 + 2.4);
                 width = (base_w * 0.96).max(2. * (step + dot_r) + thickness * 2.0 + 3.0);
                 let cx = width * 0.5;
-                for k in [-1f32, 0., 1.] {
+                for (i, k) in [-1f32, 0., 1.].into_iter().enumerate() {
                     let x = cx + k * step;
                     let y = if c == '⋰' {
                         axis - k * step
                     } else {
                         axis + k * step
                     };
-                    filled_disc(&mut paths, x, y, dot_r, thickness);
+                    organic_disc(&mut paths, x, y, dot_r, thickness, seed ^ i as u64, fine30);
+                }
+            }
+            '⋮' => {
+                let dot_r = (size * 0.024).max(thickness * 0.55).max(0.55);
+                let step = (x_h * 0.42).max(dot_r * 2.2 + thickness * 1.8 + 2.6);
+                width = (base_w * 0.44).max(dot_r * 2.4 + thickness * 2.2 + 2.6);
+                let cx = width * 0.5;
+                for (i, k) in [-1f32, 0., 1.].into_iter().enumerate() {
+                    let jitter = [0.06, -0.05, 0.04][i] * thickness;
+                    organic_disc(
+                        &mut paths,
+                        cx + jitter,
+                        axis + k * step,
+                        dot_r,
+                        thickness,
+                        seed ^ i as u64,
+                        true,
+                    );
+                }
+            }
+            '⋯' => {
+                let dot_r = (size * 0.024).max(thickness * 0.55).max(0.55);
+                let step = (x_h * 0.34).max(dot_r * 2.2 + thickness * 1.6 + 2.4);
+                width = (base_w * 1.02).max(2. * (step + dot_r) + thickness * 2.0 + 3.0);
+                let cx = width * 0.5;
+                for (i, k) in [-1f32, 0., 1.].into_iter().enumerate() {
+                    let jy = [0.08, -0.06, 0.05][i] * thickness;
+                    organic_disc(
+                        &mut paths,
+                        cx + k * step,
+                        axis + jy,
+                        dot_r,
+                        thickness,
+                        seed ^ i as u64,
+                        true,
+                    );
                 }
             }
             _ => unreachable!(),
@@ -457,7 +639,10 @@ impl MathPen {
 
         self.style_paths(size, width, axis, &mut paths, variant);
         let advance = width + size * 0.08;
-        if variant.is_some() || self.dynamics || self.naturalness > 0. {
+        if fine30 {
+            self.draw_contact(thickness, advance, &paths, gesture)
+                .map(Some)
+        } else if variant.is_some() || self.dynamics || self.naturalness > 0. {
             self.draw_shaped(size, advance, &paths).map(Some)
         } else {
             self.draw(size, advance, &paths).map(Some)
@@ -564,13 +749,22 @@ mod tests {
         for c in ALL {
             assert!(
                 yz_pen
-                    .integrals_symbol(yz.primary(), c, 36., None)
+                    .integrals_symbol(yz.primary(), c, 36., None, false)
                     .unwrap()
                     .is_none(),
                 "悠哉手写体 native {c} should be preserved"
             );
             let loose = yz_pen
-                .integrals_symbol(yz.primary(), c, 36., Some(0))
+                .integrals_symbol(
+                    yz.primary(),
+                    c,
+                    36.,
+                    Some(PenGesture {
+                        hand: 0,
+                        ..Default::default()
+                    }),
+                    false,
+                )
                 .unwrap()
                 .expect("loose variant synthesizes glyph");
             assert!(ink_pixels(&loose) > 0, "悠哉手写体 loose {c} has ink");
@@ -584,7 +778,9 @@ mod tests {
         let wk_pen = MathPen::sample(wk.primary());
         let wk_native = ['∯', '∰', '∟', '⊿', '⋰', '⋱'];
         for c in ALL {
-            let res = wk_pen.integrals_symbol(wk.primary(), c, 36., None).unwrap();
+            let res = wk_pen
+                .integrals_symbol(wk.primary(), c, 36., None, false)
+                .unwrap();
             if wk_native.contains(&c) {
                 assert!(res.is_none(), "霞鹜文楷 native {c} should be preserved");
             } else {
@@ -598,7 +794,9 @@ mod tests {
         let mh_pen = MathPen::sample(mh.primary());
         let mh_native = ['∯', '∰', '∟', '⊿'];
         for c in ALL {
-            let res = mh_pen.integrals_symbol(mh.primary(), c, 36., None).unwrap();
+            let res = mh_pen
+                .integrals_symbol(mh.primary(), c, 36., None, false)
+                .unwrap();
             if mh_native.contains(&c) {
                 assert!(res.is_none(), "霞鹜漫黑 native {c} should be preserved");
             } else {
@@ -613,9 +811,13 @@ mod tests {
             let pen = MathPen::sample(b.primary());
             for size in [24., 48.] {
                 for variant in [None, Some(0), Some(1), Some(2), Some(3)] {
+                    let gesture = variant.map(|hand| PenGesture {
+                        hand,
+                        ..Default::default()
+                    });
                     for c in ALL {
                         let g = pen
-                            .integrals_symbol(b.primary(), c, size, variant)
+                            .integrals_symbol(b.primary(), c, size, gesture, false)
                             .unwrap()
                             .expect("missing or overridden glyph must synthesize");
                         assert!(
@@ -637,7 +839,7 @@ mod tests {
             for size in [16., 96.] {
                 for c in ALL {
                     let g = active_pen
-                        .integrals_symbol(b.primary(), c, size, None)
+                        .integrals_symbol(b.primary(), c, size, None, false)
                         .unwrap()
                         .expect("active pen synthesizes glyph");
                     assert!(ink_pixels(&g) > 0, "{font_name} active {c} {size}");
@@ -657,7 +859,7 @@ mod tests {
             let pen = MathPen::sample(b.primary());
             for size in [24., 48.] {
                 let draw = |c| {
-                    pen.integrals_symbol(b.primary(), c, size, None)
+                    pen.integrals_symbol(b.primary(), c, size, None, true)
                         .unwrap()
                         .unwrap()
                 };
@@ -893,6 +1095,7 @@ mod tests {
             };
             let mut glyphs_off = Glyphs::with_parameters(&b, &p_off).unwrap();
             glyphs_off.written_integrals = false;
+            glyphs_off.written_fine30 = false;
             for c in ALL {
                 let g = glyphs_off.draw_character(c, 36., false, None).unwrap();
                 assert!(

@@ -63,8 +63,6 @@ const _bussproofRuleArity = {
 };
 
 const _bussproofNoopCommands = {
-  'singleLine',
-  'solidLine',
   'EnableBpAbbreviations',
   'centering',
 };
@@ -94,11 +92,11 @@ final _blankLine = RegExp(r'(?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)');
 /// `proof.sty` (`\infer`), and `bussproofs` (`prooftree`,
 /// `\AxiomC`..`\QuinaryInfC` + `\DisplayProof`) into stacked fractions with
 /// optional side labels so Panache renders handwritten horizontal rule bars.
-String normalizeInferenceLatex(String source) {
+String normalizeInferenceLatex(String source, {bool forPreview = false}) {
   if (!withinMathBudget(source) || !_inferenceHint.hasMatch(source)) {
     return source;
   }
-  return _normalize(source, 0);
+  return _normalize(source, 0, forPreview: forPreview);
 }
 
 /// Returns the end offset of a complete inline `bussproofs` proof tree
@@ -389,7 +387,7 @@ String _stripUnescapedComments(String source) {
   return null;
 }
 
-String _normalize(String source, int depth) {
+String _normalize(String source, int depth, {bool forPreview = false}) {
   if (depth > _maxInferenceDepth || !_inferenceHint.hasMatch(source)) {
     return source;
   }
@@ -436,13 +434,14 @@ String _normalize(String source, int depth) {
         final env = _matchEnvironmentBody(source, tag.end, tag[2]!);
         if (env != null) {
           final converted = tag[2] == 'mathpar'
-              ? _convertMathpar(env.body, depth + 1)
+              ? _convertMathpar(env.body, depth + 1, forPreview: forPreview)
               : _parseBussproof(
                   env.body,
                   0,
                   depth + 1,
                   requireDisplayProof: false,
                   maxEnd: env.body.length,
+                  forPreview: forPreview,
                 )?.output;
           out.write(converted ?? source.substring(i, env.end));
           i = env.end;
@@ -456,6 +455,7 @@ String _normalize(String source, int depth) {
         word.end,
         depth,
         maxEnd: source.length,
+        forPreview: forPreview,
       );
       if (parsed != null) {
         out.write(parsed.output);
@@ -468,6 +468,7 @@ String _normalize(String source, int depth) {
         word.end,
         depth,
         maxEnd: source.length,
+        forPreview: forPreview,
       );
       if (parsed != null) {
         out.write(parsed.output);
@@ -481,6 +482,7 @@ String _normalize(String source, int depth) {
         depth,
         requireDisplayProof: true,
         maxEnd: (i + _maxSliceLength).clamp(0, source.length),
+        forPreview: forPreview,
       );
       if (parsed != null) {
         out.write(parsed.output);
@@ -499,6 +501,8 @@ String? _buildInferenceRule(
   String conclusion, {
   String? leftLabel,
   String? rightLabel,
+  String lineStyle = 'single',
+  bool forPreview = false,
 }) {
   final trimmedConclusion = conclusion.trim();
   if (trimmedConclusion.isEmpty) return null;
@@ -506,12 +510,27 @@ String? _buildInferenceRule(
     for (final p in premises)
       if (!_pureSpacing.hasMatch(p)) p.trim(),
   ];
+  final left = leftLabel?.trim() ?? '';
+  final right = rightLabel?.trim() ?? '';
+  if (!forPreview) {
+    final numerator = activePremises.isEmpty
+        ? r'\;'
+        : activePremises.join(r' \vphantom{\text{panache:sep}} ');
+    final core =
+        '\\frac{\\vphantom{\\text{panache:infer:$lineStyle}}$numerator}{$trimmedConclusion}';
+    if (left.isEmpty && right.isEmpty) return core;
+    final parts = <String>[];
+    if (left.isNotEmpty) parts.add('{\\vphantom{\\text{panache:left}}$left}');
+    parts.add(core);
+    if (right.isNotEmpty) {
+      parts.add('{\\vphantom{\\text{panache:right}}$right}');
+    }
+    return '{${parts.join()}}';
+  }
   final numerator = activePremises.isEmpty
       ? r'\;'
       : activePremises.join(_premiseGap);
   final core = '\\frac{$numerator}{$trimmedConclusion}';
-  final left = leftLabel?.trim() ?? '';
-  final right = rightLabel?.trim() ?? '';
   if (left.isEmpty && right.isEmpty) return core;
   final parts = <String>[];
   if (left.isNotEmpty) parts.add('{$left}\\;');
@@ -683,7 +702,11 @@ String _stripLabelWrappers(String source) {
   return out.toString();
 }
 
-String? _convertMixedTextAndMath(String input, int depth) {
+String? _convertMixedTextAndMath(
+  String input,
+  int depth, {
+  bool forPreview = false,
+}) {
   final out = StringBuffer();
   var i = 0;
   var textStart = 0;
@@ -698,7 +721,11 @@ String? _convertMixedTextAndMath(String input, int depth) {
       flushText(i);
       final close = _findUnescapedSubstring(input, i + 2, r'\)');
       if (close < 0) return null;
-      final math = _normalize(input.substring(i + 2, close), depth + 1).trim();
+      final math = _normalize(
+        input.substring(i + 2, close),
+        depth + 1,
+        forPreview: forPreview,
+      ).trim();
       out.write(_wrapInlineMathPiece(math));
       i = close + 2;
       textStart = i;
@@ -709,7 +736,11 @@ String? _convertMixedTextAndMath(String input, int depth) {
       flushText(i);
       final close = _findUnescapedDollar(input, i + 1);
       if (close < 0) return null;
-      final math = _normalize(input.substring(i + 1, close), depth + 1).trim();
+      final math = _normalize(
+        input.substring(i + 1, close),
+        depth + 1,
+        forPreview: forPreview,
+      ).trim();
       out.write(_wrapInlineMathPiece(math));
       i = close + 1;
       textStart = i;
@@ -772,20 +803,20 @@ bool _hasUnescapedInlineMathDelimiter(String source) {
   return false;
 }
 
-String? _formatRuleLabel(String raw, int depth) {
+String? _formatRuleLabel(String raw, int depth, {bool forPreview = false}) {
   if (depth > _maxInferenceDepth || _hasVerb(raw)) return null;
   final stripped = _stripUnescapedComments(raw).trim();
   if (stripped.isEmpty) return '';
   final cleaned = _stripLabelWrappers(stripped).trim();
   if (cleaned.isEmpty) return '';
   if (_hasUnescapedInlineMathDelimiter(cleaned)) {
-    return _convertMixedTextAndMath(cleaned, depth);
+    return _convertMixedTextAndMath(cleaned, depth, forPreview: forPreview);
   }
   if (!_mathCommandHint.hasMatch(cleaned)) {
     return '\\text{${_escapeTextLiteral(cleaned)}}';
   }
   final escaped = _escapeAmpersandsInTextBoxes(cleaned);
-  return _normalize(escaped, depth + 1);
+  return _normalize(escaped, depth + 1, forPreview: forPreview);
 }
 
 List<String> _splitTopLevel(
@@ -958,17 +989,18 @@ int _topLevelEqualsIndex(String entry) {
 ({String? left, String? right})? _parseInferruleOptions(
   String rawOpt,
   bool starred,
-  int depth,
-) {
+  int depth, {
+  bool forPreview = false,
+}) {
   final stripped = _stripUnescapedComments(rawOpt);
   if (!starred) {
-    final right = _formatRuleLabel(stripped, depth);
+    final right = _formatRuleLabel(stripped, depth, forPreview: forPreview);
     return right == null ? null : (left: null, right: right);
   }
   final entries = _splitTopLevelCommas(stripped);
   final hasKeyVal = entries.any((e) => _topLevelEqualsIndex(e) >= 0);
   if (!hasKeyVal) {
-    final right = _formatRuleLabel(stripped, depth);
+    final right = _formatRuleLabel(stripped, depth, forPreview: forPreview);
     return right == null ? null : (left: null, right: right);
   }
   String? leftLabel;
@@ -993,13 +1025,13 @@ int _topLevelEqualsIndex(String entry) {
     }
     switch (key) {
       case 'left':
-        leftLabel = _formatRuleLabel(value, depth);
+        leftLabel = _formatRuleLabel(value, depth, forPreview: forPreview);
         if (leftLabel == null) return null;
       case 'right':
-        rightLabel = _formatRuleLabel(value, depth);
+        rightLabel = _formatRuleLabel(value, depth, forPreview: forPreview);
         if (rightLabel == null) return null;
       case 'lab' || 'label':
-        labLabel = _formatRuleLabel(value, depth);
+        labLabel = _formatRuleLabel(value, depth, forPreview: forPreview);
         if (labLabel == null) return null;
       default:
         if (!_benignInferruleKeys.contains(key)) return null;
@@ -1020,6 +1052,7 @@ int _topLevelEqualsIndex(String entry) {
   int afterCommand,
   int depth, {
   required int maxEnd,
+  bool forPreview = false,
 }) {
   if (depth > _maxInferenceDepth) return null;
   var pos = _skipWhitespaceAndComments(source, afterCommand, maxEnd);
@@ -1030,7 +1063,12 @@ int _topLevelEqualsIndex(String entry) {
   String? rightLabel;
   final opt = _readOptionalBracketArg(source, pos, maxEnd: maxEnd);
   if (opt != null) {
-    final labels = _parseInferruleOptions(opt.body, starred, depth);
+    final labels = _parseInferruleOptions(
+      opt.body,
+      starred,
+      depth,
+      forPreview: forPreview,
+    );
     if (labels == null) return null;
     leftLabel = labels.left;
     rightLabel = labels.right;
@@ -1045,17 +1083,20 @@ int _topLevelEqualsIndex(String entry) {
   final premiseBody = _stripUnescapedComments(premisesArg.body);
   final rawPremises = _splitTopLevel(premiseBody, onAnd: true);
   final premises = [
-    for (final p in rawPremises) _normalize(p, depth + 1),
+    for (final p in rawPremises)
+      _normalize(p, depth + 1, forPreview: forPreview),
   ];
   final conclusion = _normalize(
     _stripUnescapedComments(conclusionArg.body),
     depth + 1,
+    forPreview: forPreview,
   );
   final output = _buildInferenceRule(
     premises,
     conclusion,
     leftLabel: leftLabel,
     rightLabel: rightLabel,
+    forPreview: forPreview,
   );
   return output == null ? null : (output: output, end: conclusionArg.end);
 }
@@ -1065,6 +1106,7 @@ int _topLevelEqualsIndex(String entry) {
   int afterCommand,
   int depth, {
   required int maxEnd,
+  bool forPreview = false,
 }) {
   if (depth > _maxInferenceDepth) return null;
   var pos = _skipWhitespaceAndComments(source, afterCommand, maxEnd);
@@ -1073,7 +1115,7 @@ int _topLevelEqualsIndex(String entry) {
   String? rightLabel;
   final opt = _readOptionalBracketArg(source, pos, maxEnd: maxEnd);
   if (opt != null) {
-    rightLabel = _formatRuleLabel(opt.body, depth);
+    rightLabel = _formatRuleLabel(opt.body, depth, forPreview: forPreview);
     if (rightLabel == null) return null;
     pos = opt.end;
   }
@@ -1086,16 +1128,19 @@ int _topLevelEqualsIndex(String entry) {
   final premiseBody = _stripUnescapedComments(premisesArg.body);
   final rawPremises = _splitTopLevel(premiseBody, onAmpersand: true);
   final premises = [
-    for (final p in rawPremises) _normalize(p, depth + 1),
+    for (final p in rawPremises)
+      _normalize(p, depth + 1, forPreview: forPreview),
   ];
   final conclusion = _normalize(
     _stripUnescapedComments(conclusionArg.body),
     depth + 1,
+    forPreview: forPreview,
   );
   final output = _buildInferenceRule(
     premises,
     conclusion,
     rightLabel: rightLabel,
+    forPreview: forPreview,
   );
   return output == null ? null : (output: output, end: premisesArg.end);
 }
@@ -1138,7 +1183,7 @@ String _stripMathparMetadata(String body) {
   return out.toString();
 }
 
-String? _convertMathpar(String body, int depth) {
+String? _convertMathpar(String body, int depth, {bool forPreview = false}) {
   if (depth > _maxInferenceDepth || _hasVerb(body)) return null;
   final cleaned = _stripMathparMetadata(body);
   final rawItems = _splitTopLevel(
@@ -1150,7 +1195,11 @@ String? _convertMathpar(String body, int depth) {
   for (final raw in rawItems) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty || _pureSpacing.hasMatch(trimmed)) continue;
-    final normalized = _normalize(trimmed, depth + 1).trim();
+    final normalized = _normalize(
+      trimmed,
+      depth + 1,
+      forPreview: forPreview,
+    ).trim();
     if (normalized.isEmpty) return null;
     items.add(normalized);
   }
@@ -1160,14 +1209,18 @@ String? _convertMathpar(String body, int depth) {
   return '\\begin{aligned} $rows \\end{aligned}';
 }
 
-String? _normalizeBussproofCell(String raw, int depth) {
+String? _normalizeBussproofCell(
+  String raw,
+  int depth, {
+  bool forPreview = false,
+}) {
   if (depth > _maxInferenceDepth || _hasVerb(raw)) return null;
   final stripped = _stripUnescapedComments(raw).trim();
   if (stripped.isEmpty || _pureSpacing.hasMatch(stripped)) return '';
   if (_hasUnescapedInlineMathDelimiter(stripped)) {
-    return _convertMixedTextAndMath(stripped, depth);
+    return _convertMixedTextAndMath(stripped, depth, forPreview: forPreview);
   }
-  final norm = _normalize(stripped, depth + 1).trim();
+  final norm = _normalize(stripped, depth + 1, forPreview: forPreview).trim();
   if (norm.isEmpty) return '';
   if (!_plainProseMathOp.hasMatch(norm) &&
       (_plainProseLetters.hasMatch(norm) || _cjkChar.hasMatch(norm))) {
@@ -1182,11 +1235,13 @@ String? _normalizeBussproofCell(String raw, int depth) {
   int depth, {
   required bool requireDisplayProof,
   required int maxEnd,
+  bool forPreview = false,
 }) {
   if (depth > _maxInferenceDepth) return null;
   final stack = <String>[];
   String? pendingLeft;
   String? pendingRight;
+  var lineStyle = 'single';
   var commands = 0;
   var sawDisplayProof = false;
   var i = _skipWhitespaceAndComments(source, start, maxEnd);
@@ -1201,7 +1256,11 @@ String? _normalizeBussproofCell(String raw, int depth) {
     if (name == 'AxiomC' || name == 'AXC') {
       final arg = _readBracedArg(source, word.end, maxEnd: maxEnd);
       if (arg == null) return null;
-      final cell = _normalizeBussproofCell(arg.body, depth + 1);
+      final cell = _normalizeBussproofCell(
+        arg.body,
+        depth + 1,
+        forPreview: forPreview,
+      );
       if (cell == null) return null;
       if (stack.length >= _maxStackSize) return null;
       stack.add(cell);
@@ -1211,7 +1270,11 @@ String? _normalizeBussproofCell(String raw, int depth) {
     if (name == 'LeftLabel' || name == 'LL') {
       final arg = _readBracedArg(source, word.end, maxEnd: maxEnd);
       if (arg == null) return null;
-      final label = _formatRuleLabel(arg.body, depth + 1);
+      final label = _formatRuleLabel(
+        arg.body,
+        depth + 1,
+        forPreview: forPreview,
+      );
       if (label == null) return null;
       pendingLeft = label;
       i = _skipWhitespaceAndComments(source, arg.end, maxEnd);
@@ -1220,10 +1283,29 @@ String? _normalizeBussproofCell(String raw, int depth) {
     if (name == 'RightLabel' || name == 'RL') {
       final arg = _readBracedArg(source, word.end, maxEnd: maxEnd);
       if (arg == null) return null;
-      final label = _formatRuleLabel(arg.body, depth + 1);
+      final label = _formatRuleLabel(
+        arg.body,
+        depth + 1,
+        forPreview: forPreview,
+      );
       if (label == null) return null;
       pendingRight = label;
       i = _skipWhitespaceAndComments(source, arg.end, maxEnd);
+      continue;
+    }
+    if (name == 'doubleLine') {
+      lineStyle = 'double';
+      i = _skipWhitespaceAndComments(source, word.end, maxEnd);
+      continue;
+    }
+    if (name == 'noLine') {
+      lineStyle = 'none';
+      i = _skipWhitespaceAndComments(source, word.end, maxEnd);
+      continue;
+    }
+    if (name == 'singleLine' || name == 'solidLine') {
+      lineStyle = 'single';
+      i = _skipWhitespaceAndComments(source, word.end, maxEnd);
       continue;
     }
     final arity = _bussproofRuleArity[name];
@@ -1231,7 +1313,11 @@ String? _normalizeBussproofCell(String raw, int depth) {
       if (stack.length < arity) return null;
       final arg = _readBracedArg(source, word.end, maxEnd: maxEnd);
       if (arg == null) return null;
-      final conclusion = _normalizeBussproofCell(arg.body, depth + 1);
+      final conclusion = _normalizeBussproofCell(
+        arg.body,
+        depth + 1,
+        forPreview: forPreview,
+      );
       if (conclusion == null || conclusion.isEmpty) return null;
       final premises = stack.sublist(stack.length - arity);
       stack.removeRange(stack.length - arity, stack.length);
@@ -1240,10 +1326,13 @@ String? _normalizeBussproofCell(String raw, int depth) {
         conclusion,
         leftLabel: pendingLeft,
         rightLabel: pendingRight,
+        lineStyle: lineStyle,
+        forPreview: forPreview,
       );
       if (rule == null) return null;
       pendingLeft = null;
       pendingRight = null;
+      lineStyle = 'single';
       stack.add(rule);
       i = _skipWhitespaceAndComments(source, arg.end, maxEnd);
       continue;

@@ -419,6 +419,7 @@ mod tests {
             let font = std::fs::read(root.join(format!("{name}.ttf"))).unwrap();
             let book = FontBook::new(&font, &[]).unwrap();
             let mut neat = Glyphs::new(&book);
+            neat.written_fine30 = false;
             let mut loose = Glyphs::with_parameters(
                 &book,
                 &Parameters {
@@ -430,6 +431,7 @@ mod tests {
                 },
             )
             .unwrap();
+            loose.written_fine30 = false;
             for size in [18., 37., 72.] {
                 for c in "∃∄∀ξςσΣ∑∏∐∫∬∭∮∧∨¬⇒∈∉∇∞+−×÷=≠≡≈±∓<>≤≥⊢⊨⊥⊤".chars()
                 {

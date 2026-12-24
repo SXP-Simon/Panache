@@ -6,34 +6,32 @@ import 'package:handwriting_app/utils/markdown_literals.dart';
 import 'package:handwriting_app/utils/prepare_text.dart';
 
 void main() {
-  const gap = '    ';
-
   group('mathpartir（\\inferrule / \\inferrule* / mathpar）', () {
     test('基础推理规则、多前提、公理规则与左右标签', () {
-      expect(convertLatex(r'$\inferrule{A \\ B}{C}$'), '(A${gap}B)/(C)');
-      expect(convertLatex(r'$\inferrule{A \and B}{C}$'), '(A${gap}B)/(C)');
-      expect(convertLatex(r'$\inferrule{}{C}$'), '()/(C)');
+      expect(convertLatex(r'$\inferrule{A \\ B}{C}$'), '⟦ infer: C ; p=A ; p=B ⟧');
+      expect(convertLatex(r'$\inferrule{A \and B}{C}$'), '⟦ infer: C ; p=A ; p=B ⟧');
+      expect(convertLatex(r'$\inferrule{}{C}$'), '⟦ infer: C ⟧');
       expect(
         convertLatex(r'$\inferrule[T-Var]{x:\tau \in \Gamma}{\Gamma \vdash x:\tau}$'),
-        '(x:τ∈Γ)/(Γ⊢x:τ) T-Var',
+        '⟦ infer: Γ⊢x:τ ; p=x:τ∈Γ ; right=T-Var ⟧',
       );
       expect(
         convertLatex(
           r'$\inferrule*[Left=\textsc{App},Right=(T-App)]{\Gamma \vdash e_1 : \tau_1 \to \tau_2 \\ \Gamma \vdash e_2 : \tau_1}{\Gamma \vdash e_1 e_2 : \tau_2}$',
         ),
-        'App (Γ⊢e₁:τ₁→τ₂$gapΓ⊢e₂:τ₁)/(Γ⊢e₁e₂:τ₂) (T-App)',
+        '⟦ infer: Γ⊢e₁e₂:τ₂ ; p=Γ⊢e₁:τ₁→τ₂ ; p=Γ⊢e₂:τ₁ ; left=App ; right=(T-App) ⟧',
       );
       expect(
         convertLatex(r'$$\inferrule*[lab=($\wedge$-Elim$_1$)]{A \wedge B}{A}$$'),
-        '(A∧B)/(A) (∧-Elim₁)',
+        '⟦ infer: A ; p=A∧B ; right=(∧-Elim₁) ⟧',
       );
       expect(
         convertLatex(r'$\inferrule*[lab=(\wedge\text{-Elim}_1)]{A \wedge B}{A}$'),
-        '(A∧B)/(A) (∧(-Elim)₁)',
+        '⟦ infer: A ; p=A∧B ; right=(∧(-Elim)₁) ⟧',
       );
       expect(
         convertLatex(r'$\inferrule*[Right=\scriptsize A & B]{P}{Q}$'),
-        '(P)/(Q) A & B',
+        '⟦ infer: Q ; p=P ; right=A & B ⟧',
       );
       expect(
         prepareFormulaForPreview(r'\inferrule*[Right=(T-Var)]{x:\tau \in \Gamma}{\Gamma \vdash x:\tau}'),
@@ -56,7 +54,7 @@ void main() {
 \end{mathpar}''';
       expect(
         convertLatex(src),
-        '(x:τ∈Γ)/(Γ⊢x:τ) (T-Var)\n(Γ⊢e₁:τ₁→τ₂$gapΓ⊢e₂:τ₁)/(Γ⊢e₁e₂:τ₂) (T-App)\n()/(C)',
+        '⟦ infer: Γ⊢x:τ ; p=x:τ∈Γ ; right=(T-Var) ⟧\n⟦ infer: Γ⊢e₁e₂:τ₂ ; p=Γ⊢e₁:τ₁→τ₂ ; p=Γ⊢e₂:τ₁ ; right=(T-App) ⟧\n⟦ infer: C ⟧',
       );
     });
   });
@@ -65,12 +63,12 @@ void main() {
     test('支持单/多前提、公理、可选标签与 \\infer 嵌套', () {
       expect(
         convertLatex(r'$\infer[(\wedge\mathrm{I})]{\Gamma \vdash A \wedge B}{\Gamma \vdash A & \Gamma \vdash B}$'),
-        '(Γ⊢A$gapΓ⊢B)/(Γ⊢A∧B) (∧I)',
+        '⟦ infer: Γ⊢A∧B ; p=Γ⊢A ; p=Γ⊢B ; right=(∧I) ⟧',
       );
-      expect(convertLatex(r'$\infer{A}{}$'), '()/(A)');
+      expect(convertLatex(r'$\infer{A}{}$'), '⟦ infer: A ⟧');
       expect(
         convertLatex(r'$\infer[MP]{B}{A & \infer{A \to B}{}}$'),
-        '(A$gap()/(A→B))/(B) MP',
+        '⟦ infer: B ; p=A ; p=⟦ infer: A→B ⟧ ; right=MP ⟧',
       );
       expect(convertLatex(r'$\infer*{B}{A}$'), r'$\infer*{B}{A}$');
     });
@@ -89,17 +87,36 @@ void main() {
 \end{prooftree}''';
       expect(
         convertLatex(env),
-        '((A→(B→C)${gap}A)/(B→C) (→E)${gap}B)/(C) (→E)',
+        '⟦ infer: C ; p=⟦ infer: B→C ; p=A→(B→C) ; p=A ; right=(→E) ⟧ ; p=B ; right=(→E) ⟧',
       );
 
       const abbrev = r'\AXC{$P$} \AXC{$Q$} \LL{Intro} \BIC{$P \wedge Q$} \DP';
-      expect(convertLatex(abbrev), 'Intro (P${gap}Q)/(P∧Q)');
+      expect(convertLatex(abbrev), '⟦ infer: P∧Q ; p=P ; p=Q ; left=Intro ⟧');
 
       const inlineMath = r'$$ \AxiomC{$A$}\UnaryInfC{$B$}\DisplayProof \triangleright_\beta B $$';
-      expect(convertLatex(inlineMath), '(A)/(B)▹_(β)B');
+      expect(convertLatex(inlineMath), '⟦ infer: B ; p=A ⟧▹_(β)B');
 
       const axiomBar = r'\AxiomC{}\UnaryInfC{A}\DisplayProof';
-      expect(convertLatex(axiomBar), '()/(A)');
+      expect(convertLatex(axiomBar), '⟦ infer: A ⟧');
+    });
+
+    test('支持 \\noLine 与 \\doubleLine 并在后续 *InfC 后重置为单线', () {
+      expect(
+        convertLatex(r'\begin{prooftree}\AxiomC{$A$}\noLine\UnaryInfC{$B$}\end{prooftree}'),
+        '⟦ infer[none]: B ; p=A ⟧',
+      );
+      expect(
+        convertLatex(r'\begin{prooftree}\AxiomC{$A$}\doubleLine\UnaryInfC{$B$}\end{prooftree}'),
+        '⟦ infer[double]: B ; p=A ⟧',
+      );
+      expect(
+        convertLatex(r'\begin{prooftree}\AxiomC{$A$}\doubleLine\UnaryInfC{$B$}\UnaryInfC{$C$}\end{prooftree}'),
+        '⟦ infer: C ; p=⟦ infer[double]: B ; p=A ⟧ ⟧',
+      );
+      expect(
+        convertLatex(r'\begin{prooftree}\AxiomC{$A$}\noLine\UnaryInfC{$B$}\UnaryInfC{$C$}\end{prooftree}'),
+        '⟦ infer: C ; p=⟦ infer[none]: B ; p=A ⟧ ⟧',
+      );
     });
   });
 
@@ -111,11 +128,11 @@ void main() {
           r'$\inferrule*[Right=(T-Var)]{x:\tau \in \Gamma}{\Gamma \vdash x:\tau}$',
           packages: all,
         ),
-        '(x:τ∈Γ)/(Γ⊢x:τ) (T-Var)',
+        '⟦ infer: Γ⊢x:τ ; p=x:τ∈Γ ; right=(T-Var) ⟧',
       );
       expect(
         convertLatex(r'规则 \inferrule*[Right=R]{A}{B} 与 \infer{B}{A}/2'),
-        '规则 (A)/(B) R 与 ((A)/(B))/2',
+        '规则 ⟦ infer: B ; p=A ; right=R ⟧ 与 (⟦ infer: B ; p=A ⟧)/2',
       );
       expect(
         convertLatex(r'不支持 \infer*{B}{A} 但后续 \frac{1}{2} 仍可转写'),
@@ -124,7 +141,7 @@ void main() {
       final longDoc =
           '${'甲' * 16500}\n记作 \\inferrule*[Right=R_1]{A_1}{B_1} 结束。';
       final longOut = prepareHandwritingText(longDoc, packages: all);
-      expect(longOut, contains('(A₁)/(B₁) R₁'));
+      expect(longOut, contains('⟦ infer: B₁ ; p=A₁ ; right=R₁ ⟧'));
     });
 
     test('保护 \\verb、\\text、代码块、preparedCode 帧与不支持语法', () {
@@ -144,8 +161,6 @@ void main() {
       for (final unsupported in [
         r'$\inferrule*[vdots=2em]{A}{B}$',
         r'$\inferrule*[unknown=1]{A}{B}$',
-        r'\begin{prooftree}\AxiomC{$A$}\noLine\UnaryInfC{$B$}\end{prooftree}',
-        r'\begin{prooftree}\AxiomC{$A$}\doubleLine\UnaryInfC{$B$}\end{prooftree}',
         r'\begin{prooftree}\AxiomC{$A$}\BinaryInfC{$B$}\end{prooftree}',
         r'\begin{prooftree}\AxiomC{$A$}\AxiomC{$B$}\end{prooftree}',
       ]) {
@@ -159,8 +174,8 @@ void main() {
 \end{mathpar}
 证明：\AxiomC{$A \to B$} \AxiomC{$A$} \RightLabel{($\to$E)} \BinaryInfC{$B$} \DisplayProof''';
       final once = prepareHandwritingText(doc, packages: builtInTexPackages());
-      expect(once, contains('(x:τ∈Γ)/(Γ⊢x:τ) (T-Var)'));
-      expect(once, contains('(A→B${gap}A)/(B) (→E)'));
+      expect(once, contains('⟦ infer: Γ⊢x:τ ; p=x:τ∈Γ ; right=(T-Var) ⟧'));
+      expect(once, contains('⟦ infer: B ; p=A→B ; p=A ; right=(→E) ⟧'));
       expect(prepareHandwritingText(once, packages: builtInTexPackages()), once);
     });
 
@@ -181,11 +196,11 @@ void main() {
       }
       expect(
         prepareHandwritingText(r'规则 \inferrule*[Right=a^*]{A}{B}', packages: all),
-        '规则 (A)/(B) a^(*)',
+        '规则 ⟦ infer: B ; p=A ; right=a^(*) ⟧',
       );
       expect(
         prepareHandwritingText(r'规则 \inferrule{\left( A \right)}{B}', packages: all),
-        '规则 ((A))/(B)',
+        '规则 ⟦ infer: B ; p=(A) ⟧',
       );
       expect(
         prepareHandwritingText(r'规则 \infer{B}{$A$ & C}', packages: all),
@@ -193,13 +208,13 @@ void main() {
       );
       expect(
         prepareHandwritingText(r'规则 \infer{\boxed{B}}{A}', packages: all),
-        '规则 (A)/(⟦ box: B ⟧)',
+        '规则 ⟦ infer: ⟦ box: B ⟧ ; p=A ⟧',
       );
 
       // Escaped double backslash must not be treated as a bare \inferrule command.
       expect(
         prepareHandwritingText(r'正文 \\inferrule{A}{B}', packages: all),
-        isNot(contains('(A)/(B)')),
+        isNot(contains('⟦ infer:')),
       );
 
       // % comments containing braces, commas, or = inside arguments/options.
@@ -207,54 +222,54 @@ void main() {
         convertLatex(
           "\\begin{mathpar}\n\\inferrule{ A % }\n}{B}\n\\end{mathpar}",
         ),
-        '(A)/(B)',
+        '⟦ infer: B ; p=A ⟧',
       );
       expect(
         convertLatex(
           "\\begin{mathpar}\n\\inferrule*[Right=A % foo=bar,x=y\n]{P}{Q}\n\\end{mathpar}",
         ),
-        '(P)/(Q) A',
+        '⟦ infer: Q ; p=P ; right=A ⟧',
       );
       expect(
         convertLatex(
           "\\begin{prooftree}\n\\AxiomC{\$A\$ % {\n}\n\\UnaryInfC{\$B\$}\n\\end{prooftree}",
         ),
-        '(A)/(B)',
+        '⟦ infer: B ; p=A ⟧',
       );
 
       // Label switch stripping must separate control word from following letter.
       expect(
         convertLatex(r'$$\inferrule*[Right=\alpha\small x]{P}{Q}$$'),
-        '(P)/(Q) αx',
+        '⟦ infer: Q ; p=P ; right=αx ⟧',
       );
       // \TirNameStyle takes one argument.
       expect(
         convertLatex(r'$$\inferrule*[Right=\TirNameStyle{App}]{P}{Q}$$'),
-        '(P)/(Q) App',
+        '⟦ infer: Q ; p=P ; right=App ⟧',
       );
       // Unstarred \inferrule[x=0] treats bracket arg as literal label.
       expect(
         convertLatex(r'$\inferrule[x=0]{P}{Q}$'),
-        '(P)/(Q) x=0',
+        '⟦ infer: Q ; p=P ; right="x=0" ⟧',
       );
       // Mixed text/math escapes must not double-escape valid TeX escapes.
       expect(
         convertLatex(
           r'\begin{prooftree}\AxiomC{$A$}\RightLabel{($\to$E) \& 100\%}\UnaryInfC{$B$}\end{prooftree}',
         ),
-        '(A)/(B) (→E) & 100%',
+        '⟦ infer: B ; p=A ; right=(→E) & 100% ⟧',
       );
       expect(
         convertLatex(
           r'\begin{prooftree}\AxiomC{cost \$5, $x$}\UnaryInfC{$y$}\end{prooftree}',
         ),
-        '(cost \$5, x)/(y)',
+        '⟦ infer: y ; p=cost \$5, x ⟧',
       );
       expect(
         convertLatex(
           r'\begin{prooftree}\AxiomC{$A$}\RightLabel{$x$ \\textbf{tag}}\UnaryInfC{$B$}\end{prooftree}',
         ),
-        r'(A)/(B) x \textbf{tag}',
+        r'⟦ infer: B ; p=A ; right="x \\textbf{tag}" ⟧',
       );
       // Fallback on unsupported mathpar rule, dangling label, and command cap.
       const badMathpar = r'\begin{mathpar}\inferrule*[vdots=2em]{A}{B}\end{mathpar}';

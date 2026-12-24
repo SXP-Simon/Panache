@@ -118,11 +118,14 @@ final _xyModifier = RegExp(
 /// (`\xymatrix{...}`) commutative diagrams into borderless `\begin{matrix}`
 /// grids using extensible arrow commands so Panache renders 2D handwritten
 /// diagrams without changing the Rust renderer.
-String normalizeCommutativeDiagramLatex(String source) {
+String normalizeCommutativeDiagramLatex(
+  String source, {
+  bool forPreview = false,
+}) {
   if (!withinMathBudget(source) || !_cdHint.hasMatch(source)) {
     return source;
   }
-  return _normalize(source, 0);
+  return _normalize(source, 0, forPreview: forPreview);
 }
 
 /// Returns the end offset and whether `@1` inline mode was specified for a
@@ -428,7 +431,7 @@ String _cleanCell(String raw) {
   return out.toString().trim();
 }
 
-String _normalize(String source, int depth) {
+String _normalize(String source, int depth, {bool forPreview = false}) {
   if (depth > _maxDiagramDepth || !_cdHint.hasMatch(source)) {
     return source;
   }
@@ -474,7 +477,11 @@ String _normalize(String source, int depth) {
       if (tag != null && tag[2] == 'CD') {
         final env = _matchEnvironmentBody(source, tag.end, 'CD');
         if (env != null) {
-          final converted = _convertCd(env.body, depth + 1);
+          final converted = _convertCd(
+            env.body,
+            depth + 1,
+            forPreview: forPreview,
+          );
           out.write(converted ?? source.substring(i, env.end));
           i = env.end;
           continue;
@@ -487,6 +494,7 @@ String _normalize(String source, int depth) {
         word.end,
         depth + 1,
         maxEnd: (i + _maxSliceLength).clamp(0, source.length),
+        forPreview: forPreview,
       );
       if (parsed != null) {
         out.write(parsed.output);
@@ -653,7 +661,35 @@ List<String>? _splitTopLevelCells(String row) {
   return null;
 }
 
-String _formatVerticalArrow(String shaft, String left, String right) {
+String _formatVerticalArrow(
+  String shaft,
+  String left,
+  String right, {
+  bool forPreview = false,
+}) {
+  if (!forPreview) {
+    final kind = switch (shaft) {
+      r'{\downarrow}' => 'down',
+      r'{\uparrow}' => 'up',
+      r'{\updownarrow}' => 'updown',
+      r'{\Downarrow}' => 'ddown',
+      r'{\Uparrow}' => 'dup',
+      r'{\Updownarrow}' => 'dupdown',
+      r'{\Vert}' => 'eq',
+      _ => null,
+    };
+    if (kind != null) {
+      final buf = StringBuffer('{\\vphantom{\\text{panache:varrow:$kind}}');
+      if (left.isNotEmpty) {
+        buf.write('{\\vphantom{\\text{panache:left}}$left}');
+      }
+      if (right.isNotEmpty) {
+        buf.write('{\\vphantom{\\text{panache:right}}$right}');
+      }
+      buf.write('$shaft}');
+      return buf.toString();
+    }
+  }
   if (left.isEmpty && right.isEmpty) return shaft;
   final parts = <String>[];
   if (left.isNotEmpty) parts.add('{$left}\\,');
@@ -674,7 +710,7 @@ String _formatHorizontalArrow(String cmd, String above, String below) {
   return '$cmd[$below]{$above}';
 }
 
-String? _convertCd(String body, int depth) {
+String? _convertCd(String body, int depth, {bool forPreview = false}) {
   if (depth > _maxDiagramDepth || _hasVerb(body)) return null;
   final rawRows = _splitTopLevelRows(body);
   if (rawRows.isEmpty || rawRows.length > _maxMatrixDim) return null;
@@ -682,7 +718,7 @@ String? _convertCd(String body, int depth) {
   var maxCols = 0;
 
   for (final rawRow in rawRows) {
-    final row = _parseCdRow(rawRow);
+    final row = _parseCdRow(rawRow, forPreview: forPreview);
     if (row == null) return null;
     if (row.length > _maxMatrixDim) return null;
     rows.add(row);
@@ -696,7 +732,7 @@ String? _convertCd(String body, int depth) {
   return _emitMatrix(rows, maxCols);
 }
 
-List<String>? _parseCdRow(String rawRow) {
+List<String>? _parseCdRow(String rawRow, {bool forPreview = false}) {
   final cols = <String>[];
   var buf = StringBuffer();
   var braceDepth = 0;
@@ -801,7 +837,12 @@ List<String>? _parseCdRow(String rawRow) {
         final String cell;
         final int nextPos;
         if (op == '|') {
-          cell = r'{\Vert}';
+          cell = _formatVerticalArrow(
+            r'{\Vert}',
+            '',
+            '',
+            forPreview: forPreview,
+          );
           nextPos = i + 2;
         } else {
           final left = _readCdDelimited(rawRow, i + 2, op);
@@ -813,6 +854,7 @@ List<String>? _parseCdRow(String rawRow) {
             shaft,
             _cleanCell(left.body),
             _cleanCell(right.body),
+            forPreview: forPreview,
           );
           nextPos = right.end;
         }
@@ -937,7 +979,7 @@ _XyArrow? _readXyArrow(String source, int afterAr, int maxEnd) {
   );
 }
 
-String _formatXyArrow(_XyArrow arrow) {
+String _formatXyArrow(_XyArrow arrow, {bool forPreview = false}) {
   switch (arrow.dir) {
     case 'r' || 'l':
       final forward = arrow.dir == 'r';
@@ -968,7 +1010,7 @@ String _formatXyArrow(_XyArrow arrow) {
         '=' => r'{\Vert}',
         _ => r'{\downarrow}',
       };
-      return _formatVerticalArrow(shaft, left, right);
+      return _formatVerticalArrow(shaft, left, right, forPreview: forPreview);
     default:
       return '';
   }
@@ -979,6 +1021,7 @@ String _formatXyArrow(_XyArrow arrow) {
   int afterCommand,
   int depth, {
   required int maxEnd,
+  bool forPreview = false,
 }) {
   if (depth > _maxDiagramDepth) return null;
   var inline = false;
@@ -1060,7 +1103,10 @@ String _formatXyArrow(_XyArrow arrow) {
               return null;
             }
             occupied[targetR][targetC] = true;
-            grid[targetR][targetC] = _formatXyArrow(arrow);
+            grid[targetR][targetC] = _formatXyArrow(
+              arrow,
+              forPreview: forPreview,
+            );
             i = arrow.end;
             continue;
           }

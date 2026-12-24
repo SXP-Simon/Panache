@@ -164,7 +164,8 @@ impl Glyphs<'_> {
                     ..self.touch_at(c, ordinal)
                 };
             }
-            '⌊' | '⌋' | '⌈' | '⌉' | '⟨' | '⟩' if self.written_fine30 => {
+            '⌊' | '⌋' | '⌈' | '⌉' | '⟨' | '⟩' | '⟮' | '⟯' | '⎰' | '⎱' if self.written_fine30 =>
+            {
                 return PenGesture {
                     hand: previous,
                     ..self.touch_at(c, ordinal)
@@ -173,6 +174,29 @@ impl Glyphs<'_> {
             '∃' | '∄' => '∃',
             '∛' | '∜' | '√' => '√',
             'Σ' | 'ξ' => c,
+            _ if self.written_fine30
+                && matches!(
+                    c,
+                    '\u{2032}'..='\u{2037}'
+                        | '\u{2057}'
+                        | '\u{2308}'..='\u{230b}'
+                        | '\u{27e8}'..='\u{27eb}'
+                        | '⌜' | '⌝' | '⌞' | '⌟' | '〚' | '〛'
+                        | '⌢' | '⌣' | '⨌' | '⦵'
+                        | '□' | '■' | '◊' | '▹'
+                        | '‖' | '↑' | '↓' | '↕' | '⇑' | '⇓' | '⇕'
+                        | '⟻' | '⟵' | '⟶' | '⟷' | '⟸' | '⟹' | '⟺'
+                        | '·' | '•' | '◦' | '°' | '‰' | '‱' | '†' | '‡' | '–'
+                        | '℃' | '℉'
+                        | '\u{2200}'..='\u{22ff}'
+                        | '\u{2a00}'..='\u{2aff}'
+                ) =>
+            {
+                return PenGesture {
+                    hand: previous,
+                    ..self.touch_at(c, ordinal)
+                };
+            }
             _ if self.pen.variable_contact && PenGesture::uses_contact(c) => {
                 let family = match c {
                     'µ' => 'μ',

@@ -12,7 +12,8 @@ void main() {
       r'$\pdv{u}{\xi}{\eta}=0$': '(∂²u)/(∂ξ∂η)=0',
       r'$\pdv[2]{u}{x}{y}$': '(∂²u)/(∂x∂y)',
       r'$\pdv[3]{f}{x}{y^2}$': '(∂³f)/(∂x∂y²)',
-      r'$\pdv[4]{f}{x_i^2}{y_j}{z}$': '(∂⁴f)/(∂(xᵢ)²∂yⱼ∂z)',
+      r'$\pdv[4]{f}{x_i^2}{y_j}{z}$': '(∂⁴f)/(∂xᵢ²∂yⱼ∂z)',
+      r'$\pdv[2]{f}{x_i}$': '(∂²f)/(∂xᵢ²)',
       r'\pdv{u}{x}{y}': '(∂²u)/(∂x∂y)',
     };
     for (final entry in cases.entries) {

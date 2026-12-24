@@ -477,6 +477,9 @@ pub(super) fn paragraph(units: &[&[Node]], font_size: f32) -> Paragraph {
             Node::Fraction(..)
                 | Node::Radical(..)
                 | Node::Binomial(..)
+                | Node::StyledBinomial { .. }
+                | Node::InferenceRule(_)
+                | Node::VerticalArrow(_)
                 | Node::Accent(..)
                 | Node::Arrow(_)
                 | Node::Stack { .. }
@@ -616,6 +619,9 @@ fn is_math_token(unit: &[Node]) -> bool {
             Node::Fraction(..)
             | Node::Radical(..)
             | Node::Binomial(..)
+            | Node::StyledBinomial { .. }
+            | Node::InferenceRule(_)
+            | Node::VerticalArrow(_)
             | Node::Accent(..)
             | Node::Arrow(_)
             | Node::Stack { .. }

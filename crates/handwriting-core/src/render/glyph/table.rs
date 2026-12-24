@@ -7,6 +7,7 @@ pub(super) mod matrix;
 /// Every row has the same height, while columns follow the widest ink in each column.
 struct TableCells {
     rows: Vec<Vec<Glyph>>,
+    cell_centers: Vec<Vec<Option<i32>>>,
     column_edges: Vec<i32>,
     row_extents: Vec<Option<(i32, i32)>>,
     row_height: i32,
@@ -30,18 +31,30 @@ impl TableCells {
         let mut widths = vec![(size * 0.35).round() as i32; columns];
         let mut row_height = (size * 0.77).round() as i32;
         let mut rendered = Vec::new();
+        let mut cell_centers = Vec::with_capacity(table.rows.len());
         let mut row_extents = Vec::with_capacity(table.rows.len());
         let mut bytes = 0usize;
         for row in &table.rows {
             let mut cells = Vec::new();
+            let mut centers = Vec::with_capacity(row.len());
             let mut extent: Option<(i32, i32)> = None;
             for (column, cell) in row.iter().enumerate() {
-                let g = glyphs.sequence_at(cell, size, depth + 1)?;
+                let (g, center) = if let [crate::text::Node::VerticalArrow(va)] = cell.as_slice() {
+                    let (g, cx) = glyphs.vertical_arrow_with_shaft(va, size, depth + 1)?;
+                    (g, Some(cx))
+                } else {
+                    (glyphs.sequence_at(cell, size, depth + 1)?, None)
+                };
                 bytes = bytes.saturating_add(g.mask.len());
                 if bytes > 16_000_000 {
                     return Err(Error::new("invalid_layout", "表格子结构超过内存预算"));
                 }
-                widths[column] = widths[column].max(g.mask.width() as i32);
+                let needed_w = if let Some(cx) = center {
+                    2 * cx.max(g.mask.width() as i32 - cx)
+                } else {
+                    g.mask.width() as i32
+                };
+                widths[column] = widths[column].max(needed_w);
                 if align_baselines {
                     if g.ink {
                         extent = Some(match extent {
@@ -53,12 +66,14 @@ impl TableCells {
                     row_height = row_height.max(g.mask.height() as i32);
                 }
                 cells.push(g);
+                centers.push(center);
             }
             if let Some((lo, hi)) = extent {
                 row_height = row_height.max(hi - lo);
             }
             row_extents.push(extent);
             rendered.push(cells);
+            cell_centers.push(centers);
         }
         let empty_right_condition = table.kind == TableKind::RightCases
             && columns == 2
@@ -74,6 +89,7 @@ impl TableCells {
         }
         Ok(Self {
             rows: rendered,
+            cell_centers,
             column_edges,
             row_extents,
             row_height: row_height + pad * 2,
@@ -91,13 +107,25 @@ impl TableCells {
 
     fn positioned(self, kind: TableKind, inset: i32, offset: i32) -> Vec<PositionedGlyph> {
         let mut children = Vec::new();
-        for (row, (cells, extent)) in self.rows.into_iter().zip(self.row_extents).enumerate() {
+        for (row, ((cells, centers), extent)) in self
+            .rows
+            .into_iter()
+            .zip(self.cell_centers)
+            .zip(self.row_extents)
+            .enumerate()
+        {
             let row_origin = row as i32 * self.row_height;
             let shared_baseline =
                 extent.map(|(lo, hi)| offset + row_origin + (self.row_height - (hi - lo)) / 2 - lo);
-            for (g, edges) in cells.into_iter().zip(self.column_edges.windows(2)) {
+            for ((g, center), edges) in cells
+                .into_iter()
+                .zip(centers)
+                .zip(self.column_edges.windows(2))
+            {
                 let x = if matches!(kind, TableKind::Cases | TableKind::RightCases) {
                     edges[0] + self.pad
+                } else if let Some(cx) = center {
+                    (edges[0] + edges[1]) / 2 - cx
                 } else {
                     (edges[0] + edges[1] - g.mask.width() as i32) / 2
                 };

@@ -98,7 +98,7 @@ const _textSymbolCommands = {
   'textasciitilde': '~',
   'textasciicircum': '^',
   'textdegree': '°',
-  'textcelsius': '℃',
+  'textcelsius': '°C',
   'textOmega': 'Ω',
   'textohm': 'Ω',
   'textmu': 'μ',

@@ -379,7 +379,7 @@ String? normalizeSiAngle(String source) {
   }
   final parts = source.split(';');
   if (parts.length < 2 || parts.length > 3) return null;
-  const markers = [r'^{\circ}', r'^{\prime}', r'^{\prime\prime}'];
+  const markers = [r'^{\circ}', r'^{\prime}', '{″}'];
   final out = StringBuffer();
   var hasComponent = false;
   for (var i = 0; i < parts.length; i++) {
@@ -406,8 +406,7 @@ String? normalizeSiNumberRange(String firstSource, String secondSource) {
   final first = normalizeSiNumber(firstSource);
   final second = normalizeSiNumber(secondSource);
   if (first == null || second == null) return null;
-  return '${_wrapRangeEndpoint(first, isSecond: false)}\\text{–}'
-      '${_wrapRangeEndpoint(second, isSecond: true)}';
+  return '${_wrapUncertainty(first)}{\\sim}${_wrapUncertainty(second)}';
 }
 
 String? normalizeSiQuantityRange(

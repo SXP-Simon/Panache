@@ -15,8 +15,8 @@ pub const FALLBACK_FONT_NAMES: [&str; 4] = [
     "李国夫手写体.ttf",
     "悠哉手写体.ttf",
 ];
-const CALLIGRAPHIC_CAPITALS: &str = "𝒜ℬ𝒞𝒟ℰℱ𝒢ℋℐ𝒥𝒦ℒℳ𝒩𝒪𝒫𝒬ℛ𝒮𝒯𝒰𝒱𝒲𝒳𝒴𝒵";
-const BLACKBOARD_CAPITALS: &str = "𝔸𝔹ℂ𝔻𝔼𝔽𝔾ℍ𝕀𝕁𝕂𝕃𝕄ℕ𝕆ℙℚℝ𝕊𝕋𝕌𝕍𝕎𝕏𝕐ℤ";
+pub(crate) const CALLIGRAPHIC_CAPITALS: &str = "𝒜ℬ𝒞𝒟ℰℱ𝒢ℋℐ𝒥𝒦ℒℳ𝒩𝒪𝒫𝒬ℛ𝒮𝒯𝒰𝒱𝒲𝒳𝒴𝒵";
+pub(crate) const BLACKBOARD_CAPITALS: &str = "𝔸𝔹ℂ𝔻𝔼𝔽𝔾ℍ𝕀𝕁𝕂𝕃𝕄ℕ𝕆ℙℚℝ𝕊𝕋𝕌𝕍𝕎𝕏𝕐ℤ";
 pub(crate) const FRAKTUR_LETTERS: &str = "𝔄𝔅ℭ𝔇𝔈𝔉𝔊ℌℑ𝔍𝔎𝔏𝔐𝔑𝔒𝔓𝔔ℜ𝔖𝔗𝔘𝔙𝔚𝔛𝔜ℨ𝔞𝔟𝔠𝔡𝔢𝔣𝔤𝔥𝔦𝔧𝔨𝔩𝔪𝔫𝔬𝔭𝔮𝔯𝔰𝔱𝔲𝔳𝔴𝔵𝔶𝔷";
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -92,10 +92,38 @@ fn rendered_characters(source: &str) -> Vec<char> {
         for node in nodes {
             match node {
                 Node::Char(c) if !c.is_control() => chars.push(*c),
-                Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
+                Node::Fraction(a, b)
+                | Node::Radical(a, b)
+                | Node::Binomial(a, b)
+                | Node::StyledBinomial {
+                    upper: a, lower: b, ..
+                } => {
                     chars.push('x');
                     collect(a, chars);
                     collect(b, chars);
+                }
+                Node::InferenceRule(rule) => {
+                    chars.push('x');
+                    for p in &rule.premises {
+                        collect(p, chars);
+                    }
+                    collect(&rule.conclusion, chars);
+                    collect(&rule.left, chars);
+                    collect(&rule.right, chars);
+                }
+                Node::VerticalArrow(va) => {
+                    let shaft = match va.kind {
+                        text::VerticalArrowKind::Down => '↓',
+                        text::VerticalArrowKind::Up => '↑',
+                        text::VerticalArrowKind::UpDown => '↕',
+                        text::VerticalArrowKind::DoubleDown => '⇓',
+                        text::VerticalArrowKind::DoubleUp => '⇑',
+                        text::VerticalArrowKind::DoubleUpDown => '⇕',
+                        text::VerticalArrowKind::Equal => '‖',
+                    };
+                    chars.push(shaft);
+                    collect(&va.left, chars);
+                    collect(&va.right, chars);
                 }
                 Node::Scripts { upper, lower } => {
                     chars.push('x');

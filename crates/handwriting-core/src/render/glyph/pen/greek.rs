@@ -350,6 +350,7 @@ mod tests {
             let bytes = fs::read(root.join(format!("{name}.ttf"))).unwrap();
             let book = FontBook::new(&bytes, &[]).unwrap();
             let mut glyphs = Glyphs::new(&book);
+            glyphs.written_fine30 = false;
             for c in "ΩΩμµΔαβπθϑφϕλεϵρϱσΣωτζψΦ".chars() {
                 let choice = source(book.primary(), c, LayoutVersion::Fine6, false);
                 let expected_font = if native.contains(c) {

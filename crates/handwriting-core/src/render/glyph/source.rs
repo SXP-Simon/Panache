@@ -11,22 +11,22 @@ impl Glyphs<'_> {
             && (matches!(c, '+' | '=' | '<' | '>' | '{' | '}' | '±' | 'µ' | '×' | '÷' | '¬' |
                 '\u{0370}'..='\u{03ff}' | '\u{2100}'..='\u{22ff}' | '\u{2a00}'..='\u{2aff}')
                 || (self.written_fine30
-                    && matches!(
+                    && (matches!(
                         c,
                         '\u{2032}'..='\u{2037}'
                             | '\u{2057}'
                             | '\u{2308}'..='\u{230b}'
                             | '\u{27e8}'..='\u{27eb}'
-                            | '⌜'
-                            | '⌝'
-                            | '⌞'
-                            | '⌟'
-                            | '〚'
-                            | '〛'
-                            | '⌢'
-                            | '⌣'
-                            | '⟼'
-                    )))
+                            | '⟮' | '⟯' | '⎰' | '⎱' | '⦵'
+                            | '⌜' | '⌝' | '⌞' | '⌟' | '〚' | '〛'
+                            | '⌢' | '⌣' | '⟼'
+                            | '⟻' | '⟵' | '⟶' | '⟷' | '⟸' | '⟹' | '⟺'
+                            | '□' | '■' | '◊' | '▹' | '‖'
+                            | '·' | '•' | '◦' | '°' | '‰' | '‱' | '†' | '‡' | '–'
+                            | '℃' | '℉'
+                    ) || crate::fonts::CALLIGRAPHIC_CAPITALS.contains(c)
+                        || crate::fonts::BLACKBOARD_CAPITALS.contains(c)
+                        || crate::fonts::FRAKTUR_LETTERS.contains(c))))
         {
             Some(self.symbol_gesture(c))
         } else {
@@ -51,6 +51,36 @@ impl Glyphs<'_> {
         {
             return Ok(glyph);
         }
+        if self.written_fine30 {
+            if let Some(glyph) = self.pen.blackboard(c, size, gesture)? {
+                return Ok(glyph);
+            }
+            if let Some(glyph) = self.pen.fraktur(c, size, gesture)? {
+                return Ok(glyph);
+            }
+            if let Some(glyph) = self.pen.script_letter(c, size, gesture)? {
+                return Ok(glyph);
+            }
+            if let Some(glyph) = self.pen.human_operator(c, size, gesture)? {
+                return Ok(glyph);
+            }
+            if matches!(c, '℃' | '℉')
+                && let Some(deg) =
+                    self.pen
+                        .primes_and_operators(self.book.primary(), '°', size, gesture)?
+            {
+                let letter = if c == '℃' { 'C' } else { 'F' };
+                let base_font = match self.latin_font {
+                    Some(font) if crate::fonts::visible_glyph(font, letter) => font,
+                    _ => self.book.for_char(letter),
+                };
+                let body = Self::rasterize_font_glyph(base_font, letter, size)?;
+                let gap = (size * 0.02).round() as i32;
+                let offset_x = deg.advance.round() as i32 + gap;
+                let advance = offset_x as f32 + body.advance;
+                return Glyphs::compose(advance, vec![(deg, 0, 0), (body, offset_x, 0)], vec![]);
+            }
+        }
         // Greek fast forms have their own recipes; loose operators match a
         // disjoint set. Neither tier attempts a font fallback.
         if let Some(glyph) = self.pen.quick_greek(c, size, gesture)? {
@@ -58,6 +88,45 @@ impl Glyphs<'_> {
         }
         if let Some(glyph) = self.pen.loose_operator(c, size, gesture)? {
             return Ok(glyph);
+        }
+        // In Neat Fine30 mode, avoid print-font fallback for Greek letters and
+        // operators that are missing from the handwriting primary face.
+        if self.written_fine30
+            && gesture.is_none()
+            && (super::pen::is_li_guofu(self.book.primary())
+                || !crate::fonts::visible_glyph(self.book.primary(), c))
+        {
+            if matches!(
+                c,
+                'δ' | 'γ'
+                    | 'η'
+                    | 'ι'
+                    | 'ν'
+                    | 'υ'
+                    | 'χ'
+                    | 'ξ'
+                    | 'ς'
+                    | 'ϖ'
+                    | 'ϐ'
+                    | 'Γ'
+                    | 'Θ'
+                    | 'ϴ'
+                    | 'Λ'
+                    | 'Ξ'
+                    | 'Π'
+                    | 'Υ'
+                    | 'Ψ'
+            ) && let Some(glyph) = self.pen.quick_greek(c, size, Some(PenGesture::default()))?
+            {
+                return Ok(glyph);
+            }
+            if matches!(c, '⊥' | '⊤' | '∧' | '∨' | '≡' | '≈' | '±' | '∓' | '×' | '÷')
+                && let Some(glyph) =
+                    self.pen
+                        .loose_operator(c, size, Some(PenGesture::default()))?
+            {
+                return Ok(glyph);
+            }
         }
 
         let variant = gesture.map(|g| g.hand);
@@ -91,9 +160,13 @@ impl Glyphs<'_> {
             return Ok(glyph);
         }
         if self.written_integrals
-            && let Some(glyph) = self
-                .pen
-                .integrals_symbol(self.book.primary(), c, size, variant)?
+            && let Some(glyph) = self.pen.integrals_symbol(
+                self.book.primary(),
+                c,
+                size,
+                gesture,
+                self.written_fine30,
+            )?
         {
             return Ok(glyph);
         }
@@ -112,49 +185,49 @@ impl Glyphs<'_> {
         if self.written_fine30
             && let Some(glyph) = self
                 .pen
-                .algebra_symbol(self.book.primary(), c, size, variant)?
+                .algebra_symbol(self.book.primary(), c, size, gesture)?
         {
             return Ok(glyph);
         }
         if self.written_fine30
             && let Some(glyph) = self
                 .pen
-                .arrow_symbol(self.book.primary(), c, size, variant)?
+                .arrow_symbol(self.book.primary(), c, size, gesture)?
         {
             return Ok(glyph);
         }
         if self.written_fine30
             && let Some(glyph) =
                 self.pen
-                    .definition_symbol(self.book.primary(), c, size, variant)?
+                    .definition_symbol(self.book.primary(), c, size, gesture)?
         {
             return Ok(glyph);
         }
         if self.written_fine30
             && let Some(glyph) = self
                 .pen
-                .forcing_symbol(self.book.primary(), c, size, variant)?
+                .forcing_symbol(self.book.primary(), c, size, gesture)?
         {
             return Ok(glyph);
         }
         if self.written_fine30
             && let Some(glyph) = self
                 .pen
-                .corner_symbol(self.book.primary(), c, size, variant)?
+                .corner_symbol(self.book.primary(), c, size, gesture)?
         {
             return Ok(glyph);
         }
         if self.written_fine30
             && let Some(glyph) =
                 self.pen
-                    .divisibility_symbol(self.book.primary(), c, size, variant)?
+                    .divisibility_symbol(self.book.primary(), c, size, gesture)?
         {
             return Ok(glyph);
         }
         if self.written_fine30
             && let Some(glyph) =
                 self.pen
-                    .primes_and_operators(self.book.primary(), c, size, variant)?
+                    .primes_and_operators(self.book.primary(), c, size, gesture)?
         {
             return Ok(glyph);
         }

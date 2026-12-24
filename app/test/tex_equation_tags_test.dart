@@ -9,7 +9,7 @@ void main() {
       convertLatex(
         r"$$\displaystyle \therefore \exists \xi \in (a,b), \quad f(b) - f(a) = f'(\xi)(b-a) \tag{1}$$",
       ),
-      '∴∃ξ∈(a,b), f(b)-f(a)=f′(ξ)(b-a) (1)',
+      '∴∃ξ∈(a,b), f(b)-f(a)=f′(ξ)(b-a)\u3000\u3000(1)',
     );
     expect(
       convertLatex(r'非推理换行可用 $\nonumber$ 略去编号。'),
@@ -18,19 +18,23 @@ void main() {
   });
 
   test('\\tag 与 \\tag* 各类编号与间距边界', () {
-    expect(convertLatex(r'$$E = mc^2 \tag{1}$$'), 'E=mc² (1)');
-    expect(convertLatex(r'$$E = mc^2 \tag{1.2a}$$'), 'E=mc² (1.2a)');
-    expect(convertLatex(r'$$E = mc^2 \tag{式 1}$$'), 'E=mc² (式 1)');
-    expect(convertLatex(r'$$E = mc^2 \tag{*}$$'), 'E=mc² (*)');
-    expect(convertLatex(r'$$E = mc^2 \tag{$\ast$}$$'), 'E=mc² (*)');
-    expect(convertLatex(r'$$E = mc^2 \tag*{[I]}$$'), 'E=mc² [I]');
+    expect(convertLatex(r'$$E = mc^2 \tag{1}$$'), 'E=mc²\u3000\u3000(1)');
+    expect(convertLatex(r'$$E = mc^2 \tag{1.2a}$$'), 'E=mc²\u3000\u3000(1.2a)');
+    expect(convertLatex(r'$$E = mc^2 \tag{式 1}$$'), 'E=mc²\u3000\u3000(式 1)');
+    expect(convertLatex(r'$$E = mc^2 \tag{*}$$'), 'E=mc²\u3000\u3000(*)');
+    expect(convertLatex(r'$$E = mc^2 \tag{$\ast$}$$'), 'E=mc²\u3000\u3000(*)');
+    expect(convertLatex(r'$$E = mc^2 \tag*{[I]}$$'), 'E=mc²\u3000\u3000[I]');
     expect(
       convertLatex(r'\begin{align} a &= b \tag * {A & B} \\ c &= d \end{align}'),
-      'a=b A & B\nc=d',
+      'a=b\u3000\u3000A & B\nc=d',
     );
-    expect(convertLatex(r'$$\tag{1} E = mc^2$$'), '(1) E=mc²');
+    expect(convertLatex(r'$$\tag{1} E = mc^2$$'), '(1)\u3000\u3000E=mc²');
     expect(convertLatex(r'$$\tag{1}$$'), '(1)');
     expect(convertLatex(r'$$a = b \quad \tag{1}$$'), 'a=b (1)');
+    expect(
+      prepareFormulaForPreview(r'E = mc^2 \tag{1}'),
+      r'E = mc^2 \quad \text{(1)}',
+    );
   });
 
   test('equation 与 equation* 环境及嵌套 split/aligned/cases', () {
@@ -38,7 +42,7 @@ void main() {
       convertLatex(
         r'\begin{equation}\label{eq:einstein} E = mc^2 \tag{2}\end{equation}',
       ),
-      'E=mc² (2)',
+      'E=mc²\u3000\u3000(2)',
     );
     expect(
       convertLatex(r'\begin{equation*} a^2 + b^2 = c^2 \end{equation*}'),
@@ -69,7 +73,7 @@ void main() {
       convertLatex(
         r'\begin{align} a &= b \label{eq:1} \tag{1} \\ c &= d \nonumber \\ e &= f \notag \\ g &= h \tag*{(*)} \end{align}',
       ),
-      'a=b (1)\nc=d\ne=f\ng=h (*)',
+      'a=b\u3000\u3000(1)\nc=d\ne=f\ng=h\u3000\u3000(*)',
     );
   });
 
@@ -78,7 +82,7 @@ void main() {
       prepareHandwritingText(
         r'\\[\\begin{equation} E = mc^2 \\tag{1} \\end{equation}\\]',
       ),
-      'E=mc² (1)',
+      'E=mc²\u3000\u3000(1)',
     );
     expect(
       convertLatex(r'x^2 + y^2 = r^2 \tag{式1}'),
@@ -135,25 +139,25 @@ void main() {
       convertLatex(r'$$\text{ } \nonumber$$'),
       ' ',
     );
-    // Should-fix #2: \tag 后紧跟 \label 再接正文保留单空格
+    // Should-fix #2: \tag 后紧跟 \label 再接正文保留双全角空格
     expect(
       convertLatex(r'\begin{equation}\tag{1}\label{eq:1} E=mc^2\end{equation}'),
-      '(1) E=mc²',
+      '(1)\u3000\u3000E=mc²',
     );
     expect(
       convertLatex(r'\begin{align}\tag{1}\label{eq:1} a &= b\end{align}'),
-      '(1) a=b',
+      '(1)\u3000\u3000a=b',
     );
     // Should-fix #3: 前后缀间距去重与样式声明
     expect(convertLatex(r'$$\tag{1} \quad E = mc^2$$'), '(1) E=mc²');
     expect(convertLatex(r'$$\tag{1}\;E = mc^2$$'), '(1) E=mc²');
     expect(convertLatex(r'$$a = b \thinspace \tag{1}$$'), 'a=b (1)');
     expect(convertLatex(r'$$a = b~\tag{1}$$'), 'a=b\u00a0(1)');
-    expect(convertLatex(r'$$\displaystyle \tag{1} E = mc^2$$'), '(1) E=mc²');
+    expect(convertLatex(r'$$\displaystyle \tag{1} E = mc^2$$'), '(1)\u3000\u3000E=mc²');
     expect(convertLatex(r'$$a = b \quad \displaystyle \tag{1}$$'), 'a=b (1)');
     expect(
       convertLatex(r'\begin{align} a &= b \tag{\text{a & b}} \\ c &= d \end{align}'),
-      'a=b (a & b)\nc=d',
+      'a=b\u3000\u3000(a & b)\nc=d',
     );
     // 混合转义 equation 覆盖 _rowEnvironment
     expect(

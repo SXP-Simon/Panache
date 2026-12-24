@@ -17,14 +17,14 @@ void main() {
       r'$\ang{1.5e-3}$': '1.5×10⁻³°',
       r'$\ang{45 +- 0.5}$': '(45±0.5)°',
       r'$\ang{45 +- 0.5e-2}$': '(45±0.5)×10⁻²°',
-      r'$\ang{30;15;45}$': '30°15′45′′',
+      r'$\ang{30;15;45}$': '30°15′45″',
       r'$\ang{30;15}$': '30°15′',
       r'$\ang{30;15;}$': '30°15′',
-      r'$\ang{;15;45}$': '15′45′′',
-      r'$\ang{;;45.25}$': '45.25′′',
-      r'$\ang{30;;45}$': '30°45′′',
-      r'$\ang{-0;15;30}$': '-0°15′30′′',
-      r'$\ang{; -15 ; 30}$': '-15′30′′',
+      r'$\ang{;15;45}$': '15′45″',
+      r'$\ang{;;45.25}$': '45.25″',
+      r'$\ang{30;;45}$': '30°45″',
+      r'$\ang{-0;15;30}$': '-0°15′30″',
+      r'$\ang{; -15 ; 30}$': '-15′30″',
       r'$\ang{30;15.5}$': '30°15.5′',
       r'$\ang{30;15.5;}$': '30°15.5′',
       r'$\ang{30.5;;}$': '30.5°',
@@ -59,16 +59,16 @@ void main() {
 
   group('siunitx 区间 \\numrange / \\SIrange / \\qtyrange', () {
     const cases = {
-      r'$\numrange{1}{10}$': '1–10',
-      r'$\numrange{1.0e2}{2.5e3}$': '1.0×10²–2.5×10³',
-      r'$\numrange{-20}{-5}$': '-20–(-5)',
-      r'$\numrange{1.0 +- 0.1}{2.0 +- 0.2}$': '(1.0±0.1)–(2.0±0.2)',
-      r'$\SIrange{-40}{85}{\celsius}$': '-40–85 °C',
-      r'$\qtyrange{400}{700}{\nano\meter}$': '400–700 nm',
-      r'$\SIrange{1.0}{2.5}{\m\per\s\squared}$': '1.0–2.5 m/s²',
-      r'$\qtyrange{10}{22}{uF}$': '10–22 μF',
-      r'$\qtyrange{0.10}{0.50}{mol/L}$': '0.10–0.50 mol/L',
-      r'$\SIrange{-20}{-5}{\celsius}$': '-20–(-5) °C',
+      r'$\numrange{1}{10}$': '1~10',
+      r'$\numrange{1.0e2}{2.5e3}$': '1.0×10²~2.5×10³',
+      r'$\numrange{-20}{-5}$': '-20~-5',
+      r'$\numrange{1.0 +- 0.1}{2.0 +- 0.2}$': '(1.0±0.1)~(2.0±0.2)',
+      r'$\SIrange{-40}{85}{\celsius}$': '-40~85 °C',
+      r'$\qtyrange{400}{700}{\nano\meter}$': '400~700 nm',
+      r'$\SIrange{1.0}{2.5}{\m\per\s\squared}$': '1.0~2.5 m/s²',
+      r'$\qtyrange{10}{22}{uF}$': '10~22 μF',
+      r'$\qtyrange{0.10}{0.50}{mol/L}$': '0.10~0.50 mol/L',
+      r'$\SIrange{-20}{-5}{\celsius}$': '-20~-5 °C',
     };
     for (final entry in cases.entries) {
       test(entry.key, () {
@@ -195,7 +195,7 @@ void main() {
           r'夹角 \ang{30;15;45}，波段 \qtyrange{400}{700}{\nano\meter}，'
           r'电阻 \SIlist{1.0;2.2;4.7}{\kohm}，波导 \SIproduct{22.86 x 10.16}{\mm}。';
       const expected =
-          '夹角 30°15′45′′，波段 400–700 nm，'
+          '夹角 30°15′45″，波段 400~700 nm，'
           '电阻 1.0 kΩ, 2.2 kΩ, 4.7 kΩ，波导 22.86 mm×10.16 mm。';
       expect(convertLatex(bare), expected);
       expect(convertLatex(bare, packages: builtins), expected);
@@ -228,7 +228,7 @@ void main() {
       expect(convertLatex(r'$\qtyproduct{2 x -3 +- 0.1}{m}$'), '2 m×(-3±0.1) m');
       expect(
         convertLatex(r'$\qtyrange{1.0 +- 0.1}{2.0 +- 0.2}{\volt}$'),
-        '(1.0±0.1)–(2.0±0.2) V',
+        '(1.0±0.1)~(2.0±0.2) V',
       );
       expect(
         prepareFormulaForPreview(r'\qtyerr{10}{0.5}{uF}', packages: builtins),

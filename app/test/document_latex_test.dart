@@ -21,14 +21,14 @@ void main() {
         '习题 3：中值定理\n'
         '拉格朗日与柯西\n'
         '提示 构造辅助函数 \$g(x)=f(x)-kx\$。\n'
-        '证毕。 □',
+        '证毕。\u3000□',
       );
       expect(
         convertLatex(source, packages: builtins).trim(),
         '习题 3：中值定理\n'
         '拉格朗日与柯西\n'
         '提示 构造辅助函数 g(x)=f(x)-kx。\n'
-        '证毕。 □',
+        '证毕。\u3000□',
       );
     });
 
@@ -69,21 +69,21 @@ Every open cover has a finite subcover.
 显然 $1+1=2$。
 \end{proof}
 ''';
-      expect(convertLatex(autoQed).trim(), '证明：显然 1+1=2。 □');
+      expect(convertLatex(autoQed).trim(), '证明：显然 1+1=2。\u3000□');
 
       const explicitQed = r'''
 \begin{proof}[证法二]
 由对称性即得。\qedhere
 \end{proof}
 ''';
-      expect(convertLatex(explicitQed).trim(), '证法二：由对称性即得。 □');
+      expect(convertLatex(explicitQed).trim(), '证法二：由对称性即得。\u3000□');
 
       const replacedDefault = r'''
 \begin{proof}[证明：]
 直接计算即可。\qed
 \end{proof}
 ''';
-      expect(convertLatex(replacedDefault).trim(), '证明：直接计算即可。 □');
+      expect(convertLatex(replacedDefault).trim(), '证明：直接计算即可。\u3000□');
 
       const qedInEnum = r'''
 \begin{proof}
@@ -92,7 +92,7 @@ Every open cover has a finite subcover.
 \end{enumerate}
 \end{proof}
 ''';
-      expect(convertLatex(qedInEnum).trim(), '证明：1. 由对称性得证。 □');
+      expect(convertLatex(qedInEnum).trim(), '证明：1. 由对称性得证。\u3000□');
 
       const qedInNestedTheoremAndHeading = r'''
 \begin{proof}
@@ -109,9 +109,9 @@ Every open cover has a finite subcover.
       expect(
         convertLatex(qedInNestedTheoremAndHeading).trim(),
         '证明：辅助步骤 □\n'
-        '定理：中间结论。 □\n'
+        '定理：中间结论。\u3000□\n'
         '□ 特殊项\n'
-        '综上成立。 □',
+        '综上成立。\u3000□',
       );
 
       const nested = r'''
@@ -126,8 +126,8 @@ Every open cover has a finite subcover.
       expect(
         convertLatex(nested).trim(),
         '证明：先证引理：\n'
-        '子证明：辅助结论成立。 □\n'
-        '综上原命题成立。 □',
+        '子证明：辅助结论成立。\u3000□\n'
+        '综上原命题成立。\u3000□',
       );
 
       const solution = r'''
@@ -170,9 +170,9 @@ $2$
       expect(
         normalizeDocumentLatex(nested).trim(),
         '1. 一级一\n'
-        '(1) 二级一\n'
-        'a. 三级一\n'
-        '(i) 四级一\n'
+        '\u3000(1) 二级一\n'
+        '\u3000\u3000a. 三级一\n'
+        '\u3000\u3000\u3000(i) 四级一\n'
         '注 自定义不计号\n'
         '2. 一级二',
       );
@@ -358,7 +358,7 @@ $2$
       }
       expect(
         normalizeDocumentLatex(tooDeep),
-        '1. a\n(1) b\na. c\n(i) d\\begin{enumerate}\\item e\\end{enumerate}',
+        '1. a\n\u3000(1) b\n\u3000\u3000a. c\n\u3000\u3000\u3000(i) d\\begin{enumerate}\\item e\\end{enumerate}',
       );
     });
   });
