@@ -40,6 +40,8 @@ Rust 引擎负责分式、根式、上下标、重音、二维手写表格和纸
 - 填空题空白下划线（`\underline{\hspace{...}}`、`\underline{\hspace*{...}}`、`\underline{\quad...}`、`\underline{\ \ \ }`、`\underline{~~~}`、`\underline{\text{...}}` 全/半角空白、`\underline{\phantom{...}}`、`\underline{\rule[shift]{w}{h}}`）与独立薄横线（`\rule[shift]{w}{h}`，`0 < h ≤ 2.5pt` 且 `-6pt ≤ shift ≤ 3pt`）按宽度换算并由手写引擎绘制连续下划线，避免空白基底坍缩成单像素点；粗矩形、大幅位移与含未知命令的 `\phantom` 保留源码。
 - `rcases`、`drcases` 及无分隔线的 `\left.\begin{aligned|matrix|array}...\right\}`（含 OMML 空左边界右大括号）转为两列 `⟦ rcases: ... ⟧`（引擎 `TableKind::RightCases`），仅绘制右侧朝右大括号并折叠单列空条件留白；带分隔线、超过两列或单元格含控制字符的结构保留源码。
 - 文本盒与字体样式命令（`\text`、`\textrm`、`\textbf`、`\textit`、`\texttt`、`\textsf`、`\textnormal`、`\textup`、`\textmd`、`\textsl`、`\textsc`、`\emph`、`\mbox`、`\hbox`）及其中的字面量宏受保护，其中 `\mbox`/`\hbox` 归一为 `\text`、`\emph`/`\textsl` 归一为 `\textit`、`\textsc` 归一为大写的 `\textrm`（保留内嵌 `$...$`/`$$...$$`/`\(...\)` 数学模式、`\verb`、`\textnormal`/`\textrm`/`\texttt` 与常见带参命令的原样大小写）；同行定界符形式的 `\verb`/`\verb*`（非空白、非 ASCII 字母、非花括号且为 BMP 范围内非代理项定界符）在整理文本、公式转写、Markdown 表格与扩展包处理中保持原样字面量。
+- 重复分隔线若被第三方解析器合并则保留整段源码，避免改变增广列等含义。Markdown 清洗本身不执行 LaTeX 转换，但会统一清理转义标题、成对转义粗体/下划线与硬换行，并按反斜杠奇偶性保留转义字面 `*`、`_`（正文 `x\_1`、`x\_{a{b}}` 不误转为下标）。
+- 复制的双重或四重转义公式同时识别仅含 TeX 控制符号（`\{`、`\}`、`\|`、`\%`、`\&`、`\#`、`\$`、`\_` 与 `\,`、`\;`、`\:`、`\!`、`\ `）的片段；仅部分转义时还原间距命令（`\,`、`\;`、`\:`、`\!`），并保留矩阵、`aligned`/`alignat`/`alignedat`/`darray`/`subarray` 等多行环境的换行分隔符 `\\`。
 
 ## 选择数学符号笔形
 
