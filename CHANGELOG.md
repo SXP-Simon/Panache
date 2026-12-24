@@ -23,6 +23,9 @@
 
 - **支持初等函数图像采样与虚线辅助线绘制**：Rust `circuitikz` 绘图新增有界递归下降表达式解析（`sin`/`cos`/`tan`/`exp`/`ln`/`sqrt`/`abs`、常数 `pi`/`\pi`/`e`、`+ - * / ^` 与隐式乘法、`domain=-pi:pi` 常量端点）以及区间极点/定义域校验，并新增 `\draw[dashed]` / `[densely dashed]` 虚线线段与虚线曲线（通过新布局版本 `Fine29` 启用，保留 `Fine27`/`Fine28` 旧稿回放兼容）。
 - **CircuiTikZ 可调元件、受控源与独立命名节点**：新增可调电阻（`vR` / `variable resistor`）、可调电容（`vC` / `variable capacitor`）、菱形受控电压源（`cV` / `cvsource` / `controlled voltage source` / `american controlled voltage source`）与受控电流源（`cI` / `cisource` / `controlled current source` / `american controlled current source`），以及顶层 `\node[...] (可选名称) at (x,y) {标签};` 与路径内可选命名节点 `node[...] (名称) {标签}`，支持在电路与流程图中直接按节点名连线；相关语法归入 `LayoutVersion::Fine29` 以保留历史精调草稿（`Fine28` 及更早版本）。
+### 电路图与标注排版
+
+- **CircuiTikZ 支路 `node[midway]` 与垂直向外锚定**：支持在 `to[open]`、`to[R]`、`to[C]`、`to[L]` 等非 `short` 元件支路后紧跟 `node[midway]`（及方位锚点）而不导致整块电路解析失败；为 `node[above]`/`node[below]`（含 `above left`/`above right`/`below left`/`below right`）与水平/缓斜支路标签（`l=`/`a=`/`v=`/`i=`）引入垂直向外锚定（底边/顶边朝远离导线或元件方向生长），避免高分式与双层下标压线穿板，并通过 `LayoutVersion::Fine29` 隔离旧版已保存电路精调稿。
 
 ## v1.28.0 (2026-12-22)
 

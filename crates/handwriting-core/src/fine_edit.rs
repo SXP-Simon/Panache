@@ -175,7 +175,7 @@ impl Adjustments {
 // Fine27 turns diagrams with function plots from literal source into one tile.
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 // Fine29 adds handwritten contour/surface integrals, classical analysis/cardinal, geometry, morphism, and diagonal ellipsis glyphs.
-// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, and named nodes), MathPen symbol, structured math, and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
+// Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, named nodes, midway nodes on non-short branches, and outward horizontal/node labels), MathPen symbol, structured math, and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -351,7 +351,11 @@ impl LayoutVersion {
                 || text.contains("variable ")
                 || text.contains("controlled ")
                 || text.contains("\\node")
-                || (text.contains("node") && text.contains('(')));
+                || (text.contains("node") && text.contains('('))
+                || text.contains("midway")
+                || text.contains("above")
+                || text.contains("below")
+                || text.contains('='));
         let check_descender = may_have_descender_superscript(text);
         let may_have_prime_script = (text.contains(['\'', '′', '″', '‴', '⁗'])
             || escaped(&["0027", "2032", "2033", "2034", "2057"]))
@@ -396,6 +400,41 @@ impl LayoutVersion {
                     edition = edition.with_feature(Self::Fine30);
                 } else if !c.plots.is_empty() {
                     edition = edition.with_feature(Self::Fine27);
+                }
+                // Include `"open"` here (unlike clearance) because non-short midway requires ExtendedCircuit.
+                let has_component_midway = c.decorations.iter().any(|d| {
+                    c.segments.iter().any(|s| {
+                        s.kind != "short"
+                            && ((s.start.0 + s.end.0) / 2. - d.point.0).abs() <= 1e-4
+                            && ((s.start.1 + s.end.1) / 2. - d.point.1).abs() <= 1e-4
+                    })
+                });
+                let has_vertical_label = c.decorations.iter().any(|d| {
+                    matches!(
+                        d.kind.as_str(),
+                        "above"
+                            | "below"
+                            | "above left"
+                            | "above right"
+                            | "below left"
+                            | "below right"
+                    )
+                }) || c.segments.iter().any(|s| {
+                    let dx = s.end.0 - s.start.0;
+                    let dy = s.end.1 - s.start.1;
+                    let len = dx.hypot(dy);
+                    len > 0.
+                        && (dy / len).abs() <= 0.5
+                        && s.labels.iter().any(|l| {
+                            l.text.contains([
+                                '/', '^', '_', '⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹',
+                                '₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉', 'ⁿ', 'ᵢ', 'ⱼ',
+                                'ₖ', 'ₘ', 'ₓ', '⁺', '⁻',
+                            ])
+                        })
+                });
+                if has_component_midway || has_vertical_label {
+                    edition = edition.with_feature(Self::Fine30);
                 }
                 if c.extended_nodes
                     || c.segments
@@ -1057,6 +1096,77 @@ mod layout_version_tests {
             });
             assert!(LayoutVersion::for_document(text, &loose) == old);
         }
+    }
+
+    #[test]
+    fn midway_and_vertical_labels_keep_saved_layouts_and_combine_order_independently() {
+        use LayoutVersion::*;
+        let p = Parameters::default();
+        let open_midway = r"\begin{circuitikz}\draw (2,2) to[open,o-o] (2,0) node[midway]{$u_{oc}$};\end{circuitikz}";
+        let res_midway =
+            r"\begin{circuitikz}\draw (0,0) to[R] (2,0) node[midway,above]{$R_1$};\end{circuitikz}";
+        let horiz_cap = r"\begin{circuitikz}\draw (0,0) to[C,l=$1/(sC)$] (2,0);\end{circuitikz}";
+        let above_wire =
+            r"\begin{circuitikz}\draw (0,0) -- (2,0) node[midway,above]{$1/(sC)$};\end{circuitikz}";
+        for text in [open_midway, res_midway, horiz_cap, above_wire] {
+            assert!(
+                LayoutVersion::for_document(text, &p) == Fine30,
+                "{text} should select Fine30"
+            );
+        }
+        for snippet in [
+            "⇌⇋",
+            r"\begin{circuitikz}\draw (0,0) to[voltmeter] (2,0);\end{circuitikz}",
+            r"\begin{circuitikz}[flowchart]\draw (0,0) node[ellipse]{Start};\end{circuitikz}",
+            "κϰ",
+            "∂ℏ∇",
+            r"\begin{circuitikz}\draw[domain=-1:1] plot (\x,{\x^2});\end{circuitikz}",
+        ] {
+            assert!(
+                LayoutVersion::for_document(&format!("{open_midway}\n{snippet}"), &p) == Fine30
+            );
+            assert!(
+                LayoutVersion::for_document(&format!("{snippet}\n{open_midway}"), &p) == Fine30
+            );
+        }
+        let mut neat = Parameters {
+            fine_edit: true,
+            ..Parameters::default()
+        };
+        for old in [Fine11, Fine23, Fine28, Fine29] {
+            neat.fine_edits = Some(Adjustments {
+                key: layout_key(horiz_cap, &neat, old.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(horiz_cap, &neat) == old);
+        }
+        for old in [Fine11, Fine28, Fine29] {
+            neat.fine_edits = Some(Adjustments {
+                key: layout_key(above_wire, &neat, old.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(above_wire, &neat) == old);
+        }
+        let mut loose = Parameters {
+            fine_edit: true,
+            math_writing_style: crate::MathWritingStyle::Loose,
+            ..Parameters::default()
+        };
+        assert!(LayoutVersion::for_document(open_midway, &loose) == Fine30);
+        assert!(LayoutVersion::for_document(horiz_cap, &loose) == Fine30);
+        for old in [Fine19, Fine21, Fine28, Fine29] {
+            loose.fine_edits = Some(Adjustments {
+                key: layout_key(open_midway, &loose, old.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(open_midway, &loose) == old);
+        }
+        assert!(
+            LayoutVersion::for_document(
+                r"\begin{circuitikz}\draw (0,0) to[R] (0,2);\end{circuitikz}",
+                &p
+            ) == Fine11
+        );
     }
 
     #[test]

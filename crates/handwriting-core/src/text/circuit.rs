@@ -461,7 +461,8 @@ impl<'a> Parser<'a> {
                 Route::VerticalFirst => Some(Point(self.current.0, end.1)),
                 Route::HorizontalFirst => Some(Point(end.0, self.current.1)),
             };
-            path_midpoint = (component.kind == "short").then(|| {
+            let allow_component_midway = self.label_syntax == LabelSyntax::ExtendedCircuit;
+            path_midpoint = (allow_component_midway || component.kind == "short").then(|| {
                 middle.unwrap_or(Point(
                     (self.current.0 + end.0) / 2.,
                     (self.current.1 + end.1) / 2.,
