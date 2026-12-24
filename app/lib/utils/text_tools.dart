@@ -1,3 +1,4 @@
+import 'document_latex.dart';
 import 'math_segments.dart';
 import 'image_data.dart';
 import 'image_markers.dart';
@@ -317,6 +318,13 @@ String cleanMarkdown(
     encodeLiteral: carryLiteralCode ? encodeLiteral : null,
   );
   s = code.text;
+  final docBullets = MarkdownPlaceholders(
+    '${markdownTokenStart}HWBUL',
+    '\uE101',
+  );
+  if (transformMath != null) {
+    s = normalizeDocumentLatex(s, protectListMarker: docBullets.save);
+  }
   final protected = MarkdownPlaceholders('${markdownTokenStart}HW', '\uE101');
   final mathScripts = MarkdownPlaceholders(
     '${markdownTokenStart}HWSCRIPT',
@@ -482,6 +490,7 @@ String cleanMarkdown(
         .join('\n')
         .trim();
   }
+  s = docBullets.restore(s);
   return preparedCode
       .restore(code.restore(bodyCode.restore(s)))
       .replaceAll(quotedStart, markdownTokenStart)

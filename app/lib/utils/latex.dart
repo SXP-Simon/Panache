@@ -6,6 +6,7 @@ import '../tex_packages/tex_package_syntax.dart';
 import 'course_latex.dart';
 import 'derivation_latex.dart';
 import 'derivative_latex.dart';
+import 'document_latex.dart';
 import 'latex_ast.dart';
 import 'linear_systems_latex.dart';
 import 'math_segments.dart';
@@ -1012,6 +1013,7 @@ class _Conversion {
 }
 
 String _convertText(String text, [_Conversion? conversion]) {
+  text = normalizeDocumentLatex(text);
   final out = StringBuffer();
   var lastOutChar = '';
   void writeOut(String chunk) {
