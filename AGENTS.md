@@ -30,6 +30,8 @@ Panache 的 Flutter + Rust 跨平台手写体生成器。Android/iOS 使用 C AB
 
 工具链：Flutter 3.47.5 / Dart 3.13.4、Rust 1.94.1。
 
+云端和 Linux 新环境先读 [初始化说明](.agents/README.md)。从仓库根目录运行 `bash .agents/setup-environment.sh`，新 Bash 终端用 `source "${PANACHE_ENV_DIR:-.agents/.local}/activate"` 加载已准备的工具。已有匹配环境可直接执行下列命令。
+
 ```bash
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings

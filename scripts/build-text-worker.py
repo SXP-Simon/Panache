@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--flutter', default=os.environ.get('FLUTTER', 'flutter'))
+    parser.add_argument('--enforce-lockfile', action='store_true', help='Require a current app/pubspec.lock')
     args = parser.parse_args()
     flutter = Path(shutil.which(args.flutter) or args.flutter).resolve()
     sdk = flutter.parent.parent
@@ -19,7 +20,10 @@ def main():
     platform = sdk / 'bin/cache/flutter_web_sdk/kernel'
     if not dart.is_file():
         parser.error('Pass --flutter with a Flutter SDK executable available on this machine')
-    subprocess.run([str(flutter), 'pub', 'get'], cwd=ROOT / 'app', check=True)
+    pub = [str(flutter), 'pub', 'get']
+    if args.enforce_lockfile:
+        pub.append('--enforce-lockfile')
+    subprocess.run(pub, cwd=ROOT / 'app', check=True)
     if not platform.is_dir():
         subprocess.run([str(flutter), 'precache', '--web'], cwd=ROOT / 'app', check=True)
     # 使用 Flutter 自身的 Web 平台定义支持 AST 中的 dart:ui 类型，直接编译入口，
