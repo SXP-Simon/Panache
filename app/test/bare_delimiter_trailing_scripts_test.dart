@@ -9,9 +9,9 @@ void main() {
   test('同行多组裸成对定界符保留尾随上下标、空载组、导数撇与 middle 分隔', () {
     final cases = <String, String>{
       r"牛顿-莱布尼茨分部积分：\left. u(x)v(x) \right|_{x=a}^{x=b} - \left. U(x)v'(x) \right|_{x=a}^{x=b}":
-          '牛顿-莱布尼茨分部积分：(u(x)v(x)|)ₓ₌ₐ^(x=b) - (U(x)v′(x)|)ₓ₌ₐ^(x=b)',
+          '牛顿-莱布尼茨分部积分：⟦ eval: u(x)v(x) ; lower="x=a" ; upper="x=b" ⟧ - ⟦ eval: U(x)v′(x) ; lower="x=a" ; upper="x=b" ⟧',
       r'带空组求值线：\left. \frac{1}{3}x^3 \right\vert{}_{-1}^{1} + \left. \frac{1}{2}x^2 \right\vert{}_{0}^{2}':
-          '带空组求值线：⅓x³|₋₁¹ + ½x²|₀²',
+          '带空组求值线：⟦ eval: ⅓x³ ; lower=-1 ; upper=1 ⟧ + ⟦ eval: ½x² ; lower=0 ; upper=2 ⟧',
       r'索伯列夫范数：\left\| u \right\|_{H^1(\Omega)}^2 = \left\| u \right\|_{L^2(\Omega)}^2 + \left\| \nabla u \right\|_{L^2(\Omega)}^2':
           '索伯列夫范数：(||u||)_(H¹(Ω))² = (||u||)_(L²(Ω))² + (||∇u||)_(L²(Ω))²',
       r'伴随算子内积：\left\langle Tu, v \right\rangle_{\mathcal{H}_2} = \left\langle u, T^{\ast}v \right\rangle_{\mathcal{H}_1}':
@@ -25,7 +25,7 @@ void main() {
       r'条件概率：\left( A \,\middle|\, B \right)_{t=1} + \left( A \,\middle|\, C \right)_{t=2}':
           '条件概率：(A | B)ₜ₌₁ + (A | C)ₜ₌₂',
       r'单字符下标：\left.\arctan x\right|_0^1 + \left.\ln(1+x)\right|_0^1':
-          '单字符下标：(arctan x|)₀¹ + (ln(1+x)|)₀¹',
+          '单字符下标：⟦ eval: arctan x ; lower=0 ; upper=1 ⟧ + ⟦ eval: ln(1+x) ; lower=0 ; upper=1 ⟧',
       r'宏上下标：\left(1+\frac{1}{n}\right)^\infty 与 \left(A+B\right)^\top + \left(C+D\right)^\dagger':
           '宏上下标：(1+(1)/(n))^(∞) 与 (A+B)^(⊤) + (C+D)^(†)',
       r'紧邻因子：\left(x+1\right)^2y': '紧邻因子：(x+1)²y',
@@ -127,7 +127,7 @@ void main() {
     );
     expect(
       prepareHandwritingText(r'\left. \frac{1}{2} \right| _{a}^{b}'),
-      '(½|)ₐ^(b)',
+      '⟦ eval: ½ ; lower=a ; upper=b ⟧',
     );
     expect(
       bareDelimiterEnd(r'\left(x\right) _a', 0),

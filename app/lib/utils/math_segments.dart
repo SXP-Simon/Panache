@@ -1,4 +1,5 @@
 import 'markdown_literals.dart';
+import 'verb_literal.dart';
 
 class MathSegment {
   const MathSegment(
@@ -37,7 +38,6 @@ bool withinMathBudget(String s) {
 }
 
 final _leftPrefix = RegExp(r'\\left(?![a-zA-Z])');
-
 bool _isAsciiLetter(int cu) =>
     (cu >= 0x41 && cu <= 0x5A) || (cu >= 0x61 && cu <= 0x7A);
 
@@ -342,9 +342,9 @@ final _spacingArgument = RegExp(
 );
 
 final _slashRun = RegExp(r'\\+');
-final _controlLetter = RegExp(r'[a-zA-Z]');
+final _controlToken = RegExp(r'[a-zA-Z{}|%&#$_,;:! ]');
 final _rowEnvironment = RegExp(
-  r'\\begin\{(?:aligned|align\*?|gather\*?|gathered|split|multline\*?|flalign\*?|cases|dcases\*?|rcases\*?|[pbBvV]?matrix|array)\}',
+  r'\\begin\{(?:aligned|align\*?|alignat\*?|alignedat|gather\*?|gathered|split|multline\*?|flalign\*?|cases|dcases\*?|rcases\*?|[pbBvV]?matrix|d?array|subarray)\}',
 );
 final _copiedAlignedRow = RegExp(r'(?<!\\)\\{3}[ \t]+&');
 final _copiedSubscript = RegExp(
@@ -360,19 +360,25 @@ String _restoreCopiedSubscripts(String body) =>
     });
 
 String _copiedBody(String body, int width) {
-  // Some exporters escape every slash, including those in command names.
-  // Require a control word and consistent widths throughout before decoding
-  // the whole body. A row directly followed by a command is one run of 3.
+  // Some exporters escape every slash, including those in command names or
+  // control symbols. Require a control word or symbol and consistent widths
+  // throughout before decoding the whole body. A row directly followed by a
+  // command is one run of 3.
   final runs = _slashRun.allMatches(body);
-  final uniform = runs.any(
-    (m) => m.end - m.start == width &&
-        _controlLetter.matchAsPrefix(body, m.end) != null,
-  ) && runs.every((m) => (m.end - m.start) % width == 0);
+  final uniform =
+      runs.any(
+        (m) =>
+            m.end - m.start == width &&
+            _controlToken.matchAsPrefix(body, m.end) != null,
+      ) &&
+      runs.every((m) => (m.end - m.start) % width == 0);
   if (uniform) {
-    return _delimitedBody(body.replaceAllMapped(
-      _slashRun,
-      (m) => r'\' * ((m.end - m.start) ~/ width),
-    ));
+    return _delimitedBody(
+      body.replaceAllMapped(
+        _slashRun,
+        (m) => r'\' * ((m.end - m.start) ~/ width),
+      ),
+    );
   }
 
   // Other exports escape only punctuation. Preserve their ordinary commands
@@ -381,10 +387,13 @@ String _copiedBody(String body, int width) {
   final decoded = body.replaceAllMapped(RegExp(r'\\{2,}'), (match) {
     final count = match.end - match.start;
     final next = match.end < body.length ? body[match.end] : '';
-    if (next == ',' && count == width) return r'\';
+    if (count == width &&
+        (',;:!'.contains(next) || (!hasRows && '{}|%&#\$_'.contains(next)))) {
+      return r'\';
+    }
     final escapedRow = count == width * 2;
-    final rowWithSpace = next == ' ' &&
-        (count == width + 1 || count == width * 2 + 1);
+    final rowWithSpace =
+        next == ' ' && (count == width + 1 || count == width * 2 + 1);
     if (hasRows && (escapedRow || rowWithSpace)) {
       return r'\\';
     }
@@ -528,6 +537,12 @@ MathSegment? _segmentAt(
       text.startsWith(r'\\', start) ||
       _escaped(text, start)) {
     return null;
+  }
+  if (c == r'\') {
+    final verb = matchVerbLiteral(text, start);
+    if (verb != null) {
+      return MathSegment(start, verb.end, text.substring(start, verb.end));
+    }
   }
   final enclosure = RegExp(r'^\\(?:boxed|fbox)\s*\{').firstMatch(tail);
   if (enclosure != null) return _enclosure(text, start, start + enclosure.end);
