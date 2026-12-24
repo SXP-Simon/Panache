@@ -12,6 +12,7 @@ import 'linear_systems_latex.dart';
 import 'math_segments.dart';
 import 'physics_latex.dart';
 import 'preamble_latex.dart';
+import 'prose_latex.dart';
 import 'tabular_latex.dart';
 import 'tensor_latex.dart';
 import 'verb_literal.dart';
@@ -1014,6 +1015,7 @@ class _Conversion {
 
 String _convertText(String text, [_Conversion? conversion]) {
   text = normalizeDocumentLatex(text);
+  text = normalizeProseLatex(text);
   final out = StringBuffer();
   var lastOutChar = '';
   void writeOut(String chunk) {
