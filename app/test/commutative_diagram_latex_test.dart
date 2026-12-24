@@ -20,9 +20,8 @@ G/\ker\varphi @= \operatorname{Im}\varphi
       expect(out, contains('⟦ arrow: -> ; above=φ ⟧'));
       expect(out, contains('π ↓'));
       expect(out, contains('↑ φ̃'));
-      // Note: `G/\ker\varphi` -> `G/ker φ` is a pre-existing FunctionNode
-      // slash-grouping bug in latex_ast.dart (not introduced by amscd).
-      expect(out, contains('G/ker φ  =  Im φ'));
+      // `#247` groups compact slash operands containing operator calls.
+      expect(out, contains('G/(ker φ)  =  Im φ'));
 
       final preview = prepareFormulaForPreview(cd, packages: allPackages);
       expect(preview, contains(r'\begin{matrix}'));

@@ -1,7 +1,120 @@
+import 'algorithm_latex.dart';
+import 'document_latex.dart';
+import 'math_environment_latex.dart';
 import 'math_segments.dart';
 import 'image_data.dart';
 import 'image_markers.dart';
+import 'inference_latex.dart';
 import 'markdown_literals.dart';
+import 'tensor_latex.dart';
+import 'verb_literal.dart';
+
+// Single-pass left-to-right protection ("first open wins") for inline backtick
+// spans and top-level non-math `\verb` / `\verb*` literals. Math and safe
+// literal segments protect embedded `\verb` spans from being rewritten.
+({String text, String Function(String) restore}) _protectInlineCodeAndVerbs(
+  String source, {
+  String Function(String)? encodeLiteral,
+  bool texSafeToken = false,
+}) {
+  if (!source.contains('`') && !source.contains(r'\verb')) {
+    return (text: source, restore: (value) => value);
+  }
+  final tokenStart = texSafeToken ? tableCodeTokenStart : markdownTokenStart;
+  var prefix = '${tokenStart}CODE';
+  while (source.contains(prefix)) {
+    prefix += tokenStart;
+  }
+  final values = MarkdownPlaceholders(
+    prefix,
+    texSafeToken ? '\u2421' : '\uE111',
+  );
+  String save(String value) => values.save(
+    value.isNotEmpty && encodeLiteral != null ? encodeLiteral(value) : value,
+  );
+
+  // Track exact math/safe-literal spans so `\verb` inside formulas stays raw.
+  final mathRanges = source.contains(r'\verb')
+      ? <({int start, int end})>[
+          for (final segment in scanMathSegments(source))
+            if (segment.math || segment.safeMathLiteral)
+              (start: segment.start, end: segment.end),
+        ]
+      : const <({int start, int end})>[];
+
+  final out = StringBuffer();
+  final unmatchedLengths = <int>{};
+  var rangeIndex = 0;
+  var cursor = 0;
+  while (cursor < source.length) {
+    while (rangeIndex < mathRanges.length &&
+        mathRanges[rangeIndex].end <= cursor) {
+      rangeIndex++;
+    }
+    final active =
+        rangeIndex < mathRanges.length &&
+            cursor >= mathRanges[rangeIndex].start &&
+            cursor < mathRanges[rangeIndex].end
+        ? mathRanges[rangeIndex]
+        : null;
+    final ch = source.codeUnitAt(cursor);
+    if (ch == 92) {
+      // '\'
+      final verb = matchVerbLiteral(source, cursor);
+      if (verb != null) {
+        out.write(active != null ? source.substring(cursor, verb.end) : save(verb.body));
+        cursor = verb.end;
+        continue;
+      }
+      out.writeCharCode(ch);
+      cursor++;
+      continue;
+    }
+    if (ch == 96) {
+      // '`'
+      var openEnd = cursor + 1;
+      while (openEnd < source.length && source.codeUnitAt(openEnd) == 96) {
+        openEnd++;
+      }
+      final length = openEnd - cursor;
+      var closeStart = -1;
+      if (!unmatchedLengths.contains(length)) {
+        var scan = openEnd;
+        while (scan < source.length) {
+          final nextTick = source.indexOf('`', scan);
+          if (nextTick < 0) break;
+          var runEnd = nextTick + 1;
+          while (runEnd < source.length && source.codeUnitAt(runEnd) == 96) {
+            runEnd++;
+          }
+          if (runEnd - nextTick == length) {
+            closeStart = nextTick;
+            break;
+          }
+          scan = runEnd;
+        }
+        if (closeStart < 0) unmatchedLengths.add(length);
+      }
+      if (closeStart >= 0) {
+        var body = source.substring(openEnd, closeStart).replaceAll('\n', ' ');
+        if (body.startsWith(' ') &&
+            body.endsWith(' ') &&
+            body.trim().isNotEmpty) {
+          body = body.substring(1, body.length - 1);
+        }
+        out.write(save(body));
+        cursor = closeStart + length;
+        continue;
+      }
+      out.write(source.substring(cursor, openEnd));
+      cursor = openEnd;
+      continue;
+    }
+    out.writeCharCode(ch);
+    cursor++;
+  }
+  return (text: out.toString(), restore: values.restore);
+}
 
 String expandImages(String text, Map<String, String> images) {
   if (images.isEmpty || !text.contains('![')) return text;
@@ -94,6 +207,96 @@ String _replaceSegments(
   return out.toString();
 }
 
+// Exclude CJK Lo characters so prose like *说明* still cleans as emphasis,
+// while covering Latin, Greek, math alphanumerics, letterlike symbols, digits,
+// combining marks, and Unicode super/subscripts.
+const _nonCjkWord =
+    r'\p{Lu}\p{Ll}\p{Lt}\p{Lm}\p{Nd}_\u00B2\u00B3\u00B9\u2070-\u209F\u2100-\u214F';
+final _singleStarEmphasis = RegExp(
+  '(^|(?<![$_nonCjkWord\'\\p{M}\\)\\]}⟩〛⟧⟫⌉⌋⌝⌟|‖′″‴⁗°\\uE102\\uE132])\'|'
+  '[^$_nonCjkWord*\'\\p{M}\\)\\]}⟩〛⟧⟫⌉⌋⌝⌟|‖′″‴⁗°\\uE102\\uE132])'
+  '\\*([^\\s*][^*\\n]*?)\\*(?=[^$_nonCjkWord*]|\$)',
+  unicode: true,
+);
+final _mathScriptBase = RegExp(
+  r'[\p{L}\p{N}\p{M}\p{Sm}\p{So}\u00B2\u00B3\u00B9\u2070-\u209F\u2100-\u214F'
+  r')\]\}⟩〛⟧⟫⌉⌋⌝⌟|‖′″‴⁗°\uE101\uE111\uE131\u2060\u2064]',
+  unicode: true,
+);
+
+bool _hasMathScriptBase(String source, int index) {
+  while (index > 0 && source.codeUnitAt(index - 1) == 0x27) {
+    index--;
+  }
+  if (index <= 0) return false;
+  final cu = source.codeUnitAt(index - 1);
+  var prevStart = index - 1;
+  if (cu >= 0xDC00 && cu <= 0xDFFF && index >= 2) {
+    final high = source.codeUnitAt(index - 2);
+    if (high >= 0xD800 && high <= 0xDBFF) prevStart = index - 2;
+  }
+  final prev = source.substring(prevStart, index);
+  return prev != '_' && _mathScriptBase.hasMatch(prev);
+}
+
+// Protect Panache explicit scripts (`_(...)`, `^(...)`, `^*`, `_*`, `^{*}`,
+// `_{*}`, and staggered `\u2060` anchors) in O(N) time before Markdown emphasis removal.
+String _protectMathScripts(String source, String Function(String) save) {
+  if (!source.contains('_') && !source.contains('^')) return source;
+  final closes = <int, int>{};
+  final stack = <int>[];
+  for (var i = 0; i < source.length; i++) {
+    final ch = source[i];
+    if (ch == r'\') {
+      if (i + 1 < source.length && source[i + 1] != '\n') i++;
+      continue;
+    }
+    if (ch == '\n') {
+      stack.clear();
+    } else if (ch == '(') {
+      stack.add(i);
+    } else if (ch == ')' && stack.isNotEmpty) {
+      closes[stack.removeLast()] = i;
+    }
+  }
+  final out = StringBuffer();
+  var cursor = 0;
+  for (var i = 0; i < source.length; i++) {
+    final ch = source[i];
+    if ((ch != '^' && ch != '_') || !_hasMathScriptBase(source, i)) continue;
+    final next = i + 1 < source.length ? source[i + 1] : '';
+    var matchEnd = -1;
+    if (next == '*' && (i + 2 >= source.length || source[i + 2] != '*')) {
+      matchEnd = i + 2;
+    } else if (next == '{' && source.startsWith('{*}', i + 1)) {
+      matchEnd = i + 4;
+    } else if (next == '{' && i > 0 && source.codeUnitAt(i - 1) == 0x2060) {
+      matchEnd = i + 2;
+    } else if (next == '(') {
+      final close = closes[i + 1];
+      if (close != null && close > i + 2) {
+        final closedAsItalic =
+            ch == '_' &&
+            close + 1 < source.length &&
+            source[close + 1] == '_' &&
+            (close + 2 >= source.length ||
+                (source[close + 2] != '(' && source[close + 2] != '{'));
+        if (!closedAsItalic) matchEnd = close + 1;
+      }
+    }
+    if (matchEnd > i) {
+      out
+        ..write(source.substring(cursor, i))
+        ..write(save(source.substring(i, matchEnd)));
+      cursor = matchEnd;
+      i = matchEnd - 1;
+    }
+  }
+  if (cursor == 0) return source;
+  out.write(source.substring(cursor));
+  return out.toString();
+}
+
 String cleanMarkdown(
   String text, {
   String tableMode = 'latex',
@@ -118,10 +321,22 @@ String cleanMarkdown(
     encodeLiteral: carryLiteralCode ? encodeLiteral : null,
   );
   s = code.text;
-  final protected = MarkdownPlaceholders('${markdownTokenStart}HW', '\uE101');
-  final scriptStars = MarkdownPlaceholders(
-    '${markdownTokenStart}HWSTAR',
+  final algPrefixes = MarkdownPlaceholders(
+    '${markdownTokenStart}HWALG',
     '\uE101',
+  );
+  final docBullets = MarkdownPlaceholders(
+    '${markdownTokenStart}HWBUL',
+    '\uE101',
+  );
+  if (transformMath != null) {
+    s = normalizeAlgorithmLatex(s, protectLinePrefix: algPrefixes.save);
+    s = normalizeDocumentLatex(s, protectListMarker: docBullets.save);
+  }
+  final protected = MarkdownPlaceholders('${markdownTokenStart}HW', '\uE101');
+  final mathScripts = MarkdownPlaceholders(
+    '${markdownTokenStart}HWSCRIPT',
+    '\uE102',
   );
 
   // A diagram can contain pipes and Markdown-looking labels. Mask its entire
@@ -134,9 +349,13 @@ String cleanMarkdown(
         : null,
   );
 
-  // Hide code before converting tables so cells keep the same literal boundary.
+  // Hide code and top-level `\verb` before converting tables so cells keep the same literal boundary.
   final earlyCode = carryLiteralCode
-      ? protectMarkdownCode(s, encodeLiteral: encodeLiteral, texSafeToken: true)
+      ? _protectInlineCodeAndVerbs(
+          s,
+          encodeLiteral: encodeLiteral,
+          texSafeToken: true,
+        )
       : null;
   s = earlyCode?.text ?? s;
   if (tableMode == 'latex') {
@@ -149,19 +368,21 @@ String cleanMarkdown(
     // Links and images retain the existing Markdown extraction rules.
     if (source.startsWith('![') ||
         source.startsWith('[') ||
-        source.startsWith('`')) {
+        source.startsWith('`') ||
+        (!segment.math &&
+            source.startsWith(r'\verb') &&
+            matchVerbLiteral(source, 0)?.end == source.length)) {
       return null;
     }
     final fenced = RegExp(r'^(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\1$')
         .firstMatch(source);
     return protected.save(fenced?[2] ?? source);
   });
-  final bodyCode = earlyCode ?? protectMarkdownCode(s);
+  final bodyCode = earlyCode ?? _protectInlineCodeAndVerbs(s);
   if (earlyCode == null) s = bodyCode.text;
-  // Converted script stars must not become Markdown emphasis on a second cleanup.
-  s = s.replaceAllMapped(
-    RegExp(r'[_^](?:\(\*\)|\{\*\}|\*)'),
-    (match) => scriptStars.save(match[0]!),
+  final inferenceProtected = MarkdownPlaceholders(
+    '${markdownTokenStart}HWINF',
+    '\uE101',
   );
   final bareMath = StringBuffer();
   var cursor = 0;
@@ -174,7 +395,38 @@ String cleanMarkdown(
     cursor = end;
   }
   bareMath.write(s.substring(cursor));
-  final unprotectedImages = bareMath.toString();
+  var unprotectedImages = bareMath.toString();
+  final bareInference = StringBuffer();
+  cursor = 0;
+  for (final match in RegExp(r'\\(?:inferrule|infer)(?![A-Za-z])')
+      .allMatches(unprotectedImages)) {
+    if (match.start < cursor) continue;
+    final end = bareInferenceSpanEnd(unprotectedImages, match.start);
+    if (end == null || end <= match.start) continue;
+    bareInference.write(unprotectedImages.substring(cursor, match.start));
+    bareInference.write(
+      inferenceProtected.save(unprotectedImages.substring(match.start, end)),
+    );
+    cursor = end;
+  }
+  bareInference.write(unprotectedImages.substring(cursor));
+  unprotectedImages = bareInference.toString();
+  final bareTensor = StringBuffer();
+  cursor = 0;
+  for (final match in RegExp(r'\\(?:tensor|indices)(?![A-Za-z])')
+      .allMatches(unprotectedImages)) {
+    if (match.start < cursor) continue;
+    final end = ctanTensorOrIndicesEnd(unprotectedImages, match.start);
+    if (end == null || end <= match.start) continue;
+    bareTensor.write(unprotectedImages.substring(cursor, match.start));
+    bareTensor.write(protected.save(unprotectedImages.substring(match.start, end)));
+    cursor = end;
+  }
+  bareTensor.write(unprotectedImages.substring(cursor));
+  unprotectedImages = bareTensor.toString().replaceAllMapped(
+    RegExp(r'\{\}[_^]'),
+    (match) => protected.save(match[0]!),
+  );
   s = _replaceEmbeddedImages(
     unprotectedImages,
     (match, end) =>
@@ -206,48 +458,253 @@ String cleanMarkdown(
       );
   s = s.replaceAllMapped(RegExp(r'~~~[^\n]*\n([\s\S]*?)~~~'), (m) => m[1]!);
   s = stripMarkdownLinks(s);
-  if (hasCopiedMath) {
-    // Chat exports also escape headings, paired bold and hard line breaks.
-    // At this point math, code, paths and embedded images are masked.
-    s = s.replaceAll(RegExp(r'&#(?:x0*20|0*32);', caseSensitive: false), ' ')
-        .replaceAllMapped(RegExp(r'^\\(#{1,6})(?=[ \t])', multiLine: true), (m) => m[1]!)
-        .replaceAllMapped(RegExp(r'\\\*\\\*(.+?)\\\*\\\*'), (m) => '**${m[1]}**')
-        .replaceAll(RegExp(r'(?<!\\)\\(?=\n|$)'), '');
+  s = s.replaceAll(RegExp(r'&#(?:x0*20|0*32);', caseSensitive: false), ' ');
+  final beforeEscaped = s;
+  s = s.replaceAllMapped(
+    RegExp(r'^([ \t]*)\\(#{1,6})(?=[ \t])', multiLine: true),
+    (m) => '${m[1]}${m[2]}',
+  );
+  for (final (escaped, plain) in [
+    (r'\*\*\*', '***'),
+    (r'\_\_\_', '___'),
+    (r'\*\*', '**'),
+    (r'\_\_', '__'),
+  ]) {
+    s = _replacePairedUnescaped(s, escaped, plain, singleLine: true);
   }
-  s = _cleanLines(s, tableMode, english);
-  for (final marker in ['***', '___', '**', '__', '~~', '==']) {
+  final hasEscapedMarkdown = s != beforeEscaped;
+  if (hasCopiedMath || hasEscapedMarkdown) {
+    // Chat exports also escape hard line breaks alongside escaped Markdown or math.
+    // At this point math, code, paths and embedded images are masked.
     s = s.replaceAllMapped(
-      RegExp('${RegExp.escape(marker)}(.+?)${RegExp.escape(marker)}'),
-      (m) => m[1]!,
+      RegExp(r'\\(?=\n|$)'),
+      (m) => _hasEvenSlashes(s, m.start) ? '' : m[0]!,
     );
   }
+  s = _protectMathScripts(s, mathScripts.save);
+  s = _cleanLines(s, tableMode, english);
+  for (final marker in ['***', '___', '**', '__', '~~', '==']) {
+    s = _stripPairedMarker(s, marker);
+  }
+  s = _stripSingleEmphasis(s, '*');
+  s = _stripSingleEmphasis(s, '_');
+  // Unescape Markdown literal \*; unescape \_ only where it cannot become a bare TeX subscript.
   s = s.replaceAllMapped(
-    RegExp(r'(^|[^\w*])\*([^\s*][^*\n]*?)\*(?=[^\w*]|$)'),
-    (m) => '${m[1]}${m[2]}',
+    RegExp(r'\\\*'),
+    (m) => _hasEvenSlashes(s, m.start) ? '*' : m[0]!,
   );
-  s = s.replaceAllMapped(
-    RegExp(r'(^|[^\w_])_([^\s_][^_\n]*?)_(?=[^\w_]|$)'),
-    (m) => '${m[1]}${m[2]}',
+  s = s.replaceAllMapped(RegExp(r'\\_'), (m) {
+    if (!_hasEvenSlashes(s, m.start)) return m[0]!;
+    final before =
+        m.start > 0 && RegExp(r'[a-zA-Z0-9]').hasMatch(s[m.start - 1]);
+    final after =
+        m.end < s.length &&
+        RegExp(r'^(?:\{|\\[a-zA-Z]+|[a-zA-Z0-9]|[+-])')
+            .hasMatch(s.substring(m.end));
+    return (before && after) ? r'\_' : '_';
+  });
+  s = protected.restore(inferenceProtected.restore(mathScripts.restore(s)));
+  s = _trimKeepIdeographic(
+    s
+        .split('\n')
+        .where((line) => line.trim().isNotEmpty && line.trim() != '---')
+        .join('\n'),
   );
-  s = protected.restore(s);
-  s = s
-      .split('\n')
-      .where((line) => line.trim().isNotEmpty && line.trim() != '---')
-      .join('\n')
-      .trim();
   // Keep literal code masked until both cleanup stages have finished.
   if (transformMath != null) {
-    s = transformMath(s)
-        .split('\n')
-        .where((line) => line.trim().isNotEmpty)
-        .join('\n')
-        .trim();
+    s = _trimKeepIdeographic(
+      transformMath(s)
+          .split('\n')
+          .where((line) => line.trim().isNotEmpty)
+          .join('\n'),
+    );
   }
-  s = scriptStars.restore(s);
+  s = docBullets.restore(algPrefixes.restore(s));
   return preparedCode
       .restore(code.restore(bodyCode.restore(s)))
       .replaceAll(quotedStart, markdownTokenStart)
       .replaceAll(quotedTableStart, tableCodeTokenStart);
+}
+
+String _trimKeepIdeographic(String value) {
+  var start = 0;
+  while (start < value.length) {
+    final ch = value[start];
+    if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+      start++;
+    } else {
+      break;
+    }
+  }
+  var end = value.length;
+  while (end > start) {
+    final ch = value[end - 1];
+    if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+      end--;
+    } else {
+      break;
+    }
+  }
+  return value.substring(start, end);
+}
+
+bool _hasEvenSlashes(String text, int index) {
+  var count = 0;
+  while (index > 0 && text[--index] == r'\') {
+    count++;
+  }
+  return count.isEven;
+}
+
+// Replace non-empty paired tokens whose opening and closing slashes are unescaped.
+String _replacePairedUnescaped(
+  String text,
+  String marker,
+  String replacement, {
+  bool singleLine = true,
+}) {
+  final out = StringBuffer();
+  var cursor = 0;
+  while (cursor < text.length) {
+    final open = text.indexOf(marker, cursor);
+    if (open < 0) break;
+    if (!_hasEvenSlashes(text, open)) {
+      out.write(text.substring(cursor, open + 1));
+      cursor = open + 1;
+      continue;
+    }
+    var search = open + marker.length;
+    var close = -1;
+    while (search < text.length) {
+      final candidate = text.indexOf(marker, search);
+      if (candidate < 0) break;
+      if (singleLine && text.substring(open, candidate).contains('\n')) break;
+      if (candidate > open + marker.length &&
+          _hasEvenSlashes(text, candidate)) {
+        close = candidate;
+        break;
+      }
+      search = candidate + 1;
+    }
+    if (close < 0) {
+      out.write(text.substring(cursor, open + marker.length));
+      cursor = open + marker.length;
+      continue;
+    }
+    out
+      ..write(text.substring(cursor, open))
+      ..write(replacement)
+      ..write(text.substring(open + marker.length, close))
+      ..write(replacement);
+    cursor = close + marker.length;
+  }
+  out.write(text.substring(cursor));
+  return out.toString();
+}
+
+String _stripPairedMarker(String text, String marker) =>
+    _replacePairedUnescaped(text, marker, '');
+
+String _prevChar(String text, int index) {
+  final cu = text.codeUnitAt(index - 1);
+  if (cu >= 0xDC00 && cu <= 0xDFFF && index >= 2) {
+    final high = text.codeUnitAt(index - 2);
+    if (high >= 0xD800 && high <= 0xDBFF) {
+      return text.substring(index - 2, index);
+    }
+  }
+  return text[index - 1];
+}
+
+String _nextChar(String text, int index) {
+  final cu = text.codeUnitAt(index);
+  if (cu >= 0xD800 && cu <= 0xDBFF && index + 1 < text.length) {
+    final low = text.codeUnitAt(index + 1);
+    if (low >= 0xDC00 && low <= 0xDFFF) {
+      return text.substring(index, index + 2);
+    }
+  }
+  return text[index];
+}
+
+String _stripSingleEmphasis(String text, String mark) {
+  final isStar = mark == '*';
+  final leftBlock = RegExp(
+    isStar
+        ? '[$_nonCjkWord*\'\\p{M}\\)\\]}⟩〛⟧⟫⌉⌋⌝⌟|‖′″‴⁗°\\uE102\\uE132]'
+        : '[$_nonCjkWord\'\\p{M}′″‴⁗°]',
+    unicode: true,
+  );
+  final leftBeforeQuote = RegExp(
+    isStar
+        ? '[$_nonCjkWord\'\\p{M}\\)\\]}⟩〛⟧⟫⌉⌋⌝⌟|‖′″‴⁗°\\uE102\\uE132]'
+        : '[$_nonCjkWord\'\\p{M}′″‴⁗°]',
+    unicode: true,
+  );
+  final rightBlock = RegExp(
+    isStar ? '[$_nonCjkWord*]' : '[$_nonCjkWord]',
+    unicode: true,
+  );
+  final out = StringBuffer();
+  var cursor = 0;
+  while (cursor < text.length) {
+    final open = text.indexOf(mark, cursor);
+    if (open < 0) break;
+    var prevOk = open == 0;
+    if (!prevOk) {
+      final prev = _prevChar(text, open);
+      if (prev == "'") {
+        final beforeQuote = open - prev.length;
+        prevOk =
+            beforeQuote == 0 ||
+            !leftBeforeQuote.hasMatch(_prevChar(text, beforeQuote));
+      } else {
+        prevOk = !leftBlock.hasMatch(prev);
+      }
+    }
+    final next = open + 1 < text.length ? text[open + 1] : '';
+    final startOk =
+        next.isNotEmpty &&
+        next != '\n' &&
+        next.trim().isNotEmpty &&
+        next != mark;
+    if (!prevOk || !startOk || !_hasEvenSlashes(text, open)) {
+      out.write(text.substring(cursor, open + 1));
+      cursor = open + 1;
+      continue;
+    }
+    var search = open + 1;
+    var close = -1;
+    while (search < text.length) {
+      final candidate = text.indexOf(mark, search);
+      if (candidate < 0 || text.substring(open, candidate).contains('\n')) {
+        break;
+      }
+      final afterOk =
+          candidate + 1 >= text.length ||
+          !rightBlock.hasMatch(_nextChar(text, candidate + 1));
+      final innerLast = text[candidate - 1];
+      if (candidate > open + 1 &&
+          innerLast.trim().isNotEmpty &&
+          afterOk &&
+          _hasEvenSlashes(text, candidate)) {
+        close = candidate;
+        break;
+      }
+      search = candidate + 1;
+    }
+    if (close < 0) {
+      out.write(text.substring(cursor, open + 1));
+      cursor = open + 1;
+      continue;
+    }
+    out
+      ..write(text.substring(cursor, open))
+      ..write(text.substring(open + 1, close));
+    cursor = close + 1;
+  }
+  out.write(text.substring(cursor));
+  return out.toString();
 }
 
 String _cleanLines(String source, String tableMode, bool english) {
@@ -412,7 +869,9 @@ final _tableTokens = RegExp(r'\\.|`+|[$|]', dotAll: true);
 
 Iterable<int> _tableSeparators(String row) sync* {
   String? codeFence, mathEnd;
+  var skipUntil = 0;
   for (final match in _tableTokens.allMatches(row)) {
+    if (match.start < skipUntil) continue;
     final token = match[0]!;
     if (codeFence != null) {
       if (token == codeFence) codeFence = null;
@@ -425,6 +884,13 @@ Iterable<int> _tableSeparators(String row) sync* {
     if (mathEnd != null) {
       if (token == mathEnd) mathEnd = null;
       continue;
+    }
+    if (token == r'\v') {
+      final verb = matchVerbLiteral(row, match.start);
+      if (verb != null) {
+        skipUntil = verb.end;
+        continue;
+      }
     }
     switch (token) {
       case r'\(':
@@ -469,6 +935,11 @@ String _tableLatexCell(String cell) {
         value.endsWith(r'$') &&
         value.length > 1) {
       output.write(value.substring(1, value.length - 1));
+    } else if (segment.math &&
+        (value.startsWith(r'\begin{math}') ||
+            value.startsWith(r'\begin{displaymath}'))) {
+      final unwrapped = normalizeMathEnvironments(value);
+      output.write(unwrapped == value ? _tableText(value) : unwrapped);
     } else {
       output.write(_tableText(value));
     }
@@ -480,8 +951,10 @@ String _tableLatexCell(String cell) {
 
 String _tableText(String value) {
   if (value.isEmpty) return '';
-  final code = protectMarkdownCode(value);
+  final code = _protectInlineCodeAndVerbs(value);
   value = stripMarkdownLinks(code.text).replaceAll(r'\|', '|');
+  final scripts = MarkdownPlaceholders('${markdownTokenStart}TBLSCRIPT', '\uE132');
+  value = _protectMathScripts(value, scripts.save);
   for (final marker in ['***', '___', '**', '__', '~~']) {
     value = value.replaceAllMapped(
       RegExp('${RegExp.escape(marker)}(.+?)${RegExp.escape(marker)}'),
@@ -489,10 +962,10 @@ String _tableText(String value) {
     );
   }
   value = value.replaceAllMapped(
-    RegExp(r'(^|[^\w*])\*([^\s*][^*\n]*?)\*(?=[^\w*]|$)'),
+    _singleStarEmphasis,
     (match) => '${match[1]}${match[2]}',
   );
-  value = code.restore(value);
+  value = code.restore(scripts.restore(value));
   const escapes = <String, String>{
     '\\': r'\textbackslash{}',
     '{': r'\{',
