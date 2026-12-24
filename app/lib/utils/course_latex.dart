@@ -1,12 +1,18 @@
 import '../tex_packages/tex_package_syntax.dart';
 import 'physics_latex.dart';
 import 'siunitx_latex.dart';
+import 'tensor_latex.dart';
 
 const _maxCourseLatexDepth = 64;
-final _commandPattern = RegExp(r'\\([A-Za-z]+|[^A-Za-z\r\n])');
+const _maxCourseDepth = 16;
+final _commandPattern = RegExp(r'\\([A-Za-z]+|.)', dotAll: true);
 final _extendedDelimHint = RegExp(
   r'\\(?:ll(?:bracket|angle|corner)|rr(?:bracket|angle)|u[lr]corner|lrcorner)|[⟦⟧〚〛⟪⟫⌜⌝⌞⌟]',
 );
+final _limitsAfterOp = RegExp(r'\s*\\(?:no)?limits(?![A-Za-z])');
+final _scriptAfterOp = RegExp(r'\s*[_^]');
+final _asciiLetter = RegExp(r'[A-Za-z]');
+
 const _literalCommands = {
   'text',
   'textrm',
@@ -110,21 +116,230 @@ const _standardDelimiters = {
   r'\Updownarrow',
 };
 
-String normalizeCourseLatex(String source, {bool enableReactionArrows = false}) {
-  source = normalizePhysicsLatex(source);
-  return _normalizeCourseSegment(
-    source,
-    enableReactionArrows: enableReactionArrows,
-    depth: 0,
-  );
+final _leadingSpace = RegExp(r'\s*');
+const _textMacroNames = {
+  'text',
+  'textrm',
+  'textbf',
+  'textit',
+  'texttt',
+  'textsf',
+  'textup',
+  'textnormal',
+  'mbox',
+  'hbox',
+};
+const _accentArgDisallowedCommands = {
+  'end',
+  'right',
+  'middle',
+  'left',
+  'begin',
+  'hline',
+  'hdashline',
+  'limits',
+  'nolimits',
+  'tag',
+};
+const _accentPrefixModifiers = {
+  'hat',
+  'widehat',
+  'bar',
+  'overline',
+  'underline',
+  'vec',
+  'overrightarrow',
+  'overleftarrow',
+  'overleftrightarrow',
+  'tilde',
+  'widetilde',
+  'dot',
+  'ddot',
+  'dddot',
+  'ddddot',
+  'mathring',
+  'r',
+  'breve',
+  'acute',
+  'grave',
+  'check',
+  'widecheck',
+  'mathrm',
+  'mathbf',
+  'mathit',
+  'mathcal',
+  'mathbb',
+  'mathfrak',
+  'mathsf',
+  'mathtt',
+  'boldsymbol',
+  'bm',
+};
+
+const _argCommands = {'ce', 'num', 'si', 'unit', 'SI', 'qty'};
+
+int? _verbEnd(String source, int end) {
+  var i = end;
+  if (i < source.length && source[i] == '*') i++;
+  if (i >= source.length) return null;
+  final delim = source[i];
+  if (delim == '\n' || delim == '\r') return null;
+  if (i == end && _asciiLetter.hasMatch(delim)) return null;
+  final nextLf = source.indexOf('\n', i + 1);
+  final nextCr = source.indexOf('\r', i + 1);
+  final lineEnd = nextLf != -1 && nextCr != -1
+      ? (nextLf < nextCr ? nextLf : nextCr)
+      : (nextLf != -1 ? nextLf : nextCr);
+  final close = source.indexOf(delim, i + 1);
+  if (close != -1 && (lineEnd == -1 || close < lineEnd)) {
+    return close + 1;
+  }
+  if (close == -1 && lineEnd == -1) {
+    return source.length;
+  }
+  return null;
 }
 
-String _normalizeCourseSegment(
+String? _zeroArgCourseMacro(String source, String name, int end) =>
+    switch (name) {
+      'ointclockwise' || 'varointclockwise' =>
+        _limitsAfterOp.matchAsPrefix(source, end) != null
+            ? r'\mathop{∲}'
+            : _scriptAfterOp.matchAsPrefix(source, end) != null
+            ? r'\mathop{∲}\nolimits'
+            : r'{\mathop{∲}\nolimits}',
+      'ointctrclockwise' || 'varointctrclockwise' =>
+        _limitsAfterOp.matchAsPrefix(source, end) != null
+            ? r'\mathop{∳}'
+            : _scriptAfterOp.matchAsPrefix(source, end) != null
+            ? r'\mathop{∳}\nolimits'
+            : r'{\mathop{∳}\nolimits}',
+      'iiiint' =>
+        _limitsAfterOp.matchAsPrefix(source, end) != null ||
+                _scriptAfterOp.matchAsPrefix(source, end) != null
+            ? r'\iint\!\iint'
+            : r'{\iint\!\iint}',
+      'idotsint' =>
+        _limitsAfterOp.matchAsPrefix(source, end) != null ||
+                _scriptAfterOp.matchAsPrefix(source, end) != null
+            ? r'\int\!\cdots\!\int'
+            : r'{\int\!\cdots\!\int}',
+      'coloneq' => r'{\coloneqq}',
+      'eqcolon' => r'{\eqqcolon}',
+      'Coloneqq' || 'Coloneq' => r'{\dblcolon=}',
+      'Eqqcolon' || 'Eqcolon' => r'{=\dblcolon}',
+      'colonapprox' => r'{:\approx}',
+      'Colonapprox' => r'{\dblcolon\approx}',
+      'colonsim' => r'{:\sim}',
+      'Colonsim' => r'{\dblcolon\sim}',
+      'corresponds' || 'wedgeq' => '{≙}',
+      'veeeq' => '{≚}',
+      'stareq' => '{≛}',
+      'eqdef' => r'{\triangleq}',
+      'origof' => '{⊶}',
+      'imageof' => '{⊷}',
+      'iddots' || 'adots' => '{⋰}',
+      _ => null,
+    };
+
+final _unbracedAsciiLetter = RegExp(r'[ \t]*([A-Za-z])');
+
+const _frakturCapitals = [
+  '𝔄',
+  '𝔅',
+  'ℭ',
+  '𝔇',
+  '𝔈',
+  '𝔉',
+  '𝔊',
+  'ℌ',
+  'ℑ',
+  '𝔍',
+  '𝔎',
+  '𝔏',
+  '𝔐',
+  '𝔑',
+  '𝔒',
+  '𝔓',
+  '𝔔',
+  'ℜ',
+  '𝔖',
+  '𝔗',
+  '𝔘',
+  '𝔙',
+  '𝔚',
+  '𝔛',
+  '𝔜',
+  'ℨ',
+];
+
+bool isFrakturRune(int rune) =>
+    (rune >= 0x1d504 &&
+        rune <= 0x1d51c &&
+        rune != 0x1d506 &&
+        rune != 0x1d50b &&
+        rune != 0x1d50c &&
+        rune != 0x1d515) ||
+    (rune >= 0x1d51e && rune <= 0x1d537) ||
+    rune == 0x212d ||
+    rune == 0x210c ||
+    rune == 0x2111 ||
+    rune == 0x211c ||
+    rune == 0x2128;
+
+String frakturLetters(String value) {
+  if (value.isEmpty) {
+    throw const FormatException('Unsupported fraktur symbol');
+  }
+  final out = StringBuffer();
+  for (final rune in value.runes) {
+    if (rune >= 65 && rune <= 90) {
+      out.write(_frakturCapitals[rune - 65]);
+    } else if (rune >= 97 && rune <= 122) {
+      out.writeCharCode(0x1d51e + rune - 97);
+    } else if (isFrakturRune(rune)) {
+      out.writeCharCode(rune);
+    } else {
+      throw const FormatException('Unsupported fraktur symbol');
+    }
+  }
+  return out.toString();
+}
+
+bool _hasUnescapedPercentOrNewline(String value) {
+  for (var i = 0; i < value.length; i++) {
+    final ch = value[i];
+    if (ch == r'\') {
+      i++;
+      continue;
+    }
+    if (ch == '%' || ch == '\n' || ch == '\r') return true;
+  }
+  return false;
+}
+
+String normalizeCourseLatex(
   String source, {
-  required bool enableReactionArrows,
-  required int depth,
+  bool enableReactionArrows = false,
+  bool forPreview = false,
+}) => _normalizeCourseLatex(
+  source,
+  enableReactionArrows: enableReactionArrows,
+  forPreview: forPreview,
+);
+
+String _normalizeCourseLatex(
+  String source, {
+  bool enableReactionArrows = false,
+  bool forPreview = false,
+  int depth = 0,
+  int macroDepth = 0,
 }) {
   if (depth > _maxCourseLatexDepth) return source;
+  if (depth == 0) {
+    source = normalizeTensorLatex(source);
+    source = normalizePhysicsLatex(source);
+  }
   final leftRights = _extendedDelimHint.hasMatch(source)
       ? _scanLeftRights(source)
       : const <int, _LeftRightMatch>{};
@@ -143,10 +358,59 @@ String _normalizeCourseSegment(
     final name = command[1]!;
     final end = command.end;
     if (name == 'verb') {
-      final verbEnd = _verbEnd(source, end);
-      if (verbEnd != null) {
-        out.write(source.substring(cursor, verbEnd));
-        cursor = verbEnd;
+      final stop = _verbEnd(source, end);
+      if (stop != null) {
+        out.write(source.substring(cursor, stop));
+        cursor = stop;
+      } else {
+        out.write(command[0]);
+        cursor = end;
+      }
+      continue;
+    }
+    if (_literalCommands.contains(name)) {
+      final first = _argument(source, end);
+      if (first != null) {
+        if (_textMacroNames.contains(name)) {
+          final normalizedText = _normalizeTextAccents(first.body);
+          out.write(
+            normalizedText == first.body
+                ? source.substring(cursor, first.end)
+                : '\\$name{$normalizedText}',
+          );
+        } else {
+          out.write(source.substring(cursor, first.end));
+        }
+        cursor = first.end;
+      } else {
+        out.write(command[0]);
+        cursor = end;
+      }
+      continue;
+    }
+    if (name == 'textfrak') {
+      final first = _argument(source, end);
+      if (first != null) {
+        if (macroDepth >= _maxCourseDepth ||
+            _hasUnescapedPercentOrNewline(first.body)) {
+          out.write(source.substring(cursor, first.end));
+        } else {
+          final inner = _normalizeCourseLatex(
+            first.body,
+            enableReactionArrows: enableReactionArrows,
+            forPreview: forPreview,
+            depth: depth + 1,
+            macroDepth: macroDepth + 1,
+          );
+          out.write('\\mathfrak{$inner}');
+        }
+        cursor = first.end;
+        continue;
+      }
+      final bare = _unbracedAsciiLetter.matchAsPrefix(source, end);
+      if (bare != null && macroDepth < _maxCourseDepth) {
+        out.write('\\mathfrak{${bare[1]!}}');
+        cursor = bare.end;
         continue;
       }
       out.write(command[0]);
@@ -177,10 +441,12 @@ String _normalizeCourseSegment(
             match.middles.any((m) => m.delim.isExtended);
         final parts = <String>[
           for (final seg in match.segments)
-            _normalizeCourseSegment(
+            _normalizeCourseLatex(
               source.substring(seg.start, seg.end),
               enableReactionArrows: enableReactionArrows,
+              forPreview: forPreview,
               depth: depth + 1,
+              macroDepth: macroDepth,
             ),
         ];
         if (hasExtended) {
@@ -211,15 +477,71 @@ String _normalizeCourseSegment(
       cursor = end;
       continue;
     }
-    final first = _argument(source, end);
-    if (first == null) {
+    if (name == 'hspace') {
+      final star = RegExp(r'^\s*\*').firstMatch(source.substring(end));
+      if (star != null && _argument(source, end + star.end) != null) {
+        out.write(r'\hspace');
+        cursor = end + star.end;
+        continue;
+      }
+    }
+    if (name == 'AA') {
+      out.write(r'{\mathring{\mathrm{A}}}');
+      cursor = end;
+      continue;
+    }
+    if (name == 'aa') {
+      out.write(r'{\mathring{\mathrm{a}}}');
+      cursor = end;
+      continue;
+    }
+    if (name == 'r' || name == 'dddot' || name == 'ddddot') {
+      final arg = _singleOrBracedArgument(source, end);
+      if (arg == null) {
+        out.write(command[0]);
+        cursor = end;
+        continue;
+      }
+      if (macroDepth >= _maxCourseDepth) {
+        out.write(source.substring(cursor, arg.end));
+        cursor = arg.end;
+        continue;
+      }
+      final inner = _normalizeCourseLatex(
+        arg.body,
+        enableReactionArrows: enableReactionArrows,
+        forPreview: forPreview,
+        depth: depth + 1,
+        macroDepth: macroDepth + 1,
+      );
+      final replacement = switch (name) {
+        'r' => '\\mathring{\\mathrm{$inner}}',
+        'dddot' => forPreview
+            ? '\\overset{\\scriptscriptstyle\\cdots}{$inner}'
+            : '\\dot{\\ddot{$inner}}',
+        _ => forPreview
+            ? '\\overset{\\scriptscriptstyle\\cdots\\!\\cdot}{$inner}'
+            : '\\ddot{\\ddot{$inner}}',
+      };
+      out.write(replacement);
+      cursor = arg.end;
+      continue;
+    }
+    final zeroArg = _zeroArgCourseMacro(source, name, end);
+    if (zeroArg != null) {
+      out.write(zeroArg);
+      cursor = end;
+      continue;
+    }
+    if (!_argCommands.contains(name)) {
       out.write(command[0]);
       cursor = end;
       continue;
     }
-    if (_literalCommands.contains(name)) {
-      out.write(source.substring(cursor, first.end));
-      cursor = first.end;
+    final first = _argument(source, end);
+    if (first == null) {
+      out.write(command[0]);
+      cursor = end;
       continue;
     }
     var consumed = first.end;
@@ -246,28 +568,6 @@ String _normalizeCourseSegment(
     cursor = consumed;
   }
   return out.toString();
-}
-
-int? _verbEnd(String source, int end) {
-  var i = end;
-  if (i < source.length && source[i] == '*') i++;
-  if (i >= source.length) return null;
-  final delim = source[i];
-  if (delim == '\n' || delim == '\r') return null;
-  if (i == end && RegExp(r'[A-Za-z]').hasMatch(delim)) return null;
-  final nextLf = source.indexOf('\n', i + 1);
-  final nextCr = source.indexOf('\r', i + 1);
-  var lineEnd = -1;
-  if (nextLf != -1 && nextCr != -1) {
-    lineEnd = nextLf < nextCr ? nextLf : nextCr;
-  } else {
-    lineEnd = nextLf != -1 ? nextLf : nextCr;
-  }
-  final close = source.indexOf(delim, i + 1);
-  if (close != -1 && (lineEnd == -1 || close < lineEnd)) {
-    return close + 1;
-  }
-  return null;
 }
 
 typedef _DelimiterToken = ({String? tex, bool isExtended, int end});
@@ -436,6 +736,103 @@ Map<int, _LeftRightMatch> _scanLeftRights(String source) {
   return matches;
 }
 
+String _normalizeTextAccents(String text, [int depth = 0]) {
+  if (depth > 32 || !text.contains(r'\')) return text;
+  final out = StringBuffer();
+  var cursor = 0;
+  var changed = false;
+  while (cursor < text.length) {
+    if (text[cursor] != r'\') {
+      out.write(text[cursor++]);
+      continue;
+    }
+    final command = _commandPattern.matchAsPrefix(text, cursor);
+    if (command == null) {
+      out.write(text[cursor++]);
+      continue;
+    }
+    final name = command[1]!;
+    if (name == r'\') {
+      out.write(command[0]);
+      cursor = command.end;
+      continue;
+    }
+    if (name == 'verb') {
+      final verbEnd = _verbEnd(text, command.end);
+      if (verbEnd != null) {
+        out.write(text.substring(cursor, verbEnd));
+        cursor = verbEnd;
+        continue;
+      }
+    }
+    if (name == 'AA') {
+      out.write(r'{\r{A}}');
+      changed = true;
+      cursor = command.end;
+      continue;
+    }
+    if (name == 'aa') {
+      out.write(r'{\r{a}}');
+      changed = true;
+      cursor = command.end;
+      continue;
+    }
+    if (_textMacroNames.contains(name)) {
+      final nested = _argument(text, command.end);
+      if (nested != null) {
+        final inner = _normalizeTextAccents(nested.body, depth + 1);
+        if (inner != nested.body) changed = true;
+        out.write('\\$name{$inner}');
+        cursor = nested.end;
+        continue;
+      }
+    }
+    out.write(command[0]);
+    cursor = command.end;
+  }
+  return changed ? out.toString() : text;
+}
+
+({String body, int end})? _singleOrBracedArgument(
+  String source,
+  int start, [
+  int chainDepth = 0,
+]) {
+  final pos = _leadingSpace.matchAsPrefix(source, start)!.end;
+  if (pos >= source.length) return null;
+  final char = source[pos];
+  if (char == '{') return _argument(source, pos);
+  if (char == r'\') {
+    final command = _commandPattern.matchAsPrefix(source, pos);
+    if (command == null) return null;
+    final name = command[1]!;
+    if (name.length == 1 && !RegExp(r'[A-Za-z]').hasMatch(name)) {
+      return null;
+    }
+    if (_accentArgDisallowedCommands.contains(name)) return null;
+    if (_accentPrefixModifiers.contains(name) && chainDepth < 8) {
+      final nested = _singleOrBracedArgument(
+        source,
+        command.end,
+        chainDepth + 1,
+      );
+      if (nested == null) return null;
+      return (body: source.substring(pos, nested.end), end: nested.end);
+    }
+    return (body: command[0]!, end: command.end);
+  }
+  if ('}&#%^_'.contains(char)) return null;
+  final codeUnit = source.codeUnitAt(pos);
+  final step = (codeUnit >= 0xd800 &&
+          codeUnit <= 0xdbff &&
+          pos + 1 < source.length &&
+          source.codeUnitAt(pos + 1) >= 0xdc00 &&
+          source.codeUnitAt(pos + 1) <= 0xdfff)
+      ? 2
+      : 1;
+  return (body: source.substring(pos, pos + step), end: pos + step);
+}
+
 ({String body, int end})? _argument(String source, int start) {
   while (start < source.length && _whitespace.hasMatch(source[start])) {
     start++;
@@ -444,6 +841,14 @@ Map<int, _LeftRightMatch> _scanLeftRights(String source) {
   var depth = 1;
   for (var i = start + 1; i < source.length; i++) {
     if (source[i] == r'\') {
+      final command = _commandPattern.matchAsPrefix(source, i);
+      if (command != null && command[1] == 'verb') {
+        final stop = _verbEnd(source, command.end);
+        if (stop != null) {
+          i = stop - 1;
+          continue;
+        }
+      }
       i++;
       continue;
     }
@@ -514,11 +919,35 @@ String? _chemicalSpecies(String source) {
     if (!RegExp(r'[1-9]').hasMatch(parts[1])) return null;
     prefix = '\\frac{${parts[0]}}{${parts[1]}}\\,';
   }
-  final body = _chemicalSpeciesBody(value.substring(coefficient?.end ?? 0));
+  var rest = value.substring(coefficient?.end ?? 0);
+  var preSup = '';
+  var preSub = '';
+  for (var i = 0; i < 2; i++) {
+    final match = _isotopePrescript.matchAsPrefix(rest);
+    if (match == null) break;
+    if (match[1] != null) {
+      if (preSup.isNotEmpty) return null;
+      preSup = match[2] ?? match[3]!;
+    } else {
+      if (preSub.isNotEmpty) return null;
+      preSub = match[5] ?? match[6]!;
+    }
+    rest = rest.substring(match.end);
+  }
+  final hasPrescript = preSup.isNotEmpty || preSub.isNotEmpty;
+  final prescript = hasPrescript
+      ? '{}${preSup.isNotEmpty ? '^{$preSup}' : ''}${preSub.isNotEmpty ? '_{$preSub}' : ''}'
+      : '';
+  final body = hasPrescript && rest == 'n' ? 'n' : _chemicalSpeciesBody(rest);
   if (body == null) return null;
-  return '\\mathrm{$prefix$body$charge}$radical$suffix';
+  return hasPrescript
+      ? '$prefix$prescript\\mathrm{$body}$charge$radical$suffix'
+      : '\\mathrm{$prefix$body$charge}$radical$suffix';
 }
 
+final _isotopePrescript = RegExp(
+  r'^(?:(\^)(?:\{([A-Za-z0-9+\-]{1,6})\}|([0-9]{1,4}))|(_)(?:\{([+-]?[0-9]{1,3})\}|([+-]?[0-9]{1,3})))',
+);
 final _elementSymbol = RegExp(r'[A-Z][a-z]?|e');
 final _atomCount = RegExp(r'\d+');
 final _stereoPrefix = RegExp(r'^(cis|trans|sec|tert)-(?=[A-Z(\[])');
@@ -579,7 +1008,7 @@ final _whitespace = RegExp(r'\s');
 
 List<String> _splitAdducts(String part) {
   final trimmed = part.trim();
-  final decimalPrefix = RegExp(r'^\d+\.\d+\s*[A-Z]').matchAsPrefix(trimmed);
+  final decimalPrefix = RegExp(r'^\d+\.\d+\s*[A-Z^_]').matchAsPrefix(trimmed);
   final decimalDot = decimalPrefix == null ? -1 : trimmed.indexOf('.');
   final pieces = <String>[];
   var start = 0;

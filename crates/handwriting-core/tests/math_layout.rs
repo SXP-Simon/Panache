@@ -399,3 +399,74 @@ fn tex_packages_showcase_exports_real_handwriting_as_png_and_pdf() {
         std::fs::write(path, png).unwrap();
     }
 }
+
+#[test]
+fn staggered_tensor_scripts_parse_group_and_render_distinctly() {
+    assert_eq!(
+        text::parse("R^(μ)\u{2060}_(νρσ)"),
+        vec![
+            Node::Char('R'),
+            Node::Scripts {
+                upper: vec![Node::Char('μ')],
+                lower: vec![],
+            },
+            Node::Scripts {
+                upper: vec![],
+                lower: vec![Node::Char('ν'), Node::Char('ρ'), Node::Char('σ')],
+            },
+        ]
+    );
+    assert_eq!(
+        text::parse("R^(μ)_(νρσ)"),
+        vec![
+            Node::Char('R'),
+            Node::Scripts {
+                upper: vec![Node::Char('μ')],
+                lower: vec![Node::Char('ν'), Node::Char('ρ'), Node::Char('σ')],
+            },
+        ]
+    );
+    assert!(matches!(
+        text::parse("1/R^(μ)\u{2060}_(ν)").as_slice(),
+        [Node::Fraction(num, den)]
+            if num == &[Node::Char('1')]
+                && matches!(den.as_slice(), [Node::Char('R'), Node::Scripts { .. }, Node::Scripts { .. }])
+    ));
+    assert!(matches!(
+        text::parse("Tⁱ\u{2060}ⱼ/2").as_slice(),
+        [Node::Fraction(num, den)]
+            if den == &[Node::Char('2')]
+                && matches!(num.as_slice(), [Node::Char('T'), Node::Scripts { .. }, Node::Scripts { .. }])
+    ));
+    // Staggered F_(μ)^(ν) and F^(ν)_(μ) must render distinct ink masks,
+    // unlike simultaneous scripts which collapse to a single vertical column.
+    let img_sub_sup = pages(&request("F_(μ)\u{2060}^(ν)", 240, 140));
+    let img_sup_sub = pages(&request("F^(ν)\u{2060}_(μ)", 240, 140));
+    assert_ne!(img_sub_sup[0].as_raw(), img_sup_sub[0].as_raw());
+
+    // Measure subscript vertical baseline: staggered R^(μ)_(νρσ) must sit on
+    // the same bottom baseline as R_(νρσ), not drift up under the superscript.
+    let bbox = |img: &RgbaImage| {
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (img.width(), img.height(), 0, 0);
+        for (x, y, px) in img.enumerate_pixels() {
+            if px[0] < 128 {
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+        (min_x, min_y, max_x, max_y)
+    };
+    let single_sub = bbox(&pages(&request("R_(νρσ)", 320, 140))[0]);
+    let single_sup = bbox(&pages(&request("R^(μ)", 320, 140))[0]);
+    let staggered = bbox(&pages(&request("R^(μ)\u{2060}_(νρσ)", 320, 140))[0]);
+    assert!(
+        staggered.2 > single_sup.2 + 8,
+        "staggered subscript should extend right of superscript: sup={single_sup:?}, stag={staggered:?}"
+    );
+    assert!(
+        staggered.3.abs_diff(single_sub.3) <= 2,
+        "staggered subscript bottom should match base subscript baseline: sub={single_sub:?}, stag={staggered:?}"
+    );
+}
