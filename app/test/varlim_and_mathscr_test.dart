@@ -13,17 +13,21 @@ void main() {
       r'$$\varliminf_{n\to\infty} x_n \le \varlimsup_{n\to\infty} x_n$$':
           '(lim)\u0332_(n→∞)xₙ≤(lim)\u0304_(n→∞)xₙ',
       r'$\varliminf x_n$': '(lim)\u0332xₙ',
-      r'$\varlimsup\limits_{n\to\infty} x_n$': '(lim)\u0304_(n→∞)xₙ',
+      r'$\varlimsup\limits_{n\to\infty} x_n$':
+          '⟦ stack: (lim)\u0304 ; below=n→∞ ⟧xₙ',
       r'$\varliminf\nolimits_{n\to\infty} x_n$': '(lim)\u0332_(n→∞)xₙ',
-      r'$\varliminf\limits_{n}^{2}$': '(lim)\u0332²ₙ',
-      r'$\varinjlim\limits_{i\in I} M_i$': 'lim_(→)_(i∈I)Mᵢ',
-      r'$\varinjlim\limits_{i}^{2}$': 'lim_(→)²ᵢ',
+      r'$\varliminf\limits_{n}^{2}$':
+          '⟦ stack: (lim)\u0332 ; above=2 ; below=n ⟧',
+      r'$\varinjlim\limits_{i\in I} M_i$':
+          '⟦ stack: lim_(→) ; below=i∈I ⟧Mᵢ',
+      r'$\varinjlim\limits_{i}^{2}$':
+          '⟦ stack: lim_(→) ; above=2 ; below=i ⟧',
       r'$\varinjlim_{i} M_i$': 'lim_(→)ᵢMᵢ',
       r'$\varprojlim_{n} G_n$': 'lim_(←)ₙGₙ',
       r'$$\varinjlim_{i\in I} M_i$$': 'lim_(→)_(i∈I)Mᵢ',
       r'$\varprojlim \mathbb{Z}/p^n\mathbb{Z}$': 'lim_(←)ℤ/pⁿℤ',
-      r'$\injlim_{i} M_i$': '(inj lim)ᵢMᵢ',
-      r'$\projlim_{n} G_n$': '(proj lim)ₙGₙ',
+      r'$\injlim_{i} M_i$': 'inj limᵢMᵢ',
+      r'$\projlim_{n} G_n$': 'proj limₙGₙ',
       r'\varliminf_{n\to\infty} x_n': '(lim)\u0332_(n→∞)xₙ',
       r'$\frac{1}{\varliminf_{n\to\infty} a_n}$': '(1)/((lim)\u0332_(n→∞)aₙ)',
     };

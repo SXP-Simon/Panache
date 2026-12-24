@@ -12,10 +12,14 @@ BUILTINS = {
     "panache.linear-algebra", "panache.calculus-physics", "panache.logic-sets",
     "panache.siunitx-extra", "panache.thermochem", "panache.ee-signals", "panache.quantum-dirac",
 }
-ARROWS = {"->", "<-", "<->", "<=>", "=>", "<=", "<==>"}
+ARROWS = {"->", "<-", "<->", "<=>", "rev<=>", "=>", "<=", "<==>", "|->", "hook->", "<-hook", "=="}
 CHEMISTRY = "mhchem-reaction-arrows"
-PROTECTED = {r"\text", r"\textrm", r"\textbf", r"\textit", r"\texttt",
-             r"\verb", r"\begin", r"\end", r"\ce"}
+PROTECTED = {
+    r"\text", r"\textrm", r"\textbf", r"\textit", r"\texttt",
+    r"\textsf", r"\textnormal", r"\textup", r"\textmd", r"\textsl",
+    r"\textsc", r"\emph", r"\mbox", r"\hbox",
+    r"\verb", r"\begin", r"\end", r"\ce",
+}
 TOKEN = re.compile(r"\\(?:[A-Za-z]+|[\s\S])")
 SPACES = re.compile(r"[\t-\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]*")
 BRACES = re.compile(r"\\[\s\S]|[{}]")
@@ -64,6 +68,39 @@ def protected_end(source, offset):
     return offset
 
 
+def protected_verb_end(source, start):
+    if start < 0 or start + 6 >= len(source) or not source.startswith(r"\verb", start):
+        return None
+    backslashes = 0
+    cursor = start
+    while cursor > 0 and source[cursor - 1] == "\\":
+        backslashes += 1
+        cursor -= 1
+    if backslashes % 2 == 1:
+        return None
+    delim_index = start + 5
+    if delim_index < len(source) and source[delim_index].isascii() and source[delim_index].isalpha():
+        return None
+    if delim_index < len(source) and source[delim_index] == "*":
+        delim_index += 1
+    if delim_index >= len(source):
+        return None
+    delim = source[delim_index]
+    code = ord(delim)
+    if ((delim.isascii() and delim.isalpha())
+            or code > 0xFFFF
+            or 0xD800 <= code <= 0xDFFF
+            or delim in "{}"
+            or blank(delim)):
+        return None
+    for index in range(delim_index + 1, len(source)):
+        if source[index] in "\r\n":
+            return index
+        if source[index] == delim:
+            return index + 1
+    return len(source)
+
+
 def dependencies(rule, chemistry):
     for source in (rule["template"], rule.get("optionalArgDefault") or ""):
         skip = 0
@@ -71,7 +108,11 @@ def dependencies(rule, chemistry):
             if token.start() < skip:
                 continue
             if token[0] in PROTECTED and not (chemistry and token[0] == r"\ce"):
-                skip = protected_end(source, token.end())
+                if token[0] == r"\verb":
+                    verb_end = protected_verb_end(source, token.start())
+                    skip = verb_end if verb_end is not None else protected_end(source, token.end())
+                else:
+                    skip = protected_end(source, token.end())
             else:
                 yield token[0]
 
