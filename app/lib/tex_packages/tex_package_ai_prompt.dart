@@ -34,7 +34,7 @@ String buildTexPackageAiPrompt({
     ],
   }.toList()..sort();
   const native =
-      r'\dv \pdv \abs \norm \SI \qty \unit \si \num \ce \bra \ket \braket';
+      r'\dv \pdv \abs \norm \SI \qty \unit \si \num \ang \numrange \SIrange \qtyrange \numlist \SIlist \qtylist \numproduct \SIproduct \qtyproduct \ce \bra \ket \braket';
 
   return [
     if (zh)

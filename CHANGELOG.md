@@ -21,6 +21,7 @@
 - **内置算子与分布宏的无花括号写法**：默认内置包中的 `\expect`、`\Var`、`\Cov`、`\Prob`、`\Normal`、`\Uniform`、`\Binom`、`\Pois`、`\Exp`、`\Bern`、`\tr`、`\rank`、`\diag`、`\spanop`、`\kerop`、`\imop`、`\proj`、`\dd`、`\Res`、`\powerset`、`\bigO`、`\bigOmega`、`\bigTheta`、`\sinc`、`\rect`、`\stepfn`、`\impfn` 在未被用户覆写时支持标准函数调用、上下标与前缀操作数写法（如 `\Var(X + Y)`、`\Cov(X, Y)`、`\expect_{P}[X \mid Y]`、`\dd x`、`\dd[3]{r}`、`\Res_{z=0}\frac{\sin z}{z^2}`、`\bigO(n\log n)`），并同步兼容混合裸公式整理。
 
 
+- **工程单位角度、区间、列表与乘积量转写**：支持 `siunitx` 的度分秒与科学计数法角度（`\ang`）、带宏单位与负端点的数值及量纲区间（`\numrange` / `\SIrange` / `\qtyrange`）、多值列表（`\numlist` / `\SIlist` / `\qtylist`）及尺寸乘积量（`\numproduct` / `\SIproduct` / `\qtyproduct`），并让 `\qtyerr` 复用同一套单位解析以支持宏单位和简写单位；消除 `30;15;45°` 等生硬硬转与源码泄漏。
 
 - **否定偏序、不正规子群、力迫符号与波浪箭头手写补字**：为 9 套随包字体中仅 `悠哉手写体` 涵盖（其余 8 套含 `霞鹜文楷`、`霞鹜漫黑`、`李国夫手写体`、`云烟体` 均为 `0/18`）的 18 个代数/逻辑/拓扑符号（`⊀ ⊁ ⋪ ⋫ ⋬ ⋭ ≁ ≄ ≉ ⊩ ⊪ ⊮ ⊯ ⋔ ≬ ⇜ ⇝ ↭`）提供按主字体笔宽、轴线、字高与斜率采样的手写补绘与潦草变体（`⋔` 三齿朝下、单柄朝上；`⊩`/`⊪`/`⊮`/`⊯` 显式保证多竖杠净空），保留 `悠哉手写体` 原生工整字形，并通过 `LayoutVersion::Fine29` 隔离旧版精调稿。
 

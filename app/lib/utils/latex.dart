@@ -386,6 +386,7 @@ const _thinSpaceCommands = {
 const _wideSpaceCommands = {'quad', 'qquad', 'enspace'};
 
 int _commandArity(String name) {
+  const three = {'SIrange', 'qtyrange'};
   const two = {
     'frac',
     'dfrac',
@@ -399,6 +400,11 @@ int _commandArity(String name) {
     'stackrel',
     'SI',
     'qty',
+    'numrange',
+    'SIlist',
+    'qtylist',
+    'SIproduct',
+    'qtyproduct',
     'tensor',
   };
   const one = {
@@ -461,8 +467,12 @@ int _commandArity(String name) {
     'si',
     'unit',
     'num',
+    'ang',
+    'numlist',
+    'numproduct',
     'indices',
   };
+  if (three.contains(name)) return 3;
   if (two.contains(name)) return 2;
   return one.contains(name) ? 1 : 0;
 }
@@ -501,6 +511,24 @@ int _scriptsEnd(String line, int end) {
   }
   return end;
 }
+
+const _bracedSiCommands = {
+  'SI',
+  'qty',
+  'si',
+  'unit',
+  'num',
+  'ang',
+  'numrange',
+  'SIrange',
+  'qtyrange',
+  'numlist',
+  'SIlist',
+  'qtylist',
+  'numproduct',
+  'SIproduct',
+  'qtyproduct',
+};
 
 final _spaces = RegExp(r'\s*');
 int _commandEnd(String line, int end, String name, int arity, CompiledTexPackages? packages) {
@@ -557,6 +585,10 @@ int _commandEnd(String line, int end, String name, int arity, CompiledTexPackage
   }
   for (var i = 0; i < arity; i++) {
     final next = _spaces.matchAsPrefix(line, end)!.end;
+    if (_bracedSiCommands.contains(name) &&
+        (next >= line.length || line[next] != '{')) {
+      return end;
+    }
     final after = _argumentEnd(line, next);
     if (after == next) return line.length;
     end = after;

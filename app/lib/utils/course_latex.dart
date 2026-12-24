@@ -212,10 +212,20 @@ const _accentPrefixModifiers = {
 const _argCommands = {
   'ce',
   'num',
+  'ang',
+  'numlist',
+  'numproduct',
+  'numrange',
   'si',
   'unit',
   'SI',
   'qty',
+  'SIlist',
+  'qtylist',
+  'SIproduct',
+  'qtyproduct',
+  'SIrange',
+  'qtyrange',
   'label',
   'mathclap',
   'mathllap',
@@ -1042,6 +1052,12 @@ String _normalizeCourseLatex(
         replacement = _chemicalFormula(first.body, enableReactionArrows);
       case 'num':
         replacement = normalizeSiNumber(first.body);
+      case 'ang':
+        replacement = normalizeSiAngle(first.body);
+      case 'numlist':
+        replacement = normalizeSiNumberList(first.body);
+      case 'numproduct':
+        replacement = normalizeSiNumberProduct(first.body);
       case 'si' || 'unit':
         replacement = normalizeSiUnit(first.body);
       case 'SI' || 'qty':
@@ -1050,6 +1066,31 @@ String _normalizeCourseLatex(
         replacement = second == null
             ? null
             : normalizeSiQuantity(first.body, second.body);
+      case 'numrange':
+        final second = _argument(source, first.end);
+        consumed = second?.end ?? first.end;
+        replacement = second == null
+            ? null
+            : normalizeSiNumberRange(first.body, second.body);
+      case 'SIlist' || 'qtylist':
+        final second = _argument(source, first.end);
+        consumed = second?.end ?? first.end;
+        replacement = second == null
+            ? null
+            : normalizeSiQuantityList(first.body, second.body);
+      case 'SIproduct' || 'qtyproduct':
+        final second = _argument(source, first.end);
+        consumed = second?.end ?? first.end;
+        replacement = second == null
+            ? null
+            : normalizeSiQuantityProduct(first.body, second.body);
+      case 'SIrange' || 'qtyrange':
+        final second = _argument(source, first.end);
+        final third = second == null ? null : _argument(source, second.end);
+        consumed = third?.end ?? second?.end ?? first.end;
+        replacement = third == null
+            ? null
+            : normalizeSiQuantityRange(first.body, second!.body, third.body);
       default:
         out.write(command[0]);
         cursor = end;
