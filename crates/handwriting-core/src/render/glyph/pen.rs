@@ -8,6 +8,7 @@ mod algebra;
 mod arrows;
 mod brackets;
 mod calculus;
+mod definitions;
 pub(super) mod greek;
 mod inequalities;
 mod integrals;

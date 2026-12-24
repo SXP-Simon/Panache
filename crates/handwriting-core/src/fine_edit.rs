@@ -368,6 +368,15 @@ impl LayoutVersion {
         ]) {
             edition = edition.with_feature(Self::Fine30);
         }
+        if text.contains([
+            '≔', '≕', '≜', '⋖', '⋗', '≊', '≂', '≎', '≏', '≆', '≇', '⊕', '⊖', '⊗', '⊘', '⊞', '⊟',
+            '⊠', '⊡',
+        ]) || escaped(&[
+            "2254", "2255", "225c", "22d6", "22d7", "224a", "2242", "224e", "224f", "2246", "2247",
+            "2295", "2296", "2297", "2298", "229e", "229f", "22a0", "22a1",
+        ]) {
+            edition = edition.with_feature(Self::Fine30);
+        }
         if text.contains(['ℂ', 'ℍ', 'ℕ', 'ℙ', 'ℚ', 'ℝ', 'ℤ'])
             || escaped(&["2102", "210d", "2115", "2119", "211a", "211d", "2124"])
         {
@@ -1173,6 +1182,86 @@ mod layout_version_tests {
                 glyphs: vec![],
             });
             assert!(LayoutVersion::for_document(text, &loose) == old);
+        }
+    }
+
+    #[test]
+    fn definitions_select_fine30_and_preserve_saved_keys() {
+        use LayoutVersion::*;
+        let symbols = [
+            '≔', '≕', '≜', '⋖', '⋗', '≊', '≂', '≎', '≏', '≆', '≇', '⊕', '⊖', '⊗', '⊘', '⊞', '⊟',
+            '⊠', '⊡',
+        ];
+        for style in [
+            crate::MathWritingStyle::Neat,
+            crate::MathWritingStyle::Loose,
+        ] {
+            let p = Parameters {
+                fine_edit: true,
+                math_writing_style: style,
+                ..Parameters::default()
+            };
+            for c in symbols {
+                let text = format!("a {c} b");
+                assert!(
+                    LayoutVersion::for_document(&text, &p) == Fine30,
+                    "{style:?} {c}"
+                );
+            }
+            for escaped in [
+                r#"⟦ matrix: "\u2254" ; "\u22A1" ⟧"#,
+                r#"⟦ matrix: "\u224e" ; "\u22D7" ⟧"#,
+            ] {
+                assert!(
+                    LayoutVersion::for_document(escaped, &p) == Fine30,
+                    "{style:?} {escaped}"
+                );
+            }
+            let combos = [
+                "⇌⇋",
+                r"\begin{circuitikz}\draw (0,0) to[voltmeter] (2,0);\end{circuitikz}",
+                r"\begin{circuitikz}[flowchart]\draw (0,0) node[ellipse]{Start};\end{circuitikz}",
+                "κϰ",
+                "∂ℏ∇",
+                r"\begin{circuitikz}\draw[domain=-1:1] plot (\x,{\x^2});\end{circuitikz}",
+            ];
+            for other in combos {
+                let forward = format!("x ≔ y\n{other}");
+                let backward = format!("{other}\nx ⊠ y");
+                assert!(
+                    LayoutVersion::for_document(&forward, &p) == Fine30,
+                    "{forward}"
+                );
+                assert!(
+                    LayoutVersion::for_document(&backward, &p) == Fine30,
+                    "{backward}"
+                );
+            }
+            let sample = "x ≔ y ⊞ z";
+            let old_versions: &[LayoutVersion] = if style == crate::MathWritingStyle::Neat {
+                &[
+                    Fine11, Fine20, Fine21, Fine22, Fine23, Fine24, Fine25, Fine26, Fine27, Fine28,
+                    Fine29,
+                ]
+            } else {
+                &[Fine19, Fine21, Fine22, Fine26, Fine28, Fine29]
+            };
+            for &old in old_versions {
+                let saved = layout_key(sample, &p, old.prefix());
+                let with_saved = Parameters {
+                    fine_edits: Some(Adjustments {
+                        key: saved.clone(),
+                        glyphs: vec![],
+                    }),
+                    ..p.clone()
+                };
+                assert!(
+                    LayoutVersion::for_document(sample, &with_saved) == old,
+                    "{style:?} replay {:?}",
+                    old.prefix()
+                );
+                assert_eq!(document_key(sample, &with_saved), saved);
+            }
         }
     }
 
