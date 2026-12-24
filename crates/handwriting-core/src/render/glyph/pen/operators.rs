@@ -308,8 +308,8 @@ mod tests {
         let font_book = book("霞鹜文楷");
         let mut with_ops = loose_glyphs(&font_book);
         let mut without_ops = loose_glyphs(&font_book);
-        with_ops.written_operators = false;
-        without_ops.written_operators = false;
+        with_ops.written_fine30 = false;
+        without_ops.written_fine30 = false;
         for c in ['⌢', '⌣', '⟼'] {
             assert!(
                 with_ops.character_gesture(c).is_none(),

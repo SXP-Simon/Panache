@@ -4,8 +4,10 @@ use crate::Result;
 use crate::text::ArrowKind;
 use image::GrayImage;
 
+mod brackets;
 mod calculus;
 pub(super) mod greek;
+mod integrals;
 mod loose;
 mod operators;
 mod sample;
