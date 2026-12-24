@@ -106,6 +106,9 @@ double tikzLength(String source) {
 /// Three decimals keep the wire format compact. Whole numbers are integers so
 /// that native and JavaScript builds write the same text.
 num tikzNumber(double value) {
+  // Coordinates have the widest range of all fields. Check before scaling
+  // so neither NaN nor a large finite coordinate can overflow round().
+  if (!value.isFinite || value.abs() > 1000) unsupportedTikz('number $value');
   final rounded = (value * 1000).round() / 1000;
   return rounded == rounded.truncateToDouble() ? rounded.toInt() : rounded;
 }

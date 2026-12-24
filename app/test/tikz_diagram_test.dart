@@ -39,6 +39,18 @@ List<dynamic> pathEdges(String paths) =>
     diagram(picture(paths))['edges'] as List<dynamic>;
 
 void main() {
+  test('invalid numeric options and coordinates keep the source intact', () {
+    for (final source in [
+      cd(r'A \arrow[r,bend left=NaN] & B'),
+      cd(r'A \arrow[r,"f"{pos=NaN}] & B'),
+      cd(r'A \arrow[r,shift right=NaN] & B'),
+      picture('', '[scale=Infinity]'),
+      picture('', '[scale=1e307]'),
+    ]) {
+      expect(convertLatex(source), source);
+    }
+  });
+
   final fixtures = (jsonDecode(
     File('../crates/handwriting-core/tests/fixtures/commutative-diagrams.json')
         .readAsStringSync(),

@@ -226,7 +226,9 @@ pub(super) fn parse(source: &[char], formula: impl Fn(&str) -> Vec<Node>) -> Opt
         let mut labels = Vec::with_capacity(edge.labels.len());
         for label in edge.labels {
             let compass = match label.side {
-                Side::Toward(x, y) => (x, y) != (0, 0) && x.abs() <= 1 && y.abs() <= 1,
+                Side::Toward(x, y) => {
+                    (x, y) != (0, 0) && (-1..=1).contains(&x) && (-1..=1).contains(&y)
+                }
                 _ => true,
             };
             if !compass || !(0. ..=1.).contains(&label.at) {
@@ -366,6 +368,8 @@ mod tests {
             r#"{"nodes":[[0,0,"A"],[1,0,"B"]],"edges":[{"from":0,"to":1,"bend":91}]}"#,
             r#"{"nodes":[[0,0,"A"],[1,0,"B"]],"edges":[{"from":0,"to":1,"labels":[{"text":"f","at":1.5}]}]}"#,
             r#"{"nodes":[[0,0,"A"],[1,0,"B"]],"edges":[{"from":0,"to":1,"labels":[{"text":"f","side":{"toward":[0,0]}}]}]}"#,
+            r#"{"nodes":[[0,0,"A"],[1,0,"B"]],"edges":[{"from":0,"to":1,"labels":[{"text":"f","side":{"toward":[-128,0]}}]}]}"#,
+            r#"{"nodes":[[0,0,"A"],[1,0,"B"]],"edges":[{"from":0,"to":1,"labels":[{"text":"f","side":{"toward":[0,-128]}}]}]}"#,
             r#"{"nodes":[[0,0,"a\u0007"]],"edges":[]}"#,
         ] {
             let source = format!("⟦ diagram: {json} ⟧");
