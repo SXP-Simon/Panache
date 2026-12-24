@@ -91,6 +91,7 @@ String _group(String s) {
     '⟨': '⟩',
     '〚': '〛',
     '⟪': '⟫',
+    '⟦': '⟧',
     '⌜': '⌝',
     '⌞': '⌟',
   };
@@ -105,6 +106,20 @@ String _group(String s) {
       }
     }
   }
+  if (s.length >= 5 &&
+      s.startsWith('||') &&
+      s.endsWith('||') &&
+      !s.substring(2, s.length - 2).contains('||')) {
+    return s;
+  }
+  if (s.length >= 3 &&
+      s.startsWith('|') &&
+      s.endsWith('|') &&
+      !s.startsWith('||') &&
+      !s.endsWith('||') &&
+      !s.substring(1, s.length - 1).contains('|')) {
+    return s;
+  }
   return '($s)';
 }
 
@@ -113,7 +128,7 @@ bool _uprightLabel(GreenNode? node, String text) {
     return _uprightLabel(node.children.single, text);
   }
   if (node is! StyleNode ||
-      !RegExp(r'^[A-Za-z]+(?: [A-Za-z]+)*$').hasMatch(text)) {
+      !RegExp(r'^-?[A-Za-z]+(?:[- ][A-Za-z]+)*$').hasMatch(text)) {
     return false;
   }
   final font = node.optionsDiff.mathFontOptions;
@@ -156,7 +171,9 @@ String renderLatexNode(
   if (n is EnclosureNode) return _enclosure(n, child);
   if (n is PhantomNode) {
     final rendered = child(n.phantomChild);
-    if (n.zeroWidth || rendered.isEmpty) return '';
+    if (n.zeroWidth || rendered.isEmpty || rendered.startsWith('panache:')) {
+      return '';
+    }
     return mode == 'cases' ? '  ' : ' ';
   }
   if (n is SpaceNode) return _space(n, mode);
@@ -170,7 +187,7 @@ typedef _Child = String Function(GreenNode?, [String?]);
 // may still be in source notation; _bigOperatorChars and _rustParsesAsSingle*
 // keep AST prefix functions and big operators aligned with the Rust parser.
 const _operandChars = r'\p{L}\p{N}.%⁺⁻⁼⁽⁾₊₋₌₍₎';
-const _bigOperatorChars = '∑∏∐∫∬∭∮∯∰∲∳⋀⋁⋂⋃⨀⨁⨂⨄⨆';
+const _bigOperatorChars = '∑∏∐∫∬∭⨌∮∯∰∲∳⋀⋁⋂⋃⨀⨁⨂⨄⨆';
 final _afterCompactSlash = RegExp('(?<=[$_operandChars)}⟧]/)', unicode: true);
 final _beforeCompactSlash = RegExp(
   '/(?:[$_operandChars(√∛∜⟦$_bigOperatorChars]|'
@@ -186,7 +203,7 @@ final _scriptCharToken = RegExp(
   '[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱˣʸᵏᵐ₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓᵧ]',
 );
 final _validCloseSuffixStart = RegExp(
-  r'^[\^_′″‴⁗°\u0300-\u0332\u20d7⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱˣʸᵏᵐ₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓᵧ]',
+  r'^[\^_′″‴⁗‵‶‷°\u0300-\u0332\u20d7⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱˣʸᵏᵐ₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓᵧ]',
 );
 
 const _openToClose = {'(': ')', '[': ']', '{': '}', '⟨': '⟩'};
@@ -365,24 +382,6 @@ GreenNode? _unwrapStyledSingle(GreenNode? node) {
 }
 
 final _controlChars = RegExp(r'[\x00-\x1f\x7f-\x9f]');
-
-String _stackTwo(FracNode n, String kind, String mode, _Child child) {
-  final childMode =
-      mode == 'script' && kind == 'matrix' ? 'script' : 'standalone';
-  final upper = child(n.numerator, childMode).trim();
-  final lower = child(n.denominator, childMode).trim();
-  if (upper.isEmpty || lower.isEmpty) {
-    throw const FormatException('Empty stack operand');
-  }
-  if (_controlChars.hasMatch(upper) || _controlChars.hasMatch(lower)) {
-    throw const FormatException('Control character in stack');
-  }
-  if (mode == 'script' && kind == 'matrix') {
-    return '$upper, $lower';
-  }
-  final rows = '${_matrixCell(upper, kind)} ; ${_matrixCell(lower, kind)}';
-  return '⟦ $kind: $rows ⟧';
-}
 
 GreenNode? _unwrapOperandNode(GreenNode? node) {
   var current = node;
@@ -802,6 +801,137 @@ String _binomial(FracNode n, _Child child) {
   }
   return '⟦ $fields ⟧';
 }
+
+const _binomDelimNames = {
+  '(': 'paren',
+  ')': 'paren',
+  '[': 'bracket',
+  ']': 'bracket',
+  '{': 'brace',
+  '}': 'brace',
+  '|': 'bar',
+  '||': 'dbar',
+  '⟨': 'angle',
+  '⟩': 'angle',
+  '⌊': 'floor',
+  '⌋': 'floor',
+  '⌈': 'ceil',
+  '⌉': 'ceil',
+  '': 'none',
+};
+
+String _styledBinomial(
+  FracNode n,
+  String leftSpec,
+  String rightSpec,
+  String mode,
+  _Child child,
+) {
+  final childMode = mode == 'script' ? 'script' : 'standalone';
+  final upper = child(n.numerator, childMode).trim();
+  final lower = child(n.denominator, childMode).trim();
+  if (upper.isEmpty || lower.isEmpty) {
+    throw const FormatException('Empty binomial argument');
+  }
+  if (_controlChars.hasMatch(upper) || _controlChars.hasMatch(lower)) {
+    throw const FormatException('Control character in binomial');
+  }
+  if (mode == 'script' && leftSpec == 'none' && rightSpec == 'none') {
+    return '$upper, $lower';
+  }
+  final spec = leftSpec == rightSpec ? leftSpec : '$leftSpec,$rightSpec';
+  final fields =
+      'binom[$spec]: ${_encodeStructuredField(upper)} ; ${_encodeStructuredField(lower)}';
+  if (fields.length > 16000) {
+    throw const FormatException('Binomial exceeds protocol limit');
+  }
+  return '⟦ $fields ⟧';
+}
+
+String? _extractPanacheMarker(GreenNode? node, _Child child) {
+  final raw = _unwrapSingle(node);
+  if (raw is! PhantomNode) return null;
+  final text = child(raw.phantomChild).trim();
+  return text.startsWith('panache:') ? text : null;
+}
+
+String? _extractSideLabel(GreenNode? node, String expected, _Child child) {
+  final raw = _unwrapSingle(node);
+  final List<GreenNode?>? children = switch (raw) {
+    EquationRowNode(:final children) => children,
+    StyleNode(:final children) => children,
+    _ => null,
+  };
+  if (children == null || children.isEmpty) return null;
+  if (_extractPanacheMarker(children.first, child) != expected) return null;
+  return _rowParts(children.sublist(1), child).join().trim();
+}
+
+String _buildInferenceProtocol(
+  String bar,
+  List<String> premises,
+  String conclusion, {
+  String left = '',
+  String right = '',
+}) {
+  final header = switch (bar) {
+    'double' => 'infer[double]',
+    'none' => 'infer[none]',
+    _ => 'infer',
+  };
+  final buf = StringBuffer('$header: ${_encodeStructuredField(conclusion)}');
+  for (final p in premises) {
+    final trimmed = p.trim();
+    if (trimmed.isNotEmpty) {
+      buf.write(' ; p=${_encodeStructuredField(trimmed)}');
+    }
+  }
+  if (left.trim().isNotEmpty) {
+    buf.write(' ; left=${_encodeStructuredField(left.trim())}');
+  }
+  if (right.trim().isNotEmpty) {
+    buf.write(' ; right=${_encodeStructuredField(right.trim())}');
+  }
+  final fields = buf.toString();
+  if (fields.length > 16000) {
+    throw const FormatException('Inference rule exceeds protocol limit');
+  }
+  return '⟦ $fields ⟧';
+}
+
+String _buildVerticalArrowProtocol(
+  String kind, {
+  String left = '',
+  String right = '',
+}) {
+  final buf = StringBuffer('varrow: $kind');
+  if (left.trim().isNotEmpty) {
+    buf.write(' ; left=${_encodeStructuredField(left.trim())}');
+  }
+  if (right.trim().isNotEmpty) {
+    buf.write(' ; right=${_encodeStructuredField(right.trim())}');
+  }
+  final fields = buf.toString();
+  if (fields.length > 16000) {
+    throw const FormatException('Vertical arrow exceeds protocol limit');
+  }
+  return '⟦ $fields ⟧';
+}
+
+bool _isInferenceProtocol(String text) =>
+    text.startsWith('⟦ infer:') ||
+    text.startsWith('⟦ infer[double]:') ||
+    text.startsWith('⟦ infer[none]:');
+
+String _appendInferenceLabel(String proto, String key, String value) {
+  if (value.trim().isEmpty || !proto.endsWith(' ⟧')) return proto;
+  final inner = proto.substring(0, proto.length - 2);
+  final next = '$inner ; $key=${_encodeStructuredField(value.trim())} ⟧';
+  if (next.length > 16002) {
+    throw const FormatException('Inference rule exceeds protocol limit');
+  }
+  return next;
+}
 final _baseBeforeRadical = RegExp(
   r'[\p{L}\p{N})\]}|⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ⁺⁻⁼⁽⁾ⁱˣʸᵏᵐ₊₋₌₍₎]$',
   unicode: true,
@@ -998,6 +1128,10 @@ String? _mergeEmptyBasePrescript(
   bool isNuclideBase(GreenNode? node, String rendered) {
     final unwrapped = _unwrapSingle(node);
     final trimmed = rendered.trim();
+    if (unwrapped is NaryOperatorNode ||
+        (trimmed.runes.length == 1 && _bigOperatorChars.contains(trimmed))) {
+      return true;
+    }
     if (unwrapped is SymbolNode || unwrapped is StyleNode) {
       if (!RegExp(r'^[A-Za-z\u0391-\u03A1\u03A3-\u03C9]+$').hasMatch(trimmed)) {
         return false;
@@ -1073,9 +1207,56 @@ String? _mergeEmptyBasePrescript(
   List<GreenNode?> items,
   _Child child,
 ) {
+  if (items.isNotEmpty) {
+    final firstMarker = _extractPanacheMarker(items.first, child);
+    if (firstMarker != null && firstMarker.startsWith('panache:varrow:')) {
+      final kind = firstMarker.substring('panache:varrow:'.length);
+      var left = '';
+      var right = '';
+      for (final node in items.skip(1)) {
+        final l = _extractSideLabel(node, 'panache:left', child);
+        if (l != null) {
+          left = l;
+          continue;
+        }
+        final r = _extractSideLabel(node, 'panache:right', child);
+        if (r != null) {
+          right = r;
+          continue;
+        }
+      }
+      return (
+        parts: [_buildVerticalArrowProtocol(kind, left: left, right: right)],
+        items: [items.first],
+      );
+    }
+  }
   final parts = <String>[];
   final keptItems = <GreenNode?>[];
   for (var i = 0; i < items.length; i++) {
+    final leftLabel = _extractSideLabel(items[i], 'panache:left', child);
+    if (leftLabel != null && i + 1 < items.length) {
+      var rule = child(items[i + 1]);
+      if (_isInferenceProtocol(rule)) {
+        rule = _appendInferenceLabel(rule, 'left', leftLabel);
+        var consumed = 1;
+        if (i + 2 < items.length) {
+          final rightLabel = _extractSideLabel(
+            items[i + 2],
+            'panache:right',
+            child,
+          );
+          if (rightLabel != null) {
+            rule = _appendInferenceLabel(rule, 'right', rightLabel);
+            consumed = 2;
+          }
+        }
+        parts.add(rule);
+        keptItems.add(items[i + 1]);
+        i += consumed;
+        continue;
+      }
+    }
     if (i + 1 < items.length) {
       final evalNode = _mergeEmptyBaseEvalBar(items[i], items[i + 1], child);
       if (evalNode != null) {
@@ -1092,7 +1273,22 @@ String? _mergeEmptyBasePrescript(
       i++;
       continue;
     }
-    parts.add(child(items[i]));
+    var rendered = child(items[i]);
+    if (_isInferenceProtocol(rendered) && i + 1 < items.length) {
+      final rightLabel = _extractSideLabel(
+        items[i + 1],
+        'panache:right',
+        child,
+      );
+      if (rightLabel != null) {
+        rendered = _appendInferenceLabel(rendered, 'right', rightLabel);
+        parts.add(rendered);
+        keptItems.add(items[i]);
+        i++;
+        continue;
+      }
+    }
+    parts.add(rendered);
     keptItems.add(items[i]);
   }
   for (var i = 1; i < keptItems.length; i++) {
@@ -1250,8 +1446,28 @@ String _fraction(FracNode n, String mode, _Child child) {
   if (n.barSize != null && n.barSize!.value < 0) {
     throw const FormatException('Negative fraction bar size');
   }
+  final numChildren = n.numerator.children;
+  if (numChildren.isNotEmpty) {
+    final firstMarker = _extractPanacheMarker(numChildren.first, child);
+    if (firstMarker != null && firstMarker.startsWith('panache:infer:')) {
+      final bar = firstMarker.substring('panache:infer:'.length);
+      final slices = <List<GreenNode?>>[[]];
+      for (final node in numChildren.skip(1)) {
+        if (_extractPanacheMarker(node, child) == 'panache:sep') {
+          slices.add([]);
+        } else {
+          slices.last.add(node);
+        }
+      }
+      final premises = [
+        for (final slice in slices) _rowParts(slice, child).join().trim(),
+      ];
+      final conclusion = child(n.denominator).trim();
+      return _buildInferenceProtocol(bar, premises, conclusion);
+    }
+  }
   if (n.barSize?.value == 0) {
-    return _stackTwo(n, 'matrix', mode, child);
+    return _styledBinomial(n, 'none', 'none', mode, child);
   }
   final numerator = child(n.numerator).trim();
   final denominator = child(n.denominator).trim();
@@ -1379,13 +1595,27 @@ bool _isCancelNode(GreenNode? node, String value) => switch (node) {
   _ => false,
 };
 
+bool _isBigOperatorScriptBase(GreenNode? node) {
+  final raw = _unwrapSingleNode(node);
+  return switch (raw) {
+    SymbolNode(:final symbol) => _bigOperatorChars.contains(_symbol(symbol)),
+    StyleNode(:final children) when children.length == 1 =>
+      _isBigOperatorScriptBase(children.single),
+    NaryOperatorNode(:final naryand) => naryand.children.isEmpty,
+    MultiscriptsNode(:final base, :final presub, :final presup) =>
+      presub == null && presup == null && _isBigOperatorScriptBase(base),
+    _ => false,
+  };
+}
+
 bool _isUngroupedScriptBase(GreenNode? node, String base) =>
     _uprightLabel(node, base) ||
     _isExtendedLimScriptBase(node) ||
     _isCancelNode(node, base) ||
     _frakturLabel(node, base) ||
     _isAccentedNode(node) ||
-    _operatorBase.hasMatch(base);
+    _operatorBase.hasMatch(base) ||
+    _isBigOperatorScriptBase(node);
 
 bool _isOperatorNameNode(GreenNode? node) => switch (_unwrapSingle(node)) {
   StyleNode(:final optionsDiff) =>
@@ -1669,7 +1899,9 @@ String _under(UnderNode n, _Child child) {
     );
   }
   final baseText = child(n.base);
-  if (baseText == 'lim') return '$baseText${_script(below, false)}';
+  if (baseText == 'lim' && !_isLimArrowBelow(n.below)) {
+    return '$baseText${_script(below, false)}';
+  }
   return _formatStack(baseText, below: below);
 }
 
@@ -1726,16 +1958,12 @@ String _delimited(LeftRightNode n, _Child child) {
     if (left == '(' && right == ')') {
       return _binomial(single, child);
     }
-    final stackKind = const {
-      '[]': 'bmatrix',
-      '{}': 'Bmatrix',
-      '||': 'vmatrix',
-      '||||': 'Vmatrix',
-    }['$left$right'];
-    if (stackKind != null) {
-      return _stackTwo(single, stackKind, 'standalone', child);
+    final leftSpec = _binomDelimNames[left];
+    final rightSpec = _binomDelimNames[right];
+    if (leftSpec != null && rightSpec != null) {
+      return _styledBinomial(single, leftSpec, rightSpec, 'standalone', child);
     }
-    return '$left${_stackTwo(single, 'matrix', 'standalone', child)}$right';
+    return '$left${_styledBinomial(single, 'none', 'none', 'standalone', child)}$right';
   }
   if (single is MatrixNode || single is EquationArrayNode) {
     final kind = const {

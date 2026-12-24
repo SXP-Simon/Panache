@@ -177,7 +177,7 @@ void main() {
       );
       expect(
         convertLatex(r'$$\spalignvec{1 -2 3}^T$$'),
-        '(⟦ pmatrix: 1 ; -2 ; 3 ⟧)^(T)',
+        '⟦ pmatrix: 1 ; -2 ; 3 ⟧^(T)',
       );
       expect(
         convertLatex(r'$$\spalignsys{2x + y = 1; x - y = 2}$$'),

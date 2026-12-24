@@ -50,7 +50,7 @@ pub(super) fn starts_wrap_group(units: &[&[Node]], i: usize) -> bool {
 }
 
 pub(crate) fn is_unicode_prime(c: char) -> bool {
-    matches!(c, '′' | '″' | '‴' | '⁗')
+    matches!(c, '′' | '″' | '‴' | '⁗' | '‵' | '‶' | '‷')
 }
 
 pub(crate) fn is_prime_char(c: char) -> bool {
@@ -73,6 +73,9 @@ pub(crate) fn is_prime_script_base(node: &Node) -> bool {
             | Node::HorizontalBrace { .. }
             | Node::EvalBar { .. }
             | Node::Binomial(..)
+            | Node::StyledBinomial { .. }
+            | Node::InferenceRule(_)
+            | Node::VerticalArrow(_)
             | Node::Cancel { .. }
             | Node::Prescript { .. }
     )

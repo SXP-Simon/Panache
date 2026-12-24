@@ -1,6 +1,10 @@
 //! 行内根式与分式。识别失败时由调用方按原位置继续匹配。
-use super::{CancelSyntax, BinomSyntax, EvalSyntax, Node, RootSyntax, SlashScripts, nodes, script_char, token};
+use super::{
+    BinomSyntax, CancelSyntax, EvalSyntax, Node, RootSyntax, SlashScripts, nodes, script_char,
+    token,
+};
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn radical(
     chars: &[char],
     pairs: &[Option<usize>],
@@ -53,14 +57,22 @@ pub(super) fn radical(
     let end = body + count;
     Some((
         Node::Radical(
-            nodes(&chars[body..end], depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax),
-        
+            nodes(
+                &chars[body..end],
+                depth,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            ),
             index,
         ),
         end,
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn radical_prefix(
     chars: &[char],
     pairs: &[Option<usize>],
@@ -161,6 +173,7 @@ pub(super) fn vulgar_fraction(ch: char) -> Option<Node> {
 
 /// 斜线必须紧邻两侧操作数，分母可以是函数调用，例如 a/f(x)；
 /// `SlashScripts::Symmetric` 额外对称识别分子函数调用、括号后缀、重音、撇号、阶乘及偏导符号。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn slash_fraction(
     chars: &[char],
     pairs: &[Option<usize>],
@@ -221,10 +234,24 @@ pub(super) fn slash_fraction(
     }
     Some((
         Node::Fraction(
-            nodes(numerator, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax),
-            nodes(denominator, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax),
-        
-        
+            nodes(
+                numerator,
+                depth,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            ),
+            nodes(
+                denominator,
+                depth,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            ),
         ),
         end,
     ))
@@ -248,7 +275,7 @@ fn is_math_letter(c: char) -> bool {
 }
 
 fn is_prime(c: char) -> bool {
-    matches!(c, '′' | '″' | '‴' | '⁗')
+    matches!(c, '′' | '″' | '‴' | '⁗' | '‵' | '‶' | '‷')
 }
 
 fn consume_factorial(chars: &[char], start: usize) -> Option<usize> {
@@ -343,8 +370,7 @@ fn symmetric_slash_fraction(
     }
     let (denominator, end) = symmetric_operand(chars, pairs, slash + 1)?;
     if (chars.get(start) != Some(&'(') && numerator.iter().any(|&c| is_cjk_ideograph(c)))
-        || (chars.get(slash + 1) != Some(&'(')
-            && denominator.iter().any(|&c| is_cjk_ideograph(c)))
+        || (chars.get(slash + 1) != Some(&'(') && denominator.iter().any(|&c| is_cjk_ideograph(c)))
     {
         return None;
     }

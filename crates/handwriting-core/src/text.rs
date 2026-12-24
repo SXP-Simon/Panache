@@ -5,6 +5,14 @@ pub enum Node {
     Fraction(Vec<Node>, Vec<Node>),
     Radical(Vec<Node>, Vec<Node>),
     Binomial(Vec<Node>, Vec<Node>),
+    StyledBinomial {
+        upper: Vec<Node>,
+        lower: Vec<Node>,
+        left: BinomDelimiter,
+        right: BinomDelimiter,
+    },
+    InferenceRule(InferenceRule),
+    VerticalArrow(VerticalArrow),
     Scripts {
         upper: Vec<Node>,
         lower: Vec<Node>,
@@ -80,7 +88,10 @@ pub(crate) mod literal;
 mod math;
 mod structured;
 mod table;
-pub use structured::{Arrow, ArrowKind, BoxStyle, CancelStyle};
+pub use structured::{
+    Arrow, ArrowKind, BinomDelimiter, BoxStyle, CancelStyle, InferBarStyle, InferenceRule,
+    VerticalArrow, VerticalArrowKind,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SlashScripts {
@@ -264,7 +275,14 @@ pub fn parse(text: &str) -> Vec<Node> {
 }
 
 pub(crate) fn parse_with_slash_scripts(text: &str, slash_scripts: SlashScripts) -> Vec<Node> {
-    parse_with_syntax(text, slash_scripts, RootSyntax::General, EvalSyntax::General, BinomSyntax::General, CancelSyntax::General)
+    parse_with_syntax(
+        text,
+        slash_scripts,
+        RootSyntax::General,
+        EvalSyntax::General,
+        BinomSyntax::General,
+        CancelSyntax::General,
+    )
 }
 
 pub(crate) fn parse_with_syntax(
@@ -290,9 +308,19 @@ pub(crate) fn contains_box(nodes: &[Node]) -> bool {
     nodes.iter().any(|node| match node {
         Node::Boxed { .. } => true,
         Node::Accent(body, _) | Node::Cancel { body, .. } => contains_box(body),
-        Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
-            contains_box(a) || contains_box(b)
+        Node::Fraction(a, b)
+        | Node::Radical(a, b)
+        | Node::Binomial(a, b)
+        | Node::StyledBinomial {
+            upper: a, lower: b, ..
+        } => contains_box(a) || contains_box(b),
+        Node::InferenceRule(rule) => {
+            rule.premises.iter().any(|p| contains_box(p))
+                || contains_box(&rule.conclusion)
+                || contains_box(&rule.left)
+                || contains_box(&rule.right)
         }
+        Node::VerticalArrow(va) => contains_box(&va.left) || contains_box(&va.right),
         Node::Scripts { upper, lower } => contains_box(upper) || contains_box(lower),
         Node::Arrow(arrow) => contains_box(&arrow.above) || contains_box(&arrow.below),
         Node::Stack { base, above, below } | Node::Prescript { base, above, below } => {
@@ -322,7 +350,9 @@ pub(crate) fn contains_box(nodes: &[Node]) -> bool {
 pub(crate) fn contains_prescript(nodes: &[Node]) -> bool {
     nodes.iter().any(|node| match node {
         Node::Prescript { .. } => true,
-        Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => contains_prescript(body),
+        Node::Accent(body, _) | Node::Boxed { body, .. } | Node::Cancel { body, .. } => {
+            contains_prescript(body)
+        }
         Node::Fraction(a, b) | Node::Radical(a, b) => {
             contains_prescript(a) || contains_prescript(b)
         }
@@ -337,7 +367,17 @@ pub(crate) fn contains_prescript(nodes: &[Node]) -> bool {
         Node::HorizontalBrace { body, label, .. } => {
             contains_prescript(body) || contains_prescript(label)
         }
-        Node::Binomial(a, b) => contains_prescript(a) || contains_prescript(b),
+        Node::Binomial(a, b)
+        | Node::StyledBinomial {
+            upper: a, lower: b, ..
+        } => contains_prescript(a) || contains_prescript(b),
+        Node::InferenceRule(rule) => {
+            rule.premises.iter().any(|p| contains_prescript(p))
+                || contains_prescript(&rule.conclusion)
+                || contains_prescript(&rule.left)
+                || contains_prescript(&rule.right)
+        }
+        Node::VerticalArrow(va) => contains_prescript(&va.left) || contains_prescript(&va.right),
         Node::Table(table) => table
             .rows
             .iter()
@@ -359,9 +399,9 @@ pub(crate) fn contains_prescript(nodes: &[Node]) -> bool {
     })
 }
 
-pub(crate) const DESCENDER_SCRIPT_BASES: [char; 20] = [
+pub(crate) const DESCENDER_SCRIPT_BASES: &[char] = &[
     'f', 'g', 'j', 'p', 'q', 'y', 'µ', 'β', 'γ', 'ζ', 'η', 'μ', 'ξ', 'ρ', 'ς', 'φ', 'χ', 'ψ', 'ϕ',
-    'ϱ',
+    'ϱ', '℘', '𝒢', '𝒥', '𝒬', '𝒴', '𝔤', '𝔥', '𝔧', '𝔭', '𝔮', '𝔰', '𝔷', '𝑦',
 ];
 
 pub(crate) fn is_descender_base_char(c: char) -> bool {
@@ -407,14 +447,27 @@ pub(crate) fn parse_with_circuit_labels(
     binom_syntax: BinomSyntax,
     cancel_syntax: CancelSyntax,
 ) -> Vec<Node> {
-    if let Some(nodes) =
-        circuit::document(text, syntax, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)
-    {
+    if let Some(nodes) = circuit::document(
+        text,
+        syntax,
+        slash_scripts,
+        root_syntax,
+        eval_syntax,
+        binom_syntax,
+        cancel_syntax,
+    ) {
         return nodes;
     }
     let spans = crate::inline_document::image_payloads_legacy(text);
     if spans.is_empty() {
-        return parse_document(text, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax);
+        return parse_document(
+            text,
+            slash_scripts,
+            root_syntax,
+            eval_syntax,
+            binom_syntax,
+            cancel_syntax,
+        );
     }
     // 2026-10-16：先用短标记替换图片，避免 base64 进入公式字符和括号索引数组。
     let mut compact = String::new();
@@ -440,9 +493,26 @@ pub(crate) fn parse_with_circuit_labels(
                         *data = (*original).to_owned();
                     }
                 }
-                Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
+                Node::Fraction(a, b)
+                | Node::Radical(a, b)
+                | Node::Binomial(a, b)
+                | Node::StyledBinomial {
+                    upper: a, lower: b, ..
+                } => {
                     restore(a, images);
                     restore(b, images);
+                }
+                Node::InferenceRule(rule) => {
+                    for prem in &mut rule.premises {
+                        restore(prem, images);
+                    }
+                    restore(&mut rule.conclusion, images);
+                    restore(&mut rule.left, images);
+                    restore(&mut rule.right, images);
+                }
+                Node::VerticalArrow(va) => {
+                    restore(&mut va.left, images);
+                    restore(&mut va.right, images);
                 }
                 Node::Scripts { upper, lower } => {
                     restore(upper, images);
@@ -482,7 +552,14 @@ pub(crate) fn parse_with_circuit_labels(
             }
         }
     }
-    let mut nodes = parse_document(&compact, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax);
+    let mut nodes = parse_document(
+        &compact,
+        slash_scripts,
+        root_syntax,
+        eval_syntax,
+        binom_syntax,
+        cancel_syntax,
+    );
     restore(&mut nodes, &images);
     nodes
 }
@@ -538,7 +615,7 @@ fn parse_document(
                 root_syntax,
                 eval_syntax,
                 binom_syntax,
-        cancel_syntax,
+                cancel_syntax,
             ));
         } else {
             out.extend(parse_inline(
@@ -852,9 +929,17 @@ fn parse_inline(
                 continue;
             }
         }
-        if let Some((radical, end)) =
-            math::radical(&cs, &pairs, i, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)
-        {
+        if let Some((radical, end)) = math::radical(
+            &cs,
+            &pairs,
+            i,
+            depth,
+            slash_scripts,
+            root_syntax,
+            eval_syntax,
+            binom_syntax,
+            cancel_syntax,
+        ) {
             out.push(radical);
             i = end;
             continue;
@@ -869,15 +954,32 @@ fn parse_inline(
             && cs.get(end + 1).is_some_and(|&c| accent(c))
         {
             if slash_possible.as_ref().is_some_and(|p| p[i])
-                && let Some((fraction, next)) =
-                    math::slash_fraction(&cs, &pairs, i, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)
+                && let Some((fraction, next)) = math::slash_fraction(
+                    &cs,
+                    &pairs,
+                    i,
+                    depth,
+                    slash_scripts,
+                    root_syntax,
+                    eval_syntax,
+                    binom_syntax,
+                    cancel_syntax,
+                )
             {
                 out.push(fraction);
                 i = next;
                 continue;
             }
             out.push(Node::Accent(
-                nodes(&cs[i + 1..end], depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax),
+                nodes(
+                    &cs[i + 1..end],
+                    depth,
+                    slash_scripts,
+                    root_syntax,
+                    eval_syntax,
+                    binom_syntax,
+                    cancel_syntax,
+                ),
                 cs[end + 1],
             ));
             i = end + 2;
@@ -906,7 +1008,15 @@ fn parse_inline(
             let (part, upper, end) = if explicit {
                 let end = pairs[i + 1].unwrap();
                 (
-                    nodes(&cs[i + 2..end], depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax),
+                    nodes(
+                        &cs[i + 2..end],
+                        depth,
+                        slash_scripts,
+                        root_syntax,
+                        eval_syntax,
+                        binom_syntax,
+                        cancel_syntax,
+                    ),
                     cs[i] == '^',
                     end + 1,
                 )
@@ -951,8 +1061,17 @@ fn parse_inline(
             continue;
         }
         if slash_possible.as_ref().is_none_or(|p| p[i])
-            && let Some((fraction, end)) =
-                math::slash_fraction(&cs, &pairs, i, depth, slash_scripts, root_syntax, eval_syntax, binom_syntax, cancel_syntax)
+            && let Some((fraction, end)) = math::slash_fraction(
+                &cs,
+                &pairs,
+                i,
+                depth,
+                slash_scripts,
+                root_syntax,
+                eval_syntax,
+                binom_syntax,
+                cancel_syntax,
+            )
         {
             out.push(fraction);
             i = end;

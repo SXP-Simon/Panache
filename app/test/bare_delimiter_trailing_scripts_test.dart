@@ -13,7 +13,7 @@ void main() {
       r'带空组求值线：\left. \frac{1}{3}x^3 \right\vert{}_{-1}^{1} + \left. \frac{1}{2}x^2 \right\vert{}_{0}^{2}':
           '带空组求值线：⟦ eval: ⅓x³ ; lower=-1 ; upper=1 ⟧ + ⟦ eval: ½x² ; lower=0 ; upper=2 ⟧',
       r'索伯列夫范数：\left\| u \right\|_{H^1(\Omega)}^2 = \left\| u \right\|_{L^2(\Omega)}^2 + \left\| \nabla u \right\|_{L^2(\Omega)}^2':
-          '索伯列夫范数：(||u||)_(H¹(Ω))² = (||u||)_(L²(Ω))² + (||∇u||)_(L²(Ω))²',
+          '索伯列夫范数：||u||_(H¹(Ω))² = ||u||_(L²(Ω))² + ||∇u||_(L²(Ω))²',
       r'伴随算子内积：\left\langle Tu, v \right\rangle_{\mathcal{H}_2} = \left\langle u, T^{\ast}v \right\rangle_{\mathcal{H}_1}':
           '伴随算子内积：⟨Tu,v⟩_(ℋ₂) = ⟨u,T^(*)v⟩_(ℋ₁)',
       r"求导法则：\left(\frac{u}{v}\right)' = \frac{u'v - uv'}{v^2}":
@@ -187,7 +187,7 @@ void main() {
     );
     expect(
       prepareHandwritingText(r'\left\{x\right\} + \left\lvert x \right\rvert + \left\lVert x \right\rVert + \left\Vert x \right\Vert_2'),
-      '{x}+|x|+||x||+(||x||)₂',
+      '{x}+|x|+||x||+||x||₂',
     );
     expect(bareDelimiterEnd(r'\left( x \\right)', 0), 0);
     expect(

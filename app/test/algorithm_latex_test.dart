@@ -51,8 +51,8 @@ void main() {
     expect(out, contains('算法：欧几里得算法（Euclid）'));
     expect(out, isNot(contains(r'\label')));
     expect(out, isNot(contains(r'\begin{algorithm')));
-    expect(out, contains('Require: 整数 a,b≥0'));
-    expect(out, contains('Ensure: gcd(a,b)'));
+    expect(out, contains('前置条件：整数 a,b≥0'));
+    expect(out, contains('后置条件：gcd(a,b)'));
     expect(out, contains('1: function Euclid(a,b)  // 递归/迭代求最大公约数'));
     expect(out, contains('2: \u3000while b≠0 do'));
     expect(out, contains('3: \u3000\u3000r←a mod b'));
@@ -101,8 +101,8 @@ void main() {
       r'\STATE \RETURN $s$ \COMMENT{输出结果}',
     );
     final out = prepareHandwritingText(validSource);
-    expect(out, contains('Require: x≥0'));
-    expect(out, contains('Ensure: y'));
+    expect(out, contains('前置条件：x≥0'));
+    expect(out, contains('后置条件：y'));
     expect(out, contains('1: f←true'));
     expect(out, contains('2: if x>0 and not f then'));
     expect(out, contains('3: \u3000y←false'));
@@ -318,8 +318,14 @@ void main() {
     final extrasOut = normalizeAlgorithmLatex(extras);
     expect(extrasOut, contains('算法：欧几里得'));
     expect(extrasOut, isNot(contains(r'\label')));
-    expect(extrasOut, contains('Input: \$a\$'));
-    expect(extrasOut, contains('Output: \$b\$'));
+    expect(extrasOut, contains('输入：\$a\$'));
+    expect(extrasOut, contains('输出：\$b\$'));
+    expect(
+      normalizeAlgorithmLatex(
+        '\\begin{algorithmic}\n\\Require \$x > 0\$\n\\Ensure \$y > 0\$\n\\end{algorithmic}',
+      ),
+      'Require: \$x > 0\$\nEnsure: \$y > 0\$',
+    );
     expect(extrasOut, contains('\n//\n'));
     expect(extrasOut, contains('\$c = 1\$'));
     expect(extrasOut, contains('\$d = 2\$'));

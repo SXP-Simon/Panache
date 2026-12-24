@@ -1,64 +1,59 @@
-//! Handwritten prime/backprime marks, script/cardinal/conductance letters, and
-//! composition/wreath/circled binary operators missing from bundled handwriting fonts.
-use super::{Glyph, MathPen, is_li_guofu};
-use crate::{Result, fonts::visible_glyph};
+//! Handwritten prime/backprime marks, script/cardinal/conductance letters,
+//! punctuation/degree/dagger/bullet marks, and composition/wreath/circled binary operators.
+use super::{Glyph, MathPen, freehand_loop, push_quad, quad_curve};
+use crate::{Result, render::glyph::PenGesture};
 use fontdue::Font;
 use std::f32::consts::{PI, TAU};
 
-fn quad_curve(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), steps: usize) -> Vec<(f32, f32)> {
-    (0..=steps)
-        .map(|i| {
-            let t = i as f32 / steps as f32;
-            let u = 1. - t;
-            (
-                u * u * p0.0 + 2. * u * t * p1.0 + t * t * p2.0,
-                u * u * p0.1 + 2. * u * t * p1.1 + t * t * p2.1,
-            )
-        })
-        .collect()
+fn bowed(p0: (f32, f32), p1: (f32, f32), bend: f32) -> Vec<(f32, f32)> {
+    let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
+    let len = dx.hypot(dy).max(1.);
+    quad_curve(
+        p0,
+        (
+            (p0.0 + p1.0) * 0.5 - dy / len * bend,
+            (p0.1 + p1.1) * 0.5 + dx / len * bend,
+        ),
+        p1,
+        8,
+    )
 }
 
-fn push_quad(out: &mut Vec<(f32, f32)>, p1: (f32, f32), p2: (f32, f32), steps: usize) {
-    let p0 = *out.last().expect("curve start");
-    out.extend(quad_curve(p0, p1, p2, steps).into_iter().skip(1));
+fn freehand_ring(cx: f32, cy: f32, r: f32, seed: u64, steps: usize) -> Vec<(f32, f32)> {
+    freehand_loop(cx, cy, r, r * 0.94, -0.06, 0.14, seed, steps)
 }
 
-fn circle_ring(cx: f32, cy: f32, r: f32, steps: usize) -> Vec<(f32, f32)> {
-    let mut pts: Vec<_> = (0..=steps)
-        .map(|i| {
-            let a = TAU * i as f32 / steps as f32;
-            (cx + r * a.cos(), cy + r * a.sin())
-        })
-        .collect();
-    if let Some(&first) = pts.first()
-        && let Some(last) = pts.last_mut()
-    {
-        *last = first;
+fn press_dot(paths: &mut Vec<Vec<(f32, f32)>>, cx: f32, cy: f32, r_outer: f32, nib: f32) {
+    // Organic short press stroke or tight inward swirl; avoid hollow rings or concentric 0..TAU lathe loops.
+    if r_outer <= nib * 0.75 {
+        let d = (r_outer * 0.45).max(0.28);
+        paths.push(vec![(cx - d, cy + d * 0.25), (cx + d, cy - d * 0.25)]);
+        return;
     }
-    pts
-}
-
-fn filled_disc(paths: &mut Vec<Vec<(f32, f32)>>, cx: f32, cy: f32, r_outer: f32, nib: f32) {
-    let mut r = r_outer.max(0.45);
-    let step = (nib * 0.45).max(0.35);
-    while r > 0.35 {
-        paths.push(circle_ring(cx, cy, r, 20));
-        r -= step;
+    let max_r = (r_outer - nib * 0.42).max(nib * 0.25);
+    let pitch = (nib * 0.48).max(0.35);
+    let turns = (max_r / pitch).clamp(1.2, 4.0);
+    let steps = (turns * 14.0).ceil() as usize;
+    let seed = (cx.to_bits() ^ cy.to_bits().rotate_left(13)) as f32;
+    let phase = (seed * 0.0001).sin() * TAU;
+    let mut pts = Vec::with_capacity(steps + 1);
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let r = max_r * (1.0 - t);
+        let a = phase + t * turns * TAU;
+        let wobble = 1.0 + 0.05 * (a * 2.0 + phase).sin();
+        pts.push((cx + r * wobble * a.cos(), cy + r * wobble * 0.95 * a.sin()));
     }
-    paths.push(vec![(cx - 0.15, cy), (cx, cy), (cx + 0.15, cy)]);
-}
-
-fn hand_lean(variant: Option<u8>) -> f32 {
-    variant.map_or(0., |h| [0.09, 0.18, 0.04, 0.13][h as usize])
+    paths.push(pts);
 }
 
 impl MathPen {
     pub(in crate::render::glyph) fn primes_and_operators(
         &self,
-        font: &Font,
+        _font: &Font,
         c: char,
         size: f32,
-        variant: Option<u8>,
+        gesture: Option<PenGesture>,
     ) -> Result<Option<Glyph>> {
         if !matches!(
             c,
@@ -73,6 +68,15 @@ impl MathPen {
                 | '℧'
                 | '∘'
                 | '∙'
+                | '·'
+                | '•'
+                | '◦'
+                | '°'
+                | '‰'
+                | '‱'
+                | '†'
+                | '‡'
+                | '–'
                 | '⋄'
                 | '⋇'
                 | '≀'
@@ -83,14 +87,13 @@ impl MathPen {
         ) {
             return Ok(None);
         }
-        if variant.is_none() && !is_li_guofu(font) && visible_glyph(font, c) {
-            return Ok(None);
-        }
-
+        let variant = gesture.map(|g| g.hand);
+        let hv = variant.map_or(0f32, |v| [-0.02, 0.025, -0.015, 0.018][v as usize]);
         let nib = self.thickness(size);
         let axis = self.axis * size;
         let cap_h = (self.cap * size).max(8.);
         let x_h = (self.height * size).max(5.);
+        let seed = self.seed ^ u64::from(c) ^ u64::from(variant.unwrap_or(0)).wrapping_mul(0x9e37);
         let mut paths: Vec<Vec<(f32, f32)>> = Vec::new();
         let width;
         let mut pad_right = size * 0.08;
@@ -108,34 +111,47 @@ impl MathPen {
                     _ => unreachable!(),
                 };
                 let y_top = -cap_h * 1.00;
-                let y_bot = -cap_h * 0.56;
+                let y_bot = -cap_h * 0.54;
                 let tick_h = (y_bot - y_top).max(4.);
-                let pitch = (nib * 2.1 + size * 0.085).max(3.3);
-                // Pre-compensate primary slant and Loose wrist lean so forward and back primes stay symmetric.
-                let total_shear = self.slant + hand_lean(variant);
-                let target_slope = if reversed { -0.42 } else { 0.42 };
-                let raw_dx = tick_h * (target_slope - total_shear);
-                let (top_off, bot_off) = if raw_dx >= 0. {
-                    (raw_dx, 0.)
+                let pitch = (nib * 2.2 + size * 0.09).max(3.3);
+                // Natural lean follows the primary font and Loose hand — never cancel `self.slant`.
+                let base_dx = if reversed {
+                    -tick_h * 0.48
                 } else {
-                    (0., -raw_dx)
+                    tick_h * 0.22
                 };
-                let left_pad = nib * 0.55 + 0.6;
+                let (top_off, bot_off) = if base_dx >= 0. {
+                    (base_dx, 0.)
+                } else {
+                    (0., -base_dx)
+                };
+                let rev_fan_pad = if reversed {
+                    (count.saturating_sub(1) as f32) * tick_h * 0.04
+                } else {
+                    0.
+                };
+                let left_pad = nib * 0.55 + 0.6 + rev_fan_pad;
                 for i in 0..count {
-                    let base_x = left_pad + i as f32 * pitch;
-                    let step_y = if i % 2 == 1 { -tick_h * 0.04 } else { 0. };
-                    let top_x = base_x + top_off;
+                    let f = i as f32;
+                    let base_x = left_pad + f * pitch * (1. + 0.03 * (i % 2) as f32);
+                    let step_y = -tick_h * 0.04 * (i % 2) as f32 + tick_h * 0.02 * f;
+                    let shorten = tick_h * 0.04 * (i == count - 1 && count > 1) as u8 as f32;
+                    let top_x = if reversed {
+                        let fan = (count - 1 - i) as f32 * tick_h * 0.04;
+                        base_x + top_off - fan
+                    } else {
+                        let fan = f * tick_h * 0.05;
+                        base_x + top_off + fan
+                    };
                     let bot_x = base_x + bot_off;
-                    let mid_x = (top_x + bot_x) * 0.5 + if reversed { -0.14 } else { 0.14 };
-                    let mid_y = (y_top + y_bot) * 0.5 + step_y;
-                    paths.push(quad_curve(
+                    let bend = tick_h * if reversed { -0.08 } else { 0.08 };
+                    paths.push(bowed(
                         (top_x, y_top + step_y),
-                        (mid_x, mid_y),
-                        (bot_x, y_bot + step_y),
-                        10,
+                        (bot_x, y_bot + step_y - shorten),
+                        bend,
                     ));
                 }
-                width = left_pad * 2. + (count - 1) as f32 * pitch + raw_dx.abs();
+                width = left_pad * 2. + (count - 1) as f32 * pitch + base_dx.abs() + tick_h * 0.08;
                 pad_right = size * 0.05;
             }
             'ℓ' => {
@@ -176,111 +192,198 @@ impl MathPen {
                 width = w;
             }
             'ℵ' => {
-                let h = (cap_h * 0.96).max(10.);
-                let w = (h * 0.88).max(10.);
-                // Main diagonal stem from top-left to bottom-right.
-                paths.push(quad_curve(
-                    (w * 0.12, -h * 0.94),
-                    (w * 0.50, -h * 0.49),
-                    (w * 0.88, -h * 0.04),
-                    14,
-                ));
-                // Upper-right arm forms a bent vertical shoulder joining the UPPER half of the stem.
+                // Authentic 3-stroke Aleph matching human_ops.rs (no serif foot).
+                let h = (cap_h * 0.98).max(10.);
+                let w = (h * 0.84).max(10.);
+                let mut spine = quad_curve(
+                    (w * 0.14, -h * (0.96 - hv)),
+                    (w * 0.44, -h * 0.62),
+                    (w * 0.50, -h * 0.48),
+                    8,
+                );
+                push_quad(&mut spine, (w * 0.56, -h * 0.34), (w * 0.86, -h * 0.02), 8);
+                paths.push(spine);
                 let mut upper_arm = quad_curve(
-                    (w * 0.74, -h * 0.95),
-                    (w * 0.86, -h * 0.90),
-                    (w * 0.84, -h * 0.68),
-                    10,
+                    (w * 0.82, -h * 0.96),
+                    (w * 0.86, -h * 0.66),
+                    (w * 0.68, -h * 0.56),
+                    7,
                 );
                 push_quad(
                     &mut upper_arm,
-                    (w * 0.82, -h * 0.58),
-                    (w * 0.43, -h * 0.59),
-                    10,
+                    (w * 0.58, -h * 0.52),
+                    (w * 0.48, -h * 0.52),
+                    5,
                 );
                 paths.push(upper_arm);
-                // Lower-left leg leaves from the LOWER half of the stem so a visible diagonal waist remains.
                 let mut lower_leg = quad_curve(
-                    (w * 0.57, -h * 0.39),
-                    (w * 0.22, -h * 0.36),
-                    (w * 0.20, -h * 0.18),
-                    10,
+                    (w * 0.52, -h * 0.44),
+                    (w * 0.24, -h * 0.38),
+                    (w * 0.18, -h * 0.16),
+                    7,
                 );
                 push_quad(
                     &mut lower_leg,
-                    (w * 0.19, -h * 0.06),
-                    (w * 0.21, -h * 0.02),
-                    8,
+                    (w * 0.16, -h * 0.08),
+                    (w * 0.18, -h * 0.01),
+                    6,
                 );
-                lower_leg.push((w * 0.30, -h * 0.02));
                 paths.push(lower_leg);
                 width = w;
             }
             '℧' => {
                 let h = (cap_h * 0.94).max(10.);
                 let w = (h * 0.92).max(10.);
-                // Inverted uppercase omega: open top center, closed rounded bottom.
-                let mut omega = vec![(w * 0.04, -h * 0.94), (w * 0.28, -h * 0.94)];
-                push_quad(&mut omega, (w * 0.08, -h * 0.56), (w * 0.14, -h * 0.24), 12);
-                push_quad(&mut omega, (w * 0.22, -h * 0.02), (w * 0.50, -h * 0.02), 12);
-                push_quad(&mut omega, (w * 0.78, -h * 0.02), (w * 0.86, -h * 0.24), 12);
-                push_quad(&mut omega, (w * 0.92, -h * 0.56), (w * 0.72, -h * 0.94), 12);
-                omega.push((w * 0.96, -h * 0.94));
+                // Inverted handwritten omega: soft curled feet without horizontal print serif slabs.
+                let mut omega = quad_curve(
+                    (w * 0.06, -h * 0.84),
+                    (w * 0.16, -h * 0.98),
+                    (w * 0.26, -h * 0.86),
+                    8,
+                );
+                push_quad(&mut omega, (w * 0.06, -h * 0.50), (w * 0.16, -h * 0.20), 10);
+                push_quad(&mut omega, (w * 0.24, h * 0.02), (w * 0.50, -h * 0.01), 10);
+                push_quad(&mut omega, (w * 0.78, -h * 0.02), (w * 0.86, -h * 0.24), 10);
+                push_quad(&mut omega, (w * 0.94, -h * 0.54), (w * 0.74, -h * 0.86), 10);
+                push_quad(&mut omega, (w * 0.84, -h * 0.98), (w * 0.94, -h * 0.86), 7);
                 paths.push(omega);
                 width = w;
             }
             '∘' => {
                 let r = (x_h * 0.24).max(nib * 1.6 + 1.2);
                 let cx = r + nib * 0.6;
-                paths.push(circle_ring(cx, axis, r, 24));
+                paths.push(freehand_ring(cx, axis, r, seed, 24));
                 width = (r + nib * 0.6) * 2.;
             }
-            '∙' => {
-                let r_dot = (x_h * 0.17).max(nib * 0.95 + 0.6);
-                let cx = r_dot + nib * 0.6;
-                filled_disc(&mut paths, cx, axis, r_dot, nib);
-                width = (r_dot + nib * 0.6) * 2.;
+            '°' => {
+                let r = (cap_h * 0.16).max(nib * 1.3 + 1.0);
+                let cx = r + nib * 0.6;
+                let cy = -cap_h * 0.84;
+                paths.push(freehand_ring(cx, cy, r, seed, 20));
+                width = (r + nib * 0.6) * 2.;
+                pad_right = size * 0.04;
+            }
+            '◦' => {
+                let r = (x_h * 0.20).max(nib * 1.25 + 1.0);
+                let cx = r + nib * 0.6;
+                paths.push(freehand_ring(cx, axis, r, seed, 20));
+                width = (r + nib * 0.6) * 2.;
+            }
+            '∙' | '·' => {
+                let r_dot = if c == '·' {
+                    (nib * 0.55).max(0.65)
+                } else {
+                    (x_h * 0.17).max(nib * 0.95 + 0.6)
+                };
+                let cx = r_dot + nib * 0.8;
+                press_dot(&mut paths, cx, axis, r_dot, nib);
+                width = cx * 2.;
+            }
+            '•' => {
+                let r_dot = (x_h * 0.22).max(nib * 1.1 + 0.9);
+                let cx = r_dot + nib * 0.8;
+                press_dot(&mut paths, cx, axis, r_dot, nib);
+                width = cx * 2.;
+            }
+            '‰' | '‱' => {
+                let h = (cap_h * 0.94).max(nib * 5.0 + 6.0);
+                let extra = usize::from(c == '‱');
+                let r = (h * 0.16).max(nib * 1.15 + 1.0);
+                let pad = (nib * 0.6 + 0.8).max(1.0);
+                let slash_x0 = pad + r * 0.8;
+                let slash_x1 = slash_x0 + h * 0.52;
+                paths.push(freehand_ring(
+                    slash_x0 - r * 0.2,
+                    -h * 0.78,
+                    r,
+                    seed ^ 11,
+                    18,
+                ));
+                paths.push(bowed(
+                    (slash_x0 - r * 0.3, -h * 0.04),
+                    (slash_x1, -h * 0.92),
+                    -h * 0.025,
+                ));
+                let step_x = r * 2.35 + nib * 0.6;
+                for k in 0..(2 + extra) {
+                    let bx = slash_x0 + h * 0.28 + k as f32 * step_x;
+                    paths.push(freehand_ring(
+                        bx,
+                        -h * 0.20 + hv * h * 0.2 * (k % 2) as f32,
+                        r,
+                        seed ^ (k as u64 * 31 + 7),
+                        18,
+                    ));
+                }
+                width = slash_x0 + h * 0.28 + (1 + extra) as f32 * step_x + r + pad;
+            }
+            '†' | '‡' => {
+                let h = (cap_h * 0.96).max(nib * 4.8 + 5.5);
+                width = (h * 0.56).max(nib * 3.4 + 4.0);
+                let cx = width * 0.5;
+                paths.push(bowed(
+                    (cx, -h * 0.96),
+                    (cx - h * 0.015, -h * 0.04),
+                    h * 0.022,
+                ));
+                paths.push(bowed(
+                    (width * 0.14, -h * 0.70),
+                    (width * 0.86, -h * (0.71 - hv * 0.4)),
+                    -h * 0.02,
+                ));
+                if c == '‡' {
+                    paths.push(bowed(
+                        (width * 0.16, -h * 0.32),
+                        (width * 0.84, -h * (0.31 + hv * 0.4)),
+                        h * 0.02,
+                    ));
+                }
+            }
+            '–' => {
+                width = (size * 0.56).max(nib * 3.2 + 5.0);
+                paths.push(bowed(
+                    (width * 0.06, axis + x_h * hv * 0.2),
+                    (width * 0.94, axis - x_h * 0.02),
+                    -x_h * 0.03,
+                ));
             }
             '⋄' => {
                 let ry = (x_h * 0.37).max(nib * 1.8 + 1.6);
                 let rx = (ry * 0.78).max(nib * 1.6 + 1.4);
                 let cx = rx + nib * 0.6;
-                paths.push(vec![
-                    (cx, axis - ry),
-                    (cx + rx, axis),
-                    (cx, axis + ry),
-                    (cx - rx, axis),
-                    (cx, axis - ry),
-                ]);
+                let b = ry * 0.04;
+                paths.push(bowed((cx, axis - ry), (cx + rx, axis), -b));
+                paths.push(bowed((cx + rx, axis), (cx, axis + ry), b));
+                paths.push(bowed((cx, axis + ry), (cx - rx, axis), -b));
+                paths.push(bowed((cx - rx, axis), (cx, axis - ry), b));
                 width = (rx + nib * 0.6) * 2.;
             }
             '⋇' => {
                 let rx = (x_h * 0.35).max(nib * 1.55 + 1.45);
                 let ry = (rx * 0.86).max(nib * 1.25 + 1.15);
                 let cx = rx * 1.08 + nib * 0.6;
-                paths.push(vec![(cx - rx, axis - ry), (cx + rx, axis + ry)]);
-                paths.push(vec![(cx - rx, axis + ry), (cx + rx, axis - ry)]);
-                paths.push(vec![(cx - rx * 1.08, axis), (cx + rx * 1.08, axis)]);
+                let b = rx * 0.04;
+                paths.push(bowed((cx - rx, axis - ry), (cx + rx, axis + ry), -b));
+                paths.push(bowed((cx - rx, axis + ry), (cx + rx, axis - ry), b));
+                paths.push(bowed((cx - rx * 1.08, axis), (cx + rx * 1.08, axis), -b));
                 let r_dot = (nib * 0.52).max(0.72);
                 let dy_dot = ry + r_dot + nib * 1.25 + 0.6;
-                filled_disc(&mut paths, cx, axis - dy_dot, r_dot, nib);
-                filled_disc(&mut paths, cx, axis + dy_dot, r_dot, nib);
+                press_dot(&mut paths, cx, axis - dy_dot, r_dot, nib);
+                press_dot(&mut paths, cx, axis + dy_dot, r_dot, nib);
                 width = cx * 2.;
             }
             '≀' => {
+                // Vertical wreath wave leans naturally with the writer's slant (no anti-slant lock).
                 let h_wr = (cap_h * 0.88).max(9.);
-                let amp = (h_wr * 0.105).max(nib * 0.60 + 0.45).min(h_wr * 0.135);
+                let amp = (h_wr * 0.115).max(nib * 0.65 + 0.50).min(h_wr * 0.15);
                 let cx = amp + nib * 0.6;
                 let steps = 28usize;
-                let total_shear = self.slant + hand_lean(variant);
-                // Vertical tilde (+sin: top bends right, bottom bends left) with full slant/lean
-                // compensation so the slender wave stays upright instead of reading like capital S.
                 paths.push(
                     (0..=steps)
                         .map(|i| {
                             let t = i as f32 / steps as f32;
                             let y = axis - h_wr * 0.5 + t * h_wr;
-                            let x = cx + amp * (t * TAU).sin() - (axis - y) * total_shear;
+                            let x = cx + amp * (t * TAU).sin();
                             (x, y)
                         })
                         .collect(),
@@ -290,17 +393,17 @@ impl MathPen {
             '⊙' | '⊚' | '⊛' | '⊝' => {
                 let (r_out, cx) = match c {
                     '⊙' => {
-                        let r_dot = (nib * 0.62).max(0.90);
-                        let r_out = (x_h * 0.44).max(r_dot + nib * 2.0 + 1.45);
+                        let r_dot = (nib * 0.58).max(0.82);
+                        let r_out = (x_h * 0.44).max(r_dot + nib * 2.25 + 1.65);
                         let cx = r_out + nib * 0.6;
-                        filled_disc(&mut paths, cx, axis, r_dot, nib);
+                        press_dot(&mut paths, cx, axis, r_dot, nib);
                         (r_out, cx)
                     }
                     '⊚' => {
-                        let r_in = (x_h * 0.18).max(nib * 1.05 + 1.05);
-                        let r_out = (x_h * 0.46).max(r_in + nib * 2.0 + 1.45);
+                        let r_in = (x_h * 0.16).max(nib * 0.90 + 0.90);
+                        let r_out = (x_h * 0.48).max(r_in + nib * 2.35 + 2.15);
                         let cx = r_out + nib * 0.6;
-                        paths.push(circle_ring(cx, axis, r_in, 24));
+                        paths.push(freehand_ring(cx, axis, r_in, seed ^ 0x55aa, 24));
                         (r_out, cx)
                     }
                     '⊛' => {
@@ -318,19 +421,24 @@ impl MathPen {
                         let half_bar = (x_h * 0.19).max(nib * 1.00 + 1.00);
                         let r_out = (x_h * 0.44).max(half_bar + nib * 2.0 + 1.45);
                         let cx = r_out + nib * 0.6;
-                        paths.push(vec![(cx - half_bar, axis), (cx + half_bar, axis)]);
+                        paths.push(bowed(
+                            (cx - half_bar, axis),
+                            (cx + half_bar, axis),
+                            -nib * 0.12,
+                        ));
                         (r_out, cx)
                     }
                     _ => unreachable!(),
                 };
-                paths.push(circle_ring(cx, axis, r_out, 32));
+                paths.push(freehand_ring(cx, axis, r_out, seed, 32));
                 width = cx * 2.;
             }
             _ => unreachable!(),
         }
 
         self.style_paths(size, width, axis, &mut paths, variant);
-        self.draw_shaped(size, width + pad_right, &paths).map(Some)
+        let advance = width + pad_right;
+        self.draw_contact(nib, advance, &paths, gesture).map(Some)
     }
 }
 
@@ -479,40 +587,30 @@ mod tests {
                     &[None, Some(1)]
                 };
                 for &variant in variants {
-                    // Explicitly verify native preservation (Neat non-Li-Guofu visible glyph)
-                    // vs forced override (Li-Guofu, Loose variant, or missing native glyph).
                     for c in ALL {
-                        let res = pen
-                            .primes_and_operators(b.primary(), c, size, variant)
-                            .unwrap();
-                        let expect_native = variant.is_none()
-                            && !is_li_guofu(b.primary())
-                            && visible_glyph(b.primary(), c);
-                        if expect_native {
-                            assert!(
-                                res.is_none(),
-                                "{font_name} {size} {variant:?} {c}: should preserve native glyph"
-                            );
-                            let native =
-                                Glyphs::rasterize_font_glyph(b.primary(), c, size).unwrap();
-                            assert!(
-                                native.ink && ink_pixels(&native) > 0,
-                                "{font_name} {size} {c}: native glyph should have ink"
-                            );
-                        } else {
-                            let g = res.unwrap_or_else(|| {
-                                panic!("{font_name} {size} {variant:?} {c}: expected fallback")
+                        let gesture = variant.map(|hand| PenGesture {
+                            hand,
+                            ..Default::default()
+                        });
+                        let g = pen
+                            .primes_and_operators(b.primary(), c, size, gesture)
+                            .unwrap()
+                            .unwrap_or_else(|| {
+                                panic!("{font_name} {size} {variant:?} {c}: expected MathPen glyph")
                             });
-                            assert!(
-                                g.ink && ink_pixels(&g) > 0,
-                                "{font_name} {size} {variant:?} {c}: fallback should have ink"
-                            );
-                        }
+                        assert!(
+                            g.ink && ink_pixels(&g) > 0,
+                            "{font_name} {size} {variant:?} {c}: MathPen glyph should have ink"
+                        );
                     }
 
-                    // Test fallback geometry directly on pen (force fallback even when native exists).
+                    // Test geometry directly on pen.
                     let draw_pen = |c: char| -> Glyph {
-                        pen.primes_and_operators(zhimang.primary(), c, size, variant)
+                        let gesture = variant.map(|hand| PenGesture {
+                            hand,
+                            ..Default::default()
+                        });
+                        pen.primes_and_operators(zhimang.primary(), c, size, gesture)
                             .unwrap()
                             .unwrap()
                     };
@@ -552,10 +650,9 @@ mod tests {
                         }
                     }
                     if size >= 36. {
-                        let ratio = fwd_tilt / rev_tilt.max(0.5);
                         assert!(
-                            (0.55..=1.85).contains(&ratio),
-                            "{font_name} {size} {variant:?}: prime/backprime tilt ratio {ratio:.2} ({fwd_tilt:.2} vs {rev_tilt:.2})"
+                            fwd_tilt >= 0.8 && rev_tilt >= 0.8,
+                            "{font_name} {size} {variant:?}: prime/backprime tilt too faint ({fwd_tilt:.2} vs {rev_tilt:.2})"
                         );
                     }
 

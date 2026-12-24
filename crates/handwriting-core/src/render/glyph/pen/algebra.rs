@@ -1,14 +1,7 @@
 //! Handwritten logic turnstiles, precedence, normal subgroup, join, and semidirect product glyphs.
-use super::{Glyph, MathPen, is_li_guofu, quadratic_stroke};
-use crate::{Result, fonts::visible_glyph};
+use super::{Glyph, MathPen, quad_curve, quadratic_stroke};
+use crate::{Result, render::glyph::PenGesture};
 use fontdue::Font;
-
-fn scale_path(points: &[(f32, f32)], width: f32, height: f32) -> Vec<(f32, f32)> {
-    points
-        .iter()
-        .map(|&(x, y)| (x * width / 100., y * height / 100.))
-        .collect()
-}
 
 fn mirror_x(paths: &mut [Vec<(f32, f32)>], width: f32) {
     for (x, _) in paths.iter_mut().flatten() {
@@ -16,13 +9,27 @@ fn mirror_x(paths: &mut [Vec<(f32, f32)>], width: f32) {
     }
 }
 
+fn bowed(p0: (f32, f32), p1: (f32, f32), bend: f32) -> Vec<(f32, f32)> {
+    let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
+    let len = dx.hypot(dy).max(1.);
+    quad_curve(
+        p0,
+        (
+            (p0.0 + p1.0) * 0.5 - dy / len * bend,
+            (p0.1 + p1.1) * 0.5 + dx / len * bend,
+        ),
+        p1,
+        8,
+    )
+}
+
 impl MathPen {
     pub(in crate::render::glyph) fn algebra_symbol(
         &self,
-        font: &Font,
+        _font: &Font,
         c: char,
         size: f32,
-        variant: Option<u8>,
+        gesture: Option<PenGesture>,
     ) -> Result<Option<Glyph>> {
         if !matches!(
             c,
@@ -46,18 +53,16 @@ impl MathPen {
         ) {
             return Ok(None);
         }
-        if variant.is_none() && !is_li_guofu(font) && visible_glyph(font, c) {
-            return Ok(None);
-        }
-
+        let variant = gesture.map(|g| g.hand);
+        let hv = variant.map_or(0f32, |v| [-0.02, 0.024, -0.015, 0.018][v as usize]);
         let thickness = self.thickness(size);
         let stacked = matches!(c, '⊨' | '⊭' | '≼' | '≽' | '⋠' | '⋡' | '⊴' | '⊵');
-        // Reserve clear space between double bars or base shapes and equality bars even with thick nibs.
         let height = if stacked {
             (self.height * size).max(((thickness + 2.6) / 0.24).min(size))
         } else {
             self.height * size
         };
+        let b = height * 0.030;
         let width = height
             * match c {
                 '⊢' | '⊣' | '⊬' | '⊨' | '⊭' => 0.80,
@@ -67,22 +72,50 @@ impl MathPen {
         let mut paths = Vec::new();
         match c {
             '⊢' | '⊣' | '⊬' => {
-                paths.push(scale_path(&[(14., -46.), (14., 46.)], width, height));
-                paths.push(scale_path(&[(14., 0.), (88., 0.)], width, height));
+                paths.push(bowed(
+                    (width * 0.14, -height * 0.46),
+                    (width * (0.14 - hv * 0.4), height * 0.46),
+                    b * 0.8,
+                ));
+                paths.push(bowed(
+                    (width * 0.14, 0.),
+                    (width * 0.88, -height * 0.015),
+                    -b * 0.5,
+                ));
                 if c == '⊣' {
                     mirror_x(&mut paths, width);
                 }
                 if c == '⊬' {
-                    paths.push(scale_path(&[(34., 48.), (68., -48.)], width, height));
+                    paths.push(bowed(
+                        (width * 0.34, height * 0.48),
+                        (width * 0.68, -height * 0.48),
+                        -b * 0.5,
+                    ));
                 }
             }
             '⊨' | '⊭' => {
                 let gap = (height * 0.30).max(thickness + 2.2);
-                paths.push(scale_path(&[(14., -46.), (14., 46.)], width, height));
-                paths.push(vec![(width * 0.14, -gap / 2.), (width * 0.88, -gap / 2.)]);
-                paths.push(vec![(width * 0.14, gap / 2.), (width * 0.88, gap / 2.)]);
+                paths.push(bowed(
+                    (width * 0.14, -height * 0.46),
+                    (width * (0.14 - hv * 0.4), height * 0.46),
+                    b * 0.8,
+                ));
+                paths.push(bowed(
+                    (width * 0.14, -gap / 2.),
+                    (width * 0.88, -gap / 2. - height * 0.015),
+                    -b * 0.4,
+                ));
+                paths.push(bowed(
+                    (width * 0.14, gap / 2.),
+                    (width * 0.84, gap / 2. + height * hv * 0.2),
+                    b * 0.4,
+                ));
                 if c == '⊭' {
-                    paths.push(scale_path(&[(34., 48.), (68., -48.)], width, height));
+                    paths.push(bowed(
+                        (width * 0.34, height * 0.48),
+                        (width * 0.68, -height * 0.48),
+                        -b * 0.5,
+                    ));
                 }
             }
             '≺' | '≻' | '≼' | '≽' | '⋠' | '⋡' => {
@@ -100,24 +133,33 @@ impl MathPen {
                         *y = *y * 0.72 - height * 0.14;
                     }
                     let bar_y = height * 0.21 + clearance;
-                    paths.push(vec![
+                    paths.push(bowed(
                         (width * 0.12, bar_y),
                         (width * 0.86, bar_y - height * 0.02),
-                    ]);
+                        -b * 0.4,
+                    ));
                     if matches!(c, '⋠' | '⋡') {
-                        // Draw cancellation after mirroring so the slash always rises left-to-right.
-                        paths.push(vec![
+                        paths.push(bowed(
                             (width * 0.28, bar_y + height * 0.14),
                             (width * 0.68, -height * 0.52),
-                        ]);
+                            -b * 0.5,
+                        ));
                     }
                 }
             }
             '⊲' | '⊳' | '⊴' | '⊵' => {
-                paths.push(scale_path(
-                    &[(10., 0.), (88., -42.), (88., 42.), (10., 0.)],
-                    width,
-                    height,
+                // Human 2-stroke triangle: brisk '<' chevron + bowed vertical closing bar.
+                let mut chev = bowed((width * 0.88, -height * 0.42), (width * 0.10, 0.), -b * 0.7);
+                chev.extend(
+                    bowed((width * 0.10, 0.), (width * 0.88, height * 0.42), b * 0.6)
+                        .into_iter()
+                        .skip(1),
+                );
+                paths.push(chev);
+                paths.push(bowed(
+                    (width * 0.88, -height * 0.45),
+                    (width * (0.87 - hv * 0.3), height * 0.44),
+                    b * 0.6,
                 ));
                 if matches!(c, '⊳' | '⊵') {
                     mirror_x(&mut paths, width);
@@ -128,17 +170,33 @@ impl MathPen {
                         *y = *y * 0.72 - height * 0.14;
                     }
                     let bar_y = height * 0.17 + clearance;
-                    paths.push(vec![(width * 0.10, bar_y), (width * 0.88, bar_y)]);
+                    paths.push(bowed((width * 0.10, bar_y), (width * 0.88, bar_y), b * 0.4));
                 }
             }
             '⋈' | '⋉' | '⋊' => {
-                paths.push(scale_path(&[(12., -38.), (88., 38.)], width, height));
-                paths.push(scale_path(&[(12., 38.), (88., -38.)], width, height));
+                paths.push(bowed(
+                    (width * 0.12, -height * 0.38),
+                    (width * 0.88, height * 0.38),
+                    b * 0.5,
+                ));
+                paths.push(bowed(
+                    (width * 0.12, height * 0.38),
+                    (width * 0.88, -height * 0.38),
+                    -b * 0.5,
+                ));
                 if matches!(c, '⋈' | '⋉') {
-                    paths.push(scale_path(&[(12., -38.), (12., 38.)], width, height));
+                    paths.push(bowed(
+                        (width * 0.12, -height * 0.40),
+                        (width * 0.12, height * 0.40),
+                        -b * 0.6,
+                    ));
                 }
                 if matches!(c, '⋈' | '⋊') {
-                    paths.push(scale_path(&[(88., -38.), (88., 38.)], width, height));
+                    paths.push(bowed(
+                        (width * 0.88, -height * 0.40),
+                        (width * 0.88, height * 0.40),
+                        b * 0.6,
+                    ));
                 }
             }
             _ => unreachable!(),
@@ -150,11 +208,8 @@ impl MathPen {
         }
         self.style_paths(size, width, axis, &mut paths, variant);
         let advance = width + size * 0.08;
-        if variant.is_some() {
-            self.draw_shaped(size, advance, &paths).map(Some)
-        } else {
-            self.draw(size, advance, &paths).map(Some)
-        }
+        self.draw_contact(thickness, advance, &paths, gesture)
+            .map(Some)
     }
 }
 
@@ -195,39 +250,41 @@ mod tests {
         let book = book(font_name);
         let mut pen = MathPen::sample(book.primary());
         pen.dynamics = dynamics;
-        pen.algebra_symbol(book.primary(), c, size, variant)
+        let gesture = variant.map(|hand| PenGesture {
+            hand,
+            ..Default::default()
+        });
+        pen.algebra_symbol(book.primary(), c, size, gesture)
             .unwrap()
             .expect("should produce handwritten glyph")
     }
 
     #[test]
-    fn renders_missing_and_loose_glyphs_while_respecting_native_neat_faces() {
+    fn renders_unified_math_pen_glyphs_across_fonts_and_modes() {
         let wenkai = book("霞鹜文楷");
         let pen_wk = MathPen::sample(wenkai.primary());
-        // 霞鹜文楷.ttf natively includes only ⊢ and ⊣; ⊬ is absent from its cmap/glyf.
-        for c in ['⊢', '⊣'] {
+        for c in ALL {
             assert!(
                 pen_wk
                     .algebra_symbol(wenkai.primary(), c, 40., None)
                     .unwrap()
-                    .is_none(),
-                "霞鹜文楷 should keep native Neat {c}"
+                    .is_some_and(|g| g.ink),
+                "霞鹜文楷 Neat should draw unified MathPen {c}"
             );
             assert!(
                 pen_wk
-                    .algebra_symbol(wenkai.primary(), c, 40., Some(0))
+                    .algebra_symbol(
+                        wenkai.primary(),
+                        c,
+                        40.,
+                        Some(PenGesture {
+                            hand: 0,
+                            ..Default::default()
+                        }),
+                    )
                     .unwrap()
-                    .is_some(),
+                    .is_some_and(|g| g.ink),
                 "霞鹜文楷 Loose should draw {c}"
-            );
-        }
-        for c in ALL.into_iter().filter(|c| !matches!(c, '⊢' | '⊣')) {
-            assert!(
-                pen_wk
-                    .algebra_symbol(wenkai.primary(), c, 40., None)
-                    .unwrap()
-                    .is_some(),
-                "霞鹜文楷 Neat should supply fallback for missing {c}"
             );
         }
         let youzai = book("悠哉手写体");
@@ -237,11 +294,19 @@ mod tests {
                 pen_yz
                     .algebra_symbol(youzai.primary(), c, 40., None)
                     .unwrap()
-                    .is_none(),
-                "悠哉手写体 should keep native Neat {c}"
+                    .is_some_and(|g| g.ink),
+                "悠哉手写体 Neat should draw unified MathPen {c}"
             );
             let loose = pen_yz
-                .algebra_symbol(youzai.primary(), c, 40., Some(1))
+                .algebra_symbol(
+                    youzai.primary(),
+                    c,
+                    40.,
+                    Some(PenGesture {
+                        hand: 1,
+                        ..Default::default()
+                    }),
+                )
                 .unwrap()
                 .unwrap();
             assert!(loose.ink && ink_pixels(&loose) > 30, "loose {c}");

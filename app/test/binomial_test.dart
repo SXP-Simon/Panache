@@ -11,7 +11,7 @@ void main() {
       convertLatex(r'$P(X=k)=\frac{\binom{M}{k}\binom{N-M}{n-k}}{\binom{N}{n}}$'),
       'P(X=k)=(⟦ binom: M ; k ⟧⟦ binom: N-M ; n-k ⟧)/(⟦ binom: N ; n ⟧)',
     );
-    expect(convertLatex(r'$\binom{n}{k}^2$'), '(⟦ binom: n ; k ⟧)²');
+    expect(convertLatex(r'$\binom{n}{k}^2$'), '⟦ binom: n ; k ⟧²');
     expect(
       convertLatex(r'$\binom{M}{k}/\binom{N}{n}$'),
       '(⟦ binom: M ; k ⟧)/(⟦ binom: N ; n ⟧)',

@@ -195,7 +195,12 @@ pub(super) fn has_tall_2d_math(nodes: &[Node]) -> bool {
         Node::Stack { base, above, below } => {
             !above.is_empty() || !below.is_empty() || has_tall_2d_math(base)
         }
-        Node::HorizontalBrace { .. } | Node::EvalBar { .. } | Node::Binomial(..) => true,
+        Node::HorizontalBrace { .. }
+        | Node::EvalBar { .. }
+        | Node::Binomial(..)
+        | Node::StyledBinomial { .. }
+        | Node::InferenceRule(_)
+        | Node::VerticalArrow(_) => true,
         Node::Arrow(arrow) => !arrow.above.is_empty() || !arrow.below.is_empty(),
         Node::Radical(body, index) => has_tall_2d_math(body) || has_tall_2d_math(index),
         Node::Accent(body, _) | Node::Cancel { body, .. } | Node::Prescript { base: body, .. } => {
@@ -479,8 +484,20 @@ pub(crate) fn contains_tall_delimiter_span(nodes: &[Node]) -> bool {
                 || contains_tall_delimiter_span(above)
                 || contains_tall_delimiter_span(below)
         }
-        Node::Binomial(a, b) => {
-            contains_tall_delimiter_span(a) || contains_tall_delimiter_span(b)
+        Node::Binomial(a, b)
+        | Node::StyledBinomial {
+            upper: a, lower: b, ..
+        } => contains_tall_delimiter_span(a) || contains_tall_delimiter_span(b),
+        Node::InferenceRule(rule) => {
+            rule.premises
+                .iter()
+                .any(|p| contains_tall_delimiter_span(p))
+                || contains_tall_delimiter_span(&rule.conclusion)
+                || contains_tall_delimiter_span(&rule.left)
+                || contains_tall_delimiter_span(&rule.right)
+        }
+        Node::VerticalArrow(va) => {
+            contains_tall_delimiter_span(&va.left) || contains_tall_delimiter_span(&va.right)
         }
         Node::HorizontalBrace { body, label, .. } => {
             contains_tall_delimiter_span(body) || contains_tall_delimiter_span(label)
@@ -513,33 +530,63 @@ pub(crate) fn contains_tall_delimiter_span(nodes: &[Node]) -> bool {
     })
 }
 
-fn brace_curve(w: f32, h: f32) -> WrittenPath {
-    let curves = [
+fn brace_curve(w: f32, h: f32, fine30: bool) -> WrittenPath {
+    let curves = if fine30 {
+        // Gull-wing S-inflected handwritten brace: gentle inward/outward slope and slightly off-center cusp.
         [
-            (w, 0.),
-            (w * 0.45, 0.),
-            (w * 0.45, h * 0.12),
-            (w * 0.45, h * 0.25),
-        ],
+            [
+                (w * 0.96, 0.),
+                (w * 0.56, -h * 0.01),
+                (w * 0.54, h * 0.14),
+                (w * 0.49, h * 0.27),
+            ],
+            [
+                (w * 0.49, h * 0.27),
+                (w * 0.44, h * 0.39),
+                (w * 0.34, h * 0.465),
+                (0., h * 0.485),
+            ],
+            [
+                (0., h * 0.485),
+                (w * 0.36, h * 0.515),
+                (w * 0.45, h * 0.59),
+                (w * 0.47, h * 0.74),
+            ],
+            [
+                (w * 0.47, h * 0.74),
+                (w * 0.49, h * 0.87),
+                (w * 0.56, h * 1.005),
+                (w * 0.92, h * 0.99),
+            ],
+        ]
+    } else {
         [
-            (w * 0.45, h * 0.25),
-            (w * 0.45, h * 0.4),
-            (w * 0.45, h * 0.5),
-            (0., h * 0.5),
-        ],
-        [
-            (0., h * 0.5),
-            (w * 0.45, h * 0.5),
-            (w * 0.45, h * 0.6),
-            (w * 0.45, h * 0.75),
-        ],
-        [
-            (w * 0.45, h * 0.75),
-            (w * 0.45, h * 0.88),
-            (w * 0.45, h),
-            (w, h),
-        ],
-    ];
+            [
+                (w, 0.),
+                (w * 0.45, 0.),
+                (w * 0.45, h * 0.12),
+                (w * 0.45, h * 0.25),
+            ],
+            [
+                (w * 0.45, h * 0.25),
+                (w * 0.45, h * 0.4),
+                (w * 0.45, h * 0.5),
+                (0., h * 0.5),
+            ],
+            [
+                (0., h * 0.5),
+                (w * 0.45, h * 0.5),
+                (w * 0.45, h * 0.6),
+                (w * 0.45, h * 0.75),
+            ],
+            [
+                (w * 0.45, h * 0.75),
+                (w * 0.45, h * 0.88),
+                (w * 0.45, h),
+                (w, h),
+            ],
+        ]
+    };
     curves
         .into_iter()
         .flat_map(|curve| {
@@ -555,6 +602,25 @@ fn brace_curve(w: f32, h: f32) -> WrittenPath {
                 let y = curve.iter().zip(factors).map(|(p, f)| p.1 * f).sum::<f32>();
                 (x, y)
             })
+        })
+        .collect()
+}
+
+fn bowed_arm(p0: (f32, f32), p1: (f32, f32), bend: f32) -> WrittenPath {
+    let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
+    let len = dx.hypot(dy).max(1.);
+    let ctrl = (
+        (p0.0 + p1.0) * 0.5 - dy / len * bend,
+        (p0.1 + p1.1) * 0.5 + dx / len * bend,
+    );
+    (0..=10)
+        .map(|i| {
+            let t = i as f32 / 10.;
+            let u = 1. - t;
+            (
+                u * u * p0.0 + 2. * u * t * ctrl.0 + t * t * p1.0,
+                u * u * p0.1 + 2. * u * t * ctrl.1 + t * t * p1.1,
+            )
         })
         .collect()
 }
@@ -604,8 +670,15 @@ fn delimiter_width(side: DelimSide, height: f32, size: f32, stroke: f32) -> f32 
     }
 }
 
-fn side_paths(side: DelimSide, width: f32, height: f32, size: f32) -> Vec<WrittenPath> {
+fn side_paths(
+    side: DelimSide,
+    width: f32,
+    height: f32,
+    size: f32,
+    fine30: bool,
+) -> Vec<WrittenPath> {
     let radius = (size * 0.055).max(0.6).min(width * 0.28).min(height * 0.08);
+    let stagger = if fine30 { (size * 0.016).min(1.0) } else { 0. };
     match side {
         DelimSide::Paren => vec![
             (0..=48)
@@ -639,28 +712,43 @@ fn side_paths(side: DelimSide, width: f32, height: f32, size: f32) -> Vec<Writte
             path.extend((1..=32).map(|step| (0., radius + (height - radius) * step as f32 / 32.)));
             vec![path]
         }
-        DelimSide::Brace => vec![brace_curve(width, height)],
+        DelimSide::Brace => vec![brace_curve(width, height, fine30)],
         DelimSide::Angle => {
             let mid = height * 0.5;
             let k = (width * 0.14).min(height * 0.05).max(0.8);
-            let mut path = vec![(width, 0.), (k, mid - k)];
-            quadratic(&mut path, (0., mid), (k, mid + k));
-            path.push((width, height));
-            vec![path]
+            if fine30 {
+                let bend = (width * 0.08).min(2.2);
+                let mut path = bowed_arm((width, 0.), (k, mid - k), -bend);
+                quadratic(&mut path, (0., mid), (k, mid + k));
+                path.extend(
+                    bowed_arm((k, mid + k), (width * 0.96, height), bend * 0.85)
+                        .into_iter()
+                        .skip(1),
+                );
+                vec![path]
+            } else {
+                let mut path = vec![(width, 0.), (k, mid - k)];
+                quadratic(&mut path, (0., mid), (k, mid + k));
+                path.push((width, height));
+                vec![path]
+            }
         }
         DelimSide::Bar => vec![
             (0..=32)
                 .map(|step| (width * 0.5, height * step as f32 / 32.))
                 .collect(),
         ],
-        DelimSide::DoubleBar => [width * 0.16, width * 0.84]
-            .into_iter()
-            .map(|x| {
-                (0..=32)
-                    .map(|step| (x, height * step as f32 / 32.))
-                    .collect()
-            })
-            .collect(),
+        DelimSide::DoubleBar => {
+            let y_offs = [(0., height), (stagger, height - stagger)];
+            [(width * 0.16, y_offs[0]), (width * 0.84, y_offs[1])]
+                .into_iter()
+                .map(|(x, (y0, y1))| {
+                    (0..=32)
+                        .map(|step| (x, y0 + (y1 - y0) * step as f32 / 32.))
+                        .collect()
+                })
+                .collect()
+        }
         DelimSide::DoubleBracket => {
             let mut outer = vec![(width, 0.), (radius, 0.)];
             quadratic(&mut outer, (0., 0.), (0., radius));
@@ -670,7 +758,11 @@ fn side_paths(side: DelimSide, width: f32, height: f32, size: f32) -> Vec<Writte
             quadratic(&mut outer, (0., height), (radius, height));
             outer.push((width, height));
             let inner = (0..=32)
-                .map(|step| (width * 0.55, height * step as f32 / 32.))
+                .map(|step| {
+                    let y0 = stagger;
+                    let y1 = height - stagger * 0.5;
+                    (width * 0.55, y0 + (y1 - y0) * step as f32 / 32.)
+                })
                 .collect();
             vec![outer, inner]
         }
@@ -679,13 +771,41 @@ fn side_paths(side: DelimSide, width: f32, height: f32, size: f32) -> Vec<Writte
             let span = width * 0.68;
             let shift = width - span;
             let k = (span * 0.14).min(height * 0.05).max(0.8);
-            let mut outer = vec![(span, 0.), (k, mid - k)];
-            quadratic(&mut outer, (0., mid), (k, mid + k));
-            outer.push((span, height));
-            let mut inner = vec![(shift + span, 0.), (shift + k, mid - k)];
-            quadratic(&mut inner, (shift, mid), (shift + k, mid + k));
-            inner.push((shift + span, height));
-            vec![outer, inner]
+            if fine30 {
+                let bend = (span * 0.08).min(2.0);
+                let mut outer = bowed_arm((span, 0.), (k, mid - k), -bend);
+                quadratic(&mut outer, (0., mid), (k, mid + k));
+                outer.extend(
+                    bowed_arm((k, mid + k), (span * 0.96, height), bend * 0.85)
+                        .into_iter()
+                        .skip(1),
+                );
+                let mut inner =
+                    bowed_arm((shift + span, stagger), (shift + k, mid - k), bend * 0.6);
+                quadratic(
+                    &mut inner,
+                    (shift, mid + stagger * 0.25),
+                    (shift + k, mid + k),
+                );
+                inner.extend(
+                    bowed_arm(
+                        (shift + k, mid + k),
+                        (shift + span * 0.95, height - stagger),
+                        -bend * 0.7,
+                    )
+                    .into_iter()
+                    .skip(1),
+                );
+                vec![outer, inner]
+            } else {
+                let mut outer = vec![(span, 0.), (k, mid - k)];
+                quadratic(&mut outer, (0., mid), (k, mid + k));
+                outer.push((span, height));
+                let mut inner = vec![(shift + span, 0.), (shift + k, mid - k)];
+                quadratic(&mut inner, (shift, mid), (shift + k, mid + k));
+                inner.push((shift + span, height));
+                vec![outer, inner]
+            }
         }
     }
 }
@@ -723,7 +843,41 @@ fn strip_bar_edge_space(mut seg: &[Node], trim_left: bool, trim_right: bool) -> 
 }
 
 impl Glyphs<'_> {
-    fn draw_delimiter_side(
+    fn shaft_motion(
+        &mut self,
+        family: char,
+        ordinal: u64,
+        right: bool,
+        height: f32,
+        size: f32,
+        loose: bool,
+    ) -> (Option<super::PenGesture>, WrittenPath) {
+        let touch = loose.then(|| self.touch_at(family, ordinal));
+        let motion = if let Some(touch) = touch {
+            let mut rule = vec![(0., 0.)];
+            touch.extend_rule(&mut rule, height, size, self.pen.freehand_turns);
+            rule
+        } else {
+            let index = if self.pen.naturalness == 0. {
+                (self.pen.seed & 1) as usize
+            } else {
+                ordinal as usize + usize::from(right)
+            };
+            self.pen
+                .bowed_segment(
+                    size,
+                    self.pen.naturalness.max(0.25),
+                    index,
+                    (0., 0.),
+                    (0., height),
+                )
+                .map(|(x, y)| (y, x))
+                .collect()
+        };
+        (touch, motion)
+    }
+
+    pub(super) fn draw_delimiter_side(
         &mut self,
         side: DelimSide,
         height: f32,
@@ -741,35 +895,30 @@ impl Glyphs<'_> {
         } else {
             '['
         };
-        let touch = loose.then(|| self.touch_at(family, ordinal));
-        let mut paths = side_paths(side, width, height, size);
-        let mut motion = if let Some(touch) = touch {
-            let mut rule = vec![(0., 0.)];
-            touch.extend_rule(&mut rule, height, size, self.pen.freehand_turns);
-            rule
-        } else {
-            let index = if self.pen.naturalness == 0. {
-                (self.pen.seed & 1) as usize
-            } else {
-                usize::from(right)
-            };
-            self.pen
-                .bowed_segment(
-                    size,
-                    self.pen.naturalness.max(0.25),
-                    index,
-                    (0., 0.),
-                    (0., height),
-                )
-                .map(|(x, y)| (y, x))
-                .collect()
-        };
+        let fine30 = self.written_fine30;
+        let mut paths = side_paths(side, width, height, size, fine30);
         let excursion_limit = if matches!(side, DelimSide::Bar) {
             (size * 0.045).max(0.8)
         } else {
             width * 0.18
         };
-        follow_shaft(&mut paths, &mut motion, height, excursion_limit);
+        let (touch, mut primary_motion) =
+            self.shaft_motion(family, ordinal, right, height, size, loose);
+        follow_shaft(&mut paths, &mut primary_motion, height, excursion_limit);
+        if fine30 && self.pen.naturalness > 0. && paths.len() > 1 {
+            let rail_sep = match side {
+                DelimSide::DoubleBar => width * 0.68,
+                DelimSide::DoubleBracket => width * 0.55,
+                DelimSide::DoubleAngle => width * 0.32,
+                _ => width * 0.5,
+            };
+            let max_diff = ((rail_sep - stroke - 2.2) * 0.30).clamp(0.0, 0.85);
+            let sign = if (ordinal & 1) == 0 { 1.0 } else { -1.0 };
+            let h = height.max(1.0);
+            for (x, y) in &mut paths[1] {
+                *x += sign * max_diff * ((*y / h) * std::f32::consts::PI).sin();
+            }
+        }
         if right {
             for (x, _) in paths.iter_mut().flatten() {
                 *x = width - *x;
@@ -903,13 +1052,24 @@ impl Glyphs<'_> {
         let gap = (size * 0.12).max(3.).max(stroke * 0.75 + 1.).ceil() as i32;
         let side_pad = (size * 0.08).round().max(2.);
         let side_pad_i = side_pad as i32;
+        let fine30 = self.written_fine30;
         let ordinal = self.delimiter_index;
-        self.delimiter_index += 1 + span.middle_bars.len() as u64;
+        let right_ord = if fine30 {
+            ordinal.wrapping_add(1)
+        } else {
+            ordinal
+        };
+        let bar_base = if fine30 {
+            ordinal.wrapping_add(1)
+        } else {
+            ordinal
+        };
+        self.delimiter_index += if fine30 { 2 } else { 1 } + span.middle_bars.len() as u64;
 
         let left_glyph =
             self.draw_delimiter_side(span.left, height, size, stroke, false, ordinal)?;
         let right_glyph =
-            self.draw_delimiter_side(span.right, height, size, stroke, true, ordinal)?;
+            self.draw_delimiter_side(span.right, height, size, stroke, true, right_ord)?;
 
         let mut children = Vec::with_capacity(seg_glyphs.len() + span.middle_bars.len() + 2);
         let left_x = side_pad_i - left_glyph.left;
@@ -925,7 +1085,7 @@ impl Glyphs<'_> {
                     size,
                     stroke,
                     false,
-                    ordinal.wrapping_add(idx as u64),
+                    bar_base.wrapping_add(idx as u64),
                 )?;
                 let bar_x = cursor_x - bar_glyph.left;
                 cursor_x = bar_x + bar_glyph.right();

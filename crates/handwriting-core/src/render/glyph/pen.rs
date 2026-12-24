@@ -6,22 +6,26 @@ use image::GrayImage;
 
 mod algebra;
 mod arrows;
+mod blackboard;
 mod brackets;
 mod calculus;
 mod corners;
 mod definitions;
 mod divisibility;
 mod forcing;
+mod fraktur;
 pub(super) mod greek;
+mod human_ops;
 mod inequalities;
 mod integrals;
 mod loose;
 mod operators;
 mod primes;
 mod sample;
+mod script;
 mod sets;
 
-fn is_li_guofu(font: &fontdue::Font) -> bool {
+pub(super) fn is_li_guofu(font: &fontdue::Font) -> bool {
     // fontdue caches this fingerprint when it opens the font. Only the reviewed Li Guofu
     // asset gets an override; renaming it works, and a different font with its name keeps its ink.
     #[cfg(target_pointer_width = "64")]
@@ -55,6 +59,75 @@ fn quadratic_stroke(stroke: &[(i16, i16)], height: f32) -> Vec<(f32, f32)> {
     path
 }
 
+pub(super) fn quad_curve(
+    p0: (f32, f32),
+    p1: (f32, f32),
+    p2: (f32, f32),
+    steps: usize,
+) -> Vec<(f32, f32)> {
+    (0..=steps)
+        .map(|i| {
+            let t = i as f32 / steps as f32;
+            let u = 1. - t;
+            (
+                u * u * p0.0 + 2. * u * t * p1.0 + t * t * p2.0,
+                u * u * p0.1 + 2. * u * t * p1.1 + t * t * p2.1,
+            )
+        })
+        .collect()
+}
+
+pub(super) fn push_quad(out: &mut Vec<(f32, f32)>, p1: (f32, f32), p2: (f32, f32), steps: usize) {
+    let p0 = *out.last().expect("curve start");
+    out.extend(quad_curve(p0, p1, p2, steps).into_iter().skip(1));
+}
+
+pub(super) fn freehand_loop_point(
+    cx: f32,
+    cy: f32,
+    rx: f32,
+    ry: f32,
+    tilt: f32,
+    seed: u64,
+    theta: f32,
+) -> (f32, f32) {
+    let h = super::gesture::mix(seed);
+    let p1 = ((h & 0xffff) as f32 / 65535.) * std::f32::consts::TAU;
+    let p2 = (((h >> 16) & 0xffff) as f32 / 65535.) * std::f32::consts::TAU;
+    let wobble = 1. + 0.030 * (2. * theta + p1).sin() + 0.016 * (3. * theta + p2).sin();
+    let lx = rx * wobble * theta.cos();
+    let ly = ry * wobble * theta.sin();
+    let (s, c) = tilt.sin_cos();
+    (cx + lx * c - ly * s, cy + lx * s + ly * c)
+}
+
+/// Draw an organic closed loop starting near 11 o'clock with gentle radial wobble
+/// and slight closure overshoot instead of a mechanical 0..TAU CAD circle.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn freehand_loop(
+    cx: f32,
+    cy: f32,
+    rx: f32,
+    ry: f32,
+    tilt: f32,
+    overshoot: f32,
+    seed: u64,
+    steps: usize,
+) -> Vec<(f32, f32)> {
+    let start = -2.08_f32;
+    let sweep = std::f32::consts::TAU + overshoot.max(0.);
+    (0..=steps)
+        .map(|i| {
+            let t = i as f32 / steps as f32;
+            let theta = start + sweep * t;
+            // Ease radius slightly inward at tail overshoot so closure meets naturally.
+            let tail = ((t - 0.92) / 0.08).max(0.);
+            let shrink = 1. - 0.015 * tail * (overshoot.signum().max(0.));
+            freehand_loop_point(cx, cy, rx * shrink, ry * shrink, tilt, seed, theta)
+        })
+        .collect()
+}
+
 pub(super) struct MathPen {
     width: f32,
     axis: f32,
@@ -76,6 +149,9 @@ pub(super) struct MathPen {
 impl MathPen {
     pub fn thickness(&self, size: f32) -> f32 {
         (self.width * size).max(0.75)
+    }
+    pub(in crate::render::glyph) fn slant(&self) -> f32 {
+        self.slant
     }
     fn inequality(&self, c: char, size: f32) -> Result<Option<Glyph>> {
         let Some(source) = &self.chevrons[usize::from(c == '≥')] else {

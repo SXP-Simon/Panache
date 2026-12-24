@@ -130,7 +130,10 @@ class _Expansion {
     // turn emitted \xrightarrow/\xleftarrow commands into stretched arrows,
     // while letting explicit custom \xymatrix macros override the default.
     if (packages.commandArity('xymatrix') == null) {
-      source = normalizeCommutativeDiagramLatex(source);
+      source = normalizeCommutativeDiagramLatex(
+        source,
+        forPreview: render == null,
+      );
       _budget(source.length);
     }
     for (var i = 0; i < packages.transforms.length; i++) {

@@ -574,15 +574,24 @@ fn render_planes(
     glyphs.written_math = edition >= LayoutVersion::Fine21;
     glyphs.written_harpoons = matches!(
         edition,
-        LayoutVersion::Fine22 | LayoutVersion::Fine28 | LayoutVersion::Fine29 | LayoutVersion::Fine30
+        LayoutVersion::Fine22
+            | LayoutVersion::Fine28
+            | LayoutVersion::Fine29
+            | LayoutVersion::Fine30
     );
     glyphs.written_kappas = matches!(
         edition,
-        LayoutVersion::Fine25 | LayoutVersion::Fine28 | LayoutVersion::Fine29 | LayoutVersion::Fine30
+        LayoutVersion::Fine25
+            | LayoutVersion::Fine28
+            | LayoutVersion::Fine29
+            | LayoutVersion::Fine30
     );
     glyphs.written_calculus = matches!(
         edition,
-        LayoutVersion::Fine26 | LayoutVersion::Fine28 | LayoutVersion::Fine29 | LayoutVersion::Fine30
+        LayoutVersion::Fine26
+            | LayoutVersion::Fine28
+            | LayoutVersion::Fine29
+            | LayoutVersion::Fine30
     );
     glyphs.outward_circuit_labels = edition >= LayoutVersion::Fine30;
     glyphs.written_integrals = edition >= LayoutVersion::Fine29;

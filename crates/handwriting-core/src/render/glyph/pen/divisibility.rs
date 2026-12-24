@@ -1,8 +1,8 @@
-//! Handwritten divisibility, non-parallel, paired inequality, dot/crowned equality, excess, and independence glyphs.
-use super::{Glyph, MathPen, is_li_guofu};
-use crate::{Result, fonts::visible_glyph};
+//! Handwritten divisibility, parallel, non-parallel, paired inequality, dot/crowned equality, excess, and independence glyphs.
+use super::{Glyph, MathPen};
+use crate::{Result, render::glyph::PenGesture};
 use fontdue::Font;
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::PI;
 
 fn mirror_x(paths: &mut [Vec<(f32, f32)>], width: f32) {
     for (x, _) in paths.iter_mut().flatten() {
@@ -23,30 +23,39 @@ fn quad_curve(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), steps: usize) -> V
         .collect()
 }
 
-fn circle_ring(cx: f32, cy: f32, r: f32) -> Vec<(f32, f32)> {
-    const STEPS: usize = 32;
-    let mut pts = Vec::with_capacity(STEPS + 1);
-    for i in 0..STEPS {
-        let a = i as f32 * TAU / STEPS as f32;
-        pts.push((cx + r * a.cos(), cy + r * a.sin()));
-    }
-    pts.push(pts[0]);
-    pts
+fn bowed(p0: (f32, f32), p1: (f32, f32), bend: f32) -> Vec<(f32, f32)> {
+    let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
+    let len = dx.hypot(dy).max(1.);
+    quad_curve(
+        p0,
+        (
+            (p0.0 + p1.0) * 0.5 - dy / len * bend,
+            (p0.1 + p1.1) * 0.5 + dx / len * bend,
+        ),
+        p1,
+        8,
+    )
+}
+
+fn circle_ring(cx: f32, cy: f32, r: f32, seed: u64) -> Vec<(f32, f32)> {
+    super::freehand_loop(cx, cy, r, r, -0.05, 0.14, seed, 32)
 }
 
 impl MathPen {
     pub(in crate::render::glyph) fn divisibility_symbol(
         &self,
-        font: &Font,
+        _font: &Font,
         c: char,
         size: f32,
-        variant: Option<u8>,
+        gesture: Option<PenGesture>,
     ) -> Result<Option<Glyph>> {
         if !matches!(
             c,
             '≰' | '≱'
                 | '∤'
                 | '∦'
+                | '‖'
+                | '∥'
                 | '≶'
                 | '≷'
                 | '⋚'
@@ -64,15 +73,14 @@ impl MathPen {
         ) {
             return Ok(None);
         }
-        if variant.is_none() && !is_li_guofu(font) && visible_glyph(font, c) {
-            return Ok(None);
-        }
-
+        let variant = gesture.map(|g| g.hand);
+        let hv = variant.map_or(0f32, |v| [-0.02, 0.025, -0.015, 0.02][v as usize]);
         let thickness = self.thickness(size);
         let base_h = (self.height * size).max(((thickness + 1.8) / 0.28).min(size));
         let base_w = (size * (self.height + 0.18)).max(base_h * 0.94);
         let width;
         let mut paths = Vec::new();
+        let b = base_h * 0.032;
 
         match c {
             '≰' | '≱' => {
@@ -85,62 +93,113 @@ impl MathPen {
                 let chev_mid = top + chev_h * 0.5;
                 let chev_bot = top + chev_h;
                 let bar_y = stack_h * 0.5;
-                paths.push(vec![
-                    (width * 0.84, top),
-                    (width * 0.14, chev_mid),
-                    (width * 0.82, chev_bot),
-                ]);
-                paths.push(vec![(width * 0.14, bar_y), (width * 0.84, bar_y)]);
+                let mut chev = bowed((width * 0.84, top), (width * 0.14, chev_mid), -b * 0.6);
+                chev.extend(
+                    bowed((width * 0.14, chev_mid), (width * 0.80, chev_bot), b * 0.5)
+                        .into_iter()
+                        .skip(1),
+                );
+                paths.push(chev);
+                paths.push(bowed(
+                    (width * 0.14, bar_y + height * hv * 0.3),
+                    (width * 0.86, bar_y),
+                    -b * 0.6,
+                ));
                 if c == '≱' {
                     mirror_x(&mut paths, width);
                 }
-                paths.push(vec![
+                paths.push(bowed(
                     (width * 0.28, bar_y + height * 0.14),
                     (width * 0.72, top - height * 0.14),
-                ]);
+                    -b * 0.5,
+                ));
             }
             '∤' => {
                 let height = (self.height * 1.24).min(self.cap * 0.98) * size;
                 width = (base_w * 0.72).max(thickness * 4.0 + 4.0);
-                paths.push(vec![
+                paths.push(bowed(
                     (width * 0.50, -height * 0.48),
-                    (width * 0.50, height * 0.48),
-                ]);
-                paths.push(vec![
+                    (width * (0.50 - hv * 0.4), height * 0.48),
+                    b * 0.8,
+                ));
+                paths.push(bowed(
                     (width * 0.16, height * 0.22),
                     (width * 0.84, -height * 0.22),
-                ]);
+                    -b * 0.6,
+                ));
             }
-            '∦' => {
-                let height = (self.height * 1.24).min(self.cap * 0.98) * size;
-                let bar_sep = (base_w * 0.28).max(thickness * 1.9 + 2.2);
-                let overhang = (base_w * 0.22).max(thickness * 1.4 + 1.8);
+            '‖' | '∥' | '∦' => {
+                let height = if c == '‖' {
+                    (self.cap * 1.06).max(self.height * 1.24) * size
+                } else {
+                    (self.height * 1.24).min(self.cap * 0.98) * size
+                };
+                let bar_sep =
+                    (base_w * if c == '‖' { 0.24 } else { 0.28 }).max(thickness * 1.85 + 2.0);
+                let overhang = if c == '∦' {
+                    (base_w * 0.22).max(thickness * 1.4 + 1.8)
+                } else {
+                    (base_w * 0.12).max(thickness * 0.8 + 0.8)
+                };
                 let pad = (base_w * 0.08).max(1.0);
-                width = (2. * pad + bar_sep + 2. * overhang).max(base_w * 0.86);
+                width = (2. * pad + bar_sep + 2. * overhang)
+                    .max(base_w * if c == '‖' { 0.56 } else { 0.82 });
                 let cx = width * 0.50;
                 let x1 = cx - bar_sep * 0.5;
                 let x2 = cx + bar_sep * 0.5;
-                paths.push(vec![(x1, -height * 0.48), (x1, height * 0.48)]);
-                paths.push(vec![(x2, -height * 0.48), (x2, height * 0.48)]);
-                paths.push(vec![
-                    (x1 - overhang, height * 0.22),
-                    (x2 + overhang, -height * 0.22),
-                ]);
+                // Slightly staggered, independently bowed rails — never cloned parallel rods.
+                paths.push(bowed(
+                    (x1, -height * 0.48),
+                    (x1 - height * 0.012, height * 0.48),
+                    b * 0.7,
+                ));
+                paths.push(bowed(
+                    (x2 + height * 0.008, -height * 0.45),
+                    (x2, height * 0.50),
+                    -b * 0.8,
+                ));
+                if c == '∦' {
+                    paths.push(bowed(
+                        (x1 - overhang, height * 0.22),
+                        (x2 + overhang, -height * 0.22),
+                        -b * 0.6,
+                    ));
+                }
             }
             '≶' | '≷' => {
                 let mid_gap = (self.height * size * 0.18).max(thickness + 1.6);
                 let chev_h = (self.height * size * 0.44).max(thickness * 1.8 + 2.2);
                 width = (base_w * 0.84).max(chev_h * 1.5);
-                paths.push(vec![
+                let mut top = bowed(
                     (width * 0.86, -mid_gap * 0.5 - chev_h),
                     (width * 0.14, -mid_gap * 0.5 - chev_h * 0.5),
-                    (width * 0.86, -mid_gap * 0.5),
-                ]);
-                paths.push(vec![
-                    (width * 0.14, mid_gap * 0.5),
+                    -b * 0.5,
+                );
+                top.extend(
+                    bowed(
+                        (width * 0.14, -mid_gap * 0.5 - chev_h * 0.5),
+                        (width * 0.82, -mid_gap * 0.5),
+                        b * 0.4,
+                    )
+                    .into_iter()
+                    .skip(1),
+                );
+                paths.push(top);
+                let mut bot = bowed(
+                    (width * 0.16, mid_gap * 0.5),
                     (width * 0.86, mid_gap * 0.5 + chev_h * 0.5),
-                    (width * 0.14, mid_gap * 0.5 + chev_h),
-                ]);
+                    b * 0.5,
+                );
+                bot.extend(
+                    bowed(
+                        (width * 0.86, mid_gap * 0.5 + chev_h * 0.5),
+                        (width * 0.14, mid_gap * 0.5 + chev_h),
+                        -b * 0.4,
+                    )
+                    .into_iter()
+                    .skip(1),
+                );
+                paths.push(bot);
                 if c == '≷' {
                     mirror_x(&mut paths, width);
                 }
@@ -149,17 +208,37 @@ impl MathPen {
                 let gap = (self.height * size * 0.16).max(thickness + 1.6);
                 let chev_h = (self.height * size * 0.42).max(thickness * 1.8 + 2.2);
                 width = (base_w * 0.84).max(chev_h * 1.5);
-                paths.push(vec![
+                let mut top = bowed(
                     (width * 0.86, -gap - chev_h),
                     (width * 0.14, -gap - chev_h * 0.5),
-                    (width * 0.86, -gap),
-                ]);
-                paths.push(vec![(width * 0.14, 0.), (width * 0.86, 0.)]);
-                paths.push(vec![
-                    (width * 0.14, gap),
+                    -b * 0.5,
+                );
+                top.extend(
+                    bowed(
+                        (width * 0.14, -gap - chev_h * 0.5),
+                        (width * 0.82, -gap),
+                        b * 0.4,
+                    )
+                    .into_iter()
+                    .skip(1),
+                );
+                paths.push(top);
+                paths.push(bowed((width * 0.14, 0.), (width * 0.86, 0.), -b * 0.5));
+                let mut bot = bowed(
+                    (width * 0.16, gap),
                     (width * 0.86, gap + chev_h * 0.5),
-                    (width * 0.14, gap + chev_h),
-                ]);
+                    b * 0.5,
+                );
+                bot.extend(
+                    bowed(
+                        (width * 0.86, gap + chev_h * 0.5),
+                        (width * 0.14, gap + chev_h),
+                        -b * 0.4,
+                    )
+                    .into_iter()
+                    .skip(1),
+                );
+                paths.push(bot);
                 if c == '⋛' {
                     mirror_x(&mut paths, width);
                 }
@@ -168,16 +247,18 @@ impl MathPen {
                 let height = base_h;
                 width = (base_w * 0.84).max(height * 0.92);
                 let dot_r = (thickness * 0.24).clamp(0.40, 0.95);
-                let eq_gap = (height * 0.32).max(thickness + 1.8);
-                let dot_y = eq_gap * 0.5 + (height * 0.26).max(thickness + dot_r + 1.7);
-                paths.push(vec![
-                    (width * 0.10, -eq_gap * 0.5),
-                    (width * 0.90, -eq_gap * 0.5),
-                ]);
-                paths.push(vec![
-                    (width * 0.10, eq_gap * 0.5),
-                    (width * 0.90, eq_gap * 0.5),
-                ]);
+                let eq_gap = (height * 0.32).max(thickness + 2.0);
+                let dot_y = eq_gap * 0.5 + (height * 0.28).max(thickness * 1.35 + dot_r + 2.0);
+                paths.push(bowed(
+                    (width * 0.12, -eq_gap * 0.5),
+                    (width * 0.88, -eq_gap * 0.5 + height * hv * 0.3),
+                    -b * 0.5,
+                ));
+                paths.push(bowed(
+                    (width * 0.08, eq_gap * 0.5),
+                    (width * 0.92, eq_gap * 0.5 - height * hv * 0.2),
+                    b * 0.4,
+                ));
                 let (top_x, bot_x) = match c {
                     '≑' => (width * 0.50, width * 0.50),
                     '≒' => (width * 0.24, width * 0.76),
@@ -194,12 +275,28 @@ impl MathPen {
                 let clear = (height * 0.22).max(thickness + 1.6);
                 let bar1_y = height * 0.10;
                 let bar2_y = bar1_y + eq_gap;
-                paths.push(vec![(width * 0.10, bar1_y), (width * 0.90, bar1_y)]);
-                paths.push(vec![(width * 0.10, bar2_y), (width * 0.90, bar2_y)]);
+                paths.push(bowed(
+                    (width * 0.12, bar1_y),
+                    (width * 0.88, bar1_y - height * 0.015),
+                    -b * 0.5,
+                ));
+                paths.push(bowed(
+                    (width * 0.08, bar2_y),
+                    (width * 0.92, bar2_y + height * hv * 0.3),
+                    b * 0.4,
+                ));
                 match c {
                     '≗' => {
                         let ring_r = (height * 0.21).max(thickness * 0.72 + 1.35);
-                        paths.push(circle_ring(width * 0.50, bar1_y - clear - ring_r, ring_r));
+                        let seed = self.seed
+                            ^ u64::from(c)
+                            ^ u64::from(variant.unwrap_or(0)).wrapping_mul(0x9e37);
+                        paths.push(circle_ring(
+                            width * 0.50,
+                            bar1_y - clear - ring_r,
+                            ring_r,
+                            seed,
+                        ));
                     }
                     '≘' => {
                         let arc_bot = bar1_y - clear;
@@ -214,31 +311,47 @@ impl MathPen {
                     '≙' => {
                         let hat_bot = bar1_y - clear;
                         let hat_h = (height * 0.30).max(thickness * 1.4 + 1.8);
-                        paths.push(vec![
+                        let mut hat = bowed(
                             (width * 0.20, hat_bot),
                             (width * 0.50, hat_bot - hat_h),
-                            (width * 0.80, hat_bot),
-                        ]);
+                            -b * 0.5,
+                        );
+                        hat.extend(
+                            bowed(
+                                (width * 0.50, hat_bot - hat_h),
+                                (width * 0.80, hat_bot + height * 0.01),
+                                b * 0.4,
+                            )
+                            .into_iter()
+                            .skip(1),
+                        );
+                        paths.push(hat);
                     }
                     '≚' => {
                         let vee_bot = bar1_y - clear;
                         let vee_top = vee_bot - (height * 0.30).max(thickness * 1.4 + 1.8);
-                        paths.push(vec![
-                            (width * 0.20, vee_top),
-                            (width * 0.50, vee_bot),
-                            (width * 0.80, vee_top),
-                        ]);
+                        let mut vee =
+                            bowed((width * 0.20, vee_top), (width * 0.50, vee_bot), b * 0.5);
+                        vee.extend(
+                            bowed(
+                                (width * 0.50, vee_bot),
+                                (width * 0.80, vee_top - height * 0.01),
+                                -b * 0.4,
+                            )
+                            .into_iter()
+                            .skip(1),
+                        );
+                        paths.push(vee);
                     }
                     '≛' => {
+                        // Crisp 3-stroke through-center asterisk (stays clean at small sizes, never a 5-spoke blob).
                         let star_r = (height * 0.23).max(thickness * 1.15 + 1.4);
-                        let star_cy = bar1_y - clear - star_r * 0.82;
+                        let star_cy = bar1_y - clear - star_r - thickness * 0.25;
                         let cx = width * 0.50;
-                        for k in 0..5 {
-                            let a = -FRAC_PI_2 + k as f32 * TAU / 5.;
-                            paths.push(vec![
-                                (cx, star_cy),
-                                (cx + star_r * a.cos(), star_cy + star_r * a.sin()),
-                            ]);
+                        for angle_deg in [90f32, 30., 150.] {
+                            let a = angle_deg * PI / 180.;
+                            let (dx, dy) = (star_r * a.cos(), star_r * a.sin());
+                            paths.push(vec![(cx - dx, star_cy - dy), (cx + dx, star_cy + dy)]);
                         }
                     }
                     _ => unreachable!(),
@@ -248,12 +361,12 @@ impl MathPen {
                 let height = base_h;
                 width = (size * (self.height + 0.24)).max(thickness * 5.0 + 4.0);
                 let dot_r = (thickness * 0.22).clamp(0.35, 0.85);
-                let dot_gap = (height * 0.38).max(thickness + 2. * dot_r + 2.0);
+                let dot_gap = (height * 0.40).max(thickness * 1.45 + 2. * dot_r + 2.2);
                 let x_start = width * 0.06;
                 let x_dot = width * 0.88;
                 let x_bar_end =
-                    (width * 0.60).min(x_dot - thickness - dot_gap * self.slant.abs() - 2.4);
-                paths.push(vec![(x_start, 0.), (x_bar_end, 0.)]);
+                    (width * 0.56).min(x_dot - thickness - dot_gap * self.slant.abs() - 2.4);
+                paths.push(bowed((x_start, 0.), (x_bar_end, 0.), -b * 0.4));
                 paths.push(vec![
                     (x_dot, -dot_gap * 0.5 - dot_r),
                     (x_dot, -dot_gap * 0.5 + dot_r),
@@ -272,9 +385,13 @@ impl MathPen {
                 let x2 = cx + stem_sep * 0.5;
                 let top = -height * 0.48;
                 let bot = height * 0.46;
-                paths.push(vec![(x1, top), (x1, bot)]);
-                paths.push(vec![(x2, top), (x2, bot)]);
-                paths.push(vec![(width * 0.08, bot), (width * 0.92, bot)]);
+                paths.push(bowed((x1, top), (x1 - height * 0.015, bot), b * 0.7));
+                paths.push(bowed((x2, top * 0.95), (x2, bot), -b * 0.6));
+                paths.push(bowed(
+                    (width * 0.08, bot),
+                    (width * 0.92, bot - height * hv * 0.3),
+                    b * 0.6,
+                ));
             }
             _ => unreachable!(),
         }
@@ -285,11 +402,8 @@ impl MathPen {
         }
         self.style_paths(size, width, axis, &mut paths, variant);
         let advance = width + size * 0.08;
-        if variant.is_some() {
-            self.draw_shaped(size, advance, &paths).map(Some)
-        } else {
-            self.draw(size, advance, &paths).map(Some)
-        }
+        self.draw_contact(thickness, advance, &paths, gesture)
+            .map(Some)
     }
 }
 
@@ -356,14 +470,21 @@ mod tests {
             let neat = yz_pen
                 .divisibility_symbol(yz.primary(), c, 36., None)
                 .unwrap();
-            if c == '⫫' {
-                assert!(neat.is_some(), "悠哉手写体 lacks ⫫ and must synthesize it");
-            } else {
-                assert!(neat.is_none(), "悠哉手写体 native {c} should be preserved");
-            }
+            assert!(
+                neat.is_some_and(|g| g.ink),
+                "悠哉手写体 Fine30 should draw {c} with MathPen"
+            );
             assert!(
                 yz_pen
-                    .divisibility_symbol(yz.primary(), c, 36., Some(0))
+                    .divisibility_symbol(
+                        yz.primary(),
+                        c,
+                        36.,
+                        Some(PenGesture {
+                            hand: 0,
+                            ..Default::default()
+                        }),
+                    )
                     .unwrap()
                     .is_some(),
                 "loose {c} should synthesize on 悠哉手写体"
@@ -372,30 +493,26 @@ mod tests {
 
         let wk = book("霞鹜文楷");
         let wk_pen = MathPen::sample(wk.primary());
-        let wk_native = ['∤', '∦', '≶', '≷', '⋚', '⋛', '≑', '≒', '≓'];
         for c in ALL {
             let neat = wk_pen
                 .divisibility_symbol(wk.primary(), c, 36., None)
                 .unwrap();
-            if wk_native.contains(&c) {
-                assert!(neat.is_none(), "霞鹜文楷 native {c} should be preserved");
-            } else {
-                assert!(neat.is_some(), "霞鹜文楷 missing {c} should synthesize");
-            }
+            assert!(
+                neat.is_some_and(|g| g.ink),
+                "霞鹜文楷 Fine30 should draw {c} with MathPen"
+            );
         }
 
         let mh = book("霞鹜漫黑");
         let mh_pen = MathPen::sample(mh.primary());
-        let mh_native = ['∤', '∦', '≒', '≓'];
         for c in ALL {
             let neat = mh_pen
                 .divisibility_symbol(mh.primary(), c, 36., None)
                 .unwrap();
-            if mh_native.contains(&c) {
-                assert!(neat.is_none(), "霞鹜漫黑 native {c} should be preserved");
-            } else {
-                assert!(neat.is_some(), "霞鹜漫黑 missing {c} should synthesize");
-            }
+            assert!(
+                neat.is_some_and(|g| g.ink),
+                "霞鹜漫黑 Fine30 should draw {c} with MathPen"
+            );
         }
 
         for font_name in ["云烟体", "李国夫手写体"] {
@@ -408,11 +525,27 @@ mod tests {
                     .unwrap_or_else(|| panic!("{font_name} must synthesize {c}"));
                 assert!(g.ink && ink_pixels(&g) > 0, "{font_name} {c} must draw ink");
                 let h0 = fpen
-                    .divisibility_symbol(fb.primary(), c, 36., Some(0))
+                    .divisibility_symbol(
+                        fb.primary(),
+                        c,
+                        36.,
+                        Some(PenGesture {
+                            hand: 0,
+                            ..Default::default()
+                        }),
+                    )
                     .unwrap()
                     .unwrap();
                 let h1 = fpen
-                    .divisibility_symbol(fb.primary(), c, 36., Some(1))
+                    .divisibility_symbol(
+                        fb.primary(),
+                        c,
+                        36.,
+                        Some(PenGesture {
+                            hand: 1,
+                            ..Default::default()
+                        }),
+                    )
                     .unwrap()
                     .unwrap();
                 assert_ne!(
@@ -506,9 +639,25 @@ mod tests {
                     (0..ew / 3).any(|x| vertical_segments(&excess, x) == 1),
                     "{font_name} ∹ {size} left minus bar"
                 );
-                assert!(
-                    (ew * 2 / 3..ew).any(|x| vertical_segments(&excess, x) == 2),
-                    "{font_name} ∹ {size} right colon dots"
+                let right_bands = {
+                    let mut count = 0;
+                    let mut inside = false;
+                    for y in 0..excess.mask.height() {
+                        let ink = (ew * 2 / 3..ew).any(|x| excess.mask[(x, y)][0] > 80);
+                        if ink && !inside {
+                            count += 1;
+                        }
+                        inside = ink;
+                    }
+                    count
+                };
+                assert_eq!(
+                    right_bands,
+                    2,
+                    "{font_name} ∹ {size} right colon dots should form 2 stacked bands (ew={ew}, h={}, slant={:.3}, thick={:.2})",
+                    excess.mask.height(),
+                    pen.slant(),
+                    pen.thickness(size),
                 );
                 let crowns = [g('≘'), g('≙'), g('≚'), g('≛')];
                 for (ch, glyph) in ['≘', '≙', '≚', '≛'].into_iter().zip(&crowns) {
@@ -574,10 +723,7 @@ mod tests {
             let b = disabled
                 .unit(&[crate::text::Node::Char(c)], 40., 0)
                 .unwrap();
-            assert_ne!(
-                a.mask, b.mask,
-                "{c} should toggle with written_fine30"
-            );
+            assert_ne!(a.mask, b.mask, "{c} should toggle with written_fine30");
         }
     }
 }

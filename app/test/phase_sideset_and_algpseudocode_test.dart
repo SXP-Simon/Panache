@@ -50,27 +50,27 @@ void main() {
   test(r'\sideset 支持撇号求和、双侧大算子上下标与严格回退', () {
     expect(
       convertLatex(r"$\sideset{}{'}\sum_{n=1}^{N} a_n$"),
-      '(∑′)ₙ₌₁^(N)aₙ',
+      '∑′ₙ₌₁^(N)aₙ',
     );
     expect(
       convertLatex(r'$\sideset{}{^\prime}\sum_{n=1}^{N} a_n$'),
-      '(∑′)ₙ₌₁^(N)aₙ',
+      '∑′ₙ₌₁^(N)aₙ',
     );
     expect(
       convertLatex(r"$\sideset{}{''}\sum_{n=1}^{N} a_n$"),
-      '(∑″)ₙ₌₁^(N)aₙ',
+      '∑″ₙ₌₁^(N)aₙ',
     );
     expect(
       convertLatex(r'$\sideset{}{^*}\sum_{d \mid n} \mu(d)$'),
-      '(∑^(*))_(d|n)μ(d)',
+      '∑^(*)_(d|n)μ(d)',
     );
     expect(
       convertLatex(r'$\sideset{_a^b}{_c^d}\prod_{k=1}^m x_k$'),
-      'ₐ^(b)(∏_(c)^(d))ₖ₌₁ᵐxₖ',
+      'ₐ^(b)∏_(c)^(d)ₖ₌₁ᵐxₖ',
     );
     expect(
       convertLatex(r'$\sideset{^b_a}{}\bigoplus_{i=1}^r V_i$'),
-      'ₐ^(b)⨁ᵢ₌₁^(r)Vᵢ',
+      '⟦ prescript: ⨁ ; above=b ; below=a ⟧ᵢ₌₁^(r)Vᵢ',
     );
     expect(
       convertLatex(r"$\sideset{}{'}\sum a_n$"),
@@ -78,7 +78,7 @@ void main() {
     );
     expect(
       convertLatex(r"\sideset{}{'}\sum_{n=1}^{N} a_n"),
-      '(∑′)ₙ₌₁^(N)aₙ',
+      '∑′ₙ₌₁^(N)aₙ',
     );
     for (final invalid in [
       r'$\sideset{a}{b}\sum$',
@@ -138,7 +138,7 @@ void main() {
     expect(
       out,
       '1. 电路阻抗：Z=5∠-30° Ω\n'
-      '2. 素数求和：(∑′)ₙ₌₁^(N)aₙ\n'
+      '2. 素数求和：∑′ₙ₌₁^(N)aₙ\n'
       '3. 宽下标求和：∑_(1≤i<j≤n)aᵢⱼ\n'
       '4. 归并算法：T(n)=Merge(Sort(L),Sort(R))',
     );
@@ -206,22 +206,22 @@ void main() {
     expect(convertLatex(r'$\phase{\frac{a+b}{c}}$'), '∠(a+b)/(c)');
     expect(convertLatex(r'$\phase{x^-}$'), '∠x⁻');
 
-    expect(convertLatex(r"$\sideset{}{'''}\sum_{n=1}^N a_n$"), '(∑‴)ₙ₌₁^(N)aₙ');
-    expect(convertLatex(r"$\sideset{}{''''}\sum_{n=1}^N a_n$"), '(∑⁗)ₙ₌₁^(N)aₙ');
+    expect(convertLatex(r"$\sideset{}{'''}\sum_{n=1}^N a_n$"), '∑‴ₙ₌₁^(N)aₙ');
+    expect(convertLatex(r"$\sideset{}{''''}\sum_{n=1}^N a_n$"), '∑⁗ₙ₌₁^(N)aₙ');
     expect(convertLatex(r"$\sideset{}{'''''}\sum_{n=1}^N a_n$"), r"$\sideset{}{'''''}\sum_{n=1}^N a_n$");
     expect(convertLatex(r'$\sideset{_a_b}{}\sum$'), r'$\sideset{_a_b}{}\sum$');
     expect(convertLatex(r'$\sideset{^a^b}{}\sum$'), r'$\sideset{^a^b}{}\sum$');
     expect(convertLatex(r'$\sideset{_{}}{}\sum$'), r'$\sideset{_{}}{}\sum$');
     expect(convertLatex(r'$\sideset{^{}}{}\sum$'), r'$\sideset{^{}}{}\sum$');
-    expect(convertLatex(r"$\sideset{}{'}{\sum}_{n=1}^N a_n$"), '(∑′)ₙ₌₁^(N)aₙ');
+    expect(convertLatex(r"$\sideset{}{'}{\sum}_{n=1}^N a_n$"), '∑′ₙ₌₁^(N)aₙ');
     expect(convertLatex(r'$\sideset{}{}\sum_{n=1}^N a_n$'), '∑ₙ₌₁^(N)aₙ');
     expect(
       convertLatex(r"$\sideset{}{'}\sum\limits_{n=1}^N a_n$"),
       '⟦ stack: ∑′ ; above=N ; below="n=1" ⟧aₙ',
     );
-    expect(convertLatex(r"$\sideset{}{'}\sum\nolimits_{n=1}^N a_n$"), '(∑′)ₙ₌₁^(N)aₙ');
+    expect(convertLatex(r"$\sideset{}{'}\sum\nolimits_{n=1}^N a_n$"), '∑′ₙ₌₁^(N)aₙ');
     expect(convertLatex(r"$\sideset{}{'}\ointclockwise_C f(z)\,dz$"), contains('∲'));
-    expect(convertLatex(r"$\sideset{}{'}\iiiint_V f\,dV$"), contains('∬∬'));
+    expect(convertLatex(r"$\sideset{}{'}\iiiint_V f\,dV$"), contains('⨌'));
     expect(convertLatex(r"$\sideset{}{'}\idotsint_D f\,dx$"), contains('∫···∫'));
 
     expect(

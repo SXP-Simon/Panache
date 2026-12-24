@@ -155,9 +155,26 @@ fn restore(nodes: Vec<Node>, chunks: &HashMap<char, &str>) -> Vec<Node> {
                     continue;
                 }
             }
-            Node::Fraction(a, b) | Node::Radical(a, b) | Node::Binomial(a, b) => {
+            Node::Fraction(a, b)
+            | Node::Radical(a, b)
+            | Node::Binomial(a, b)
+            | Node::StyledBinomial {
+                upper: a, lower: b, ..
+            } => {
                 children(a);
                 children(b);
+            }
+            Node::InferenceRule(rule) => {
+                for p in &mut rule.premises {
+                    children(p);
+                }
+                children(&mut rule.conclusion);
+                children(&mut rule.left);
+                children(&mut rule.right);
+            }
+            Node::VerticalArrow(va) => {
+                children(&mut va.left);
+                children(&mut va.right);
             }
             Node::Scripts { upper, lower } => {
                 children(upper);

@@ -49,8 +49,15 @@ struct BranchFrame {
 }
 
 pub(super) fn horizontal_clearance(kind: &str, positive_side: bool) -> f32 {
-    if positive_side && matches!(kind, "led" | "closing switch" | "opening switch") {
+    if positive_side
+        && matches!(
+            kind,
+            "led" | "closing switch" | "opening switch" | "vR" | "vC"
+        )
+    {
         0.72
+    } else if matches!(kind, "cV" | "cI") {
+        0.56
     } else if matches!(kind, "V" | "I" | "sV" | "ammeter" | "voltmeter") {
         0.50
     } else {
@@ -87,9 +94,19 @@ impl BranchFrame {
                 if american {
                     let mut points = vec![self.point(-half, 0.)];
                     for i in 0..7 {
+                        let jitter_y = if draw.fine30 {
+                            1.0 + (draw.random_unit() * 2.0 - 1.0) * 0.06 * draw.naturalness
+                        } else {
+                            1.0
+                        };
+                        let jitter_x = if draw.fine30 {
+                            (draw.random_unit() * 2.0 - 1.0) * half * 0.025 * draw.naturalness
+                        } else {
+                            0.0
+                        };
                         points.push(self.point(
-                            -half + half * (i as f32 + 0.5) / 3.5,
-                            if i % 2 == 0 { h } else { -h },
+                            -half + half * (i as f32 + 0.5) / 3.5 + jitter_x,
+                            if i % 2 == 0 { h } else { -h } * jitter_y,
                         ));
                     }
                     points.push(self.point(half, 0.));
@@ -261,11 +278,22 @@ impl BranchFrame {
         let ry = 0.28f32.min(half * 0.82);
         draw.line(self.point(-half, 0.), self.point(-rx, 0.));
         draw.line(self.point(rx, 0.), self.point(half, 0.));
+        let (top_x, top_y, bot_x, bot_y) = if draw.fine30 {
+            let n = draw.naturalness;
+            (
+                (draw.random_unit() * 2.0 - 1.0) * rx * 0.04 * n,
+                ry * (1.0 + (draw.random_unit() * 2.0 - 1.0) * 0.04 * n),
+                (draw.random_unit() * 2.0 - 1.0) * rx * 0.04 * n,
+                -ry * (1.0 + (draw.random_unit() * 2.0 - 1.0) * 0.04 * n),
+            )
+        } else {
+            (0., ry, 0., -ry)
+        };
         draw.path(vec![
             self.point(-rx, 0.),
-            self.point(0., ry),
+            self.point(top_x, top_y),
             self.point(rx, 0.),
-            self.point(0., -ry),
+            self.point(bot_x, bot_y),
             self.point(-rx, 0.),
         ]);
         if kind == "cI" {

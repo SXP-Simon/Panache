@@ -449,7 +449,12 @@ impl Glyphs<'_> {
         if index.is_empty() {
             return Ok((0, None));
         }
-        let idx = self.math_sequence_at(index, (size * 0.46).round().max(8.).min(size), depth)?;
+        let scale = if self.written_fine30 && index.len() > 1 {
+            0.50
+        } else {
+            0.46
+        };
+        let idx = self.math_sequence_at(index, (size * scale).round().max(8.).min(size), depth)?;
         let offset = (idx.mask.width() as i32 - (size * 0.16).round() as i32).max(0);
         let inset = if self.math_writing_style == MathWritingStyle::Loose {
             (size * 0.12).round() as i32
@@ -457,7 +462,13 @@ impl Glyphs<'_> {
             0
         };
         let x = inset - idx.left;
-        let y = top + (height as f32 * 0.34).round() as i32 - idx.bottom();
+        let anchor_y = if self.written_fine30 && self.math_writing_style == MathWritingStyle::Loose
+        {
+            (height as f32 * 0.34).min(size * 0.58)
+        } else {
+            height as f32 * 0.34
+        };
+        let y = top + anchor_y.round() as i32 - idx.bottom();
         Ok((offset, Some((idx, x, y))))
     }
 
@@ -756,9 +767,25 @@ fn count_body_faces(nodes: &[Node], latin_digits: bool, counts: &mut [u32; 2]) {
             | Node::EvalBar { body, .. }
             | Node::Cancel { body, .. }
             | Node::Prescript { base: body, .. } => count_body_faces(body, latin_digits, counts),
-            Node::Fraction(a, b) | Node::Binomial(a, b) => {
+            Node::Fraction(a, b)
+            | Node::Binomial(a, b)
+            | Node::StyledBinomial {
+                upper: a, lower: b, ..
+            } => {
                 count_body_faces(a, latin_digits, counts);
                 count_body_faces(b, latin_digits, counts);
+            }
+            Node::InferenceRule(rule) => {
+                for p in &rule.premises {
+                    count_body_faces(p, latin_digits, counts);
+                }
+                count_body_faces(&rule.conclusion, latin_digits, counts);
+                count_body_faces(&rule.left, latin_digits, counts);
+                count_body_faces(&rule.right, latin_digits, counts);
+            }
+            Node::VerticalArrow(va) => {
+                count_body_faces(&va.left, latin_digits, counts);
+                count_body_faces(&va.right, latin_digits, counts);
             }
             Node::Table(table) => {
                 for cell in table.rows.iter().flatten() {
