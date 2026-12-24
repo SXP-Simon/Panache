@@ -344,3 +344,22 @@ fn dashes_reach_both_ends_of_the_shaft() {
         assert!(pair[1][0].0 - pair[0].last().unwrap().0 > 3.);
     }
 }
+
+#[test]
+fn small_double_arrows_clear_both_sides_of_the_ink() {
+    let d = parse(
+        r#"{"grid":[1.8,5],"nodes":[[0,0,"A"],[0,1,"B"]],"edges":[{"from":0,"to":1,"line":"double","labels":[{"text":"f"},{"text":"g","side":"right"}]}]}"#,
+    );
+    let book = book("云烟体");
+    let m = Glyphs::new(&book)
+        .write_formulas(&d, 8., 0)
+        .unwrap()
+        .measures;
+    let plan = Arrangement::settle(&d, &m, 1.);
+    for shift in [-1., 1.] {
+        let shaft = plan.routes[0].shifted(shift * m.separation(Line::Double));
+        for tag in &plan.tags[0] {
+            assert!(!tag.touches(&shaft.points, m.stroke / 2.));
+        }
+    }
+}

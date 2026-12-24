@@ -163,7 +163,7 @@ impl Glyphs<'_> {
                 _ => route.dense(1.),
             };
             let path = Route { points: path };
-            let separation = (m.wing * 0.42).max(m.stroke + 1.2);
+            let separation = m.separation(arrow.line);
             let double = arrow.line == Line::Double;
             // Parallel shafts end where they meet the wings, not at the tip.
             let inset = if double {

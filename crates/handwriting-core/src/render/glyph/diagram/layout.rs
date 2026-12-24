@@ -49,6 +49,13 @@ impl Measures {
     fn pad(&self) -> (f32, f32) {
         (self.size * 0.24, self.size * 0.20)
     }
+    pub(super) fn separation(&self, line: Line) -> f32 {
+        if line == Line::Double {
+            (self.wing * 0.42).max(self.stroke + 1.2)
+        } else {
+            0.
+        }
+    }
     /// Space between a label and its own arrow.
     fn label_gap(&self) -> f32 {
         self.size * 0.16 + self.stroke / 2.
@@ -324,10 +331,17 @@ pub(super) struct Tag {
 }
 
 impl Tag {
-    fn new(route: &Route, label: &Label, at: f32, (w, h): (f32, f32), m: &Measures) -> Self {
+    fn new(
+        route: &Route,
+        line: Line,
+        label: &Label,
+        at: f32,
+        (w, h): (f32, f32),
+        m: &Measures,
+    ) -> Self {
         let (point, heading) = route.station(at);
         let half = (w / 2., h / 2.);
-        let gap = m.label_gap();
+        let gap = m.label_gap() + m.separation(line);
         let left = (heading.1, -heading.0);
         if label.sloped {
             // Writing along the arrow always reads from left to right.
@@ -354,7 +368,7 @@ impl Tag {
                 center: offset(center, normal, half.1 + gap),
                 ..tag
             }
-            .clear_of(route, point, normal, m);
+            .clear_of(route, point, normal, m, line);
         }
         let reach = |n: Point| half.0 * n.0.abs() + half.1 * n.1.abs() + gap;
         let (center, normal) = match label.side {
@@ -400,18 +414,25 @@ impl Tag {
             angle: 0.,
             half,
         }
-        .clear_of(route, point, normal, m)
+        .clear_of(route, point, normal, m, line)
     }
 
     /// The inside of a bend curves toward the label, so move it off its own arrow.
     /// A label that would drift far from its station needs a longer arrow instead.
-    fn clear_of(mut self, route: &Route, station: Point, normal: Point, m: &Measures) -> Self {
+    fn clear_of(
+        mut self,
+        route: &Route,
+        station: Point,
+        normal: Point,
+        m: &Measures,
+        line: Line,
+    ) -> Self {
         let span = (self.corners().into_iter())
             .map(|corner| length(station, corner))
             .fold(0., f32::max);
         let step = m.size * 0.05;
         for _ in 0..(span * 0.2 / step).ceil() as usize {
-            if !self.touches(&route.points, m.label_gap() * 0.8) {
+            if !self.touches(&route.points, m.label_gap() * 0.8 + m.separation(line)) {
                 break;
             }
             self.center = offset(self.center, normal, step);
@@ -655,7 +676,7 @@ impl Arrangement {
                     .labels
                     .iter()
                     .zip(sizes)
-                    .map(|(label, size)| Tag::new(route, label, label.at, *size, m))
+                    .map(|(label, size)| Tag::new(route, arrow.line, label, label.at, *size, m))
                     .collect()
             })
             .collect();
@@ -749,7 +770,10 @@ impl Arrangement {
             // Only a label centered on its own arrow interrupts it.
             if (other != index || label.side != Side::Center)
                 && rival.line != Line::None
-                && tag.touches(&route.points, m.size * 0.07)
+                && tag.touches(
+                    &route.points,
+                    m.size * 0.07 + m.separation(rival.line) + m.stroke / 2.,
+                )
             {
                 let parallel = [rival.from, rival.to].contains(&arrow.from)
                     && [rival.from, rival.to].contains(&arrow.to);
@@ -801,7 +825,8 @@ impl Arrangement {
                     }
                     let at = (label.at + step).clamp(0.08, 0.92);
                     let size = m.labels[index][k];
-                    self.tags[index][k] = Tag::new(&self.routes[index], label, at, size, m);
+                    self.tags[index][k] =
+                        Tag::new(&self.routes[index], arrow.line, label, at, size, m);
                     let count = collisions(self);
                     if count < best.0 {
                         best = (count, self.tags[index][k]);
