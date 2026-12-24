@@ -9,6 +9,7 @@ mod arrows;
 mod brackets;
 mod calculus;
 mod definitions;
+mod forcing;
 pub(super) mod greek;
 mod inequalities;
 mod integrals;
