@@ -1,0 +1,15 @@
+a5
+  before  dot points (18, 35)  rings (1, 2)  default replay 2 strokes, 21.338507 mm
+  after   dot points (18, 18)  rings (1, 1)  default replay 2 strokes, 20.443380 mm
+a4
+  before  dot points (55, 37)  rings (3, 2)  default replay 2 strokes, 40.265258 mm
+  after   dot points (55, 55)  rings (3, 3)  default replay 2 strokes, 42.058130 mm
+small
+  before  dot points (18, 35)  rings (1, 2)  default replay 2 strokes, 19.066641 mm
+  after   dot points (18, 18)  rings (1, 1)  default replay 2 strokes, 18.171270 mm
+control
+  before  dot points (64, 64)  rings (3, 3)  default replay 2 strokes, 52.007580 mm
+  after   dot points (64, 64)  rings (3, 3)  default replay 2 strokes, 52.008427 mm
+off-boundary
+  before  dot points (93, 93)  rings (4, 4)  default replay 2 strokes, 69.665609 mm
+  after   dot points (93, 93)  rings (4, 4)  default replay 2 strokes, 69.666052 mm

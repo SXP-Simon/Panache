@@ -1,0 +1,10 @@
+a5             left   0.45487398 mm / 1 rings / 18 points  ->  0.45491846 mm / 1 rings / 18 points
+a5             right  0.45503563 mm / 2 rings / 35 points  ->  0.45491921 mm / 1 rings / 18 points
+a4             left   0.74205769 mm / 3 rings / 55 points  ->  0.74201837 mm / 3 rings / 55 points
+a4             right  0.74196187 mm / 2 rings / 37 points  ->  0.74201998 mm / 3 rings / 55 points
+small          left   0.45496813 mm / 1 rings / 18 points  ->  0.45498023 mm / 1 rings / 18 points
+small          right  0.45503242 mm / 2 rings / 35 points  ->  0.45498150 mm / 1 rings / 18 points
+control        left   0.90004172 mm / 3 rings / 64 points  ->  0.89999960 mm / 3 rings / 64 points
+control        right  0.90007101 mm / 3 rings / 64 points  ->  0.90000419 mm / 3 rings / 64 points
+off-boundary   left   1.08898012 mm / 4 rings / 93 points  ->  1.08900030 mm / 4 rings / 93 points
+off-boundary   right  1.08904024 mm / 4 rings / 93 points  ->  1.08900265 mm / 4 rings / 93 points
