@@ -182,3 +182,43 @@ fn mixed_text_cells_and_rules_survive_page_selection_and_scaling() {
         assert_eq!(book["doc"]["pages"].as_array().unwrap().len(), 2);
     }
 }
+
+#[test]
+fn transparent_ink_does_not_turn_into_solid_wires() {
+    let cancel = Cancellation::default();
+    for fine in [false, true] {
+        let mut r = request(WIRE, fine);
+        r.params.ink_opacity = 1;
+        r.params.fill[3] = 1;
+        for mode in [Mode::Centerline, Mode::Hybrid] {
+            let err = writerstudio::generate(&r, opts(mode), &cancel, |_| Ok(()))
+                .err()
+                .expect("a line with fully rounded-away final alpha must be absent");
+            assert_eq!(err.code, "writerstudio_blank");
+        }
+    }
+}
+
+#[test]
+fn sampled_zero_concentration_does_not_turn_into_a_wire() {
+    let mut r = request(WIRE, false);
+    let p = &mut r.params;
+    p.width = Some(460);
+    p.height = Some(310);
+    p.left_margin = 75.;
+    p.top_margin = 100.;
+    p.bottom_margin = 80.;
+    p.font_size = 40.;
+    p.perturb_x_sigma = 0.;
+    p.perturb_y_sigma = 0.;
+    p.perturb_theta_sigma = 0.;
+    p.word_spacing_sigma = 0.;
+    p.ink_depth_sigma = 200.;
+    p.seed = 9;
+    for mode in [Mode::Centerline, Mode::Hybrid] {
+        let err = writerstudio::generate(&r, opts(mode), &Cancellation::default(), |_| Ok(()))
+            .err()
+            .expect("seed 9 produces no ink on the layered image");
+        assert_eq!(err.code, "writerstudio_blank");
+    }
+}

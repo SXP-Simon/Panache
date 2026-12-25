@@ -86,6 +86,8 @@ where
     tiles: Vec<fine_edit::Tile>,
     tile_area: usize,
     paths: Lines,
+    // Layer placement temporarily paints black. Retain the actual pen opacity.
+    original_ink: &'a Parameters,
     p: &'a Parameters,
     rng: ChaCha8Rng,
     cancel: &'a Cancellation,
@@ -264,7 +266,9 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>> Pages<'_,
                     self.ink_layer.as_mut().unwrap_or(&mut self.canvas),
                     &u.glyph.mask,
                     ink::RigidPlacement {
-                        capture: native.as_deref_mut().map(plotter::Capture::Page),
+                        capture: native
+                            .as_deref_mut()
+                            .map(|n| plotter::Capture::Page(n, self.original_ink)),
                         origin,
                         align_to_rulings: u.align_to_rulings,
                         protect_lines: u.is_native_diagram,
@@ -411,7 +415,12 @@ pub(crate) fn render_with_paths(
                     for mut tile in tiles {
                         let adjustment = edits.get(&tile.id).copied();
                         if tile.native.is_some()
-                            && paths.split_tile(&mut tile, adjustment, paper.dimensions())?
+                            && paths.split_tile(
+                                &mut tile,
+                                adjustment,
+                                paper.dimensions(),
+                                &r.params,
+                            )?
                         {
                             continue;
                         }
@@ -679,6 +688,7 @@ fn render_planes(
         tiles: Vec::new(),
         tile_area: 0,
         paths: Lines::default(),
+        original_ink: &r.params,
         p,
         rng: ChaCha8Rng::seed_from_u64(p.seed),
         cancel,
@@ -1021,6 +1031,7 @@ mod ruled_tests {
                 tiles: Vec::new(),
                 tile_area: 0,
                 paths: Lines::default(),
+                original_ink: &p,
                 p: &p,
                 rng: ChaCha8Rng::seed_from_u64(42),
                 cancel: &cancel,
