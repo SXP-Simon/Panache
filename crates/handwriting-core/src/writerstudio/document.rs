@@ -228,6 +228,7 @@ impl Book {
             .map(|(index, p)| {
                 json!({
                     "page": options.page.unwrap_or(index + 1),
+                    "stroke_kinds": p.strokes.iter().map(|s| s.kind.code()).collect::<String>(),
                     "native_strokes": p.native_strokes(),
                     "extra_strokes": p.extra_strokes(),
                     "pen_down_mm": p.travel_mm(),

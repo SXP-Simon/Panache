@@ -35,7 +35,9 @@ cargo run --locked -p handwriting-core --example writerstudio -- 0.png 148 page.
 
 在仓库根目录执行 `cargo run --locked -p handwriting-core --example writerstudio_book -- target/plotter-demo`。输出目录需尚未使用。用 WriterStudio 分别打开 `both.wsproj` 和 `second.wsproj`，对照第 2 页与同目录的透明原稿。请逐页检查行程并按机型换纸。多页工程本身不会控制自动进纸。
 
-单页文件保存 `doc.page` 和 `doc.objects`，多页文件保存 `doc.pages`。每个对象都使用绝对毫米坐标和单位变换。顶层 `metadata.panache` 记录选择的笔宽、补偿方式、源页码、每页路径数与落笔距离，供客户端查看。外部编辑器调整笔路后这些统计可能失效。
+单页文件保存 `doc.page` 和 `doc.objects`，多页文件保存 `doc.pages`。每个对象都使用绝对毫米坐标和单位变换。顶层 `metadata.panache` 记录选择的笔宽、补偿方式、源页码、每页路径数与落笔距离，供客户端查看。外部编辑器调整笔路或另存后，这些信息可能失效或丢失。
+
+在 Panache 生成的工程里，`metadata.panache.pages[i].stroke_kinds` 按**最终排列顺序**给每一笔一个字母。`N` 代表原生线条，`C` 代表从墨迹估算的中心线，`E` 代表为粗笔画追加的走线。例如 `NCE` 表示先走一笔原生线条，再走一笔中心线和一笔补线。这个标记只给预览使用，不改变 WriterStudio 对象、坐标或颜色。早期工程没有这项信息，仍可按普通墨色查看。
 
 文档生成接口使用 `writerstudio` JSON 选项。纸宽必填，页码从 1 开始，省略页码表示整稿。每页最多 25,000 条笔路、500,000 个点。整稿最多 200 页、60,000 条笔路、800,000 个点和 24 MiB，也受当前平台限制。指定空白页、超出范围或取消操作时不交付残缺工程。大稿可只选一页，或关闭补偿后重试。
 

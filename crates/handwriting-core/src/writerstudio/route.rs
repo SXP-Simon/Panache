@@ -111,6 +111,34 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::writerstudio::Kind;
+
+    #[test]
+    fn source_tags_follow_geometry_after_reordering() {
+        let mut page = Project {
+            width_mm: 100.,
+            height_mm: 50.,
+            strokes: [
+                (80., Kind::Centerline),
+                (10., Kind::Native),
+                (40., Kind::Extra),
+            ]
+            .map(|(x, kind)| Stroke {
+                pts: vec![[x, 45.], [x + 1., 45.]],
+                closed: false,
+                kind,
+            })
+            .into(),
+        };
+        page.arrange(&Cancellation::default()).unwrap();
+        assert_eq!(
+            page.strokes
+                .iter()
+                .map(|s| (s.pts[0][0], s.kind.code()))
+                .collect::<Vec<_>>(),
+            [(10., 'N'), (40., 'E'), (80., 'C')]
+        );
+    }
 
     #[test]
     fn nearby_endpoints_stay_in_relative_order_across_bins_and_chains() {
@@ -118,6 +146,7 @@ mod tests {
             [(1., 1.2), (60., 61.), (1.51, 5.), (1.39, 1.4), (2., 3.)].map(|(a, b)| Stroke {
                 pts: vec![[a, 1.], [b, 1.]],
                 closed: false,
+                kind: Kind::Centerline,
             });
         let sets = groups(&strokes, &Cancellation::default()).unwrap();
         assert_eq!(sets, vec![vec![0, 2, 3], vec![1], vec![4]]);

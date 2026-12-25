@@ -192,7 +192,11 @@ impl Project {
                             {
                                 return Err(over_limit("补偿后笔路过多，请关闭粗细补偿"));
                             }
-                            extra.push(Stroke { pts, closed: false });
+                            extra.push(Stroke {
+                                pts,
+                                closed: false,
+                                kind: super::Kind::Extra,
+                            });
                         }
                         span.clear();
                         length = 0.;
@@ -205,7 +209,6 @@ impl Project {
                 }
             }
         }
-        self.extra = extra.len();
         self.strokes.extend(extra);
         Ok(())
     }
