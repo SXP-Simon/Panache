@@ -199,7 +199,9 @@ cargo run --locked -p handwriting-core --example writerstudio -- 0.png 148 bold.
 
 ## 实现与验证
 
-[导出模块](../crates/handwriting-core/src/writerstudio.rs) 按本页最大透明度通道值的三分之一划分墨迹，通过 Guo–Hall 细化提取骨架，沿相连像素追踪，在交叉处优先直行。不会跨空隙接笔。孤立墨点用像素内部的短笔画保留。分段平滑和简化保留分支接点，减少发给控制器的短线。
+[导出模块](../crates/handwriting-core/src/writerstudio.rs) 通常以本页最大不透明度（Alpha）的三分之一作为识别门槛。整体笔画调细时，渲染器仍会给细线保留一部分墨量。直接从稿件导出时，以这部分墨量限制门槛，避免同页深色接点让整行细字消失。透明 PNG 没有笔画粗细参数，仍用整页门槛。
+
+用 Guo–Hall 细化提取骨架，沿相连像素追踪，在交叉处优先直行。不会跨空隙接笔。孤立墨点用像素内部的短笔画保留。分段平滑和简化保留分支接点，减少发给控制器的短线。
 
 毫米坐标来自像素中心。Panache 左上角向下的纵坐标转换为 WriterStudio 左下角向上的纵坐标。分页、字体和纸张效果均在这一步之前由 Panache 处理。输出直接使用 [WriterStudio v1 工程格式](https://github.com/ZhengXieGang/WriterStudio/blob/ee21135c0331f4e16e9bae692ef7800e0b74e5f7/writerstudio/project.py)，无外部文件引用。普通字体的路径来自最终墨迹。若要保留书写者真实笔顺，需要像 [#139](https://github.com/SXP-Simon/Panache/pull/139) 那样在输入时就记录笔路。
 

@@ -71,6 +71,35 @@ fn edit(id: u32) -> Adjustment {
 }
 
 #[test]
+fn thinned_grid_text_and_wires_survive_a_dark_junction() {
+    let source = format!(
+        r"ABCD
+{WIRE}
+⟦ AA | B ; ── ; 3 | 9 ⟧
+\begin{{circuitikz}}\draw (0,0) -- (3,0); \draw (1.5,-1) -- (1.5,1); \draw (1.5,0) node[circ]{{}}; \end{{circuitikz}}
+⟦ cancel: xyz ⟧"
+    );
+    for fine in [false, true] {
+        let mut r = request(&source, fine);
+        for mode in [Mode::Centerline, Mode::Hybrid] {
+            r.params.ink_thickness = 0.;
+            let baseline = project(&r, opts(mode));
+            let length = |p: &Value| {
+                p["metadata"]["panache"]["pages"][0]["pen_down_mm"]
+                    .as_f64()
+                    .unwrap()
+            };
+            for strength in [-1., -2.] {
+                r.params.ink_thickness = strength;
+                let thin = project(&r, opts(mode));
+                assert!(length(&thin) > length(&baseline) * 0.9);
+                assert_eq!(native(&thin), native(&baseline));
+            }
+        }
+    }
+}
+
+#[test]
 fn an_all_native_page_needs_neither_raster_ink_nor_extra_passes() {
     for fine in [false, true] {
         let r = request(WIRE, fine);

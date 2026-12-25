@@ -105,7 +105,7 @@ pub fn trace_with_pen(
     pen: Pen,
     cancel: &Cancellation,
 ) -> Result<Project> {
-    trace_page(ink, width_mm, pen, Default::default(), cancel)
+    trace_page(ink, width_mm, pen, Default::default(), 255, cancel)
 }
 
 // Native pen strokes never enter the skeleton mask. This keeps printed labels
@@ -115,6 +115,7 @@ fn trace_page(
     width_mm: f64,
     pen: Pen,
     native: crate::render::plotter::Lines,
+    trace_peak: u8,
     cancel: &Cancellation,
 ) -> Result<Project> {
     cancel.check()?;
@@ -137,7 +138,7 @@ fn trace_page(
         strokes: vec![],
     };
     if (native.strokes.is_empty() && native.dots.is_empty()) || ink.pixels().any(|p| p[3] > 0) {
-        let mut grid = Grid::new(ink, cancel)?;
+        let mut grid = Grid::new(ink, trace_peak, cancel)?;
         grid.thin(cancel)?;
         grid.paths(scale, &mut project, cancel)?;
         drop(grid);
@@ -189,7 +190,7 @@ struct Grid {
 }
 
 impl Grid {
-    fn new(ink: &RgbaImage, cancel: &Cancellation) -> Result<Self> {
+    fn new(ink: &RgbaImage, trace_peak: u8, cancel: &Cancellation) -> Result<Self> {
         let stride = ink.width() as usize + 2;
         let s = stride as isize;
         let mut pixels = vec![0; stride * (ink.height() as usize + 2)];
@@ -198,7 +199,9 @@ impl Grid {
         if peak == 0 {
             return Err(Error::new("writerstudio_blank", "本页没有可书写的墨迹"));
         }
-        let threshold = peak.div_ceil(3);
+        // Erosion leaves a lighter copy of thin branches next to dark joins.
+        // Only lower the tracing cutoff. Width passes still see original alpha.
+        let threshold = peak.min(trace_peak).div_ceil(3).max(1);
         for (y, row) in ink.rows().enumerate() {
             cancel.check()?;
             for (x, pixel) in row.enumerate() {
