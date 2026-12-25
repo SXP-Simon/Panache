@@ -89,6 +89,19 @@ pub(crate) fn enabled(p: &Parameters) -> bool {
                 && (p.ink_thickness >= 0. || (p.ink_softness == 0. && trace_peak(p) > 0))))
 }
 
+// The 10 mm minimum sides and 20 MP cap give >2.23 µm per pixel.
+// A line that vanishes at WriterStudio's 1 µm step (plus up to 0.1 µm
+// project rounding) must stay within half a pixel of its first point.
+// Check just those taps against the full mask, before splitting residual ink.
+fn taps_visible(ink: &NativeInk, visible: impl Fn(f32, f32) -> bool) -> bool {
+    ink.paths.iter().all(|path| {
+        let (x, y) = path[0];
+        path.iter()
+            .any(|&(u, v)| (x - u).abs().max((y - v).abs()) >= 0.5)
+            || visible(x.round(), y.round())
+    })
+}
+
 /// The regular page paints residual ink immediately. Fine editing must first
 /// retain a *full* tile for bounding, line clearance and saved adjustments.
 pub(super) enum Capture<'a> {
@@ -128,19 +141,34 @@ impl Capture<'_> {
         !ink.is_empty()
     }
 
-    // A line can be drawn with zero concentration even when the global
-    // alpha is positive. Use the actual peak of the transformed full mask.
+    fn page_alpha(p: &Parameters, shade: u8, coverage: u8) -> u8 {
+        if p.ink_layers {
+            let sample = ink_effects::concentration(shade, coverage);
+            ink_effects::layer_alpha(retained(sample, p.ink_thickness), p)
+        } else {
+            ((u16::from(p.fill[3]) * u16::from(coverage) + 127) / 255) as u8
+        }
+    }
+
+    // A bright rule does not prove that a neighbouring tap survived.
+    // When unsure, keep this glyph on its original raster path.
+    pub(super) fn check_taps(&mut self, shade: u8, at: impl Fn(f32, f32) -> u8) -> bool {
+        if let Self::Page(n, p) = self
+            && !taps_visible(n, |x, y| {
+                (!p.ink_layers || p.ink_softness == 0.) && Self::page_alpha(p, shade, at(x, y)) > 0
+            })
+        {
+            n.clear();
+            return false;
+        }
+        true
+    }
+
     pub(super) fn finish(self, shade: u8, peak: u8) {
-        if let Self::Page(n, p) = self {
-            let alpha = if p.ink_layers {
-                let sample = ink_effects::concentration(shade, peak);
-                ink_effects::layer_alpha(retained(sample, p.ink_thickness), p)
-            } else {
-                ((u16::from(p.fill[3]) * u16::from(peak) + 127) / 255) as u8
-            };
-            if alpha == 0 {
-                n.clear();
-            }
+        if let Self::Page(n, p) = self
+            && Self::page_alpha(p, shade, peak) == 0
+        {
+            n.clear();
         }
     }
 
@@ -201,18 +229,19 @@ impl Lines {
         let thickness = p.ink_thickness + edit.map_or(0., |e| f64::from(e.thickness) / 10.);
         let opacity = edit.map_or(100, |e| u16::from(e.opacity));
         let soft = p.ink_softness + edit.map_or(0., |e| f64::from(e.softness) / 10.);
+        // Match both integer alpha multipliers in fine_edit::paint.
+        let visible = |a| {
+            let sample = if thickness < 0. {
+                retained(a, thickness)
+            } else {
+                a
+            };
+            u16::from(ink_effects::layer_alpha(sample, p)) * opacity >= 50
+        };
         if ink.is_empty()
             || (soft > 0. && (thickness < 0. || opacity < 100))
             || edit.is_some_and(|e| e.warp.is_some() || e.hides_ink() || e.opacity_ramp.is_some())
-            || !tile.mask.as_raw().iter().any(|&a| {
-                // Match both integer alpha multipliers in fine_edit::paint.
-                let sample = if thickness < 0. {
-                    retained(a, thickness)
-                } else {
-                    a
-                };
-                u16::from(ink_effects::layer_alpha(sample, p)) * opacity >= 50
-            })
+            || !tile.mask.as_raw().iter().copied().any(visible)
         {
             return Ok(false);
         }
@@ -236,6 +265,19 @@ impl Lines {
         {
             return Ok(false);
         }
+        // Resampling can erase one tiny tap while leaving the tile nonempty.
+        // In that case let the regular fine editor paint the complete tile.
+        if !taps_visible(&ink, |u, v| {
+            scale == 1.
+                && sin == 0.
+                && soft <= 0.
+                && tile
+                    .mask
+                    .get_pixel_checked((u as i32 - x as i32) as u32, (v as i32 - y as i32) as u32)
+                    .is_some_and(|a| visible(a[0]))
+        }) {
+            return Ok(false);
+        }
         let residual = ink.residual.take();
         self.append(*ink)?;
         if let Some(mask) = residual {
@@ -250,6 +292,30 @@ impl Lines {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_visible_rule_cannot_vouch_for_an_invisible_tap() {
+        let p = Parameters {
+            ink_layers: false,
+            fill: [0, 0, 0, 1],
+            ..Default::default()
+        };
+        for alpha in [0, 127, 128, 255] {
+            let mut ink = NativeInk {
+                paths: vec![vec![(0., 0.), (4., 0.)], vec![(2.1, 2.), (2.11, 2.)]],
+                ..Default::default()
+            };
+            let mut capture = Capture::Page(&mut ink, &p);
+            assert_eq!(
+                capture.check_taps(0, |x, y| {
+                    assert_eq!((x, y), (2., 2.));
+                    alpha
+                }),
+                alpha >= 128
+            );
+            assert_eq!(ink.is_empty(), alpha < 128);
+        }
+    }
 
     #[test]
     fn only_the_pages_that_use_thinned_glyphs_get_the_hint() {

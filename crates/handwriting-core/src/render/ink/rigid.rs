@@ -120,7 +120,7 @@ pub(in crate::render) fn paint_math_unit(
     let mut capture = capture;
     let mut peak = 0;
     if let Some(rec) = capture.as_mut()
-        && !rec.transform(
+        && (!rec.transform(
             |(x, y)| {
                 let (u, v) = (x - ink.cx, y - ink.cy);
                 (
@@ -129,7 +129,12 @@ pub(in crate::render) fn paint_math_unit(
                 )
             },
             [left as f32, top as f32, right as f32, bottom as f32],
-        )
+        ) || !rec.check_taps(ink.fill[0], |x, y| {
+            let (rx, ry) = (x - offset_x - ink.cx, y - offset_y - ink.cy);
+            let sx = rx * cos - ry * sin + ink.cx;
+            let sy = rx * sin + ry * cos + ink.cy;
+            coverage::sample_coverage(mask, sx.into(), sy.into())
+        }))
     {
         capture = None;
     }

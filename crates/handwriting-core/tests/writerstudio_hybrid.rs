@@ -71,6 +71,34 @@ fn edit(id: u32) -> Adjustment {
 }
 
 #[test]
+fn division_taps_survive_project_and_default_machine_rounding() {
+    let mut r = request("⟦ ÷ | ÷ ; ── ; ÷ | ÷ ⟧", false);
+    r.params.math_writing_style = handwriting_core::MathWritingStyle::Loose;
+    r.params.top_margin = 42.;
+    r.params.font_size = 1.;
+    r.params.perturb_x_sigma = 0.;
+    r.params.perturb_y_sigma = 0.;
+    r.params.perturb_theta_sigma = 0.;
+    let mut options = opts(Mode::Hybrid);
+    options.width_mm = 10.;
+    for side in [344, 2000] {
+        r.params.width = Some(side);
+        r.params.height = Some(side);
+        let doc = project(&r, options);
+        assert_eq!(native(&doc), 18); // Six grid lines and four three-stroke signs.
+        for stroke in strokes(&doc) {
+            let mut pts = stroke["pts"].as_array().unwrap().iter().map(|p| {
+                let x = p[0].as_f64().unwrap();
+                let y = 10. - p[1].as_f64().unwrap();
+                format!("{x:.3},{y:.3}")
+            });
+            let first = pts.next().unwrap();
+            assert!(pts.any(|p| p != first), "{side} px: {stroke}");
+        }
+    }
+}
+
+#[test]
 fn thinned_grid_text_and_wires_survive_a_dark_junction() {
     let source = format!(
         r"ABCD
