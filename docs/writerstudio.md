@@ -47,6 +47,22 @@ cargo run --locked -p handwriting-core --example writerstudio -- 0.png 148 page.
 
 文档生成接口使用 `writerstudio` JSON 选项。纸宽必填，页码从 1 开始，省略页码表示整稿。每页最多 25,000 条笔路、500,000 个点。整稿最多 200 页、60,000 条笔路、800,000 个点和 24 MiB，也受当前平台限制。指定空白页、超出范围或取消操作时不交付残缺工程。大稿可只选一页，或关闭补偿后重试。
 
+### 用 WriterStudio 离线核对导出结果
+
+这一步供开发者和希望比对笔路的用户选用。Panache 日常导出不依赖 Python。准备 Python 3.10 以上、`fontTools>=4.40` 和可信的 [WriterStudio 0.4.5 源码](https://github.com/ZhengXieGang/WriterStudio/tree/ee21135c0331f4e16e9bae692ef7800e0b74e5f7)。使用上面生成的样稿，在 Panache 根目录运行以下命令，把 `/path/to/WriterStudio` 换成包含 `writerstudio/` 的源码根目录。
+
+```sh
+PYTHONPATH=/path/to/WriterStudio python3 -B scripts/check-writerstudio.py \
+  target/plotter-demo/both.wsproj --selected target/plotter-demo/second.wsproj
+```
+
+- 只检查一份工程时省略 `--selected`。跨节导出时，单页记录的是节内页码。如果第 2 节第 1 页对应整稿第 3 页，加上 `--book-page 3` 指明对应关系。
+- 只用自己生成的 Panache 静态工程。检查器限制文件大小和字段，拒绝参考图、动态对象、机器配置等内容。仅凭结构无法证明来源。
+- 脚本在临时目录里用 WriterStudio 打开、另存并重载副本。先关闭优化及斜抬落笔，逐点核对从左下到左上的换算。再用默认设置回放，核对落笔次数、长度和边界。指定单页后还会比对整稿对应页的笔画和默认输出。失败时退出码非零。
+- 输出的「工程」是源笔画数，「默认回放」是处理相近端点后的落笔次数。指令只在内存里生成和解析，不写入原件所在目录，不连接设备。实物笔宽和可达范围还要单独核实。
+
+同一环境下运行 `PYTHONPATH=/path/to/WriterStudio python3 -B scripts/tests/test_writerstudio.py` 可检查页码、坐标和异常输入处理。
+
 ### 桌面、Web 和移动端怎样申请工程
 
 桌面与 Web 通过 HTTP 读取 `/api/version`，移动端通过 C ABI 的 `version` 操作读取同一份能力声明。只有 `capabilities.writerstudio` 为 `true` 时才启用导出。旧服务可能忽略未知字段，不能靠版本号或文件扩展名推断支持。
