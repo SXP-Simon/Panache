@@ -384,7 +384,7 @@ impl Seek for BudgetWriter<'_> {
     }
 }
 
-/// Keep the single-page plotter handoff separate from print/review formats.
+/// Keep the plotter handoff separate from print/review formats.
 #[derive(Clone, Copy)]
 pub enum Artifact {
     Print(Format),

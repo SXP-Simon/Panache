@@ -225,6 +225,18 @@ fn tool_result(out: Result<CallToolResult>) -> CallToolResult {
     })
 }
 
+fn export_progress(ctx: &RequestContext<RoleServer>) -> impl Fn(usize) + use<> {
+    let progress_token = ctx.meta.get_progress_token();
+    let peer = ctx.peer.clone();
+    move |pages| {
+        if let Some(token) = &progress_token {
+            let update = rmcp::model::ProgressNotificationParam::new(token.clone(), pages as f64)
+                .with_message(format!("{pages} pages rendered"));
+            let _ = tokio::runtime::Handle::current().block_on(peer.notify_progress(update));
+        }
+    }
+}
+
 struct CancelOnDrop(Cancellation);
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
@@ -891,16 +903,17 @@ impl Panache {
     }
 
     #[tool(
-        description = "Experimental offline plotter export. Convert one rendered page to a local WriterStudio .wsproj with static estimated ink centerlines. Specify full paper width in millimetres. No paper image, font files, machine settings or machine control. Inspect dots, gaps, travel and pen width in WriterStudio before use. Does not reproduce pen pressure or original stroke order."
+        description = "Export a page or all_pages to a local WriterStudio .wsproj. Hybrid retains native paths and estimates other centerlines. No paper, fonts or machine control. Check pen width, dots and travel before use. Pressure and stroke order are approximate."
     )]
     async fn export_writerstudio(
         &self,
         Parameters(input): Parameters<WriterStudio>,
         ctx: RequestContext<RoleServer>,
     ) -> CallToolResult {
+        let progress = export_progress(&ctx);
         tool_result(
             self.render(ctx, move |state, engine, cancel| {
-                writerstudio::export(state, engine, cancel, input)
+                writerstudio::export(state, engine, cancel, input, progress)
             })
             .await,
         )
@@ -914,8 +927,7 @@ impl Panache {
         Parameters(input): Parameters<Export>,
         ctx: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        let progress_token = ctx.meta.get_progress_token();
-        let peer = ctx.peer.clone();
+        let progress = export_progress(&ctx);
         let result = self.render(ctx, move |state, engine, cancel| {
             let format = input.format.unwrap_or_default();
             let finish = engine::export_blur::finish(input.export_blur_px, input.export_blur_gradient)?;
@@ -980,11 +992,7 @@ impl Panache {
                         }
                         None => unreviewed.push(json!({"section":section,"page":page})),
                     }
-                    if let Some(token) = &progress_token {
-                        let update = rmcp::model::ProgressNotificationParam::new(token.clone(), pages as f64)
-                            .with_message(format!("{pages} pages rendered"));
-                        let _ = tokio::runtime::Handle::current().block_on(peer.notify_progress(update));
-                    }
+                    progress(pages);
                 })?;
                 let delivery = input.rsi_task_id.as_deref().map(|task_id| storage::RsiDelivery {
                     task_id,

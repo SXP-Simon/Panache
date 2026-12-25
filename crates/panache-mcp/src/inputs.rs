@@ -624,20 +624,36 @@ mod seed_schema_tests {
     }
 }
 
+fn default_pen_mm() -> f64 {
+    handwriting_core::writerstudio::Pen::default().diameter_mm
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WriterStudio {
     pub draft_id: String,
-    /// Defaults to the latest draft revision.
+    /// Omit for latest.
     pub revision: Option<u32>,
-    /// Section number, starting at 1. Default 1.
+    /// Default 1, or all sections with all_pages.
+    #[schemars(range(min = 1))]
     pub section: Option<u32>,
-    /// Page within that section, starting at 1. Default 1.
+    /// Within section, default 1. Omit with all_pages.
+    #[schemars(range(min = 1))]
     pub page: Option<usize>,
-    /// Physical width of the full sheet including margins. Height follows the canvas aspect ratio.
+    #[serde(default)]
+    pub all_pages: bool,
+    /// Full sheet width including margins. Height scales to match.
     #[schemars(range(min = 10, max = 1000))]
     pub width_mm: f64,
-    /// Request the .wsproj as an embedded resource when it fits the delivery budget.
+    /// Measured pen line width.
+    #[serde(default = "default_pen_mm")]
+    #[schemars(range(min = 0.1, max = 2))]
+    pub pen_mm: f64,
+    #[serde(default)]
+    pub mode: handwriting_core::writerstudio::Mode,
+    #[serde(default)]
+    pub compensation: handwriting_core::writerstudio::Compensation,
+    /// Embed files up to 512 KiB.
     #[serde(default)]
     pub include_file: bool,
 }

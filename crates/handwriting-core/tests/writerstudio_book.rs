@@ -186,3 +186,33 @@ fn page_failures_are_actionable_without_parsing_translated_messages() {
     let error = writerstudio::trace(&oversize, 148., &cancel).err().unwrap();
     assert_eq!(error.code, "writerstudio_limit");
 }
+
+#[test]
+fn only_complete_sections_with_matching_pen_settings_can_be_joined() {
+    let r = request(None);
+    let base = r.params.writerstudio.unwrap();
+    let cancel = Cancellation::default();
+    let section = |options| writerstudio::generate(&r, options, &cancel, |_| Ok(())).unwrap();
+    let mut joined = section(base);
+    let mut selected = base;
+    selected.page = Some(2);
+    assert!(joined.append(section(selected)).is_err());
+    let mut changed = base;
+    changed.pen_mm = 0.45;
+    assert!(joined.append(section(changed)).is_err());
+    assert_eq!(joined.pages().len(), 2);
+
+    joined.append(section(base)).unwrap();
+    let mut bytes = vec![];
+    joined.write(&mut bytes, &cancel).unwrap();
+    let project: Value = serde_json::from_slice(&bytes).unwrap();
+    let pages = project["doc"]["pages"].as_array().unwrap();
+    let stats = project["metadata"]["panache"]["pages"].as_array().unwrap();
+    assert_eq!(pages.len(), 4);
+    assert_eq!(stats.len(), 4);
+    for i in 0..4 {
+        assert_eq!(pages[i]["objects"], pages[i % 2]["objects"]);
+        assert_eq!(pages[i]["id"], format!("panache-{}", i + 1));
+        assert_eq!(stats[i]["page"], i + 1);
+    }
+}

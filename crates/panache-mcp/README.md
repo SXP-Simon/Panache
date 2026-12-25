@@ -178,7 +178,7 @@ cargo build --locked --release -p panache-mcp
 | `list_drafts` | 找回本地稿件和最新版本。每批 20 条，可传 `offset`。 |
 | `read_section` | `summary` 取版本、长度和样式；默认 `excerpt` 隐去正文中已识别的内嵌图片数据；`source` 读取精确 Markdown 或导入后的文本。后两种视图按字符分页，默认 1000 字，单次最多 4000 字。 |
 | `preview_handwriting` | 默认返回首页 PNG。用 `section`、`page` 查看指定节中的一页，两者从 1 开始。 |
-| `export_writerstudio` | 实验性单页导出。提供稿件和整页宽度（毫米），得到离线写字机工程。见[排版与实物笔宽](../../docs/writerstudio.md)。 |
+| `export_writerstudio` | 提供稿件和整页宽度（毫米），把一页、一节或整份稿件导出为[离线写字机工程](#导出-writerstudio-工程)。 |
 | `export_handwriting` | 按节顺序导出整份稿件，返回绝对路径、版本和实际页数。格式可选 `pdf` 或 `zip`，ZIP 从 `0.png` 开始编号。导出结果的 `review.unreviewed_pages` 按打印顺序列出缺少整页复盘的 `section`、`page`。只要求导出并列出缺单页时，直接转述回执。用户要求补验时，再按导出的版本和坐标调用 `preview_handwriting(view="review")` 建单。PDF 的 `review.pdf_pixels` 和 ZIP 的 `review.zip_pixels` 都与该版各页最近一次整页检查单比对：`pages_matching_latest_review` 计相同页数，`different_pages` 列出像素不同的节内页码，`reviewed_pages_without_digest` 计有单但无摘要的页数。无单的页不参与比对。PDF 含底纸，若检查单来自透明预览，回执会标明 `not_compared_transparent_preview`。 上传底纸仍含透明像素的页会列入 `not_compared_translucent_pages`，因为 PDF 无法保留其透明度。像素匹配只说明成品与检查单中的图像一致。 |
 | `describe_controls` | 调参时可将参数直接放在 `changes` 内，也可写成 `{"changes":{"variation":{"perturb_theta_sigma":0.07}}}`。传 `{}` 列出参数组；只传 `group` 查看参数、单位、范围和枚举值。传 `group` 和 `draft_id` 读取当前保存版的实际值，另带 `revision` 可查指定版。行距和页面几何查 `layout`；底纸参考线校准不在该组。 |
 | `tune_handwriting` | 可在原稿上更新参考线、导入本机字体，并一次提交多项全稿参数，如 `{"ink_opacity":85,"word_spacing":2}`。`null` 恢复建稿时的设置。 |
@@ -224,7 +224,30 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 
 整稿上限为整理后 10 万字、200 页。完整导出只在调用导出工具时执行；客户端可以取消，提供进度令牌时可看到已完成页数。ZIP 逐页写盘，PDF 在内存中组装压缩页面后写盘。结果成功后才移入 `exports/`。稿件及历史持续保存在 `PANACHE_MCP_HOME`；Windows 默认是 `%LOCALAPPDATA%/Panache/mcp`，其他系统默认是 `$XDG_DATA_HOME/Panache/mcp` 或 `~/.local/share/Panache/mcp`。
 
-想在聊天里拿到文件时，能处理 MCP 内嵌文件的客户端可在导出时传 `include_file=true`，把收到的 PDF 或 ZIP 作为附件显示给用户。512 KiB 以内的完整文件可以随回复传送。更大的文件仍在运行 Panache 的电脑上；两端共用磁盘时可直接打开返回的路径。聊天客户端给出用户可打开的下载链接时，直接把原链接交给用户；确认已展示附件但没有链接时，告诉用户在聊天附件中取件。`file_transfer.status=included` 表示工具回复带有文件内容。纯文字窗口或尚无客户端确认时，说明文件已导出，并按本机路径给出取件位置；这个路径和内嵌资源 URI 都不能当作下载链接。
+想在聊天里拿到文件时，能处理 MCP 内嵌文件的客户端可在导出时传 `include_file=true`，把收到的 PDF、ZIP 或 `.wsproj` 作为附件显示给用户。512 KiB 以内的完整文件可以随回复传送。更大的文件仍在运行 Panache 的电脑上，两端共用磁盘时可直接打开返回的路径。聊天客户端给出用户可打开的下载链接时，直接把原链接交给用户。确认已展示附件但没有链接时，告诉用户在聊天附件中取件。`file_transfer.status=included` 表示工具回复带有文件内容。纯文字窗口或尚无客户端确认时，说明文件已导出，并按本机路径给出取件位置。这个路径和内嵌资源 URI 都不能当作下载链接。
+
+## 导出 WriterStudio 工程
+
+`export_writerstudio` 是实验性离线导出工具。必填 `draft_id` 和含页边距的整页纸宽 `width_mm`，纸高按原画布比例换算，宽高均须在 10–1000 毫米内。省略 `revision` 时取调用开始时的最新版。整份工程使用同一版正文、版式、种子和逐字调整。工具会隐藏底纸，无需修改透明背景设置。透视照片请先换成平面稿。
+
+| 要导出的范围 | 在必填项之外传入 |
+| --- | --- |
+| 第 1 节第 1 页 | 无需额外参数 |
+| 第 2 节第 3 页 | `"section":2,"page":3`，节号和节内页码从 1 开始 |
+| 第 2 节全部页面 | `"section":2,"all_pages":true` |
+| 整份稿件 | `"all_pages":true`，省略 `section` 和 `page` |
+
+`all_pages=true` 时不能传 `page`。以下示例将第 4 版的所有节合成一个工程，按实测 0.35 毫米的笔宽，为较粗的笔画少量补线。
+
+```json
+{"draft_id":"稿件 ID","revision":4,"width_mm":148,"all_pages":true,"mode":"hybrid","pen_mm":0.35,"compensation":"light","include_file":true}
+```
+
+- `mode` 默认 `hybrid`，沿用手绘格线、导线等已有笔路，其余墨迹估算中心线。选择 `centerline` 可全部按墨迹提取中心线。
+- `pen_mm` 是实测落纸线宽，默认 0.35 毫米，范围 0.1–2 毫米。`compensation` 可选 `off`（默认）、`light` 或 `full`，只在较宽的中心线笔画旁补线。
+- 回执的 `pages` 是实际页数，`source_pages` 按工程页序列出原稿的 `section` 和 `page`。`requested_mode` 记录所选模式，没有原生笔路时 `mode` 沿用 `estimated_centerlines`。总笔路数 `strokes` 包含原生笔路 `native_strokes` 和补线 `extra_strokes`。`pen_down_mm` 为 WriterStudio 优化前的落笔总长，不含空程。
+
+整稿最多 200 页、60,000 条笔路、800,000 个点和 24 MiB。遇到空白页、超限或取消时不会交付残稿。可改选单页或关闭补偿后重试。导出不改稿、不登记 RSI 交付，也不连接设备。请在 WriterStudio 逐页核对纸张、标点、交点和行程，先在废纸上试写。详见[排版与实物笔宽](../../docs/writerstudio.md)。
 
 ## 容量与清理
 
@@ -240,7 +263,7 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 
 容量不足时可继续读取稿件、比较历史和查询用量。查询不会改变稿件。导出、导入大文件和执行清理共用同一数据目录的跨进程锁；遇到 busy 可在当前操作结束后重试。
 
-1. 用 `plan_cleanup(draft_id=…)` 只读预览。每页最多 50 条登记，可用 `next_after_id` 继续。成功交付的 PDF/ZIP 列出版本、文件名与字节数，交付路径可能仍有人引用。旧版未登记文件计入目录用量。
+1. 用 `plan_cleanup(draft_id=…)` 只读预览。每页最多 50 条登记，可用 `next_after_id` 继续。成功交付的 PDF、ZIP 和 `.wsproj` 列出版本、文件名与字节数，交付路径可能仍有人引用。旧版未登记文件计入目录用量。
 2. 只有 `abandoned_temp` 可以交给 `apply_cleanup(plan_id=…, candidate_ids=[…])`。计划限当前服务进程，五分钟有效。工具在执行时复核登记、文件身份、修改时间、大小和任务锁，返回实际移除的文件长度及跳过原因。
 3. 若用户要求的释放量大于可安全清理的字节数，报告差额。成功交付的导出、来源不明的文件、正文、历史、纸张、字体和复盘评语均受保护。低磁盘空间不会触发自动淘汰。需要删除已交付成品时，由用户按报告中的具体文件自行处理。
 
@@ -400,10 +423,15 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 uv run --script crates/panache-mcp/tests/smoke.py target/release/panache-mcp --out output/pdf
 ```
 
-用同一张实验记录表核对手绘开关、历史版本和 ZIP 原图。可加 `--baseline <旧版可执行文件>` 对比默认输出。
+验证 WriterStudio 的跨节分页、单页回放、笔宽补偿、附件和导出限制。
 
 ```sh
 uv run --script crates/panache-mcp/tests/writerstudio_export.py target/release/panache-mcp
+```
+
+用同一张实验记录表核对手绘开关、历史版本和 ZIP 原图。可加 `--baseline <旧版可执行文件>` 对比默认输出。
+
+```sh
 uv run --script crates/panache-mcp/tests/hand_drawn_tables.py target/release/panache-mcp --output output/tables
 ```
 
