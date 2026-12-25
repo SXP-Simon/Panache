@@ -1,0 +1,25 @@
+opacity0 original PNG unchanged
+  H before  strokes  26  native  3  project  130.284 mm  replay  14 strokes   130.377 mm
+  H after   strokes  26  native  3  project  130.284 mm  replay  14 strokes   130.377 mm
+  C before  strokes  25  native  0  project  121.390 mm  replay  13 strokes   121.483 mm
+  C after   strokes  25  native  0  project  121.390 mm  replay  13 strokes   121.483 mm
+opacity20 original PNG unchanged
+  H before  strokes  26  native  3  project  130.284 mm  replay  14 strokes   130.377 mm
+  H after   strokes  27  native  4  project  178.706 mm  replay  15 strokes   178.799 mm
+  C before  strokes  25  native  0  project  121.390 mm  replay  13 strokes   121.483 mm
+  C after   strokes  26  native  0  project  169.655 mm  replay  14 strokes   169.748 mm
+opacity35 original PNG unchanged
+  H before  strokes  26  native  3  project  130.284 mm  replay  14 strokes   130.377 mm
+  H after   strokes  27  native  4  project  178.706 mm  replay  15 strokes   178.799 mm
+  C before  strokes  25  native  0  project  121.390 mm  replay  13 strokes   121.483 mm
+  C after   strokes  26  native  0  project  169.655 mm  replay  14 strokes   169.748 mm
+opacity55 original PNG unchanged
+  H before  strokes  27  native  3  project  179.021 mm  replay  15 strokes   179.114 mm
+  H after   strokes  27  native  4  project  178.706 mm  replay  15 strokes   178.799 mm
+  C before  strokes  26  native  0  project  170.127 mm  replay  14 strokes   170.220 mm
+  C after   strokes  26  native  0  project  169.655 mm  replay  14 strokes   169.748 mm
+opacity100 original PNG unchanged
+  H before  strokes  27  native  4  project  178.706 mm  replay  15 strokes   178.799 mm
+  H after   strokes  27  native  4  project  178.706 mm  replay  15 strokes   178.799 mm
+  C before  strokes  26  native  0  project  169.655 mm  replay  14 strokes   169.748 mm
+  C after   strokes  26  native  0  project  169.655 mm  replay  14 strokes   169.748 mm
