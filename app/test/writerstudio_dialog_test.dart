@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -452,6 +453,66 @@ void main() {
       },
     );
   }
+
+  testWidgets('retain the inspected page across wide and narrow layouts', (
+    t,
+  ) async {
+    final w = await _open(
+      t,
+      size: const Size(1440, 960),
+      configure: (w) => w.buildFile = _taggedBytes,
+    );
+    await _tap(t, 'plot-range-true');
+    await _tap(t, 'plot-refresh');
+    await _tap(t, 'plot-next');
+    await _tap(t, 'plot-zoom-in');
+    await _tap(t, 'plot-travel');
+    await _tap(t, 'plot-kinds');
+
+    final canvas = _key('plot-canvas');
+    Offset inspectedMm() {
+      final size = t.getSize(canvas);
+      final center = size.center(Offset.zero);
+      final transform = t
+          .widget<InteractiveViewer>(canvas)
+          .transformationController!;
+      final fit = math.min((size.width - 24) / 210, (size.height - 24) / 297);
+      return (transform.toScene(center) - center) / fit;
+    }
+
+    await t.drag(canvas, const Offset(-47, 28));
+    await t.pumpAndSettle();
+    final spot = inspectedMm();
+    expect(spot.distance, greaterThan(1));
+    for (final (size, scale) in [
+      (const Size(1280, 720), 1.0),
+      (const Size(760, 900), 1.0),
+      (const Size(390, 844), 1.0),
+      (const Size(1440, 960), 1.0),
+      (const Size(1440, 960), 1.5),
+      (const Size(1440, 960), 1.0),
+    ]) {
+      t.view.physicalSize = size;
+      t.platformDispatcher.textScaleFactorTestValue = scale;
+      await t.pumpAndSettle();
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(find.text('160%'), findsOneWidget);
+      expect((inspectedMm() - spot).distance, lessThan(.01));
+      expect(t.widget<FilterChip>(_key('plot-travel')).selected, isTrue);
+      expect(t.widget<FilterChip>(_key('plot-kinds')).selected, isTrue);
+      expect(w.requests, hasLength(2));
+    }
+
+    // A new project has its own initial page and viewing options.
+    await _tap(t, 'plot-compensation-light');
+    await _tap(t, 'plot-refresh');
+    expect(find.text('1 / 2'), findsOneWidget);
+    expect(find.text('100%'), findsOneWidget);
+    expect(t.widget<FilterChip>(_key('plot-travel')).selected, isFalse);
+    expect(t.widget<FilterChip>(_key('plot-kinds')).selected, isFalse);
+    await _tap(t, 'plot-save');
+    expect(w.saved, same(w.received));
+  });
 
   testWidgets('invalid fields and draft changes invalidate saving', (t) async {
     final w = await _open(t);

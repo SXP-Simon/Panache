@@ -575,7 +575,9 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
       return error == null ? const SizedBox.shrink() : _notice(error, narrow);
     }
     return WriterStudioPreview(
-      key: ObjectKey(preview.project),
+      // The same sheet moves between the desktop Row and the phone's
+      // IndexedStack. Keep its page, transform and overlays until regeneration.
+      key: GlobalObjectKey(preview.project),
       project: preview.project,
       penMm: preview.request.penMm,
       initialPage: _w.page.clamp(0, preview.project.pages.length - 1),

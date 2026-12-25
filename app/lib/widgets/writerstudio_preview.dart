@@ -86,7 +86,11 @@ class _WriterStudioPreviewState extends State<WriterStudioPreview> {
       1.0,
       12.0,
     );
-    final offset = center - _transform.toScene(center) * scale;
+    _focus(scale, _transform.toScene(center));
+  }
+
+  void _focus(double scale, Offset scene) {
+    final offset = _viewport.center(Offset.zero) - scene * scale;
     _transform.value = Matrix4.identity()
       ..translateByDouble(
         offset.dx.clamp(_viewport.width * (1 - scale), 0.0),
@@ -95,6 +99,24 @@ class _WriterStudioPreviewState extends State<WriterStudioPreview> {
         1,
       )
       ..scaleByDouble(scale, scale, scale, 1);
+  }
+
+  void _resize(Size size) {
+    final old = _viewport;
+    _viewport = size;
+    if (old == size || _paths.fit(old) <= 0 || _paths.fit(size) <= 0) return;
+    final matrix = _transform.value;
+    final scale = matrix.getMaxScaleOnAxis();
+    if (scale <= 1) return;
+    // Translations are in screen pixels. Keep the same spot on the page
+    // centered after relayout, even when the fitted paper size has changed.
+    final center = old.center(Offset.zero);
+    final mm = (_transform.toScene(center) - center) / _paths.fit(old);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _viewport == size && _transform.value == matrix) {
+        _focus(scale, size.center(Offset.zero) + mm * _paths.fit(size));
+      }
+    });
   }
 
   @override
@@ -151,7 +173,7 @@ class _WriterStudioPreviewState extends State<WriterStudioPreview> {
           color: c.surfaceContainerHighest,
           child: LayoutBuilder(
             builder: (context, bounds) {
-              _viewport = bounds.biggest;
+              _resize(bounds.biggest);
               return InteractiveViewer(
                 key: const ValueKey('plot-canvas'),
                 transformationController: _transform,
@@ -354,6 +376,11 @@ class _PagePaths {
   final ink = Path();
   final lifts = Path();
 
+  double fit(Size size) => math.min(
+    (size.width - 24) / page.widthMm,
+    (size.height - 24) / page.heightMm,
+  );
+
   // Materialize the diagnostic layers only when requested, for this page.
   late final byKind = _split();
 
@@ -383,10 +410,7 @@ class _PlotPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final page = paths.page;
-    final scale = math.min(
-      (size.width - 24) / page.widthMm,
-      (size.height - 24) / page.heightMm,
-    );
+    final scale = paths.fit(size);
     if (scale <= 0) return;
     final paper = Rect.fromCenter(
       center: size.center(Offset.zero),
