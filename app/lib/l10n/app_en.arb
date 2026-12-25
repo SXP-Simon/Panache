@@ -689,7 +689,7 @@
   "scenarioPresetsTitle": "Quick scenario presets",
   "scenarioPresetsHint": "Start by picking your writing scenario to tune font, layout, and ink in one tap. Your aligned paper lines and size stay untouched.",
   "scenarioApplyRecommendedFont": "Also apply recommended handwritten font",
-  "scenarioApplyRecommendedFontHint": "On by default—switches to a natural handwritten font matched to each scenario. Tap Undo to restore your previous font too.",
+  "scenarioApplyRecommendedFontHint": "Apply the recommended fonts and English scale. Saved stroke offsets take priority. Turn off to keep your font settings.",
   "scenarioPresetFontLabel": "Font: {font}",
   "@scenarioPresetFontLabel": {"placeholders": {"font": {"type": "String"}}},
   "scenarioPresetActive": "Active",

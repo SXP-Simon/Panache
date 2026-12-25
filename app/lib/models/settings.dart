@@ -273,10 +273,19 @@ class Settings {
     final scale = '${json['latin_font_scale']}';
     latinScale = latinScaleParameter.accepts(scale) ? int.parse(scale) : 100;
     latinDigits = json['digit_font'] == 'latin';
-    double offset(String key) =>
-        double.parse(inkThicknessParameter.valueFromDraft(json[key]) ?? '0');
-    latinThickness = offset('latin_thickness');
-    digitThickness = offset('digit_thickness');
+    // Legacy drafts have no calibration. A missing value must not pin
+    // a zero offset when a recommended pair is later applied explicitly.
+    void restoreOffset(String key, String profile) {
+      final value = inkThicknessParameter.valueFromDraft(json[key]);
+      if (value == null) {
+        _strokeMemory.remove(profile);
+      } else {
+        _strokeMemory[profile] = double.parse(value);
+      }
+    }
+
+    restoreOffset('latin_thickness', _letterKey);
+    restoreOffset('digit_thickness', _digitKey);
   }
 
   SettingsValidationIssue? firstIssue({bool hasBackground = false}) {
@@ -488,6 +497,8 @@ class Settings {
     font: font,
     latinFont: latinFont,
     latinDigits: latinDigits,
+    latinScale: latinScale,
+    strokeMemory: strokeMemory,
   );
 
   /// Applies one of the built-in handwriting scenario presets without altering
@@ -500,13 +511,16 @@ class Settings {
     bool applyRecommendedFont = true,
     List<String> availableFonts = const [],
   }) {
-    if (applyRecommendedFont) {
-      if (availableFonts.isEmpty ||
-          availableFonts.contains(preset.recommendedFont)) {
-        font = preset.recommendedFont;
-      }
-      latinFont = preset.recommendedLatinFont;
-      latinDigits = preset.recommendedLatinDigits;
+    if (applyRecommendedFont && preset.canUseFont(availableFonts)) {
+      font = preset.recommendedFont;
+      final pair = preset.lettering;
+      latinFont = pair.face;
+      latinDigits = pair.face != null;
+      latinScale = pair.scale;
+      // A deliberate zero is also a preference. Never replace a user's
+      // calibration with the starting point for this pair.
+      _strokeMemory.putIfAbsent(_letterKey, () => pair.letters);
+      _strokeMemory.putIfAbsent(_digitKey, () => pair.digits);
     }
     switch (preset) {
       case ScenarioPreset.photoHomework:
@@ -572,6 +586,8 @@ class Settings {
     font = snapshot.font;
     latinFont = snapshot.latinFont;
     latinDigits = snapshot.latinDigits;
+    latinScale = snapshot.latinScale;
+    restoreStrokeMemory(snapshot.strokeMemory);
   }
 
   bool matchesScenarioPreset(
@@ -641,19 +657,37 @@ extension ScenarioPresetMeta on ScenarioPreset {
     ScenarioPreset.gridNotes => '云烟体.ttf',
   };
 
-  String get recommendedLatinFont => switch (this) {
-    ScenarioPreset.photoHomework => 'kalam',
-    ScenarioPreset.stemExercises => 'kalam',
-    ScenarioPreset.englishEssay => 'handlee',
-    ScenarioPreset.gridNotes => 'patrick_hand',
-  };
+  bool canUseFont(List<String> fonts) =>
+      fonts.isEmpty || fonts.contains(recommendedFont);
 
-  bool get recommendedLatinDigits => switch (this) {
-    ScenarioPreset.photoHomework => true,
-    ScenarioPreset.stemExercises => true,
-    ScenarioPreset.englishEssay => true,
-    ScenarioPreset.gridNotes => false,
-  };
+  // Offsets are paper pixels, independent of the English size percentage.
+  ({String? face, int scale, double letters, double digits}) get lettering =>
+      switch (this) {
+        ScenarioPreset.photoHomework => (
+          face: null,
+          scale: 100,
+          letters: 0.0,
+          digits: 0.0,
+        ),
+        ScenarioPreset.stemExercises => (
+          face: 'kalam',
+          scale: 92,
+          letters: -0.3,
+          digits: -0.2,
+        ),
+        ScenarioPreset.englishEssay => (
+          face: 'handlee',
+          scale: 94,
+          letters: -0.1,
+          digits: 0.0,
+        ),
+        ScenarioPreset.gridNotes => (
+          face: null,
+          scale: 104,
+          letters: 0.0,
+          digits: 0.0,
+        ),
+      };
 }
 
 typedef PhotoHomeworkSnapshot = ({
@@ -682,6 +716,6 @@ typedef ScenarioPresetSnapshot = ({
   String? font,
   String? latinFont,
   bool latinDigits,
+  int latinScale,
+  Map<String, double> strokeMemory,
 });
-
-
