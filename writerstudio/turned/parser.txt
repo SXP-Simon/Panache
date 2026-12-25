@@ -1,0 +1,6 @@
+direct circuit: true
+backslash top nodes 192, circuit=false
+unicode top nodes 1, circuit=false
+unicode: sloped=true, chars=66, label_circuit=false
+integral top nodes 1, circuit=false
+integral: sloped=true, chars=2, label_circuit=false

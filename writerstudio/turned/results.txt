@@ -1,0 +1,4 @@
+before -0.57 rad  centre gaps 5.218788 119.903771 px
+after  -0.57 rad  centre gaps 0.000000 0.000000 px
+before +0.71 rad  centre gaps 30.920898 122.084827 px
+after  +0.71 rad  centre gaps 0.000000 0.000000 px
