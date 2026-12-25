@@ -1,0 +1,38 @@
+[
+  {
+    "name": "a4-row",
+    "width": 210,
+    "height": 297,
+    "pen": 0.2,
+    "paths": 2175,
+    "points": 15669,
+    "size": 340014
+  },
+  {
+    "name": "a4",
+    "width": 210,
+    "height": 297,
+    "pen": 0.2,
+    "paths": 6525,
+    "points": 47007,
+    "size": 1001669
+  },
+  {
+    "name": "notes",
+    "width": 1000,
+    "height": 125,
+    "pen": 0.25,
+    "paths": 7975,
+    "points": 57453,
+    "size": 1234754
+  },
+  {
+    "name": "limit",
+    "width": 1000,
+    "height": 10,
+    "pen": 0.1,
+    "paths": 25000,
+    "points": 500000,
+    "size": 7850009
+  }
+]
