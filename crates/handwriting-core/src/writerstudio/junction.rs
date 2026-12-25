@@ -29,7 +29,7 @@ pub(super) fn fill(
     }
     // A single pen-down movement from the centre through overlapping rings.
     let mut pts = Vec::with_capacity(1 + rings * (steps + 1));
-    pts.push([x, y]);
+    pts.push([round_mm(x), round_mm(y)]);
     for ring in 1..=rings {
         cancel.check()?;
         let scale = (outer / radius) * (ring as f64 / rings as f64);
@@ -72,5 +72,35 @@ mod tests {
             .err()
             .expect("budget must be checked before allocating rings");
         assert_eq!(err.code, "writerstudio_limit");
+    }
+
+    #[test]
+    fn rotated_junction_is_quantized_after_choosing_its_rings() {
+        // On 148 mm / 1464 px paper, 4.5 px is 0.454918 mm. Rounding the
+        // three basis points first inflates the radius past the 0.455 mm
+        // threshold for two rings with a 0.35 mm nib.
+        let (sin, cos) = 17_f32.to_radians().sin_cos();
+        let (x, y) = (17., 56.);
+        let mut native = crate::render::plotter::Lines::default();
+        native.dots.push([
+            (x, y),
+            (x + 4.5 * cos, y + 4.5 * sin),
+            (x - 4.5 * sin, y + 4.5 * cos),
+        ]);
+        let project = super::super::trace_page(
+            &image::RgbaImage::new(1464, 200),
+            148.,
+            super::super::Pen::default(),
+            native,
+            255,
+            255,
+            &Cancellation::default(),
+        )
+        .unwrap();
+        let pts = &project.strokes[0].pts;
+        assert_eq!(pts[0], [1.7691, 14.5069]);
+        assert_eq!(pts.len(), 1 + 17); // Start at the centre, then one closed ring.
+        assert_eq!(pts[1], *pts.last().unwrap());
+        assert!(pts.iter().flatten().all(|&p| p == round_mm(p)));
     }
 }
