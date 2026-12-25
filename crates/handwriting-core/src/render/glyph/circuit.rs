@@ -526,14 +526,20 @@ fn pen_paths(
             }
             None
         } else if let Stroke::OpenPort { x, y } = pen {
-            if let Some(ring) = ports.as_mut().and_then(|p| p.remove(&(x, y))) {
-                native.line(
-                    ports::pinned(&points, ring)
-                        .into_iter()
-                        .map(|(u, v)| (u - left as f32 + offset, v - top as f32 + offset)),
-                );
+            let ring = ports.as_mut().and_then(|p| p.remove(&(x, y)));
+            match ring.map(|contacts| ports::pinned(&points, contacts)) {
+                // A detached ring can fit in one pixel. Trace its actual
+                // impression and keep the other wires in their native form.
+                Some(ring) if ring.windows(2).all(|p| p[0] == p[1]) => native.raster((w, h)),
+                Some(ring) => {
+                    native.line(
+                        ring.into_iter()
+                            .map(|(u, v)| (u - left as f32 + offset, v - top as f32 + offset)),
+                    );
+                    None
+                }
+                None => None,
             }
-            None
         } else if record_paths
             && (matches!(pen, Stroke::ClippedFill)
                 || points.windows(2).all(|pair| pair[0] == pair[1]))

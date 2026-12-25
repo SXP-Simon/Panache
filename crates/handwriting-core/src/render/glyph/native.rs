@@ -97,8 +97,12 @@ impl Recorder {
         self.ink.as_deref_mut()
     }
 
-    pub(super) fn line(&mut self, points: impl ExactSizeIterator<Item = (f32, f32)>) {
+    pub(super) fn line(&mut self, mut points: impl ExactSizeIterator<Item = (f32, f32)>) {
+        let invalid = |(x, y): (f32, f32)| !x.is_finite() || !y.is_finite();
         if points.len() < 2 {
+            if points.any(invalid) {
+                self.ink = None;
+            }
             return;
         }
         let Some(ink) = self.reserve(1, points.len()) else {
@@ -106,10 +110,12 @@ impl Recorder {
         };
         let mut line: Vec<_> = points.collect();
         line.dedup();
-        if line.len() < 2 || line.iter().any(|(x, y)| !x.is_finite() || !y.is_finite()) {
+        if line.iter().copied().any(invalid) {
             self.ink = None;
             return;
         }
+        // A repeated finite point may still be a round pen impression.
+        // Defer that decision to the actual mask, in the same pixel frame.
         ink.paths.push(line);
     }
 
@@ -151,7 +157,44 @@ impl Recorder {
     }
 
     pub(super) fn finish(self) -> Option<Box<NativeInk>> {
-        self.ink.filter(|ink| !ink.is_empty())
+        // With no brush mask, a stationary path may still be real ink.
+        // For example, a small open terminal can collapse to one pixel.
+        // Keep the complete raster instead of silently losing that terminal.
+        self.ink
+            .filter(|ink| !ink.is_empty() && ink.paths.iter().all(|line| line.len() >= 2))
+    }
+
+    pub(super) fn finish_with_mask(self, mask: &GrayImage) -> Option<Box<NativeInk>> {
+        self.finish_at(mask, |x, y| (x.round() as i32, y.round() as i32))
+    }
+
+    pub(super) fn finish_at(
+        self,
+        mask: &GrayImage,
+        pixel_at: impl Fn(f32, f32) -> (i32, i32),
+    ) -> Option<Box<NativeInk>> {
+        let mut ink = self.ink?;
+        // If only taps remain, the caller uses the original raster anyway.
+        if ink.dots.is_empty() && !ink.paths.iter().any(|line| line.len() >= 2) {
+            return None;
+        }
+        ink.paths.retain(|line| {
+            let &[(x, y)] = line.as_slice() else {
+                return true;
+            };
+            let (x, y) = pixel_at(x, y);
+            let (x, y) = (x as u32, y as u32);
+            if let Some(&pixel) = mask.get_pixel_checked(x, y)
+                && pixel[0] != 0
+            {
+                let residual = ink
+                    .residual
+                    .get_or_insert_with(|| GrayImage::new(mask.width(), mask.height()));
+                residual[(x, y)] = pixel;
+            }
+            false
+        });
+        Some(ink)
     }
 }
 

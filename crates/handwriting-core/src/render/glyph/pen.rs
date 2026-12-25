@@ -554,7 +554,16 @@ impl MathPen {
                 (0., 0.)
             };
             let local = |(x, y): (f32, f32)| (x - left as f32 + tx, y - top as f32 + ty);
-            native.line(path.iter().copied().map(local));
+            // A contact pen skips zero spans. Testing the combined mask
+            // would mistake a crossing rule for a tap. A round nib really
+            // paints that tap, so leave it for finish_with_mask below.
+            let stationary_contact = touch.is_some()
+                && path.first().is_some_and(|&(x, y)| {
+                    x.is_finite() && y.is_finite() && path.iter().all(|&p| p == (x, y))
+                });
+            if !stationary_contact {
+                native.line(path.iter().copied().map(local));
+            }
             if dynamics && super::pressure::draw(&mut mask, path, local, diameter, touch, stroke) {
                 continue;
             }
@@ -576,7 +585,7 @@ impl MathPen {
             }
         }
         let mut glyph = Glyphs::trim(Glyph {
-            native: native.finish(),
+            native: native.finish_with_mask(&mask),
             mask,
             advance,
             left,
@@ -726,7 +735,19 @@ impl MathPen {
                 }
             }
         }
-        let mut native = native.finish();
+        // Undo centre() before rounding, as the four-connected repair above
+        // does. At negative half pixels even translating before rounding can
+        // move the tap off its actual ink.
+        let painted = |v: f32| (v + 0.5 - 0.5 / scale as f32).round() as i32;
+        let mut native = native.finish_at(&mask, |x, y| {
+            let (u, v) = (painted(x), painted(y));
+            if (left..right).contains(&u) && (top..bottom).contains(&v) {
+                (u - left, v - top)
+            } else {
+                // Outside the repair grid only the filtered sample exists.
+                (x.round() as i32 - left, y.round() as i32 - top)
+            }
+        });
         if let Some(layer) = &mut native {
             plotter::compact(&mut layer.paths, paths, scale);
             layer.translate(-(left as f32), -(top as f32));
@@ -773,6 +794,34 @@ mod tests {
         }
         count
     }
+    #[test]
+    fn stationary_bowed_strokes_use_the_painted_pixel_at_subpixel_offsets() {
+        let font = FontBook::load(include_bytes!(
+            "../../../../../assets/font_assets/李国夫手写体.ttf"
+        ))
+        .unwrap();
+        let mut pen = MathPen::sample(&font);
+        pen.record_paths = true;
+        for i in -8..8 {
+            let v = i as f32 / 4.;
+            let paths = [vec![(-12., -8.), (12., -8.)], vec![(v, v); 2]];
+            let glyph = pen.draw_with_bow(1., 25., &paths, 0., false).unwrap();
+            let ink = glyph.native.unwrap();
+            assert_eq!(ink.paths.len(), 1);
+            // At 0.5 and 1.5 the repaired centre falls just outside the
+            // bottom edge. Only the filtered pixel survives there.
+            let mask = ink.residual.unwrap();
+            let (x, y, peak) = glyph
+                .mask
+                .enumerate_pixels()
+                .filter(|(_, y, _)| *y as i32 + glyph.top > -5)
+                .max_by_key(|(_, _, p)| p[0])
+                .unwrap();
+            assert!(peak[0] > 0);
+            assert_eq!(mask[(x, y)], *peak, "stationary stroke at {v}");
+        }
+    }
+
     #[test]
     fn round_nib_keeps_its_normal_width_in_every_direction() {
         let font = FontBook::load(include_bytes!(

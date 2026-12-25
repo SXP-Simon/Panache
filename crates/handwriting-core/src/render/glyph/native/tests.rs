@@ -206,3 +206,51 @@ fn tilted_formula_labels_stay_on_their_ink_and_keep_their_text() {
     let radical = recorded(&[root], 50., &p).native.unwrap();
     assert!(radical.residual.is_some());
 }
+
+#[test]
+fn stationary_segments_only_retain_real_ink() {
+    let mut mask = image::GrayImage::new(9, 6);
+    for painted in [false, true] {
+        mask[(2, 4)][0] = if painted { 187 } else { 0 };
+        let mut rec = Recorder::new(true);
+        rec.line([(0., 0.), (4., 0.)].into_iter());
+        rec.line([(2., 4.); 3].into_iter());
+        rec.line([(1., 1.), (1., 1.), (5., 1.)].into_iter());
+        let ink = rec.finish_with_mask(&mask).unwrap();
+        assert_eq!(
+            ink.paths,
+            [vec![(0., 0.), (4., 0.)], vec![(1., 1.), (5., 1.)]]
+        );
+        assert_eq!(ink.residual.as_ref(), painted.then_some(&mask));
+    }
+}
+
+#[test]
+fn even_an_isolated_nonfinite_point_discards_the_entire_recording() {
+    for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        for line in [vec![(invalid, 2.)], vec![(1., 1.), (3., invalid)]] {
+            let mut rec = Recorder::new(true);
+            rec.line([(0., 0.), (4., 0.)].into_iter());
+            rec.line(line.into_iter());
+            assert!(rec.finish().is_none());
+        }
+    }
+}
+
+#[test]
+fn stationary_pressure_only_paths_do_not_retrace_a_crossing_rule() {
+    let mut gs = Glyphs::new(&books()[0]);
+    gs.record_native(true);
+    let g = gs
+        .pen
+        .draw_contact(
+            1.,
+            10.,
+            &[vec![(0., 0.), (8., 0.)], vec![(4., 0.); 2]],
+            Some(gs.touch_at('÷', 0)),
+        )
+        .unwrap();
+    let layer = g.native.unwrap();
+    assert_eq!(layer.paths.len(), 1);
+    assert!(layer.residual.is_none());
+}
