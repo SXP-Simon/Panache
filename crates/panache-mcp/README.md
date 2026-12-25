@@ -46,6 +46,26 @@ cargo build --locked --release -p panache-mcp
 
 开发构建从仓库读取字体和生成的 `app/web/prepare-text-worker.js`。移动可执行文件时，可将 `font_assets/` 和 `prepare-text-worker.js` 放在程序旁，或用 `PANACHE_FONT_DIR`、`PANACHE_MARKDOWN_WORKER` 指定位置。字体保留各自的[许可记录](../../assets/licenses/FONT-LICENSES.md)。
 
+### 英文与数字混排
+
+新稿可以在 `save_section` 的 `style` 中直接传入混排设置。例如下面这组参数会让英文和数字都用 Kalam 并缩至主字号的 92%，英文减细 0.3 px，数字减细 0.2 px。
+
+```json
+{
+  "markdown": "实验 Lab 2026",
+  "style": {
+    "font": "李国夫手写体.ttf",
+    "latin_font": "kalam",
+    "latin_font_scale": 92,
+    "latin_digits": true,
+    "latin_thickness": -0.3,
+    "digit_thickness": -0.2
+  }
+}
+```
+
+省略这五项时，英文和数字仍跟随主字体和主字号。比例范围是 50% 到 150%。两个补偿的范围都是 −2 到 2 px，步长 0.1 px，先于整页的 `ink_thickness` 生效。数字不跟随英文时也能单独调粗细。用 `describe_controls(group="typography")` 查询选项。已有稿件用 `tune_handwriting` 修改，传 `null` 撤销该项覆盖并恢复创建值，传 `0` 清除该项粗细补偿。
+
 ### 英数字书写节奏
 
 保存稿件后，用 `tune_handwriting` 传入 `changes={"latin_flow":65}`，在 `describe_controls(group="variation")` 中查看强度。参数为 0 到 100 的整数，默认 0，关闭后恢复原效果。

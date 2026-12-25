@@ -21,6 +21,7 @@ pub(crate) const FRAKTUR_LETTERS: &str = "𝔄𝔅ℭ𝔇𝔈𝔉𝔊ℌℑ𝔍�
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "local-fonts", derive(schemars::JsonSchema))]
 pub enum LatinFont {
     Handlee,
     PatrickHand,

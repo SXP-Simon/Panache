@@ -68,6 +68,24 @@ pub struct Style {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = -2, max = 2))]
     pub ink_thickness: Option<f64>,
+    /// Optional separate handwriting for A-Z and a-z. Omit to follow the main font.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latin_font: Option<handwriting_core::fonts::LatinFont>,
+    /// Letter size relative to the main font, in percent. Defaults to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 50, max = 150))]
+    pub latin_font_scale: Option<u8>,
+    /// Apply the letter font and scale to digits too. Defaults to false.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latin_digits: Option<bool>,
+    /// A-Z and a-z stroke offset before ink_thickness. Steps of 0.1 px, default zero.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -2, max = 2))]
+    pub latin_thickness: Option<f64>,
+    /// 0-9 stroke offset before ink_thickness, independent of latin_digits. Steps of 0.1 px.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -2, max = 2))]
+    pub digit_thickness: Option<f64>,
     /// Export the ink alone on a transparent canvas for PNG previews and ZIP assets. PDF includes the paper.
     pub transparent_background: bool,
     /// Pixels at the paper's native resolution (794 × 1123 for presets). Accepted range 16–72.
@@ -113,6 +131,11 @@ impl Default for Style {
             paper: Paper::Plain,
             ink: "#302c30".into(),
             ink_thickness: None,
+            latin_font: None,
+            latin_font_scale: None,
+            latin_digits: None,
+            latin_thickness: None,
+            digit_thickness: None,
             transparent_background: false,
             font_size: 34,
             homework: false,
