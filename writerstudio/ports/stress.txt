@@ -1,0 +1,4 @@
+extra-before fallback 0 720 gap 80 0.2 sharp>45 6079 180.0 cases 200
+slope-13[0.2,135.0] slope-17[0.0,135.0] slope-20[0.0,90.0] slope-21[0.0,135.0] slope-22[0.0,90.0] slope-23[0.0,90.0] slope-24[0.0,90.0] slope-28[0.0,90.0] slope-31[0.0,90.0] slope-32[0.0,90.0] slope-34[0.0,90.0] slope-45[0.0,90.0] slope-46[0.0,90.0] slope-48[0.0,90.0] slope-50[0.1414,90.0] slope-54[0.0,90.0]
+extra-after fallback 0 720 gap 0 0.0 sharp>45 31 69.5 cases 19
+slope-13[0.0,53.9] slope-9[0.0,54.9] slope2-13[0.0,53.9] slope2-9[0.0,62.5] slope3-17[0.0,47.3] slope3-21[0.0,47.3] slope3-9[0.0,69.5] straight-9[0.0,53.9] straight18-13[0.0,50.7] straight18-9[0.0,54.0] three0.1-13[0.0,46.3] three0.6-13[0.0,54.8] three0.6-27[0.0,64.4] three1-13[0.0,54.8] three1-27[0.0,64.4] three1.6-13[0.0,54.8]

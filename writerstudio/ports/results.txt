@@ -1,0 +1,19 @@
+before contacts 52 exact 45 max gap 0.2 turns 1117 over45 436 over80 313 max 90.03 ring_mm 238.396
+inclined-46-32 [0.0, 0.0, 0.0, 0.1414]
+inclined-61-23 [0.0, 0.1414, 0.0, 0.0]
+origin-22-23 [0.1999]
+origin-46-23 [0.2]
+origin-46-32 [0.2]
+series-61-23 [0.0, 0.0, 0.2, 0.0]
+raw contacts 52 exact 0 max gap 0.1852 turns 1600 over45 0 over80 0 max 20.84 ring_mm 211.934
+inclined-22-23 [0.0472, 0.0172, 0.0394, 0.0925]
+inclined-46-23 [0.0331, 0.0419, 0.0588, 0.1041]
+inclined-46-32 [0.012, 0.0302, 0.0862, 0.1187]
+inclined-61-23 [0.0247, 0.1352, 0.0312, 0.0009]
+origin-22-23 [0.1233]
+origin-46-23 [0.1851]
+after contacts 52 exact 52 max gap 0.0 turns 807 over45 0 over80 0 max 44.14 ring_mm 200.108
+
+before: 40 rings, 45/52 contacts, max distance 0.2001 mm, 68 pen-downs, 1717 points, 2033 commands, length 1023.071 mm, max turn 90.57, above 80 degrees 313
+raw: 40 rings, 0/52 contacts, max distance 0.1856 mm, 68 pen-downs, 2200 points, 2516 commands, length 996.611 mm, max turn 35.31, above 80 degrees 0
+after: 40 rings, 52/52 contacts, max distance 0.0000 mm, 68 pen-downs, 1402 points, 1723 commands, length 984.785 mm, max turn 44.70, above 80 degrees 0
