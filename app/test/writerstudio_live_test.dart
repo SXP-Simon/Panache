@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/models/fine_edit.dart';
+import 'package:handwriting_app/models/writerstudio_project.dart';
 import 'package:handwriting_app/services/api.dart';
 import 'package:handwriting_app/services/mobile_api.dart';
 import 'package:handwriting_app/services/workspace.dart';
@@ -94,7 +95,22 @@ Future<_Projects> _exercise(HandwritingApi api) async {
     expect(w.previewTaskId, preview);
     expect(w.pages.first, same(paper));
     expect(w.exportBytes, isNull);
-    return bytes!;
+    final previewFile = await WriterStudioProject.read(bytes!, (
+      widthMm: 148.0,
+      penMm: .35,
+      compensation: 'light',
+      mode: 'hybrid',
+      page: page,
+    ));
+    expect(
+      previewFile.pages.map((page) => page.number),
+      page == null ? [1, 2] : [page],
+    );
+    for (final parsed in previewFile.pages) {
+      expect(parsed.penDownMm, greaterThan(0));
+      expect(parsed.nearEdge, isFalse);
+    }
+    return bytes;
   }
 
   final whole = await export();
