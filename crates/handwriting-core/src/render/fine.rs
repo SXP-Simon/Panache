@@ -207,9 +207,16 @@ fn capture_one(
         }
         if legacy_mask {
             ink::legacy_perturb(&mut raw, &mut rendered, p, &mut rng, cancel)?;
-        } else if unit.motion.is_some() {
+        } else if let Some(mut gesture) = unit.motion {
+            // Fine editing uses the padded tile's local coordinates.
+            if let Some((_, pivot)) = &mut gesture.shared {
+                *pivot = (
+                    (f64::from(raw.width()) - 1.) * 0.5,
+                    (f64::from(raw.height()) - 1.) * 0.5,
+                );
+            }
             ink::perturb_with_motion(&mut raw, &mut rendered, p, &mut rng, cancel, &|_| {
-                unit.motion
+                Some(gesture)
             })?;
         } else {
             ink::perturb(&mut raw, &mut rendered, p, &mut rng, cancel)?;

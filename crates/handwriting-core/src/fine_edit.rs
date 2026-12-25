@@ -1380,7 +1380,7 @@ pub(crate) fn draft_keys(text: &str, p: &Parameters) -> (String, Option<String>)
     (
         layout_key(text, p, version.prefix()),
         (!version.legacy_mask() && p.math_writing_style == crate::MathWritingStyle::Neat)
-            .then(|| layout_key(text, p, LayoutVersion::Fine3.prefix())),
+            .then(|| original_key(text, p, LayoutVersion::Fine3.prefix())),
     )
 }
 
@@ -1410,7 +1410,35 @@ fn has_fraction(text: &str) -> bool {
         || has_tex_command(text, &["frac", "dfrac", "tfrac"])
 }
 
+// Sharing a letter's motion changes its crop and local edit pivot, but
+// does not opt a page into newer math or circuit syntax.
+fn has_thin_scripts(text: &str, p: &Parameters) -> bool {
+    (p.latin_thickness < 0. && text.bytes().any(|b| b.is_ascii_alphabetic()))
+        || (p.digit_thickness < 0. && text.bytes().any(|b| b.is_ascii_digit()))
+}
+
+pub(crate) fn join_scripts(text: &str, p: &Parameters, version: LayoutVersion) -> bool {
+    has_thin_scripts(text, p)
+        && !(p.fine_edit
+            && p.fine_edits
+                .as_ref()
+                .is_some_and(|e| e.key == original_key(text, p, version.prefix())))
+}
+
 fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
+    let original = original_key(text, p, version);
+    if !has_thin_scripts(text, p)
+        || (p.fine_edit && p.fine_edits.as_ref().is_some_and(|e| e.key == original))
+    {
+        return original;
+    }
+    let mut hash = Sha256::new();
+    hash.update(b"script-motion-1");
+    hash.update(original.as_bytes());
+    format!("{:x}", hash.finalize())
+}
+
+fn original_key(text: &str, p: &Parameters, version: &[u8]) -> String {
     let mut hash = Sha256::new();
     hash.update(version);
     hash.update(text.as_bytes());
@@ -1486,6 +1514,36 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
 #[cfg(test)]
 mod layout_version_tests {
     use super::*;
+
+    #[test]
+    fn thin_script_motion_replays_the_original_edit_pivot() {
+        let mut p = Parameters {
+            fine_edit: true,
+            digit_thickness: -1.,
+            ..Parameters::default()
+        };
+        let source = "198 中文 √x";
+        let edition = LayoutVersion::for_document(source, &p);
+        let original = original_key(source, &p, edition.prefix());
+        let new_key = document_key(source, &p);
+        assert_ne!(new_key, original);
+        for (key, shared) in [(new_key, true), (original, false)] {
+            p.fine_edits = Some(Adjustments {
+                key: key.clone(),
+                glyphs: vec![],
+            });
+            assert_eq!(document_key(source, &p), key);
+            assert!(LayoutVersion::for_document(source, &p) == edition);
+            assert_eq!(join_scripts(source, &p, edition), shared);
+        }
+        p.fine_edits = None;
+        let plain = "中文 √x";
+        let plain_edition = LayoutVersion::for_document(plain, &p);
+        assert_eq!(
+            document_key(plain, &p),
+            original_key(plain, &p, plain_edition.prefix())
+        );
+    }
 
     #[test]
     fn prescript_selects_fine30_and_keeps_old_drafts() {

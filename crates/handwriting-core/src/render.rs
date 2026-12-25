@@ -55,7 +55,7 @@ use units::{fixed_cell, keeps_grid_cell, layout_units_with_features};
 struct LineUnit {
     thinnest_script: i8,
     letter: Option<char>,
-    motion: Option<[f64; 3]>,
+    motion: Option<glyph::flow::Gesture>,
     is_grid_table: bool,
     is_text: bool,
     is_native_diagram: bool,
@@ -89,6 +89,7 @@ where
     paths: Lines,
     // Layer placement temporarily paints black. Retain the actual pen opacity.
     original_ink: &'a Parameters,
+    join_scripts: bool,
     p: &'a Parameters,
     rng: ChaCha8Rng,
     cancel: &'a Cancellation,
@@ -122,7 +123,7 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>> Pages<'_,
         if self.p.fine_edit {
             return Ok(());
         }
-        if !glyph::flow::enabled(self.p) {
+        if !glyph::flow::enabled(self.p) && !self.join_scripts {
             return ink::perturb(
                 &mut self.mask,
                 self.ink_layer.as_mut().unwrap_or(&mut self.canvas),
@@ -242,6 +243,21 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>> Pages<'_,
                 u.x + u.glyph.left,
                 anchor.round() as i32 + u.dy + u.glyph.top,
             );
+            if self.join_scripts
+                && !u.rigid
+                && u.letter.is_some_and(|c| {
+                    (c.is_ascii_digit() && self.p.digit_thickness < 0.)
+                        || (c.is_ascii_alphabetic() && self.p.latin_thickness < 0.)
+                })
+            {
+                u.motion.get_or_insert_default().shared = Some((
+                    u.id,
+                    (
+                        f64::from(origin.0) + (u.glyph.mask.width() as f64 - 1.) * 0.5,
+                        f64::from(origin.1) + (u.glyph.mask.height() as f64 - 1.) * 0.5,
+                    ),
+                ));
+            }
             if self.fine_layout != fine_edit::LayoutVersion::Fine2 && u.is_grid_table {
                 self.table_edge.resize(self.canvas.width() as usize, 0);
             }
@@ -710,6 +726,7 @@ fn render_planes(
         tile_area: 0,
         paths: Lines::default(),
         original_ink: &r.params,
+        join_scripts: fine_edit::join_scripts(&r.text, &r.params, edition),
         p,
         rng: ChaCha8Rng::seed_from_u64(p.seed),
         cancel,
@@ -1057,6 +1074,7 @@ mod ruled_tests {
                 tile_area: 0,
                 paths: Lines::default(),
                 original_ink: &p,
+                join_scripts: false,
                 p: &p,
                 rng: ChaCha8Rng::seed_from_u64(42),
                 cancel: &cancel,

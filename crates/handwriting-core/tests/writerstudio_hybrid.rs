@@ -548,6 +548,28 @@ fn independently_thinned_letters_and_digits_survive_beside_a_darker_row() {
 }
 
 #[test]
+fn thinning_does_not_scatter_the_fragments_of_a_moving_letter() {
+    for fine in [false, true] {
+        let mut r = request("0123456789\nABCDEF", fine);
+        let original = project(&r, opts(Mode::Hybrid));
+        r.params.latin_thickness = -1.;
+        r.params.digit_thickness = -1.;
+        let length = |p: &Value| {
+            p["metadata"]["panache"]["pages"][0]["pen_down_mm"]
+                .as_f64()
+                .unwrap()
+        };
+        for mode in [Mode::Hybrid, Mode::Centerline] {
+            let thin = project(&r, opts(mode));
+            // Independent perturbations used to double the number of lifts
+            // and drop over a tenth of the ink in this Handlee sample.
+            assert!(strokes(&thin).len() * 2 < strokes(&original).len() * 3);
+            assert!(length(&thin) > length(&original) * 0.94);
+        }
+    }
+}
+
+#[test]
 fn script_recovery_never_writes_pixels_rounded_to_zero() {
     let mut r = request("0123456789\nABCDEF", true);
     r.params.ink_opacity = 40;
