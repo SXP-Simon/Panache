@@ -249,6 +249,21 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 
 整稿最多 200 页、60,000 条笔路、800,000 个点和 24 MiB。遇到空白页、超限或取消时不会交付残稿。可改选单页或关闭补偿后重试。导出不改稿、不登记 RSI 交付，也不连接设备。请在 WriterStudio 逐页核对纸张、标点、交点和行程，先在废纸上试写。详见[排版与实物笔宽](../../docs/writerstudio.md)。
 
+### 用两个 MCP 服务验证工程交接
+
+日常使用可以[在 WriterStudio 里取回预览](../../docs/writerstudio.md#在-writerstudio-里取回预览)。若要验证两个项目的接口是否兼容，下面的可选开发测试会自建临时窗口，不使用正在编辑的文档。
+
+在 Linux 准备 Python 3.12 虚拟环境、[WriterStudio 0.4.5 源码](https://github.com/ZhengXieGang/WriterStudio/tree/ee21135c0331f4e16e9bae692ef7800e0b74e5f7) 的 `requirements.txt` 依赖及 `mcp==1.30.0`。从 Panache 根目录[构建程序和 Markdown 转换器](#从源码构建)，保留内置字体。将上游源码路径、可执行文件和新的输出目录换成本机实际位置。临时目录须允许执行。
+
+```sh
+python3 -sB scripts/tests/verify-writerstudio-mcp.py . /path/to/WriterStudio \
+  target/release/panache-mcp target/writerstudio-check
+```
+
+脚本通过标准输入输出（stdio）创建两节稿件，从版面中找出表格和坐标图，按版本微调后导出整稿。核对静态工程与附件一致，再由上游官方 MCP 桥把它交给临时 Qt 窗口。每页核对全部坐标、版面和预览。成功时写出 `sample.wsproj`、`page-1.png`、`page-2.png` 和 `result.json`。
+
+测试只监听系统分配的临时本机回环端口，使用独立配置、内存设置和离屏窗口。上游工具只允许本次样稿的打开、列页、切页、版面检查与回图。结束时关闭监听。测试不需要运行中的 WriterStudio，也不连接串口或发送设备指令。
+
 ## 容量与清理
 
 用 `storage_usage` 查询数据目录内常规文件的长度、数据库及其 WAL/SHM 大小、导出目录和所在卷剩余字节。可传 `draft_id` 查看一稿的正文历史、底纸、字体、逐页证据、评语等内容字节数。文件长度、SQLite 内容长度和磁盘分配量口径不同。跨稿复用同一字体的文件目前仍按稿保存。
