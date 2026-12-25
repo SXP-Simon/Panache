@@ -119,13 +119,13 @@ Future<_PlotWorkspace> _open(
               builder: (context) => Scaffold(
                 body: TextButton(
                   key: const ValueKey('open'),
-                  onPressed: () => showDialog<bool>(
+                  onPressed: () => showDialog<String>(
                     context: context,
                     builder: (_) => WriterStudioDialog(
                       workspace: w,
                       save: (bytes) async {
                         w.saved = bytes;
-                        return true;
+                        return 'Panache.wsproj';
                       },
                     ),
                   ),
@@ -226,21 +226,80 @@ void main() {
     expect(w.saved, same(w.received));
   });
 
-  test('browser download dispatch is distinct from a confirmed save', () async {
-    for (final locale in const [Locale('zh'), Locale('en')]) {
-      final l = await AppLocalizations.delegate.load(locale);
-      expect(writerStudioSaveMessage(l, web: true), l.plotDownloadRequested);
-      expect(writerStudioSaveMessage(l, web: false), l.saved);
-      expect(l.plotDownloadRequested, isNot(l.saved));
-      expect(l.plotDownloadRequested, contains('.wsproj'));
+  test('only absolute desktop destinations can be copied', () {
+    const file = '/tmp/实验 1.wsproj';
+    const url = 'file:///tmp/%E5%AE%9E%E9%AA%8C%201.wsproj';
+    const win = r'C:\Users\文稿\实验 1.wsproj';
+    for (final platform in TargetPlatform.values) {
+      for (final source in [
+        'Panache.wsproj',
+        'Downloads',
+        'content://files/a',
+        'sftp://host/a',
+        'file://host/share/a',
+        'file:///tmp/a%2Fb',
+      ]) {
+        expect(writerStudioDesktopPath(source, platform), isNull);
+      }
     }
+    expect(writerStudioDesktopPath(file, TargetPlatform.linux), file);
+    expect(writerStudioDesktopPath(url, TargetPlatform.macOS), file);
+    expect(writerStudioDesktopPath(win, TargetPlatform.windows), win);
+    expect(writerStudioDesktopPath(file, TargetPlatform.windows), isNull);
+    expect(writerStudioDesktopPath(file, TargetPlatform.android), isNull);
+    expect(writerStudioDesktopPath(url, TargetPlatform.iOS), isNull);
   });
+
+  for (final locale in ['zh', 'en']) {
+    testWidgets('Web only reports a download request in $locale', (t) async {
+      await _open(t, language: locale, workbench: true);
+      final context = t.element(find.byType(Workbench));
+      final l = AppLocalizations.of(context)!;
+      showWriterStudioSaveNotice(context, '/local/demo.wsproj', web: true);
+      await t.pumpAndSettle();
+      expect(find.text(l.plotDownloadRequested), findsOneWidget);
+      expect(find.text(l.plotSaved), findsNothing);
+      expect(find.byType(SnackBarAction), findsNothing);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  }
+
+  testWidgets('a failed clipboard request does not undo the save', (t) async {
+    await _open(t, language: 'en', workbench: true);
+    final context = t.element(find.byType(Workbench));
+    final l = AppLocalizations.of(context)!;
+    final messenger = t.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        throw PlatformException(code: 'unavailable');
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    showWriterStudioSaveNotice(context, 'file:///tmp/panache.wsproj');
+    await t.pumpAndSettle();
+    await t.tap(find.text(l.plotCopyPath));
+    await t.pumpAndSettle();
+    expect(find.text(l.plotPathCopyFailed), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets(
     'the native save dialog can cancel, fail and retry without rendering again',
     (t) async {
       const channel = 'dev.flutter.pigeon.file_saver.FileSaverHostApi.saveAs';
       final messenger = t.binding.defaultBinaryMessenger;
+      final copied = <String>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add(call.arguments['text']);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      const destination = '/tmp/我的 实验笔记.wsproj';
       final requests = <String>[];
       messenger.setMockMessageHandler(channel, (packet) async {
         // A one-to-one byte mapping also preserves the full UTF-8 payload.
@@ -256,7 +315,7 @@ void main() {
           switch (requests.length) {
             1 => [null],
             2 => ['io', 'Write failed', null],
-            _ => ['Panache.wsproj'],
+            _ => [destination],
           },
         );
       });
@@ -272,7 +331,14 @@ void main() {
       expect(find.byType(SnackBar), findsNothing);
       await _tap(t, 'plot-save');
       expect(find.byType(WriterStudioDialog), findsNothing);
-      expect(find.widgetWithText(SnackBar, '已保存'), findsOneWidget);
+      final l = AppLocalizations.of(t.element(find.byType(Workbench)))!;
+      expect(find.widgetWithText(SnackBar, l.plotSaved), findsOneWidget);
+      expect(find.textContaining(destination), findsNothing);
+      expect(copied, isEmpty);
+      await t.tap(find.text(l.plotCopyPath));
+      await t.pumpAndSettle();
+      expect(copied, [destination]);
+      expect(find.text(l.plotPathCopied), findsOneWidget);
       expect(w.requests, hasLength(1));
       expect(requests, hasLength(3));
       for (final packet in requests) {
@@ -281,6 +347,7 @@ void main() {
         expect(packet, contains(latin1.decode(w.received!)));
       }
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
 
   testWidgets('stopping leaves the dialog available for a new request', (

@@ -49,7 +49,10 @@ void main() {
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           locale: retry ? const Locale('zh') : const Locale('en'),
-          home: WriterStudioDialog(workspace: w, save: (_) async => true),
+          home: WriterStudioDialog(
+            workspace: w,
+            save: (_) async => 'Panache.wsproj',
+          ),
         ),
       );
       await t.pump();
