@@ -223,6 +223,7 @@ impl Storage {
             Artifact::Print(Format::Pdf) => "pdf",
             Artifact::Print(Format::Zip) => "zip",
             Artifact::WriterStudio => "wsproj",
+            Artifact::WriterStudioSvg => "svg",
         };
         let mut temp = Builder::new()
             .prefix(".panache-")
@@ -389,6 +390,7 @@ impl Seek for BudgetWriter<'_> {
 pub enum Artifact {
     Print(Format),
     WriterStudio,
+    WriterStudioSvg,
 }
 impl From<Format> for Artifact {
     fn from(value: Format) -> Self {

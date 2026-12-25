@@ -92,7 +92,13 @@ async def export(client, key, sources, **options):
 async def check_draft(client, home):
     schema = next(t.inputSchema for t in (await client.list_tools()).tools if t.name == TOOL)
     assert set(schema["required"]) == {"draft_id", "width_mm"}
-    defaults = {"all_pages": False, "mode": "hybrid", "compensation": "off", "pen_mm": 0.35}
+    defaults = {
+        "all_pages": False,
+        "format": "wsproj",
+        "mode": "hybrid",
+        "compensation": "off",
+        "pen_mm": 0.35,
+    }
     assert all(schema["properties"][k]["default"] == v for k, v in defaults.items())
     saved = (await call(client, "save_section", markdown="甲",
                         style={"seed": 23, "font": "李国夫手写体.ttf", "font_size": 64,
@@ -104,7 +110,8 @@ async def check_draft(client, home):
                         "strikethrough_probability": 0})
     for invalid in ({"width_mm": 0}, {"width_mm": 1000}, {"page": 0}, {"page": 2},
                     {"section": 0}, {"section": 2, "all_pages": True}, {"revision": 3},
-                    {"all_pages": True, "page": 1}, {"pen_mm": 0.09}, {"pen_mm": 2.1},
+                    {"all_pages": True, "page": 1}, {"all_pages": True, "format": "svg"},
+                    {"format": "dxf"}, {"pen_mm": 0.09}, {"pen_mm": 2.1},
                     {"mode": "outline"}, {"compensation": "on"}, {"rsi_task_id": "unused"},
                     {"machine": {}}):
         assert (await client.call_tool(TOOL, {**key, "width_mm": 148, **invalid})).isError, invalid
@@ -143,6 +150,19 @@ async def check_draft(client, home):
     selected = dict(section=2, page=2)
     table, [hybrid] = await export(client, key, [(2, 2)], **selected)
     assert hybrid == pages[2] and 0 < table["native_strokes"] < table["strokes"]
+    svg_res = await call(client, TOOL, **key, width_mm=148, **selected, format="svg", include_file=True)
+    svg_meta = svg_res.structuredContent
+    assert svg_meta["format"] == "svg" and svg_meta["pages"] == 1
+    assert svg_meta["path"].endswith(".svg") and svg_meta["strokes"] == table["strokes"]
+    svg_raw = Path(svg_meta["path"]).read_bytes()
+    svg_resources = [item.resource for item in svg_res.content if item.type == "resource"]
+    assert len(svg_resources) == 1 and svg_resources[0].mimeType == "image/svg+xml"
+    assert base64.b64decode(svg_resources[0].blob, validate=True) == svg_raw
+    svg_text = svg_raw.decode("utf-8")
+    assert 'width="148mm" height="210mm" viewBox="0 0 148 210"' in svg_text
+    svg_plan = (await call(client, "plan_cleanup", **key)).structuredContent
+    assert any(e["id"] == svg_meta["export_id"] and e["format"] == "svg"
+               and e["class"] == "delivered_report_only" for e in svg_plan["entries"])
     plain, [traced] = await export(client, key, [(2, 2)], **selected, mode="centerline",
                                    include_file=False)
     assert plain["native_strokes"] == 0 and traced != hybrid

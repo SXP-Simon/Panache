@@ -10,6 +10,7 @@ pub use document::{Book, Mode, Options, generate};
 mod junction;
 mod page;
 mod route;
+mod svg;
 mod weight;
 pub use weight::{Compensation, Pen};
 
@@ -94,6 +95,17 @@ impl Project {
     /// Write geometry only. No local file references, serial settings or device commands.
     pub fn write(&self, writer: impl Write) -> serde_json::Result<()> {
         document::single(self, writer)
+    }
+
+    /// Export geometry as a 1:1 physical-millimetre single-line SVG.
+    pub fn write_svg(&self, pen_mm: f64, writer: impl Write) -> Result<()> {
+        Pen {
+            diameter_mm: pen_mm,
+            ..Pen::default()
+        }
+        .validate()?;
+        svg::write_svg(self, pen_mm, writer)
+            .map_err(|e| Error::new("storage_failed", e.to_string()))
     }
 }
 

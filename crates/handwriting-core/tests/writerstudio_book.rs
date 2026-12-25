@@ -152,6 +152,50 @@ fn layout_bands_become_non_overlapping_named_objects() {
 }
 
 #[test]
+fn single_line_svg_preserves_physical_millimetres_and_top_down_origin() {
+    let mut r = request(Some(1));
+    r.text =
+        "Title One\n\n\nParagraph text\n\n\n⟦ ── ; | U | I | ; ── ; | 2.0 | 0.2 | ; ── ⟧".into();
+    r.params.hand_drawn_tables = true;
+    r.params.underlined = false;
+    let cancel = Cancellation::default();
+    let opts = r.params.writerstudio.unwrap();
+    let book = writerstudio::generate(&r, opts, &cancel, |_| Ok(())).unwrap();
+    let mut json_bytes = Vec::new();
+    book.write(&mut json_bytes, &cancel).unwrap();
+    let doc: Value = serde_json::from_slice(&json_bytes).unwrap();
+    let mut svg_bytes = Vec::new();
+    book.write_svg(0, &mut svg_bytes, &cancel).unwrap();
+    let svg = std::str::from_utf8(&svg_bytes).unwrap();
+    assert!(svg.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"));
+    assert!(svg.contains(r#"width="148mm" height="210mm" viewBox="0 0 148 210""#));
+    assert!(svg.contains(r#"stroke-width="0.38""#));
+    let objs = doc["doc"]["objects"].as_array().unwrap();
+    assert_eq!(svg.matches("<path ").count(), objs.len());
+    let first_pt = &objs[0]["strokes"][0]["pts"][0];
+    let x = first_pt[0].as_f64().unwrap();
+    let y = (210.0 - first_pt[1].as_f64().unwrap()) * 10000.;
+    let y = y.round() / 10000.;
+    let fmt = |v: f64| {
+        if (v - v.round()).abs() < 1e-9 {
+            format!("{}", v.round() as i64)
+        } else {
+            format!("{v:.4}")
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_owned()
+        }
+    };
+    let needle = format!("d=\"M{} {}", fmt(x), fmt(y));
+    assert!(svg.contains(&needle), "missing {needle} in svg");
+    let mut direct_svg = Vec::new();
+    book.pages()[0].write_svg(0.38, &mut direct_svg).unwrap();
+    assert_eq!(direct_svg, svg_bytes);
+    assert!(book.pages()[0].write_svg(0.0, &mut Vec::new()).is_err());
+    assert!(book.write_svg(1, &mut Vec::new(), &cancel).is_err());
+}
+
+#[test]
 fn invalid_or_ambiguous_delivery_is_rejected_before_render() {
     for input in [
         json!({}),

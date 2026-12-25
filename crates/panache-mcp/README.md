@@ -243,6 +243,7 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 {"draft_id":"稿件 ID","revision":4,"width_mm":148,"all_pages":true,"mode":"hybrid","pen_mm":0.35,"compensation":"light","include_file":true}
 ```
 
+- `format` 默认 `wsproj`。传入 `"svg"` 可将单页导出为 `1:1` 物理毫米单线 SVG（`width`/`height` 标为 `mm`，不接受 `all_pages=true`），便于在 WriterStudio 用「插入 → SVG 矢量图」放入现有页面而不覆盖当前工程，也可直接交给 Inkscape/AxiDraw、`vpype` 等工具。
 - `mode` 默认 `hybrid`，沿用手绘格线、导线等已有笔路，其余墨迹估算中心线。选择 `centerline` 可全部按墨迹提取中心线。
 - `pen_mm` 是实测落纸线宽，默认 0.35 毫米，范围 0.1–2 毫米。`compensation` 可选 `off`（默认）、`light` 或 `full`，只在较宽的中心线笔画旁补线。
 - 回执的 `pages` 是实际页数，`source_pages` 按工程页序列出原稿的 `section` 和 `page`。`requested_mode` 记录所选模式，没有原生笔路时 `mode` 沿用 `estimated_centerlines`。总笔路数 `strokes` 包含原生笔路 `native_strokes` 和补线 `extra_strokes`。`pen_down_mm` 为 WriterStudio 优化前的落笔总长，不含空程。

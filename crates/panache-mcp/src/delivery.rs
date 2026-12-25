@@ -35,6 +35,7 @@ pub(super) fn include_file(
                 Artifact::Print(Format::Pdf) => "application/pdf",
                 Artifact::Print(Format::Zip) => "application/zip",
                 Artifact::WriterStudio => "application/json",
+                Artifact::WriterStudioSvg => "image/svg+xml",
             };
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let resource =
