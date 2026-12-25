@@ -204,12 +204,15 @@ fn local_engine_lifecycle_and_abi() {
         "text_limit",
         "pdf",
         "zip",
+        "writerstudio",
+        "writerstudio_invalid",
+        "writerstudio_cancel",
         "cancel",
         "invalid",
     ] {
         let fields = fields_for(mode);
         // 2026-10-15：公式经移动端同一 C ABI 进入真实 worker，不只测试直接 Rust 函数。
-        let submitted = if mode == "math" || mode == "image" {
+        let submitted = if matches!(mode, "math" | "image" | "writerstudio") {
             let input = CString::new(
                 json!({
                     "command":"submit", "data_dir":root.path(), "font_dir":font_dir,
@@ -225,13 +228,36 @@ fn local_engine_lifecycle_and_abi() {
             call("submit", fields, HashMap::new(), "").unwrap()
         };
         let id = submitted["task_id"].as_str().unwrap();
-        if mode == "cancel" {
+        if matches!(mode, "cancel" | "writerstudio_cancel") {
             simple("cancel", id).unwrap();
         }
         let state = wait(id);
         match mode {
-            "cancel" => {
+            "writerstudio" => {
+                let result = simple("result", id).unwrap();
+                assert_eq!(state["task_status"], "completed", "{state}");
+                assert_eq!(state["pages_completed"], 2);
+                assert_eq!(result["content_type"], "application/octet-stream");
+                assert!(result["pages"].as_array().unwrap().is_empty());
+                let path = PathBuf::from(result["result"].as_str().unwrap());
+                assert!(path.ends_with("panache.wsproj"));
+                let bytes = std::fs::read(&path).unwrap();
+                let project: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(project["format"], "writerstudio-project");
+                assert_eq!(project["doc"]["pages"].as_array().unwrap().len(), 2);
+                let stats = &project["metadata"]["panache"]["pages"][0];
+                assert!(stats["native_strokes"].as_u64().unwrap() > 0);
+                assert!(project.get("machine").is_none());
+                assert!(!path.with_file_name("export.partial").exists());
+            }
+            "writerstudio_invalid" => {
+                assert_eq!(state["task_status"], "failed", "{state}");
+                assert!(simple("result", id).is_err());
+                assert!(!root.path().join("tasks").join(id).exists());
+            }
+            "cancel" | "writerstudio_cancel" => {
                 assert_eq!(state["task_status"], "cancelled");
+                assert!(!root.path().join("tasks").join(id).exists());
                 assert_eq!(state["error_code"], "cancelled");
                 assert!(simple("result", id).is_err());
             }
@@ -274,7 +300,9 @@ fn abi_returns_json_for_valid_malformed_and_null_requests() {
         .to_string(),
     )
     .unwrap();
-    assert_eq!(bridge_response(Some(&version))["ok"], true);
+    let reply = bridge_response(Some(&version));
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["data"]["capabilities"]["writerstudio"], true);
     assert_eq!(
         bridge_response(Some(c"not-json"))["code"],
         "invalid_request"
@@ -315,6 +343,29 @@ fn fields_for(mode: &str) -> HashMap<String, String> {
         "pdf" | "zip" => {
             fields.insert("preview".into(), "false".into());
             fields.insert("pdf_save".into(), (mode == "pdf").to_string());
+        }
+        "writerstudio" | "writerstudio_invalid" | "writerstudio_cancel" => {
+            fields.insert("preview".into(), "false".into());
+            fields.insert(
+                "text".into(),
+                "⟦ 甲 | 乙 ; ── ; 1 | 2 ⟧\n---\n第二页 √((a)/(b))".into(),
+            );
+            fields.insert("height".into(), "315".into());
+            fields.insert("font_size".into(), "24".into());
+            fields.insert("line_spacing".into(), "36".into());
+            fields.insert("hand_drawn_tables".into(), "true".into());
+            fields.insert(
+                "writerstudio".into(),
+                json!({
+                    "width_mm": 148, "pen_mm":0.35, "mode":"hybrid", "compensation":"light"
+                })
+                .to_string(),
+            );
+            if mode == "writerstudio_invalid" {
+                fields.insert("writerstudio".into(), r#"{"page":0,"width_mm":148}"#.into());
+            } else if mode == "writerstudio_cancel" {
+                fields.insert("text".into(), "取消\n".repeat(1000));
+            }
         }
         "cancel" => {
             fields.insert("text".into(), "取消\n".repeat(1000));

@@ -127,7 +127,7 @@ fn generate(request: Request, task: &Mutex<Task>) -> Result<()> {
         }
         Ok(())
     };
-    let result = if params.pdf_save || !params.preview {
+    let result = if params.writerstudio.is_some() || params.pdf_save || !params.preview {
         Some(export(&render_request, &directory, &cancel, progress)?)
     } else if params.preview_ink_layers() {
         generation::generate(
@@ -173,19 +173,20 @@ fn export(
     cancel: &Cancellation,
     progress: impl FnMut(Event) -> Result<()>,
 ) -> Result<(PathBuf, &'static str)> {
-    let (name, mime) = if request.params.pdf_save {
-        ("export.pdf", "application/pdf")
+    let partial = directory.join("export.partial");
+    let mut file = fs::File::create(&partial).map_err(io_error)?;
+    let (name, mime, output) = if request.params.writerstudio.is_some() {
+        (
+            "panache.wsproj",
+            "application/octet-stream",
+            Output::WriterStudio(&mut file),
+        )
+    } else if request.params.pdf_save {
+        ("export.pdf", "application/pdf", Output::Pdf(&mut file))
     } else {
-        ("export.zip", "application/zip")
+        ("export.zip", "application/zip", Output::Zip(&mut file))
     };
     let path = directory.join(name);
-    let partial = path.with_extension("partial");
-    let mut file = fs::File::create(&partial).map_err(io_error)?;
-    let output = if request.params.pdf_save {
-        Output::Pdf(&mut file)
-    } else {
-        Output::Zip(&mut file)
-    };
     generation::generate(request, cancel, output, progress)?;
     file.sync_all().map_err(io_error)?;
     drop(file);

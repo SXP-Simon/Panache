@@ -26,6 +26,20 @@ cargo run --locked -p handwriting-core --example writerstudio -- 0.png 148 page.
 
 文档生成接口使用 `writerstudio` JSON 选项。纸宽必填，页码从 1 开始，省略页码表示整稿。每页最多 25,000 条笔路、500,000 个点。整稿最多 200 页、60,000 条笔路、800,000 个点和 24 MiB，也受当前平台限制。指定空白页、超出范围或取消操作时不交付残缺工程。大稿可只选一页，或关闭补偿后重试。
 
+### 桌面、Web 和移动端怎样申请工程
+
+桌面与 Web 通过 HTTP 读取 `/api/version`，移动端通过 C ABI 的 `version` 操作读取同一份能力声明。只有 `capabilities.writerstudio` 为 `true` 时才启用导出。旧服务可能忽略未知字段，不能靠版本号或文件扩展名推断支持。
+
+1. 按普通整稿导出准备正文、字体、排版、底图、随机种子和逐字调整。设置 `preview=false`、`pdf_save=false`，去掉 `preview_page` 和图片柔化。底图可以决定纸张大小，底图像素不变成笔路。
+2. 在生成请求的 `writerstudio` 字段中放入一段不超过 1024 字节的 JSON 字符串。下面的例子选中原稿第 2 页。删除 `page` 就会生成整稿。
+3. 通过现有任务接口等待完成，取消与错误沿用普通导出流程。HTTP 结果为 `application/octet-stream` 附件 `panache.wsproj`，本地库返回同名文件。预览和保存都使用这份工程。
+
+```json
+{"width_mm":148,"pen_mm":0.35,"compensation":"light","mode":"hybrid","page":2}
+```
+
+`width_mm` 必填，`pen_mm` 默认 0.35，支持 0.1–2 mm。`compensation` 可用 `off`（默认）、`light` 或 `full`。配置中不能附带串口或设备参数。
+
 ## 怎样保留手绘线条
 
 直接导出文档时，默认使用混合模式 `hybrid`。一张实验记录里，格线本来就是 Panache 一点点画出来的，可以把经过的点直接交给写字机。格子里的数字通常只有字体的外轮廓，需要从最终墨迹估算一条走在中间的线。这样可以避免写字机沿字的两侧描出空心轮廓。
