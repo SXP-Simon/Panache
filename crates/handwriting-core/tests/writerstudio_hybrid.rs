@@ -520,3 +520,62 @@ fn open_ports_meet_every_lead_without_pixel_staircases() {
         }
     }
 }
+
+#[test]
+fn independently_thinned_letters_and_digits_survive_beside_a_darker_row() {
+    let length = |p: &Value| {
+        p["metadata"]["panache"]["pages"][0]["pen_down_mm"]
+            .as_f64()
+            .unwrap()
+    };
+    for fine in [false, true] {
+        let mut r = request("0123456789\nABCDEF", fine);
+        for mode in [Mode::Hybrid, Mode::Centerline] {
+            let control = project(&r, opts(mode));
+            for (digits, latin) in [(-2., 0.), (0., -2.)] {
+                r.params.digit_thickness = digits;
+                r.params.latin_thickness = latin;
+                let page = project(&r, opts(mode));
+                assert!(
+                    length(&page) > 0.85 * length(&control),
+                    "{fine} {digits} {latin}"
+                );
+            }
+            r.params.digit_thickness = 0.;
+            r.params.latin_thickness = 0.;
+        }
+    }
+}
+
+#[test]
+fn script_recovery_never_writes_pixels_rounded_to_zero() {
+    let mut r = request("0123456789\nABCDEF", true);
+    r.params.ink_opacity = 40;
+    r.params.digit_thickness = -2.;
+    let (key, boxes) = fine_edit::inspect_page(&r, 1, &Cancellation::default()).unwrap();
+    for opacity in [0, 1, 2] {
+        r.params.fine_edits = Some(Adjustments {
+            key: key.clone(),
+            glyphs: boxes
+                .iter()
+                .take(10)
+                .map(|b| Adjustment {
+                    dx: 0,
+                    dy: 0,
+                    scale: 100,
+                    angle: 0,
+                    opacity,
+                    ..edit(b.id)
+                })
+                .collect(),
+        });
+        for mode in [Mode::Hybrid, Mode::Centerline] {
+            let page = project(&r, opts(mode));
+            // The first baseline is 188 pixels down a 1,050 pixel page at 0.2 mm/px.
+            let first = strokes(&page)
+                .iter()
+                .any(|s| s["pts"][0][1].as_f64().unwrap() > 169.);
+            assert_eq!(first, opacity == 2, "opacity {opacity}");
+        }
+    }
+}

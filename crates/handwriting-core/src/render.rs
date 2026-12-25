@@ -53,6 +53,7 @@ use ink::{blank_paper, normal, paint_math_unit, paste_mask};
 use units::{fixed_cell, keeps_grid_cell, layout_units_with_features};
 // 2026-10-15：先缓存整行，知道最高根式/最低分母后再统一落笔，避免后出现的公式撞进上一行。
 struct LineUnit {
+    thinnest_script: i8,
     letter: Option<char>,
     motion: Option<[f64; 3]>,
     is_grid_table: bool,
@@ -234,6 +235,8 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>> Pages<'_,
         for mut u in units {
             if self.count < self.pages.start {
                 u.glyph.native = None;
+            } else {
+                self.paths.thinnest_script = self.paths.thinnest_script.min(u.thinnest_script);
             }
             let origin = (
                 u.x + u.glyph.left,
@@ -837,6 +840,7 @@ fn render_planes(
             node => {
                 let usable_height = h as f32 - p.top_margin - p.bottom_margin;
                 glyphs.page_room = (paragraph.usable_width(), usable_height);
+                glyphs.thinnest_script = 0;
                 let composition::PreparedGlyph {
                     glyph,
                     compound,
@@ -892,6 +896,7 @@ fn render_planes(
                         };
                         let circled = glyph::is_circled(c);
                         pages.line.push(LineUnit {
+                            thinnest_script: glyphs.thinnest_script,
                             motion: None,
                             letter: (!circled).then_some(c),
                             is_grid_table: false,
@@ -920,6 +925,7 @@ fn render_planes(
                     }
                 } else {
                     pages.line.push(LineUnit {
+                        thinnest_script: glyphs.thinnest_script,
                         motion: None,
                         letter: match unit {
                             [Node::Char(c)] if !compound => Some(*c),
@@ -968,6 +974,7 @@ mod ruled_tests {
 
     pub(super) fn sample_line() -> Vec<LineUnit> {
         vec![LineUnit {
+            thinnest_script: 0,
             letter: None,
             motion: None,
             is_grid_table: false,

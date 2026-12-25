@@ -105,7 +105,7 @@ pub fn trace_with_pen(
     pen: Pen,
     cancel: &Cancellation,
 ) -> Result<Project> {
-    trace_page(ink, width_mm, pen, Default::default(), 255, cancel)
+    trace_page(ink, width_mm, pen, Default::default(), 255, 255, cancel)
 }
 
 // Native pen strokes never enter the skeleton mask. This keeps printed labels
@@ -116,6 +116,7 @@ fn trace_page(
     pen: Pen,
     native: crate::render::plotter::Lines,
     trace_peak: u8,
+    script_peak: u8,
     cancel: &Cancellation,
 ) -> Result<Project> {
     cancel.check()?;
@@ -138,7 +139,7 @@ fn trace_page(
         strokes: vec![],
     };
     if (native.strokes.is_empty() && native.dots.is_empty()) || ink.pixels().any(|p| p[3] > 0) {
-        let mut grid = Grid::new(ink, trace_peak, cancel)?;
+        let mut grid = Grid::new(ink, trace_peak, script_peak, cancel)?;
         grid.thin(cancel)?;
         grid.paths(scale, &mut project, cancel)?;
         drop(grid);
@@ -190,11 +191,14 @@ struct Grid {
 }
 
 impl Grid {
-    fn new(ink: &RgbaImage, trace_peak: u8, cancel: &Cancellation) -> Result<Self> {
+    fn new(
+        ink: &RgbaImage,
+        trace_peak: u8,
+        script_peak: u8,
+        cancel: &Cancellation,
+    ) -> Result<Self> {
         let stride = ink.width() as usize + 2;
         let s = stride as isize;
-        let mut pixels = vec![0; stride * (ink.height() as usize + 2)];
-        let mut active = Vec::new();
         let peak = ink.pixels().map(|p| p[3]).max().unwrap_or(0);
         if peak == 0 {
             return Err(Error::new("writerstudio_blank", "本页没有可书写的墨迹"));
@@ -202,29 +206,103 @@ impl Grid {
         // Erosion leaves a lighter copy of thin branches next to dark joins.
         // Only lower the tracing cutoff. Width passes still see original alpha.
         let threshold = peak.min(trace_peak).div_ceil(3).max(1);
+        let lower = script_peak.div_ceil(3).max(1).min(threshold);
+        let mut grid = Self {
+            stride,
+            pixels: vec![0; stride * (ink.height() as usize + 2)],
+            active: Vec::new(),
+            steps: [-s, 1 - s, 1, 1 + s, s, s - 1, -1, -s - 1],
+        };
+        let adaptive = lower < threshold;
         for (y, row) in ink.rows().enumerate() {
             cancel.check()?;
             for (x, pixel) in row.enumerate() {
-                if pixel[3] >= threshold {
+                if pixel[3] >= lower {
                     let i = (y + 1) * stride + x + 1;
-                    active.push(i);
-                    pixels[i] = 1;
-                    if active.len() > 2_000_000 {
-                        return Err(invalid("墨迹过密，请使用透明背景的单页文字稿"));
+                    grid.pixels[i] = u8::from(pixel[3] >= threshold);
+                    if adaptive {
+                        grid.pixels[i] |= Self::PENDING;
+                    } else {
+                        grid.visit(i)?;
                     }
                 }
             }
         }
-        if active.len() * 2 >= ink.width() as usize * ink.height() as usize {
+        if adaptive {
+            grid.recover_faint(cancel)?;
+        }
+        if grid.active.len() * 2 >= ink.width() as usize * ink.height() as usize {
             return Err(invalid("请使用透明背景的墨迹图，不要传入整张底纸"));
         }
-        Ok(Self {
-            stride,
-            pixels,
-            active,
-            steps: [-s, 1 - s, 1, 1 + s, s, s - 1, -1, -s - 1],
-        })
+        Ok(grid)
     }
+
+    fn visit(&mut self, i: usize) -> Result<()> {
+        if self.active.len() >= 2_000_000 {
+            return Err(invalid("墨迹过密，请使用透明背景的单页文字稿"));
+        }
+        self.active.push(i);
+        Ok(())
+    }
+
+    // Bit zero marks normal coverage. Bit one means the candidate has not
+    // yet been visited. The transparent border never has either bit set.
+    const PENDING: u8 = 2;
+
+    fn recover_faint(&mut self, cancel: &Cancellation) -> Result<()> {
+        // Reuse the bounded work list for each 8-connected component.
+        for seed in 0..self.pixels.len() {
+            if seed.is_multiple_of(16384) {
+                cancel.check()?;
+            }
+            if self.pixels[seed] & Self::PENDING == 0 {
+                continue;
+            }
+            self.pixels[seed] &= !Self::PENDING;
+            self.visit(seed)?;
+            let mut strong = 0;
+            let mut faint_interior = false;
+            let mut head = 0usize;
+            while head < self.active.len() {
+                if head.is_multiple_of(16384) {
+                    cancel.check()?;
+                }
+                let i = self.active[head];
+                head += 1;
+                strong += usize::from(self.pixels[i]);
+                let mut touches_strong = self.pixels[i] != 0;
+                for offset in self.steps {
+                    let j = i.wrapping_add_signed(offset);
+                    touches_strong |= self.pixels[j] & 1 != 0;
+                    if self.pixels[j] & Self::PENDING != 0 {
+                        self.pixels[j] &= !Self::PENDING;
+                        self.visit(j)?;
+                    }
+                }
+                faint_interior |= !touches_strong;
+            }
+            // A normal anti-aliased edge touches a strong pixel. Rescue
+            // substantial loss (over a third) only when it reaches beyond
+            // that one-pixel fringe. Never bridge a truly empty gap.
+            if faint_interior && strong * 3 < self.active.len() * 2 {
+                for &i in &self.active {
+                    self.pixels[i] = 1;
+                }
+            }
+            self.active.clear();
+        }
+        // Traversal must retain the same row order as ordinary tracing.
+        for i in 0..self.pixels.len() {
+            if i.is_multiple_of(16384) {
+                cancel.check()?;
+            }
+            if self.pixels[i] != 0 {
+                self.visit(i)?;
+            }
+        }
+        Ok(())
+    }
+
     fn neighbors(&self, index: usize) -> [bool; 8] {
         self.steps
             .map(|offset| self.pixels[index.wrapping_add_signed(offset)] != 0)
@@ -408,5 +486,53 @@ fn simplify_at(points: &[[f64; 2]], output: &mut Vec<[f64; 2]>, tolerance: f64) 
     } else {
         simplify_at(&points[..=furthest], output, tolerance);
         simplify_at(&points[furthest..], output, tolerance);
+    }
+}
+
+#[cfg(test)]
+mod contrast_tests {
+    use super::*;
+    use image::Rgba;
+
+    #[test]
+    fn local_recovery_retains_gaps_and_dark_edges_in_scan_order() {
+        let mut ink = RgbaImage::new(11, 4);
+        for (x, y, a) in [
+            (1, 1, 65),
+            (2, 1, 60),
+            (3, 1, 118),
+            (5, 1, 60),
+            (6, 1, 200),
+            (7, 1, 255),
+            (8, 2, 64),
+            (9, 2, 1),
+        ] {
+            ink[(x, y)] = Rgba([0, 0, 0, a]);
+        }
+        let points = |limit| {
+            let g = Grid::new(&ink, 255, limit, &Cancellation::default()).unwrap();
+            assert!(g.pixels.iter().all(|&v| v <= 1));
+            g.active
+                .iter()
+                .map(|i| (i % g.stride - 1, i / g.stride - 1))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(points(255), [(3, 1), (6, 1), (7, 1)]);
+        // The diagonal faint pixel touches the dark core. Only a one-pixel
+        // fringe would be lost, so its normal boundary is left alone.
+        assert_eq!(points(77), [(1, 1), (2, 1), (3, 1), (6, 1), (7, 1)]);
+    }
+
+    #[test]
+    fn a_faint_span_inside_a_stroke_is_not_a_one_pixel_fringe() {
+        let mut ink = RgbaImage::new(12, 4);
+        for (x, a) in [255, 184, 210, 39, 65, 42, 131, 133]
+            .into_iter()
+            .enumerate()
+        {
+            ink[(x as u32 + 1, 2)] = Rgba([0, 0, 0, a]);
+        }
+        let grid = Grid::new(&ink, 255, 77, &Cancellation::default()).unwrap();
+        assert_eq!(grid.active.len(), 8);
     }
 }
