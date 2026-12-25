@@ -82,3 +82,82 @@ fn refuses_empty_opaque_invalid_or_cancelled_pages() {
     token.cancel();
     assert_eq!(trace(&ink, 148., &token).err().unwrap().code, "cancelled");
 }
+
+fn with_pen(
+    ink: &RgbaImage,
+    diameter_mm: f64,
+    compensation: handwriting_core::writerstudio::Compensation,
+) -> (usize, Value) {
+    use handwriting_core::writerstudio::{Pen, trace_with_pen};
+    let project = trace_with_pen(
+        ink,
+        ink.width() as f64 * 0.1,
+        Pen {
+            diameter_mm,
+            compensation,
+        },
+        &Cancellation::default(),
+    )
+    .unwrap();
+    let mut bytes = Vec::new();
+    project.write(&mut bytes).unwrap();
+    let data: Value = serde_json::from_slice(&bytes).unwrap();
+    (
+        project.extra_strokes(),
+        data["doc"]["objects"][0]["strokes"].clone(),
+    )
+}
+
+#[test]
+fn passes_stay_in_wide_ink_and_leave_the_skeleton_untouched() {
+    use handwriting_core::writerstudio::Compensation::*;
+    let ink = RgbaImage::from_fn(200, 140, |x, y| {
+        if (20..180).contains(&x) && ((20..30).contains(&y) || y == 36) || (x == 5 && y == 5) {
+            PEN
+        } else {
+            Rgba([0; 4])
+        }
+    });
+    let (n, base) = with_pen(&ink, 0.35, Off);
+    assert_eq!(n, 0);
+    assert_eq!(with_pen(&ink, 1.4, Full), (0, base.clone()));
+    let mut max = 0.;
+    for mode in [Light, Full] {
+        let (n, paths) = with_pen(&ink, 0.35, mode);
+        assert_eq!(n, 2);
+        let split = base.as_array().unwrap().len();
+        assert_eq!(
+            &paths.as_array().unwrap()[..split],
+            base.as_array().unwrap()
+        );
+        let mut span: f64 = 0.;
+        for line in &paths.as_array().unwrap()[split..] {
+            for p in line["pts"].as_array().unwrap() {
+                let y = p[1].as_f64().unwrap();
+                assert!((11.17..=11.83).contains(&y));
+                span = span.max((y - 11.5).abs());
+            }
+        }
+        assert!(span > max);
+        max = span;
+        assert_eq!((n, paths), with_pen(&ink, 0.35, mode));
+    }
+}
+
+#[test]
+fn invalid_pen_and_isolated_dots_are_never_retraced() {
+    use handwriting_core::writerstudio::{Compensation::Full, Pen};
+    for width in [0., -1., 2.01, f64::NAN, f64::INFINITY] {
+        assert!(
+            Pen {
+                diameter_mm: width,
+                compensation: Full
+            }
+            .validate()
+            .is_err()
+        );
+    }
+    let mut ink = RgbaImage::new(200, 140);
+    ink.put_pixel(50, 98, PEN);
+    assert_eq!(with_pen(&ink, 0.1, Full).0, 0);
+}

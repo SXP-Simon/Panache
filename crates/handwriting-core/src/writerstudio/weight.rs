@@ -1,0 +1,212 @@
+//! A round pen can cover a wider patch by overlapping a second pass.
+//! Never replace or move the original skeleton. Test each side independently.
+use super::{MAX_POINTS, MAX_STROKES, Project, Stroke, invalid, round_mm, simplify_at};
+use crate::{Cancellation, Result, render::sample_coverage};
+use image::{GrayImage, RgbaImage};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "local-fonts", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Compensation {
+    #[default]
+    Off,
+    Light,
+    Full,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Pen {
+    pub diameter_mm: f64,
+    pub compensation: Compensation,
+}
+
+impl Default for Pen {
+    fn default() -> Self {
+        Self {
+            diameter_mm: 0.35,
+            compensation: Compensation::Off,
+        }
+    }
+}
+
+impl Pen {
+    pub fn validate(self) -> Result<()> {
+        if !(0.1..=2.).contains(&self.diameter_mm) {
+            return Err(invalid("笔宽应为 0.1 到 2 毫米"));
+        }
+        Ok(())
+    }
+}
+
+type Point = [f64; 2];
+
+fn distance(a: Point, b: Point) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+struct Brush {
+    mask: GrayImage,
+    threshold: u8,
+    scale: f64,
+    height: f64,
+    width: f64,
+    diameter: f64,
+    gain: f64,
+}
+
+impl Brush {
+    // Look outwards along the normal until the first gap. Even the outside edge
+    // of the proposed pen pass must be in ink. Never jump to a neighbouring stem.
+    fn offset(&self, [x, y]: Point, [nx, ny]: Point) -> Option<Point> {
+        let pixel = |d: f64| {
+            let px = (x + nx * d) / self.scale - 0.5;
+            let py = (self.height - y - ny * d) / self.scale - 0.5;
+            sample_coverage(&self.mask, px, py)
+        };
+        let step = (self.scale * 0.5).min(self.diameter / 8.);
+        let mut reach = 0.;
+        while reach < self.diameter * 1.25 && pixel(reach) >= self.threshold {
+            reach += step;
+        }
+        let delta =
+            ((reach - 0.5 * step - self.diameter * 0.5) * self.gain).min(self.diameter * 0.72);
+        if delta < self.diameter * 0.115 {
+            return None;
+        }
+        let q = [round_mm(x + nx * delta), round_mm(y + ny * delta)];
+        let r = self.diameter * 0.5;
+        ((r..=self.width - r).contains(&q[0]) && (r..=self.height - r).contains(&q[1])).then_some(q)
+    }
+}
+
+fn resample(
+    stroke: &Stroke,
+    step: f64,
+    budget: &mut usize,
+    cancel: &Cancellation,
+) -> Result<Vec<Point>> {
+    let mut samples = vec![stroke.pts[0]];
+    for pair in stroke.pts.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let count = (distance(a, b) / step).ceil() as usize;
+        *budget = budget
+            .checked_sub(count)
+            .ok_or_else(|| invalid("补偿采样过多，请关闭粗细补偿"))?;
+        for i in 1..=count {
+            if samples.len().is_multiple_of(4096) {
+                cancel.check()?;
+            }
+            let t = i as f64 / count as f64;
+            samples.push(std::array::from_fn(|axis| {
+                a[axis] + t * (b[axis] - a[axis])
+            }));
+        }
+    }
+
+    Ok(samples)
+}
+
+fn smooth_pass(span: &mut [Point], diameter: f64) -> Vec<Point> {
+    let mut pts = Vec::new();
+    // Smooth width fluctuations from pixel quantization, keeping both endpoints.
+    let mut prev = span[0];
+    for j in 1..span.len() - 1 {
+        let q = span[j];
+        span[j] = std::array::from_fn(|axis| {
+            round_mm((prev[axis] + 2. * q[axis] + span[j + 1][axis]) * 0.25)
+        });
+        prev = q;
+    }
+    simplify_at(span, &mut pts, diameter * 0.09);
+    pts.push(*span.last().unwrap());
+
+    pts
+}
+
+impl Project {
+    pub(super) fn compensate(
+        &mut self,
+        ink: &RgbaImage,
+        pen: Pen,
+        cancel: &Cancellation,
+    ) -> Result<()> {
+        let (gain, min_run) = match pen.compensation {
+            Compensation::Off => return Ok(()),
+            // A light pass only follows long, sustained downstrokes.
+            Compensation::Light => (0.62, 3.5),
+            Compensation::Full => (1., 2.35),
+        };
+        let mask = GrayImage::from_fn(ink.width(), ink.height(), |x, y| {
+            image::Luma([ink[(x, y)][3]])
+        });
+        let peak = mask.iter().copied().max().unwrap_or(0);
+        let brush = Brush {
+            threshold: peak.div_ceil(2).max(1),
+            mask,
+            scale: self.width_mm / ink.width() as f64,
+            height: self.height_mm,
+            width: self.width_mm,
+            diameter: pen.diameter_mm,
+            gain,
+        };
+        // A page requiring more than 64 thinning passes is rejected before
+        // this stage. Don't cast very long rays on a microscopic page.
+        if brush.diameter > brush.scale * 128. {
+            return Ok(());
+        }
+        let mut budget = 2_000_000usize;
+        let mut points: usize = self.strokes.iter().map(|s| s.pts.len()).sum();
+        let mut extra = Vec::new();
+        let step = (pen.diameter_mm * 0.32).max(brush.scale * 0.5);
+        for stroke in &self.strokes {
+            cancel.check()?;
+            let samples = resample(stroke, step, &mut budget, cancel)?;
+            for sign in [-1., 1.] {
+                let mut span = Vec::new();
+                let mut length = 0.;
+                for i in 0..=samples.len() {
+                    if i % 2048 == 0 {
+                        cancel.check()?;
+                    }
+                    let candidate = samples.get(i).and_then(|&p| {
+                        let a = samples[i.saturating_sub(2)];
+                        let b = samples[(i + 2).min(samples.len() - 1)];
+                        let size = distance(a, b);
+                        if size < 1e-6 {
+                            return None;
+                        }
+                        brush.offset(
+                            p,
+                            [sign * (a[1] - b[1]) / size, sign * (b[0] - a[0]) / size],
+                        )
+                    });
+                    let segment = span.last().zip(candidate).map(|(&a, b)| distance(a, b));
+                    if candidate.is_none() || segment.is_some_and(|len| len > step * 2.) {
+                        // Isolated spikes at intersections would turn into dark dots.
+                        if length >= pen.diameter_mm * min_run && span.len() >= 3 {
+                            let pts = smooth_pass(&mut span, pen.diameter_mm);
+                            points += pts.len();
+                            if points > MAX_POINTS
+                                || self.strokes.len() + extra.len() >= MAX_STROKES
+                            {
+                                return Err(invalid("补偿后笔路过多，请关闭粗细补偿"));
+                            }
+                            extra.push(Stroke { pts, closed: false });
+                        }
+                        span.clear();
+                        length = 0.;
+                    } else {
+                        length += segment.unwrap_or_default();
+                    }
+                    if let Some(q) = candidate {
+                        span.push(q);
+                    }
+                }
+            }
+        }
+        self.extra = extra.len();
+        self.strokes.extend(extra);
+        Ok(())
+    }
+}
