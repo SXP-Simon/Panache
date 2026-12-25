@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:path/path.dart' as p;
 
 import '../../l10n/app_localizations.dart';
 import '../../models/writerstudio_project.dart';
@@ -66,10 +68,71 @@ _Notice? _engineNotice(AppLocalizations l, Workspace workspace) {
   };
 }
 
-// On Web, saveAs only dispatches a browser download. A later cancellation
-// or a blocked download cannot be observed by the app.
-String writerStudioSaveMessage(AppLocalizations l, {bool web = kIsWeb}) =>
-    web ? l.plotDownloadRequested : l.saved;
+// file_saver returns a native path on Windows, a file URL on macOS and
+// either a path or a provider URI on Linux. A browser only confirms dispatch.
+String? writerStudioDesktopPath(String location, TargetPlatform platform) {
+  if (platform == TargetPlatform.windows) {
+    return p.windows.isAbsolute(location) && !p.windows.isRootRelative(location)
+        ? location
+        : null;
+  }
+  if (platform != TargetPlatform.linux && platform != TargetPlatform.macOS) {
+    return null;
+  }
+  if (p.posix.isAbsolute(location)) return location;
+  final uri = Uri.tryParse(location);
+  if (uri == null ||
+      !uri.isScheme('file') ||
+      uri.authority.isNotEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment ||
+      !uri.hasAbsolutePath) {
+    return null;
+  }
+  try {
+    return uri.toFilePath(windows: false);
+  } on UnsupportedError {
+    return null;
+  } on FormatException {
+    return null;
+  }
+}
+
+void showWriterStudioSaveNotice(
+  BuildContext context,
+  String location, {
+  bool web = kIsWeb,
+}) {
+  final l = AppLocalizations.of(context)!;
+  final messenger = ScaffoldMessenger.of(context);
+  final path = web
+      ? null
+      : writerStudioDesktopPath(location, defaultTargetPlatform);
+  messenger.showSnackBar(
+    SnackBar(
+      content: Text(web ? l.plotDownloadRequested : l.plotSaved),
+      duration: const Duration(seconds: 8),
+      persist: false,
+      action: path == null
+          ? null
+          : SnackBarAction(
+              label: l.plotCopyPath,
+              onPressed: () async {
+                String message;
+                try {
+                  await Clipboard.setData(ClipboardData(text: path));
+                  message = l.plotPathCopied;
+                } catch (_) {
+                  message = l.plotPathCopyFailed;
+                }
+                if (messenger.mounted) {
+                  messenger.showSnackBar(SnackBar(content: Text(message)));
+                }
+              },
+            ),
+    ),
+  );
+}
 
 String? writerStudioError(AppLocalizations l, Workspace workspace) {
   final notice = _engineNotice(l, workspace);
@@ -85,7 +148,7 @@ class WriterStudioDialog extends StatefulWidget {
   });
 
   final Workspace workspace;
-  final Future<bool> Function(Uint8List bytes) save;
+  final Future<String?> Function(Uint8List bytes) save;
 
   @override
   State<WriterStudioDialog> createState() => _WriterStudioDialogState();
@@ -295,8 +358,8 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
     try {
       // Use the bytes that produced this preview, even on Web. The click can
       // open the file picker immediately and no second render can differ.
-      final saved = await widget.save(_preview!.bytes);
-      if (mounted && saved) Navigator.pop(context, true);
+      final location = await widget.save(_preview!.bytes);
+      if (mounted && location != null) Navigator.pop(context, location);
     } catch (_) {
       if (mounted) _error = _Notice(_l.plotSaveFailed);
     } finally {
@@ -802,7 +865,7 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
         },
       ),
     );
-    return PopScope<bool>(
+    return PopScope<String>(
       canPop: !_saving,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop && _working && _w.busy && _w.api.supportsCancel) {

@@ -344,20 +344,25 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     String extension, {
     String name = 'Panache',
   }) async {
-    final saved = await FileSaver.instance.saveAs(
-      name: name,
-      bytes: bytes,
-      fileExtension: extension,
-      mimeType: switch (extension) {
-        'pdf' => MimeType.pdf,
-        'png' => MimeType.png,
-        'json' => MimeType.json,
-        'wsproj' => MimeType.other,
-        _ => MimeType.zip,
-      },
-    );
-    return saved != null;
+    return await _saveLocation(bytes, extension, name: name) != null;
   }
+
+  Future<String?> _saveLocation(
+    Uint8List bytes,
+    String extension, {
+    String name = 'Panache',
+  }) => FileSaver.instance.saveAs(
+    name: name,
+    bytes: bytes,
+    fileExtension: extension,
+    mimeType: switch (extension) {
+      'pdf' => MimeType.pdf,
+      'png' => MimeType.png,
+      'json' => MimeType.json,
+      'wsproj' => MimeType.other,
+      _ => MimeType.zip,
+    },
+  );
 
   void rememberEditorSelection() {
     final value = editor.value;
@@ -656,15 +661,17 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     if (!_validateGeneration(pdf: true)) return;
     FocusScope.of(context).unfocus();
     await action(() async {
-      final saved = await showDialog<bool>(
+      final location = await showDialog<String>(
         context: context,
         barrierDismissible: false,
         builder: (_) => WriterStudioDialog(
           workspace: w,
-          save: (bytes) => saveBytes(bytes, 'wsproj'),
+          save: (bytes) => _saveLocation(bytes, 'wsproj'),
         ),
       );
-      if (mounted && saved == true) notify(writerStudioSaveMessage(l));
+      if (mounted && location != null) {
+        showWriterStudioSaveNotice(context, location);
+      }
     });
   }
 
