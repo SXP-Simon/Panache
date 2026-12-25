@@ -1,0 +1,146 @@
+{
+  "writerstudio": "0.4.5",
+  "pyside": "6.11.3",
+  "native": false,
+  "platform": "offscreen",
+  "entry": "act_open -> QFileDialog -> act_gen_gcode -> GCodePreviewDialog",
+  "profile": "last_used",
+  "marker": null,
+  "serial_enabled": false,
+  "socket_access": false,
+  "sent": false,
+  "samples": {
+    "off": {
+      "sha256": "179a5020d670f14a39c3c69c830a28c850b2ecc1d2a0812568c781066dd1df75",
+      "paper_mm": [
+        148,
+        210
+      ],
+      "pen_mm": 0.35,
+      "objects": 1,
+      "references": 0,
+      "page_bounds_ok": true,
+      "loaded_strokes": 317,
+      "points": 2405,
+      "native_strokes": 16,
+      "extra_strokes": 0,
+      "coordinates_match": true,
+      "file_unchanged": true,
+      "gcode_lines": 3098,
+      "preview_strokes": 216,
+      "parsed_strokes": 216,
+      "draw_mm": 1303.754,
+      "travel_mm": 1173.829,
+      "margins_ltrb_mm": [
+        33.019,
+        32.475,
+        33.452,
+        105.675
+      ],
+      "detail_center_px": [
+        436,
+        422
+      ],
+      "px_per_mm": 31.76936,
+      "gcode_sha256": "46bc0ca8d72b67dcba16e852ff2a4b1195053d3b83dd8bb55a81a00727bc196b"
+    },
+    "light": {
+      "sha256": "4357cd2f4fa315b3281e63a8a150c301aacf53a4768e9c8149f4248545d0e02a",
+      "paper_mm": [
+        148,
+        210
+      ],
+      "pen_mm": 0.35,
+      "objects": 1,
+      "references": 0,
+      "page_bounds_ok": true,
+      "loaded_strokes": 532,
+      "points": 4525,
+      "native_strokes": 16,
+      "extra_strokes": 215,
+      "coordinates_match": true,
+      "file_unchanged": true,
+      "gcode_lines": 5475,
+      "preview_strokes": 310,
+      "parsed_strokes": 310,
+      "draw_mm": 2203.137,
+      "travel_mm": 1308.174,
+      "margins_ltrb_mm": [
+        33.019,
+        32.475,
+        33.452,
+        105.675
+      ],
+      "detail_center_px": [
+        436,
+        422
+      ],
+      "px_per_mm": 31.76936,
+      "gcode_sha256": "1fd85de475bed260fac3be3d6ab6920637eeaeb7a28e2e519fb3528f6d6204da"
+    },
+    "full": {
+      "sha256": "dab48e1b2ebe816b71a6efe1c5af356141eb75925ce8dafd98328493bdd8d83a",
+      "paper_mm": [
+        148,
+        210
+      ],
+      "pen_mm": 0.35,
+      "objects": 1,
+      "references": 0,
+      "page_bounds_ok": true,
+      "loaded_strokes": 597,
+      "points": 4861,
+      "native_strokes": 16,
+      "extra_strokes": 280,
+      "coordinates_match": true,
+      "file_unchanged": true,
+      "gcode_lines": 6229,
+      "preview_strokes": 411,
+      "parsed_strokes": 411,
+      "draw_mm": 2270.027,
+      "travel_mm": 1448.495,
+      "margins_ltrb_mm": [
+        33.019,
+        32.475,
+        33.452,
+        105.663
+      ],
+      "detail_center_px": [
+        436,
+        422
+      ],
+      "px_per_mm": 31.76936,
+      "gcode_sha256": "016d3867992fbc314bdf56232653b11b21b4f93bde76811b3b1155ff870cf4af"
+    }
+  },
+  "metadata_only_test": {
+    "sample": "off",
+    "changed": "metadata.panache.pen_mm",
+    "values": [
+      0.35,
+      1.2
+    ],
+    "full_page_pixels_equal": true,
+    "full_page_rgba_sha256": [
+      "275956069ac343a0698239addf3064dbcdf68b582a0e124f9c18f352795870db",
+      "275956069ac343a0698239addf3064dbcdf68b582a0e124f9c18f352795870db"
+    ],
+    "editor_pixels_equal": true,
+    "gcode_preview_pixels_equal": true,
+    "gcode_lines_equal": true,
+    "detail_rgba_sha256": [
+      "b4455fdc48f1f9bc1cacc8fc87982079f878dbcb99a6a0c6d0f616cce3bf05fb",
+      "b4455fdc48f1f9bc1cacc8fc87982079f878dbcb99a6a0c6d0f616cce3bf05fb"
+    ],
+    "preview_rgba_sha256": [
+      "57e5bf10b0e7381339fc5c150321ec414a2862fc1afade4fd3c3bf0cdb52861d",
+      "57e5bf10b0e7381339fc5c150321ec414a2862fc1afade4fd3c3bf0cdb52861d"
+    ],
+    "gcode_sha256": "46bc0ca8d72b67dcba16e852ff2a4b1195053d3b83dd8bb55a81a00727bc196b"
+  },
+  "flutter_screenshot_sha256": {
+    "off": "c667f93da3153060d2f542f811f1c7983c8e8fe9d7dda4cd376b1d89f8d0d8ae",
+    "light": "979bcce0872efd66b5940d364ec4380920e587c5a8c2b41cf029d932fd652403",
+    "full": "4ff16658a4de4882c99e4cc7aac550b086116706bd017e24592aacee0b2dec54"
+  }
+}
