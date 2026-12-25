@@ -1296,6 +1296,7 @@ String _resolveMultiRef(
   required bool titleCase,
   required bool hasCjk,
   required String prevText,
+  bool range = false,
 }) {
   if (keys.length == 1) {
     return _resolveSingleRef(
@@ -1321,7 +1322,8 @@ String _resolveMultiRef(
     final labels = [
       for (final p in parsed) firstCat.isEq ? '(${p.label})' : p.label,
     ];
-    final joined = hasCjk ? labels.join('、') : labels.join(', ');
+    final separator = range ? (hasCjk ? '至' : '–') : (hasCjk ? '、' : ', ');
+    final joined = labels.join(separator);
     if (_precededByCategory(prevText, firstCat)) {
       return joined;
     }
@@ -1637,6 +1639,43 @@ String _rewriteProse(
           out.dropLineOnlySpaces();
         }
         i = arg.end;
+        continue;
+      }
+    }
+
+    // A range needs two single keys of the same kind. Do not turn
+    // mismatched endpoints or lists into a plausible-looking interval.
+    if (name == 'crefrange' || name == 'Crefrange') {
+      final pos = end < text.length && text[end] == '*' ? end + 1 : end;
+      ({String body, int end})? endpoint(int at) => _bracedArg(
+        text,
+        at,
+        maxChars: _maxKeyArgChars,
+        lastCloseBrace: lastCloseBrace,
+        stopAtNewline: true,
+      );
+      final left = endpoint(pos);
+      final right = left == null ? null : endpoint(left.end);
+      if (left != null && right != null) {
+        final keys = [left.body.trim(), right.body.trim()];
+        String? kind(String key) {
+          final prefix = _prefixedKey.firstMatch(key)?[1];
+          return prefix == null ? null : _categoryForPrefix(prefix)?.kind;
+        }
+        final first = kind(keys.first);
+        if (_isValidKeyList(keys) && first != null && first == kind(keys.last)) {
+          out.write(_resolveMultiRef(
+            keys,
+            tags,
+            titleCase: name == 'Crefrange',
+            hasCjk: lineHasCjkAt(i),
+            prevText: out.tail,
+            range: true,
+          ));
+        } else {
+          out.write(text.substring(i, right.end));
+        }
+        i = right.end;
         continue;
       }
     }
