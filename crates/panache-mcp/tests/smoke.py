@@ -153,8 +153,12 @@ async def review_workflow(client, key, guides, font_path):
 async def school_plot_sample(client):
     examples = Path(__file__).resolve().parents[2] / "handwriting-core/tests/fixtures/circuitikz.json"
     cases = json.loads(examples.read_text(encoding="utf-8"))
+    listing = await call(client, "list_tex_packages", query="正弦")
+    example, = listing.structuredContent["standard_examples"]
+    assert example["name"] == "circuitikz"
+    cases.append({"id": "sine", "source": example["markdown"], "valid": True})
     for case in cases:
-        if case["id"] not in ("school-parabola", "unsupported-plot"):
+        if case["id"] not in ("school-parabola", "unsupported-plot", "sine"):
             continue
         saved = (await call(
             client, "save_section", markdown=case["source"],

@@ -2,6 +2,16 @@
 /// These are examples, never package IDs or instructions to enable a package.
 const standardTexExamples = <({String name, String topics, String markdown})>[
   (
+    name: 'circuitikz',
+    topics: 'plot function curve dashed sin sine 函数图 正弦 虚线',
+    markdown: r'''\begin{circuitikz}
+\draw[->] (-3.6,0) -- (3.6,0) node[right]{x};
+\draw[->] (0,-1.5) -- (0,1.5) node[above]{y};
+\draw[dashed] (-3.14,1) -- (3.14,1);
+\draw[domain=-pi:pi] plot (\x,{sin(\x)});
+\end{circuitikz}''',
+  ),
+  (
     name: 'tikzcd',
     topics: 'tikz 交换图 commutative diagram',
     markdown: r'\begin{tikzcd} A \arrow[r,"f"] & B \end{tikzcd}',

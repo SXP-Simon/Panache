@@ -64,6 +64,10 @@ cargo build --locked --release -p panache-mcp
 用 `tune_handwriting` 传入 `changes={"han_variation":60}`，固定种子并对比「田田田、明明明」的内横位置和左右比例。
 参数范围为 0 到 100 的整数，默认 0。只改变正文中独立汉字的内部比例，小字和窄字减弱或跳过。数字、希腊字母、表格单元格和图中标签不使用这一变形。
 
+### 函数图
+
+查询 `list_tex_packages` 时输入「正弦」，把示例的 `markdown` 交给 `save_section`，即可画出带虚线辅助线的正弦曲线。调用 `preview_handwriting` 时传 `view="layout"` 和 `drawings_only=true` 核对识别数量。三角函数按弧度计算。区间跨越奇点时整图保留源码，需拆成连续区间。详见[函数图说明](../../docs/math-support.md)。
+
 ### TeX 扩展包
 
 查询 `list_tex_packages` 时，`standard_examples` 列出工作台直接支持的常用写法。可搜 `tikzcd`、`推理树`、`三线表`、`crefrange`、`qty` 等命令、环境或主题。把返回的 `markdown` 原样传给 `save_section` 即可，示例的 `name` 不能作为扩展包 ID。一次最多给四例，未命中也可能是示例尚未收录。省略查询仍只列扩展包。
