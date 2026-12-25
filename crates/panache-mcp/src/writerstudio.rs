@@ -58,7 +58,7 @@ pub(super) fn export(
         "requested_mode": options.mode,
         "mode": if native == 0 { "estimated_centerlines" } else { "hybrid" },
         "pen_mm": options.pen_mm, "compensation": options.compensation,
-        "notice": "离线静态笔路，笔顺和粗细为近似效果。未连接设备。请在 WriterStudio 逐页核对纸张尺寸、行程、标点和交点。"
+        "notice": "离线静态笔路，笔顺和粗细为近似效果。未连接设备。打开前在 WriterStudio 选择「使用上次使用的参数」，逐页核对旧起点标记、轴向、纸张尺寸、行程、标点和交点。"
     });
     let mut result = reply(info.to_string(), info);
     if input.include_file {

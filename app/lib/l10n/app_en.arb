@@ -341,7 +341,7 @@
   "plotOffHelp": "The pen alone sets the line width.",
   "plotLightHelp": "Add passes only to long, wide strokes.",
   "plotFullHelp": "Add more passes to wide strokes. Test small text or absorbent paper first.",
-  "plotCheck": "Keep your machine settings in WriterStudio. Check paper, origin and travel before a test run.",
+  "plotCheck": "Keep your settings in WriterStudio. Check the start marker, paper, axes and travel on each page before a test run.",
   "plotMeasure": "{width} × {height} mm · {pen} mm pen",
   "plotSheet": "Page {page}",
   "plotCount": "{count} paths",
