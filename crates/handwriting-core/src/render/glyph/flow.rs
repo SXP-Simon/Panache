@@ -109,11 +109,14 @@ pub(in crate::render) fn place(line: &mut [LineUnit], p: &Parameters) {
                 };
                 if p.perturb_x_sigma != 0. || p.perturb_y_sigma != 0. || p.perturb_theta_sigma != 0.
                 {
-                    word[i].motion = Some([
-                        run.shared(125) * f64::from(p.perturb_x_sigma) * 0.32,
-                        run.shared(129) * f64::from(p.perturb_y_sigma) * 0.46,
-                        run.shared(0) * f64::from(p.perturb_theta_sigma) * 0.80,
-                    ]);
+                    word[i].motion = Some(Gesture {
+                        shared: None,
+                        flow: Some([
+                            run.shared(125) * f64::from(p.perturb_x_sigma) * 0.32,
+                            run.shared(129) * f64::from(p.perturb_y_sigma) * 0.46,
+                            run.shared(0) * f64::from(p.perturb_theta_sigma) * 0.80,
+                        ]),
+                    });
                 }
                 let rise = run.shared(117);
                 word[i].dy += (gain * 0.063 * rise).round() as i32;
@@ -132,6 +135,13 @@ pub(in crate::render) fn place(line: &mut [LineUnit], p: &Parameters) {
     }
 }
 
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub(in crate::render) struct Gesture {
+    pub flow: Option<[f64; 3]>,
+    // Source id and the centre about which all fragments move together.
+    pub shared: Option<(u32, (f64, f64))>,
+}
+
 // One shared motion for the parts of a glyph (e.g. the dot and stem of i).
 // Tile the placement map so strokes only look at nearby candidates.
 #[derive(Default)]
@@ -142,14 +152,14 @@ struct Zone {
     right: i32,
     top: i32,
     bottom: i32,
-    motion: [f64; 3],
+    motion: Gesture,
 }
 impl MotionMap {
     pub(in crate::render) fn record(
         &mut self,
         (left, top): (i32, i32),
         (w, h): (u32, u32),
-        motion: [f64; 3],
+        motion: Gesture,
     ) {
         let zone = Zone {
             left,
@@ -164,7 +174,7 @@ impl MotionMap {
             }
         }
     }
-    pub(in crate::render) fn lookup(&self, center: (f64, f64)) -> Option<[f64; 3]> {
+    pub(in crate::render) fn lookup(&self, center: (f64, f64)) -> Option<Gesture> {
         let (x, y) = (center.0 as i32, center.1 as i32);
         self.0
             .get(&(x.div_euclid(64), y.div_euclid(64)))?
