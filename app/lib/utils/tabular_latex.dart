@@ -411,7 +411,7 @@ String? _convertTopLevelEnv(String name, String rawBody, {required int depth}) {
   if (depth > 16) return null;
   final body = _stripComments(rawBody);
   if (name == 'table' || name == 'table*') {
-    return _convertTableFloat(body, depth: depth + 1);
+    return _convertTableFloat(body, depth: depth + 1)?.tex;
   }
   final isArray = name == 'array' || name == 'darray';
   if (isArray && !_arrayNeedsRewrite(body)) {
@@ -429,7 +429,30 @@ bool _arrayNeedsRewrite(String body) {
   return spec != null && _arrayExtendedSpec.hasMatch(spec.body);
 }
 
-String? _convertTableFloat(String body, {required int depth}) {
+final _captionNumber = RegExp(
+  r'^\s*(?:表|Table[\s~]+)[\s~]*(\d+(?:[.-]\d+)*)(?=$|[\s~:：、]|\.(?:\s|$))',
+  caseSensitive: false,
+);
+
+typedef _TableRef = ({String key, String number});
+
+/// Only associate a printed number with a single top-level label. Never
+/// infer a counter from the order of floats in a pasted excerpt.
+({String key, String number})? explicitTableReference(String source) {
+  if (source.length > _maxTabularChars) return null;
+  final name = _envTag.matchAsPrefix(source, 0)?[2];
+  if (name != 'table' && name != 'table*') return null;
+  final env = _matchEnvironment(source, 0, name!);
+  if (env == null || env.end != source.length) return null;
+  return _convertTableFloat(_stripComments(env.body), depth: 1)?.reference;
+}
+
+({String tex, _TableRef? reference})? _convertTableFloat(
+  String body, {
+  required int depth,
+}) {
+  String? number, label;
+  var captions = 0, labels = 0;
   var cursor = _skipWs(body, 0);
   final placement = _readOptionalBracket(body, cursor);
   if (placement != null) cursor = placement.end;
@@ -467,6 +490,8 @@ String? _convertTableFloat(String body, {required int depth}) {
     if (cmd == 'label') {
       final arg = _readBraced(body, next);
       if (arg == null) return null;
+      labels++;
+      label = arg.body.trim();
       cursor = arg.end;
       continue;
     }
@@ -504,6 +529,8 @@ String? _convertTableFloat(String body, {required int depth}) {
       }
       final longArg = _readBraced(body, next);
       if (longArg == null) return null;
+      captions++;
+      number = _captionNumber.firstMatch(longArg.body)?[1];
       final caption = _convertTabularTextAndMath(longArg.body, depth: depth + 1);
       if (caption == null) return null;
       if (caption.isNotEmpty) parts.add(caption);
@@ -516,7 +543,13 @@ String? _convertTableFloat(String body, {required int depth}) {
   final result = parts.length == 1
       ? parts.single
       : '\\begin{gathered}\n${parts.join(' \\\\\n')}\n\\end{gathered}';
-  return result.length > _maxTabularChars ? null : result;
+  if (result.length > _maxTabularChars) return null;
+  return (
+    tex: result,
+    reference: captions == 1 && labels == 1 && number != null && label != null
+        ? (key: label, number: number)
+        : null,
+  );
 }
 
 class _ColumnSpec {
