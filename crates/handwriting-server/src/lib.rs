@@ -1,6 +1,8 @@
 //! 2026-10-12：兼容 Flutter HTTP API 的独立 Rust 服务。
 mod access;
+mod ai;
 mod download;
+mod mcp;
 mod render_job;
 mod tasks;
 use axum::{
@@ -42,6 +44,8 @@ pub struct Config {
     pub concurrency: usize,
     pub max_active: usize,
     pub ttl_seconds: f64,
+    /// AI 文本撰写服务（密钥来自环境变量 `HANDWRITING_AI_*` 或数据目录下的本地配置）。
+    pub ai: panache_ai::AiConfig,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -57,6 +61,7 @@ impl Default for Config {
             concurrency: 2,
             max_active: 8,
             ttl_seconds: 1800.,
+            ai: panache_ai::AiConfig::from_env(),
         }
     }
 }
@@ -142,6 +147,11 @@ impl Server {
         if fonts.is_empty() {
             return Err(Error::new("invalid_config", "未找到默认字体"));
         }
+        if config.ai.config_file_path().is_none() {
+            config
+                .ai
+                .set_config_file(config.data_dir.join("ai-config.json"));
+        }
         let store = Store::open(&config.data_dir, config.ttl_seconds)?;
         let concurrency = config.concurrency;
         let local_fonts = config
@@ -173,13 +183,18 @@ impl Server {
             )
             .route("/generate_handwriting/task/{id}/cancel", post(cancel))
             .route("/generate_handwriting/ws/{id}", get(websocket))
+            .route("/ai/config", get(ai::config).put(ai::update_key))
+            .route("/ai/models", get(ai::models))
+            .route("/ai/chat", post(ai::chat))
             .fallback(|| async { StatusCode::NOT_FOUND });
         if self.0.local_fonts.is_some() {
             api = api
                 .route("/local_fonts", post(local_fonts))
                 .route("/local_fonts/read", post(read_local_font));
         }
-        let mut app = Router::new().nest("/api", api);
+        let mut app = Router::new()
+            .nest("/api", api)
+            .route("/mcp", post(mcp::endpoint));
         if let Some(dir) = &self.0.config.web_dir {
             app = app.fallback_service(
                 ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))),

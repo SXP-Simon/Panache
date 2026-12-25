@@ -49,6 +49,46 @@ Compose 将端口绑定在主机 `127.0.0.1:5006`。浏览器访问时使用 Bas
 
 每个源 IP 的上传/生成接口每 5 分钟最多 200 次，其余 API 最多 600 次。来源校验覆盖 Origin、Referer、Sec-Fetch-Site 和 Host；允许的来源具有 CORS preflight 和凭据响应。任务 id 是随机访问句柄，服务没有独立账号或每用户授权模型。
 
+## AI 文本撰写辅助（可选）
+
+配置好任意一个服务商的 API Key 后，工作台编辑器工具栏的「AI 辅助录入」、应用设置 →「AI 模型服务」以及 `/api/ai/*`、`/mcp` 才可用。API Key 有两种配置方式：
+
+- **容器环境变量**：见下表，适合在 compose / `.env` 里一次性配置。
+- **应用设置界面**：在「AI 模型服务」里填写并保存，写入数据目录下的 `ai-config.json`（容器内为 `/data/ai-config.json`，权限 0600，随数据卷持久化），也可用 `HANDWRITING_AI_CONFIG_FILE` 改路径。
+
+两种方式同时存在时以界面保存的为准，界面里可以「清除本地密钥」回退到环境变量。**密钥不会出现在任何 HTTP 响应里**（只返回是否已配置、来源与掩码末四位），也不由浏览器保存。
+
+| 环境变量 | 说明 |
+| --- | --- |
+| `HANDWRITING_AI_DEEPSEEK_API_KEY` | DeepSeek 的 API Key（base 默认 `https://api.deepseek.com/v1`，可用 `HANDWRITING_AI_DEEPSEEK_BASE_URL` 覆盖） |
+| `HANDWRITING_AI_DEEPSEEK_MODEL` | DeepSeek 默认模型（如 `deepseek-v4-pro`） |
+| `HANDWRITING_AI_OPENAI_API_KEY` | OpenAI 的 API Key（base 默认 `https://api.openai.com/v1`，可用 `HANDWRITING_AI_OPENAI_BASE_URL` 覆盖） |
+| `HANDWRITING_AI_OPENAI_MODEL` | OpenAI 默认模型（如 `gpt-4o-mini`） |
+| `HANDWRITING_AI_COMPAT_BASE_URL` | 任意 OpenAI 兼容服务的 base URL（如 `https://example.com/v1`）；设置后才会出现该服务商 |
+| `HANDWRITING_AI_COMPAT_API_KEY` | 该兼容服务的 API Key（可留空表示无需鉴权） |
+| `HANDWRITING_AI_COMPAT_MODEL` / `HANDWRITING_AI_COMPAT_NAME` | 兼容服务的默认模型与显示名 |
+| `HANDWRITING_AI_TIMEOUT_SECONDS` | 上游请求超时，默认 120 |
+| `HANDWRITING_AI_SYSTEM_PROMPT` | 追加在默认书写约定之后的额外要求 |
+| `HANDWRITING_AI_CONFIG_FILE` | 界面写入的本地配置文件路径，默认 `<HANDWRITING_DATA_DIR>/ai-config.json` |
+
+接口（与其它 `/api/*` 一样受访问令牌、来源白名单与限速保护）：
+
+- `GET /api/ai/config` → `{available, providers:[{id,name,base_url,configured,default_model,env_api_key,key_source,key_hint}], timeout_seconds, local_config}`（不含密钥；`key_source` 为 `file` 或 `env`，`key_hint` 是掩码末四位）
+- `PUT /api/ai/config` body `{provider, api_key}` → 与 `GET` 相同结构；写入或更新本地配置文件里的密钥，`api_key` 传空串表示清除界面保存的密钥（回退到环境变量）
+- `GET /api/ai/models?provider=deepseek` → `{provider, models:[...]}`（服务端用生效的密钥请求 `{base}/models`）
+- `POST /api/ai/chat` body `{provider?, model?, instruction, context?, chinese?}` → `{provider, model, text}`；
+  模型按 Panache 编辑器约定输出正文（`$...$` 公式、`---` 分页、`>>>` 右对齐、`circuitikz`、`\ce`、Markdown 表格）。
+
+### Agent 接入（HTTP MCP）
+
+`POST /mcp` 是一个最小的 Streamable HTTP MCP 端点（JSON-RPC 2.0，无状态；需要与 `/api/*` 相同的 `Authorization: Bearer <HANDWRITING_ACCESS_TOKEN>`，
+经反向代理时用 Basic 用户名任意、密码为访问令牌）。工具：
+
+- `panache_ai_generate_text`：按写作要求生成可粘贴进 Panache 的正文（参数 `instruction`、可选 `provider`/`model`/`context`/`chinese`）
+- `panache_ai_list_providers`、`panache_ai_list_models`
+
+例如在支持 HTTP MCP 的客户端里注册 `https://<你的域名>/mcp`（或局域网 `http://<host>:5006/mcp`），带上访问令牌头即可调用。
+
 ## API 与生命周期
 
 兼容原接口：`/api/fonts_info`、`/api/version`、`/api/textfileprocess`、`/api/imagefileprocess`、`/api/generate_handwriting`、`/api/generate_handwriting/task/{id}`、其 `/result` 和 `/api/generate_handwriting/ws/{id}`。生成接受 multipart 或 URL 编码表单，上传字段沿用 `file`、`font_file`、`background_image`。`GET /api/health` 返回 `rendering_available: true` 和 `algorithm_version: "1"`。

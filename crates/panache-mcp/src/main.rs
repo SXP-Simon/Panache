@@ -1,3 +1,4 @@
+mod ai_tools;
 mod controls;
 mod delivery;
 mod document_import;
@@ -390,6 +391,68 @@ impl ServerHandler for Panache {
 
 #[tool_router]
 impl Panache {
+    #[tool(
+        annotations(read_only_hint = true, open_world_hint = true),
+        description = "Ask the configured AI service (DeepSeek / OpenAI / OpenAI-compatible, key from env HANDWRITING_AI_*) to write body text that follows Panache's editor conventions (math in $...$, --- page break, >>> right aligned, circuitikz, \\ce chemistry, Markdown tables). Returns the text only, ready to pass to save_section. Use this to draft or rewrite section text from a requirement."
+    )]
+    async fn ai_generate_text(
+        &self,
+        Parameters(input): Parameters<ai_tools::GenerateTextInput>,
+    ) -> CallToolResult {
+        let ai = panache_ai::AiConfig::from_env();
+        match ai
+            .generate_text(
+                input.provider.as_deref(),
+                input.model.as_deref(),
+                &input.instruction,
+                input.context.as_deref(),
+                input.chinese.unwrap_or(true),
+            )
+            .await
+        {
+            Ok(out) => reply(
+                out.text.clone(),
+                json!({"provider": out.provider, "model": out.model, "text": out.text}),
+            ),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!(
+                "{}: {}",
+                e.code, e.message
+            ))]),
+        }
+    }
+
+    #[tool(
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "List AI service providers configured on this machine (from env HANDWRITING_AI_*_API_KEY), their base URLs and default models."
+    )]
+    async fn ai_list_providers(&self) -> CallToolResult {
+        let ai = panache_ai::AiConfig::from_env();
+        let providers = ai.providers();
+        let value = serde_json::to_value(&providers).unwrap_or_else(|_| json!([]));
+        reply(value.to_string(), json!({"providers": value}))
+    }
+
+    #[tool(
+        annotations(read_only_hint = true, open_world_hint = true),
+        description = "List models available from a configured AI service provider (GET {base}/models). Pass provider id deepseek / openai / compat; omit to use the first configured provider."
+    )]
+    async fn ai_list_models(
+        &self,
+        Parameters(input): Parameters<ai_tools::ListModelsInput>,
+    ) -> CallToolResult {
+        let ai = panache_ai::AiConfig::from_env();
+        match ai.list_models(input.provider.as_deref()).await {
+            Ok(models) => reply(
+                models.join("\n"),
+                json!({"provider": input.provider.unwrap_or_default(), "models": models}),
+            ),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!(
+                "{}: {}",
+                e.code, e.message
+            ))]),
+        }
+    }
+
     #[tool(
         annotations(open_world_hint = false),
         description = "Start a bounded handwriting experiment at a saved revision. The host supplies the decision provider and interprets the pinned policy. Use only when iterative experimentation is requested."
