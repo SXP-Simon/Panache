@@ -1,4 +1,4 @@
-// The supported siunitx grammar accepts decimal numbers, explicit +- / \pm
+// The supported siunitx grammar accepts decimal numbers, last-digit or explicit +- / \pm
 // uncertainties, macro units (including common shorthand aliases), and bounded
 // slash-separated ASCII literal units.
 final _plainSiNumber = RegExp(
@@ -13,6 +13,21 @@ final _groupedUncertaintySiNumber = RegExp(
   r'(\d+(?:\.\d*)?|\.\d+)\s*\)[eE]([+-]?\d{1,3})$',
 );
 
+final _lastDigitsSiNumber = RegExp(
+  r'^([+-]?(?:\d+(?:\.\d+)?|\.\d+))\((\d+)\)(?:[eE]([+-]?\d{1,3}))?$',
+);
+
+// In 9.810(12), the last digit is a thousandth. Keep the original decimal
+// places, including trailing zeros, without rounding through a double.
+String _lastDigitsError(String value, String digits) {
+  final point = value.indexOf('.');
+  final places = point < 0 ? 0 : value.length - point - 1;
+  final padded = digits.replaceFirst(RegExp(r'^0+'), '').padLeft(places + 1, '0');
+  if (places == 0) return padded;
+  final split = padded.length - places;
+  return '${padded.substring(0, split)}.${padded.substring(split)}';
+}
+
 String? normalizeSiNumber(String value) {
   final trimmed = value.trim();
   final plain = _plainSiNumber.firstMatch(trimmed);
@@ -21,11 +36,18 @@ String? normalizeSiNumber(String value) {
         ? plain[1]
         : '${plain[1]}\\times10^{${int.parse(plain[2]!)}}';
   }
+  final compact = trimmed.length <= _maxSiInputLength
+      ? _lastDigitsSiNumber.firstMatch(trimmed)
+      : null;
   final uncert =
+      compact ??
       _uncertaintySiNumber.firstMatch(trimmed) ??
       _groupedUncertaintySiNumber.firstMatch(trimmed);
   if (uncert != null) {
-    final core = '${uncert[1]}\\pm${uncert[2]}';
+    final error = compact == null
+        ? uncert[2]!
+        : _lastDigitsError(compact[1]!, compact[2]!);
+    final core = '${uncert[1]}\\pm$error';
     final exp = uncert[3];
     return exp == null ? core : '($core)\\times10^{${int.parse(exp)}}';
   }

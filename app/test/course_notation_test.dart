@@ -46,7 +46,7 @@ void main() {
   test('不能推测单位选项、误差、physics qty 或电路图拓扑', () {
     for (final source in [
       r'$\SI[parse-numbers=false]{2}{\volt}$',
-      r'$\num{1.23(4)}$',
+      r'$\num{1.23(4.5)}$',
       r'$\SI{9.81}{m.s^{-2}}$',
       r'$\si{\unknown}$',
       r'$\si{\metre\per}$',

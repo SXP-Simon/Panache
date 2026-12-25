@@ -82,7 +82,7 @@ void main() {
 
   group('不支持与歧义写法继续保留原文', () {
     for (final source in [
-      r'$\num{1.23(4)}$',
+      r'$\num{1.23(4.5)}$',
       r'$\num{9.81 +- -0.02}$',
       r'$\num{1e2 +- 3}$',
       r'$\num{9.81\pmx}$',
