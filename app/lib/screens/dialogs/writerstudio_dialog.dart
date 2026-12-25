@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
@@ -102,15 +103,19 @@ void showWriterStudioSaveNotice(
   BuildContext context,
   String location, {
   bool web = kIsWeb,
+  bool svg = false,
 }) {
   final l = AppLocalizations.of(context)!;
   final messenger = ScaffoldMessenger.of(context);
   final path = web
       ? null
       : writerStudioDesktopPath(location, defaultTargetPlatform);
+  final notice = web
+      ? (svg ? l.plotSvgDownloadRequested : l.plotDownloadRequested)
+      : (svg ? l.plotSvgSaved : l.plotSaved);
   messenger.showSnackBar(
     SnackBar(
-      content: Text(web ? l.plotDownloadRequested : l.plotSaved),
+      content: Text(notice),
       duration: const Duration(seconds: 8),
       persist: false,
       action: path == null
@@ -145,10 +150,12 @@ class WriterStudioDialog extends StatefulWidget {
     super.key,
     required this.workspace,
     required this.save,
+    this.saveSvg,
   });
 
   final Workspace workspace;
   final Future<String?> Function(Uint8List bytes) save;
+  final Future<String?> Function(Uint8List bytes, int page)? saveSvg;
 
   @override
   State<WriterStudioDialog> createState() => _WriterStudioDialogState();
@@ -377,6 +384,31 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
       // open the file picker immediately and no second render can differ.
       final location = await widget.save(_preview!.bytes);
       if (mounted && location != null) Navigator.pop(context, location);
+    } catch (_) {
+      if (mounted) _error = _Notice(_l.plotSaveFailed);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _saveSvg() async {
+    final saveSvg = widget.saveSvg;
+    if (_working || _saving || !_current || saveSvg == null) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final preview = _preview!;
+      final page =
+          preview.key.currentState?.currentPage ?? preview.project.pages.first;
+      final bytes = Uint8List.fromList(
+        utf8.encode(page.toSvg(penMm: preview.request.penMm)),
+      );
+      final location = await saveSvg(bytes, page.number);
+      if (mounted && location != null) {
+        showWriterStudioSaveNotice(context, location, svg: true);
+      }
     } catch (_) {
       if (mounted) _error = _Notice(_l.plotSaveFailed);
     } finally {
@@ -839,6 +871,7 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
               ],
               Wrap(
                 spacing: 8,
+                runSpacing: 8,
                 alignment: WrapAlignment.center,
                 children: [
                   if (narrow && !settings)
@@ -849,6 +882,18 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
                           : () => setState(() => _settingsOpen = true),
                       icon: const Icon(Icons.tune),
                       label: Text(_l.plotSettings),
+                    ),
+                  if (_current && !settings && widget.saveSvg != null)
+                    Tooltip(
+                      message: _l.plotSaveSvgHint,
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('plot-save-svg'),
+                        onPressed: !_working && !_saving && _w.supportsWriterStudio
+                            ? _saveSvg
+                            : null,
+                        icon: const Icon(Icons.polyline_outlined),
+                        label: Text(_l.plotSaveSvg),
+                      ),
                     ),
                   _primary(settings),
                 ],

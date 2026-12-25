@@ -222,4 +222,60 @@ void main() {
       );
     }
   });
+
+  test(
+    'decodes multiple objects with double precision and exports 1:1 mm SVG',
+    () async {
+      final bytes = projectBytes(
+        testPlot,
+        change: (p) {
+          p['doc']['objects'] = [
+            {
+              'name': 'Panache 1',
+              'source': {'kind': 'static', 'data': {}},
+              'visible': true,
+              'locked': false,
+              'transform': [1, 0, 0, 1, 0, 0],
+              'strokes': [
+                {
+                  'closed': false,
+                  'pts': [
+                    [12.3456, 287.6544],
+                    [15.3456, 283.6544],
+                  ],
+                },
+              ],
+            },
+            {
+              'name': 'Panache 2',
+              'source': {'kind': 'static', 'data': {}},
+              'visible': true,
+              'locked': false,
+              'transform': [1, 0, 0, 1, 0, 0],
+              'strokes': [
+                {
+                  'closed': false,
+                  'pts': [
+                    [13, 270],
+                    [20, 270],
+                  ],
+                },
+              ],
+            },
+          ];
+        },
+      );
+      final page = (await WriterStudioProject.read(
+        bytes,
+        testPlot,
+      )).pages.single;
+      expect(page.objectStrokeCounts, [1, 1]);
+      final svg = page.toSvg(penMm: 0.35);
+      expect(svg, contains('width="210mm" height="297mm" viewBox="0 0 210 297"'));
+      expect(svg, contains('stroke-width="0.35"'));
+      expect(svg, contains('<path id="panache-1" d="M12.3456 9.3456L15.3456 13.3456"/>'));
+      expect(svg, contains('<path id="panache-2" d="M13 27L20 27"/>'));
+      expect(() => page.toSvg(penMm: 0), throwsArgumentError);
+    },
+  );
 }

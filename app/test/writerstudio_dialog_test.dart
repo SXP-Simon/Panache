@@ -27,7 +27,8 @@ class _PlotWorkspace extends Workspace {
 
   final requests = <WriterStudioRequest>[];
   Uint8List Function(WriterStudioRequest) buildFile = projectBytes;
-  Uint8List? received, saved;
+  Uint8List? received, saved, savedSvg;
+  int? savedSvgPage;
   Completer<void>? gate;
   String? failure;
   @override
@@ -126,6 +127,11 @@ Future<_PlotWorkspace> _open(
                       save: (bytes) async {
                         w.saved = bytes;
                         return 'Panache.wsproj';
+                      },
+                      saveSvg: (bytes, page) async {
+                        w.savedSvg = bytes;
+                        w.savedSvgPage = page;
+                        return 'Panache-p$page.svg';
                       },
                     ),
                   ),
@@ -260,8 +266,43 @@ void main() {
       expect(find.text(l.plotDownloadRequested), findsOneWidget);
       expect(find.text(l.plotSaved), findsNothing);
       expect(find.byType(SnackBarAction), findsNothing);
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      await t.pumpAndSettle();
+      showWriterStudioSaveNotice(
+        context,
+        '/local/demo.svg',
+        web: true,
+        svg: true,
+      );
+      await t.pumpAndSettle();
+      expect(find.text(l.plotSvgDownloadRequested), findsOneWidget);
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
   }
+
+  testWidgets('exports current previewed page SVG without closing dialog', (
+    t,
+  ) async {
+    final w = await _open(t, size: const Size(1270, 860), language: 'zh');
+    await _tap(t, 'plot-range-true');
+    await _tap(t, 'plot-refresh');
+    expect(find.text('1 / 2'), findsOneWidget);
+    await _tap(t, 'plot-next');
+    expect(find.text('2 / 2'), findsOneWidget);
+    await _tap(t, 'plot-save-svg');
+    expect(w.savedSvgPage, 2);
+    expect(w.savedSvg, isNotNull);
+    final svg = utf8.decode(w.savedSvg!);
+    expect(svg, contains('width="210mm" height="297mm" viewBox="0 0 210 297"'));
+    expect(svg, contains('<path id="panache"'));
+    expect(find.byType(WriterStudioDialog), findsOneWidget);
+    expect(
+      find.text('已保存本页 .svg。可在 WriterStudio 用「插入 → SVG 矢量图」放入现有页面。'),
+      findsOneWidget,
+    );
+    await _tap(t, 'plot-save');
+    expect(w.saved, same(w.received));
+    expect(find.byType(WriterStudioDialog), findsNothing);
+  });
 
   testWidgets('a failed clipboard request does not undo the save', (t) async {
     await _open(t, language: 'en', workbench: true);

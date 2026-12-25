@@ -359,7 +359,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       'pdf' => MimeType.pdf,
       'png' => MimeType.png,
       'json' => MimeType.json,
-      'wsproj' => MimeType.other,
+      'wsproj' || 'svg' => MimeType.other,
       _ => MimeType.zip,
     },
   );
@@ -667,6 +667,8 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
         builder: (_) => WriterStudioDialog(
           workspace: w,
           save: (bytes) => _saveLocation(bytes, 'wsproj'),
+          saveSvg: (bytes, page) =>
+              _saveLocation(bytes, 'svg', name: 'Panache-p$page'),
         ),
       );
       if (mounted && location != null) {

@@ -66,6 +66,7 @@ class WriterStudioPreviewState extends State<WriterStudioPreview> {
   Size _viewport = Size.zero;
 
   WriterStudioPage get _page => widget.project.pages[_index];
+  WriterStudioPage get currentPage => _page;
   WriterStudioInspection? _restore;
 
   WriterStudioInspection? get inspection {

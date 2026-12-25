@@ -91,7 +91,8 @@ class WriterStudioProject {
           ? _presetName(size['preset_name'])
           : null;
       final guide = size.containsKey('guide') ? _guide(size['guide']) : null;
-      final strokes = <Float32List>[];
+      final strokes = <Float64List>[];
+      final objectCounts = <int>[];
       var n = 0;
       var down = 0.0;
       var up = 0.0;
@@ -119,7 +120,10 @@ class WriterStudioProject {
             !listEquals(_list(object['transform']), const [1, 0, 0, 1, 0, 0])) {
           _invalid();
         }
-        for (final stroke in _list(object['strokes'])) {
+        final objectStrokes = _list(object['strokes']);
+        if (objectStrokes.isEmpty) _invalid();
+        objectCounts.add(objectStrokes.length);
+        for (final stroke in objectStrokes) {
           final line = _object(stroke);
           _allow(line, const {'pts', 'closed'});
           final raw = _list(line['pts']);
@@ -132,7 +136,7 @@ class WriterStudioProject {
               strokes.length >= strokesLeft) {
             _invalid();
           }
-          final xy = Float32List(2 * raw.length);
+          final xy = Float64List(2 * raw.length);
           for (var j = 0; j < raw.length; j++) {
             final pair = _list(raw[j]);
             if (pair.length != 2) _invalid();
@@ -194,6 +198,7 @@ class WriterStudioProject {
           widthMm: width,
           heightMm: height,
           strokes: strokes,
+          objectStrokeCounts: List.unmodifiable(objectCounts),
           penDownMm: down,
           penUpMm: up,
           nativeStrokes: native,
@@ -233,6 +238,7 @@ class WriterStudioPage {
     required this.widthMm,
     required this.heightMm,
     required this.strokes,
+    required this.objectStrokeCounts,
     required this.penDownMm,
     required this.penUpMm,
     required this.nativeStrokes,
@@ -246,7 +252,8 @@ class WriterStudioPage {
   final double widthMm, heightMm;
 
   /// One flat [x, y, ...] array per pen-down path in display coordinates (mm).
-  final List<Float32List> strokes;
+  final List<Float64List> strokes;
+  final List<int> objectStrokeCounts;
   final double penDownMm, penUpMm;
   final int? nativeStrokes, extraStrokes;
 
@@ -256,6 +263,67 @@ class WriterStudioPage {
   final bool nearEdge;
   final String? presetName;
   final WriterStudioGuide? guide;
+
+  /// Export this sheet as a 1:1 physical-millimetre single-line SVG matching
+  /// Rust `Project::write_svg`.
+  String toSvg({required double penMm}) {
+    if (!penMm.isFinite || penMm < 0.1 || penMm > 2.0) {
+      throw ArgumentError.value(penMm, 'penMm', 'must be between 0.1 and 2.0');
+    }
+    final w = _svgMm(widthMm);
+    final h = _svgMm(heightMm);
+    final pen = _svgMm(penMm);
+    final out = StringBuffer()
+      ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
+      ..writeln(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="${w}mm" height="${h}mm" viewBox="0 0 $w $h">',
+      )
+      ..writeln(
+        '  <g fill="none" stroke="#162f45" stroke-width="$pen" stroke-linecap="round" stroke-linejoin="round">',
+      );
+    final groups = objectStrokeCounts.isEmpty
+        ? [strokes.length]
+        : objectStrokeCounts;
+    final single = groups.length == 1;
+    var offset = 0;
+    for (var k = 0; k < groups.length; k++) {
+      final count = groups[k];
+      final d = StringBuffer();
+      for (var i = offset; i < offset + count; i++) {
+        final line = strokes[i];
+        d
+          ..write('M')
+          ..write(_svgMm(line[0]))
+          ..write(' ')
+          ..write(_svgMm(line[1]));
+        for (var j = 2; j < line.length; j += 2) {
+          d
+            ..write('L')
+            ..write(_svgMm(line[j]))
+            ..write(' ')
+            ..write(_svgMm(line[j + 1]));
+        }
+      }
+      offset += count;
+      if (d.isNotEmpty) {
+        final id = single ? 'panache' : 'panache-${k + 1}';
+        out.writeln('    <path id="$id" d="$d"/>');
+      }
+    }
+    out
+      ..writeln('  </g>')
+      ..writeln('</svg>');
+    return out.toString();
+  }
+}
+
+String _svgMm(double value) {
+  final rounded = (value * 10000).roundToDouble() / 10000;
+  final clean = rounded == 0 ? 0.0 : rounded;
+  if ((clean - clean.roundToDouble()).abs() < 1e-9) {
+    return '${clean.round()}';
+  }
+  return clean.toStringAsFixed(4).replaceFirst(RegExp(r'\.?0+$'), '');
 }
 
 const _guideKeys = {
