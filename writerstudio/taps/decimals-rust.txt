@@ -1,0 +1,19 @@
+native True decimals 3 simplify 0.0
+1 5.0 5.0 draw 0.0 strokes 0 distinct 0 XY ['G90 G0 X5 Y9']
+1 5.0 5.0001 draw 0.0 strokes 0 distinct 0 XY ['G1 X5 Y9 Z6 F4400', 'G1 X5 Y9 Z6 F4400']
+1 5.0 5.0004 draw 0.0 strokes 0 distinct 0 XY ['G1 X5 Y9 Z6 F4400', 'G1 X5 Y9 Z5.999 F4400']
+1 5.0 5.0005 draw 0.0 strokes 0 distinct 0 XY ['G1 X5 Y9 Z6 F4400', 'G1 X5 Y9 Z5.999 F4400']
+1 5.0 5.0006 draw 0.001 strokes 1 distinct 1 XY ['G1 X5 Y9 Z6 F4400', 'G1 X5.001 Y9 Z5.999 F4400']
+1 5.0 5.001 draw 0.001 strokes 1 distinct 1 XY ['G1 X5.001 Y9 Z6 F4400', 'G1 X5.001 Y9 Z5.999 F4400']
+1 5.0 5.0011 draw 0.001 strokes 1 distinct 1 XY ['G1 X5.001 Y9 Z6 F4400', 'G1 X5.001 Y9 Z5.998 F4400']
+1 5.0015 5.0025 draw 0.001 strokes 1 distinct 1 XY ['G1 X5.002 Y9 Z6 F4400', 'G1 X5.003 Y9 Z5.999 F4400']
+1 5.0025 5.0035 draw 0.0 strokes 0 distinct 0 XY ['G1 X5.003 Y9 Z6 F4400', 'G1 X5.003 Y9 Z5.999 F4400']
+16 5.0 5.0 draw 0.0 strokes 0 distinct 0 XY -
+16 5.0 5.0001 draw 0.0 strokes 0 distinct 0 XY -
+16 5.0 5.0004 draw 0.0 strokes 0 distinct 0 XY -
+16 5.0 5.0005 draw 0.0 strokes 0 distinct 0 XY -
+16 5.0 5.0006 draw 0.016 strokes 16 distinct 16 XY -
+16 5.0 5.001 draw 0.016 strokes 16 distinct 16 XY -
+16 5.0 5.0011 draw 0.016 strokes 16 distinct 16 XY -
+16 5.0015 5.0025 draw 0.016 strokes 16 distinct 16 XY -
+16 5.0025 5.0035 draw 0.0 strokes 0 distinct 0 XY -

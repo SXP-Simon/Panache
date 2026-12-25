@@ -1,0 +1,1 @@
+taps 77640 min pixel (mm) 0.0022360623873228583 min measured margin (mm) 7.361825911811337e-05

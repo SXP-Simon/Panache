@@ -1,0 +1,10 @@
+page2000-false-100-100-1-10 error=writerstudio: 第 1 页：笔路小于可表示的精度，请改用中心线模式
+page2000-true-100-100-1-10 error=writerstudio: 第 1 页：笔路小于可表示的精度，请改用中心线模式
+page1256-true-50-100-1-10 error=writerstudio: 第 1 页：笔路小于可表示的精度，请改用中心线模式
+page1256-true-50-1-1-10 error=writerstudio: 第 1 页：笔路小于可表示的精度，请改用中心线模式
+page344-false-100-100-1-10 native=18 total=18
+page344-true-50-100-1-10 native=18 total=18
+page640-true-100-100-24-148 native=18 total=18
+page640-true-100-100-1-148 native=18 total=18
+page640-true-50-100-1-148 native=18 total=18
+page640-false-100-100-1-148 native=18 total=18

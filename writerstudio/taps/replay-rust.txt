@@ -1,0 +1,21 @@
+native acceleration True
+before/page1256-true-50-1-1-10.wsproj.json export failed
+before/page1256-true-50-100-1-10.wsproj.json export failed
+before/page2000-false-100-100-1-10.wsproj.json export failed
+before/page2000-true-100-100-1-10.wsproj.json export failed
+before/page344-false-100-100-1-10.wsproj.json project=18 directG=16 optimizedG=4 taps=12 collapsed=2 blank=0
+before/page344-true-50-100-1-10.wsproj.json project=18 directG=14 optimizedG=3 taps=12 collapsed=4 blank=8
+before/page640-false-100-100-1-148.wsproj.json project=18 directG=18 optimizedG=15 taps=12 collapsed=0 blank=0
+before/page640-true-100-100-1-148.wsproj.json project=18 directG=18 optimizedG=15 taps=12 collapsed=0 blank=0
+before/page640-true-100-100-24-148.wsproj.json project=18 directG=18 optimizedG=15 taps=8 collapsed=0 blank=0
+before/page640-true-50-100-1-148.wsproj.json project=18 directG=18 optimizedG=15 taps=12 collapsed=0 blank=8
+after/page1256-true-50-1-1-10.wsproj project=6 directG=6 optimizedG=1 taps=2 collapsed=0 blank=0
+after/page1256-true-50-100-1-10.wsproj project=6 directG=6 optimizedG=1 taps=2 collapsed=0 blank=0
+after/page2000-false-100-100-1-10.wsproj project=18 directG=18 optimizedG=1 taps=12 collapsed=0 blank=0
+after/page2000-true-100-100-1-10.wsproj project=18 directG=18 optimizedG=1 taps=12 collapsed=0 blank=0
+after/page344-false-100-100-1-10.wsproj project=18 directG=18 optimizedG=4 taps=12 collapsed=0 blank=0
+after/page344-true-50-100-1-10.wsproj project=6 directG=6 optimizedG=2 taps=2 collapsed=0 blank=0
+after/page640-false-100-100-1-148.wsproj project=18 directG=18 optimizedG=15 taps=12 collapsed=0 blank=0
+after/page640-true-100-100-1-148.wsproj project=18 directG=18 optimizedG=15 taps=12 collapsed=0 blank=0
+after/page640-true-100-100-24-148.wsproj project=18 directG=18 optimizedG=15 taps=8 collapsed=0 blank=0
+after/page640-true-50-100-1-148.wsproj project=6 directG=6 optimizedG=6 taps=2 collapsed=0 blank=0
