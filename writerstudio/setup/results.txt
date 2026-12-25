@@ -1,0 +1,36 @@
+WriterStudio 0.4.5 native False
+last_used  panel and memory on close  feed=1234 invert_x=True marker=(1, 2) metadata={} hasMachine=True
+from_file  panel and memory on close  feed=4400 invert_x=False marker=None metadata={} hasMachine=True
+manual     panel and memory on close  feed=4400 invert_x=False marker=None metadata={} hasMachine=True
+page 1 marker=None canvas     anchor=None offset=(0, 0) preview=(10.0, 190.0) first=(10.0, 20.0) last=(20.0, 50.0)
+page 2 marker=None canvas     anchor=None offset=(0, 0) preview=(10.0, 190.0) first=(10.0, 20.0) last=(20.0, 100.0)
+page 1 marker=(12, 5) canvas     anchor=(10.0, 160.0) offset=(2.0, -45.0) preview=(10.0, 190.0) first=(12.0, -25.0) last=(22.0, 5.0)
+page 2 marker=(12, 5) canvas     anchor=(10.0, 110.0) offset=(2.0, -95.0) preview=(10.0, 190.0) first=(12.0, -75.0) last=(22.0, 5.0)
+page 1 marker=(12, 5) registered anchor=(12, 205) offset=(5.0, 8.0) preview=(10.0, 190.0) first=(15.0, 28.0) last=(25.0, 58.0)
+page 2 marker=(12, 5) registered anchor=(12, 205) offset=(5.0, 8.0) preview=(10.0, 190.0) first=(15.0, 28.0) last=(25.0, 108.0)
+swap and invert X=True, rotate=False, first=(-20, 10)
+swap and invert X=False, rotate=True, first=(138, 190)
+x=  0.1 GUI_out=False, AI=[], ink_edge(0.35mm)=-0.075, output_x=0.1
+x=    0 GUI_out=False, AI=[], ink_edge(0.35mm)=-0.175, output_x=0
+x=-0.25 GUI_out=True, AI=[], ink_edge(0.35mm)=-0.425, output_x=-0.25
+x= -0.5 GUI_out=True, AI=[], ink_edge(0.35mm)=-0.675, output_x=-0.5
+x=-0.51 GUI_out=True, AI=['out_of_page'], ink_edge(0.35mm)=-0.685, output_x=-0.51
+singleton                  opt=1, tol=0.00 count=1->0->0 length=0.0000->0.0000
+ordinary dot               opt=1, tol=0.00 count=1->1->1 length=0.0500->0.0500
+ordinary dot + simplify    opt=1, tol=0.25 count=1->1->1 length=0.0500->0.0500
+dot after pen-up gap       opt=0, tol=0.00 count=2->2->2 length=1.0500->1.0500
+dot after pen-up gap       opt=1, tol=0.00 count=2->1->1 length=1.1500->1.1500
+short touching reversal    opt=1, tol=0.00 count=2->1->1 length=1.0000->1.0000
+short same-cell endpoints  opt=1, tol=0.00 count=1->1->0 length=0.0003->0.0000
+ring                       opt=1, tol=0.00 count=1->1->1 length=0.2828->0.2828
+ring + simplify            opt=1, tol=0.15 count=1->1->0 length=0.0000->0.0000
+minimum half-pixel dot span after 4-decimal formatting > 0.0010180 mm
+sample 1  shortest=0.1000 mm  <=0.2mm=64 tol=0.00 count=687->586->586 draw=1993.5->1993.5 mm
+sample 1  shortest=0.1000 mm  <=0.2mm=64 tol=0.10 count=687->586->586 draw=1978.2->1978.2 mm
+sample 1  shortest=0.1000 mm  <=0.2mm=64 tol=0.25 count=687->586->586 draw=1944.0->1944.0 mm
+sample 1  shortest=0.1000 mm  <=0.2mm=64 tol=0.50 count=687->586->586 draw=1897.6->1897.6 mm
+sample 2  shortest=0.1000 mm  <=0.2mm=37 tol=0.00 count=522->449->449 draw=1388.3->1388.3 mm
+sample 2  shortest=0.1000 mm  <=0.2mm=37 tol=0.10 count=522->449->449 draw=1375.1->1375.1 mm
+sample 2  shortest=0.1000 mm  <=0.2mm=37 tol=0.25 count=522->449->449 draw=1344.0->1343.9 mm
+sample 2  shortest=0.1000 mm  <=0.2mm=37 tol=0.50 count=522->449->449 draw=1303.3->1303.3 mm
+No QApplication, no pyserial, no connection, no persistent settings.
