@@ -94,6 +94,7 @@ mod tests {
             native,
             255,
             255,
+            None,
             &Cancellation::default(),
         )
         .unwrap();

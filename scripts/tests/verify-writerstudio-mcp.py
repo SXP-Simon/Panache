@@ -236,24 +236,26 @@ async def writerstudio(args, work, path, sheets, rows):
                 return json.loads(answer.content[0].text), answer.content[1:]
 
             opened, _ = await request(0)
-            require(opened["ok"] and opened["object_count"] == 1
+            require(opened["ok"] and opened["object_count"] == len(sheets[0]["objects"]) >= 2
                     and Path(win.project_path) == path, "工程打开失败")
             book, _ = await request(1)
             require(book["page_count"] == len(book["pages"]) == 2, "页数不符")
             for i, page in enumerate(book["pages"]):
-                require(page["index"] == i and page["object_count"] == 1 and not page["reference_count"]
+                obj_count = len(sheets[i]["objects"])
+                require(page["index"] == i and page["object_count"] == obj_count >= 2
+                        and not page["reference_count"]
                         and (page["width_mm"], page["height_mm"]) == (148, 210), "版面信息错误")
                 current, _ = await request(2 + i * 3)
                 require(current["ok"] and current["current_page_index"] == i, "切页失败")
                 doc = win.controller.doc
-                actual = doc.objects[0].world_strokes()
-                expected = sheets[i]["objects"][0]["strokes"]
+                actual = [s for o in doc.objects for s in o.world_strokes()]
+                expected = [s for o in sheets[i]["objects"] for s in o["strokes"]]
                 require(doc.current_page_index == i and len(actual) == len(expected)
                         and all(a.closed == b["closed"] and a.points == list(map(tuple, b["pts"]))
                                 for a, b in zip(actual, expected)),
                         "WriterStudio 加载后笔路发生变化")
                 layout, _ = await request(3 + i * 3)
-                require(layout["ok"] and not layout["issues"] and len(layout["objects"]) == 1,
+                require(layout["ok"] and not layout["issues"] and len(layout["objects"]) == obj_count,
                         "版面核对失败")
                 meta, images = await request(4 + i * 3)
                 require(meta["ok"] and meta["references_drawn"] == 0 and len(images) == 1
@@ -269,7 +271,7 @@ async def writerstudio(args, work, path, sheets, rows):
                         "首笔落点不符")
                 previews.append(png)
                 report.append({"page": i + 1, "source_section": i + 1, "source_page": 1,
-                               "width_mm": 148, "height_mm": 210, "objects": 1, "references": 0,
+                               "width_mm": 148, "height_mm": 210, "objects": obj_count, "references": 0,
                                "strokes": len(actual), "points": sum(len(s.points) for s in actual),
                                "native_strokes": rows[i]["native_strokes"],
                                "extra_strokes": rows[i]["extra_strokes"],

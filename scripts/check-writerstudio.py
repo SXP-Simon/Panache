@@ -102,25 +102,39 @@ def validate(data):
             require(isinstance(spec["preset_name"], str), f"第 {n} 页纸张预设名无效")
         if "guide" in spec:
             validate_guide(spec["guide"], n)
-        require(isinstance(sheet["objects"], list) and len(sheet["objects"]) == 1,
-                f"第 {n} 页应只有一个静态对象")
-        obj = sheet["objects"][0]
-        fields(obj, "name source strokes transform visible locked")
-        require(obj["name"] == "Panache" and obj["source"] == {"kind": "static", "data": {}}
-                and obj["transform"] == [1, 0, 0, 1, 0, 0] and all(map(number, obj["transform"]))
-                and obj["visible"] is True and obj["locked"] is False, "仅接受未编辑的 Panache 静态对象")
-        strokes = obj["strokes"]
-        require(isinstance(strokes, list) and 1 <= len(strokes) <= 25_000, f"第 {n} 页笔画数无效")
-        count = 0
-        for stroke in strokes:
-            fields(stroke, "pts closed")
-            pts = stroke["pts"]
-            require(stroke["closed"] is False and isinstance(pts, list) and len(pts) >= 2
-                    and all(isinstance(p, list) and len(p) == 2 and all(map(number, p))
-                            and 0 <= p[0] <= w and 0 <= p[1] <= h for p in pts)
-                    and all(a != b for a, b in zip(pts, pts[1:])),
-                    f"第 {n} 页笔路无效或坐标越界")
-            count += len(pts)
+        objs = sheet["objects"]
+        require(isinstance(objs, list) and 1 <= len(objs) <= 128,
+                f"第 {n} 页对象数量无效")
+        expected_names = ["Panache"] if len(objs) == 1 else [f"Panache {k}" for k in range(1, len(objs) + 1)]
+        require(all(isinstance(o, dict) for o in objs), f"第 {n} 页对象格式无效")
+        strokes = []
+        prev_min_y = math.inf
+        for obj, expected_name in zip(objs, expected_names):
+            fields(obj, "name source strokes transform visible locked")
+            require(obj["name"] == expected_name and obj["source"] == {"kind": "static", "data": {}}
+                    and obj["transform"] == [1, 0, 0, 1, 0, 0] and all(map(number, obj["transform"]))
+                    and obj["visible"] is True and obj["locked"] is False, "仅接受未编辑的 Panache 静态对象")
+            part = obj["strokes"]
+            require(isinstance(part, list) and 1 <= len(part) <= 25_000, f"第 {n} 页对象笔画数无效")
+            min_y = math.inf
+            max_y = -math.inf
+            for stroke in part:
+                fields(stroke, "pts closed")
+                pts = stroke["pts"]
+                require(stroke["closed"] is False and isinstance(pts, list) and len(pts) >= 2
+                        and all(isinstance(p, list) and len(p) == 2 and all(map(number, p))
+                                and 0 <= p[0] <= w and 0 <= p[1] <= h for p in pts)
+                        and all(a != b for a, b in zip(pts, pts[1:])),
+                        f"第 {n} 页笔路无效或坐标越界")
+                for _, y in pts:
+                    min_y = min(min_y, y)
+                    max_y = max(max_y, y)
+            if len(objs) > 1:
+                require(prev_min_y > max_y + 2.0, f"第 {n} 页对象纵向间距不足或重叠")
+                prev_min_y = min_y
+            strokes.extend(part)
+        require(1 <= len(strokes) <= 25_000, f"第 {n} 页笔画数无效")
+        count = sum(len(stroke["pts"]) for stroke in strokes)
         total_strokes += len(strokes)
         total_points += count
         require(count <= 500_000 and total_strokes <= 60_000 and total_points <= 800_000,
@@ -156,14 +170,17 @@ def check_geometry(project, pages):
     for n, (page, sheet) in enumerate(zip(doc.pages, pages), 1):
         spec = sheet["page"]
         require((page.page.width, page.page.height, page.page.margin) ==
-                (spec["width"], spec["height"], 0) and len(page.objects) == 1 and not page.references,
+                (spec["width"], spec["height"], 0)
+                and len(page.objects) == len(sheet["objects"])
+                and [o.name for o in page.objects] == [o["name"] for o in sheet["objects"]]
+                and not page.references,
                 f"第 {n} 页加载后尺寸或对象数量改变")
         if "preset_name" in spec:
             require(page.page.preset_name == spec["preset_name"], f"第 {n} 页纸张预设名改变")
         if "guide" in spec:
             require(page.page.guide == spec["guide"], f"第 {n} 页辅助线配置改变")
         strokes = collect_strokes(page.objects)
-        expected = sheet["objects"][0]["strokes"]
+        expected = [s for o in sheet["objects"] for s in o["strokes"]]
         require(len(strokes) == len(expected) and all(
             not s.closed and s.points == list(map(tuple, raw["pts"])) for s, raw in zip(strokes, expected)
         ), f"第 {n} 页加载后笔画或坐标改变")
@@ -235,7 +252,7 @@ def check(path, selected=None, book_page=None):
                     and job.lines == replay(single, 0).lines, "单页笔路或回放与整稿不符")
         n = meta["pages"][i]["page"] if meta else i + 1
         print(f"{path.name} 原稿第 {n} 页  {pg.page.width:g} × {pg.page.height:g} mm  "
-              f"工程 {len(pg.objects[0].local_strokes)} 笔  默认回放 {job.stroke_count} 笔  "
+              f"工程 {sum(len(o.local_strokes) for o in pg.objects)} 笔  默认回放 {job.stroke_count} 笔  "
               f"落笔 {job.draw_length:.1f} mm  空程 {job.travel_length:.1f} mm")
     if selected:
         print(f"{selected.name} 与整稿第 {target + 1} 页的笔路和回放一致")

@@ -4,6 +4,7 @@ use super::{Compensation, Pen, Project, Stroke, invalid};
 use crate::{Cancellation, Error, RenderRequest, Result, render};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::borrow::Cow;
 use std::io::{self, Write};
 
 const MAX_FILE: usize = 24 * 1024 * 1024;
@@ -108,6 +109,8 @@ pub fn generate(
             let number = index + 1;
             let (trace_peak, faint_peak) =
                 render::plotter::trace_peaks(&request.params, paths.thinnest_script);
+            let scale = options.width_mm / f64::from(ink.width().max(1));
+            let block_gap_mm = (0.35 * f64::from(request.params.font_size) * scale).max(2.4);
             let mut project = super::trace_page(
                 &ink,
                 options.width_mm,
@@ -115,6 +118,7 @@ pub fn generate(
                 paths,
                 trace_peak,
                 faint_peak,
+                Some(block_gap_mm),
                 cancel,
             )
             .map_err(|e| Error::new(e.code, format!("第 {number} 页：{}", e.message)))?;
@@ -151,7 +155,7 @@ pub fn generate(
 
 #[derive(Serialize)]
 struct Object<'a> {
-    name: &'static str,
+    name: Cow<'static, str>,
     source: serde_json::Value,
     strokes: &'a [Stroke],
     transform: [i32; 6],
@@ -162,7 +166,7 @@ struct Object<'a> {
 #[derive(Serialize)]
 struct Sheet<'a> {
     page: serde_json::Value,
-    objects: [Object<'a>; 1],
+    objects: Vec<Object<'a>>,
 }
 
 fn sheet(project: &Project) -> Sheet<'_> {
@@ -173,17 +177,36 @@ fn sheet(project: &Project) -> Sheet<'_> {
         }
         page["guide"] = serde_json::to_value(&meta.guide).expect("guide is serializable");
     }
-    Sheet {
-        page,
-        objects: [Object {
-            name: "Panache",
+    let objects = if project.blocks.len() <= 1 {
+        vec![Object {
+            name: Cow::Borrowed("Panache"),
             source: json!({"kind":"static","data":{}}),
             strokes: &project.strokes,
             transform: [1, 0, 0, 1, 0, 0],
             visible: true,
             locked: false,
-        }],
-    }
+        }]
+    } else {
+        let mut offset = 0;
+        let mut objects = Vec::with_capacity(project.blocks.len());
+        for &len in &project.blocks {
+            if len == 0 {
+                continue;
+            }
+            let index = objects.len() + 1;
+            objects.push(Object {
+                name: Cow::Owned(format!("Panache {index}")),
+                source: json!({"kind":"static","data":{}}),
+                strokes: &project.strokes[offset..offset + len],
+                transform: [1, 0, 0, 1, 0, 0],
+                visible: true,
+                locked: false,
+            });
+            offset += len;
+        }
+        objects
+    };
+    Sheet { page, objects }
 }
 
 #[derive(Serialize)]

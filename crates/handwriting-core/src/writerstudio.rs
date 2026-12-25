@@ -26,7 +26,7 @@ fn invalid(message: &str) -> Error {
 
 // Kept on the stroke while route optimization reorders it. WriterStudio's
 // geometry schema stays unchanged, and Panache can colour the final route.
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Kind {
     Centerline,
     Extra,
@@ -55,12 +55,17 @@ pub struct Project {
     pub width_mm: f64,
     pub height_mm: f64,
     strokes: Vec<Stroke>,
+    blocks: Vec<usize>,
     page_meta: Option<page::PageMeta>,
 }
 
 impl Project {
     pub fn stroke_count(&self) -> usize {
         self.strokes.len()
+    }
+
+    pub fn object_count(&self) -> usize {
+        self.blocks.len().max(usize::from(!self.strokes.is_empty()))
     }
 
     /// Additional pen-down paths, before any WriterStudio optimization.
@@ -107,7 +112,16 @@ pub fn trace_with_pen(
     pen: Pen,
     cancel: &Cancellation,
 ) -> Result<Project> {
-    trace_page(ink, width_mm, pen, Default::default(), 255, 255, cancel)
+    trace_page(
+        ink,
+        width_mm,
+        pen,
+        Default::default(),
+        255,
+        255,
+        None,
+        cancel,
+    )
 }
 
 // WriterStudio's default G-code formats machine coordinates to three
@@ -124,6 +138,7 @@ fn collapses(pts: &[[f64; 2]], height_mm: f64) -> bool {
 
 // Native pen strokes never enter the skeleton mask. This keeps printed labels
 // independent even when they touch the grid. Width passes apply to residual ink.
+#[allow(clippy::too_many_arguments)]
 fn trace_page(
     ink: &RgbaImage,
     width_mm: f64,
@@ -131,6 +146,7 @@ fn trace_page(
     native: crate::render::plotter::Lines,
     trace_peak: u8,
     faint_peak: u8,
+    block_gap_mm: Option<f64>,
     cancel: &Cancellation,
 ) -> Result<Project> {
     cancel.check()?;
@@ -151,6 +167,7 @@ fn trace_page(
         width_mm,
         height_mm,
         strokes: vec![],
+        blocks: vec![],
         page_meta: None,
     };
     if (native.strokes.is_empty() && native.dots.is_empty()) || ink.pixels().any(|p| p[3] > 0) {
@@ -203,7 +220,7 @@ fn trace_page(
         points += stroke.pts.len();
         project.strokes.push(stroke);
     }
-    project.arrange(cancel)?;
+    project.arrange_with_blocks(block_gap_mm, cancel)?;
     Ok(project)
 }
 
@@ -533,6 +550,7 @@ mod contrast_tests {
             lines,
             255,
             255,
+            None,
             &Cancellation::default(),
         )
         .unwrap();

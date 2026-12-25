@@ -61,8 +61,13 @@ fn native(v: &Value) -> usize {
         .as_u64()
         .unwrap() as usize
 }
-fn strokes(v: &Value) -> &[Value] {
-    v["doc"]["objects"][0]["strokes"].as_array().unwrap()
+fn strokes(v: &Value) -> Vec<Value> {
+    v["doc"]["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|o| o["strokes"].as_array().unwrap().iter().cloned())
+        .collect()
 }
 
 fn edit(id: u32) -> Adjustment {
@@ -617,11 +622,12 @@ fn isolated_open_ports_survive_when_each_ring_shrinks_to_one_pixel() {
     assert_eq!(strokes(&page).len(), 3);
     let raster = project(&r, opts(Mode::Centerline));
     let taps: Vec<_> = strokes(&raster)
-        .iter()
+        .into_iter()
         .filter(|s| s["pts"].as_array().unwrap().len() == 2)
         .collect();
     assert_eq!(taps.len(), 2);
-    assert!(taps.iter().all(|tap| strokes(&page).contains(tap)));
+    let page_strokes = strokes(&page);
+    assert!(taps.iter().all(|tap| page_strokes.contains(tap)));
 }
 
 #[test]
@@ -636,7 +642,8 @@ fn open_ports_meet_every_lead_without_pixel_staircases() {
         r.params.seed = seed;
         let v = project(&r, opts(Mode::Hybrid));
         assert_eq!(native(&v), 7);
-        let (rings, wires): (Vec<_>, Vec<_>) = strokes(&v)
+        let all_strokes = strokes(&v);
+        let (rings, wires): (Vec<_>, Vec<_>) = all_strokes
             .iter()
             .map(|s| s["pts"].as_array().unwrap())
             .partition(|s| s.first() == s.last());

@@ -152,6 +152,36 @@ class OfflineTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 checker.check(self.single)
 
+    def test_multi_object_layout_bands_roundtrip_and_reject_overlap(self):
+        def multi_obj(top_y, bottom_y, names=("Panache 1", "Panache 2")):
+            data = sample(True)
+            data["doc"]["objects"] = [
+                {
+                    "name": names[0], "source": {"kind": "static", "data": {}},
+                    "transform": [1, 0, 0, 1, 0, 0], "visible": True, "locked": False,
+                    "strokes": [{"pts": [[10, top_y], [14, top_y]], "closed": False}],
+                },
+                {
+                    "name": names[1], "source": {"kind": "static", "data": {}},
+                    "transform": [1, 0, 0, 1, 0, 0], "visible": True, "locked": False,
+                    "strokes": [{"pts": [[10, bottom_y], [14, bottom_y]], "closed": False}],
+                },
+            ]
+            data["metadata"]["panache"]["pages"][0].update(strokes=2, pen_down_mm=8)
+            return data
+
+        self.single.write_text(json.dumps(multi_obj(120, 100)), encoding="utf-8")
+        checker.check(self.single)
+        self.assertIn("工程 2 笔", self.output.getvalue())
+        for bad in (
+            multi_obj(120, 118.5),
+            multi_obj(120, 100, names=("Panache", "Panache 2")),
+            multi_obj(120, 100, names=("Panache 2", "Panache 1")),
+        ):
+            self.single.write_text(json.dumps(bad), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                checker.check(self.single)
+
     def test_moved_same_length_single_page_fails(self):
         data = sample(True)
         data["doc"]["objects"][0]["strokes"][0]["pts"] = [[2, 2], [5, 6]]

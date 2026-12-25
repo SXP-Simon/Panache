@@ -98,7 +98,12 @@ fn two_pages_and_direct_selection_replay_the_identical_second_page() {
     assert_eq!(receipt["pen_mm"], 0.38);
     assert_eq!(receipt["pages"][0]["page"], 2);
     assert_eq!(receipt["pages"][0], book["metadata"]["panache"]["pages"][1]);
-    let lines = single["doc"]["objects"][0]["strokes"].as_array().unwrap();
+    let lines: Vec<_> = single["doc"]["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|o| o["strokes"].as_array().unwrap())
+        .collect();
     assert_eq!(receipt["pages"][0]["strokes"], lines.len());
     assert!(
         lines
@@ -107,6 +112,43 @@ fn two_pages_and_direct_selection_replay_the_identical_second_page() {
             .all(|p| p[1].as_f64().unwrap() > 155.)
     );
     assert_eq!(book, export(&r).0);
+}
+
+#[test]
+fn layout_bands_become_non_overlapping_named_objects() {
+    let mut r = request(Some(1));
+    r.text = "Title One\n\n\nParagraph text\n\n\n⟦ ── ; | U | I | ; ── ; | 2.0 | 0.2 | ; ── ⟧\n\n\nR = (U)/(I)".into();
+    r.params.hand_drawn_tables = true;
+    r.params.underlined = false;
+    let (single, _) = export(&r);
+    let objs = single["doc"]["objects"].as_array().unwrap();
+    assert!(
+        objs.len() >= 3,
+        "expected >=3 layout bands, got {}",
+        objs.len()
+    );
+    let mut prev_ymin = f64::INFINITY;
+    for (idx, obj) in objs.iter().enumerate() {
+        assert_eq!(obj["name"], format!("Panache {}", idx + 1));
+        assert_eq!(obj["source"], json!({"kind": "static", "data": {}}));
+        assert_eq!(obj["transform"], json!([1, 0, 0, 1, 0, 0]));
+        assert_eq!(obj["visible"], true);
+        assert_eq!(obj["locked"], false);
+        let pts: Vec<f64> = obj["strokes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|s| s["pts"].as_array().unwrap())
+            .map(|p| p[1].as_f64().unwrap())
+            .collect();
+        let ymin = pts.iter().copied().fold(f64::INFINITY, f64::min);
+        let ymax = pts.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            prev_ymin > ymax + 2.4,
+            "overlap or tight gap: {prev_ymin} vs {ymax}"
+        );
+        prev_ymin = ymin;
+    }
 }
 
 #[test]

@@ -81,7 +81,7 @@ async def export(client, key, sources, **options):
         assert row["page"] == args.get("page", i)
         assert sheet["page"]["width"] == meta["width_mm"] == 148
         assert sheet["page"]["height"] == meta["height_mm"] == 210
-        strokes = sheet["objects"][0]["strokes"]
+        strokes = [s for obj in sheet["objects"] for s in obj["strokes"]]
         assert len(strokes) == row["strokes"] > 0
         length = sum(math.dist(a, b) for stroke in strokes
                      for a, b in zip(stroke["pts"], stroke["pts"][1:]))
@@ -112,7 +112,7 @@ async def check_draft(client, home):
     async def single(revision):
         meta, [objects] = await export(client, key, [(1, 1)], revision=revision)
         assert meta["mode"] == "estimated_centerlines" and meta["extra_strokes"] == 0
-        pts = [p for s in objects[0]["strokes"] for p in s["pts"]]
+        pts = [p for obj in objects for s in obj["strokes"] for p in s["pts"]]
         # The ruled paper must leave no paths outside the single character.
         assert all(0 < x < 70 and 140 < y < 210 for x, y in pts)
         return pts, objects
