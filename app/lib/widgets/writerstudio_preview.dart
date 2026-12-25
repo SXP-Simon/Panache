@@ -375,13 +375,16 @@ class _PagePaths {
   _PagePaths(this.page) {
     for (final line in page.strokes) {
       if (line != page.strokes.first) lifts.lineTo(line[0], line[1]);
-      _append(ink, line);
+      ink.add(line);
       lifts.moveTo(line[line.length - 2], line.last);
     }
   }
   final WriterStudioPage page;
-  final ink = Path();
+  late final ink = _inkLayer();
   final lifts = Path();
+
+  // Keep small pages in one path per layer for lower whole-page overhead.
+  _InkLayer _inkLayer() => _InkLayer(page.strokes.length > 1024);
 
   double fit(Size size) => math.min(
     (size.width - 24) / page.widthMm,
@@ -391,20 +394,43 @@ class _PagePaths {
   // Materialize the diagnostic layers only when requested, for this page.
   late final byKind = _split();
 
-  static void _append(Path path, List<double> line) {
+  Map<WriterStudioStrokeKind, _InkLayer> _split() {
+    final kinds = page.strokeKinds!;
+    final layers = <WriterStudioStrokeKind, _InkLayer>{};
+    for (var i = 0; i < kinds.length; i++) {
+      layers.putIfAbsent(kinds[i], _inkLayer).add(page.strokes[i]);
+    }
+    return layers;
+  }
+}
+
+// Consecutive strokes tend to be near each other after routing. Keeping
+// small groups lets the rasterizer reject whole off-screen paths at high zoom.
+class _InkLayer {
+  _InkLayer(this.batch);
+  // At the page limit this caps the default ink layer at 782 paths.
+  static const _batchSize = 32;
+  final bool batch;
+  final _paths = <Path>[];
+  int _count = 0;
+
+  void add(List<double> line) {
+    if (_paths.isEmpty || (batch && _count == _batchSize)) {
+      _paths.add(Path());
+      _count = 0;
+    }
+    _count++;
+    final path = _paths.last;
     path.moveTo(line[0], line[1]);
     for (var i = 2; i < line.length; i += 2) {
       path.lineTo(line[i], line[i + 1]);
     }
   }
 
-  Map<WriterStudioStrokeKind, Path> _split() {
-    final kinds = page.strokeKinds!;
-    final layers = <WriterStudioStrokeKind, Path>{};
-    for (var i = 0; i < kinds.length; i++) {
-      _append(layers.putIfAbsent(kinds[i], Path.new), page.strokes[i]);
+  void draw(Canvas canvas, Paint paint) {
+    for (final path in _paths) {
+      canvas.drawPath(path, paint);
     }
-    return layers;
   }
 }
 
@@ -448,11 +474,11 @@ class _PlotPainter extends CustomPainter {
       // Show extra passes on top even where they touch a centerline.
       for (final kind in WriterStudioStrokeKind.values) {
         if (paths.byKind[kind] case final path?) {
-          canvas.drawPath(path, pen..color = kind.color);
+          path.draw(canvas, pen..color = kind.color);
         }
       }
     } else {
-      canvas.drawPath(paths.ink, pen..color = const Color(0xff162f45));
+      paths.ink.draw(canvas, pen..color = const Color(0xff162f45));
     }
     canvas.restore();
   }

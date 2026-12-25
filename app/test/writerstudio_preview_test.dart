@@ -18,15 +18,19 @@ Widget view(WriterStudioProject project) => MaterialApp(
   ),
 );
 
-Future<void> _checkPixels(
-  WidgetTester t,
-  void Function(Color Function(int x, int y) at) verify,
-) async {
+CustomPainter _currentPainter(WidgetTester t) {
   final drawing = find.descendant(
     of: find.byKey(const ValueKey('plot-canvas')),
     matching: find.byType(CustomPaint),
   );
-  final painter = t.widget<CustomPaint>(drawing).painter!;
+  return t.widget<CustomPaint>(drawing).painter!;
+}
+
+Future<void> _checkPixels(
+  WidgetTester t,
+  void Function(Color Function(int x, int y) at) verify,
+) async {
+  final painter = _currentPainter(t);
   await t.runAsync(() async {
     final recording = ui.PictureRecorder();
     // Paint at 10 px/mm with a 12 px paper inset, then read the left strip.
@@ -170,6 +174,67 @@ void main() {
       expect(t.widget<FilterChip>(kinds).selected, isFalse);
     },
   );
+
+  testWidgets('a dense page keeps the first and last strokes in each layer', (
+    t,
+  ) async {
+    final file = jsonDecode(utf8.decode(projectBytes(testPlot)));
+    final lines = file['doc']['objects'][0]['strokes'] as List;
+    // Keep 1,022 one-millimetre strokes outside the sampled strip, then
+    // add two visible strokes to the final, partially filled groups.
+    lines.addAll([
+      for (var i = 0; i < 1022; i++)
+        {
+          'closed': false,
+          'pts': [
+            [40, 10 + i / 4],
+            [41, 10 + i / 4],
+          ],
+        },
+      for (final y in [245, 240])
+        {
+          'closed': false,
+          'pts': [
+            [10, y],
+            [20, y],
+          ],
+        },
+    ]);
+    file['metadata']['panache']['pages'][0].addAll({
+      'strokes': 1026,
+      'native_strokes': 513,
+      'pen_down_mm': 1054,
+      'stroke_kinds': 'CN' * 513,
+    });
+    final bytes = utf8.encode(jsonEncode(file));
+    final project = (await t.runAsync(
+      () => WriterStudioProject.read(bytes, testPlot),
+    ))!;
+    await t.pumpWidget(view(project));
+    await t.pumpAndSettle();
+    await _checkPixels(t, (at) {
+      expect(at(115, 220), const Color(0xff162f45));
+      expect(at(162, 270), const Color(0xff162f45));
+      expect(at(145, 520), const Color(0xff162f45));
+      expect(at(145, 570), const Color(0xff162f45));
+      expect(at(130, 255), Colors.white);
+    });
+    await t.tap(find.byKey(const ValueKey('plot-kinds')));
+    await t.pumpAndSettle();
+    await _checkPixels(t, (at) {
+      expect(at(115, 220), const Color(0xff2549a0));
+      expect(at(162, 270), const Color(0xff00745d));
+      expect(at(145, 520), const Color(0xff2549a0));
+      expect(at(145, 570), const Color(0xff00745d));
+      expect(at(130, 255), Colors.white);
+    });
+    // InteractiveViewer can transform the existing display list on zoom.
+    final before = _currentPainter(t);
+    await t.tap(find.byKey(const ValueKey('plot-zoom-in')));
+    await t.pumpAndSettle();
+    expect(find.text('160%'), findsOneWidget);
+    expect(_currentPainter(t).shouldRepaint(before), isFalse);
+  });
 
   testWidgets(
     'replacing a multi-page preview reloads the paths and resets the zoom',
