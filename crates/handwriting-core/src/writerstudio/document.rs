@@ -106,12 +106,14 @@ pub fn generate(
         Some(options.mode),
         |index, ink, paths| {
             let number = index + 1;
+            let script_peak = render::plotter::script_peak(&request.params, paths.thinnest_script);
             let project = super::trace_page(
                 &ink,
                 options.width_mm,
                 options.pen(),
                 paths,
                 render::plotter::trace_peak(&request.params),
+                script_peak,
                 cancel,
             )
             .map_err(|e| Error::new(e.code, format!("第 {number} 页：{}", e.message)))?;

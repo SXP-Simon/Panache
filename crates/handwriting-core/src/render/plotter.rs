@@ -26,6 +26,20 @@ pub(crate) fn trace_peak(p: &Parameters) -> u8 {
     }
 }
 
+// Estimate a thin stem's surviving coverage, in rendering order. Only
+// layout units placed on this page contribute a script offset.
+pub(crate) fn script_peak(p: &Parameters, offset: i8) -> u8 {
+    if offset >= 0 {
+        return 255;
+    }
+    let glyph = retained(255, f64::from(offset) / 10.);
+    if p.ink_layers || p.fine_edit {
+        ink_effects::layer_alpha(retained(glyph, p.ink_thickness), p)
+    } else {
+        ((u16::from(glyph) * u16::from(p.fill[3]) + 127) / 255) as u8
+    }
+}
+
 // Local fading can place an entire character below a dark neighbour's
 // cutoff. Lift only its sampled non-zero pixels up to the tracing threshold.
 // A ramp keeps its relative fade and erased areas always remain blank.
@@ -133,6 +147,7 @@ impl Capture<'_> {
 
 #[derive(Default)]
 pub(crate) struct Lines {
+    pub(crate) thinnest_script: i8,
     pub(crate) strokes: Vec<Vec<(f32, f32)>>,
     pub(crate) dots: Vec<Dot>,
     points: usize,
@@ -216,6 +231,47 @@ impl Lines {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_pages_that_use_thinned_glyphs_get_the_hint() {
+        let r = crate::RenderRequest {
+            text: "9\n---\nA\n---\n9".into(),
+            fonts: crate::FontBook::new(
+                include_bytes!("../../assets/latin/Handlee-Regular.ttf"),
+                &[],
+            )
+            .unwrap(),
+            params: Parameters {
+                width: Some(740),
+                height: Some(1050),
+                digit_thickness: -2.,
+                font_size_sigma: 0.,
+                strikethrough_probability: 0.,
+                preview: false,
+                ..Default::default()
+            },
+            limits: crate::Limits::default(),
+            background: None,
+            extra_backgrounds: vec![],
+        };
+        for start in [0, 1] {
+            let mut hints = Vec::new();
+            crate::render::render_with_paths(
+                &r,
+                &crate::Cancellation::default(),
+                start..3,
+                None,
+                true,
+                Some(crate::writerstudio::Mode::Centerline),
+                |_, _, lines| {
+                    hints.push(lines.thinnest_script);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(hints, [-20, 0, -20][start..]);
+        }
+    }
 
     #[test]
     fn a_thinned_isolated_pixel_keeps_exactly_the_predicted_coverage() {

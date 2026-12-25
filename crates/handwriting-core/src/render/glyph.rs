@@ -126,6 +126,9 @@ pub(super) struct Glyphs<'a> {
     latin_scale: f32,
     latin_thickness: f64,
     digit_thickness: f64,
+    // Lowest script offset (tenths of a pixel) requested by the current
+    // layout unit, including cached characters and labels in diagrams.
+    pub(super) thinnest_script: i8,
     root_widths: [std::cell::OnceCell<f32>; 2],
     cache: HashMap<(char, u32, Option<PenGesture>, i8), Glyph>,
     unit_index: u64,
@@ -172,6 +175,7 @@ impl<'a> Glyphs<'a> {
             latin_scale: 1.,
             latin_thickness: 0.,
             digit_thickness: 0.,
+            thinnest_script: 0,
             root_widths: Default::default(),
             cache: HashMap::new(),
             unit_index: 0,
@@ -255,7 +259,8 @@ impl<'a> Glyphs<'a> {
             return Ok(Glyph::empty(size));
         }
         let (size, uses_latin) = self.glyph_size(c, size);
-        self.glyph_at_size(c, size, uses_latin, self.stroke_offset(c))
+        let offset = self.stroke_offset(c);
+        self.glyph_at_size(c, size, uses_latin, offset)
     }
     fn glyph_size(&self, c: char, size: f32) -> (f32, bool) {
         let uses_latin = c.is_ascii_alphabetic() || (self.latin_digits && c.is_ascii_digit());
@@ -267,7 +272,7 @@ impl<'a> Glyphs<'a> {
         (size.clamp(1., 2048.).round(), uses_latin)
     }
     // Classify the original character, not the font that supplied its outline.
-    fn stroke_offset(&self, c: char) -> i8 {
+    fn stroke_offset(&mut self, c: char) -> i8 {
         let offset = if c.is_ascii_alphabetic() {
             self.latin_thickness
         } else if c.is_ascii_digit() {
@@ -275,7 +280,9 @@ impl<'a> Glyphs<'a> {
         } else {
             return 0;
         };
-        (offset * 10.).round() as i8
+        let offset = (offset * 10.).round() as i8;
+        self.thinnest_script = self.thinnest_script.min(offset);
+        offset
     }
     fn glyph_at_size(&mut self, c: char, size: f32, uses_latin: bool, offset: i8) -> Result<Glyph> {
         let gesture = self.character_gesture(c);
