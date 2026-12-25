@@ -118,6 +118,7 @@ pub(in crate::render) fn paint_math_unit(
         .min(canvas.height() as f32 - 1. - p.bottom_margin.max(0.))
         .floor() as u32;
     let mut capture = capture;
+    let mut peak = 0;
     if let Some(rec) = capture.as_mut()
         && !rec.transform(
             |(x, y)| {
@@ -149,7 +150,8 @@ pub(in crate::render) fn paint_math_unit(
                 continue;
             }
             if let Some(record) = &mut capture {
-                alpha = record.sample(x, y, alpha, |remaining| {
+                peak = peak.max(alpha);
+                alpha = record.sample(x, y, alpha, ink.fill[0], |remaining| {
                     let a = coverage::sample_coverage(remaining, sx.into(), sy.into());
                     if protect_lines && (1..128).contains(&a) {
                         a.max(wire_center(remaining, sx, sy))
@@ -164,6 +166,9 @@ pub(in crate::render) fn paint_math_unit(
                 *edge = (*edge).max(y as i32 + 1);
             }
         }
+    }
+    if let Some(record) = capture {
+        record.finish(ink.fill[0], peak);
     }
     Ok(())
 }

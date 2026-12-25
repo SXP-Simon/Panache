@@ -5,18 +5,20 @@ use super::glyph::NativeInk;
 use crate::{
     Error, Parameters, Result,
     fine_edit::{Adjustment, Tile},
+    ink_effects,
 };
 use image::GrayImage;
 
 pub(crate) fn enabled(p: &Parameters) -> bool {
     p.fill[3] != 0
-        && (!(p.ink_layers || p.fine_edit) || (p.ink_opacity > 0 && p.ink_thickness >= 0.))
+        && (!(p.ink_layers || p.fine_edit)
+            || (ink_effects::layer_alpha(255, p) > 0 && p.ink_thickness >= 0.))
 }
 
 /// The regular page paints residual ink immediately. Fine editing must first
 /// retain a *full* tile for bounding, line clearance and saved adjustments.
 pub(super) enum Capture<'a> {
-    Page(&'a mut NativeInk),
+    Page(&'a mut NativeInk, &'a Parameters),
     Tile(&'a mut NativeInk, &'a mut Option<GrayImage>),
 }
 
@@ -27,7 +29,7 @@ impl Capture<'_> {
         bounds: [f32; 4],
     ) -> bool {
         let ink = match self {
-            Self::Page(n) | Self::Tile(n, _) => n,
+            Self::Page(n, _) | Self::Tile(n, _) => n,
         };
         let [l, t, r, b] = bounds;
         for point in ink.paths.iter_mut().flatten() {
@@ -42,18 +44,34 @@ impl Capture<'_> {
         !ink.paths.is_empty()
     }
 
+    // A line can be drawn with zero concentration even when the global
+    // alpha is positive. Use the actual peak of the transformed full mask.
+    pub(super) fn finish(self, shade: u8, peak: u8) {
+        if let Self::Page(n, p) = self {
+            let alpha = if p.ink_layers {
+                ink_effects::layer_alpha(ink_effects::concentration(shade, peak), p)
+            } else {
+                ((u16::from(p.fill[3]) * u16::from(peak) + 127) / 255) as u8
+            };
+            if alpha == 0 {
+                n.paths.clear();
+            }
+        }
+    }
+
     pub(super) fn sample(
         &mut self,
         x: u32,
         y: u32,
         full: u8,
+        shade: u8,
         at: impl FnOnce(&GrayImage) -> u8,
     ) -> u8 {
         match self {
-            Self::Page(n) => n.residual.as_ref().map_or(0, at),
+            Self::Page(n, _) => n.residual.as_ref().map_or(0, at),
             Self::Tile(n, target) => {
                 if let (Some(mask), Some(output)) = (n.residual.as_ref(), target.as_mut()) {
-                    output[(x, y)][0] = at(mask);
+                    output[(x, y)][0] = ink_effects::concentration(shade, at(mask));
                 }
                 full
             }
@@ -87,11 +105,17 @@ impl Lines {
         tile: &mut Tile,
         edit: Option<&Adjustment>,
         size: (u32, u32),
+        p: &Parameters,
     ) -> Result<bool> {
         let Some(mut ink) = tile.native.take() else {
             return Ok(false);
         };
         if ink.paths.is_empty()
+            || !tile
+                .mask
+                .as_raw()
+                .iter()
+                .any(|&a| ink_effects::layer_alpha(a, p) > 0)
             || edit.is_some_and(|e| {
                 e.warp.is_some()
                     || e.hides_ink()
@@ -117,7 +141,8 @@ impl Lines {
                 (y + cy + scale * (sin * dx + cos * dy)) as f32,
             )
         };
-        if !Capture::Page(&mut ink).transform(map, [0., 0., size.0 as f32 - 1., size.1 as f32 - 1.])
+        if !Capture::Page(&mut ink, p)
+            .transform(map, [0., 0., size.0 as f32 - 1., size.1 as f32 - 1.])
         {
             return Ok(false);
         }

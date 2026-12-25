@@ -2,10 +2,18 @@ use image::{GrayImage, Luma, Rgba, RgbaImage};
 
 use crate::{Cancellation, Parameters, Result};
 
+pub(crate) fn concentration(shade: u8, alpha: u8) -> u8 {
+    ((u16::from(255 - shade) * u16::from(alpha) + 127) / 255) as u8
+}
+
+pub(crate) fn layer_alpha(sample: u8, p: &Parameters) -> u8 {
+    ((u32::from(sample) * u32::from(p.ink_opacity) * u32::from(p.fill[3]) + 12_750) / 25_500) as u8
+}
+
 pub fn coverage(ink: &RgbaImage) -> GrayImage {
     let samples = ink
         .pixels()
-        .map(|pixel| ((u16::from(255 - pixel[0]) * u16::from(pixel[3]) + 127) / 255) as u8)
+        .map(|pixel| concentration(pixel[0], pixel[3]))
         .collect();
     GrayImage::from_raw(ink.width(), ink.height(), samples).unwrap()
 }
@@ -156,13 +164,10 @@ pub fn composite(
     for y in 0..paper.height() {
         cancel.check()?;
         for x in 0..paper.width() {
-            let alpha =
-                (u32::from(mask[(x, y)][0]) * u32::from(p.ink_opacity) * u32::from(p.fill[3])
-                    + 12_750)
-                    / 25_500;
+            let alpha = layer_alpha(mask[(x, y)][0], p);
             blend_ink(
                 &mut paper[(x, y)],
-                Rgba([p.fill[0], p.fill[1], p.fill[2], alpha as u8]),
+                Rgba([p.fill[0], p.fill[1], p.fill[2], alpha]),
             );
         }
     }
