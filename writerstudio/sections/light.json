@@ -1,0 +1,28 @@
+{
+  "compensation": "light",
+  "extra_strokes": 46,
+  "file_transfer": {
+    "max_bytes": 524288,
+    "status": "included"
+  },
+  "format": "wsproj",
+  "height_mm": 210.0,
+  "mode": "hybrid",
+  "native_strokes": 9,
+  "notice": "离线静态笔路，笔顺和粗细为近似效果。未连接设备。请在 WriterStudio 逐页核对纸张尺寸、行程、标点和交点。",
+  "page": 2,
+  "pages": 1,
+  "pen_down_mm": 676.7935750526312,
+  "pen_mm": 0.27,
+  "requested_mode": "hybrid",
+  "revision": 4,
+  "section": 2,
+  "source_pages": [
+    {
+      "page": 2,
+      "section": 2
+    }
+  ],
+  "strokes": 76,
+  "width_mm": 148.0
+}
