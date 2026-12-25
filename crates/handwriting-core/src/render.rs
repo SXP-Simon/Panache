@@ -101,12 +101,15 @@ where
     dirty: bool,
     count: usize,
     max_pages: usize,
-    stop_after: usize,
+    pages: std::ops::Range<usize>,
     emit: F,
     stopped: bool,
 }
 impl<F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>> Pages<'_, F> {
     fn push_tile(&mut self, tile: fine_edit::Tile) -> Result<()> {
+        if self.count < self.pages.start {
+            return Ok(());
+        }
         self.tile_area += tile.mask.len() + tile.native.as_ref().map_or(0, |n| n.memory());
         if self.tile_area > fine_edit::PAGE_TILE_BUDGET {
             return Err(Error::new("invalid_layout", "当前页的墨迹超过内存预算"));
@@ -150,20 +153,25 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>> Pages<'_,
         self.flush_ink()?;
         let canvas = std::mem::take(&mut self.canvas);
         let (width, height) = canvas.dimensions();
+        // Keep the layout, table clearance, and RNG consumption of earlier
+        // pages, but do not assemble ink, emit a page or spend path budget.
+        let selected = self.count >= self.pages.start;
         let alpha = if self.p.fine_edit {
             self.tile_area = 0;
             Some(PageInk::Fine(std::mem::take(&mut self.tiles)))
         } else {
-            self.ink_layer.as_mut().map(|ink| {
-                let alpha = ink_effects::coverage(ink);
+            self.ink_layer.as_mut().and_then(|ink| {
+                let alpha = selected.then(|| PageInk::Flat(ink_effects::coverage(ink)));
                 ink.as_mut().fill(0);
-                PageInk::Flat(alpha)
+                alpha
             })
         };
-        (self.emit)(self.count, canvas, alpha, std::mem::take(&mut self.paths))?;
+        if selected {
+            (self.emit)(self.count, canvas, alpha, std::mem::take(&mut self.paths))?;
+        }
         self.count += 1;
         self.stopped = end_of_document
-            || self.count >= self.stop_after
+            || self.count >= self.pages.end
             || (self.p.preview && !self.p.full_preview && !self.p.pdf_save);
         if !self.stopped {
             self.canvas = if self.backgrounds.is_empty() {
@@ -223,7 +231,10 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>> Pages<'_,
             anchor = layout.fit_empty_page(&mut units);
         }
         let line_tile_start = self.tiles.len();
-        for u in units {
+        for mut u in units {
+            if self.count < self.pages.start {
+                u.glyph.native = None;
+            }
             let origin = (
                 u.x + u.glyph.left,
                 anchor.round() as i32 + u.dy + u.glyph.top,
@@ -373,7 +384,7 @@ pub(crate) fn render_output<F: FnMut(usize, RgbaImage) -> Result<()>>(
     render_with_paths(
         r,
         cancel,
-        stop_after,
+        0..stop_after,
         photo,
         transparent,
         false,
@@ -384,13 +395,13 @@ pub(crate) fn render_output<F: FnMut(usize, RgbaImage) -> Result<()>>(
 pub(crate) fn render_with_paths(
     r: &RenderRequest,
     cancel: &Cancellation,
-    stop_after: usize,
+    pages: std::ops::Range<usize>,
     photo: Option<(&crate::photo::PaperProjection, &RgbaImage)>,
     transparent: bool,
     collect: bool,
     mut emit: impl FnMut(usize, RgbaImage, Lines) -> Result<()>,
 ) -> Result<usize> {
-    if stop_after == 0 {
+    if pages.is_empty() {
         return Ok(0);
     }
     let key = r
@@ -404,7 +415,7 @@ pub(crate) fn render_with_paths(
     render_planes(
         r,
         cancel,
-        stop_after,
+        pages,
         transparent,
         collect,
         |i, paper, ink, mut paths| {
@@ -455,7 +466,7 @@ pub(crate) fn render_pages(
     render_planes(
         r,
         cancel,
-        stop_after,
+        0..stop_after,
         r.params.transparent_background && !r.params.pdf_save,
         false,
         |i, paper, ink, _| emit(i, paper, ink),
@@ -464,7 +475,7 @@ pub(crate) fn render_pages(
 fn render_planes(
     r: &RenderRequest,
     cancel: &Cancellation,
-    stop_after: usize,
+    pages: std::ops::Range<usize>,
     transparent: bool,
     collect: bool,
     emit: impl FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>,
@@ -702,7 +713,7 @@ fn render_planes(
         dirty: false,
         count: 0,
         max_pages: r.limits.max_pages,
-        stop_after,
+        pages,
         emit,
         stopped: false,
     };
@@ -1045,7 +1056,7 @@ mod ruled_tests {
                 dirty: false,
                 count: 0,
                 max_pages: 100,
-                stop_after: usize::MAX,
+                pages: 0..usize::MAX,
                 emit: |_, _, _, _| Ok(()),
                 stopped: false,
             };

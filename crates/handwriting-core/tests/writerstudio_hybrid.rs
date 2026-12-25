@@ -222,3 +222,46 @@ fn sampled_zero_concentration_does_not_turn_into_a_wire() {
         assert_eq!(err.code, "writerstudio_blank");
     }
 }
+
+#[test]
+fn dense_previous_pages_do_not_consume_the_selected_pages_plotter_budget() {
+    let dashes = (0..26)
+        .map(|row| format!(r"\draw[densely dashed] (0,{row}) -- (150,{row});"))
+        .collect::<String>();
+    let circuit = format!(r"\begin{{circuitikz}}{dashes}\end{{circuitikz}}");
+    let mut r = request(
+        &format!("{}\nZ\n---\nA", vec![circuit; 5].join("\n")),
+        false,
+    );
+    let p = &mut r.params;
+    p.width = Some(1940);
+    p.height = Some(1780);
+    p.font_size = 6.;
+    p.line_spacing = 9.;
+    p.word_spacing_sigma = 0.;
+    p.perturb_x_sigma = 0.;
+    p.perturb_y_sigma = 0.;
+    p.perturb_theta_sigma = 0.;
+    p.ink_layers = false;
+    let cancel = Cancellation::default();
+    let full = opts(Mode::Hybrid);
+    // The first page alone exceeds the plotter's path limit.
+    let err = writerstudio::generate(&r, full, &cancel, |_| Ok(()))
+        .err()
+        .unwrap();
+    assert_eq!(err.code, "writerstudio_limit");
+    let second = Options {
+        page: Some(2),
+        ..full
+    };
+    let got = project(&r, second);
+    assert_eq!(got["metadata"]["panache"]["pages"][0]["page"], 2);
+    let reference = project(
+        &r,
+        Options {
+            mode: Mode::Centerline,
+            ..second
+        },
+    );
+    assert_eq!(got["doc"], reference["doc"]);
+}
