@@ -67,6 +67,7 @@ async def export(client, key, sources, **options):
         assert not resources and "file_transfer" not in meta
     data = json.loads(raw)
     assert data["format"] == "writerstudio-project" and "machine" not in data
+    assert all(word in meta["notice"] for word in ("未连接设备", "使用上次使用的参数", "起点标记", "轴向"))
     doc, stats = data["doc"], data["metadata"]["panache"]
     assert stats["mode"] == meta["requested_mode"] == args.get("mode", "hybrid")
     assert stats["pen_mm"] == meta["pen_mm"] == args.get("pen_mm", 0.35)
