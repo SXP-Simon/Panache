@@ -361,6 +361,7 @@
   "plotInvalid": "Could not read the plotter file",
   "plotInvalidHelp": "Check that your engine supports .wsproj. Update it and try again.",
   "plotCancelled": "Generation stopped",
+  "plotStopUnconfirmed": "The engine has not confirmed the stop. Check the connection and try stopping again.",
   "plotCancelledHelp": "Adjust the settings or update the preview to try again.",
   "plotSizeError": "The page size is out of range",
   "plotSizeFix": "Both dimensions must be between 10 and 1,000 mm. Height scales with the paper width you enter.",

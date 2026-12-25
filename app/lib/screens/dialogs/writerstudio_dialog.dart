@@ -99,7 +99,11 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
   late final _page = TextEditingController(text: '${_w.page + 1}');
   bool _all = false;
   String _compensation = 'off', _mode = 'hybrid';
-  bool _working = false, _saving = false, _settingsOpen = false;
+  bool _generating = false, _saving = false, _settingsOpen = false;
+  // Polling can finish before the engine confirms a stop. Until it does,
+  // keep the stop control available, including after a failed attempt.
+  bool get _awaitingStop => _w.busy && _w.phase == 'cancelling';
+  bool get _working => _generating || _awaitingStop;
   final _widthFocus = FocusNode(), _pageFocus = FocusNode();
   _Notice? _error;
   ({
@@ -235,7 +239,7 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
     final text = _w.text;
     bool stale() => revision != _w.writerStudioRevision || text != _w.text;
     setState(() {
-      _working = true;
+      _generating = true;
       _settingsOpen = false;
       _error = null;
       _preview = null;
@@ -250,7 +254,11 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
       );
       if (!mounted) return;
       if (bytes == null || stale()) {
-        _error = stale() ? _stale : _failure();
+        if (stale()) {
+          _error = _stale;
+        } else if (!_awaitingStop) {
+          _error = _failure();
+        }
         return;
       }
       final project = await WriterStudioProject.read(
@@ -274,7 +282,7 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
     } catch (_) {
       if (mounted) _error = _Notice(_l.plotFailed, help: _l.plotFailedHelp);
     } finally {
-      if (mounted) setState(() => _working = false);
+      if (mounted) setState(() => _generating = false);
     }
   }
 
@@ -554,23 +562,36 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
     final preview = _preview;
     if (_working) {
       final completed = _w.generation.pagesCompleted;
+      final retry = _awaitingStop && !_w.stopping;
       return Center(
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const CircularProgressIndicator(),
+              if (retry)
+                const Icon(Icons.warning_amber_rounded)
+              else
+                const CircularProgressIndicator(),
               const SizedBox(height: 12),
-              Text(_l.plotWorking),
-              if (completed > 0) Text(_l.generatedPages(completed)),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  retry
+                      ? _l.plotStopUnconfirmed
+                      : _w.stopping
+                      ? _l.stoppingTask
+                      : _l.plotWorking,
+                  textAlign: TextAlign.center,
+                ),
+              ),
+              if (!_awaitingStop && completed > 0)
+                Text(_l.generatedPages(completed)),
               if (_w.busy && _w.api.supportsCancel)
                 TextButton.icon(
                   key: const ValueKey('plot-cancel'),
                   onPressed: _w.stopping ? null : _w.cancel,
                   icon: const Icon(Icons.cancel_outlined),
-                  label: Text(
-                    _w.stopping ? _l.stoppingTask : _l.stopGeneration,
-                  ),
+                  label: Text(_l.stopGeneration),
                 ),
             ],
           ),
@@ -578,7 +599,8 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
       );
     }
     if (preview == null) {
-      return error == null ? const SizedBox.shrink() : _notice(error, narrow);
+      final notice = error ?? (_w.phase == 'cancelled' ? _failure() : null);
+      return notice == null ? const SizedBox.shrink() : _notice(notice, narrow);
     }
     return WriterStudioPreview(
       // The same sheet moves between the desktop Row and the phone's
