@@ -598,6 +598,33 @@ fn repeated_terminals_on_adjacent_branches_are_plotted_once() {
 }
 
 #[test]
+fn isolated_open_ports_survive_when_each_ring_shrinks_to_one_pixel() {
+    let mut r = request(
+        r"\begin{circuitikz}\draw (0,0) to[open,o-o] (500,0);\draw (100,30) -- (180,30);\end{circuitikz}",
+        false,
+    );
+    r.params.width = Some(2080);
+    r.params.height = Some(420);
+    r.params.font_size = 24.;
+    r.params.top_margin = 42.;
+    r.params.perturb_x_sigma = 0.;
+    r.params.perturb_y_sigma = 0.;
+    r.params.perturb_theta_sigma = 0.;
+    // At 1800 / 500 pixels per unit the ring radius is just 0.198 px.
+    // Both detached terminals must survive beside the separate wire.
+    let page = project(&r, opts(Mode::Hybrid));
+    assert_eq!(native(&page), 1);
+    assert_eq!(strokes(&page).len(), 3);
+    let raster = project(&r, opts(Mode::Centerline));
+    let taps: Vec<_> = strokes(&raster)
+        .iter()
+        .filter(|s| s["pts"].as_array().unwrap().len() == 2)
+        .collect();
+    assert_eq!(taps.len(), 2);
+    assert!(taps.iter().all(|tap| strokes(&page).contains(tap)));
+}
+
+#[test]
 fn open_ports_meet_every_lead_without_pixel_staircases() {
     let source = r"\begin{circuitikz}
         \draw (-2,0) to[short,o-o] (0,0) to[short,o-o] (2,0);

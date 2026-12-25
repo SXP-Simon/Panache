@@ -430,7 +430,7 @@ impl<'a> Glyphs<'a> {
             }
         }
         Ok(Self::trim(Glyph {
-            native: native.finish(),
+            native: native.finish_with_mask(&mask),
             mask,
             advance: advance.max(right as f32),
             left,
