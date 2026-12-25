@@ -374,8 +374,10 @@ impl Drawing {
         for center in &self.holes {
             let (cx, cy) = self.point(*center);
             let radius = (self.scale * 0.055).max(2.);
-            let mut paths = Vec::new();
+            let mut paths: Vec<CircuitPath> = Vec::new();
             for (points, thickness) in self.paths {
+                // Clip this pen movement without lifting at every sample.
+                let first = paths.len();
                 for pair in points.windows(2) {
                     let (a, b) = (pair[0], pair[1]);
                     let dx = (b.0 - a.0) as f32;
@@ -410,7 +412,14 @@ impl Drawing {
                                 (a.1 as f32 + dy * t).round() as i32,
                             )
                         };
-                        paths.push((vec![point(low), point(high)], thickness));
+                        let (a, b) = (point(low), point(high));
+                        if let Some((line, _)) = paths[first..].last_mut()
+                            && line.last() == Some(&a)
+                        {
+                            line.push(b);
+                        } else {
+                            paths.push((vec![a, b], thickness));
+                        }
                     }
                 }
             }
@@ -443,7 +452,12 @@ impl Drawing {
     }
 }
 // 2026-11-22：按字体采样的小数笔宽覆盖像素，避免整数笔刷把两像素线扩成三像素。
-fn pen_paths(paths: Vec<CircuitPath>, width: f32, pen_offset: f32) -> Result<Option<Glyph>> {
+fn pen_paths(
+    paths: Vec<CircuitPath>,
+    width: f32,
+    pen_offset: f32,
+    record_paths: bool,
+) -> Result<Option<Glyph>> {
     let mut points = paths.iter().flat_map(|(points, _)| points);
     let Some(&(x, y)) = points.next() else {
         return Ok(None);
@@ -456,6 +470,7 @@ fn pen_paths(paths: Vec<CircuitPath>, width: f32, pen_offset: f32) -> Result<Opt
     let (w, h) = ((x1 - left + pad + 1) as u32, (y1 - top + pad + 1) as u32);
     Glyphs::check_size(w, h)?;
     let mut mask = GrayImage::new(w, h);
+    let mut native = super::native::Recorder::new(record_paths);
     for (points, pen) in paths {
         let diameter = match pen {
             Stroke::Pen => width,
@@ -466,13 +481,31 @@ fn pen_paths(paths: Vec<CircuitPath>, width: f32, pen_offset: f32) -> Result<Opt
         } else {
             0.
         };
+        // A filled junction is a stack of scanlines, not a stack of
+        // individual pen movements. Only this small part needs tracing.
+        let mut residual = if record_paths
+            && (matches!(pen, Stroke::DotFill) || points.windows(2).all(|pair| pair[0] == pair[1]))
+        {
+            native.raster((w, h))
+        } else {
+            native.line(
+                points
+                    .iter()
+                    .map(|&(x, y)| ((x - left) as f32 + offset, (y - top) as f32 + offset)),
+            );
+            None
+        };
         for pair in points.windows(2) {
             let a = (pair[0].0 - left, pair[0].1 - top);
             let b = (pair[1].0 - left, pair[1].1 - top);
             super::stroke::draw(&mut mask, a, b, diameter, offset, true);
+            if let Some(extra) = residual.as_deref_mut() {
+                super::stroke::draw(extra, a, b, diameter, offset, true);
+            }
         }
     }
     Ok(Some(Glyphs::trim(Glyph {
+        native: native.finish(),
         mask,
         advance: 0.,
         left,
@@ -689,7 +722,7 @@ impl Glyphs<'_> {
         } else {
             0.
         };
-        if let Some(ink) = pen_paths(draw.finish(), width, offset)? {
+        if let Some(ink) = pen_paths(draw.finish(), width, offset, self.pen.record_paths)? {
             children.push((ink, 0, 0));
         }
         let mut result = Self::compose(0., children, Vec::new())?;
@@ -740,7 +773,7 @@ mod tests {
     #[test]
     fn horizontal_ink_coverage_tracks_fractional_pen_width() {
         for width in [0.75, 1., 1.4, 2., 2.8] {
-            let ink = pen_paths(vec![(vec![(0, 0), (20, 0)], Stroke::Pen)], width, 0.)
+            let ink = pen_paths(vec![(vec![(0, 0), (20, 0)], Stroke::Pen)], width, 0., false)
                 .unwrap()
                 .unwrap();
             let coverage: f32 = (0..ink.mask.height())
@@ -754,7 +787,7 @@ mod tests {
     fn subpixel_wires_remain_continuous_in_all_directions() {
         use imageproc::region_labelling::{Connectivity, connected_components};
         for end in [(72, 31), (31, -72), (-72, -13), (-17, 72), (72, 0), (0, 72)] {
-            let wire = pen_paths(vec![(vec![(0, 0), end], Stroke::Pen)], 0.75, 0.)
+            let wire = pen_paths(vec![(vec![(0, 0), end], Stroke::Pen)], 0.75, 0., false)
                 .unwrap()
                 .unwrap();
             let ink = GrayImage::from_fn(wire.mask.width(), wire.mask.height(), |x, y| {

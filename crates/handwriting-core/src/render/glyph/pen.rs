@@ -129,6 +129,7 @@ pub(super) fn freehand_loop(
 }
 
 pub(super) struct MathPen {
+    pub(super) record_paths: bool,
     width: f32,
     axis: f32,
     height: f32,
@@ -177,6 +178,7 @@ impl MathPen {
         let total = height as f32 + gap + stroke;
         let top = (self.axis * size - total / 2.).round() as i32;
         let native = Glyph {
+            native: None,
             mask,
             advance: width as f32,
             left: 0,
@@ -537,6 +539,7 @@ impl MathPen {
         let height = (y1 + radius).ceil() as i32 - top + 1;
         Glyphs::check_size(width as u32, height as u32)?;
         let mut mask = GrayImage::new(width as u32, height as u32);
+        let mut native = super::native::Recorder::new(self.record_paths);
         for (stroke, path) in paths.iter().enumerate() {
             // A subpixel tap (the dots in ÷) can fall between four pixels.
             // Center only that isolated mark, retaining the same round nib.
@@ -550,6 +553,7 @@ impl MathPen {
                 (0., 0.)
             };
             let local = |(x, y): (f32, f32)| (x - left as f32 + tx, y - top as f32 + ty);
+            native.line(path.iter().copied().map(local));
             if dynamics && super::pressure::draw(&mut mask, path, local, diameter, touch, stroke) {
                 continue;
             }
@@ -571,6 +575,7 @@ impl MathPen {
             }
         }
         let mut glyph = Glyphs::trim(Glyph {
+            native: native.finish(),
             mask,
             advance,
             left,
@@ -636,6 +641,7 @@ impl MathPen {
             1
         };
         let stroke = self.thickness(size);
+        let mut native = super::native::Recorder::new(self.record_paths);
         let mut dense = Vec::new();
         for (index, path) in paths.iter().enumerate() {
             let mut points = Vec::new();
@@ -647,6 +653,10 @@ impl MathPen {
                     ));
                 }
             }
+            // The pressure taper below partitions this one pen movement into
+            // separate raster passes. Record it before that split.
+            let centre = |v: i32| (v as f32 + 0.5) / scale as f32 - 0.5;
+            native.line(points.iter().map(|&(x, y)| (centre(x), centre(y))));
             let nib = stroke * scale as f32;
             if taper_exit && points.len() >= 8 {
                 // Samples are half a pixel apart. Lift gradually over at most
@@ -715,7 +725,12 @@ impl MathPen {
                 }
             }
         }
+        let mut native = native.finish();
+        if let Some(layer) = &mut native {
+            layer.translate(-(left as f32), -(top as f32));
+        }
         Ok(Glyphs::trim(Glyph {
+            native,
             mask,
             advance: advance.max(right as f32),
             left,

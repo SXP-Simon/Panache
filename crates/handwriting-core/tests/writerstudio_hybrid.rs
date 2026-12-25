@@ -1,0 +1,184 @@
+use handwriting_core::{
+    Cancellation, FontBook, Limits, Parameters, RenderRequest,
+    fine_edit::{self, Adjustment, Adjustments},
+    writerstudio::{self, Compensation, Mode, Options},
+};
+use serde_json::{Value, json};
+
+const WIRE: &str = r"\begin{circuitikz}\draw (0,0) -- (3,0);\end{circuitikz}";
+
+fn request(text: &str, fine: bool) -> RenderRequest {
+    RenderRequest {
+        text: text.to_owned(),
+        params: Parameters {
+            width: Some(740),
+            height: Some(1050),
+            font_size: 46.,
+            line_spacing: 80.,
+            left_margin: 76.,
+            top_margin: 108.,
+            right_margin: 65.,
+            bottom_margin: 84.,
+            preview: false,
+            seed: 23,
+            strikethrough_probability: 0.,
+            font_size_sigma: 0.,
+            hand_drawn_tables: true,
+            perturb_theta_sigma: 0.04,
+            perturb_x_sigma: 2.,
+            perturb_y_sigma: 1.,
+            ink_layers: true,
+            fine_edit: fine,
+            ..Parameters::default()
+        },
+        fonts: FontBook::new(include_bytes!("../assets/latin/Handlee-Regular.ttf"), &[]).unwrap(),
+        limits: Limits::default(),
+        background: None,
+        extra_backgrounds: vec![],
+    }
+}
+
+fn opts(mode: Mode) -> Options {
+    Options {
+        width_mm: 148.,
+        pen_mm: 0.35,
+        compensation: Compensation::Off,
+        mode,
+        page: None,
+    }
+}
+
+fn project(r: &RenderRequest, options: Options) -> Value {
+    let c = Cancellation::default();
+    let book = writerstudio::generate(r, options, &c, |_| Ok(())).unwrap();
+    let mut bytes = Vec::new();
+    book.write(&mut bytes, &c).unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+fn native(v: &Value) -> usize {
+    v["metadata"]["panache"]["pages"][0]["native_strokes"]
+        .as_u64()
+        .unwrap() as usize
+}
+fn strokes(v: &Value) -> &[Value] {
+    v["doc"]["objects"][0]["strokes"].as_array().unwrap()
+}
+
+fn edit(id: u32) -> Adjustment {
+    serde_json::from_value(json!({"id":id,"dx":38,"dy":44,"scale":121,"angle":17,"opacity":100}))
+        .unwrap()
+}
+
+#[test]
+fn an_all_native_page_needs_neither_raster_ink_nor_extra_passes() {
+    for fine in [false, true] {
+        let r = request(WIRE, fine);
+        let mut options = opts(Mode::Hybrid);
+        options.compensation = Compensation::Full;
+        let result = project(&r, options);
+        assert_eq!(native(&result), 1);
+        assert_eq!(strokes(&result).len(), 1);
+        assert_eq!(
+            result["metadata"]["panache"]["pages"][0]["extra_strokes"],
+            0
+        );
+        assert_eq!(project(&r, options), result);
+        let mut r = r;
+        r.params.seed = 42;
+        assert_ne!(strokes(&result), strokes(&project(&r, options)));
+    }
+}
+
+#[test]
+fn fine_native_paths_follow_the_same_pivot_as_the_raster() {
+    let mut r = request(WIRE, true);
+    let before = project(&r, opts(Mode::Hybrid));
+    let (key, boxes) = fine_edit::inspect_page(&r, 1, &Cancellation::default()).unwrap();
+    assert_eq!(boxes.len(), 1);
+    let [x, y, w, h] = boxes[0].bounds;
+    let (cx, cy) = (x as f64 + w as f64 / 2., y as f64 + h as f64 / 2.);
+    let adjustment = edit(boxes[0].id);
+    let (sin, cos) = f64::from(adjustment.angle).to_radians().sin_cos();
+    r.params.fine_edits = Some(Adjustments {
+        key,
+        glyphs: vec![adjustment],
+    });
+    let moved = project(&r, opts(Mode::Hybrid));
+    let line = |v: &Value| strokes(v)[0]["pts"].as_array().unwrap().clone();
+    let a = line(&before);
+    let b = line(&moved);
+    assert_eq!(native(&moved), 1);
+    assert!(a.len() >= 2);
+    assert_eq!(a.len(), b.len());
+    for (a, b) in a.iter().zip(b) {
+        let u = a[0].as_f64().unwrap() / 0.2 - cx;
+        let v = (210. - a[1].as_f64().unwrap()) / 0.2 - cy;
+        let expect_x = (cx + 38. + 1.21 * (u * cos - v * sin)) * 0.2;
+        let expect_y = 210. - (cy + 44. + 1.21 * (v * cos + u * sin)) * 0.2;
+        assert!((b[0].as_f64().unwrap() - expect_x).abs() < 0.001);
+        assert!((b[1].as_f64().unwrap() - expect_y).abs() < 0.001);
+    }
+}
+
+#[test]
+fn hidden_warped_and_clipped_tiles_fall_back_without_resurrecting_ink() {
+    let mut r = request(&format!("{}\nA", WIRE), true);
+    let (key, boxes) = fine_edit::inspect_page(&r, 1, &Cancellation::default()).unwrap();
+    let id = boxes.iter().find(|b| b.is_native_diagram).unwrap().id;
+    for change in [
+        Adjustment {
+            opacity: 0,
+            ..edit(id)
+        },
+        Adjustment {
+            warp: Some([1., 0., 3., 0., 1., 2., 0.0002, 0.]),
+            ..edit(id)
+        },
+        Adjustment {
+            dx: -190,
+            ..edit(id)
+        },
+    ] {
+        r.params.fine_edits = Some(Adjustments {
+            key: key.clone(),
+            glyphs: vec![change],
+        });
+        let fallback = project(&r, opts(Mode::Hybrid));
+        assert_eq!(native(&fallback), 0);
+        assert_eq!(
+            strokes(&fallback),
+            strokes(&project(&r, opts(Mode::Centerline)))
+        );
+    }
+}
+
+#[test]
+fn mixed_text_cells_and_rules_survive_page_selection_and_scaling() {
+    let mut r = request(
+        "A B\n---\n⟦ ── ; | U | I | ; ╌╌ ; | 2.0 | 0.2 | ; ── ⟧\nR = (U)/(I)",
+        false,
+    );
+    r.params.width = Some(320);
+    for fine in [true, false] {
+        r.params.fine_edit = fine;
+        let options = opts(Mode::Hybrid);
+        let book = project(&r, options);
+        let plain = project(&r, opts(Mode::Centerline));
+        assert_eq!(
+            book["doc"]["pages"][0]["objects"],
+            plain["doc"]["pages"][0]["objects"]
+        );
+        let one = project(
+            &r,
+            Options {
+                page: Some(2),
+                ..options
+            },
+        );
+        assert!(native(&one) > 6);
+        assert!(strokes(&one).len() > native(&one) + 5);
+        assert_eq!(one["doc"]["objects"], book["doc"]["pages"][1]["objects"]);
+        assert_eq!(book["doc"]["pages"].as_array().unwrap().len(), 2);
+    }
+}

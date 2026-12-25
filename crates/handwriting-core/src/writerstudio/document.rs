@@ -14,6 +14,7 @@ const MAX_PAGES: usize = 200;
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     #[default]
+    Hybrid,
     Centerline,
 }
 
@@ -77,22 +78,31 @@ pub fn generate(
     let mut points = 0;
     let mut strokes = 0;
     let stop = options.page.unwrap_or(usize::MAX);
-    render::render_output(request, cancel, stop, None, true, |index, ink| {
-        let number = index + 1;
-        if options.page.is_some_and(|n| n != number) {
-            return Ok(());
-        }
-        let project = super::trace_with_pen(&ink, options.width_mm, options.pen(), cancel)
-            .map_err(|e| Error::new(e.code, format!("第 {number} 页：{}", e.message)))?;
-        points += project.strokes.iter().map(|s| s.pts.len()).sum::<usize>();
-        strokes += project.stroke_count();
-        if points > 800_000 || strokes > 60_000 || pages.len() >= MAX_PAGES {
-            return Err(invalid("整稿路径过多，请改为单页导出或关闭补偿"));
-        }
-        pages.push(project);
-        on_page(pages.len())?;
-        cancel.check()
-    })?;
+    render::render_with_paths(
+        request,
+        cancel,
+        stop,
+        None,
+        true,
+        options.mode == Mode::Hybrid,
+        |index, ink, paths| {
+            let number = index + 1;
+            if options.page.is_some_and(|n| n != number) {
+                return Ok(());
+            }
+            let project =
+                super::trace_page(&ink, options.width_mm, options.pen(), paths, cancel)
+                    .map_err(|e| Error::new(e.code, format!("第 {number} 页：{}", e.message)))?;
+            points += project.strokes.iter().map(|s| s.pts.len()).sum::<usize>();
+            strokes += project.stroke_count();
+            if points > 800_000 || strokes > 60_000 || pages.len() >= MAX_PAGES {
+                return Err(invalid("整稿路径过多，请改为单页导出或关闭补偿"));
+            }
+            pages.push(project);
+            on_page(pages.len())?;
+            cancel.check()
+        },
+    )?;
     if pages.is_empty() {
         return Err(invalid("指定的页面不存在，请核对预览页码"));
     }
@@ -172,12 +182,28 @@ impl Book {
 
     fn metadata(&self) -> serde_json::Value {
         let options = self.options;
-        let stats:Vec<_>=self.pages.iter().enumerate().map(|(index,p)|json!({
-            "page":options.page.unwrap_or(index+1), "native_strokes":p.native_strokes(),
-            "extra_strokes":p.extra_strokes(),"pen_down_mm":p.travel_mm(),"strokes":p.stroke_count()
-        })).collect();
-        json!({"panache":{"mode":options.mode,"pen_mm":options.pen_mm,
-            "compensation":options.compensation,"pages":stats}})
+        let stats: Vec<_> = self
+            .pages
+            .iter()
+            .enumerate()
+            .map(|(index, p)| {
+                json!({
+                    "page": options.page.unwrap_or(index + 1),
+                    "native_strokes": p.native_strokes(),
+                    "extra_strokes": p.extra_strokes(),
+                    "pen_down_mm": p.travel_mm(),
+                    "strokes": p.stroke_count()
+                })
+            })
+            .collect();
+        json!({
+            "panache": {
+                "mode": options.mode,
+                "pen_mm": options.pen_mm,
+                "compensation": options.compensation,
+                "pages": stats
+            }
+        })
     }
 
     /// No machine calibration, serial settings, font paths or original text.

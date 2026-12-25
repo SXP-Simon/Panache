@@ -3927,6 +3927,7 @@ mod layout_version_tests {
 }
 
 pub(crate) struct Tile {
+    pub native: Option<Box<crate::render::glyph::NativeInk>>,
     pub is_grid_table: bool,
     pub is_text: bool,
     pub is_native_diagram: bool,
@@ -4209,6 +4210,7 @@ mod tests {
     fn fine_paint_samples_pixel_centers_and_zero_edges_in_tinted_ramp_space() {
         use super::*;
         let tile = || Tile {
+            native: None,
             id: 1,
             x: 4,
             y: 4,

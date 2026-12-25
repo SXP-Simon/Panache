@@ -124,6 +124,7 @@ impl Glyphs<'_> {
             let a = f64::from(p[0]) / 255.;
             p[0] = ((a + correction * a * (1. - a)) * 255.).round() as u8;
         }
+        g.native = None;
         g.mask = out;
         Self::adjust_strokes(g, offset)
     }
