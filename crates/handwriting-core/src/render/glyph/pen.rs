@@ -20,6 +20,7 @@ mod inequalities;
 mod integrals;
 mod loose;
 mod operators;
+mod plotter;
 mod primes;
 mod sample;
 mod script;
@@ -727,6 +728,7 @@ impl MathPen {
         }
         let mut native = native.finish();
         if let Some(layer) = &mut native {
+            plotter::compact(&mut layer.paths, paths, scale);
             layer.translate(-(left as f32), -(top as f32));
         }
         Ok(Glyphs::trim(Glyph {
@@ -988,6 +990,38 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn plotter_skips_redundant_samples_without_changing_the_math_raster() {
+        let font = FontBook::load(include_bytes!(
+            "../../../../../assets/font_assets/李国夫手写体.ttf"
+        ))
+        .unwrap();
+        let mut pen = MathPen::sample(&font);
+        let draw = |pen: &MathPen| {
+            [
+                pen.symbol('⇒', 62., None).unwrap().unwrap(),
+                pen.draw_greek(greek::Letter::Omega, 62., None).unwrap(),
+            ]
+        };
+        let normal = draw(&pen);
+        pen.record_paths = true;
+        let recorded = draw(&pen);
+        for (a, b) in normal.iter().zip(&recorded) {
+            assert!(a.native.is_none());
+            assert_eq!((a.left, a.top, a.advance), (b.left, b.top, b.advance));
+            assert_eq!(a.mask, b.mask);
+        }
+        let arrow = &recorded[0].native.as_ref().unwrap().paths;
+        assert_eq!(arrow.len(), 3);
+        for shaft in &arrow[..2] {
+            assert_eq!(shaft.len(), 2);
+            assert!(shaft[0].0 < shaft[1].0);
+        }
+        let omega = &recorded[1].native.as_ref().unwrap().paths;
+        assert_eq!(omega.len(), 1);
+        assert!(omega[0].len() >= 29);
+    }
+
     #[test]
     fn zero_naturalness_ignores_seed_and_curves_keep_fixed_endpoints() {
         let font = FontBook::load(include_bytes!(
