@@ -9,9 +9,10 @@ mod branch;
 mod flowchart;
 pub(super) use flowchart::pen_width as text_pen_width;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Stroke {
     Pen,
+    OpenPort { x: i32, y: i32 },
     DotFill { x: i32, y: i32, radius: i32 },
     ClippedFill,
 }
@@ -332,10 +333,11 @@ impl Drawing {
             }
         }
     }
-    fn circle(&mut self, c: Point, r: f32) {
-        self.contact_circle(c, r, 0.);
-    }
     fn contact_circle(&mut self, c: Point, r: f32, contact_angle: f32) {
+        let points = self.circle_points(c, r, contact_angle);
+        self.paths.push((points, Stroke::Pen));
+    }
+    fn circle_points(&mut self, c: Point, r: f32, contact_angle: f32) -> Vec<(i32, i32)> {
         // 2026-10-23：只在端子之间扰动，任意方向的引线端点都与圆周精确重合。
         let radius = (r * self.scale).round().max(1.0);
         let p1 = self.rng.random::<f32>() * TAU;
@@ -355,7 +357,7 @@ impl Drawing {
         if let Some(&first) = screen_points.first() {
             screen_points.push(first);
         }
-        self.paths.push((screen_points, Stroke::Pen));
+        screen_points
     }
     fn dot(&mut self, c: Point, open: bool) {
         if open {
@@ -439,7 +441,9 @@ impl Drawing {
             self.paths = paths;
         }
         for center in self.holes.clone() {
-            self.circle(center, 0.055);
+            let (x, y) = self.point(center);
+            let points = self.circle_points(center, 0.055, 0.);
+            self.paths.push((points, Stroke::OpenPort { x, y }));
         }
         self.paths
     }
@@ -484,12 +488,16 @@ fn pen_paths(
     Glyphs::check_size(w, h)?;
     let mut mask = GrayImage::new(w, h);
     let mut native = super::native::Recorder::new(record_paths);
+    // A terminal can be specified on both adjacent branches. Keep every
+    // raster pass (including its seeded wobble), but plot that terminal once.
+    // The set is local to this circuit. Never coalesce ordinary pen paths.
+    let mut terminals = std::collections::BTreeSet::new();
     for (points, pen) in paths {
         let diameter = match pen {
-            Stroke::Pen => width,
+            Stroke::Pen | Stroke::OpenPort { .. } => width,
             Stroke::DotFill { .. } | Stroke::ClippedFill => 1.,
         };
-        let offset = if matches!(pen, Stroke::Pen) {
+        let offset = if matches!(pen, Stroke::Pen | Stroke::OpenPort { .. }) {
             pen_offset
         } else {
             0.
@@ -497,9 +505,11 @@ fn pen_paths(
         // Record the disk once, on its centre row. Keep painting every
         // scanline below so normal rendering and layout are unchanged.
         let mut residual = if let Stroke::DotFill { x, y, radius } = pen {
-            if points[0].1 == y {
+            if record_paths && points[0].1 == y && terminals.insert(pen) {
                 native.dot((x - left) as f32, (y - top) as f32, radius as f32 + 0.5);
             }
+            None
+        } else if record_paths && matches!(pen, Stroke::OpenPort { .. }) && !terminals.insert(pen) {
             None
         } else if record_paths
             && (matches!(pen, Stroke::ClippedFill)
