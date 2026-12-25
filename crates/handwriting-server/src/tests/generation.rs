@@ -103,6 +103,92 @@ async fn real_generation_preview_pdf_zip_and_idempotent_download() {
 }
 
 #[tokio::test]
+async fn writerstudio_negotiates_validates_and_publishes_a_repeatable_attachment() {
+    let (dir, s) = setup();
+    let (_, info) = call(&s, "/api/version").await;
+    let info: serde_json::Value = serde_json::from_slice(&info).unwrap();
+    assert_eq!(info["capabilities"]["writerstudio"], true);
+    let (status, _) = send(
+        &s,
+        "/api/generate_handwriting",
+        &[
+            ("text", "test"),
+            ("preview", "false"),
+            ("writerstudio", r#"{"width_mm":148,"page":0}"#),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(s.0.store.lock().unwrap().tasks.is_empty());
+
+    for selected in [None, Some(2_u32)] {
+        let mut options = serde_json::json!({
+            "width_mm": 148, "pen_mm": 0.35, "mode": "hybrid", "compensation": "light"
+        });
+        if let Some(number) = selected {
+            options["page"] = number.into();
+        }
+        let id = generate(
+            &s,
+            &[
+                ("preview", "false"),
+                ("pdf_save", "false"),
+                ("text", "⟦ 甲 | 乙 ; ── ; 1 | 2 ⟧\n---\n第二页 √((a)/(b))"),
+                ("width", "420"),
+                ("height", "315"),
+                ("seed", "0"),
+                ("hand_drawn_tables", "true"),
+                ("ink_layers", "true"),
+                ("writerstudio", &options.to_string()),
+            ],
+        )
+        .await;
+        let path = format!("/api/generate_handwriting/task/{id}/result");
+        let response = s
+            .router()
+            .oneshot(Request::builder().uri(&path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()["content-type"],
+            "application/octet-stream"
+        );
+        assert_eq!(
+            header(response.headers(), "content-disposition"),
+            Some("attachment; filename=panache.wsproj")
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 24 * 1024 * 1024)
+            .await
+            .unwrap();
+        assert_eq!(bytes.as_ref(), call(&s, &path).await.1.as_slice());
+        let project: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(project["format"], "writerstudio-project");
+        assert!(project.get("machine").is_none());
+        let stats = &project["metadata"]["panache"]["pages"][0];
+        assert_eq!(stats["page"], selected.unwrap_or(1));
+        if selected.is_none() {
+            assert!(stats["native_strokes"].as_u64().unwrap() > 0);
+        }
+        let doc = &project["doc"];
+        let pages = doc["pages"]
+            .as_array()
+            .map_or(std::slice::from_ref(doc), Vec::as_slice);
+        assert_eq!(pages.len(), if selected.is_some() { 1 } else { 2 });
+        for page in pages {
+            assert_eq!(page["page"]["width"].as_f64(), Some(148.));
+            assert_eq!(page["page"]["height"].as_f64(), Some(111.));
+            assert!(!page["objects"][0]["strokes"].as_array().unwrap().is_empty());
+        }
+        let results = dir.path().join("results");
+        assert!(results.join(format!("{id}.wsproj")).is_file());
+        assert!(!results.join(format!("{id}.partial")).exists());
+        assert!(!results.join(format!("{id}.zip")).exists());
+    }
+}
+
+#[tokio::test]
 async fn imports_selected_pdf_page() {
     let (_dir, s) = setup();
     let mut pdf = export::PdfExport::new();
