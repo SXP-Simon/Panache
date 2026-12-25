@@ -176,6 +176,7 @@ impl Adjustments {
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 // Fine29 adds handwritten contour/surface integrals, classical analysis/cardinal, geometry, morphism, and diagonal ellipsis glyphs.
 // Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, named nodes, midway nodes on non-short branches, outward horizontal/node labels, plot coordinates, rectangles, and circles), MathPen symbol, structured math (horizontal braces, ⟦ root: ... ⟧, Unicode root index guard, ⟦ eval: ... ⟧ evaluation bars, ⟦ binom: ... ⟧ binomials, ⟦ cancel: ... ⟧ strike-throughs, ⟦ prescript: ... ⟧ prescripts), staggered consecutive Node::Scripts columns, and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
+// Fine31 anchors handwritten lines to measured vertices. Fine30 replays the original curve.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -207,6 +208,7 @@ pub(crate) enum LayoutVersion {
     Fine28,
     Fine29,
     Fine30,
+    Fine31,
 }
 
 impl LayoutVersion {
@@ -243,6 +245,7 @@ impl LayoutVersion {
             Self::Fine28 => b"panache-fine-28\0",
             Self::Fine29 => b"panache-fine-29\0",
             Self::Fine30 => b"panache-fine-30\0",
+            Self::Fine31 => b"panache-fine-31\0",
         }
     }
 
@@ -279,6 +282,7 @@ impl LayoutVersion {
             };
             // Include Fine14 for neat root drafts, which previously reached it by default.
             for version in [
+                Self::Fine31,
                 Self::Fine30,
                 Self::Fine29,
                 Self::Fine28,
@@ -493,6 +497,12 @@ impl LayoutVersion {
                 p.first_line_indent || p.monospaced,
             );
             let nodes = crate::text::parse(&prepared);
+            if nodes.iter().any(|node| {
+                matches!(node, crate::text::Node::Circuit(c)
+                    if c.coordinate_plots.iter().any(|&i| c.plots[i].len() > 2))
+            }) {
+                return Self::Fine31;
+            }
             if may_have_shapes {
                 fn count_circuits(nodes: &[crate::text::Node]) -> usize {
                     use crate::text::Node;
@@ -2424,7 +2434,7 @@ mod layout_version_tests {
     }
 
     #[test]
-    fn plot_coordinates_and_shapes_select_fine30_and_preserve_saved_keys() {
+    fn plot_coordinates_and_shapes_select_their_editions_and_preserve_saved_keys() {
         use LayoutVersion::*;
         let p = Parameters::default();
         let coords =
@@ -2432,14 +2442,19 @@ mod layout_version_tests {
         let rect = r"\begin{circuitikz}\draw (0,0) rectangle (3,2);\end{circuitikz}";
         let circ = r"\begin{circuitikz}\draw (0,0) circle (1.5);\end{circuitikz}";
         let circ_opt = r"\begin{circuitikz}\draw (0,0) circle[radius=1.5];\end{circuitikz}";
-        for text in [coords, rect, circ, circ_opt] {
-            assert!(LayoutVersion::for_document(text, &p) == Fine30, "{text}");
+        for (text, expected) in [
+            (coords, Fine31),
+            (rect, Fine30),
+            (circ, Fine30),
+            (circ_opt, Fine30),
+        ] {
+            assert!(LayoutVersion::for_document(text, &p) == expected, "{text}");
             let loose = Parameters {
                 math_writing_style: crate::MathWritingStyle::Loose,
                 ..Parameters::default()
             };
             assert!(
-                LayoutVersion::for_document(text, &loose) == Fine30,
+                LayoutVersion::for_document(text, &loose) == expected,
                 "loose {text}"
             );
         }
@@ -2479,13 +2494,20 @@ mod layout_version_tests {
             bare_parabola,
             parabola,
         ] {
-            assert!(LayoutVersion::for_document(&format!("{coords}\n{snippet}"), &p) == Fine30);
-            assert!(LayoutVersion::for_document(&format!("{snippet}\n{coords}"), &p) == Fine30);
+            assert!(LayoutVersion::for_document(&format!("{coords}\n{snippet}"), &p) == Fine31);
+            assert!(LayoutVersion::for_document(&format!("{snippet}\n{coords}"), &p) == Fine31);
         }
         let mut neat = Parameters {
             fine_edit: true,
             ..Parameters::default()
         };
+        for old in [Fine30, Fine31] {
+            neat.fine_edits = Some(Adjustments {
+                key: layout_key(coords, &neat, old.prefix()),
+                glyphs: vec![],
+            });
+            assert!(LayoutVersion::for_document(coords, &neat) == old);
+        }
         for old in [Fine11, Fine27, Fine28, Fine29] {
             neat.fine_edits = Some(Adjustments {
                 key: layout_key(circ, &neat, old.prefix()),

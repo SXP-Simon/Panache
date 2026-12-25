@@ -138,6 +138,7 @@ pub(super) struct Glyphs<'a> {
     pub(super) written_integrals: bool,
     pub(super) staggered_scripts: bool,
     pub(super) written_fine30: bool,
+    pub(super) sketched_lines: bool,
     pub(super) prime_scripts: bool,
     pub(super) baseline_superscripts: bool,
     pub(super) matrix_row_baselines: bool,
@@ -183,6 +184,7 @@ impl<'a> Glyphs<'a> {
             written_integrals: true,
             staggered_scripts: true,
             written_fine30: true,
+            sketched_lines: true,
             prime_scripts: true,
             baseline_superscripts: true,
             matrix_row_baselines: true,
@@ -210,6 +212,7 @@ impl<'a> Glyphs<'a> {
         self.pen.legacy_shaped_strokes = version == crate::fine_edit::LayoutVersion::Fine11
             && self.math_writing_style == crate::MathWritingStyle::Loose;
         self.written_fine30 = version >= crate::fine_edit::LayoutVersion::Fine30;
+        self.sketched_lines = version >= crate::fine_edit::LayoutVersion::Fine31;
     }
     pub fn with_parameters(book: &'a FontBook, p: &Parameters) -> Result<Self> {
         let mut glyphs = Self::new(book);

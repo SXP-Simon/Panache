@@ -48,6 +48,9 @@ pub struct Circuit {
     pub decorations: Vec<Decoration>,
     pub plots: Vec<Vec<Point>>,
     pub plot_dashes: Vec<DashStyle>,
+    // Indices of measured polylines. Unlike samples of a continuous curve,
+    // each supplied point is an anchor the pen must pass through.
+    pub(crate) coordinate_plots: Vec<usize>,
     pub(crate) elementary_plots: bool,
 }
 
@@ -422,7 +425,9 @@ impl<'a> Parser<'a> {
                 return None;
             }
             let body = self.group('{', '}')?;
-            self.circuit.plots.push(plot::coordinates(&body)?);
+            let points = plot::coordinates(&body)?;
+            self.circuit.coordinate_plots.push(self.circuit.plots.len());
+            self.circuit.plots.push(points);
             self.circuit.plot_dashes.push(DashStyle::Solid);
             return self.eat(";").then_some(());
         }
@@ -570,6 +575,7 @@ fn parse_with_label_syntax(source: &str, label_syntax: LabelSyntax) -> Option<Ci
             decorations: Vec::new(),
             plots: Vec::new(),
             plot_dashes: Vec::new(),
+            coordinate_plots: Vec::new(),
             elementary_plots: false,
         },
         current: Point(0., 0.),

@@ -523,7 +523,7 @@ fn render_planes(
         LayoutVersion::Fine24 => LabelSyntax::Ellipse,
         LayoutVersion::Fine27 => LabelSyntax::Plots,
         LayoutVersion::Fine28 | LayoutVersion::Fine29 => LabelSyntax::Combined,
-        LayoutVersion::Fine30 => LabelSyntax::ExtendedCircuit,
+        LayoutVersion::Fine30 | LayoutVersion::Fine31 => LabelSyntax::ExtendedCircuit,
         _ if fine_layout >= LayoutVersion::Fine11 => LabelSyntax::UprightUnits,
         _ if fine_layout >= LayoutVersion::Fine8 => LabelSyntax::ExtendedUnits,
         _ => LabelSyntax::Legacy,
@@ -578,6 +578,7 @@ fn render_planes(
             | LayoutVersion::Fine28
             | LayoutVersion::Fine29
             | LayoutVersion::Fine30
+            | LayoutVersion::Fine31
     );
     glyphs.written_kappas = matches!(
         edition,
@@ -585,6 +586,7 @@ fn render_planes(
             | LayoutVersion::Fine28
             | LayoutVersion::Fine29
             | LayoutVersion::Fine30
+            | LayoutVersion::Fine31
     );
     glyphs.written_calculus = matches!(
         edition,
@@ -592,10 +594,12 @@ fn render_planes(
             | LayoutVersion::Fine28
             | LayoutVersion::Fine29
             | LayoutVersion::Fine30
+            | LayoutVersion::Fine31
     );
     glyphs.outward_circuit_labels = edition >= LayoutVersion::Fine30;
     glyphs.written_integrals = edition >= LayoutVersion::Fine29;
     glyphs.written_fine30 = edition >= LayoutVersion::Fine30;
+    glyphs.sketched_lines = edition >= LayoutVersion::Fine31;
     glyphs.staggered_scripts = edition >= LayoutVersion::Fine30;
     glyphs.prime_scripts = prime_scripts;
     glyphs.baseline_superscripts = edition >= LayoutVersion::Fine30;

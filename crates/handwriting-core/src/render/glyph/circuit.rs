@@ -36,6 +36,27 @@ impl Drawing {
             (-p.1 * self.scale).round() as i32,
         )
     }
+    fn plot(&mut self, circuit: &Circuit, i: usize, sketched: bool) {
+        let points = &circuit.plots[i];
+        let dash = circuit.plot_dashes.get(i).copied().unwrap_or_default();
+        if let [a, b] = points.as_slice() {
+            if dash.is_dashed() {
+                self.dashed_line(*a, *b, dash, false);
+            } else {
+                self.line(*a, *b);
+            }
+        } else if sketched && circuit.coordinate_plots.contains(&i) {
+            // Draw between measurements, never perturb the measurements.
+            // line() also pins any T contacts along the segment.
+            for pair in points.windows(2) {
+                self.line(pair[0], pair[1]);
+            }
+        } else if dash.is_dashed() {
+            self.dashed_path(points.clone(), dash);
+        } else {
+            self.smooth_curve(points.clone());
+        }
+    }
     fn smooth_curve(&mut self, points: Vec<Point>) {
         if points.len() < 2 {
             return;
@@ -522,19 +543,8 @@ impl Glyphs<'_> {
         };
         let outward = self.outward_circuit_labels;
         let mut labels: Vec<(String, Point, i32, i32)> = Vec::new();
-        for (i, points) in circuit.plots.iter().enumerate() {
-            let dash = circuit.plot_dashes.get(i).copied().unwrap_or_default();
-            if let [a, b] = points.as_slice() {
-                if dash.is_dashed() {
-                    draw.dashed_line(*a, *b, dash, false);
-                } else {
-                    draw.line(*a, *b);
-                }
-            } else if dash.is_dashed() {
-                draw.dashed_path(points.clone(), dash);
-            } else {
-                draw.smooth_curve(points.clone());
-            }
+        for i in 0..circuit.plots.len() {
+            draw.plot(circuit, i, self.sketched_lines);
         }
         for segment in &circuit.segments {
             if circuit.flowchart && segment.kind == "short" {
@@ -811,6 +821,31 @@ mod tests {
         assert_ne!(lines[0], lines[1]);
         assert!(lines.iter().flatten().all(|y| y.abs() <= 3));
         assert!(strokes(0.).iter().flatten().all(|&y| y == 0));
+    }
+
+    #[test]
+    fn coordinates_are_distinct_from_curve_samples_in_mixed_plots() {
+        let src = r"\begin{circuitikz}
+        \draw[domain=0:1] plot (\x,{\x^2});
+        \draw plot coordinates {(0,0) (2,1) (4,3) (6,2)};
+        \draw (1,1) circle (1);
+        \end{circuitikz}";
+        let circuit = crate::text::circuit::parse(src).unwrap();
+        assert_eq!(circuit.coordinate_plots, [1]);
+        let mut draw = drawing(80.);
+        let data = &circuit.plots[1];
+        draw.contacts.push(Point(1., 0.5));
+        draw.plot(&circuit, 1, true);
+        let mut legacy = drawing(80.);
+        legacy.plot(&circuit, 1, false);
+        assert_eq!(legacy.paths.len(), 1);
+        assert_eq!(draw.paths.len(), data.len() - 1);
+        for (pair, (ink, _)) in data.windows(2).zip(&draw.paths) {
+            assert_eq!(ink[0], draw.point(pair[0]));
+            assert_eq!(*ink.last().unwrap(), draw.point(pair[1]));
+            assert!(ink.len() > 3);
+        }
+        assert!(draw.paths[0].0.contains(&draw.point(Point(1., 0.5))));
     }
 
     #[test]
