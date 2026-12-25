@@ -38,8 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         args.next()
             .ok_or("usage: writerstudio_book NEW_DIR [MODE] [COMPENSATION] [SEED]")?,
     );
-    let mode: Mode =
-        serde_json::from_value(args.next().unwrap_or_else(|| "centerline".into()).into())?;
+    let mode: Mode = serde_json::from_value(args.next().unwrap_or_else(|| "hybrid".into()).into())?;
     let compensation: Compensation =
         serde_json::from_value(args.next().unwrap_or_else(|| "off".into()).into())?;
     let seed = args.next().map(|s| s.parse()).transpose()?.unwrap_or(23);

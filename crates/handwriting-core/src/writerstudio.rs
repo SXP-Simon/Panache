@@ -75,6 +75,18 @@ pub fn trace_with_pen(
     pen: Pen,
     cancel: &Cancellation,
 ) -> Result<Project> {
+    trace_page(ink, width_mm, pen, Default::default(), cancel)
+}
+
+// Native pen strokes never enter the skeleton mask. This keeps printed labels
+// independent even when they touch the grid. Width passes apply to residual ink.
+fn trace_page(
+    ink: &RgbaImage,
+    width_mm: f64,
+    pen: Pen,
+    native: crate::render::plotter::Lines,
+    cancel: &Cancellation,
+) -> Result<Project> {
     cancel.check()?;
     pen.validate()?;
     let (w, h) = (ink.width() as usize, ink.height() as usize);
@@ -95,11 +107,36 @@ pub fn trace_with_pen(
         extra: 0,
         native: 0,
     };
-    let mut grid = Grid::new(ink, cancel)?;
-    grid.thin(cancel)?;
-    grid.paths(scale, &mut project, cancel)?;
-    drop(grid);
-    project.compensate(ink, pen, cancel)?;
+    if native.strokes.is_empty() || ink.pixels().any(|p| p[3] > 0) {
+        let mut grid = Grid::new(ink, cancel)?;
+        grid.thin(cancel)?;
+        grid.paths(scale, &mut project, cancel)?;
+        drop(grid);
+        project.compensate(ink, pen, cancel)?;
+    }
+    let mut points: usize = project.strokes.iter().map(|s| s.pts.len()).sum();
+    for path in native.strokes {
+        cancel.check()?;
+        let mut pts: Vec<_> = path
+            .into_iter()
+            .map(|(x, y)| {
+                [
+                    round_mm((f64::from(x) + 0.5) * scale),
+                    round_mm(height_mm - (f64::from(y) + 0.5) * scale),
+                ]
+            })
+            .collect();
+        pts.dedup();
+        if pts.len() < 2 {
+            return Err(invalid("笔路小于可表示的精度，请改用中心线模式"));
+        }
+        points += pts.len();
+        if points > MAX_POINTS || project.strokes.len() >= MAX_STROKES {
+            return Err(invalid("单页笔路过多，请减小文稿或改用中心线模式"));
+        }
+        project.strokes.push(Stroke { pts, closed: false });
+        project.native += 1;
+    }
     project.arrange(cancel)?;
     Ok(project)
 }

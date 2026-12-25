@@ -1,7 +1,9 @@
 //! 2026-10-15：复合公式统一变换，不能把上下标、分数线、向量箭头作为独立连通域随机漂移。
 use super::*;
+use crate::render::plotter::Capture;
 use image::Pixel;
 pub(in crate::render) struct RigidPlacement<'a> {
+    pub capture: Option<Capture<'a>>,
     pub origin: (i32, i32),
     pub align_to_rulings: bool,
     pub protect_lines: bool,
@@ -94,6 +96,7 @@ pub(in crate::render) fn paint_math_unit(
     cancel: &Cancellation,
 ) -> Result<()> {
     let RigidPlacement {
+        capture,
         origin,
         align_to_rulings,
         protect_lines,
@@ -114,6 +117,21 @@ pub(in crate::render) fn paint_math_unit(
     let bottom = (offset_y + y1 + fringe)
         .min(canvas.height() as f32 - 1. - p.bottom_margin.max(0.))
         .floor() as u32;
+    let mut capture = capture;
+    if let Some(rec) = capture.as_mut()
+        && !rec.transform(
+            |(x, y)| {
+                let (u, v) = (x - ink.cx, y - ink.cy);
+                (
+                    u * cos + v * sin + ink.cx + offset_x,
+                    v * cos - u * sin + ink.cy + offset_y,
+                )
+            },
+            [left as f32, top as f32, right as f32, bottom as f32],
+        )
+    {
+        capture = None;
+    }
     for y in top..=bottom {
         if (y - top).is_multiple_of(32) {
             cancel.check()?;
@@ -129,6 +147,16 @@ pub(in crate::render) fn paint_math_unit(
             }
             if alpha == 0 {
                 continue;
+            }
+            if let Some(record) = &mut capture {
+                alpha = record.sample(x, y, alpha, |remaining| {
+                    let a = coverage::sample_coverage(remaining, sx.into(), sy.into());
+                    if protect_lines && (1..128).contains(&a) {
+                        a.max(wire_center(remaining, sx, sy))
+                    } else {
+                        a
+                    }
+                });
             }
             coverage::blend_coverage(&mut canvas[(x, y)], ink.fill, alpha);
             // Table clearance follows the transformed mask even when the pen is transparent.
@@ -264,6 +292,7 @@ mod tests {
                 &mut canvas,
                 &mask,
                 RigidPlacement {
+                    capture: None,
                     origin: (42, 44),
                     align_to_rulings: false,
                     protect_lines: true,
@@ -319,6 +348,7 @@ mod tests {
                 &mut canvas,
                 &mask,
                 RigidPlacement {
+                    capture: None,
                     origin: (0, 0),
                     align_to_rulings: false,
                     protect_lines: false,
@@ -359,6 +389,7 @@ mod tests {
                 &mut canvas,
                 &mask,
                 RigidPlacement {
+                    capture: None,
                     origin: (60, 70),
                     align_to_rulings: true,
                     protect_lines: false,

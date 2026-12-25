@@ -24,6 +24,7 @@ pub(super) fn extend(
     origin: i32,
     top: i32,
     right: i32,
+    record_paths: bool,
 ) -> Result<Option<Glyph>> {
     let height = hook.height();
     let rows: Vec<_> = (0..9)
@@ -103,7 +104,11 @@ pub(super) fn extend(
     let mask = GrayImage::from_fn(width, thickness, |_, y| {
         Luma([coverage((first + y as i32) as f32, center)])
     });
+    let mut native = super::super::native::Recorder::new(record_paths);
+    let y = center - first as f32;
+    native.line([(0., y), ((width - 1) as f32, y)].into_iter());
     Ok(Some(Glyph {
+        native: native.finish(),
         mask,
         left,
         top: top + first,
@@ -134,7 +139,7 @@ mod tests {
                     stroke::draw(&mut native, (46, 5), (70, 5), 7., 0., false);
                 }
                 let before = native.clone();
-                let bar = extend(&mut native, 1, -60, 180).unwrap().unwrap();
+                let bar = extend(&mut native, 1, -60, 180, false).unwrap().unwrap();
                 let actual = column_width(&bar.mask, 50);
                 assert!((actual - diameter).abs() < 0.13, "{diameter} -> {actual}");
                 if has_cap {

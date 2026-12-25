@@ -666,7 +666,9 @@ impl Glyphs<'_> {
         );
         let origin = offset + 1;
         let bar = if self.layout_version >= crate::fine_edit::LayoutVersion::Fine12 {
-            let Some(bar) = native_roof::extend(&mut mask, origin, top, right)? else {
+            let Some(bar) =
+                native_roof::extend(&mut mask, origin, top, right, self.pen.record_paths)?
+            else {
                 return Ok(None);
             };
             bar
@@ -694,6 +696,7 @@ impl Glyphs<'_> {
             }
         };
         let hook = Glyph {
+            native: None,
             mask,
             advance: stem as f32,
             left: origin,
@@ -717,6 +720,7 @@ impl Glyphs<'_> {
             .min_by_key(|(x, y, _)| (*x, *y))
             .map(|(x, y, _)| (x as i32, y as i32))?;
         Some(Glyph {
+            native: None,
             mask,
             advance: right as f32,
             left: join.0 - x,
@@ -736,6 +740,7 @@ impl Glyphs<'_> {
         }
         Some(
             Self::trim(Glyph {
+                native: None,
                 mask: GrayImage::from_raw(m.width as u32, m.height as u32, data)?,
                 advance: m.advance_width,
                 left: 0,

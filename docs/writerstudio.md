@@ -26,6 +26,28 @@ cargo run --locked -p handwriting-core --example writerstudio -- 0.png 148 page.
 
 文档生成接口使用 `writerstudio` JSON 选项。纸宽必填，页码从 1 开始，省略页码表示整稿。每页最多 25,000 条笔路、500,000 个点。整稿最多 200 页、60,000 条笔路、800,000 个点和 24 MiB，也受当前平台限制。指定空白页、超出范围或取消操作时不交付残缺工程。大稿可只选一页，或关闭补偿后重试。
 
+## 怎样保留手绘线条
+
+直接导出文档时，默认使用混合模式 `hybrid`。一张实验记录里，格线本来就是 Panache 一点点画出来的，可以把经过的点直接交给写字机。格子里的数字通常只有字体的外轮廓，需要从最终墨迹估算一条走在中间的线。这样可以避免写字机沿字的两侧描出空心轮廓。
+
+```mermaid
+flowchart LR
+    A[排版和手绘字形] --> B[完整墨迹决定占位与避让]
+    B --> C[已有笔路的格线、导线等]
+    B --> D[普通字体和实心墨点]
+    C --> E[沿用原采样点]
+    D --> F[提取中心线和可选补线]
+    E --> G[统一到纸面毫米坐标]
+    F --> G
+    G --> H[安排笔序并写入工程]
+```
+
+- 两层使用同一次排版。原生笔路跟随缩放、旋转和移字，不再栅格化描一遍，也不额外补粗。填实的墨点和文字即使压在图线上，也能单独保留。
+- 遇到局部扭曲、擦除、裁切或不支持的旧版布局，受影响的字形用完整墨迹提取中心线。隐藏的内容不会凭空重现。选择 `centerline` 可让整页都走这条路径。透明 PNG 只剩像素，也只能用中心线。
+- 画布上的空心端子或字母内孔比实物笔尖还小时，纸上可能糊成实心。可以换细笔、放大字或关闭补偿。原生笔路能保留弯曲和交点，普通定宽笔不能还原沿途的提按。
+
+用 `cargo run --locked -p handwriting-core --example writerstudio_book -- target/mixed hybrid light 23` 生成轻补样稿。把目录换成 `target/traced`，模式改成 `centerline`，其余参数不动即可对照两种走线。最后一项是控制笔迹变化的随机种子。
+
 ## 为什么工程里的笔画会重新排序
 
 抬起笔移动到下一笔的距离叫作**空程**。WriterStudio 0.4.5 按文档导出时默认在同一对象内保留顺序，还会合并距离在 0.2 毫米以内的端点。如果照像素扫描的顺序写，笔尖可能需要多次往返一行。Panache 先把端点相近的笔画归在一起，保留组内顺序，再按大致行高和笔尖距离安排相邻组。只在原始空程估计值下降时采用新顺序。整个过程不增加连接线，也不反转单条笔画。
@@ -78,6 +100,6 @@ cargo run --locked -p handwriting-core --example writerstudio -- 0.png 148 bold.
 
 [导出模块](../crates/handwriting-core/src/writerstudio.rs) 按本页最大透明度通道值的三分之一划分墨迹，通过 Guo–Hall 细化提取骨架，沿相连像素追踪，在交叉处优先直行。不会跨空隙接笔。孤立墨点用像素内部的短笔画保留。分段平滑和简化保留分支接点，减少发给控制器的短线。
 
-毫米坐标来自像素中心。Panache 左上角向下的纵坐标转换为 WriterStudio 左下角向上的纵坐标。分页、字体和纸张效果均在这一步之前由 Panache 处理。输出直接使用 [WriterStudio v1 工程格式](https://github.com/ZhengXieGang/WriterStudio/blob/ee21135c0331f4e16e9bae692ef7800e0b74e5f7/writerstudio/project.py)，无外部文件引用。和 [#139](https://github.com/SXP-Simon/Panache/pull/139) 保存原生中心线的方式相比，这一路径能处理现有字体，但没有原始笔顺。
+毫米坐标来自像素中心。Panache 左上角向下的纵坐标转换为 WriterStudio 左下角向上的纵坐标。分页、字体和纸张效果均在这一步之前由 Panache 处理。输出直接使用 [WriterStudio v1 工程格式](https://github.com/ZhengXieGang/WriterStudio/blob/ee21135c0331f4e16e9bae692ef7800e0b74e5f7/writerstudio/project.py)，无外部文件引用。普通字体的路径来自最终墨迹。若要保留书写者真实笔顺，需要像 [#139](https://github.com/SXP-Simon/Panache/pull/139) 那样在输入时就记录笔路。
 
-运行 `cargo test --locked -p handwriting-core --test writerstudio` 检查坐标、断笔、交叉、闭环和异常输入。跨软件验证使用 WriterStudio 0.4.5 的 `load_project`、`collect_strokes` 和 `generate_gcode`，仅在内存中生成指令。对比图应注明模拟笔宽，并区分工程笔画和优化后的机器路径。
+运行 `cargo test --locked -p handwriting-core --test writerstudio` 检查坐标、断笔、交叉、闭环和异常输入。跨软件验证使用 WriterStudio 0.4.5 的 `load_project`、`collect_strokes` 和 `generate_from_document`，仅在内存中生成指令。对比图应注明模拟笔宽，并区分工程笔画和优化后的机器路径。

@@ -12,6 +12,8 @@ mod gesture;
 mod han;
 mod lettering;
 use gesture::PenGesture;
+mod native;
+pub(crate) use native::NativeInk;
 mod pen;
 mod pressure;
 mod radical;
@@ -23,6 +25,7 @@ pub(super) fn is_circled(c: char) -> bool {
 
 #[derive(Clone)]
 pub(super) struct Glyph {
+    pub(crate) native: Option<Box<NativeInk>>,
     pub mask: GrayImage,
     pub advance: f32,
     pub left: i32,
@@ -38,6 +41,7 @@ impl Glyph {
     }
     pub fn empty(advance: f32) -> Self {
         Self {
+            native: None,
             mask: GrayImage::new(1, 1),
             advance,
             left: 0,
@@ -98,6 +102,8 @@ impl Glyph {
 
     pub(super) fn resize_mask(&mut self, width: u32, height: u32, legacy: bool) {
         if legacy {
+            // Legacy pixel binning is not an affine transform.
+            self.native = None;
             let mut resized = GrayImage::new(width, height);
             for (x, y, p) in self.mask.enumerate_pixels() {
                 let xx = x * width / self.mask.width();
@@ -106,6 +112,9 @@ impl Glyph {
             }
             self.mask = resized;
         } else {
+            if let Some(layer) = &mut self.native {
+                layer.resize(self.mask.dimensions(), width, height);
+            }
             self.mask = stroke::resize_coverage(&self.mask, width, height);
         }
     }
@@ -197,6 +206,14 @@ impl<'a> Glyphs<'a> {
             cancel_syntax: crate::text::CancelSyntax::General,
         }
     }
+    pub(super) fn record_native(&mut self, enabled: bool) {
+        if self.pen.record_paths != enabled {
+            self.cache.clear();
+            self.cache_bytes = 0;
+            self.pen.record_paths = enabled;
+        }
+    }
+
     pub(super) fn legacy_mask(&self) -> bool {
         self.pen.legacy_mask
     }
@@ -270,11 +287,12 @@ impl<'a> Glyphs<'a> {
         if offset != 0 {
             glyph = Self::adjust_strokes(glyph, offset)?;
         }
-        if self.cache.len() >= 1024 || self.cache_bytes + glyph.mask.len() > 8 * 1024 * 1024 {
+        let bytes = glyph.mask.len() + glyph.native.as_ref().map_or(0, |n| n.memory());
+        if self.cache.len() >= 1024 || self.cache_bytes + bytes > 8 * 1024 * 1024 {
             self.cache.clear();
             self.cache_bytes = 0;
         }
-        self.cache_bytes += glyph.mask.len();
+        self.cache_bytes += bytes;
         self.cache.insert(key, glyph.clone());
         Ok(glyph)
     }
@@ -290,6 +308,8 @@ impl<'a> Glyphs<'a> {
         Self::check_size(w + 2 * pad, h + 2 * pad)?;
         let mut mask = GrayImage::new(w + 2 * pad, h + 2 * pad);
         image::imageops::replace(&mut mask, &glyph.mask, pad.into(), pad.into());
+        // Erosion can remove a whole stroke. Use the final shaped raster.
+        glyph.native = None;
         glyph.left -= pad as i32;
         glyph.top -= pad as i32;
         glyph.mask = crate::ink_effects::shape(mask, offset, 0., &crate::Cancellation::default())?;
@@ -317,6 +337,9 @@ impl<'a> Glyphs<'a> {
             bounds.3 - bounds.1,
         )
         .to_image();
+        if let Some(layer) = &mut g.native {
+            layer.crop(bounds.0, bounds.1, g.mask.width(), g.mask.height());
+        }
         g.left += bounds.0 as i32;
         g.top += bounds.1 as i32;
         g
@@ -342,6 +365,16 @@ impl<'a> Glyphs<'a> {
         paths: Vec<Path>,
         legacy: bool,
     ) -> Result<Glyph> {
+        Self::compose_ink(advance, children, paths, legacy, false)
+    }
+
+    fn compose_ink(
+        advance: f32,
+        children: Vec<PositionedGlyph>,
+        paths: Vec<Path>,
+        legacy: bool,
+        record_paths: bool,
+    ) -> Result<Glyph> {
         let mut bounds: Option<(i32, i32, i32, i32)> = None;
         let mut include = |b: (i32, i32, i32, i32)| {
             bounds = Some(match bounds {
@@ -349,7 +382,9 @@ impl<'a> Glyphs<'a> {
                 Some(a) => (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)),
             });
         };
+        let mut record = record_paths && !paths.is_empty();
         for (g, x, y) in &children {
+            record |= g.native.is_some();
             if g.ink {
                 include((g.left + x, g.top + y, g.right() + x, g.bottom() + y));
             }
@@ -365,10 +400,18 @@ impl<'a> Glyphs<'a> {
         };
         Self::check_size((right - left) as u32, (bottom - top) as u32)?;
         let mut mask = GrayImage::new((right - left) as u32, (bottom - top) as u32);
+        let mut native = native::Recorder::new(!legacy && record);
         for (g, x, y) in children {
-            paste_mask(&mut mask, &g.mask, g.left + x - left, g.top + y - top);
+            let (dx, dy) = (g.left + x - left, g.top + y - top);
+            paste_mask(&mut mask, &g.mask, dx, dy);
+            native.child(mask.dimensions(), g, dx, dy);
         }
         for (points, thickness) in paths {
+            native.line(
+                points
+                    .iter()
+                    .map(|&(x, y)| ((x - left) as f32, (y - top) as f32)),
+            );
             for pair in points.windows(2) {
                 let a = (pair[0].0 - left, pair[0].1 - top);
                 let b = (pair[1].0 - left, pair[1].1 - top);
@@ -380,6 +423,7 @@ impl<'a> Glyphs<'a> {
             }
         }
         Ok(Self::trim(Glyph {
+            native: native.finish(),
             mask,
             advance: advance.max(right as f32),
             left,
@@ -921,11 +965,12 @@ impl<'a> Glyphs<'a> {
                         }
                     }
                 }
-                Self::compose_paths(
+                Self::compose_ink(
                     body.advance + shift as f32,
                     vec![(body, shift, 0)],
                     paths,
                     self.pen.legacy_mask,
+                    self.pen.record_paths,
                 )
             }
             _ => Ok(Glyph::empty(0.)),

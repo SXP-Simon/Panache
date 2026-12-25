@@ -44,6 +44,8 @@ pub(crate) use ink::coverage::{clipped_rows, sample_coverage};
 mod line;
 mod optical;
 mod paragraph;
+pub(crate) mod plotter;
+use plotter::Lines;
 mod rhythm;
 pub(crate) mod units;
 use glyph::{Glyph, Glyphs};
@@ -72,7 +74,7 @@ pub(crate) enum PageInk {
 }
 struct Pages<'a, F>
 where
-    F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>,
+    F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>,
 {
     // Transparent pages keep this empty and start each page with a zeroed canvas.
     // Opaque pages cycle across `backgrounds[count % backgrounds.len()]`.
@@ -83,6 +85,7 @@ where
     motion: glyph::flow::MotionMap,
     tiles: Vec<fine_edit::Tile>,
     tile_area: usize,
+    paths: Lines,
     p: &'a Parameters,
     rng: ChaCha8Rng,
     cancel: &'a Cancellation,
@@ -100,9 +103,9 @@ where
     emit: F,
     stopped: bool,
 }
-impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
+impl<F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>> Pages<'_, F> {
     fn push_tile(&mut self, tile: fine_edit::Tile) -> Result<()> {
-        self.tile_area += tile.mask.len();
+        self.tile_area += tile.mask.len() + tile.native.as_ref().map_or(0, |n| n.memory());
         if self.tile_area > fine_edit::PAGE_TILE_BUDGET {
             return Err(Error::new("invalid_layout", "当前页的墨迹超过内存预算"));
         }
@@ -155,7 +158,7 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
                 PageInk::Flat(alpha)
             })
         };
-        (self.emit)(self.count, canvas, alpha)?;
+        (self.emit)(self.count, canvas, alpha, std::mem::take(&mut self.paths))?;
         self.count += 1;
         self.stopped = end_of_document
             || self.count >= self.stop_after
@@ -256,10 +259,12 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
                     self.push_tile(tile)?;
                 }
             } else if u.rigid {
+                let mut native = u.glyph.native;
                 paint_math_unit(
                     self.ink_layer.as_mut().unwrap_or(&mut self.canvas),
                     &u.glyph.mask,
                     ink::RigidPlacement {
+                        capture: native.as_deref_mut().map(plotter::Capture::Page),
                         origin,
                         align_to_rulings: u.align_to_rulings,
                         protect_lines: u.is_native_diagram,
@@ -273,6 +278,9 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
                     &mut self.rng,
                     self.cancel,
                 )?;
+                if let Some(ink) = native {
+                    self.paths.append(*ink)?;
+                }
             } else {
                 if let Some(motion) = u.motion {
                     self.motion
@@ -358,6 +366,26 @@ pub(crate) fn render_output<F: FnMut(usize, RgbaImage) -> Result<()>>(
     transparent: bool,
     mut emit: F,
 ) -> Result<usize> {
+    render_with_paths(
+        r,
+        cancel,
+        stop_after,
+        photo,
+        transparent,
+        false,
+        |i, paper, _| emit(i, paper),
+    )
+}
+
+pub(crate) fn render_with_paths(
+    r: &RenderRequest,
+    cancel: &Cancellation,
+    stop_after: usize,
+    photo: Option<(&crate::photo::PaperProjection, &RgbaImage)>,
+    transparent: bool,
+    collect: bool,
+    mut emit: impl FnMut(usize, RgbaImage, Lines) -> Result<()>,
+) -> Result<usize> {
     if stop_after == 0 {
         return Ok(0);
     }
@@ -369,27 +397,39 @@ pub(crate) fn render_output<F: FnMut(usize, RgbaImage) -> Result<()>>(
         .as_deref()
         .map(|key| fine_edit::overrides(key, &r.params))
         .unwrap_or_default();
-    render_planes(r, cancel, stop_after, transparent, |i, paper, ink| {
-        let image = match ink {
-            Some(PageInk::Flat(ink)) => ink_effects::composite(paper, ink, &r.params, cancel)?,
-            Some(PageInk::Fine(tiles)) => {
-                let mut paper = paper;
-                for tile in tiles {
-                    let adjustment = edits.get(&tile.id).copied();
-                    fine_edit::paint(&mut paper, tile, &r.params, adjustment, cancel)?;
+    render_planes(
+        r,
+        cancel,
+        stop_after,
+        transparent,
+        collect,
+        |i, paper, ink, mut paths| {
+            let image = match ink {
+                Some(PageInk::Flat(ink)) => ink_effects::composite(paper, ink, &r.params, cancel)?,
+                Some(PageInk::Fine(tiles)) => {
+                    let mut paper = paper;
+                    for mut tile in tiles {
+                        let adjustment = edits.get(&tile.id).copied();
+                        if tile.native.is_some()
+                            && paths.split_tile(&mut tile, adjustment, paper.dimensions())?
+                        {
+                            continue;
+                        }
+                        fine_edit::paint(&mut paper, tile, &r.params, adjustment, cancel)?;
+                    }
+                    paper
                 }
-                paper
-            }
-            None => paper,
-        };
-        let output = match photo {
-            Some((projection, background)) => {
-                projection.finish_ink(background, &image, &r.params, cancel)?
-            }
-            None => image,
-        };
-        emit(i, output)
-    })
+                None => paper,
+            };
+            let output = match photo {
+                Some((projection, background)) => {
+                    projection.finish_ink(background, &image, &r.params, cancel)?
+                }
+                None => image,
+            };
+            emit(i, output, paths)
+        },
+    )
 }
 
 /// Run the normal pagination pass, discarding each page before compositing or encoding.
@@ -401,14 +441,15 @@ pub(crate) fn render_pages(
     r: &RenderRequest,
     cancel: &Cancellation,
     stop_after: usize,
-    emit: impl FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>,
+    mut emit: impl FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>,
 ) -> Result<usize> {
     render_planes(
         r,
         cancel,
         stop_after,
         r.params.transparent_background && !r.params.pdf_save,
-        emit,
+        false,
+        |i, paper, ink, _| emit(i, paper, ink),
     )
 }
 fn render_planes(
@@ -416,7 +457,8 @@ fn render_planes(
     cancel: &Cancellation,
     stop_after: usize,
     transparent: bool,
-    emit: impl FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>,
+    collect: bool,
+    emit: impl FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>,
 ) -> Result<usize> {
     cancel.check()?;
     crate::validate_document(&r.text, &r.limits)?;
@@ -570,6 +612,7 @@ fn render_planes(
     let mut composer = composition::UnitComposer::new(p, &r.text, source.as_deref(), (w, h));
     let mut glyphs = Glyphs::with_parameters(&r.fonts, p)?;
     glyphs.set_layout_version(fine_layout);
+    glyphs.record_native(collect && plotter::enabled(&r.params) && !fine_layout.legacy_mask());
     glyphs.written_boxes = edition >= LayoutVersion::Fine20;
     glyphs.written_math = edition >= LayoutVersion::Fine21;
     glyphs.written_harpoons = matches!(
@@ -635,6 +678,7 @@ fn render_planes(
         motion: Default::default(),
         tiles: Vec::new(),
         tile_area: 0,
+        paths: Lines::default(),
         p,
         rng: ChaCha8Rng::seed_from_u64(p.seed),
         cancel,
@@ -902,6 +946,7 @@ mod ruled_tests {
             is_text: true,
             is_native_diagram: false,
             glyph: Glyph {
+                native: None,
                 mask: GrayImage::from_pixel(8, 40, Luma([255])),
                 advance: 8.,
                 left: 0,
@@ -975,6 +1020,7 @@ mod ruled_tests {
                 motion: Default::default(),
                 tiles: Vec::new(),
                 tile_area: 0,
+                paths: Lines::default(),
                 p: &p,
                 rng: ChaCha8Rng::seed_from_u64(42),
                 cancel: &cancel,
@@ -989,7 +1035,7 @@ mod ruled_tests {
                 count: 0,
                 max_pages: 100,
                 stop_after: usize::MAX,
-                emit: |_, _, _| Ok(()),
+                emit: |_, _, _, _| Ok(()),
                 stopped: false,
             };
             for n in 0..20 {
