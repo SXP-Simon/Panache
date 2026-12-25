@@ -184,6 +184,45 @@ fn mixed_text_cells_and_rules_survive_page_selection_and_scaling() {
 }
 
 #[test]
+fn source_tags_describe_the_final_strokes_without_changing_the_object_schema() {
+    let r = request(
+        "U = 2.0 V\n---\n⟦ ── ; | U | I | ; ── ; | 2.0 | 0.2 | ; ── ⟧",
+        false,
+    );
+    let options = Options {
+        pen_mm: 0.18,
+        compensation: Compensation::Full,
+        ..opts(Mode::Hybrid)
+    };
+    let book = project(&r, options);
+    let meta = &book["metadata"]["panache"]["pages"];
+    let tagged = |v: &Value| v["stroke_kinds"].as_str().unwrap().to_owned();
+    assert!(!tagged(&meta[0]).contains('N'));
+    let codes = tagged(&meta[1]);
+    assert!(codes.contains('C') && codes.contains('N') && codes.contains('E'));
+    let second = project(
+        &r,
+        Options {
+            page: Some(2),
+            ..options
+        },
+    );
+    let items = strokes(&second);
+    assert_eq!(tagged(&second["metadata"]["panache"]["pages"][0]), codes);
+    assert_eq!(codes.len(), items.len());
+    assert_eq!(codes.matches('N').count(), native(&second));
+    assert_eq!(
+        codes.matches('E').count() as u64,
+        meta[1]["extra_strokes"].as_u64().unwrap()
+    );
+    assert!(
+        items.iter().all(|s| s.as_object().unwrap().len() == 2
+            && s["closed"] == false
+            && s["pts"].is_array())
+    );
+}
+
+#[test]
 fn transparent_ink_does_not_turn_into_solid_wires() {
     let cancel = Cancellation::default();
     for fine in [false, true] {

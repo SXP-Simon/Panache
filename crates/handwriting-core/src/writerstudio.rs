@@ -22,8 +22,29 @@ fn invalid(message: &str) -> Error {
     Error::new("writerstudio", message)
 }
 
+// Kept on the stroke while route optimization reorders it. WriterStudio's
+// geometry schema stays unchanged, and Panache can colour the final route.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Kind {
+    Centerline,
+    Extra,
+    Native,
+}
+
+impl Kind {
+    fn code(self) -> char {
+        match self {
+            Self::Centerline => 'C',
+            Self::Extra => 'E',
+            Self::Native => 'N',
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct Stroke {
+    #[serde(skip)]
+    kind: Kind,
     pts: Vec<[f64; 2]>,
     closed: bool,
 }
@@ -32,8 +53,6 @@ pub struct Project {
     pub width_mm: f64,
     pub height_mm: f64,
     strokes: Vec<Stroke>,
-    extra: usize,
-    native: usize,
 }
 
 impl Project {
@@ -43,11 +62,17 @@ impl Project {
 
     /// Additional pen-down paths, before any WriterStudio optimization.
     pub fn extra_strokes(&self) -> usize {
-        self.extra
+        self.strokes
+            .iter()
+            .filter(|s| s.kind == Kind::Extra)
+            .count()
     }
 
     pub fn native_strokes(&self) -> usize {
-        self.native
+        self.strokes
+            .iter()
+            .filter(|s| s.kind == Kind::Native)
+            .count()
     }
 
     pub fn travel_mm(&self) -> f64 {
@@ -109,8 +134,6 @@ fn trace_page(
         width_mm,
         height_mm,
         strokes: vec![],
-        extra: 0,
-        native: 0,
     };
     if native.strokes.is_empty() || ink.pixels().any(|p| p[3] > 0) {
         let mut grid = Grid::new(ink, cancel)?;
@@ -139,8 +162,11 @@ fn trace_page(
         if points > MAX_POINTS || project.strokes.len() >= MAX_STROKES {
             return Err(over_limit("单页笔路过多，请减小文稿或改用中心线模式"));
         }
-        project.strokes.push(Stroke { pts, closed: false });
-        project.native += 1;
+        project.strokes.push(Stroke {
+            pts,
+            closed: false,
+            kind: Kind::Native,
+        });
     }
     project.arrange(cancel)?;
     Ok(project)
@@ -324,7 +350,11 @@ impl Grid {
                 if points > MAX_POINTS || project.strokes.len() >= MAX_STROKES {
                     return Err(over_limit("单页笔路过多，请缩小稿件或分开导出"));
                 }
-                project.strokes.push(Stroke { pts, closed: false });
+                project.strokes.push(Stroke {
+                    pts,
+                    closed: false,
+                    kind: Kind::Centerline,
+                });
             }
         }
         Ok(())
