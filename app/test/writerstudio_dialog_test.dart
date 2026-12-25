@@ -70,6 +70,14 @@ class _PlotWorkspace extends Workspace {
   }
 }
 
+Uint8List _taggedBytes(WriterStudioRequest request) {
+  final file = jsonDecode(utf8.decode(projectBytes(request)));
+  for (final page in file['metadata']['panache']['pages']) {
+    page['stroke_kinds'] = 'CN';
+  }
+  return utf8.encode(jsonEncode(file));
+}
+
 Finder _key(String key) => find.byKey(ValueKey(key));
 Future<void> _tap(WidgetTester t, String key) async {
   await t.ensureVisible(_key(key));
@@ -406,6 +414,45 @@ void main() {
     expect(_key('plot-save'), findsOneWidget);
   });
 
+  for (final (size, language, scale) in [
+    (const Size(390, 844), 'zh', 1.0),
+    (const Size(375, 812), 'en', 1.0),
+    (const Size(320, 640), 'en', 2.0),
+    (const Size(850, 390), 'en', 1.4),
+  ]) {
+    testWidgets(
+      'path colors and travel share the preview at $size / $language',
+      (t) async {
+        final w = await _open(
+          t,
+          size: size,
+          language: language,
+          textScale: scale,
+          dark: true,
+          configure: (w) => w.buildFile = _taggedBytes,
+        );
+        final before = t.getSize(_key('plot-canvas'));
+        expect(before.height, greaterThanOrEqualTo(280));
+        await _tap(t, 'plot-kinds');
+        await _tap(t, 'plot-travel');
+        expect(_key('plot-legend'), findsOneWidget);
+        expect(t.widget<FilterChip>(_key('plot-kinds')).selected, isTrue);
+        expect(t.widget<FilterChip>(_key('plot-travel')).selected, isTrue);
+        expect(
+          t.getSize(_key('plot-canvas')).height,
+          greaterThanOrEqualTo(280),
+        );
+        if (scale == 1) {
+          await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
+          await expectLater(t, meetsGuideline(androidTapTargetGuideline));
+        }
+        await _tap(t, 'plot-save');
+        expect(w.saved, same(w.received));
+        expect(w.requests, hasLength(1));
+      },
+    );
+  }
+
   testWidgets('invalid fields and draft changes invalidate saving', (t) async {
     final w = await _open(t);
     for (final (key, value) in [('width', '0'), ('pen', '3'), ('page', '0')]) {
@@ -488,6 +535,7 @@ void main() {
   for (final (name, size, locale) in [
     ('desktop', const Size(1320, 900), 'zh'),
     ('mobile', const Size(390, 844), 'zh'),
+    ('mobile-english', const Size(375, 812), 'en'),
     ('english', const Size(1120, 810), 'en'),
   ]) {
     testWidgets('gallery previews a real project on $name', (t) async {
@@ -575,10 +623,24 @@ void main() {
         await snapshot('-settings');
         await _tap(t, 'plot-return');
       }
+      final canColor = t.any(_key('plot-kinds'));
+      if (canColor) {
+        await _tap(t, 'plot-kinds');
+        await snapshot('-kinds');
+        await _tap(t, 'plot-kinds');
+      }
       await _tap(t, 'plot-zoom-in');
       await _tap(t, 'plot-zoom-in');
       await snapshot('-zoom');
+      if (canColor) {
+        await _tap(t, 'plot-kinds');
+        await snapshot('-kinds-zoom');
+      }
       await _tap(t, 'plot-travel');
+      if (canColor) {
+        await snapshot('-kinds-travel');
+        await _tap(t, 'plot-kinds');
+      }
       await snapshot('-travel');
       if (sheets != null) {
         await _tap(t, 'plot-next');

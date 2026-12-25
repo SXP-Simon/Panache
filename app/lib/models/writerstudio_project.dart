@@ -11,6 +11,8 @@ typedef WriterStudioRequest = ({
   int? page,
 });
 
+enum WriterStudioStrokeKind { native, centerline, extra }
+
 /// A read-only preview of Panache's static, millimetre-based project format.
 /// Keep the original file for saving. Re-encoding the drawing would lose
 /// precision and could discard project metadata.
@@ -161,6 +163,7 @@ class WriterStudioProject {
       final number = request.page ?? i + 1;
       int? native;
       int? extra;
+      List<WriterStudioStrokeKind>? kinds;
       if (stats != null) {
         final entry = _object(stats[i]);
         native = _count(entry['native_strokes']);
@@ -171,6 +174,14 @@ class WriterStudioProject {
             entry['strokes'] != strokes.length ||
             native + extra > strokes.length) {
           _invalid();
+        }
+        if (entry.containsKey('stroke_kinds')) {
+          kinds = _strokeKinds(
+            entry['stroke_kinds'],
+            strokes.length,
+            native,
+            extra,
+          );
         }
       }
       pages.add(
@@ -183,6 +194,7 @@ class WriterStudioProject {
           penUpMm: up,
           nativeStrokes: native,
           extraStrokes: extra,
+          strokeKinds: kinds,
           nearEdge: clearance < request.penMm / 2,
         ),
       );
@@ -201,6 +213,7 @@ class WriterStudioPage {
     required this.penUpMm,
     required this.nativeStrokes,
     required this.extraStrokes,
+    required this.strokeKinds,
     required this.nearEdge,
   });
   final int number;
@@ -210,7 +223,34 @@ class WriterStudioPage {
   final List<Float32List> strokes;
   final double penDownMm, penUpMm;
   final int? nativeStrokes, extraStrokes;
+
+  /// Indexed in final drawing order. Totals in older files cannot recover
+  /// that order after routing, so a missing map must remain unknown.
+  final List<WriterStudioStrokeKind>? strokeKinds;
   final bool nearEdge;
+}
+
+List<WriterStudioStrokeKind> _strokeKinds(
+  Object? value,
+  int total,
+  int native,
+  int extra,
+) {
+  if (value is! String || value.length != total) _invalid();
+  final kinds = List<WriterStudioStrokeKind>.generate(total, (i) {
+    return switch (value[i]) {
+      'N' => WriterStudioStrokeKind.native,
+      'C' => WriterStudioStrokeKind.centerline,
+      'E' => WriterStudioStrokeKind.extra,
+      _ => _invalid(),
+    };
+  }, growable: false);
+  // An exact total plus these two counts also establishes the centerline count.
+  if (kinds.where((k) => k == WriterStudioStrokeKind.native).length != native ||
+      kinds.where((k) => k == WriterStudioStrokeKind.extra).length != extra) {
+    _invalid();
+  }
+  return kinds;
 }
 
 void _allow(Map<String, dynamic> object, Set<String> keys) {
