@@ -481,3 +481,42 @@ fn repeated_terminals_on_adjacent_branches_are_plotted_once() {
         assert_eq!(strokes(&got).len(), expected * 2);
     }
 }
+
+#[test]
+fn open_ports_meet_every_lead_without_pixel_staircases() {
+    let source = r"\begin{circuitikz}
+        \draw (-2,0) to[short,o-o] (0,0) to[short,o-o] (2,0);
+        \draw (0,0) to[short,o-o] (2,0.6);
+        \end{circuitikz}";
+    for (size, seed) in [(22., 23), (46., 23), (61., 32)] {
+        let mut r = request(source, true);
+        r.params.font_size = size;
+        r.params.seed = seed;
+        let v = project(&r, opts(Mode::Hybrid));
+        assert_eq!(native(&v), 7);
+        let (rings, wires): (Vec<_>, Vec<_>) = strokes(&v)
+            .iter()
+            .map(|s| s["pts"].as_array().unwrap())
+            .partition(|s| s.first() == s.last());
+        assert_eq!((rings.len(), wires.len()), (4, 3));
+        for wire in wires {
+            for end in [&wire[0], wire.last().unwrap()] {
+                assert!(rings.iter().any(|ring| ring.contains(end)), "{size}: {end}");
+            }
+        }
+        for ring in rings {
+            let segment = |a: &Value, b: &Value| {
+                let x = b[0].as_f64().unwrap() - a[0].as_f64().unwrap();
+                let y = b[1].as_f64().unwrap() - a[1].as_f64().unwrap();
+                (x, y)
+            };
+            // Check the turn at the closing point too.
+            let n = ring.len() - 1;
+            for i in 0..n {
+                let (a, b) = segment(&ring[(i + n - 1) % n], &ring[i]);
+                let (c, d) = segment(&ring[i], &ring[i + 1]);
+                assert!(a * c + b * d > 0.5 * a.hypot(b) * c.hypot(d), "{size}: {i}");
+            }
+        }
+    }
+}
