@@ -1,5 +1,6 @@
 import 'markdown_literals.dart';
 import 'math_segments.dart';
+import 'tabular_latex.dart';
 
 const _maxKeyArgChars = 128;
 const _maxOptionalArgChars = 256;
@@ -384,7 +385,7 @@ String _normalizeProseLatex(
   final protectedSpans = _collectProtectedSpans(source);
   final masked = _maskSpans(source, protectedSpans);
   final segments = scanMathSegments(masked);
-  final localTags = _collectEquationTags(source, masked, segments);
+  final localTags = _collectReferenceTags(source, masked, segments);
   final tags = outerTags.isEmpty
       ? localTags
       : localTags.isEmpty
@@ -992,7 +993,12 @@ bool _overlapsProtected(int start, int end, List<_Span> spans) {
   return (start: start, end: end);
 }
 
-Map<String, String> _collectEquationTags(
+bool _isTableKey(String key) {
+  final prefix = _prefixedKey.firstMatch(key)?[1];
+  return prefix != null && _categoryForPrefix(prefix)?.kind == 'tab';
+}
+
+Map<String, String> _collectReferenceTags(
   String source,
   String masked,
   List<MathSegment> segments,
@@ -1001,7 +1007,15 @@ Map<String, String> _collectEquationTags(
   for (final seg in segments) {
     if (!seg.math) continue;
     final maskedRaw = masked.substring(seg.start, seg.end);
-    if (!maskedRaw.contains(r'\tag') || !maskedRaw.contains(r'\label')) continue;
+    if (!maskedRaw.contains(r'\label')) continue;
+    if (maskedRaw.startsWith(r'\begin{table')) {
+      final ref = explicitTableReference(maskedRaw);
+      if (ref != null && _isValidKey(ref.key) && _isTableKey(ref.key)) {
+        tags.putIfAbsent(ref.key, () => ref.number);
+      }
+      continue;
+    }
+    if (!maskedRaw.contains(r'\tag')) continue;
     if (_diagramEnvBegin.hasMatch(maskedRaw)) continue;
     final raw = source.substring(seg.start, seg.end);
     final inner = _stripOuterMathDelims(raw);
@@ -1650,6 +1664,9 @@ String _rewriteProse(
         if (_isValidKeyList(rawKeys) && (isMultiAllowed || rawKeys.length == 1)) {
           final hasCjk = lineHasCjkAt(i);
           final prev = out.tail;
+          // A printed table number is neither a page nor a title.
+          final ignoreTableNumber = (name == 'pageref' || name == 'nameref') &&
+              _isTableKey(rawKeys.first);
           final String rendered;
           if (name == 'eqref') {
             rendered = _resolveSingleRef(
@@ -1664,7 +1681,7 @@ String _rewriteProse(
           } else if (name == 'ref' || name == 'pageref') {
             rendered = _resolveSingleRef(
               rawKeys.single,
-              tags,
+              ignoreTableNumber ? const {} : tags,
               withCategory: false,
               titleCase: false,
               hasCjk: hasCjk,
@@ -1674,7 +1691,7 @@ String _rewriteProse(
           } else if (name == 'autoref' || name == 'nameref') {
             rendered = _resolveSingleRef(
               rawKeys.single,
-              tags,
+              ignoreTableNumber ? const {} : tags,
               withCategory: true,
               titleCase: true,
               hasCjk: hasCjk,
