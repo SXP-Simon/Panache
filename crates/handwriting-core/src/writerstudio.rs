@@ -108,6 +108,18 @@ pub fn trace_with_pen(
     trace_page(ink, width_mm, pen, Default::default(), 255, 255, cancel)
 }
 
+// WriterStudio's default G-code formats machine coordinates to three
+// decimals, after flipping Y. Formatting also handles half-way IEEE values
+// that multiplying by 1000 and rounding would treat differently.
+fn collapses(pts: &[[f64; 2]], height_mm: f64) -> bool {
+    let [x, y] = pts[0];
+    pts[1..].iter().all(|&[u, v]| {
+        (x - u).abs().max((y - v).abs()) <= 0.0011
+            && format!("{x:.3}") == format!("{u:.3}")
+            && format!("{:.3}", height_mm - y) == format!("{:.3}", height_mm - v)
+    })
+}
+
 // Native pen strokes never enter the skeleton mask. This keeps printed labels
 // independent even when they touch the grid. Width passes apply to residual ink.
 fn trace_page(
@@ -156,10 +168,18 @@ fn trace_page(
     };
     for path in native.strokes {
         cancel.check()?;
+        let Some(&(x, y)) = path.first() else {
+            continue;
+        };
         let mut pts: Vec<_> = path.into_iter().map(|p| to_mm(p).map(round_mm)).collect();
         pts.dedup();
-        if pts.len() < 2 {
-            return Err(invalid("笔路小于可表示的精度，请改用中心线模式"));
+        if collapses(&pts, height_mm) {
+            // Capture verified the source pixel. Its half-width is >1.11 µm,
+            // so two adjacent whole microns fit strictly inside it, including
+            // on the first and last rows and columns of the sheet.
+            let [x, y] = to_mm((x.round(), y.round())).map(round_mm);
+            let left = (x * 1000.).floor();
+            pts = vec![[left / 1000., y], [(left + 1.) / 1000., y]];
         }
         points += pts.len();
         if points > MAX_POINTS || project.strokes.len() >= MAX_STROKES {
@@ -491,6 +511,42 @@ fn simplify_at(points: &[[f64; 2]], output: &mut Vec<[f64; 2]>, tolerance: f64) 
 mod contrast_tests {
     use super::*;
     use image::Rgba;
+
+    #[test]
+    fn rounded_taps_survive_writerstudio_at_the_pixel_edges() {
+        // 5.0025 and 5.0035 both format to 5.003 on the default machine.
+        assert!(collapses(&[[5.0025, 5.], [5.0035, 5.]], 10.));
+        assert!(!collapses(&[[5., 5.], [5.0006, 5.]], 10.));
+        assert!(!collapses(&[[5., 5.], [5., 5.002], [5., 5.]], 10.));
+        let ink = RgbaImage::new(1000, 1000);
+        let mut lines = crate::render::plotter::Lines::default();
+        // One vanishes in the project, the other only in G-code.
+        lines.strokes.push(vec![(0., 0.), (0.001, 0.001)]);
+        lines.strokes.push(vec![(999., 999.), (998.96, 999.)]);
+        let page = trace_page(
+            &ink,
+            10.,
+            Pen::default(),
+            lines,
+            255,
+            255,
+            &Cancellation::default(),
+        )
+        .unwrap();
+        assert_eq!(page.native_strokes(), 2);
+        for s in &page.strokes {
+            assert_eq!(s.pts.len(), 2);
+            let [x, y] = s.pts[0];
+            let [u, v] = s.pts[1];
+            assert!(((u - x).abs() - 0.001).abs() < 1e-9);
+            assert_eq!(y, v);
+            assert!(!collapses(&s.pts, page.height_mm));
+            let cell = |x: f64| (x * 100.).floor();
+            assert_eq!(cell(x), cell(u));
+            assert_eq!(cell(x), cell(10. - y));
+            assert!(matches!(cell(x) as i32, 0 | 999));
+        }
+    }
 
     #[test]
     fn local_recovery_retains_gaps_and_dark_edges_in_scan_order() {
