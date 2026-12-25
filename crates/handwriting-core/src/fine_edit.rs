@@ -176,7 +176,7 @@ impl Adjustments {
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 // Fine29 adds handwritten contour/surface integrals, classical analysis/cardinal, geometry, morphism, and diagonal ellipsis glyphs.
 // Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, named nodes, midway nodes on non-short branches, outward horizontal/node labels, plot coordinates, rectangles, and circles), MathPen symbol, structured math (horizontal braces, ⟦ root: ... ⟧, Unicode root index guard, ⟦ eval: ... ⟧ evaluation bars, ⟦ binom: ... ⟧ binomials, ⟦ cancel: ... ⟧ strike-throughs, ⟦ prescript: ... ⟧ prescripts), staggered consecutive Node::Scripts columns, and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
-// Fine31 anchors handwritten lines to measured vertices. Fine30 replays the original curve.
+// Fine31 anchors measured polylines and varies the interior of diagram shafts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -498,8 +498,9 @@ impl LayoutVersion {
             );
             let nodes = crate::text::parse(&prepared);
             if nodes.iter().any(|node| {
-                matches!(node, crate::text::Node::Circuit(c)
-                    if c.coordinate_plots.iter().any(|&i| c.plots[i].len() > 2))
+                matches!(node, crate::text::Node::Diagram(_))
+                    || matches!(node, crate::text::Node::Circuit(c)
+                        if c.coordinate_plots.iter().any(|&i| c.plots[i].len() > 2))
             }) {
                 return Self::Fine31;
             }
