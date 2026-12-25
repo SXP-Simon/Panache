@@ -71,7 +71,10 @@ impl Lines {
     pub(super) fn append(&mut self, ink: NativeInk) -> Result<()> {
         self.points += ink.paths.iter().map(Vec::len).sum::<usize>();
         if self.points > 1_000_000 || self.strokes.len() + ink.paths.len() > 25_000 {
-            return Err(Error::new("writerstudio", "原生笔路过多，请改用中心线模式"));
+            return Err(Error::new(
+                "writerstudio_limit",
+                "原生笔路过多，请改用中心线模式",
+            ));
         }
         self.strokes.extend(ink.paths);
         Ok(())
