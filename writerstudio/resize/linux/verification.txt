@@ -1,0 +1,14 @@
+LINUX_VERIFY desktop sidecar connected with a plotter-capable engine
+LINUX_VERIFY preview has 2 pages, export controls present
+LINUX_VERIFY page=1 dimensions=148.0x210.0 strokes=892 native=1 extra=538 down_mm=2903.67521505501 up_mm=2928.6185229287044
+LINUX_VERIFY page=2 dimensions=148.0x210.0 strokes=445 native=9 extra=283 down_mm=2074.163444020013 up_mm=1921.1923928123767
+LINUX_VERIFY viewport=Size(1440.0, 960.0) focus_error_mm=0.0
+LINUX_VERIFY viewport=Size(1280.0, 720.0) focus_error_mm=5.617333549722722e-15
+LINUX_VERIFY viewport=Size(760.0, 900.0) focus_error_mm=9.272854936269104e-15
+LINUX_VERIFY viewport=Size(760.0, 900.0) focus_error_mm=9.272854936269104e-15
+LINUX_VERIFY viewport=Size(1440.0, 960.0) focus_error_mm=0.0
+LINUX_VERIFY page, zoom, travel and stroke colors persisted across layout changes
+LINUX_VERIFY default filename Panache.wsproj, full file byte-for-byte equal to latest server response
+LINUX_VERIFY GTK cancel/retry saved Panache.wsproj (171868 bytes), every stroke equals preview
+LINUX_VERIFY sidecar stopped
+01:13 +1: All tests passed!
