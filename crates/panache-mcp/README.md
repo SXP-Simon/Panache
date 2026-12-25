@@ -134,7 +134,7 @@ cargo build --locked --release -p panache-mcp
 
 可以先说「用这段话给我看第一页」，看过后说「字大一点」，再说「就用这一版」。客户端按同一稿件的版本号取预览和导出。查看小样使用 `preview_handwriting(view="image")`，无需创建检查单。
 
-想让 Markdown 表格像徒手画的，可在建稿时传 `style.hand_drawn_tables=true`，或用 `tune_handwriting` 传 `changes={"hand_drawn_tables":true}`。横竖实线的弧度和笔压会随种子变化，交点和单元格位置保持固定。虚线和矩阵沿用原画法。默认关闭，传 `false` 关闭，传 `null` 恢复建稿时的选择。可用 `describe_controls(group="ink", draft_id=...)` 查看当前值。
+想让 Markdown 表格像徒手画的，可在建稿时传 `style.hand_drawn_tables=true`，或用 `tune_handwriting` 传 `changes={"hand_drawn_tables":true}`。实线和虚线的弧度、笔压会随种子变化，虚线的长短和间隔也会略有不同。交点和单元格位置保持固定，矩阵沿用原画法。默认关闭，传 `false` 关闭，传 `null` 恢复建稿时的选择。可用 `describe_controls(group="ink", draft_id=...)` 查看当前值。
 
 表格下方的正文会按实际倾斜后的表框避让。整页复查发现表格末行与下方文字可能连在一起时，`preview_handwriting(view="review")` 会在同一次响应里给出 `table_clearance_check` 和原尺寸局部图。直接读末行和后面的文字即可判断是否需要调整间距。
 

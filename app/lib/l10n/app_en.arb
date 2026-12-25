@@ -555,7 +555,7 @@
   "enableStrikethrough": "Enable strikethrough",
   "markdownTables": "Markdown tables",
   "handDrawnTables": "Hand-drawn grid lines",
-  "handDrawnTablesHint": "Vary the curve and weight of solid lines while keeping intersections and text in place.",
+  "handDrawnTablesHint": "Vary the curve, weight and dash length of grid lines. Intersections and text stay in place.",
   "writingRhythm": "Writing rhythm",
   "writingRhythmHint": "Let the baseline and spacing drift gently across Chinese characters. Restart at punctuation and line breaks. Set to 0 to turn off.",
   "writingRhythmStrength": "Strength",

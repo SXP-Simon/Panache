@@ -114,7 +114,7 @@ pub struct Style {
     /// New homework enables this by default. Existing labels inside the image keep their drawn shapes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub illustration_uses_pen: Option<bool>,
-    /// Draw solid Markdown table rules freehand. Keep intersections fixed. Off by default.
+    /// Draw solid and dashed table rules freehand. Keep intersections fixed. Off by default.
     pub hand_drawn_tables: bool,
     /// Keep this value to reproduce handwriting variations.
     #[schemars(transform = remove_schema_default)]
