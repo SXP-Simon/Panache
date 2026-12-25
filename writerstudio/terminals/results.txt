@@ -1,0 +1,5 @@
+closed-double  raster/trace equal  native 6 -> 5  pen-down 92.8153 -> 82.9227 mm  default replay 92.8153 -> 82.9227 mm  strokes 4, 5  identical True
+open-double  raster/trace equal  native 6 -> 5  pen-down 74.3553 -> 68.3067 mm  default replay 74.3553 -> 68.3067 mm  strokes 4, 5  identical False
+RC  raster/trace equal  native 45 -> 44  pen-down 534.0988 -> 528.1943 mm  default replay 534.0988 -> 528.1943 mm  strokes 50, 51  identical True
+explicit-double  raster/trace equal  native 4 -> 3  pen-down 56.3006 -> 46.4080 mm  default replay 56.3006 -> 46.4080 mm  strokes 3, 4  identical True
+Three single-use controls unchanged in PNG, hybrid and centerline.
