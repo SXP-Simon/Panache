@@ -1,0 +1,50 @@
+{
+  "writerstudio": "0.4.5",
+  "panache_transport": "stdio",
+  "writerstudio_transport": "stdio + loopback",
+  "attachment_matches_file": true,
+  "static_points_match": true,
+  "project_unchanged": true,
+  "listener_closed": true,
+  "device_connected": false,
+  "pages": [
+    {
+      "page": 1,
+      "source_section": 1,
+      "source_page": 1,
+      "width_mm": 148,
+      "height_mm": 210,
+      "objects": 1,
+      "references": 0,
+      "strokes": 957,
+      "points": 6586,
+      "native_strokes": 12,
+      "extra_strokes": 465,
+      "pen_down_mm": 3611.28,
+      "layout_issues": [],
+      "preview_px": [
+        1110,
+        1575
+      ]
+    },
+    {
+      "page": 2,
+      "source_section": 2,
+      "source_page": 1,
+      "width_mm": 148,
+      "height_mm": 210,
+      "objects": 1,
+      "references": 0,
+      "strokes": 728,
+      "points": 4534,
+      "native_strokes": 29,
+      "extra_strokes": 336,
+      "pen_down_mm": 2261.77,
+      "layout_issues": [],
+      "preview_px": [
+        1110,
+        1575
+      ]
+    }
+  ]
+}
