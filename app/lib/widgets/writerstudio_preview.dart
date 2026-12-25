@@ -80,16 +80,23 @@ class _WriterStudioPreviewState extends State<WriterStudioPreview> {
     });
   }
 
-  void _zoom(double step) {
-    final center = _viewport.center(Offset.zero);
-    final scale = (_transform.value.getMaxScaleOnAxis() * step).clamp(
-      1.0,
-      12.0,
-    );
-    _focus(scale, _transform.toScene(center));
+  // Keep the usual 12× range. On long sheets aim for 12 logical pixels
+  // per mm, so a 0.1 mm pen and a 0.2 mm gap can be inspected separately.
+  double get _maxZoom {
+    final fit = _paths.fit(_viewport);
+    return fit > 0 ? (12 / fit).clamp(12.0, 48.0).ceilToDouble() : 12;
   }
 
-  void _focus(double scale, Offset scene) {
+  void _zoom(double step) {
+    final center = _viewport.center(Offset.zero);
+    _focus(
+      _transform.value.getMaxScaleOnAxis() * step,
+      _transform.toScene(center),
+    );
+  }
+
+  void _focus(double requested, Offset scene) {
+    final scale = requested.clamp(1.0, _maxZoom);
     final offset = _viewport.center(Offset.zero) - scene * scale;
     _transform.value = Matrix4.identity()
       ..translateByDouble(
@@ -177,7 +184,7 @@ class _WriterStudioPreviewState extends State<WriterStudioPreview> {
               return InteractiveViewer(
                 key: const ValueKey('plot-canvas'),
                 transformationController: _transform,
-                maxScale: 12,
+                maxScale: _maxZoom,
                 child: CustomPaint(
                   painter: _PlotPainter(_paths, widget.penMm, _travel, colored),
                   size: bounds.biggest,
