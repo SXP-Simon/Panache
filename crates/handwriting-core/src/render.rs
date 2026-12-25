@@ -387,7 +387,7 @@ pub(crate) fn render_output<F: FnMut(usize, RgbaImage) -> Result<()>>(
         0..stop_after,
         photo,
         transparent,
-        false,
+        None,
         |i, paper, _| emit(i, paper),
     )
 }
@@ -398,7 +398,7 @@ pub(crate) fn render_with_paths(
     pages: std::ops::Range<usize>,
     photo: Option<(&crate::photo::PaperProjection, &RgbaImage)>,
     transparent: bool,
-    collect: bool,
+    plotter: Option<crate::writerstudio::Mode>,
     mut emit: impl FnMut(usize, RgbaImage, Lines) -> Result<()>,
 ) -> Result<usize> {
     if pages.is_empty() {
@@ -417,7 +417,7 @@ pub(crate) fn render_with_paths(
         cancel,
         pages,
         transparent,
-        collect,
+        plotter == Some(crate::writerstudio::Mode::Hybrid),
         |i, paper, ink, mut paths| {
             let image = match ink {
                 Some(PageInk::Flat(ink)) => ink_effects::composite(paper, ink, &r.params, cancel)?,
@@ -435,7 +435,14 @@ pub(crate) fn render_with_paths(
                         {
                             continue;
                         }
-                        fine_edit::paint(&mut paper, tile, &r.params, adjustment, cancel)?;
+                        fine_edit::paint(
+                            &mut paper,
+                            tile,
+                            &r.params,
+                            adjustment,
+                            plotter.is_some(),
+                            cancel,
+                        )?;
                     }
                     paper
                 }
