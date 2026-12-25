@@ -45,7 +45,7 @@ void main() {
         r'$\ang{30.5;15;0}$',
         r'$\ang{30;15.5;10}$',
         r'$\ang{1;2;3;4}$',
-        r'$\ang{1.23(4)}$',
+        r'$\ang{1.23(4.5)}$',
         r'$\ang[option]{45}$',
         r'$\ang{foo}$',
       ]) {
@@ -81,7 +81,7 @@ void main() {
       for (final source in [
         r'$\SIrange{10}{20}{foo/bar}$',
         r'$\qtyrange[range-phrase=to]{1}{2}{\m}$',
-        r'$\numrange{1.23(4)}{5}$',
+        r'$\numrange{1.23(4.5)}{5}$',
         r'$\SIrange{10}{20}$',
         r'$\numrange{10}$',
       ]) {
