@@ -113,6 +113,12 @@ Widget fontSettings(
         ),
       ),
     ),
+    FontSpecimenPreview.fromSettings(
+      key: const ValueKey('font-specimen-preview'),
+      settings: settings,
+      fontFile: fontFile,
+    ),
+    const SizedBox(height: 6),
     if (fontFile != null)
       ListTile(
         dense: true,
@@ -176,41 +182,6 @@ Widget fontSettings(
       l.digitsLatin,
       settings.latinDigits,
       (value) => settings.latinDigits = value,
-    ),
-    FontSpecimenPreview(
-      key: const ValueKey('font-specimen-preview'),
-      fontName: settings.font,
-      fontFile: fontFile,
-      latinFont: settings.latinFont,
-      latinScale: settings.latinScale,
-      latinDigits: settings.latinDigits,
-      latinThickness: settings.latinThickness,
-      digitThickness: settings.digitThickness,
-      paperFontSize: double.tryParse(settings.values['font_size'] ?? '') ?? 70,
-      inkColor: Color(settings.inkLook.color),
-    ),
-    const SizedBox(height: 6),
-    NumericSlider(
-      label: l.latinThickness,
-      id: 'latin-thickness',
-      value: settings.latinThickness,
-      parameter: inkThicknessParameter,
-      unit: 'px',
-      onChanged: fields.edited((value) => settings.latinThickness = value),
-    ),
-    NumericSlider(
-      label: l.digitThickness,
-      id: 'digit-thickness',
-      value: settings.digitThickness,
-      parameter: inkThicknessParameter,
-      unit: 'px',
-      onChanged: fields.edited((value) => settings.digitThickness = value),
-    ),
-    Builder(
-      builder: (context) => Text(
-        l.scriptThicknessHint,
-        style: Theme.of(context).textTheme.bodySmall,
-      ),
     ),
     const SizedBox(height: 12),
     DropdownButtonFormField<MathWritingStyle>(

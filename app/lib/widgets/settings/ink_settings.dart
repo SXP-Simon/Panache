@@ -1,15 +1,19 @@
 import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
+import '../../models/ink_page.dart';
 import '../../models/settings.dart';
+import '../../models/upload.dart';
+import '../font_specimen_preview.dart';
 import '../ink_parameter_controls.dart';
 import 'settings_fields.dart';
 
 List<Widget> inkSettings(
   AppLocalizations l,
   SettingsFields fields,
-  Widget? inkControls,
-) {
+  ValueChanged<InkLook>? onInkChanged, {
+  Upload? fontFile,
+}) {
   final settings = fields.settings;
   Widget mutedHint(String text, Key key) => Builder(
     builder: (context) {
@@ -24,13 +28,55 @@ List<Widget> inkSettings(
     },
   );
   return [
-    if (inkControls case final controls?)
+    if (onInkChanged != null)
       settingsGroup('ink', l.inkEffects, Icons.tune, [
         Padding(
           padding: const EdgeInsets.only(bottom: 6),
-          child: mutedHint(l.inkEffectsHint, const ValueKey('ink-effects-hint')),
+          child: mutedHint(
+            l.inkEffectsHint,
+            const ValueKey('ink-effects-hint'),
+          ),
         ),
-        controls,
+        InkParameterControls(
+          look: settings.inkLook,
+          colorKey: const ValueKey('settings-ink-color'),
+          onChanged: fields.locked ? null : onInkChanged,
+          thicknessAdjustments: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              NumericSlider(
+                label: l.latinThickness,
+                id: 'latin-thickness',
+                value: settings.latinThickness,
+                parameter: inkThicknessParameter,
+                unit: 'px',
+                onChanged: fields.edited(
+                  (value) => settings.latinThickness = value,
+                ),
+              ),
+              NumericSlider(
+                label: l.digitThickness,
+                id: 'digit-thickness',
+                value: settings.digitThickness,
+                parameter: inkThicknessParameter,
+                unit: 'px',
+                onChanged: fields.edited(
+                  (value) => settings.digitThickness = value,
+                ),
+              ),
+              mutedHint(
+                l.scriptThicknessHint,
+                const ValueKey('script-thickness-hint'),
+              ),
+              FontSpecimenPreview.fromSettings(
+                key: const ValueKey('ink-specimen-preview'),
+                settings: settings,
+                fontFile: fontFile,
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
       ], collapsible: false),
     settingsGroup('writing_rhythm', l.writingRhythm, Icons.draw_outlined, [
       Text(l.writingRhythmHint),

@@ -12,7 +12,6 @@ import 'package:handwriting_app/models/upload.dart';
 import 'package:handwriting_app/screens/workbench.dart';
 import 'package:handwriting_app/services/workspace.dart';
 import 'package:handwriting_app/theme/handwriting_theme.dart';
-import 'package:handwriting_app/widgets/ink_parameter_controls.dart';
 import 'package:handwriting_app/widgets/workbench_guide.dart';
 import 'package:handwriting_app/widgets/workbench_settings.dart';
 import 'package:image/image.dart' as img;
@@ -395,11 +394,7 @@ void main() {
                   activeSection: section,
                   onSectionChanged: (_) {},
                   onOpenSection: (_) {},
-                  inkControls: InkParameterControls(
-                    look: settings.inkLook,
-                    onChanged: (_) {},
-                    colorKey: const ValueKey('settings-ink-color'),
-                  ),
+                  onInkChanged: (_) {},
                   supportsPngBlur: true,
                   onEdited: () {},
                   onSelectFont: (_) {},

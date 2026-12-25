@@ -44,7 +44,6 @@ import '../widgets/workbench_editor.dart';
 import '../widgets/workbench_preview.dart';
 import '../widgets/zoomable_preview_page.dart' show PreviewPageImage;
 import '../widgets/workbench_layout.dart';
-import '../widgets/ink_parameter_controls.dart';
 import '../widgets/workbench_information.dart';
 import '../widgets/workbench_guide.dart';
 import '../models/settings.dart' show ScenarioPreset;
@@ -1116,11 +1115,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     activeSection: settingsSection,
     onSectionChanged: wide ? null : selectSettingsSection,
     onOpenSection: selectSettingsSection,
-    inkControls: InkParameterControls(
-      look: w.settings.inkLook,
-      onChanged: editingLocked ? null : w.editInk,
-      colorKey: const ValueKey('settings-ink-color'),
-    ),
+    onInkChanged: w.editInk,
     onEdited: w.edit,
     onLayoutDrag: livePreview.setDragging,
     layoutPreview:
