@@ -283,6 +283,37 @@ mod tests {
     use crate::{Parameters, fonts::LatinFont, render::glyph::tests::book};
 
     #[test]
+    fn script_offsets_are_independent_of_font_routing_and_glyph_cache() {
+        let book = book("李国夫手写体");
+        for latin_digits in [false, true] {
+            let mut p = Parameters {
+                latin_font: Some(LatinFont::Kalam),
+                latin_digits,
+                ..Default::default()
+            };
+            let mut plain = Glyphs::with_parameters(&book, &p).unwrap();
+            p.latin_thickness = 0.6;
+            p.digit_thickness = -0.4;
+            let mut tuned = Glyphs::with_parameters(&book, &p).unwrap();
+            let mass = |g: &Glyph| g.mask.iter().map(|a| u64::from(*a)).sum::<u64>();
+            for c in ['A', 'z', '8', '0', '中', 'Α', '+', '√'] {
+                let a = plain.glyph(c, 48.).unwrap();
+                let b = tuned.glyph(c, 48.).unwrap();
+                assert_eq!(a.advance, b.advance);
+                assert_eq!(b.mask, tuned.glyph(c, 48.).unwrap().mask);
+                if c.is_ascii_alphabetic() {
+                    assert!(mass(&b) > mass(&a));
+                    assert!(b.left < a.left && b.top < a.top);
+                } else if c.is_ascii_digit() {
+                    assert!(mass(&b) > 0 && mass(&b) < mass(&a));
+                } else {
+                    assert_eq!(a.mask, b.mask);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn greek_font_alias_keeps_the_paper_face_and_size_with_a_latin_override() {
         let book = book("李国夫手写体");
         let mut p = Parameters {

@@ -1402,6 +1402,13 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
     if p.math_pen_dynamics {
         hash.update(b"math-pen-dynamics-1");
     }
+    // The stroke edge affects optical spacing and the bounds of compound formulas.
+    if p.latin_thickness != 0. || p.digit_thickness != 0. {
+        hash.update(b"script-thickness-1");
+        for offset in [p.latin_thickness, p.digit_thickness] {
+            hash.update(((offset * 10.).round() as i8).to_le_bytes());
+        }
+    }
     if p.latin_flow > 0 {
         hash.update(b"latin-flow-1");
         hash.update([p.latin_flow]);

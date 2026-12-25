@@ -492,6 +492,40 @@ fn image_compaction_preserves_literal_protection_order_and_original_marker_data(
 }
 
 #[test]
+fn script_weight_changes_only_selected_rows_even_with_latin_flow() {
+    let mut r = request("中文\n1234\nWavy");
+    r.params.line_spacing = 52.;
+    r.params.height = Some(220);
+    r.params.background_ruled = false;
+    for flow in [0, 60] {
+        r.params.latin_flow = flow;
+        let mass = |image: &RgbaImage, y| {
+            image::imageops::crop_imm(image, 0, y, 240, 52)
+                .to_image()
+                .pixels()
+                .map(|p| u64::from(255 - p[0]))
+                .sum::<u64>()
+        };
+        let sample = |r: &RenderRequest| {
+            let image = pages(r).remove(0);
+            [16, 68, 120].map(|y| mass(&image, y))
+        };
+        r.params.latin_thickness = 0.;
+        r.params.digit_thickness = 0.;
+        let [han, digits, letters] = sample(&r);
+        r.params.latin_thickness = -0.6;
+        let thin = sample(&r);
+        assert_eq!(thin[..2], [han, digits]);
+        assert!(thin[2] > 0 && thin[2] < letters);
+        r.params.digit_thickness = 0.6;
+        let both = sample(&r);
+        assert_eq!(both[0], han);
+        assert_eq!(both[2], thin[2]);
+        assert!(both[1] > digits);
+    }
+}
+
+#[test]
 fn latin_fonts_and_scaling_leave_cjk_and_main_digits_unchanged() {
     let mut request = request("中\n1234\nWavy");
     let original = pages(&request).remove(0);

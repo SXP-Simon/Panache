@@ -72,6 +72,11 @@ pub struct Parameters {
     pub latin_digits: bool,
     #[serde(default = "default_latin_scale")]
     pub latin_font_scale: u8,
+    /// Per-character ink offsets in paper pixels, before the global ink filter.
+    #[serde(default)]
+    pub latin_thickness: f64,
+    #[serde(default)]
+    pub digit_thickness: f64,
     #[serde(default)]
     pub first_line_indent: bool,
     #[serde(default)]
@@ -155,6 +160,8 @@ impl Default for Parameters {
             latin_font: None,
             latin_digits: false,
             latin_font_scale: default_latin_scale(),
+            latin_thickness: 0.,
+            digit_thickness: 0.,
             first_line_indent: false,
             monospaced: false,
             font_size: 124.,
@@ -252,6 +259,8 @@ impl Parameters {
             ink_thickness,
             ink_softness,
             latin_font_scale,
+            latin_thickness,
+            digit_thickness,
             seed
         );
         fn boolean(f: &HashMap<String, String>, key: &str, default: bool) -> Result<bool> {
@@ -392,6 +401,7 @@ impl Parameters {
                 .map(|json| crate::fine_edit::Adjustments::parse(json))
                 .transpose()?;
         }
+        p.validate_script_thickness()?;
         if p.ink_opacity > 100 {
             return Err(Error::new(
                 "invalid_parameter",
@@ -446,7 +456,26 @@ impl Parameters {
         }
         Ok(p)
     }
+    fn validate_script_thickness(&self) -> Result<()> {
+        for (key, value) in [
+            ("latin_thickness", self.latin_thickness),
+            ("digit_thickness", self.digit_thickness),
+        ] {
+            if !(-2. ..=2.).contains(&value) || (value * 10.).fract() != 0. {
+                return Err(Error::new(
+                    "invalid_parameter",
+                    format!(
+                        "{}必须在 -2 到 2 之间，且最多保留一位小数",
+                        field_label(key)
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate(&self, width: u32, height: u32, limits: &Limits) -> Result<()> {
+        self.validate_script_thickness()?;
         if let Some(page) = self.preview_page
             && page > limits.max_pages
         {
@@ -633,6 +662,8 @@ fn field_label(key: &str) -> &str {
         "ink_opacity" => "墨色浓淡",
         "ink_thickness" => "笔画粗细",
         "ink_softness" => "边缘柔化",
+        "latin_thickness" => "英文粗细补偿",
+        "digit_thickness" => "数字粗细补偿",
         "latin_font_scale" => "英文字号比例",
         "seed" => "随机种子",
         "isUnderlined" => "横线开关",
@@ -760,6 +791,29 @@ mod tests {
             Parameters::from_form(&form).unwrap_err().code,
             "invalid_parameter"
         );
+    }
+
+    #[test]
+    fn script_offsets_are_bounded_and_keep_old_draft_keys_at_zero() {
+        let key = |p: &Parameters| crate::fine_edit::document_key("a1", p);
+        let mut p = Parameters::default();
+        let old = key(&p);
+        let mut keys = std::collections::HashSet::new();
+        for field in ["latin_thickness", "digit_thickness"] {
+            let form =
+                |value: &str| Parameters::from_form(&[(field.to_owned(), value.to_owned())].into());
+            for v in ["NaN", "inf", "-2.1", "2.1", "0.15"] {
+                assert!(form(v).is_err());
+            }
+            assert_eq!(key(&form("-0.0").unwrap()), old);
+            for v in ["-2", "0.1", "2"] {
+                let k = key(&form(v).unwrap());
+                assert_ne!(k, old);
+                assert!(keys.insert(k));
+            }
+        }
+        p.digit_thickness = f64::INFINITY;
+        assert!(p.validate(2000, 3000, &Limits::default()).is_err());
     }
 
     #[test]

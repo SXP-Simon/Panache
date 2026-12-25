@@ -115,8 +115,10 @@ pub(super) struct Glyphs<'a> {
     latin_font: Option<&'static fontdue::Font>,
     latin_digits: bool,
     latin_scale: f32,
+    latin_thickness: f64,
+    digit_thickness: f64,
     root_widths: [std::cell::OnceCell<f32>; 2],
-    cache: HashMap<(char, u32, Option<PenGesture>), Glyph>,
+    cache: HashMap<(char, u32, Option<PenGesture>, i8), Glyph>,
     unit_index: u64,
     symbol_index: u64,
     box_index: u64,
@@ -158,6 +160,8 @@ impl<'a> Glyphs<'a> {
             latin_font: None,
             latin_digits: false,
             latin_scale: 1.,
+            latin_thickness: 0.,
+            digit_thickness: 0.,
             root_widths: Default::default(),
             cache: HashMap::new(),
             unit_index: 0,
@@ -217,6 +221,8 @@ impl<'a> Glyphs<'a> {
             .map(crate::fonts::LatinFont::load)
             .transpose()?;
         glyphs.latin_digits = p.latin_digits;
+        glyphs.latin_thickness = p.latin_thickness;
+        glyphs.digit_thickness = p.digit_thickness;
         glyphs.latin_scale = f32::from(p.latin_font_scale) / 100.;
         glyphs.pen.naturalness =
             ((p.perturb_theta_sigma / 0.05 + (p.perturb_x_sigma + p.perturb_y_sigma) / 6.) / 2.)
@@ -229,7 +235,7 @@ impl<'a> Glyphs<'a> {
             return Ok(Glyph::empty(size));
         }
         let (size, uses_latin) = self.glyph_size(c, size);
-        self.glyph_at_size(c, size, uses_latin)
+        self.glyph_at_size(c, size, uses_latin, self.stroke_offset(c))
     }
     fn glyph_size(&self, c: char, size: f32) -> (f32, bool) {
         let uses_latin = c.is_ascii_alphabetic() || (self.latin_digits && c.is_ascii_digit());
@@ -240,13 +246,27 @@ impl<'a> Glyphs<'a> {
         };
         (size.clamp(1., 2048.).round(), uses_latin)
     }
-    fn glyph_at_size(&mut self, c: char, size: f32, uses_latin: bool) -> Result<Glyph> {
+    // Classify the original character, not the font that supplied its outline.
+    fn stroke_offset(&self, c: char) -> i8 {
+        let offset = if c.is_ascii_alphabetic() {
+            self.latin_thickness
+        } else if c.is_ascii_digit() {
+            self.digit_thickness
+        } else {
+            return 0;
+        };
+        (offset * 10.).round() as i8
+    }
+    fn glyph_at_size(&mut self, c: char, size: f32, uses_latin: bool, offset: i8) -> Result<Glyph> {
         let gesture = self.character_gesture(c);
-        let key = (c, size as u32, gesture);
+        let key = (c, size as u32, gesture, offset);
         if let Some(g) = self.cache.get(&key) {
             return Ok(g.clone());
         }
-        let glyph = self.draw_character(c, size, uses_latin, gesture)?;
+        let mut glyph = self.draw_character(c, size, uses_latin, gesture)?;
+        if offset != 0 {
+            glyph = Self::adjust_strokes(glyph, offset)?;
+        }
         if self.cache.len() >= 1024 || self.cache_bytes + glyph.mask.len() > 8 * 1024 * 1024 {
             self.cache.clear();
             self.cache_bytes = 0;
@@ -255,6 +275,24 @@ impl<'a> Glyphs<'a> {
         self.cache.insert(key, glyph.clone());
         Ok(glyph)
     }
+    fn adjust_strokes(mut glyph: Glyph, offset: i8) -> Result<Glyph> {
+        if offset == 0 || !glyph.ink {
+            return Ok(glyph);
+        }
+        let offset = f64::from(offset) / 10.;
+        // Rasterized glyphs are tightly cropped. Include transparent neighbors
+        // for erosion as well as dilation, keeping the baseline and advance.
+        let pad = offset.abs().ceil() as u32;
+        let (w, h) = glyph.mask.dimensions();
+        Self::check_size(w + 2 * pad, h + 2 * pad)?;
+        let mut mask = GrayImage::new(w + 2 * pad, h + 2 * pad);
+        image::imageops::replace(&mut mask, &glyph.mask, pad.into(), pad.into());
+        glyph.left -= pad as i32;
+        glyph.top -= pad as i32;
+        glyph.mask = crate::ink_effects::shape(mask, offset, 0., &crate::Cancellation::default())?;
+        Ok(Self::trim(glyph))
+    }
+
     fn trim(mut g: Glyph) -> Glyph {
         let mut bounds = (g.mask.width(), g.mask.height(), 0, 0);
         for (x, y, p) in g.mask.enumerate_pixels() {
