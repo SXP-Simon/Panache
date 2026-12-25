@@ -349,3 +349,22 @@ fn a_dot_survives_without_compensation_and_moves_with_its_wire() {
         ))
     );
 }
+
+#[test]
+fn repeated_terminals_on_adjacent_branches_are_plotted_once() {
+    for (source, expected) in [
+        (r"\draw (0,0) to[short,*-*] (2,0) to[short,*-*] (4,0);", 5),
+        (r"\draw (0,0) to[short,o-o] (2,0) to[short,o-o] (4,0);", 5),
+        (r"\draw (0,0) to[short,*-*] (2,0) node[circ]{};", 3),
+        // An intentionally doubled wire is not a repeated terminal.
+        (r"\draw (0,0) -- (2,0); \draw (0,0) -- (2,0);", 2),
+        // Identical local coordinates on separate circuits stay independent.
+        (r"\draw (0,0) to[short,*-*] (2,0);", 3),
+    ] {
+        let source = format!(r"\begin{{circuitikz}}{source}\end{{circuitikz}}");
+        let r = request(&format!("{source}\n{source}"), true);
+        let got = project(&r, opts(Mode::Hybrid));
+        assert_eq!(native(&got), expected * 2);
+        assert_eq!(strokes(&got).len(), expected * 2);
+    }
+}
