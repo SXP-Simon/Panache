@@ -401,6 +401,7 @@
   "plotInvalid": "无法读取写字机工程",
   "plotInvalidHelp": "请检查当前引擎是否支持 .wsproj，更新引擎后重试。",
   "plotCancelled": "已停止生成笔路",
+  "plotStopUnconfirmed": "未能确认停止，请检查连接后重试。",
   "plotCancelledHelp": "可以先调整设置，再更新预览。",
   "plotSizeError": "纸张宽和高都要在 10 至 1000 mm 之间",
   "plotSizeFix": "纸高随纸宽等比变化。若纸宽固定，可在工作台调整画布比例。",
