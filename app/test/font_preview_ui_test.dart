@@ -23,6 +23,7 @@ Widget workbench(
   required ValueChanged<String?> onSelect,
   required Brightness brightness,
   required Locale locale,
+  SettingsSection section = SettingsSection.layout,
 }) => MaterialApp(
   debugShowCheckedModeBanner: false,
   theme: handwritingTheme(brightness),
@@ -37,7 +38,8 @@ Widget workbench(
       background: null,
       settingsRevision: 0,
       locked: false,
-      activeSection: SettingsSection.layout,
+      activeSection: section,
+      onInkChanged: (_) {},
       onEdited: noop,
       onSelectFont: onSelect,
       onColorSelected: (_) {},
@@ -90,7 +92,7 @@ void main() {
     },
   );
 
-  testWidgets('letter and digit controls update the mixed specimen at 360px', (
+  testWidgets('only Ink groups overall, letter and digit strokes at 360px', (
     tester,
   ) async {
     FontPreviewLoader.resetForTest(overrideLoader: (_, _) async {});
@@ -101,12 +103,14 @@ void main() {
     final settings = Settings.notebook()
       ..font = '华阳手写体.ttf'
       ..latinFont = 'kalam'
-      ..latinDigits = true;
-    Future<void> show() async {
+      ..latinDigits = true
+      ..values['ink_thickness'] = '0.2';
+    Future<void> show(SettingsSection section) async {
       await tester.pumpWidget(
         workbench(
           settings,
           fonts: [settings.font!],
+          section: section,
           onSelect: (_) {},
           brightness: Brightness.light,
           locale: const Locale('zh'),
@@ -115,21 +119,30 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await show();
+    final overall = find.byKey(const ValueKey('ink-thickness'));
     final latin = find.byKey(const ValueKey('latin-thickness'));
     final digit = find.byKey(const ValueKey('digit-thickness-number'));
+    await show(SettingsSection.layout);
+    expect(find.byKey(const ValueKey('latin-font-scale')), findsOneWidget);
+    expect(latin, findsNothing);
+    expect(digit, findsNothing);
+    await show(SettingsSection.ink);
+    expect(find.byKey(const ValueKey('latin-font-scale')), findsNothing);
+    expect(tester.getCenter(overall).dy, lessThan(tester.getCenter(latin).dy));
+    expect(tester.getCenter(latin).dy, lessThan(tester.getCenter(digit).dy));
     tester.widget<Slider>(latin).onChanged!(-0.4);
     expect(settings.digitThickness, 0);
     await tester.ensureVisible(digit);
     await tester.pumpAndSettle();
     await tester.enterText(digit, '0.3');
-    await show();
+    await show(SettingsSection.ink);
     final sample = tester.widget<FontSpecimenPreview>(
       find.byType(FontSpecimenPreview),
     );
     expect(sample.latinThickness, -0.4);
     expect(sample.digitThickness, 0.3);
-    expect(settings.inkLook.thickness, 0);
+    expect(sample.overallThickness, 0.2);
+    expect(settings.inkLook.thickness, 0.2);
     expect(tester.takeException(), isNull);
   });
 

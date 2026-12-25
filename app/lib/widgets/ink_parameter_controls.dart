@@ -14,11 +14,16 @@ class InkParameterControls extends StatelessWidget {
     required this.look,
     required this.onChanged,
     required this.colorKey,
+    this.thicknessAdjustments,
   });
 
   final InkLook look;
   final ValueChanged<InkLook>? onChanged;
   final Key colorKey;
+
+  // Only the settings panel can regenerate glyphs. The quick preview
+  // works on a flattened ink layer and only offers global adjustments.
+  final Widget? thicknessAdjustments;
 
   @override
   Widget build(BuildContext context) {
@@ -41,7 +46,7 @@ class InkParameterControls extends StatelessWidget {
           (0, l.inkOpacity, 'ink-opacity', look.opacity.toDouble()),
           (1, l.inkThickness, 'ink-thickness', look.thickness),
           (2, l.inkSoftness, 'ink-softness', look.softness),
-        ])
+        ]) ...[
           NumericSlider(
             label: label,
             id: id,
@@ -57,6 +62,8 @@ class InkParameterControls extends StatelessWidget {
                     color: look.color,
                   )),
           ),
+          if (i == 1) ?thicknessAdjustments,
+        ],
       ],
     );
   }

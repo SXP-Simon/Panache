@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_localizations.dart';
+import '../models/ink_page.dart';
 import '../models/settings.dart';
 import '../models/upload.dart';
 import 'settings/ink_settings.dart';
@@ -72,7 +73,7 @@ class WorkbenchSettings extends StatelessWidget {
     this.activeSection,
     this.onSectionChanged,
     this.onOpenSection,
-    this.inkControls,
+    this.onInkChanged,
     this.supportsPngBlur = false,
   });
   final Settings settings;
@@ -106,7 +107,8 @@ class WorkbenchSettings extends StatelessWidget {
       onBrowseLocalFonts;
   final SettingsSection? activeSection;
   final ValueChanged<SettingsSection>? onSectionChanged, onOpenSection;
-  final Widget? inkControls, layoutPreview;
+  final ValueChanged<InkLook>? onInkChanged;
+  final Widget? layoutPreview;
   final bool supportsPngBlur;
 
   @override
@@ -246,7 +248,7 @@ class WorkbenchSettings extends StatelessWidget {
                         : () => openSection(SettingsSection.ink),
                   ),
                 if (show(SettingsSection.ink))
-                  ...inkSettings(l, fields, inkControls),
+                  ...inkSettings(l, fields, onInkChanged, fontFile: fontFile),
               ],
             ),
           ),
