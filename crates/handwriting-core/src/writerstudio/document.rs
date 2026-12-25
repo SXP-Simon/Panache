@@ -103,7 +103,7 @@ pub fn generate(
         selected,
         None,
         true,
-        options.mode == Mode::Hybrid,
+        Some(options.mode),
         |index, ink, paths| {
             let number = index + 1;
             let project = super::trace_page(

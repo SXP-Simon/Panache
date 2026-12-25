@@ -4099,6 +4099,7 @@ pub(crate) fn paint(
     tile: Tile,
     p: &Parameters,
     edit: Option<&Adjustment>,
+    for_plotter: bool,
     cancel: &Cancellation,
 ) -> Result<()> {
     let (base_thickness, base_softness, base_fill, base_opacity) =
@@ -4152,6 +4153,16 @@ pub(crate) fn paint(
             }
         }
     }
+    let boost = if for_plotter && edit.is_some() {
+        let strongest = ramp.map_or(opacity, |r| {
+            let peak = r.0[0][1].max(r.0[1][1]);
+            (opacity * u32::from(peak) + 50) / 100
+        });
+        crate::render::plotter::lift(p, base_thickness, thickness, strongest)
+    } else {
+        None
+    };
+    let coverage = |alpha| boost.as_ref().map_or(alpha, |lift| lift(alpha));
     if projected.is_none() && scale == 1. && angle == 0. {
         let width = paper.width() as usize;
         for (dx, dy, row) in crate::render::clipped_rows(&mask, paper.dimensions(), x, y) {
@@ -4162,7 +4173,7 @@ pub(crate) fn paint(
                 if alpha != 0 {
                     ink_effects::blend_ink(
                         Rgba::from_slice_mut(pixel),
-                        Rgba([color[0], color[1], color[2], alpha]),
+                        Rgba([color[0], color[1], color[2], coverage(alpha)]),
                     );
                 }
             }
@@ -4194,7 +4205,7 @@ pub(crate) fn paint(
             if alpha != 0 {
                 ink_effects::blend_ink(
                     &mut paper[(x, y)],
-                    Rgba([color[0], color[1], color[2], alpha]),
+                    Rgba([color[0], color[1], color[2], coverage(alpha)]),
                 );
             }
         }
@@ -4230,7 +4241,15 @@ mod tests {
             fill: [41, 106, 201, 255],
             ..Parameters::default()
         };
-        paint(&mut paper, tile(), &p, None, &Cancellation::default()).unwrap();
+        paint(
+            &mut paper,
+            tile(),
+            &p,
+            None,
+            false,
+            &Cancellation::default(),
+        )
+        .unwrap();
         for (x, y, alpha) in [(4, 4, 255), (5, 4, 127), (4, 5, 10), (5, 5, 200)] {
             assert_eq!(paper[(x, y)].0, [41, 106, 201, alpha]);
         }
@@ -4255,6 +4274,7 @@ mod tests {
             tile(),
             &p,
             Some(&edit),
+            false,
             &Cancellation::default(),
         )
         .unwrap();

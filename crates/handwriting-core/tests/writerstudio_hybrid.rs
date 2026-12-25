@@ -100,6 +100,90 @@ fn thinned_grid_text_and_wires_survive_a_dark_junction() {
 }
 
 #[test]
+fn faint_local_edits_survive_beside_opaque_ink_but_hidden_ink_stays_hidden() {
+    let mut r = request(&format!("AB\n{WIRE}"), true);
+    let (key, boxes) = fine_edit::inspect_page(&r, 1, &Cancellation::default()).unwrap();
+    for id in [
+        boxes.iter().find(|b| b.is_native_diagram).unwrap().id,
+        boxes[0].id,
+    ] {
+        let set = |r: &mut RenderRequest, opacity: u8, thickness: i8| {
+            let edit = Adjustment {
+                dx: 0,
+                dy: 0,
+                scale: 100,
+                angle: 0,
+                opacity,
+                thickness,
+                ..edit(id)
+            };
+            r.params.fine_edits = Some(Adjustments {
+                key: key.clone(),
+                glyphs: vec![edit],
+            });
+        };
+        for mode in [Mode::Hybrid, Mode::Centerline] {
+            set(&mut r, 0, 0);
+            let hidden = project(&r, opts(mode));
+            let length = |p: &Value| {
+                p["metadata"]["panache"]["pages"][0]["pen_down_mm"]
+                    .as_f64()
+                    .unwrap()
+            };
+            set(&mut r, 100, 0);
+            let original = project(&r, opts(mode));
+            let delta = length(&original) - length(&hidden);
+            assert!(delta > 2.);
+            for (opacity, thickness) in [(20, 0), (35, 0), (100, -20), (35, -20)] {
+                set(&mut r, opacity, thickness);
+                let faded = project(&r, opts(mode));
+                assert!(length(&faded) > length(&hidden) + delta * 0.8);
+                assert_eq!(native(&faded), native(&original));
+            }
+        }
+    }
+}
+
+#[test]
+fn fading_still_respects_erased_areas_and_rounded_zero() {
+    use fine_edit::OpacityRamp;
+    let mut r = request(WIRE, true);
+    let c = Cancellation::default();
+    let (key, boxes) = fine_edit::inspect_page(&r, 1, &c).unwrap();
+    let id = boxes[0].id;
+    for (opacity, ramp, global, blank) in [
+        (100, Some(OpacityRamp([[0, 0], [100, 0]])), 100, true),
+        (1, None, 1, true),
+        (100, Some(OpacityRamp([[0, 20], [100, 35]])), 100, false),
+    ] {
+        r.params.ink_opacity = global;
+        r.params.fine_edits = Some(Adjustments {
+            key: key.clone(),
+            glyphs: vec![Adjustment {
+                dx: 0,
+                dy: 0,
+                scale: 100,
+                angle: 0,
+                opacity,
+                opacity_ramp: ramp,
+                ..edit(id)
+            }],
+        });
+        for mode in [Mode::Centerline, Mode::Hybrid] {
+            let result = writerstudio::generate(&r, opts(mode), &c, |_| Ok(()));
+            if blank {
+                assert_eq!(
+                    result.err().expect("fully transparent").code,
+                    "writerstudio_blank"
+                );
+            } else {
+                assert!(result.unwrap().pages()[0].travel_mm() > 40.);
+            }
+        }
+    }
+}
+
+#[test]
 fn an_all_native_page_needs_neither_raster_ink_nor_extra_passes() {
     for fine in [false, true] {
         let r = request(WIRE, fine);

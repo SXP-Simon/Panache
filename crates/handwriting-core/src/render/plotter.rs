@@ -26,6 +26,29 @@ pub(crate) fn trace_peak(p: &Parameters) -> u8 {
     }
 }
 
+// Local fading can place an entire character below a dark neighbour's
+// cutoff. Lift only its sampled non-zero pixels up to the tracing threshold.
+// A ramp keeps its relative fade and erased areas always remain blank.
+pub(crate) fn lift(
+    p: &Parameters,
+    base_thickness: f64,
+    thickness: f64,
+    opacity: u32,
+) -> Option<impl Fn(u8) -> u8> {
+    let base = retained(255, base_thickness);
+    let local = retained(255, thickness).min(base);
+    let cap = trace_peak(p).div_ceil(3);
+    let gain = u32::from(base) * 100;
+    let weight = u32::from(local) * opacity;
+    (weight > 0 && weight < gain).then_some(move |alpha| {
+        if alpha < cap {
+            ((u32::from(alpha) * gain + weight / 2) / weight).min(u32::from(cap)) as u8
+        } else {
+            alpha
+        }
+    })
+}
+
 pub(crate) fn enabled(p: &Parameters) -> bool {
     p.fill[3] != 0
         && (!(p.ink_layers || p.fine_edit)
@@ -141,18 +164,20 @@ impl Lines {
         let Some(mut ink) = tile.native.take() else {
             return Ok(false);
         };
+        let thickness = p.ink_thickness + edit.map_or(0., |e| f64::from(e.thickness) / 10.);
+        let opacity = edit.map_or(100, |e| u16::from(e.opacity));
+        let soft = p.ink_softness + edit.map_or(0., |e| f64::from(e.softness) / 10.);
         if ink.is_empty()
-            || !tile
-                .mask
-                .as_raw()
-                .iter()
-                .any(|&a| ink_effects::layer_alpha(retained(a, p.ink_thickness), p) > 0)
-            || edit.is_some_and(|e| {
-                e.warp.is_some()
-                    || e.hides_ink()
-                    || e.opacity != 100
-                    || e.opacity_ramp.is_some()
-                    || e.thickness < 0
+            || (soft > 0. && (thickness < 0. || opacity < 100))
+            || edit.is_some_and(|e| e.warp.is_some() || e.hides_ink() || e.opacity_ramp.is_some())
+            || !tile.mask.as_raw().iter().any(|&a| {
+                // Match both integer alpha multipliers in fine_edit::paint.
+                let sample = if thickness < 0. {
+                    retained(a, thickness)
+                } else {
+                    a
+                };
+                u16::from(ink_effects::layer_alpha(sample, p)) * opacity >= 50
             })
         {
             return Ok(false);
