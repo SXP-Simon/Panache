@@ -429,3 +429,38 @@ fn saved_diagrams_keep_their_original_shafts() {
     });
     assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine30);
 }
+
+#[test]
+fn turned_native_junctions_follow_their_wires_and_basis() {
+    // Diagram labels currently accept inline math. Exercise the geometry
+    // directly with a real circuit, without extending the label grammar.
+    let source = r"\begin{circuitikz}\draw (0,0) to[short,*-*] (1,0);\end{circuitikz}";
+    let circuit = Node::Circuit(text::circuit::parse(source).unwrap());
+    let mut glyphs = Glyphs::new(&FONT);
+    glyphs.record_native(true);
+    let factor = TURN_SAMPLES as f32;
+    let large = glyphs
+        .math_sequence_at(&[circuit], 30. * factor, 1)
+        .unwrap();
+    let layer = large.native.as_ref().unwrap();
+    let radius = (layer.dots[0][1].0 - layer.dots[0][0].0) / factor;
+    for angle in [-0.57_f32, 0.71] {
+        let glyph = turned(large.clone(), angle).unwrap();
+        let layer = glyph.native.unwrap();
+        assert_eq!(layer.dots.len(), 2);
+        let wire = &layer.paths[0];
+        let (sin, cos) = angle.sin_cos();
+        for ([center, u, v], endpoint) in layer
+            .dots
+            .iter()
+            .zip([wire.first().unwrap(), wire.last().unwrap()])
+        {
+            assert!((center.0 - endpoint.0).hypot(center.1 - endpoint.1) < 0.5);
+            assert!(sample_coverage(&glyph.mask, center.0.into(), center.1.into()) > 0);
+            for (p, dx, dy) in [(u, cos, -sin), (v, sin, cos)] {
+                assert!((p.0 - center.0 - radius * dx).abs() < 1e-4);
+                assert!((p.1 - center.1 - radius * dy).abs() < 1e-4);
+            }
+        }
+    }
+}

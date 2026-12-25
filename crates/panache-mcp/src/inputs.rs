@@ -623,3 +623,48 @@ mod seed_schema_tests {
         assert_eq!(omitted.font_size, 34);
     }
 }
+
+fn default_pen_mm() -> f64 {
+    handwriting_core::writerstudio::Pen::default().diameter_mm
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PlotterFormat {
+    #[default]
+    Wsproj,
+    Svg,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WriterStudio {
+    pub draft_id: String,
+    /// Omit for latest.
+    pub revision: Option<u32>,
+    /// Default 1, or all sections with all_pages.
+    #[schemars(range(min = 1))]
+    pub section: Option<u32>,
+    /// Within section, default 1. Omit with all_pages.
+    #[schemars(range(min = 1))]
+    pub page: Option<usize>,
+    #[serde(default)]
+    pub all_pages: bool,
+    /// Project file (.wsproj, default) or 1:1 physical-millimetre single-line vector page (.svg, one page per call) for inserting into an existing WriterStudio document or other pen plotters.
+    #[serde(default)]
+    pub format: PlotterFormat,
+    /// Full sheet width including margins. Height scales to match.
+    #[schemars(range(min = 10, max = 1000))]
+    pub width_mm: f64,
+    /// Measured pen line width.
+    #[serde(default = "default_pen_mm")]
+    #[schemars(range(min = 0.1, max = 2))]
+    pub pen_mm: f64,
+    #[serde(default)]
+    pub mode: handwriting_core::writerstudio::Mode,
+    #[serde(default)]
+    pub compensation: handwriting_core::writerstudio::Compensation,
+    /// Embed files up to 512 KiB.
+    #[serde(default)]
+    pub include_file: bool,
+}

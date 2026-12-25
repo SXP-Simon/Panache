@@ -3,7 +3,7 @@ pub(crate) use handwriting_core::export_blur;
 pub(crate) mod font_samples;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use handwriting_core::{Cancellation, FontBook, Limits, RenderRequest, export};
+use handwriting_core::{Cancellation, FontBook, Limits, RenderRequest, export, writerstudio};
 use std::{collections::HashMap, fs, io::Write, path::PathBuf, sync::Arc};
 
 use crate::{
@@ -334,6 +334,44 @@ impl Engine {
             )
         })
     }
+    pub fn plotter_book(
+        &mut self,
+        draft: &Snapshot<'_>,
+        sections: Vec<Section>,
+        options: writerstudio::Options,
+        cancel: &Cancellation,
+        mut on_page: impl FnMut(u32, usize),
+    ) -> Result<writerstudio::Book> {
+        ensure!(
+            draft.paper.as_ref().is_none_or(|p| p.projection.is_none()),
+            "请先换成平面纸张，拍照透视不能直接换算为写字机坐标。"
+        );
+        let mut background = draft.background()?;
+        let mut book: Option<writerstudio::Book> = None;
+        for section in sections {
+            cancel.check()?;
+            let number = section.number;
+            let (_, edits) = draft.edits(&section)?;
+            // Keep the original layout key. Only the plotter renderer hides the paper.
+            let mut request = self.request(draft, section, background.take(), edits)?;
+            if let Some(previous) = &book {
+                request.limits.max_pages -= previous.pages().len();
+            }
+            let part = writerstudio::generate(&request, options, cancel, |page| {
+                on_page(number, options.page.unwrap_or(page));
+                Ok(())
+            })
+            .with_context(|| format!("第 {number} 节"))?;
+            if let Some(previous) = &mut book {
+                previous.append(part)?;
+            } else {
+                book = Some(part);
+            }
+            background = request.background.take();
+        }
+        book.context("找不到指定节")
+    }
+
     pub fn page_count(
         &mut self,
         draft: &Snapshot<'_>,

@@ -60,7 +60,7 @@ impl Glyphs<'_> {
                 } else {
                     let large = measures.label_size * TURN_SAMPLES as f32;
                     turned(
-                        &self.math_sequence_at(&label.body, large, depth + 1)?,
+                        self.math_sequence_at(&label.body, large, depth + 1)?,
                         tag.angle,
                     )?
                 };
@@ -321,7 +321,7 @@ fn tail_strokes(tail: Tail, path: &Route, m: &Measures, strokes: &mut Vec<Stroke
 }
 
 /// Turn oversampled writing counterclockwise by `angle` and return it at its final size.
-fn turned(large: &Glyph, angle: f32) -> Result<Glyph> {
+fn turned(large: Glyph, angle: f32) -> Result<Glyph> {
     let samples = TURN_SAMPLES as f32;
     let (sin, cos) = angle.sin_cos();
     let (w, h) = (
@@ -332,21 +332,38 @@ fn turned(large: &Glyph, angle: f32) -> Result<Glyph> {
     let height = (w * sin.abs() + h * cos.abs()).ceil() as u32 + 2;
     Glyphs::check_size(width, height)?;
     let middle = (width as f32 / 2., height as f32 / 2.);
-    let mask = GrayImage::from_fn(width, height, |x, y| {
-        let mut sum = 0u32;
-        for j in 0..TURN_SAMPLES {
-            for i in 0..TURN_SAMPLES {
-                let dx = x as f32 + (i as f32 + 0.5) / samples - middle.0;
-                let dy = y as f32 + (j as f32 + 0.5) / samples - middle.1;
-                let sx = (dx * cos - dy * sin + w / 2.) * samples - 0.5;
-                let sy = (dx * sin + dy * cos + h / 2.) * samples - 0.5;
-                sum += u32::from(sample_coverage(&large.mask, sx.into(), sy.into()));
+    let turn = |source: &GrayImage| {
+        GrayImage::from_fn(width, height, |x, y| {
+            let mut sum = 0u32;
+            for j in 0..TURN_SAMPLES {
+                for i in 0..TURN_SAMPLES {
+                    let dx = x as f32 + (i as f32 + 0.5) / samples - middle.0;
+                    let dy = y as f32 + (j as f32 + 0.5) / samples - middle.1;
+                    let sx = (dx * cos - dy * sin + w / 2.) * samples - 0.5;
+                    let sy = (dx * sin + dy * cos + h / 2.) * samples - 0.5;
+                    sum += u32::from(sample_coverage(source, sx.into(), sy.into()));
+                }
             }
-        }
-        Luma([(sum / (TURN_SAMPLES * TURN_SAMPLES)) as u8])
-    });
+            Luma([(sum / (TURN_SAMPLES * TURN_SAMPLES)) as u8])
+        })
+    };
+    let mut native = large.native;
+    if let Some(layer) = &mut native {
+        // Forward map of the exact inverse raster transform above. Keep
+        // slanted labels attached to the same shaft and on the same side.
+        layer.map(|(x, y)| {
+            let dx = (x + 0.5) / samples - w / 2.;
+            let dy = (y + 0.5) / samples - h / 2.;
+            (
+                dx * cos + dy * sin + middle.0 - 0.5,
+                dy * cos - dx * sin + middle.1 - 0.5,
+            )
+        });
+        layer.residual = layer.residual.as_ref().map(turn);
+    }
     Ok(Glyphs::trim(Glyph {
-        mask,
+        native,
+        mask: turn(&large.mask),
         advance: width as f32,
         left: 0,
         top: 0,

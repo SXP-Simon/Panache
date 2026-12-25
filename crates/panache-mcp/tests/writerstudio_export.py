@@ -1,0 +1,232 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["mcp>=1.12,<2"]
+# ///
+"""Check real WriterStudio projects, receipts and publication through MCP stdio."""
+import argparse
+import asyncio
+import base64
+import json
+import math
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from mcp_client import call, isolated_session, open_db
+
+TOOL = "export_writerstudio"
+EXPERIMENT = """伏安法测电阻
+电压表并联。
+电流表串联。
+调节变阻器。
+稳定后读数。
+记录电压 U，
+电流 I。
+断开开关。
+
+| U | I |
+| --- | --- |
+| 2.0 | 0.2 |
+
+R = 10 Ω"""
+
+
+def manuscript(home):
+    with open_db(home) as db:
+        return [db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+                for table in ("drafts", "sections", "settings", "glyph_edits",
+                              "review_observations", "rsi_exports")]
+
+
+async def export(client, key, sources, **options):
+    progress = []
+
+    async def report(value, total, message=None):
+        progress.append(value)
+
+    args = {**key, "width_mm": 148, "include_file": True, **options}
+    result = await client.call_tool(TOOL, args, progress_callback=report)
+    assert not result.isError, result.content[0]
+    meta = result.structuredContent
+    assert meta["draft_id"] == key["draft_id"] and meta["format"] == "wsproj"
+    assert meta["pages"] == len(sources) and progress == list(range(1, len(sources) + 1))
+    assert meta["source_pages"] == [{"section": s, "page": p} for s, p in sources]
+    if not args.get("all_pages"):
+        assert (meta["section"], meta["page"]) == sources[0]
+    if "revision" in args:
+        assert meta["revision"] == args["revision"]
+    path = Path(meta["path"])
+    raw = path.read_bytes()
+    assert path.suffix == ".wsproj" and meta["export_id"] in path.name
+    resources = [item.resource for item in result.content if item.type == "resource"]
+    if args["include_file"]:
+        assert meta["file_transfer"] == {"status": "included", "max_bytes": 512 * 1024}
+        assert len(resources) == 1 and resources[0].mimeType == "application/json"
+        assert base64.b64decode(resources[0].blob, validate=True) == raw
+    else:
+        assert not resources and "file_transfer" not in meta
+    data = json.loads(raw)
+    assert data["format"] == "writerstudio-project" and "machine" not in data
+    assert all(word in meta["notice"] for word in ("未连接设备", "使用上次使用的参数", "起点标记", "轴向"))
+    doc, stats = data["doc"], data["metadata"]["panache"]
+    assert stats["mode"] == meta["requested_mode"] == args.get("mode", "hybrid")
+    assert stats["pen_mm"] == meta["pen_mm"] == args.get("pen_mm", 0.35)
+    assert stats["compensation"] == meta["compensation"] == args.get("compensation", "off")
+    assert meta["mode"] == ("hybrid" if meta["native_strokes"] else "estimated_centerlines")
+    sheets = [doc] if len(sources) == 1 else doc["pages"]
+    assert len(sheets) == len(stats["pages"]) == len(sources)
+    for field in ("strokes", "native_strokes", "extra_strokes", "pen_down_mm"):
+        assert math.isclose(meta[field], sum(p[field] for p in stats["pages"]))
+    for i, (sheet, row) in enumerate(zip(sheets, stats["pages"], strict=True), 1):
+        assert row["page"] == args.get("page", i)
+        assert sheet["page"]["width"] == meta["width_mm"] == 148
+        assert sheet["page"]["height"] == meta["height_mm"] == 210
+        strokes = [s for obj in sheet["objects"] for s in obj["strokes"]]
+        assert len(strokes) == row["strokes"] > 0
+        length = sum(math.dist(a, b) for stroke in strokes
+                     for a, b in zip(stroke["pts"], stroke["pts"][1:]))
+        assert math.isclose(length, row["pen_down_mm"])
+    return meta, [sheet["objects"] for sheet in sheets]
+
+
+async def check_draft(client, home):
+    schema = next(t.inputSchema for t in (await client.list_tools()).tools if t.name == TOOL)
+    assert set(schema["required"]) == {"draft_id", "width_mm"}
+    defaults = {
+        "all_pages": False,
+        "format": "wsproj",
+        "mode": "hybrid",
+        "compensation": "off",
+        "pen_mm": 0.35,
+    }
+    assert all(schema["properties"][k]["default"] == v for k, v in defaults.items())
+    saved = (await call(client, "save_section", markdown="甲",
+                        style={"seed": 23, "font": "李国夫手写体.ttf", "font_size": 64,
+                               "hand_drawn_tables": True})).structuredContent
+    key = {"draft_id": saved["draft_id"]}
+    await call(client, "tune_handwriting", **key, expected_revision=1,
+               changes={"width": 740, "height": 1050, "left_margin": 90,
+                        "top_margin": 90, "line_spacing": 110, "paper": "ruled",
+                        "strikethrough_probability": 0})
+    for invalid in ({"width_mm": 0}, {"width_mm": 1000}, {"page": 0}, {"page": 2},
+                    {"section": 0}, {"section": 2, "all_pages": True}, {"revision": 3},
+                    {"all_pages": True, "page": 1}, {"all_pages": True, "format": "svg"},
+                    {"format": "dxf"}, {"pen_mm": 0.09}, {"pen_mm": 2.1},
+                    {"mode": "outline"}, {"compensation": "on"}, {"rsi_task_id": "unused"},
+                    {"machine": {}}):
+        assert (await client.call_tool(TOOL, {**key, "width_mm": 148, **invalid})).isError, invalid
+
+    async def single(revision):
+        meta, [objects] = await export(client, key, [(1, 1)], revision=revision)
+        assert meta["mode"] == "estimated_centerlines" and meta["extra_strokes"] == 0
+        pts = [p for obj in objects for s in obj["strokes"] for p in s["pts"]]
+        # The ruled paper must leave no paths outside the single character.
+        assert all(0 < x < 70 and 140 < y < 210 for x, y in pts)
+        return pts, objects
+
+    before, _ = await single(2)
+    glyph = (await call(client, "preview_handwriting", **key,
+                        view="layout")).structuredContent["glyphs"][0]
+    await call(client, "adjust_glyphs", **key, ids=[glyph["id"]], section=1, page=1,
+               expected_revision=2, dx=50, dy=20)
+    moved, first = await single(3)
+    assert abs(min(x for x, _ in moved) - min(x for x, _ in before) - 10) < 0.5
+    assert abs(min(y for _, y in moved) - min(y for _, y in before) + 4) < 0.5
+    assert before == (await single(2))[0]
+    plan = (await call(client, "plan_cleanup", **key)).structuredContent
+    assert plan["plan_id"] is None and len(plan["entries"]) == 3
+    assert all(entry["class"] == "delivered_report_only" for entry in plan["entries"])
+
+    await call(client, "save_section", **key, expected_revision=3, markdown=EXPERIMENT)
+    original = manuscript(home)
+    sources = [(1, 1), (2, 1), (2, 2)]
+    whole, pages = await export(client, key, sources, all_pages=True)
+    assert whole["revision"] == 4 and pages[0] == first
+    assert (await single(4))[1] == first
+    _, section = await export(client, key, sources[1:], section=2, all_pages=True)
+    assert pages[1:] == section
+    _, [second] = await export(client, key, [(2, 1)], section=2)
+    assert second == section[0]
+    selected = dict(section=2, page=2)
+    table, [hybrid] = await export(client, key, [(2, 2)], **selected)
+    assert hybrid == pages[2] and 0 < table["native_strokes"] < table["strokes"]
+    svg_res = await call(client, TOOL, **key, width_mm=148, **selected, format="svg", include_file=True)
+    svg_meta = svg_res.structuredContent
+    assert svg_meta["format"] == "svg" and svg_meta["pages"] == 1
+    assert svg_meta["path"].endswith(".svg") and svg_meta["strokes"] == table["strokes"]
+    svg_raw = Path(svg_meta["path"]).read_bytes()
+    svg_resources = [item.resource for item in svg_res.content if item.type == "resource"]
+    assert len(svg_resources) == 1 and svg_resources[0].mimeType == "image/svg+xml"
+    assert base64.b64decode(svg_resources[0].blob, validate=True) == svg_raw
+    svg_text = svg_raw.decode("utf-8")
+    assert 'width="148mm" height="210mm" viewBox="0 0 148 210"' in svg_text
+    svg_plan = (await call(client, "plan_cleanup", **key)).structuredContent
+    assert any(e["id"] == svg_meta["export_id"] and e["format"] == "svg"
+               and e["class"] == "delivered_report_only" for e in svg_plan["entries"])
+    plain, [traced] = await export(client, key, [(2, 2)], **selected, mode="centerline",
+                                   include_file=False)
+    assert plain["native_strokes"] == 0 and traced != hybrid
+    for level in ("light", "full"):
+        extra, _ = await export(client, key, [(2, 2)], **selected, compensation=level, pen_mm=0.27)
+        assert extra["native_strokes"] == table["native_strokes"]
+        assert extra["strokes"] - table["strokes"] == extra["extra_strokes"] > 0
+        assert extra["pen_down_mm"] > table["pen_down_mm"]
+    assert manuscript(home) == original
+
+    # A blank final section must not publish the preceding, otherwise valid pages.
+    await call(client, "save_section", **key, expected_revision=4, markdown="空")
+    glyph = (await call(client, "preview_handwriting", **key, section=3,
+                        view="layout")).structuredContent["glyphs"][0]
+    await call(client, "adjust_glyphs", **key, ids=[glyph["id"]], section=3, page=1,
+               expected_revision=5, opacity=0)
+    plan = (await call(client, "plan_cleanup", **key)).structuredContent
+    failed = await client.call_tool(TOOL, {**key, "width_mm": 148, "all_pages": True})
+    assert failed.isError and "writerstudio_blank" in failed.content[0].text
+    assert (await call(client, "plan_cleanup", **key)).structuredContent == plan
+    replay, _ = await export(client, key, sources, all_pages=True, revision=4)
+    assert Path(whole["path"]).read_bytes() == Path(replay["path"]).read_bytes()
+
+
+async def check_limits(client):
+    # Each line fills a small sheet. Each section fits, but 100 + 101 exceeds the draft limit.
+    saved = (await call(client, "save_section", markdown="\n".join(["实验记录"] * 100),
+                        style={"font": "李国夫手写体.ttf", "font_size": 36, "seed": 23})).structuredContent
+    key = {"draft_id": saved["draft_id"]}
+    await call(client, "tune_handwriting", **key, expected_revision=1,
+               changes={"width": 286, "height": 100, "line_spacing": 58, "line_spacing_sigma": 0,
+                        "left_margin": 10, "right_margin": 10, "top_margin": 10, "bottom_margin": 10})
+    await call(client, "save_section", **key, expected_revision=2, markdown="\n".join(["甲"] * 101))
+    args = dict(**key, width_mm=148, all_pages=True, include_file=True)
+    large = await call(client, TOOL, **args, section=1, compensation="full")
+    meta = large.structuredContent
+    assert meta["pages"] == 100 and meta["file_transfer"]["status"] == "too_large"
+    assert Path(meta["path"]).stat().st_size > 512 * 1024
+    assert not any(item.type == "resource" for item in large.content)
+    failed = await client.call_tool(TOOL, args)
+    assert failed.isError and "page_limit" in failed.content[0].text
+    plan = (await call(client, "plan_cleanup", **key)).structuredContent
+    assert [entry["id"] for entry in plan["entries"]] == [meta["export_id"]]
+
+
+async def run(binary):
+    root = Path(__file__).resolve().parents[3]
+    os.environ["PANACHE_MARKDOWN_WORKER"] = str(root / "app/web/prepare-text-worker.js")
+    os.environ["PANACHE_FONT_DIR"] = str(root / "assets/font_assets")
+    with TemporaryDirectory() as home:
+        async with isolated_session(binary, Path(home)) as (client, _):
+            await check_draft(client, Path(home))
+            await check_limits(client)
+            photo = await call(client, "save_section", markdown="纸面透视",
+                               paper_path=str(Path(__file__).resolve().parent / "fixtures/ruled.png"),
+                               paper_guides=[{"row": 0, "left": [75, 100], "right": [320, 84]},
+                                             {"row": 6, "left": [30, 395], "right": [377, 374]}])
+            failed = await client.call_tool(TOOL, {"draft_id": photo.structuredContent["draft_id"],
+                                                   "width_mm": 148, "all_pages": True})
+            assert failed.isError and "透视" in failed.content[0].text
+            print("WriterStudio sections, pages, edits, replay, paths, limits and delivery OK")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    asyncio.run(run(parser.parse_args().binary.resolve(strict=True)))

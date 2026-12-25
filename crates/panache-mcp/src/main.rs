@@ -15,6 +15,7 @@ mod rsi;
 mod save;
 mod storage;
 mod tuning;
+mod writerstudio;
 
 use anyhow::{Context, Result, ensure};
 use drafts::Drafts;
@@ -222,6 +223,18 @@ fn tool_result(out: Result<CallToolResult>) -> CallToolResult {
     out.unwrap_or_else(|error| {
         CallToolResult::error(vec![ContentBlock::text(format!("{error:#}"))])
     })
+}
+
+fn export_progress(ctx: &RequestContext<RoleServer>) -> impl Fn(usize) + use<> {
+    let progress_token = ctx.meta.get_progress_token();
+    let peer = ctx.peer.clone();
+    move |pages| {
+        if let Some(token) = &progress_token {
+            let update = rmcp::model::ProgressNotificationParam::new(token.clone(), pages as f64)
+                .with_message(format!("{pages} pages rendered"));
+            let _ = tokio::runtime::Handle::current().block_on(peer.notify_progress(update));
+        }
+    }
 }
 
 struct CancelOnDrop(Cancellation);
@@ -890,6 +903,23 @@ impl Panache {
     }
 
     #[tool(
+        description = "Export a page or all_pages to a local WriterStudio .wsproj, or one page with format=\"svg\" to a 1:1 physical-millimetre single-line SVG for inserting into an existing WriterStudio page or other pen plotters. Hybrid retains native paths and estimates other centerlines. No paper, fonts or machine control. Check pen width, dots and travel before use. Pressure and stroke order are approximate."
+    )]
+    async fn export_writerstudio(
+        &self,
+        Parameters(input): Parameters<WriterStudio>,
+        ctx: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let progress = export_progress(&ctx);
+        tool_result(
+            self.render(ctx, move |state, engine, cancel| {
+                writerstudio::export(state, engine, cancel, input, progress)
+            })
+            .await,
+        )
+    }
+
+    #[tool(
         description = "Export a revision in section order as PDF (default, includes paper) or ZIP of PNGs. For print-and-report, return the path, page count, review.unreviewed_pages and any pixel mismatch or comparison limitation in the receipt. To look up a listed page use read_section(view=review); only a requested new check needs preview_handwriting(view=review) at the exported revision. ZIP supports uniform export_blur_px or directional export_blur_gradient as shown in preview_handwriting. For transparent PNGs set style.transparent_background=true on creation (or tune transparent_background on an existing draft), then export ZIP. For clients that can receive embedded files, request include_file. An embedded resource URI is not a user-visible download URL. The returned path is local to the computer running Panache. With only this path, tell the user in their language: 'On the computer running Panache, open this file: <path>'. Put the path in inline code, never in a download link. If the chat host confirms a visible attachment, point to that attachment instead; if its receipt gives a download URL, include that exact URL in the final reply."
     )]
     async fn export_handwriting(
@@ -897,8 +927,7 @@ impl Panache {
         Parameters(input): Parameters<Export>,
         ctx: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        let progress_token = ctx.meta.get_progress_token();
-        let peer = ctx.peer.clone();
+        let progress = export_progress(&ctx);
         let result = self.render(ctx, move |state, engine, cancel| {
             let format = input.format.unwrap_or_default();
             let finish = engine::export_blur::finish(input.export_blur_px, input.export_blur_gradient)?;
@@ -963,11 +992,7 @@ impl Panache {
                         }
                         None => unreviewed.push(json!({"section":section,"page":page})),
                     }
-                    if let Some(token) = &progress_token {
-                        let update = rmcp::model::ProgressNotificationParam::new(token.clone(), pages as f64)
-                            .with_message(format!("{pages} pages rendered"));
-                        let _ = tokio::runtime::Handle::current().block_on(peer.notify_progress(update));
-                    }
+                    progress(pages);
                 })?;
                 let delivery = input.rsi_task_id.as_deref().map(|task_id| storage::RsiDelivery {
                     task_id,

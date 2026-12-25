@@ -79,6 +79,12 @@ Rust 的 `handwriting-core::generation` 统一编排渲染、逐页 PNG 编码�
 
 连接探测也使用独立代次，旧服务的迟到响应不能覆盖新连接。生成期间不替换 API。关闭工作区会关闭客户端并释放图片、上传文件和导出字节引用。预览保留上一份成功结果，新的生成失败或取消时仍可查看。
 
+写字机导出通过 `Workspace.generateWriterStudio` 复用普通导出的正文、底纸、字体和微调。能力来自当前引擎的 `capabilities.writerstudio`，重连时先清空。任务调度、进度和取消由 `GenerationViewModel` 统一管理。单独的交付回调接收工程字节，不覆盖常规预览、PDF 或 ZIP。
+
+笔路预览使用 `writerStudioRevision` 和提交时的正文校验有效性。只改变墨色、笔画粗细或局部微调时，常规排版可以复用，写字机工程仍需重新生成。切换引擎、字体、背景后也要丢弃旧结果。联调命令见 [WriterStudio 接入说明](writerstudio.md)。
+
+写字机预览从 `models/writerstudio_project.dart` 读取原始工程、核对笔宽和页号、验证静态对象和路径，再换算为左上原点的毫米坐标。`widgets/writerstudio_preview.dart` 仅为当前页构造落笔、空程两条绘图路径。翻页、平移、放大和查看空程均在本地完成，不会改写保存的文件。大文件通过 Flutter `compute` 解析，在支持 isolate 的平台上可避免占用界面线程。
+
 ## 引擎各入口的职责
 
 HTTP 请求先由 `crates/handwriting-server/src/access.rs` 检查来源、凭据与请求频率。`render_job.rs` 处理生成请求，队列状态由 `tasks.rs` 持有。移动端在 `handwriting-bridge/src/api.rs` 暴露 C ABI，后台生成、取消检查和成品发布集中在 `api/worker.rs`。

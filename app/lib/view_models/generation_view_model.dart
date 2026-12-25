@@ -63,6 +63,7 @@ class GenerationViewModel extends ChangeNotifier {
     Future<void> Function()? onSubmitted,
     VoidCallback? onRateLimited,
     bool Function()? acceptPreview,
+    ValueChanged<Uint8List>? deliverExport,
     int? samplePage,
   }) async {
     if (!available) return false;
@@ -123,8 +124,13 @@ class GenerationViewModel extends ChangeNotifier {
       } else {
         final bytes = await engine.export(submittedId);
         if (!current()) return false;
-        exportBytes = bytes;
-        exportExtension = pdf ? 'pdf' : 'zip';
+        if (deliverExport == null) {
+          exportBytes = bytes;
+          exportExtension = pdf ? 'pdf' : 'zip';
+        } else {
+          // A dialog can own the download without replacing the main export.
+          deliverExport(bytes);
+        }
       }
       progress = 100;
       succeeded = true;

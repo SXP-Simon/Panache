@@ -22,7 +22,12 @@ impl Server {
             }
             t.task_status = "processing".into();
             t.task_stage = "rendering".into();
-            t.task_message = "正在生成手写图像".into();
+            t.task_message = if request.params.writerstudio.is_some() {
+                "正在生成写字机笔路"
+            } else {
+                "正在生成手写图像"
+            }
+            .into();
             t.task_progress = 5;
         })?;
         let format = ResultFormat::for_params(&request.params);
@@ -160,6 +165,7 @@ impl Server {
 
 #[derive(Clone, Copy)]
 enum ResultFormat {
+    WriterStudio,
     Pdf,
     Zip,
     Png,
@@ -169,7 +175,9 @@ enum ResultFormat {
 
 impl ResultFormat {
     fn for_params(params: &Parameters) -> Self {
-        if params.pdf_save {
+        if params.writerstudio.is_some() {
+            Self::WriterStudio
+        } else if params.pdf_save {
             Self::Pdf
         } else if !params.preview {
             Self::Zip
@@ -184,6 +192,7 @@ impl ResultFormat {
 
     fn file_type(self) -> (&'static str, &'static str) {
         match self {
+            Self::WriterStudio => ("wsproj", "application/octet-stream"),
             Self::Pdf => ("pdf", "application/pdf"),
             Self::Zip => ("zip", "application/zip"),
             Self::Png => ("png", "image/png"),
@@ -193,6 +202,7 @@ impl ResultFormat {
 
     fn attachment(self) -> Option<&'static str> {
         match self {
+            Self::WriterStudio => Some("panache.wsproj"),
             Self::Pdf => Some("images.pdf"),
             Self::Zip => Some("images.zip"),
             _ => None,
@@ -207,6 +217,9 @@ impl ResultFormat {
         progress: impl FnMut(Event) -> Result<()>,
     ) -> Result<()> {
         match self {
+            Self::WriterStudio => {
+                generation::generate(request, token, Output::WriterStudio(output), progress)
+            }
             Self::Pdf => generation::generate(request, token, Output::Pdf(output), progress),
             Self::Zip => generation::generate(request, token, Output::Zip(output), progress),
             Self::Png => generation::generate(

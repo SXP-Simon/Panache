@@ -14,6 +14,7 @@ pub enum Output<'a> {
     InkLayers(&'a mut dyn FnMut(usize, EncodedInkPage) -> Result<()>),
     Pdf(&'a mut dyn Write),
     Zip(&'a mut dyn WriteSeek),
+    WriterStudio(&'a mut dyn Write),
 }
 
 /// Rust callers constructing legacy page packets can set `camera_exif: None`.
@@ -45,6 +46,18 @@ pub fn generate(
     cancel.check()?;
     progress(Event::Rendering)?;
     cancel.check()?;
+    if let Output::WriterStudio(writer) = output {
+        let options = request
+            .params
+            .writerstudio
+            .ok_or_else(|| Error::new("invalid_parameter", "缺少写字机参数"))?;
+        let book = crate::writerstudio::generate(request, options, cancel, |n| {
+            progress(Event::PageReady(n))
+        })?;
+        progress(Event::Exporting)?;
+        book.write(writer, cancel)?;
+        return cancel.check();
+    }
     let mut cameras = Vec::with_capacity(1 + request.extra_backgrounds.len());
     cameras.push(export::CameraMetadata::from_paper(
         request.background.as_deref(),
@@ -66,6 +79,7 @@ pub fn generate(
     let target = request.params.preview_page;
     let stop_after = target.unwrap_or(usize::MAX);
     match output {
+        Output::WriterStudio(_) => unreachable!(),
         Output::Preview(emit) => {
             render::render_until_page(request, cancel, stop_after, |index, image| {
                 if target.is_some_and(|page| page != index + 1) {

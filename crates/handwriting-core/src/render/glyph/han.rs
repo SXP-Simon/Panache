@@ -24,6 +24,7 @@ impl Glyph {
         // crossing. Even at full strength each axis remains monotone.
         let (balance, lean) = (level(0) * 0.075, level(8) * 0.060);
         let (waist, rise) = (level(16) * 0.065, level(24) * 0.045);
+        self.native = None;
         self.mask = GrayImage::from_fn(w, h, |x, y| {
             let (x, y) = (f64::from(x), f64::from(y));
             let (u, v) = (2. * x / width - 1., 2. * y / height - 1.);

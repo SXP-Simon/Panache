@@ -1,6 +1,7 @@
 //! Carry font rasterizer coverage with each independently perturbed four-connected stroke.
 use super::coverage::{blend_coverage, sample_padded};
 use super::normal;
+use crate::render::glyph::flow::Gesture;
 use crate::{Cancellation, Parameters, Result};
 use image::{GrayImage, Pixel, Rgba, RgbaImage};
 use rand_chacha::ChaCha8Rng;
@@ -261,7 +262,7 @@ fn paint_band(
     p: &Parameters,
     rng: &mut ChaCha8Rng,
     cancel: &Cancellation,
-    motion: &dyn Fn((f64, f64)) -> Option<[f64; 3]>,
+    motion: &mut impl FnMut((f64, f64), &mut Motion) -> (f64, f64),
 ) -> Result<()> {
     let (owners, strokes) = stroke_owners(mask, band, cancel)?;
     if p.perturb_x_sigma == 0. && p.perturb_y_sigma == 0. && p.perturb_theta_sigma == 0. {
@@ -316,12 +317,7 @@ fn paint_band(
             stroke.center.1 + f64::from(band.top),
         );
         let mut sample = Motion::sample(p, rng);
-        if let Some([dx, dy, angle]) = motion(center) {
-            let k = crate::render::glyph::flow::movement(p);
-            sample.dx += k * (dx - sample.dx * 0.78);
-            sample.dy += k * (dy - sample.dy * 0.72);
-            sample.angle += k * (angle - sample.angle * 0.68);
-        }
+        let center = motion(center, &mut sample);
         paint_stroke(
             canvas,
             &stamp,
@@ -374,7 +370,7 @@ pub(in crate::render) fn perturb_with_motion(
     p: &Parameters,
     rng: &mut ChaCha8Rng,
     cancel: &Cancellation,
-    motion: &dyn Fn((f64, f64)) -> Option<[f64; 3]>,
+    motion: &dyn Fn((f64, f64)) -> Option<Gesture>,
 ) -> Result<()> {
     if mask.is_empty() {
         return Ok(());
@@ -392,6 +388,32 @@ pub(in crate::render) fn perturb_with_motion(
             cancel,
         );
     }
+    // Erosion can split a letter into many dark cores. Reuse the first
+    // shift and angle about the glyph centre. Still draw every random
+    // sample to preserve the motion of later letters and pages.
+    let mut first = std::collections::HashMap::new();
+    let mut place = |center, sample: &mut Motion| {
+        let Some(gesture) = motion(center) else {
+            return center;
+        };
+        if let Some([dx, dy, angle]) = gesture.flow {
+            let k = crate::render::glyph::flow::movement(p);
+            sample.dx += k * (dx - sample.dx * 0.78);
+            sample.dy += k * (dy - sample.dy * 0.72);
+            sample.angle += k * (angle - sample.angle * 0.68);
+        }
+        if let Some((id, pivot)) = gesture.shared {
+            let (dx, dy, theta) = *first
+                .entry(id)
+                .or_insert((sample.dx, sample.dy, sample.angle));
+            sample.dx = dx;
+            sample.dy = dy;
+            sample.angle = theta;
+            pivot
+        } else {
+            center
+        }
+    };
     // Empty rows separate independent ink. Allocate labels only for the currently
     // occupied band, and release them before continuing to the next lines of text.
     let mut band = None;
@@ -406,11 +428,11 @@ pub(in crate::render) fn perturb_with_motion(
             bounds.right = bounds.right.max(right as u32);
             bounds.bottom = y;
         } else if let Some(bounds) = band.take() {
-            paint_band(mask, canvas, bounds, p, rng, cancel, motion)?;
+            paint_band(mask, canvas, bounds, p, rng, cancel, &mut place)?;
         }
     }
     if let Some(bounds) = band {
-        paint_band(mask, canvas, bounds, p, rng, cancel, motion)?;
+        paint_band(mask, canvas, bounds, p, rng, cancel, &mut place)?;
     }
     Ok(())
 }
@@ -453,6 +475,51 @@ mod tests {
             }
             assert!(mask.as_raw().iter().all(|&v| v == 0));
         }
+    }
+
+    #[test]
+    fn shared_letter_motion_preserves_later_cores_and_rng() {
+        let p = Parameters {
+            perturb_x_sigma: 2.,
+            perturb_y_sigma: 1.,
+            perturb_theta_sigma: 0.04,
+            ink_depth_sigma: 2.,
+            ..Parameters::default()
+        };
+        let draw = |shared: bool| {
+            let mut mask = GrayImage::new(124, 40);
+            for x in 20..=44 {
+                mask[(x, 20)] = Luma([if (25..40).contains(&x) { 70 } else { 190 }]);
+            }
+            for x in 91..97 {
+                mask[(x, 20)] = Luma([198]);
+            }
+            let mut canvas = RgbaImage::new(124, 40);
+            let mut rng = ChaCha8Rng::seed_from_u64(12);
+            perturb_with_motion(
+                &mut mask,
+                &mut canvas,
+                &p,
+                &mut rng,
+                &Cancellation::default(),
+                &|(x, _)| {
+                    (shared && x < 60.).then_some(Gesture {
+                        flow: None,
+                        shared: Some((4, (32., 20.))),
+                    })
+                },
+            )
+            .unwrap();
+            (canvas, rng.next_u64())
+        };
+        let (free, a) = draw(false);
+        let (together, b) = draw(true);
+        assert_eq!(a, b);
+        assert_ne!(free, together);
+        assert_eq!(
+            image::imageops::crop_imm(&free, 70, 0, 54, 40).to_image(),
+            image::imageops::crop_imm(&together, 70, 0, 54, 40).to_image()
+        );
     }
 
     #[test]

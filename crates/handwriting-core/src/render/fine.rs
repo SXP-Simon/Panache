@@ -158,6 +158,11 @@ fn capture_one(
     let mut rendered = RgbaImage::new(w + radius * 2, h + radius * 2);
     let mut rng =
         ChaCha8Rng::seed_from_u64(p.seed ^ u64::from(unit.id).wrapping_mul(0x9e3779b97f4a7c15));
+    let mut native = unit.glyph.native.filter(|_| unit.rigid && !legacy_mask);
+    let mut residual = native
+        .as_ref()
+        .filter(|n| n.residual.is_some())
+        .map(|_| GrayImage::new(rendered.width(), rendered.height()));
     let mut raw = unit.glyph.mask;
     if unit.rigid {
         let tile_params = Parameters {
@@ -182,6 +187,9 @@ fn capture_one(
             &mut rendered,
             &raw,
             ink::RigidPlacement {
+                capture: native
+                    .as_deref_mut()
+                    .map(|n| super::plotter::Capture::Tile(n, &mut residual)),
                 origin: (radius as i32, radius as i32),
                 align_to_rulings: unit.align_to_rulings,
                 protect_lines: unit.is_native_diagram,
@@ -199,9 +207,16 @@ fn capture_one(
         }
         if legacy_mask {
             ink::legacy_perturb(&mut raw, &mut rendered, p, &mut rng, cancel)?;
-        } else if unit.motion.is_some() {
+        } else if let Some(mut gesture) = unit.motion {
+            // Fine editing uses the padded tile's local coordinates.
+            if let Some((_, pivot)) = &mut gesture.shared {
+                *pivot = (
+                    (f64::from(raw.width()) - 1.) * 0.5,
+                    (f64::from(raw.height()) - 1.) * 0.5,
+                );
+            }
             ink::perturb_with_motion(&mut raw, &mut rendered, p, &mut rng, cancel, &|_| {
-                unit.motion
+                Some(gesture)
             })?;
         } else {
             ink::perturb(&mut raw, &mut rendered, p, &mut rng, cancel)?;
@@ -232,7 +247,21 @@ fn capture_one(
         row[pad as usize..pad as usize + width]
             .copy_from_slice(&raw.as_raw()[start..start + width]);
     }
+    if let Some(n) = native.as_mut() {
+        n.translate(pad as f32 - left as f32, pad as f32 - top as f32);
+        n.residual = residual.map(|im| {
+            let mut layer = GrayImage::new(mask.width(), mask.height());
+            ink::paste_mask(
+                &mut layer,
+                &im,
+                pad as i32 - left as i32,
+                pad as i32 - top as i32,
+            );
+            layer
+        });
+    }
     Ok(Some(fine_edit::Tile {
+        native,
         is_grid_table: unit.is_grid_table,
         is_text: unit.is_text,
         is_native_diagram: unit.is_native_diagram,

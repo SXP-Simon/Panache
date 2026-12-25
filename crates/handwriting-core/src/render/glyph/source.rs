@@ -265,6 +265,7 @@ impl Glyphs<'_> {
         } else {
             Self::check_size(m.width as u32, m.height as u32)?;
             Glyph {
+                native: None,
                 mask: GrayImage::from_raw(m.width as u32, m.height as u32, data).unwrap(),
                 advance,
                 left: m.xmin,

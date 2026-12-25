@@ -146,6 +146,7 @@ class HandwritingApi {
   bool supportsFineEdit = false;
   bool supportsPreviewPage = false;
   bool supportsPngBlur = false;
+  bool supportsWriterStudio = false;
   void configureCapabilities(dynamic info) {
     supportsLocalFonts =
         info is Map &&
@@ -163,6 +164,10 @@ class HandwritingApi {
         info is Map &&
         info['capabilities'] is Map &&
         info['capabilities']['fine_edit'] == true;
+    supportsWriterStudio =
+        info is Map &&
+        info['capabilities'] is Map &&
+        info['capabilities']['writerstudio'] == true;
     _supportsCancel =
         info is Map &&
         info['capabilities'] is Map &&

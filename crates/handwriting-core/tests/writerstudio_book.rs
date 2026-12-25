@@ -1,0 +1,315 @@
+use handwriting_core::{
+    Cancellation, FontBook, Limits, Parameters, RenderRequest,
+    generation::{self, Event, Output},
+    writerstudio,
+};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+fn form(options: Value) -> HashMap<String, String> {
+    HashMap::from([
+        ("preview".into(), "false".into()),
+        ("writerstudio".into(), options.to_string()),
+    ])
+}
+
+fn request(page: Option<usize>) -> RenderRequest {
+    let mut opts =
+        json!({"width_mm":148.0,"pen_mm":0.38,"compensation":"light","mode":"centerline"});
+    if let Some(number) = page {
+        opts["page"] = json!(number);
+    }
+    let p = Parameters::from_form(&form(opts)).unwrap();
+    RenderRequest {
+        text: "Line one 1.0\n---\nTest 2.0".into(),
+        params: Parameters {
+            width: Some(740),
+            height: Some(1050),
+            left_margin: 82.,
+            right_margin: 60.,
+            top_margin: 80.,
+            bottom_margin: 60.,
+            line_spacing: 78.,
+            font_size: 44.,
+            underlined: true,
+            seed: 57,
+            strikethrough_probability: 0.,
+            ..p
+        },
+        fonts: FontBook::new(include_bytes!("../assets/latin/Handlee-Regular.ttf"), &[]).unwrap(),
+        limits: Limits::default(),
+        background: None,
+        extra_backgrounds: vec![],
+    }
+}
+
+fn export(r: &RenderRequest) -> (Value, Vec<Event>) {
+    let mut bytes = Vec::new();
+    let mut events = Vec::new();
+    generation::generate(
+        r,
+        &Cancellation::default(),
+        Output::WriterStudio(&mut bytes),
+        |e| {
+            events.push(e);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(!std::str::from_utf8(&bytes).unwrap().contains("Line one"));
+    (serde_json::from_slice(&bytes).unwrap(), events)
+}
+
+#[test]
+fn two_pages_and_direct_selection_replay_the_identical_second_page() {
+    let r = request(None);
+    let (book, events) = export(&r);
+    assert_eq!(
+        events,
+        [
+            Event::Rendering,
+            Event::PageReady(1),
+            Event::PageReady(2),
+            Event::Exporting
+        ]
+    );
+    assert!(book.get("machine").is_none());
+    assert_eq!(book["doc"]["pages"].as_array().unwrap().len(), 2);
+    assert_eq!(book["doc"]["current_page_index"], 0);
+    let (single, _) = export(&request(Some(2)));
+    assert_eq!(single["doc"]["objects"], book["doc"]["pages"][1]["objects"]);
+    assert_eq!(single["doc"]["page"], book["doc"]["pages"][1]["page"]);
+    assert_eq!(single["doc"]["page"]["width"], 148.0);
+    assert_eq!(single["doc"]["page"]["height"], 210.0);
+    assert_eq!(single["doc"]["page"]["margin"], 0);
+    assert_eq!(single["doc"]["page"]["preset_name"], "A5");
+    assert_eq!(single["doc"]["page"]["guide"]["style"], "lines");
+    assert_eq!(single["doc"]["page"]["guide"]["line_spacing"], 15.6);
+    assert_eq!(single["doc"]["page"]["guide"]["top_margin"], 31.6);
+    assert_eq!(single["doc"]["page"]["guide"]["bottom_margin"], 22.39);
+    assert_eq!(single["doc"]["page"]["guide"]["left_margin"], 16.4);
+    assert_eq!(single["doc"]["page"]["guide"]["right_margin"], 12.0);
+    assert!(single["doc"].get("pages").is_none());
+    let mut blank = request(Some(1));
+    blank.params.underlined = false;
+    let (blank_doc, _) = export(&blank);
+    assert_eq!(blank_doc["doc"]["page"]["guide"]["style"], "none");
+    let receipt = &single["metadata"]["panache"];
+    assert_eq!(receipt["pen_mm"], 0.38);
+    assert_eq!(receipt["pages"][0]["page"], 2);
+    assert_eq!(receipt["pages"][0], book["metadata"]["panache"]["pages"][1]);
+    let lines: Vec<_> = single["doc"]["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|o| o["strokes"].as_array().unwrap())
+        .collect();
+    assert_eq!(receipt["pages"][0]["strokes"], lines.len());
+    assert!(
+        lines
+            .iter()
+            .flat_map(|s| s["pts"].as_array().unwrap())
+            .all(|p| p[1].as_f64().unwrap() > 155.)
+    );
+    assert_eq!(book, export(&r).0);
+}
+
+#[test]
+fn layout_bands_become_non_overlapping_named_objects() {
+    let mut r = request(Some(1));
+    r.text = "Title One\n\n\nParagraph text\n\n\n⟦ ── ; | U | I | ; ── ; | 2.0 | 0.2 | ; ── ⟧\n\n\nR = (U)/(I)".into();
+    r.params.hand_drawn_tables = true;
+    r.params.underlined = false;
+    let (single, _) = export(&r);
+    let objs = single["doc"]["objects"].as_array().unwrap();
+    assert!(
+        objs.len() >= 3,
+        "expected >=3 layout bands, got {}",
+        objs.len()
+    );
+    let mut prev_ymin = f64::INFINITY;
+    for (idx, obj) in objs.iter().enumerate() {
+        assert_eq!(obj["name"], format!("Panache {}", idx + 1));
+        assert_eq!(obj["source"], json!({"kind": "static", "data": {}}));
+        assert_eq!(obj["transform"], json!([1, 0, 0, 1, 0, 0]));
+        assert_eq!(obj["visible"], true);
+        assert_eq!(obj["locked"], false);
+        let pts: Vec<f64> = obj["strokes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|s| s["pts"].as_array().unwrap())
+            .map(|p| p[1].as_f64().unwrap())
+            .collect();
+        let ymin = pts.iter().copied().fold(f64::INFINITY, f64::min);
+        let ymax = pts.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            prev_ymin > ymax + 2.4,
+            "overlap or tight gap: {prev_ymin} vs {ymax}"
+        );
+        prev_ymin = ymin;
+    }
+}
+
+#[test]
+fn single_line_svg_preserves_physical_millimetres_and_top_down_origin() {
+    let mut r = request(Some(1));
+    r.text =
+        "Title One\n\n\nParagraph text\n\n\n⟦ ── ; | U | I | ; ── ; | 2.0 | 0.2 | ; ── ⟧".into();
+    r.params.hand_drawn_tables = true;
+    r.params.underlined = false;
+    let cancel = Cancellation::default();
+    let opts = r.params.writerstudio.unwrap();
+    let book = writerstudio::generate(&r, opts, &cancel, |_| Ok(())).unwrap();
+    let mut json_bytes = Vec::new();
+    book.write(&mut json_bytes, &cancel).unwrap();
+    let doc: Value = serde_json::from_slice(&json_bytes).unwrap();
+    let mut svg_bytes = Vec::new();
+    book.write_svg(0, &mut svg_bytes, &cancel).unwrap();
+    let svg = std::str::from_utf8(&svg_bytes).unwrap();
+    assert!(svg.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"));
+    assert!(svg.contains(r#"width="148mm" height="210mm" viewBox="0 0 148 210""#));
+    assert!(svg.contains(r#"stroke-width="0.38""#));
+    let objs = doc["doc"]["objects"].as_array().unwrap();
+    assert_eq!(svg.matches("<path ").count(), objs.len());
+    let first_pt = &objs[0]["strokes"][0]["pts"][0];
+    let x = first_pt[0].as_f64().unwrap();
+    let y = (210.0 - first_pt[1].as_f64().unwrap()) * 10000.;
+    let y = y.round() / 10000.;
+    let fmt = |v: f64| {
+        if (v - v.round()).abs() < 1e-9 {
+            format!("{}", v.round() as i64)
+        } else {
+            format!("{v:.4}")
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_owned()
+        }
+    };
+    let needle = format!("d=\"M{} {}", fmt(x), fmt(y));
+    assert!(svg.contains(&needle), "missing {needle} in svg");
+    let mut direct_svg = Vec::new();
+    book.pages()[0].write_svg(0.38, &mut direct_svg).unwrap();
+    assert_eq!(direct_svg, svg_bytes);
+    assert!(book.pages()[0].write_svg(0.0, &mut Vec::new()).is_err());
+    assert!(book.write_svg(1, &mut Vec::new(), &cancel).is_err());
+}
+
+#[test]
+fn invalid_or_ambiguous_delivery_is_rejected_before_render() {
+    for input in [
+        json!({}),
+        json!({"width_mm":2}),
+        json!({"width_mm":100,"pen_mm":0.}),
+        json!({"width_mm":148,"page":0}),
+        json!({"width_mm":148,"page":201}),
+        json!({"width_mm":148,"compensation":"bold"}),
+        json!({"width_mm":148,"mode":"photo"}),
+        json!({"width_mm":148,"path":"/other/receipt"}),
+    ] {
+        assert!(Parameters::from_form(&form(input)).is_err());
+    }
+    for (key, v) in [
+        ("preview", "true"),
+        ("pdf_save", "true"),
+        ("preview_page", "1"),
+        ("export_blur_px", "1"),
+    ] {
+        let mut fields = form(json!({"width_mm":148}));
+        fields.insert(key.into(), v.into());
+        assert!(Parameters::from_form(&fields).is_err(), "{key}");
+    }
+}
+
+#[test]
+fn missing_page_and_cancellation_publish_no_bytes() {
+    for page in [Some(3), None] {
+        let request = request(page);
+        let token = Cancellation::default();
+        let mut out = Vec::new();
+        let err = generation::generate(&request, &token, Output::WriterStudio(&mut out), |e| {
+            if e == Event::PageReady(1) {
+                token.cancel();
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(
+            err.code,
+            if page.is_none() {
+                "cancelled"
+            } else {
+                "writerstudio_page"
+            }
+        );
+        assert!(out.is_empty());
+    }
+}
+
+#[test]
+fn writer_failure_reaches_the_caller() {
+    struct Full;
+    impl std::io::Write for Full {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("test disk full"))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let req = request(Some(1));
+    let token = Cancellation::default();
+    let book =
+        writerstudio::generate(&req, req.params.writerstudio.unwrap(), &token, |_| Ok(())).unwrap();
+    assert_eq!(book.write(Full, &token).unwrap_err().code, "storage_failed");
+}
+
+#[test]
+fn page_failures_are_actionable_without_parsing_translated_messages() {
+    let cancel = Cancellation::default();
+    let mut r = request(Some(2));
+    r.params.writerstudio.as_mut().unwrap().width_mm = 950.;
+    let error = generation::generate(&r, &cancel, Output::WriterStudio(&mut Vec::new()), |_| {
+        Ok(())
+    })
+    .unwrap_err();
+    // Width alone is valid, but the A5 aspect ratio puts the height over 1 m.
+    assert_eq!(error.code, "writerstudio_size");
+    assert!(error.message.contains("第 2 页"));
+    let empty = image::RgbaImage::new(250, 320);
+    let error = writerstudio::trace(&empty, 148., &cancel).err().unwrap();
+    assert_eq!(error.code, "writerstudio_blank");
+    let oversize = image::RgbaImage::new(12_001, 10);
+    let error = writerstudio::trace(&oversize, 148., &cancel).err().unwrap();
+    assert_eq!(error.code, "writerstudio_limit");
+}
+
+#[test]
+fn only_complete_sections_with_matching_pen_settings_can_be_joined() {
+    let r = request(None);
+    let base = r.params.writerstudio.unwrap();
+    let cancel = Cancellation::default();
+    let section = |options| writerstudio::generate(&r, options, &cancel, |_| Ok(())).unwrap();
+    let mut joined = section(base);
+    let mut selected = base;
+    selected.page = Some(2);
+    assert!(joined.append(section(selected)).is_err());
+    let mut changed = base;
+    changed.pen_mm = 0.45;
+    assert!(joined.append(section(changed)).is_err());
+    assert_eq!(joined.pages().len(), 2);
+
+    joined.append(section(base)).unwrap();
+    let mut bytes = vec![];
+    joined.write(&mut bytes, &cancel).unwrap();
+    let project: Value = serde_json::from_slice(&bytes).unwrap();
+    let pages = project["doc"]["pages"].as_array().unwrap();
+    let stats = project["metadata"]["panache"]["pages"].as_array().unwrap();
+    assert_eq!(pages.len(), 4);
+    assert_eq!(stats.len(), 4);
+    for i in 0..4 {
+        assert_eq!(pages[i]["objects"], pages[i % 2]["objects"]);
+        assert_eq!(pages[i]["id"], format!("panache-{}", i + 1));
+        assert_eq!(stats[i]["page"], i + 1);
+    }
+}
