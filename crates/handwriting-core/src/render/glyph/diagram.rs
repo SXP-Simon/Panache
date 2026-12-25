@@ -351,12 +351,14 @@ fn turned(large: Glyph, angle: f32) -> Result<Glyph> {
     if let Some(layer) = &mut native {
         // Forward map of the exact inverse raster transform above. Keep
         // slanted labels attached to the same shaft and on the same side.
-        for (x, y) in layer.paths.iter_mut().flatten() {
-            let dx = (*x + 0.5) / samples - w / 2.;
-            let dy = (*y + 0.5) / samples - h / 2.;
-            *x = dx * cos + dy * sin + middle.0 - 0.5;
-            *y = dy * cos - dx * sin + middle.1 - 0.5;
-        }
+        layer.map(|(x, y)| {
+            let dx = (x + 0.5) / samples - w / 2.;
+            let dy = (y + 0.5) / samples - h / 2.;
+            (
+                dx * cos + dy * sin + middle.0 - 0.5,
+                dy * cos - dx * sin + middle.1 - 0.5,
+            )
+        });
         layer.residual = layer.residual.as_ref().map(turn);
     }
     Ok(Glyphs::trim(Glyph {
