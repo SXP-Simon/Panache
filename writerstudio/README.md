@@ -1,5 +1,11 @@
 # 从 Panache 到写字机
 
+[下载试笔包](guide/Panache-WriterStudio.zip) · [三档 A5 样本与全部草稿索引](guide/README.md) · [Flutter 与 WriterStudio 的实际窗口对照](qt-card/README.md) · [两页 MCP 样本](roundtrip/README.md)
+
+首次使用请先保持写字机断开，按[试笔步骤](guide/先读我.txt)核对方向和起点。下方保留最早的单页透明 PNG 实验，整组代码和使用方法见 [#275](https://github.com/SXP-Simon/Panache/pull/275)。
+
+## 首批单页实验
+
 打开 liguofu.wsproj 或 yunyan.wsproj 查看单页静态笔路。两份工程都来自 [同一份实验记录](source.md)，纸张为 148 × 210 毫米。工程仅含笔路及纸张信息。上机前需在 WriterStudio 核对纸张原点、设备行程、笔尖宽度和抬落笔，先走空程。
 
 左图是 Panache 原稿，右图是从 WriterStudio 0.4.5 生成的 G-code 解析出的路径，按 0.35 毫米圆头笔模拟。对照图只截取内容区。文件名以 -ink 和 -replay 结尾的 PNG 保留完整页面。未连接实机。

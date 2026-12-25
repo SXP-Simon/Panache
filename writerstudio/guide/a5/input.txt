@@ -1,0 +1,9 @@
+↑　A5 试笔　　0.35 mm
+见字如面。Hello, Panache!
+
+⟦ ── ; | 大小写 | 数字 | 小数点 | ; ── ; | Aa Oo Bb | 0 1 2 3 4 | 3.14 | ; ── ; | Gg Pp Qq | 5 6 7 8 9 | 6.09 | ; ── ⟧
+
+\begin{circuitikz}
+\draw (0,0) to[short,*-o] (3.26531,0) to[short,-*] (6.53061,0);
+\node[below] at (3.26531,-0.12) {80 mm};
+\end{circuitikz}

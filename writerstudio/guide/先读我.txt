@@ -1,0 +1,26 @@
+Panache × WriterStudio 试笔包
+
+先看一页
+1. 保存 WriterStudio 里原来的工作，先让设备保持断开。在「机器控制 → 参数 → 读取」确认使用上次参数。这个包没有机器配置。
+2. 在 WriterStudio 0.4.5 的「文件 → 打开」选择 a5/off.wsproj。按 Ctrl+G 生成预览。左上箭头应朝上，表格在页面上半部，纸张 148 × 210 mm。蓝线是落笔，红色虚线是抬笔移动。
+3. 逐页核对原点、轴向、抬笔高度与机器行程。旧的手动标记会平移笔路。先记录原起点，确认适用于本次纸张，再决定是否重标。另存文件可能带上本机参数，分享时请保留 Panache 导出原件。
+4. 只有在确认机型和设置后，才用废纸试写一小段。两个实心圆的圆心应相距 80 mm。若间距不对，先查纸宽和设备标定。这个包没有发送指令的程序，也没有 G-code 文件。
+
+换笔和补偿
+• a5/off.wsproj 关闭补偿，建议从这里开始。表格中检查 B、8、6.09 的字孔与小数点。
+• a5/light.wsproj 对较粗的地方再走几笔。a5/full.wsproj 增加更多补线，可能更黑或更慢。
+• 三份都是 0.35 mm 圆笔的混合笔路。工程分别为 317、532、597 笔。默认优化后，这组稿件离线回放为 216、310、411 次落笔。实际结果与设置、笔尖和纸张有关。
+• a5/comparison.png 是三档回放模拟，a5/paper.png 保留整张透明原稿。WriterStudio 侧的细线只说明笔怎么走。换一支笔时，在 Panache 按实际线宽重新生成。
+• pictures/handoff.png 和 pictures/width.png 是两端界面对照。图片采用早期同版面样本，随后两处圆形接点的末位坐标已更新，模拟图与笔数相同。pictures/origin.png 解释为何旧起点会让版面移位。
+
+要改字时
+先备份自己的稿件，在这组草稿的 Panache 工作台使用内置字体，关闭底图、逐字微调。通过「参数预设 → 导入预设」选 a5/preset.json，再导入 a5/input.txt。点「写字机」，选单页、A5 纸宽 148 mm、笔宽 0.35 mm、混合、关闭补偿。调好后更新预览并保存。导出的工程只有笔路，不能在 WriterStudio 中还原可编辑段落或真实笔顺。
+
+再看两页
+pages/sample.wsproj 是一份两页实验记录。pages/page-1.png、pages/page-2.png 由 WriterStudio 读回。换页时检查每一页的起点和换纸方式。
+
+完整实现对应 Panache 草稿栈顶 037e4254。使用说明与各项证据见
+https://github.com/SXP-Simon/Panache/pull/275
+https://github.com/SXP-Simon/Panache/pull/314
+
+本组验证均离线完成，未连接实体写字机。
