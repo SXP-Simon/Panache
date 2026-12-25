@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -32,7 +31,6 @@ class FontPreviewLoader {
   final _loaded = <String>{};
   final _pending = <String, Future<String?>>{};
   final _waiting = Queue<Completer<void>>();
-  final _uploadFamilies = Expando<String>();
   int _active = 0;
 
   @visibleForTesting
@@ -64,8 +62,7 @@ class FontPreviewLoader {
 
   String? _primaryKey(String? name, Upload? upload) {
     if (upload != null) {
-      return _uploadFamilies[upload] ??=
-          'PanachePreview-Upload-${sha256.convert(upload.bytes)}';
+      return 'PanachePreview-Upload-${upload.contentHash}';
     }
     if (name == null || name.isEmpty) return null;
     return name == '霞鹜文楷.ttf' ? wenKaiFamily : 'PanachePreview-$name';

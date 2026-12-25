@@ -74,7 +74,11 @@ void main() {
         'preset.json',
         Uint8List.fromList(
           utf8.encode(
-            jsonEncode({'font_option': 'missing.ttf', 'font_size': 80}),
+            jsonEncode({
+              'font_option': 'missing.ttf',
+              'font_size': 80,
+              'latin_thickness': -0.4,
+            }),
           ),
         ),
       ),
@@ -83,6 +87,8 @@ void main() {
     expect(workspace.settings.values['font_size'], '80');
     final exported = jsonDecode(utf8.decode(documents.exportPreset()));
     expect(exported['font_option'], 'available.ttf');
+    expect(exported['latin_thickness'], -0.4);
+    expect(exported.containsKey('strokeMemory'), isFalse);
   });
 
   test('non-object presets fail without changing settings', () {

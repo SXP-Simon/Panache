@@ -626,7 +626,7 @@
   "inheritLatinFont": "Use main font",
   "latinThickness": "Letter stroke offset",
   "digitThickness": "Digit stroke offset",
-  "scriptThicknessHint": "Set the overall thickness first. A zero offset keeps letters or digits at that weight.",
+  "scriptThicknessHint": "Switching back to this font pair restores your offsets. Zero follows the overall thickness.",
   "latinFontScale": "English font scale",
   "digitsLatin": "Use English font for digits",
   "indentFirstLine": "Indent first line by two characters",

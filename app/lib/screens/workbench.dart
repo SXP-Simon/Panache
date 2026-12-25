@@ -1167,7 +1167,9 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     },
     onDefaultPreset: () {
       final font = w.settings.font;
-      w.settings = w.createDefaultSettings()..font = font;
+      w.settings = w.createDefaultSettings()
+        ..font = font
+        ..uploadedFontHash = w.fontFile?.contentHash;
       settingsRevision++;
       w.edit();
     },
