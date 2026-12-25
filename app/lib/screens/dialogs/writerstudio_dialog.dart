@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -64,6 +65,11 @@ _Notice? _engineNotice(AppLocalizations l, Workspace workspace) {
     _ => _Notice(reason(l.plotFailed), help: l.plotFailedHelp),
   };
 }
+
+// On Web, saveAs only dispatches a browser download. A later cancellation
+// or a blocked download cannot be observed by the app.
+String writerStudioSaveMessage(AppLocalizations l, {bool web = kIsWeb}) =>
+    web ? l.plotDownloadRequested : l.saved;
 
 String? writerStudioError(AppLocalizations l, Workspace workspace) {
   final notice = _engineNotice(l, workspace);
