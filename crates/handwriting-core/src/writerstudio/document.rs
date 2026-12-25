@@ -22,7 +22,7 @@ fn default_pen() -> f64 {
     Pen::default().diameter_mm
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Options {
     pub width_mm: f64,
@@ -62,6 +62,26 @@ impl Options {
 pub struct Book {
     options: Options,
     pages: Vec<Project>,
+    budget: Budget,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Budget {
+    points: usize,
+    strokes: usize,
+}
+
+impl Budget {
+    fn combine(self, extra: Self, pages: usize) -> Result<Self> {
+        let total = Self {
+            points: self.points + extra.points,
+            strokes: self.strokes + extra.strokes,
+        };
+        if total.points > 800_000 || total.strokes > 60_000 || pages > MAX_PAGES {
+            return Err(super::over_limit("整稿路径过多，请改为单页导出或关闭补偿"));
+        }
+        Ok(total)
+    }
 }
 
 pub fn generate(
@@ -75,8 +95,7 @@ pub fn generate(
         return Err(invalid("写字机需要使用完整稿件的排版"));
     }
     let mut pages = Vec::new();
-    let mut points = 0;
-    let mut strokes = 0;
+    let mut budget = Budget::default();
     let selected = options.page.map_or(0..usize::MAX, |n| n - 1..n);
     render::render_with_paths(
         request,
@@ -90,11 +109,13 @@ pub fn generate(
             let project =
                 super::trace_page(&ink, options.width_mm, options.pen(), paths, cancel)
                     .map_err(|e| Error::new(e.code, format!("第 {number} 页：{}", e.message)))?;
-            points += project.strokes.iter().map(|s| s.pts.len()).sum::<usize>();
-            strokes += project.stroke_count();
-            if points > 800_000 || strokes > 60_000 || pages.len() >= MAX_PAGES {
-                return Err(super::over_limit("整稿路径过多，请改为单页导出或关闭补偿"));
-            }
+            budget = budget.combine(
+                Budget {
+                    points: project.strokes.iter().map(|s| s.pts.len()).sum(),
+                    strokes: project.stroke_count(),
+                },
+                pages.len() + 1,
+            )?;
             pages.push(project);
             on_page(pages.len())?;
             cancel.check()
@@ -106,7 +127,11 @@ pub fn generate(
             "指定的页面不存在，请核对预览页码",
         ));
     }
-    Ok(Book { options, pages })
+    Ok(Book {
+        options,
+        pages,
+        budget,
+    })
 }
 
 #[derive(Serialize)]
@@ -176,6 +201,20 @@ struct Pages<'a> {
 }
 
 impl Book {
+    /// Join complete sections with identical export settings. Output page
+    /// numbers are continuous, even when each section began at page one.
+    /// A rejected section leaves the original book unchanged.
+    pub fn append(&mut self, other: Self) -> Result<()> {
+        if self.options.page.is_some() || self.options != other.options {
+            return Err(invalid("仅可合并导出设置相同的完整章节"));
+        }
+        self.budget = self
+            .budget
+            .combine(other.budget, self.pages.len() + other.pages.len())?;
+        self.pages.extend(other.pages);
+        Ok(())
+    }
+
     pub fn pages(&self) -> &[Project] {
         &self.pages
     }
@@ -268,5 +307,41 @@ impl<W: Write> Write for Bounded<'_, W> {
     }
     fn flush(&mut self) -> io::Result<()> {
         self.writer.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multiple_sections_share_one_set_of_geometry_limits() {
+        let half = Budget {
+            points: 400_000,
+            strokes: 30_000,
+        };
+        let full = half.combine(half, MAX_PAGES).unwrap();
+        for (extra, pages) in [
+            (
+                Budget {
+                    points: 1,
+                    strokes: 0,
+                },
+                MAX_PAGES,
+            ),
+            (
+                Budget {
+                    points: 0,
+                    strokes: 1,
+                },
+                MAX_PAGES,
+            ),
+            (Budget::default(), MAX_PAGES + 1),
+        ] {
+            assert_eq!(
+                full.combine(extra, pages).err().unwrap().code,
+                "writerstudio_limit"
+            );
+        }
     }
 }

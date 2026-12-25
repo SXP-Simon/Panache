@@ -131,15 +131,18 @@ cargo run --locked -p handwriting-core --example writerstudio -- 0.png 148 bold.
 
 ## 从 MCP 稿件直接导出
 
-先用 `preview_handwriting` 选好稿件版本，再调用 `export_writerstudio`。以下示例把第 2 版第 1 节的第 1 页放到 148 毫米宽的纸上。将 `draft_id` 替换成实际稿件编号。
+先用 `preview_handwriting` 确认稿件和版本，再调用 `export_writerstudio`。例如将第 4 版整份稿件放到 148 mm 宽的纸上，保留原生笔路，用 0.35 mm 的笔轻补较粗的字。将 `draft_id` 替换成实际稿件编号。
 
 ```json
-{"draft_id":"your-draft-id","revision":2,"section":1,"page":1,"width_mm":148,"include_file":true}
+{"draft_id":"your-draft-id","revision":4,"width_mm":148,"all_pages":true,"mode":"hybrid","pen_mm":0.35,"compensation":"light","include_file":true}
 ```
 
-工具只在本次渲染时隐藏底纸，沿用原稿分页和已保存的逐字调整。省略版本时读取最新版，省略节和页时各取 1。一次导出一页。透视照片没有准确的纸张尺寸映射，需先使用平面稿。不会写入新版本、替代印刷稿复查或向设备发送指令。
+- 只取第 2 节时加上 `"section":2`。只取该节第 2 页时去掉 `all_pages`，传入 `"section":2,"page":2`。两种选择不能同时使用。省略范围仍取第 1 节第 1 页。
+- `source_pages` 按成品顺序列出来源。若第 1 节有 1 页、第 2 节有 2 页，整稿第 3 页对应原稿第 2 节第 2 页。在 WriterStudio 接口里选页时从 0 开始计数，这一页的 `page_index` 是 2。只导出这一页后，索引变为 0。
+- 每次导出只读同一个版本。省略版本时取调用开始时的最新版。保留原稿分页和逐字调整，仅本次隐藏底纸。透视照片请先换成平面稿。不会写入新版本，也不计作印刷稿复查。
+- 回执给出本地 `path`、纸宽和纸高、总页数 `pages`、路径数 `strokes`、原生条数、补线条数和落笔总长 `pen_down_mm`。长度为 WriterStudio 优化之前的估算，不含空程。开启 `include_file` 后，支持附件的客户端还可收到 512 KiB 以内的工程。过大时仍可在服务所在机器上取完整文件。
 
-回执包含本地 `path`、纸宽和纸高、路径段数 `strokes`、落笔总长 `pen_down_mm`。长度是 WriterStudio 优化笔序之前的估计值，不含空程。传入 `include_file=true` 时，512 KiB 以内的工程还会随回复返回。客户端需要支持接收附件。
+更多参数和测试命令见 [MCP 工具说明](../crates/panache-mcp/README.md#导出-writerstudio-工程)。
 
 ## 版面和字形能保留多少
 
