@@ -113,14 +113,10 @@ Widget fontSettings(
         ),
       ),
     ),
-    FontSpecimenPreview(
+    FontSpecimenPreview.fromSettings(
       key: const ValueKey('font-specimen-preview'),
-      fontName: settings.font,
+      settings: settings,
       fontFile: fontFile,
-      latinFont: settings.latinFont,
-      latinScale: settings.latinScale,
-      latinDigits: settings.latinDigits,
-      inkColor: Color(settings.inkLook.color),
     ),
     const SizedBox(height: 6),
     if (fontFile != null)
@@ -187,6 +183,7 @@ Widget fontSettings(
       settings.latinDigits,
       (value) => settings.latinDigits = value,
     ),
+    const SizedBox(height: 12),
     DropdownButtonFormField<MathWritingStyle>(
       key: ValueKey('math-writing-style-${fields.settingsRevision}'),
       initialValue: settings.mathWritingStyle,

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_localizations.dart';
-import '../models/render_parameter.dart';
+import '../models/settings.dart';
 import '../models/upload.dart';
 import '../services/font_preview_loader.dart';
 
@@ -28,14 +28,13 @@ TextSpan buildMixedFontSpan({
     fontFamily: latinFamily ?? primaryFamily,
     fontSize: baseFontSize * latinScale / 100,
   );
-  final useLatinDigits = latinDigits && latinFamily != null;
   return TextSpan(
     style: style,
     children: [
       for (final match in _runs.allMatches(text))
         TextSpan(
           text: match[0],
-          style: match[1] != null || (match[2] != null && useLatinDigits)
+          style: match[1] != null || (match[2] != null && latinDigits)
               ? latinStyle
               : style,
         ),
@@ -121,6 +120,10 @@ class SpecimenSlip extends StatelessWidget {
     required this.primaryFamily,
     required this.latinFamily,
     required this.latinScale,
+    this.overallThickness = 0,
+    this.latinThickness = 0,
+    this.digitThickness = 0,
+    this.paperFontSize = 70,
     required this.latinDigits,
     required this.baseFontSize,
     required this.inkColor,
@@ -128,10 +131,74 @@ class SpecimenSlip extends StatelessWidget {
   });
   final String text;
   final String? primaryFamily, latinFamily;
+  final double overallThickness, latinThickness, digitThickness, paperFontSize;
   final int latinScale;
   final double baseFontSize;
   final Color inkColor;
   final bool loading, latinDigits;
+
+  Widget _sample() {
+    final span = buildMixedFontSpan(
+      text: text,
+      primaryFamily: primaryFamily,
+      latinFamily: latinFamily,
+      latinScale: latinScale,
+      latinDigits: latinDigits,
+      baseFontSize: baseFontSize,
+      inkColor: inkColor,
+    );
+    Widget line(TextSpan value) =>
+        Text.rich(value, maxLines: 2, overflow: TextOverflow.ellipsis);
+    if (overallThickness == 0 && latinThickness == 0 && digitThickness == 0) {
+      return line(span);
+    }
+
+    // Trace the same outlines without changing character advances. Keep
+    // dstOut local so thinning never erases the paper or the ruled lines.
+    final scale = paperFontSize.isFinite && paperFontSize > 0
+        ? baseFontSize / paperFontSize
+        : 1.0;
+    TextSpan edge(TextSpan run) {
+      final code = run.text!.codeUnitAt(0);
+      final adjustment = code >= 48 && code <= 57
+          ? digitThickness
+          : (code >= 65 && code <= 90 || code >= 97 && code <= 122)
+          ? latinThickness
+          : 0.0;
+      final offset = overallThickness + adjustment;
+      final stroke = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = 2 * offset.abs() * scale
+        ..blendMode = offset < 0 ? BlendMode.dstOut : BlendMode.srcOver
+        ..color = offset == 0
+            ? Colors.transparent
+            : offset < 0
+            ? const Color(0xb3000000)
+            : run.style!.color!;
+      return TextSpan(
+        text: run.text,
+        style: run.style!.copyWith(foreground: stroke),
+      );
+    }
+
+    return ClipRect(
+      clipBehavior: Clip.antiAliasWithSaveLayer,
+      child: Stack(
+        children: [
+          line(span),
+          ExcludeSemantics(
+            child: line(
+              TextSpan(
+                style: span.style,
+                children: span.children!.cast<TextSpan>().map(edge).toList(),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => Container(
@@ -151,19 +218,9 @@ class SpecimenSlip extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 180),
-              child: Text.rich(
-                buildMixedFontSpan(
-                  text: text,
-                  primaryFamily: primaryFamily,
-                  latinFamily: latinFamily,
-                  latinScale: latinScale,
-                  latinDigits: latinDigits,
-                  baseFontSize: baseFontSize,
-                  inkColor: inkColor,
-                ),
+              child: KeyedSubtree(
                 key: ValueKey((primaryFamily, latinFamily)),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
+                child: _sample(),
               ),
             ),
           ),
@@ -208,17 +265,40 @@ class _Rules extends CustomPainter {
 }
 
 class FontSpecimenPreview extends StatefulWidget {
+  factory FontSpecimenPreview.fromSettings({
+    required Key key,
+    required Settings settings,
+    required Upload? fontFile,
+  }) => FontSpecimenPreview(
+    key: key,
+    fontName: settings.font,
+    fontFile: fontFile,
+    latinFont: settings.latinFont,
+    latinScale: settings.latinScale,
+    latinDigits: settings.latinDigits,
+    overallThickness: settings.inkLook.thickness,
+    latinThickness: settings.latinThickness,
+    digitThickness: settings.digitThickness,
+    paperFontSize: double.tryParse(settings.values['font_size'] ?? '') ?? 70,
+    inkColor: Color(settings.inkLook.color),
+  );
+
   const FontSpecimenPreview({
     super.key,
     required this.fontName,
     this.fontFile,
     required this.latinFont,
     required this.latinScale,
+    this.overallThickness = 0,
+    this.latinThickness = 0,
+    this.digitThickness = 0,
+    this.paperFontSize = 70,
     required this.latinDigits,
     required this.inkColor,
   });
   final String? fontName, latinFont;
   final Upload? fontFile;
+  final double overallThickness, latinThickness, digitThickness, paperFontSize;
   final int latinScale;
   final bool latinDigits;
   final Color inkColor;
@@ -290,6 +370,10 @@ class _FontSpecimenPreviewState extends State<FontSpecimenPreview> {
             latinScale: widget.latinScale,
             latinDigits: widget.latinDigits,
             baseFontSize: 24,
+            overallThickness: widget.overallThickness,
+            latinThickness: widget.latinThickness,
+            digitThickness: widget.digitThickness,
+            paperFontSize: widget.paperFontSize,
             inkColor: widget.inkColor,
           ),
         ),
