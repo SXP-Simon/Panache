@@ -205,7 +205,7 @@ impl Storage {
         drafts: &Drafts,
         draft: &str,
         revision: u32,
-        format: Format,
+        format: impl Into<Artifact>,
         applied_experience_ids: Option<&[String]>,
         render: F,
     ) -> Result<PublishedExport>
@@ -219,9 +219,10 @@ impl Storage {
         );
         let mut db = drafts.connect()?;
         let id = Uuid::new_v4().to_string();
-        let extension = match format {
-            Format::Pdf => "pdf",
-            Format::Zip => "zip",
+        let extension = match format.into() {
+            Artifact::Print(Format::Pdf) => "pdf",
+            Artifact::Print(Format::Zip) => "zip",
+            Artifact::WriterStudio => "wsproj",
         };
         let mut temp = Builder::new()
             .prefix(".panache-")
@@ -380,5 +381,17 @@ impl Write for BudgetWriter<'_> {
 impl Seek for BudgetWriter<'_> {
     fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
         self.file.seek(pos)
+    }
+}
+
+/// Keep the single-page plotter handoff separate from print/review formats.
+#[derive(Clone, Copy)]
+pub enum Artifact {
+    Print(Format),
+    WriterStudio,
+}
+impl From<Format> for Artifact {
+    fn from(value: Format) -> Self {
+        Self::Print(value)
     }
 }

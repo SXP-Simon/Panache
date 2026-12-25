@@ -16,6 +16,18 @@ cargo run --locked -p handwriting-core --example writerstudio -- 0.png 148 page.
 2. 先看原始路径。已有的字形变化和徒手格线都在墨迹里，再加一次抖动可能使交点偏移。检查自动优化笔序后相邻笔画是否被连接。
 3. 在 WriterStudio 中按自己的设备核对纸张原点、可达范围、笔宽和抬落笔行程。首次使用先走空程，再在废纸上试写小样。文稿中不含机器参数和标定信息。
 
+## 从 MCP 稿件直接导出
+
+先用 `preview_handwriting` 选好稿件版本，再调用 `export_writerstudio`。以下示例把第 2 版第 1 节的第 1 页放到 148 毫米宽的纸上。将 `draft_id` 替换成实际稿件编号。
+
+```json
+{"draft_id":"your-draft-id","revision":2,"section":1,"page":1,"width_mm":148,"include_file":true}
+```
+
+工具只在本次渲染时隐藏底纸，沿用原稿分页和已保存的逐字调整。省略版本时读取最新版，省略节和页时各取 1。一次导出一页。透视照片没有准确的纸张尺寸映射，需先使用平面稿。不会写入新版本、替代印刷稿复查或向设备发送指令。
+
+回执包含本地 `path`、纸宽和纸高、路径段数 `strokes`、落笔总长 `pen_down_mm`。长度是 WriterStudio 优化笔序之前的估计值，不含空程。传入 `include_file=true` 时，512 KiB 以内的工程还会随回复返回。客户端需要支持接收附件。
+
 ## 版面和字形能保留多少
 
 | 内容 | 到写字机这一端会发生什么 |

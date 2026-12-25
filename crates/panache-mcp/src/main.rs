@@ -15,6 +15,7 @@ mod rsi;
 mod save;
 mod storage;
 mod tuning;
+mod writerstudio;
 
 use anyhow::{Context, Result, ensure};
 use drafts::Drafts;
@@ -887,6 +888,22 @@ impl Panache {
     ) -> CallToolResult {
         self.storage_task(move |store, drafts| store.apply_cleanup(drafts, input))
             .await
+    }
+
+    #[tool(
+        description = "Experimental offline plotter export. Convert one rendered page to a local WriterStudio .wsproj with static estimated ink centerlines. Specify full paper width in millimetres. No paper image, font files, machine settings or machine control. Inspect dots, gaps, travel and pen width in WriterStudio before use. Does not reproduce pen pressure or original stroke order."
+    )]
+    async fn export_writerstudio(
+        &self,
+        Parameters(input): Parameters<WriterStudio>,
+        ctx: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        tool_result(
+            self.render(ctx, move |state, engine, cancel| {
+                writerstudio::export(state, engine, cancel, input)
+            })
+            .await,
+        )
     }
 
     #[tool(
