@@ -1,0 +1,15 @@
+thinning 0 n 60 unchanged PNG / Chinese / file 60 60 60
+parts 773.0 773.0 fewer 0 more 0
+strokes 1909.0 1909.0 fewer 0 more 0
+mm 10725.13 10725.13 fewer 0 more 0
+thinning 1 n 60 unchanged PNG / Chinese / file 0 60 0
+parts 1080.0 782.0 fewer 46 more 1
+strokes 3549.0 1849.0 fewer 52 more 1
+mm 10193.39 10720.2 fewer 6 more 54
+thinning 2 n 60 unchanged PNG / Chinese / file 20 60 20
+parts 918.0 868.0 fewer 18 more 1
+strokes 2274.0 1865.0 fewer 27 more 2
+mm 10826.42 10790.16 fewer 24 more 16
+parts worst and best ShadowsIntoLight-59-true-23-1 0.406 Handlee-46-false-23-1 0.444 ShadowsIntoLight-30-true-912-1 1.000 IndieFlower-30-false-23-1 1.091
+strokes worst and best Handlee-46-true-23-1 0.266 IndieFlower-59-true-23-1 0.270 ShadowsIntoLight-30-true-23-1 1.000 ShadowsIntoLight-30-false-912-1 1.053
+mm worst and best IndieFlower-30-false-23-1 0.996 PatrickHand-59-true-23-1 0.998 Kalam-30-false-23-1 1.181 Kalam-30-true-912-1 1.198

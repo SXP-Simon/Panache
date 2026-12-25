@@ -1,0 +1,45 @@
+both key unchanged: false count 22
+both-local H 0 76 461.0747544719686
+both-local C 0 76 461.0747544719686
+both-replay H 0 143 436.1688725952381
+both-replay C 0 143 436.1688725952381
+digit key unchanged: false count 22
+digit-local H 0 94 463.20099899503606
+digit-local C 0 94 463.20099899503606
+digit-replay H 0 136 450.96919875593915
+digit-replay C 0 136 450.96919875593915
+latin key unchanged: false count 22
+latin-local H 0 76 460.8369121380123
+latin-local C 0 76 460.8369121380123
+latin-replay H 0 101 448.16283050037896
+latin-replay C 0 101 448.16283050037896
+flow key unchanged: false count 22
+flow-local H 0 80 454.09453363656814
+flow-local C 0 80 454.09453363656814
+flow-replay H 0 100 451.6661573515289
+flow-replay C 0 100 451.6661573515289
+plain key unchanged: true count 22
+plain-local H 0 94 462.9631566610797
+plain-local C 0 94 462.9631566610797
+plain-replay H 0 94 462.9631566610797
+plain-replay C 0 94 462.9631566610797
+positive key unchanged: true count 22
+positive-local H 0 93 457.75979974358637
+positive-local C 0 93 457.75979974358637
+positive-replay H 0 93 457.75979974358637
+positive-replay C 0 93 457.75979974358637
+none key unchanged: true count 6
+none-local H 0 47 180.50588009689073
+none-local C 0 47 180.50588009689073
+none-replay H 0 47 180.50588009689073
+none-replay C 0 47 180.50588009689073
+math key unchanged: false count 11
+math-local H 1 43 220.81989748426665
+math-local C 0 43 219.69702146432454
+math-replay H 1 49 216.21763918482955
+math-replay C 0 49 215.09476316488744
+grid key unchanged: false count 6
+grid-local H 10 57 409.05127781653346
+grid-local C 0 53 407.72965089022995
+grid-replay H 10 62 403.7499398117165
+grid-replay C 0 57 401.9703728825701
