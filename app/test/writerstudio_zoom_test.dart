@@ -3,12 +3,38 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/l10n/app_localizations.dart';
 import 'package:handwriting_app/models/writerstudio_project.dart';
 import 'package:handwriting_app/widgets/writerstudio_preview.dart';
 
 import 'support/writerstudio_sample.dart';
+
+// Measure an intermediate width, then settle on the actual viewport in
+// the same layout pass. Two calls to pump would hide this regression.
+class _TwoPass extends SingleChildRenderObjectWidget {
+  const _TwoPass({required super.child});
+
+  @override
+  RenderProxyBox createRenderObject(BuildContext context) => _TwoPassBox();
+}
+
+class _TwoPassBox extends RenderProxyBox {
+  Size? _last;
+
+  @override
+  void performLayout() {
+    if (_last != constraints.biggest) {
+      _last = constraints.biggest;
+      child!.layout(
+        BoxConstraints.tight(const Size(390, 720)),
+        parentUsesSize: true,
+      );
+    }
+    super.performLayout();
+  }
+}
 
 Future<void> _open(WidgetTester t, double width, double height) async {
   final sheet = plotSheet(width);
@@ -53,6 +79,77 @@ Future<void> _open(WidgetTester t, double width, double height) async {
 
 void main() {
   final canvas = find.byKey(const ValueKey('plot-canvas'));
+  for (final compare in [false, true]) {
+    final action = compare ? 'changing compensation' : 'resizing';
+    testWidgets('keep the paper point through two layouts when $action', (
+      t,
+    ) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(900, 820);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+
+      Future<void> show([WriterStudioInspection? inspection]) async {
+        final request = (
+          widthMm: testPlot.widthMm,
+          penMm: testPlot.penMm,
+          mode: testPlot.mode,
+          compensation: inspection == null ? 'off' : 'light',
+          page: testPlot.page,
+        );
+        final project = await WriterStudioProject.read(
+          projectBytes(request),
+          request,
+        );
+        await t.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: _TwoPass(
+                child: WriterStudioPreview(
+                  key: ObjectKey(project),
+                  project: project,
+                  penMm: request.penMm,
+                  inspection: inspection,
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      await show();
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('plot-zoom-in')));
+      await t.pumpAndSettle();
+      await t.drag(canvas, const Offset(-80, 36));
+      await t.pumpAndSettle();
+      final before = t
+          .state<WriterStudioPreviewState>(find.byType(WriterStudioPreview))
+          .inspection!;
+      expect(before.zoom, closeTo(1.6, .001));
+      expect(before.offsetMm.distance, greaterThan(1));
+
+      t.view.physicalSize = const Size(760, 740);
+      if (compare) await show(before);
+      await t.pumpAndSettle();
+      // Check the actual matrix independently of the snapshot used to restore it.
+      final controller = t
+          .widget<InteractiveViewer>(canvas)
+          .transformationController!;
+      final size = t.getSize(canvas);
+      final center = size.center(Offset.zero);
+      final fit = math.min(
+        (size.width - 24) / before.paperMm.width,
+        (size.height - 24) / before.paperMm.height,
+      );
+      final point = (controller.toScene(center) - center) / fit;
+      expect(controller.value.getMaxScaleOnAxis(), closeTo(before.zoom, .001));
+      expect((point - before.offsetMm).distance, lessThan(.01));
+    });
+  }
+
   for (final (width, height) in [(210.0, 297.0), (297.0, 420.0)]) {
     testWidgets('usual zoom range on a $width mm sheet', (t) async {
       await _open(t, width, height);
