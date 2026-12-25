@@ -32,6 +32,12 @@ void main() {
                   const [],
                 )['result']
                 as String;
+        // Circuit source goes unchanged to Rust. The stdio smoke test
+        // checks that it produces a drawing and survives PNG export.
+        if (item.name == 'circuitikz') {
+          expect(text, item.markdown);
+          continue;
+        }
         expect(text, isNotEmpty);
         expect(text, isNot(contains(r'\')), reason: text);
         expect(text, isNot(contains(r'$')), reason: text);

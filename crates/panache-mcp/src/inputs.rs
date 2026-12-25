@@ -241,11 +241,14 @@ pub struct Save {
     /// \begin{circuitikz}[flowchart]
     /// \draw (0,0) node[ellipse]{Start}; \draw (0,-2) node[rectangle]{B1};
     /// \draw[->] (0,0) -- (0,-2); \end{circuitikz}
-    /// For a line or parabola use up to eight plots per diagram, with explicit axes and labels:
+    /// Use up to eight continuous domain plots per circuitikz diagram, with explicit axes and labels:
     /// \begin{circuitikz}
     /// \draw[->] (-3,0) -- (3,0) node[right]{x}; \draw[->] (0,-2) -- (0,4) node[above]{y};
     /// \draw[domain=-2:2] plot (\x,{\x^2-1}); \end{circuitikz}
-    /// Use decimal coefficients with * and distinct powers, e.g. -0.5*\x^2+2*\x+1. Other functions stay literal.
+    /// Also supports sin, cos, tan (radians), exp, ln, sqrt, abs, pi and e. Example:
+    /// \draw[domain=-pi:pi,dashed] plot (\x,{sin(\x)});
+    /// Keep the domain increasing and free of singularities. Use plot coordinates {(0,0) (1,2) (2,1)} for data.
+    /// Unsupported paths or unsafe domains keep the whole diagram literal. No plots in flowcharts.
     /// Embedded images remain intact in the source. Pages render them as hand-drawn outlines without their original colors.
     /// If color matters, explain this and offer a preview. Keep the image in the text rather than using it as the paper.
     pub markdown: String,
