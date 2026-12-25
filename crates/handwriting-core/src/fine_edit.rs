@@ -4206,7 +4206,7 @@ pub(crate) fn paint(
                 (f64::from(opacity) * ramp.multiplier(position)).round() as u32
             });
             for sample in row {
-                let alpha = (u32::from(sample[0]) * base_alpha + 12_750) / 25_500;
+                let alpha = u32::from(ink_effects::scaled_alpha(sample[0], base_alpha));
                 sample[0] = ((alpha * local + 50) / 100) as u8;
             }
         }
@@ -4216,7 +4216,7 @@ pub(crate) fn paint(
             let peak = r.0[0][1].max(r.0[1][1]);
             (opacity * u32::from(peak) + 50) / 100
         });
-        crate::render::plotter::lift(p, base_thickness, thickness, strongest)
+        crate::render::plotter::lift(base_alpha, base_thickness, thickness, strongest)
     } else {
         None
     };

@@ -145,6 +145,93 @@ fn faint_local_edits_survive_beside_opaque_ink_but_hidden_ink_stays_hidden() {
 }
 
 #[test]
+fn a_dark_illustration_does_not_hide_the_text_or_change_with_the_pen() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let axes = image::RgbaImage::from_fn(240, 75, |x, y| {
+        let mark = ((15..18).contains(&x) && (12..65).contains(&y))
+            || ((64..67).contains(&y) && (15..210).contains(&x));
+        image::Rgba(if mark { [0, 0, 0, 255] } else { [255; 4] })
+    });
+    let data = STANDARD.encode(handwriting_core::export::png(&axes).unwrap());
+    let source =
+        format!("A B  6.09\n⟦ A | B ; ── ; 3 | 9 ⟧\n![图|40%](data:image/png;base64,{data})");
+    for (fine, layers) in [(false, false), (false, true), (true, true)] {
+        let mut r = request(&source, fine);
+        r.params.ink_layers = layers;
+        for mode in [Mode::Hybrid, Mode::Centerline] {
+            r.params.ink_opacity = 100;
+            r.params.fill[3] = 255;
+            let original = project(&r, opts(mode));
+            // The chart occupies the bottom band. At 22% opacity even the
+            // darkest text is below one third of the chart's peak.
+            if layers {
+                r.params.ink_opacity = 22;
+            } else {
+                r.params.fill[3] = 56;
+            }
+            let faint = project(&r, opts(mode));
+            let chart = |doc: &Value| {
+                strokes(doc)
+                    .iter()
+                    .filter(|s| s["pts"][0][1].as_f64().unwrap() < 136.)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            assert!(!chart(&original).is_empty());
+            assert_eq!(chart(&faint), chart(&original));
+            assert!(strokes(&faint).len() > chart(&original).len() + native(&faint) + 20);
+            r.params.fill[3] = 0;
+            let hidden = project(&r, opts(mode));
+            assert_eq!(strokes(&hidden), chart(&original));
+        }
+    }
+}
+
+#[test]
+fn fading_a_letter_under_a_translucent_pen_does_not_invent_width_passes() {
+    let mut r = request("B\nB", true);
+    r.params.ink_opacity = 40;
+    r.params.font_size = 122.;
+    r.params.line_spacing = 170.;
+    r.params.ink_depth_sigma = 0.;
+    r.params.perturb_x_sigma = 0.;
+    r.params.perturb_y_sigma = 0.;
+    r.params.perturb_theta_sigma = 0.;
+    let (key, boxes) = fine_edit::inspect_page(&r, 1, &Cancellation::default()).unwrap();
+    r.params.fine_edits = Some(Adjustments {
+        key,
+        glyphs: vec![Adjustment {
+            dx: 0,
+            dy: 0,
+            scale: 100,
+            angle: 0,
+            opacity: 30,
+            ..edit(boxes[1].id)
+        }],
+    });
+    for compensation in [Compensation::Light, Compensation::Full] {
+        let book = project(
+            &r,
+            Options {
+                compensation,
+                ..opts(Mode::Hybrid)
+            },
+        );
+        let kinds = book["metadata"]["panache"]["pages"][0]["stroke_kinds"]
+            .as_str()
+            .unwrap();
+        let mut rows = [String::new(), String::new()];
+        for (stroke, kind) in strokes(&book).iter().zip(kinds.chars()) {
+            let lower = stroke["pts"][0][1].as_f64().unwrap() < 145.;
+            rows[usize::from(lower)].push(kind);
+        }
+        assert!(rows[0].contains('E'));
+        assert!(rows[1].contains('C'));
+        assert!(!rows[1].contains('E'));
+    }
+}
+
+#[test]
 fn fading_still_respects_erased_areas_and_rounded_zero() {
     use fine_edit::OpacityRamp;
     let mut r = request(WIRE, true);
