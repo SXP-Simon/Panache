@@ -51,6 +51,8 @@ class Workspace extends ChangeNotifier {
   Settings settings;
   String text = '', version = '';
   bool fineEnabled = false;
+  bool get supportsWriterStudio =>
+      api.supportsWriterStudio && (!fineEnabled || api.supportsFineEdit);
   bool get pngBlurActive => api.supportsPngBlur && settings.pngBlur.active;
   final _fineHistory = FineEditHistory();
   String? get _finePageKey => inkPages.elementAtOrNull(page)?.fine?.key;
@@ -158,6 +160,16 @@ class Workspace extends ChangeNotifier {
   String? _confirmedFineExtension;
   int _connection = 0, _editRevision = 0;
   int get editRevision => _editRevision;
+
+  // Layered ink and fine edits leave the ordinary layout revision unchanged.
+  // Each counter is monotonic, so any of these changes invalidates a plot.
+  int _inkRevision = 0;
+  int get writerStudioRevision =>
+      _editRevision +
+      _inkRevision +
+      _backgroundRevision +
+      _fontRevision +
+      _connection;
   String? get previewTaskId => generation.previewTaskId;
   bool get previewStale =>
       pages.isNotEmpty && generation.previewRevision != _editRevision;
@@ -384,6 +396,8 @@ class Workspace extends ChangeNotifier {
   Future<void> connect() async {
     if (disposed) return;
     final connection = ++_connection;
+    // An old or unreachable engine must not inherit a previous capability.
+    api.supportsWriterStudio = false;
     final engine = ApiEngineGateway(api);
     error = '';
     try {
@@ -427,7 +441,10 @@ class Workspace extends ChangeNotifier {
   void edit({bool inkOnly = false}) {
     if (disposed) return;
     if (!inkOnly || pngBlurActive || !initialized) ++_editRevision;
-    if (inkOnly) exportBytes = null;
+    if (inkOnly) {
+      ++_inkRevision;
+      exportBytes = null;
+    }
     saveTimer?.cancel();
     saveTimer = Timer(const Duration(milliseconds: 400), persist);
     emit();
@@ -572,17 +589,108 @@ class Workspace extends ChangeNotifier {
     }
     lastValidationIssue = null;
     final revision = _editRevision;
+    assert(samplePage == null || (preview && live && acceptSample != null));
+    final request = _request(
+      preview: preview,
+      pdf: pdf,
+      samplePage: samplePage,
+    );
+    return generation.generate(
+      request,
+      ApiEngineGateway(api),
+      revision: revision,
+      preview: preview,
+      pdf: pdf,
+      onSubmitted: samplePage == null ? persist : null,
+      samplePage: samplePage,
+      livePreview: live,
+      onRateLimited: onRateLimited,
+      acceptPreview:
+          acceptSample ?? (live ? () => revision == _editRevision : null),
+    );
+  }
+
+  /// Return only the bytes the plotter preview will display and save.
+  /// A generation cannot replace the main preview, PDF or image archive.
+  Future<Uint8List?> generateWriterStudio({
+    required double widthMm,
+    required double penMm,
+    required String compensation,
+    required String mode,
+    int? page,
+  }) async {
+    if (!generation.available || !supportsWriterStudio) return null;
+    // Ignore PNG-only finishing settings for a physical pen.
+    final issue = validationIssue(pdf: true);
+    if (issue != null) {
+      lastValidationIssue = issue;
+      error = 'validation';
+      emit();
+      return null;
+    }
+    if (!widthMm.isFinite || !penMm.isFinite) return null;
+    lastValidationIssue = null;
+    final revision = writerStudioRevision;
+    final submittedText = text;
+    final request = _request(
+      preview: false,
+      pdf: false,
+      writerStudio: {
+        'width_mm': widthMm,
+        'pen_mm': penMm,
+        'compensation': compensation,
+        'mode': mode,
+        'page': ?page,
+      },
+    );
+    Uint8List? result;
+    final completed = await generation.generate(
+      request,
+      ApiEngineGateway(api),
+      revision: revision,
+      preview: false,
+      pdf: false,
+      deliverExport: (bytes) {
+        // Refuse ZIP/PDF fallbacks even if an engine changed after negotiation.
+        // The preview decoder validates the complete geometry before saving.
+        if (bytes.isEmpty ||
+            bytes.length > 24 * 1024 * 1024 ||
+            bytes.first != 0x7b) {
+          throw ApiException(
+            'Invalid WriterStudio project',
+            code: 'writerstudio_format',
+          );
+        }
+        result = bytes;
+      },
+    );
+    if (!completed ||
+        disposed ||
+        revision != writerStudioRevision ||
+        text != submittedText ||
+        !supportsWriterStudio) {
+      return null;
+    }
+    return result;
+  }
+
+  GenerationRequest _request({
+    required bool preview,
+    required bool pdf,
+    int? samplePage,
+    Map<String, Object>? writerStudio,
+  }) {
     final fields = settings.form(
       expandImages(text, images),
       preview: preview,
       pdf: pdf,
-      supportsPngBlur: api.supportsPngBlur,
+      supportsPngBlur: writerStudio == null && api.supportsPngBlur,
     );
     // All deliveries from a page-preview-capable engine should reproduce
     // the line breaks seen while adjusting the layout, including PDF.
-    if (api.supportsPreviewPage) fields['seed'] = '0';
+    if (api.supportsPreviewPage || writerStudio != null) fields['seed'] = '0';
+    if (writerStudio != null) fields['writerstudio'] = jsonEncode(writerStudio);
     if (samplePage != null) {
-      assert(preview && live && acceptSample != null);
       fields['preview_page'] = (samplePage + 1).toString();
       fields['full_preview'] = 'true';
     }
@@ -605,25 +713,12 @@ class Workspace extends ChangeNotifier {
       fields.remove('paper_pattern');
       fields['background_ruled'] = '$backgroundRuled';
     }
-    final request = GenerationRequest(fields, {
+    return GenerationRequest(fields, {
       'font_file': ?fontFile,
       'background_image': ?background,
       for (var i = 1; i < _backgrounds.length; i++)
         'background_image_$i': _backgrounds[i],
     });
-    return generation.generate(
-      request,
-      ApiEngineGateway(api),
-      revision: revision,
-      preview: preview,
-      pdf: pdf,
-      onSubmitted: samplePage == null ? persist : null,
-      samplePage: samplePage,
-      livePreview: live,
-      onRateLimited: onRateLimited,
-      acceptPreview:
-          acceptSample ?? (live ? () => revision == _editRevision : null),
-    );
   }
 
   Future<void> cancel() => generation.cancel();

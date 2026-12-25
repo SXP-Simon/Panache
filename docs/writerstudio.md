@@ -40,6 +40,25 @@ cargo run --locked -p handwriting-core --example writerstudio -- 0.png 148 page.
 
 `width_mm` 必填，`pen_mm` 默认 0.35，支持 0.1–2 mm。`compensation` 可用 `off`（默认）、`light` 或 `full`。配置中不能附带串口或设备参数。
 
+### 在 Linux 上核对两个引擎
+
+在仓库根目录构建测试动态库，在一个终端启动仅监听本机的服务。以下示例使用默认的 Cargo 输出目录。运行前请先按[开发环境说明](../.agents/README.md)准备工具和依赖。
+
+```sh
+cargo rustc --locked -p handwriting-bridge --lib --crate-type cdylib
+HANDWRITING_LISTEN_ADDR=127.0.0.1:5006 HANDWRITING_FONT_DIR=assets/font_assets \
+  HANDWRITING_DATA_DIR="$(mktemp -d)" cargo run --locked -p handwriting-server
+```
+
+在另一个终端从仓库根目录进入应用。也可只指定其中一个引擎。测试核对整稿、选中的第二页、逐字微调后的第一页，并检查原预览仍可使用。动态库测试运行于宿主机，手机上的文件保存还需在目标设备验证。
+
+```sh
+cd app
+flutter test --dart-define=LIVE_API_BASE=http://127.0.0.1:5006 \
+  --dart-define=MOBILE_ENGINE_LIBRARY="$PWD/../target/debug/libhandwriting_bridge.so" \
+  test/writerstudio_live_test.dart
+```
+
 ## 怎样保留手绘线条
 
 直接导出文档时，默认使用混合模式 `hybrid`。一张实验记录里，格线本来就是 Panache 一点点画出来的，可以把经过的点直接交给写字机。格子里的数字通常只有字体的外轮廓，需要从最终墨迹估算一条走在中间的线。这样可以避免写字机沿字的两侧描出空心轮廓。
