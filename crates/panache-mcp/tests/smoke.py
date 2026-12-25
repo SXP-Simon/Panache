@@ -523,6 +523,7 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
                 "replace_section_text",
                 "preview_handwriting",
                 "export_handwriting",
+                "export_writerstudio",
             } | (RSI_TOOLS if rsi_enabled else set())
             assert ("start_rsi_task" in info.instructions) == rsi_enabled
             assert "style.math_writing_style=loose" in info.instructions

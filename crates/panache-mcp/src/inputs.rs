@@ -623,3 +623,21 @@ mod seed_schema_tests {
         assert_eq!(omitted.font_size, 34);
     }
 }
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WriterStudio {
+    pub draft_id: String,
+    /// Defaults to the latest draft revision.
+    pub revision: Option<u32>,
+    /// Section number, starting at 1. Default 1.
+    pub section: Option<u32>,
+    /// Page within that section, starting at 1. Default 1.
+    pub page: Option<usize>,
+    /// Physical width of the full sheet including margins. Height follows the canvas aspect ratio.
+    #[schemars(range(min = 10, max = 1000))]
+    pub width_mm: f64,
+    /// Request the .wsproj as an embedded resource when it fits the delivery budget.
+    #[serde(default)]
+    pub include_file: bool,
+}

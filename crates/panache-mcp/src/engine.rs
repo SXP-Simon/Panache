@@ -334,6 +334,26 @@ impl Engine {
             )
         })
     }
+    /// Use the same page and saved fine edits as preview, excluding the paper.
+    pub fn plotter_page(
+        &mut self,
+        draft: &Snapshot<'_>,
+        section: Section,
+        page: usize,
+        cancel: &Cancellation,
+    ) -> Result<image::RgbaImage> {
+        ensure!(
+            draft.paper.as_ref().is_none_or(|p| p.projection.is_none()),
+            "请先换成平面纸张，拍照透视不能直接换算为写字机坐标。"
+        );
+        let n = section.number;
+        let (_, edits) = draft.edits(&section)?;
+        let mut request = self.request(draft, section, draft.background()?, edits)?;
+        request.params.transparent_background = true;
+        request.params.pdf_save = false;
+        Self::render_page(draft, n, &request, None, cancel, page)
+    }
+
     pub fn page_count(
         &mut self,
         draft: &Snapshot<'_>,
