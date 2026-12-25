@@ -175,6 +175,8 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
     String text,
     Uint8List bytes,
     WriterStudioProject project,
+    GlobalKey<WriterStudioPreviewState> key,
+    WriterStudioInspection? inspection,
   })?
   _preview;
 
@@ -288,6 +290,18 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
     return _Notice(_l.plotFailed, help: _l.plotFailedHelp);
   }
 
+  WriterStudioInspection? _comparison(WriterStudioRequest request) {
+    final previous = _preview;
+    if (previous == null ||
+        previous.revision != _w.writerStudioRevision ||
+        previous.text != _w.text ||
+        previous.request.widthMm != request.widthMm ||
+        previous.request.page != request.page) {
+      return null;
+    }
+    return previous.key.currentState?.inspection;
+  }
+
   Future<void> _generate() async {
     if (_working ||
         _saving ||
@@ -298,6 +312,7 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
     final request = _request;
     if (request == null) return;
     FocusScope.of(context).unfocus();
+    final inspection = _comparison(request);
     final revision = _w.writerStudioRevision;
     final text = _w.text;
     bool stale() => revision != _w.writerStudioRevision || text != _w.text;
@@ -338,6 +353,8 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
           text: text,
           bytes: bytes,
           project: project,
+          key: GlobalKey<WriterStudioPreviewState>(),
+          inspection: inspection,
         );
       }
     } on FormatException {
@@ -667,8 +684,9 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
     }
     return WriterStudioPreview(
       // The same sheet moves between the desktop Row and the phone's
-      // IndexedStack. Keep its page, transform and overlays until regeneration.
-      key: GlobalObjectKey(preview.project),
+      // IndexedStack. Reuse the key only for this one validated project.
+      key: preview.key,
+      inspection: preview.inspection,
       project: preview.project,
       penMm: preview.request.penMm,
       initialPage: _w.page.clamp(0, preview.project.pages.length - 1),

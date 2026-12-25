@@ -583,15 +583,62 @@ void main() {
       expect(w.requests, hasLength(2));
     }
 
-    // A new project has its own initial page and viewing options.
-    await _tap(t, 'plot-compensation-light');
+    for (final key in ['plot-compensation-light', 'plot-mode-centerline']) {
+      final oldBytes = w.received;
+      await _tap(t, key);
+      expect(_key('plot-save'), findsNothing);
+      await _tap(t, 'plot-refresh');
+      expect(w.received, isNot(same(oldBytes)));
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(find.text('160%'), findsOneWidget);
+      expect((inspectedMm() - spot).distance, lessThan(.01));
+      expect(t.widget<FilterChip>(_key('plot-travel')).selected, isTrue);
+      expect(t.widget<FilterChip>(_key('plot-kinds')).selected, isTrue);
+    }
+    await _tap(t, 'plot-save');
+    expect(w.saved, same(w.received));
+  });
+
+  testWidgets('compare pen widths on mobile and reset when the sheet changes', (
+    t,
+  ) async {
+    final w = await _open(t, size: const Size(390, 844));
+    await _tap(t, 'plot-zoom-in');
+    await _tap(t, 'plot-travel');
+    await _tap(t, 'plot-open-settings');
+    await t.enterText(_key('plot-pen'), '0.5');
+    await t.pumpAndSettle();
+    // Exercise a real gap between the two canvases.
+    final gate = w.gate = Completer<void>();
+    await t.tap(_key('plot-refresh'));
+    await t.pump();
+    expect(_key('plot-canvas'), findsNothing);
+    expect(_key('plot-save'), findsNothing);
+    gate.complete();
+    w.gate = null;
+    await t.pumpAndSettle();
+    expect(w.requests.last.penMm, .5);
+    expect(find.text('160%'), findsOneWidget);
+    expect(t.widget<FilterChip>(_key('plot-travel')).selected, isTrue);
+
+    for (final key in ['plot-paper-A5', 'plot-range-true']) {
+      await _tap(t, 'plot-open-settings');
+      await _tap(t, key);
+      await _tap(t, 'plot-refresh');
+      expect(find.text('100%'), findsOneWidget);
+      expect(t.widget<FilterChip>(_key('plot-travel')).selected, isFalse);
+      await _tap(t, 'plot-zoom-in');
+      await _tap(t, 'plot-travel');
+    }
+    await _tap(t, 'plot-next');
+    await _tap(t, 'plot-zoom-in');
+    w.text = 'A new document';
+    w.emit();
+    await t.pumpAndSettle();
     await _tap(t, 'plot-refresh');
     expect(find.text('1 / 2'), findsOneWidget);
     expect(find.text('100%'), findsOneWidget);
     expect(t.widget<FilterChip>(_key('plot-travel')).selected, isFalse);
-    expect(t.widget<FilterChip>(_key('plot-kinds')).selected, isFalse);
-    await _tap(t, 'plot-save');
-    expect(w.saved, same(w.received));
   });
 
   testWidgets('invalid fields and draft changes invalidate saving', (t) async {
