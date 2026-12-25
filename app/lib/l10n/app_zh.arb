@@ -592,7 +592,7 @@
   "enableStrikethrough": "启用删除线",
   "markdownTables": "Markdown 表格",
   "handDrawnTables": "手绘格线",
-  "handDrawnTablesHint": "实线微弯，粗细有变化，交点和文字不动。",
+  "handDrawnTablesHint": "实线和虚线都有轻微起伏，虚线长短略有变化，交点和文字不动。",
   "writingRhythm": "连续书写节奏",
   "writingRhythmHint": "连续汉字的高低和间距会缓慢变化，遇到标点或换行重新起笔。设为 0 关闭。",
   "writingRhythmStrength": "强度",

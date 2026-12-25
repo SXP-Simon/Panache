@@ -169,21 +169,19 @@ impl TableCells {
                 };
                 match rule {
                     TableRule::None if table.kind != TableKind::Grid => (),
-                    TableRule::Dashed => {
+                    TableRule::Dashed
+                        if table.kind != TableKind::Grid
+                            || !glyphs.hand_drawn_tables
+                            || !glyphs.sketched_lines =>
+                    {
                         for v in (0..length).step_by((dash * 2) as usize) {
                             paths.push((vec![point(v), point((v + dash).min(length))], thickness));
                         }
                     }
                     _ if table.kind == TableKind::Grid && glyphs.hand_drawn_tables => {
                         let (x, y) = point(0);
-                        let rule = glyphs.written_rule(
-                            horizontal,
-                            index,
-                            edges.len(),
-                            crossings,
-                            size,
-                            thickness,
-                        );
+                        let rule = glyphs
+                            .written_rule(horizontal, index, rules, crossings, size, thickness);
                         written.push((rule, x, y));
                     }
                     _ => paths.push((vec![point(0), point(length)], thickness)),
@@ -195,13 +193,13 @@ impl TableCells {
 }
 
 impl Glyphs<'_> {
-    // A single pressure profile spans the entire rule. Between crossings the
+    // A pressure profile spans each pen-down stroke. Between crossings the
     // wrist can drift, but the nib must return to the exact grid coordinate.
     fn written_rule(
         &self,
         horizontal: bool,
         index: usize,
-        count: usize,
+        rules: &[TableRule],
         crossings: &[i32],
         size: f32,
         thickness: i32,
@@ -209,27 +207,8 @@ impl Glyphs<'_> {
         let family = if horizontal { '─' } else { '│' };
         let touch = |n| self.touch_at(family, ((index as u64) << 8) | n);
         let reach = (size * 0.055).min(5.);
-        let mut path = vec![(0., 0.)];
-        for (i, pair) in crossings.windows(2).enumerate() {
-            let span = (pair[1] - pair[0]) as f32;
-            let hand = touch(i as u64 + 1);
-            // The two outside edges turn toward the cells to keep the
-            // original crop and rotation pivot even when the nib bends.
-            let bow = match index {
-                0 => 0.75 * hand.entry().abs(),
-                _ if index + 1 == count => -0.75 * hand.entry().abs(),
-                _ => hand.entry(),
-            };
-            for step in 1..=16 {
-                let t = step as f32 / 16.;
-                let turn = bow * (1. + 0.85 * hand.exit() * (2. * t - 1.));
-                // Ease through the crossing so adjacent short cells don't
-                // produce a sharp scallop when the two bows share a sign.
-                let envelope = 4. * t * (1. - t);
-                let drift = reach.min(0.029 * span) * envelope * (0.4 + 0.6 * envelope) * turn;
-                path.push((pair[0] as f32 + t * span, drift));
-            }
-        }
+        let count = rules.len();
+        let dashed = rules[index] == TableRule::Dashed;
         // Allocate only the narrow strip swept by the pen, not a second table.
         let cap = thickness / 2;
         let nib = self
@@ -243,18 +222,73 @@ impl Glyphs<'_> {
         let (left, top) = axes(-cap, -before);
         let (width, height) = axes(crossings.last().unwrap() + 2 * cap + 1, before + after + 1);
         let mut mask = GrayImage::new(width as u32, height as u32);
-        stroke::draw_contact_path(
-            &mut mask,
-            &path,
-            |(x, y)| {
-                let (a, b) = (x + cap as f32, y + before as f32);
-                if horizontal { (a, b) } else { (b, a) }
-            },
-            nib,
-            nib.min(3.),
-            touch(0),
-            index,
-        );
+        let local = |(x, y): (f32, f32)| {
+            let (a, b) = (x + cap as f32, y + before as f32);
+            if horizontal { (a, b) } else { (b, a) }
+        };
+        let mut path = vec![(0., 0.)];
+        for (i, pair) in crossings.windows(2).enumerate() {
+            let span = (pair[1] - pair[0]) as f32;
+            let hand = touch(i as u64 + 1);
+            // The two outside edges turn toward the cells to keep the
+            // original crop and rotation pivot even when the nib bends.
+            let bow = match index {
+                0 => 0.75 * hand.entry().abs(),
+                _ if index + 1 == count => -0.75 * hand.entry().abs(),
+                _ => hand.entry(),
+            };
+            let point_at = |t: f32| {
+                let turn = bow * (1. + 0.85 * hand.exit() * (2. * t - 1.));
+                // Ease through the crossing so adjacent short cells don't
+                // produce a sharp scallop when the two bows share a sign.
+                let envelope = 4. * t * (1. - t);
+                let drift = reach.min(0.029 * span) * envelope * (0.4 + 0.6 * envelope) * turn;
+                (pair[0] as f32 + t * span, drift)
+            };
+            if !dashed {
+                path.extend((1..=16).map(|step| point_at(step as f32 / 16.)));
+                continue;
+            }
+            // Fit whole marks between crossings. Leave both ends inked and
+            // vary only the interior lifts, so the gaps cannot accumulate.
+            let nominal = (size * 0.12).round().max(3.);
+            let gaps = ((span / nominal - 1.) * 0.5).round().max(1.) as usize;
+            let unit = 1. / (2 * gaps + 1) as f32;
+            let width = nib.min(span * unit * 0.60);
+            for j in 0..=gaps {
+                let pulse = self.touch_at(
+                    if horizontal { '╌' } else { '┆' },
+                    ((index as u64) << 24) | ((i as u64) << 16) | j as u64,
+                );
+                let start = if j == 0 {
+                    0.
+                } else {
+                    (2. * j as f32 + 0.13 * pulse.entry()) * unit
+                };
+                let end = if j == gaps {
+                    1.
+                } else {
+                    (2. * j as f32 + 1. + 0.13 * pulse.exit()) * unit
+                };
+                let segment = [
+                    point_at(start),
+                    point_at((start + end) * 0.5),
+                    point_at(end),
+                ];
+                stroke::draw_contact_path(
+                    &mut mask,
+                    &segment,
+                    local,
+                    width,
+                    width.min(3.),
+                    pulse,
+                    j,
+                );
+            }
+        }
+        if !dashed {
+            stroke::draw_contact_path(&mut mask, &path, local, nib, nib.min(3.), touch(0), index);
+        }
         Glyph {
             mask,
             advance: 0.,
@@ -359,8 +393,38 @@ mod tests {
 
     #[test]
     fn freehand_grid_preserves_crossings_cell_ink_and_bounds() {
+        check_grid("⟦ 时间 | 10 | 20 ; ── ; 温度 | 26 | 28 ⟧");
+    }
+
+    const DASHED: &str = "⟦ ╌╌ ; ┆ a ┆ b ┆ ; ╌╌ ; ┆ c ┆ d ┆ ; ╌╌ ⟧";
+
+    #[test]
+    fn freehand_grid_dashes_keep_ink_at_every_crossing() {
+        check_grid(DASHED);
+    }
+
+    #[test]
+    fn freehand_grid_switch_keeps_new_and_saved_layout_keys() {
+        use crate::fine_edit::{Adjustments, LayoutVersion, key_for_version};
+        let mut p = crate::Parameters {
+            fine_edit: true,
+            ..Default::default()
+        };
+        let key = key_for_version(DASHED, &p, LayoutVersion::Fine31);
+        assert!(LayoutVersion::for_document(DASHED, &p) == LayoutVersion::Fine31);
+        p.hand_drawn_tables = true;
+        assert!(LayoutVersion::for_document(DASHED, &p) == LayoutVersion::Fine31);
+        assert_eq!(key_for_version(DASHED, &p, LayoutVersion::Fine31), key);
+        p.fine_edits = Some(Adjustments {
+            key: key_for_version(DASHED, &p, LayoutVersion::Fine30),
+            glyphs: vec![],
+        });
+        assert!(LayoutVersion::for_document(DASHED, &p) == LayoutVersion::Fine30);
+    }
+
+    fn check_grid(source: &str) {
         let book = book("李国夫手写体");
-        let nodes = text::parse("⟦ 时间 | 10 | 20 ; ── ; 温度 | 26 | 28 ⟧");
+        let nodes = text::parse(source);
         let [Node::Table(table)] = nodes.as_slice() else {
             panic!()
         };
@@ -378,6 +442,27 @@ mod tests {
             assert_eq!(drawn.mask, glyphs.unit(&nodes, size, 7).unwrap().mask);
 
             let top = -cells.height() / 2;
+            if source == DASHED {
+                // Even the shortest cell must leave a visible lift between
+                // round nib marks, not just a thinner line at the centre.
+                let edge = glyphs.written_rule(
+                    true,
+                    0,
+                    &table.horizontal,
+                    &cells.column_edges,
+                    size,
+                    (size * 0.025).round().max(1.) as i32,
+                );
+                for pair in cells.column_edges.windows(2) {
+                    assert!(
+                        (pair[0]..pair[1]).any(|x| {
+                            (0..edge.mask.height())
+                                .all(|y| edge.mask[((x - edge.left) as u32, y)][0] < 80)
+                        }),
+                        "missing pen lift at {size}px"
+                    );
+                }
+            }
             for row in 0..=cells.rows.len() {
                 for &x in &cells.column_edges {
                     let y = top + row as i32 * cells.row_height;
@@ -401,15 +486,13 @@ mod tests {
     }
 
     #[test]
-    fn freehand_grid_leaves_dashes_and_matrices_unchanged() {
+    fn freehand_grid_leaves_legacy_dashes_and_matrices_unchanged() {
         let book = book("李国夫手写体");
         let mut glyphs = Glyphs::new(&book);
-        for source in [
-            "⟦ ╌╌ ; ┆ a ┆ b ┆ ; ╌╌ ; ┆ c ┆ d ┆ ; ╌╌ ⟧",
-            "⟦ bmatrix: 1  0 | a ; 0  1 | b ⟧",
-        ] {
+        for source in [DASHED, "⟦ bmatrix: 1  0 | a ; 0  1 | b ⟧"] {
             let nodes = text::parse(source);
             assert!(matches!(nodes.as_slice(), [Node::Table(_)]));
+            glyphs.sketched_lines = source != DASHED;
             glyphs.hand_drawn_tables = false;
             let straight = glyphs.unit(&nodes, 40., 0).unwrap();
             glyphs.hand_drawn_tables = true;

@@ -176,7 +176,7 @@ impl Adjustments {
 // Fine22–27 were independent branches. Fine28 combines their features on one page.
 // Fine29 adds handwritten contour/surface integrals, classical analysis/cardinal, geometry, morphism, and diagonal ellipsis glyphs.
 // Fine30 unifies the v1.29.0 typography (BMP blackboard capitals, CJK slash guard, symmetric slash operands), circuit (including elementary plots, dashed paths, variable/controlled symbols, named nodes, midway nodes on non-short branches, outward horizontal/node labels, plot coordinates, rectangles, and circles), MathPen symbol, structured math (horizontal braces, ⟦ root: ... ⟧, Unicode root index guard, ⟦ eval: ... ⟧ evaluation bars, ⟦ binom: ... ⟧ binomials, ⟦ cancel: ... ⟧ strike-throughs, ⟦ prescript: ... ⟧ prescripts), staggered consecutive Node::Scripts columns, and big-operator/script updates while preserving Fine2..Fine29 saved layouts.
-// Fine31 anchors measured polylines and varies the interior of diagram shafts.
+// Fine31 anchors measured polylines, varies diagram shafts and supports handwritten grid dashes.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LayoutVersion {
     Fine2,
@@ -498,9 +498,20 @@ impl LayoutVersion {
             );
             let nodes = crate::text::parse(&prepared);
             if nodes.iter().any(|node| {
-                matches!(node, crate::text::Node::Diagram(_))
-                    || matches!(node, crate::text::Node::Circuit(c)
-                        if c.coordinate_plots.iter().any(|&i| c.plots[i].len() > 2))
+                use crate::text::{Node, TableKind, TableRule};
+                match node {
+                    Node::Diagram(_) => true,
+                    Node::Circuit(c) => c.coordinate_plots.iter().any(|&i| c.plots[i].len() > 2),
+                    Node::Table(t) => {
+                        // The ink toggle must not change the fine layout key.
+                        t.kind == TableKind::Grid
+                            && t.horizontal
+                                .iter()
+                                .chain(&t.vertical)
+                                .any(|r| *r == TableRule::Dashed)
+                    }
+                    _ => false,
+                }
             }) {
                 return Self::Fine31;
             }

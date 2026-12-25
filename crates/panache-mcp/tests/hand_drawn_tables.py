@@ -21,6 +21,7 @@ TABLE = """实验记录　水的加热过程
 | 气泡 | 无 | 少 | 少 | 多 | 多 |
 
 观察结果　水温逐渐升高。"""
+DASHED = "⟦ ╌╌ ; ┆ 时间 ┆ 0 秒 ┆ 5 秒 ┆ ; ╌╌ ; ┆ 距离 ┆ 0 米 ┆ 4 米 ┆ ; ╌╌ ⟧"
 STYLE = {"font": "李国夫手写体.ttf", "font_size": 48, "seed": 23, "ink": "#233858"}
 PAGE = {"width": 650, "height": 482, "line_spacing": 96, "left_margin": 52,
         "right_margin": 40, "top_margin": 28, "bottom_margin": 28, "perturb_theta_sigma": 0.01}
@@ -38,8 +39,8 @@ async def render(client, draft, revision):
     return png
 
 
-async def create(client, **style):
-    saved = await call(client, "save_section", markdown=TABLE, style={**STYLE, **style})
+async def create(client, markdown=TABLE, **style):
+    saved = await call(client, "save_section", markdown=markdown, style={**STYLE, **style})
     draft = saved.structuredContent["draft_id"]
     await call(client, "tune_handwriting", draft_id=draft, expected_revision=1, changes=PAGE)
     return draft
@@ -65,6 +66,16 @@ async def run(args):
             assert before == await render(client, draft, 4) == await render(client, draft, 5)
             enabled = await create(client, hand_drawn_tables=True)
             assert await render(client, enabled, 2) == after
+
+            # With no solid borders, a difference must come from the dashes.
+            dashed = await create(client, DASHED)
+            result = await call(client, "tune_handwriting", draft_id=dashed,
+                                expected_revision=2, changes={KEY: True})
+            assert result.structuredContent["fine_layout"] == "preserved"
+            ink = await render(client, dashed, 3)
+            assert ink != await render(client, dashed, 2)
+            enabled = await create(client, DASHED, hand_drawn_tables=True)
+            assert ink == await render(client, enabled, 2)
         async with isolated_session(binary, Path(home)) as (client, _):
             assert after == await render(client, draft, 3)
             assert before == await render(client, draft, 2)
