@@ -12,7 +12,8 @@ pub(super) use flowchart::pen_width as text_pen_width;
 #[derive(Clone, Copy)]
 enum Stroke {
     Pen,
-    DotFill,
+    DotFill { x: i32, y: i32, radius: i32 },
+    ClippedFill,
 }
 type CircuitPath = (Vec<(i32, i32)>, Stroke);
 
@@ -364,8 +365,10 @@ impl Drawing {
             let (x, y) = self.point(c);
             for dy in -radius..=radius {
                 let dx = ((radius * radius - dy * dy) as f32).sqrt().round() as i32;
-                self.paths
-                    .push((vec![(x - dx, y + dy), (x + dx, y + dy)], Stroke::DotFill));
+                self.paths.push((
+                    vec![(x - dx, y + dy), (x + dx, y + dy)],
+                    Stroke::DotFill { x, y, radius },
+                ));
             }
         }
     }
@@ -376,6 +379,16 @@ impl Drawing {
             let radius = (self.scale * 0.055).max(2.);
             let mut paths: Vec<CircuitPath> = Vec::new();
             for (points, thickness) in self.paths {
+                // For intersecting ports, keep the exact clipped scanlines
+                // in residual ink. Recreating a full disk would seal a hole.
+                let thickness = match thickness {
+                    Stroke::DotFill { x, y, radius: r }
+                        if ((x - cx) as f32).hypot((y - cy) as f32) <= r as f32 + radius + 0.5 =>
+                    {
+                        Stroke::ClippedFill
+                    }
+                    _ => thickness,
+                };
                 // Clip this pen movement without lifting at every sample.
                 let first = paths.len();
                 for pair in points.windows(2) {
@@ -474,17 +487,23 @@ fn pen_paths(
     for (points, pen) in paths {
         let diameter = match pen {
             Stroke::Pen => width,
-            Stroke::DotFill => 1.,
+            Stroke::DotFill { .. } | Stroke::ClippedFill => 1.,
         };
         let offset = if matches!(pen, Stroke::Pen) {
             pen_offset
         } else {
             0.
         };
-        // A filled junction is a stack of scanlines, not a stack of
-        // individual pen movements. Only this small part needs tracing.
-        let mut residual = if record_paths
-            && (matches!(pen, Stroke::DotFill) || points.windows(2).all(|pair| pair[0] == pair[1]))
+        // Record the disk once, on its centre row. Keep painting every
+        // scanline below so normal rendering and layout are unchanged.
+        let mut residual = if let Stroke::DotFill { x, y, radius } = pen {
+            if points[0].1 == y {
+                native.dot((x - left) as f32, (y - top) as f32, radius as f32 + 0.5);
+            }
+            None
+        } else if record_paths
+            && (matches!(pen, Stroke::ClippedFill)
+                || points.windows(2).all(|pair| pair[0] == pair[1]))
         {
             native.raster((w, h))
         } else {

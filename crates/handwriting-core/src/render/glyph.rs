@@ -13,7 +13,7 @@ mod han;
 mod lettering;
 use gesture::PenGesture;
 mod native;
-pub(crate) use native::NativeInk;
+pub(crate) use native::{Dot, NativeInk};
 mod pen;
 mod pressure;
 mod radical;

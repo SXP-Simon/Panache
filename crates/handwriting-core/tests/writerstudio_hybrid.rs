@@ -304,3 +304,48 @@ fn dense_previous_pages_do_not_consume_the_selected_pages_plotter_budget() {
     );
     assert_eq!(got["doc"], reference["doc"]);
 }
+
+#[test]
+fn a_dot_survives_without_compensation_and_moves_with_its_wire() {
+    let source = r"\begin{circuitikz}\draw (0,0) to[short,*-*] (4,0);\end{circuitikz}";
+    let mut r = request(source, true);
+    let check = |v: &Value| {
+        assert_eq!(native(v), 3);
+        assert_eq!(strokes(v).len(), 3);
+        assert_eq!(v["metadata"]["panache"]["pages"][0]["extra_strokes"], 0);
+        // Find the wire by its span. The first point of each fill is the contact.
+        let sets: Vec<_> = strokes(v)
+            .iter()
+            .map(|s| serde_json::from_value::<Vec<[f64; 2]>>(s["pts"].clone()).unwrap())
+            .collect();
+        let span = |s: &[[f64; 2]]| (s[0][0] - s.last().unwrap()[0]).abs();
+        let wire = sets.iter().find(|s| span(s) > 10.).unwrap();
+        for contact in [wire[0], *wire.last().unwrap()] {
+            let dot = sets
+                .iter()
+                .find(|s| span(s) < 10. && (s[0][0] - contact[0]).hypot(s[0][1] - contact[1]) < 0.3)
+                .unwrap();
+            assert!(dot.len() >= 16);
+            assert!(dot.iter().any(|p| (p[1] - dot[0][1]).abs() > 0.2));
+        }
+    };
+    let opt = opts(Mode::Hybrid);
+    check(&project(&r, opt));
+    let (key, boxes) = fine_edit::inspect_page(&r, 1, &Cancellation::default()).unwrap();
+    r.params.fine_edits = Some(Adjustments {
+        key,
+        glyphs: vec![edit(boxes[0].id)],
+    });
+    let moved = project(&r, opt);
+    check(&moved);
+    assert_eq!(
+        strokes(&moved),
+        strokes(&project(
+            &r,
+            Options {
+                compensation: Compensation::Full,
+                ..opt
+            }
+        ))
+    );
+}

@@ -24,7 +24,7 @@ fn recorded(nodes: &[Node], size: f32, p: &Parameters) -> Glyph {
     );
     assert_eq!(normal.mask, g.mask);
     let layer = g.native.as_ref().expect("native ink");
-    assert!(!layer.paths.is_empty());
+    assert!(!layer.is_empty());
     for line in &layer.paths {
         for &(x, y) in line {
             let (x, y) = (f64::from(x), f64::from(y));
@@ -138,7 +138,7 @@ fn fraction_and_diagram_keep_labels_separate_from_their_rules_and_arrows() {
 }
 
 #[test]
-fn a_filled_junction_uses_residual_ink_and_an_open_one_retains_the_gap() {
+fn solid_junction_records_one_disk_and_an_open_one_retains_the_gap() {
     let source = r"\begin{circuitikz}\draw (0,0) to[short,*-o] (4,0);\end{circuitikz}";
     let circuit = Node::Circuit(text::circuit::parse(source).unwrap());
     let p = Parameters {
@@ -150,12 +150,13 @@ fn a_filled_junction_uses_residual_ink_and_an_open_one_retains_the_gap() {
     let g = recorded(&[circuit], 40., &p);
     let n = g.native.unwrap();
     assert_eq!(n.paths.len(), 2);
-    let dot = n.residual.unwrap();
-    assert!(
-        dot.enumerate_pixels()
-            .filter(|(_, _, p)| p[0] > 0)
-            .all(|(x, _, _)| x < 15)
-    );
+    assert!(n.residual.is_none());
+    assert_eq!(n.dots.len(), 1);
+    let [center, u, v] = n.dots[0];
+    assert!(center.0 < 15. && u.0 > center.0 && v.1 > center.1);
+    assert_eq!(u.1, center.1);
+    assert_eq!(v.0, center.0);
+    assert!(sample_coverage(&g.mask, center.0.into(), center.1.into()) > 0);
     let ring = &n.paths[1];
     assert_eq!(ring.first(), ring.last());
     let left = ring.iter().map(|p| p.0).min_by(f32::total_cmp).unwrap();
@@ -165,6 +166,16 @@ fn a_filled_junction_uses_residual_ink_and_an_open_one_retains_the_gap() {
         sample_coverage(&g.mask, ((left + right) / 2.).into(), ring[0].1.into()),
         0
     );
+}
+
+#[test]
+fn a_port_cutting_a_disk_does_not_grow_a_solid_fill_again() {
+    let source = r"\begin{circuitikz}\draw (0,0) -- (4,0);\draw (2,0) node[circ]{};\draw (2.06,0) node[ocirc]{};\end{circuitikz}";
+    let circuit = Node::Circuit(text::circuit::parse(source).unwrap());
+    let g = recorded(&[circuit], 62., &Parameters::default());
+    let n = g.native.unwrap();
+    assert!(n.dots.is_empty());
+    assert!(n.residual.is_some_and(|mask| mask.iter().any(|&v| v > 0)));
 }
 
 #[test]

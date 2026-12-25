@@ -3,20 +3,49 @@
 use super::{Glyph, paste_mask, stroke};
 use image::GrayImage;
 
+/// Centre and two points on the rim. The basis follows the same affine
+/// placement as the wires, including non-uniform resizing and rotation.
+pub(crate) type Dot = [(f32, f32); 3];
+
 #[derive(Clone, Default)]
 pub(crate) struct NativeInk {
     pub paths: Vec<Vec<(f32, f32)>>,
+    pub dots: Vec<Dot>,
     pub residual: Option<GrayImage>,
 }
 
 impl NativeInk {
+    pub(in crate::render) fn len(&self) -> usize {
+        self.paths.len() + self.dots.len()
+    }
+
+    pub(in crate::render) fn is_empty(&self) -> bool {
+        self.paths.is_empty() && self.dots.is_empty()
+    }
+
+    pub(in crate::render) fn points(&self) -> usize {
+        self.paths.iter().map(Vec::len).sum::<usize>() + self.dots.len() * 3
+    }
+
+    pub(in crate::render) fn clear(&mut self) {
+        self.paths.clear();
+        self.dots.clear();
+    }
+
+    pub(in crate::render) fn map(&mut self, f: impl Fn((f32, f32)) -> (f32, f32)) {
+        for p in self
+            .paths
+            .iter_mut()
+            .flatten()
+            .chain(self.dots.iter_mut().flatten())
+        {
+            *p = f(*p);
+        }
+    }
+
     pub(in crate::render) fn memory(&self) -> usize {
         self.paths.len() * size_of::<Vec<(f32, f32)>>()
-            + self
-                .paths
-                .iter()
-                .map(|p| p.len() * size_of::<(f32, f32)>())
-                .sum::<usize>()
+            + self.points() * size_of::<(f32, f32)>()
             + self.residual.as_ref().map_or(0, |mask| mask.len())
     }
 
@@ -31,20 +60,14 @@ impl NativeInk {
 
     pub(super) fn resize(&mut self, (w, h): (u32, u32), width: u32, height: u32) {
         let (sx, sy) = (width as f32 / w as f32, height as f32 / h as f32);
-        for (x, y) in self.paths.iter_mut().flatten() {
-            *x = (*x + 0.5) * sx - 0.5;
-            *y = (*y + 0.5) * sy - 0.5;
-        }
+        self.map(|(x, y)| ((x + 0.5) * sx - 0.5, (y + 0.5) * sy - 0.5));
         if let Some(mask) = &mut self.residual {
             *mask = stroke::resize_coverage(mask, width, height);
         }
     }
 
-    pub(super) fn translate(&mut self, dx: f32, dy: f32) {
-        for (x, y) in self.paths.iter_mut().flatten() {
-            *x += dx;
-            *y += dy;
-        }
+    pub(in crate::render) fn translate(&mut self, dx: f32, dy: f32) {
+        self.map(|(x, y)| (x + dx, y + dy));
     }
 }
 
@@ -65,7 +88,7 @@ impl Recorder {
     }
 
     fn reserve(&mut self, paths: usize, points: usize) -> Option<&mut NativeInk> {
-        let len = self.ink.as_ref()?.paths.len();
+        let len = self.ink.as_ref()?.len();
         if len + paths > 10_000 || self.points + points > 200_000 {
             self.ink = None;
             return None;
@@ -90,6 +113,12 @@ impl Recorder {
         ink.paths.push(line);
     }
 
+    pub(super) fn dot(&mut self, x: f32, y: f32, radius: f32) {
+        if let Some(ink) = self.reserve(1, 3) {
+            ink.dots.push([(x, y), (x + radius, y), (x, y + radius)]);
+        }
+    }
+
     pub(super) fn raster(&mut self, (w, h): (u32, u32)) -> Option<&mut GrayImage> {
         Some(
             self.ink
@@ -104,12 +133,12 @@ impl Recorder {
             return;
         }
         let residual = if let Some(mut layer) = child.native.take() {
-            let Some(ink) = self.reserve(layer.paths.len(), layer.paths.iter().map(Vec::len).sum())
-            else {
+            let Some(ink) = self.reserve(layer.len(), layer.points()) else {
                 return;
             };
             layer.translate(x as f32, y as f32);
             ink.paths.extend(layer.paths);
+            ink.dots.extend(layer.dots);
             layer.residual
         } else {
             Some(child.mask)
@@ -122,7 +151,7 @@ impl Recorder {
     }
 
     pub(super) fn finish(self) -> Option<Box<NativeInk>> {
-        self.ink.filter(|ink| !ink.paths.is_empty())
+        self.ink.filter(|ink| !ink.is_empty())
     }
 }
 

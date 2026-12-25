@@ -241,10 +241,7 @@ fn capture_one(
             .copy_from_slice(&raw.as_raw()[start..start + width]);
     }
     if let Some(n) = native.as_mut() {
-        for (x, y) in n.paths.iter_mut().flatten() {
-            *x += pad as f32 - left as f32;
-            *y += pad as f32 - top as f32;
-        }
+        n.translate(pad as f32 - left as f32, pad as f32 - top as f32);
         n.residual = residual.map(|im| {
             let mut layer = GrayImage::new(mask.width(), mask.height());
             ink::paste_mask(

@@ -1,7 +1,7 @@
 //! Carry only the strokes the renderer actually knows through page placement.
 //! Keep an independent mask for text and fills. Erasing paths from a finished
 //! image would also erase text at a crossing or leave a second, parallel line.
-use super::glyph::NativeInk;
+use super::glyph::{Dot, NativeInk};
 use crate::{
     Error, Parameters, Result,
     fine_edit::{Adjustment, Tile},
@@ -32,16 +32,26 @@ impl Capture<'_> {
             Self::Page(n, _) | Self::Tile(n, _) => n,
         };
         let [l, t, r, b] = bounds;
-        for point in ink.paths.iter_mut().flatten() {
-            *point = map(*point);
-            if !(l..=r).contains(&point.0) || !(t..=b).contains(&point.1) {
-                // Use all of the original raster on clipping. Dropping only
-                // the out-of-bounds points would bridge two disjoint segments.
-                ink.paths.clear();
-                return false;
-            }
+        ink.map(map);
+        let lines_inside = ink
+            .paths
+            .iter()
+            .flatten()
+            .all(|&(x, y)| (l..=r).contains(&x) && (t..=b).contains(&y));
+        // Check the complete rotated ellipse, not only its two basis points.
+        // The fill reaches half a pixel beyond the outermost scanline centre.
+        let dots_inside = ink.dots.iter().all(|&[(x, y), u, v]| {
+            let dx = (u.0 - x).hypot(v.0 - x);
+            let dy = (u.1 - y).hypot(v.1 - y);
+            x - dx >= l - 0.5 && x + dx <= r + 0.5 && y - dy >= t - 0.5 && y + dy <= b + 0.5
+        });
+        if !lines_inside || !dots_inside {
+            // On clipping use the whole original raster. Dropping just the
+            // missing points would connect disjoint lines or close a gap.
+            ink.clear();
+            return false;
         }
-        !ink.paths.is_empty()
+        !ink.is_empty()
     }
 
     // A line can be drawn with zero concentration even when the global
@@ -54,7 +64,7 @@ impl Capture<'_> {
                 ((u16::from(p.fill[3]) * u16::from(peak) + 127) / 255) as u8
             };
             if alpha == 0 {
-                n.paths.clear();
+                n.clear();
             }
         }
     }
@@ -82,19 +92,21 @@ impl Capture<'_> {
 #[derive(Default)]
 pub(crate) struct Lines {
     pub(crate) strokes: Vec<Vec<(f32, f32)>>,
+    pub(crate) dots: Vec<Dot>,
     points: usize,
 }
 
 impl Lines {
     pub(super) fn append(&mut self, ink: NativeInk) -> Result<()> {
-        self.points += ink.paths.iter().map(Vec::len).sum::<usize>();
-        if self.points > 1_000_000 || self.strokes.len() + ink.paths.len() > 25_000 {
+        self.points += ink.points();
+        if self.points > 1_000_000 || self.strokes.len() + self.dots.len() + ink.len() > 25_000 {
             return Err(Error::new(
                 "writerstudio_limit",
                 "原生笔路过多，请改用中心线模式",
             ));
         }
         self.strokes.extend(ink.paths);
+        self.dots.extend(ink.dots);
         Ok(())
     }
 
@@ -110,7 +122,7 @@ impl Lines {
         let Some(mut ink) = tile.native.take() else {
             return Ok(false);
         };
-        if ink.paths.is_empty()
+        if ink.is_empty()
             || !tile
                 .mask
                 .as_raw()
