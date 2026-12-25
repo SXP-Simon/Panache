@@ -9,10 +9,28 @@ use crate::{
 };
 use image::GrayImage;
 
+// ink_effects::shape retains 30 % of the original even after a full
+// pixel of thinning, and interpolates the first pixel in tenths.
+fn retained(value: u8, thickness: f64) -> u8 {
+    let tenths = (-thickness * 10.).round().clamp(0., 10.) as u16;
+    let sample = u16::from(value);
+    let eroded = (sample * (10 - tenths) + 5) / 10;
+    ((eroded * 7 + sample * 3 + 5) / 10) as u8
+}
+
+pub(crate) fn trace_peak(p: &Parameters) -> u8 {
+    if (p.ink_layers || p.fine_edit) && p.ink_thickness < 0. {
+        ink_effects::layer_alpha(retained(255, p.ink_thickness), p)
+    } else {
+        255
+    }
+}
+
 pub(crate) fn enabled(p: &Parameters) -> bool {
     p.fill[3] != 0
         && (!(p.ink_layers || p.fine_edit)
-            || (ink_effects::layer_alpha(255, p) > 0 && p.ink_thickness >= 0.))
+            || (ink_effects::layer_alpha(255, p) > 0
+                && (p.ink_thickness >= 0. || (p.ink_softness == 0. && trace_peak(p) > 0))))
 }
 
 /// The regular page paints residual ink immediately. Fine editing must first
@@ -59,7 +77,8 @@ impl Capture<'_> {
     pub(super) fn finish(self, shade: u8, peak: u8) {
         if let Self::Page(n, p) = self {
             let alpha = if p.ink_layers {
-                ink_effects::layer_alpha(ink_effects::concentration(shade, peak), p)
+                let sample = ink_effects::concentration(shade, peak);
+                ink_effects::layer_alpha(retained(sample, p.ink_thickness), p)
             } else {
                 ((u16::from(p.fill[3]) * u16::from(peak) + 127) / 255) as u8
             };
@@ -127,7 +146,7 @@ impl Lines {
                 .mask
                 .as_raw()
                 .iter()
-                .any(|&a| ink_effects::layer_alpha(a, p) > 0)
+                .any(|&a| ink_effects::layer_alpha(retained(a, p.ink_thickness), p) > 0)
             || edit.is_some_and(|e| {
                 e.warp.is_some()
                     || e.hides_ink()
@@ -165,6 +184,25 @@ impl Lines {
             Ok(false)
         } else {
             Ok(true)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thinned_isolated_pixel_keeps_exactly_the_predicted_coverage() {
+        let cancel = crate::Cancellation::default();
+        let mut mask = GrayImage::new(5, 5);
+        for sample in [0, 1, 2, 12, 51, 87, 128, 211, 255] {
+            mask[(2, 2)][0] = sample;
+            for tenths in -20..=0 {
+                let amount = f64::from(tenths) / 10.;
+                let rendered = ink_effects::shape(mask.clone(), amount, 0., &cancel).unwrap();
+                assert_eq!(rendered[(2, 2)][0], retained(sample, amount));
+            }
         }
     }
 }

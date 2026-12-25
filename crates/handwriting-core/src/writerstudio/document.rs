@@ -106,9 +106,15 @@ pub fn generate(
         options.mode == Mode::Hybrid,
         |index, ink, paths| {
             let number = index + 1;
-            let project =
-                super::trace_page(&ink, options.width_mm, options.pen(), paths, cancel)
-                    .map_err(|e| Error::new(e.code, format!("第 {number} 页：{}", e.message)))?;
+            let project = super::trace_page(
+                &ink,
+                options.width_mm,
+                options.pen(),
+                paths,
+                render::plotter::trace_peak(&request.params),
+                cancel,
+            )
+            .map_err(|e| Error::new(e.code, format!("第 {number} 页：{}", e.message)))?;
             budget = budget.combine(
                 Budget {
                     points: project.strokes.iter().map(|s| s.pts.len()).sum(),
