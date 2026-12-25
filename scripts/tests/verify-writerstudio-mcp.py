@@ -91,9 +91,12 @@ def check_project(raw):
             and (meta["mode"], meta["compensation"], meta["pen_mm"]) == ("hybrid", "light", 0.35),
             "需要两页混合轻补稿件")
     for pg, row in zip(pages, meta["pages"]):
-        require(pg["page"] == {"width": 148, "height": 210, "margin": 0}
+        require(pg["page"]["width"] == 148 and pg["page"]["height"] == 210
+                and pg["page"]["margin"] == 0
+                and pg["page"].get("preset_name") == "A5"
+                and pg["page"].get("guide", {}).get("style") == "none"
                 and set(row.get("stroke_kinds", "")) == {"N", "C", "E"},
-                "每页均应包含原生笔路、中心线与补线")
+                "每页均应为 A5 空白辅助线且包含原生笔路、中心线与补线")
     return pages, meta["pages"]
 
 

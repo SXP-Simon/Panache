@@ -194,11 +194,14 @@ class WriterStudioPreviewState extends State<WriterStudioPreview> {
     final c = theme.colorScheme;
     final page = _page;
     final count = widget.project.pages.length;
-    final measurement = l.plotMeasure(
+    final rawMeasurement = l.plotMeasure(
       _mm(page.widthMm),
       _mm(page.heightMm),
       _mm(widget.penMm),
     );
+    final measurement = page.presetName == null
+        ? rawMeasurement
+        : '${page.presetName} · $rawMeasurement';
     final title = count == 1
         ? l.plotSheet(page.number)
         : '${_index + 1} / $count';
@@ -508,6 +511,29 @@ class _PlotPainter extends CustomPainter {
     canvas.clipRect(paper);
     canvas.translate(paper.left, paper.top);
     canvas.scale(scale);
+    if (page.guide case final g? when g.style == 'lines') {
+      final x0 = g.leftMargin.clamp(0.0, page.widthMm);
+      final x1 = (page.widthMm - g.rightMargin).clamp(0.0, page.widthMm);
+      if (x1 > x0 + 1e-6) {
+        final yHead = page.heightMm - g.topMargin;
+        final yMin = g.bottomMargin - 1e-6;
+        final ruling = Path();
+        for (var k = 0; k < 2000; k++) {
+          final y = yHead - k * g.lineSpacing;
+          if (y < yMin) break;
+          final fy = page.heightMm - y;
+          ruling.moveTo(x0, fy);
+          ruling.lineTo(x1, fy);
+        }
+        canvas.drawPath(
+          ruling,
+          Paint()
+            ..color = const Color(0x38417dc3)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.2 / scale,
+        );
+      }
+    }
     if (travel) {
       canvas.drawPath(
         paths.lifts,

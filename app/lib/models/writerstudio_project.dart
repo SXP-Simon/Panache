@@ -78,7 +78,7 @@ class WriterStudioProject {
       final sheet = _object(sheets[i]);
       _allow(sheet, const {'id', 'name', 'page', 'objects', 'references'});
       final size = _object(sheet['page']);
-      _allow(size, const {'width', 'height', 'margin'});
+      _allow(size, const {'width', 'height', 'margin', 'preset_name', 'guide'});
       final width = _number(size['width'], 10, 1000);
       final height = _number(size['height'], 10, 1000);
       if ((width - request.widthMm).abs() > .0001 ||
@@ -87,6 +87,10 @@ class WriterStudioProject {
               _list(sheet['references']).isNotEmpty)) {
         _invalid();
       }
+      final presetName = size.containsKey('preset_name')
+          ? _presetName(size['preset_name'])
+          : null;
+      final guide = size.containsKey('guide') ? _guide(size['guide']) : null;
       final strokes = <Float32List>[];
       var n = 0;
       var down = 0.0;
@@ -196,11 +200,31 @@ class WriterStudioProject {
           extraStrokes: extra,
           strokeKinds: kinds,
           nearEdge: clearance < request.penMm / 2,
+          presetName: presetName,
+          guide: guide,
         ),
       );
     }
     return WriterStudioProject._(pages);
   }
+}
+
+class WriterStudioGuide {
+  const WriterStudioGuide({
+    required this.style,
+    required this.lineSpacing,
+    required this.topMargin,
+    required this.bottomMargin,
+    required this.leftMargin,
+    required this.rightMargin,
+  });
+
+  final String style;
+  final double lineSpacing;
+  final double topMargin;
+  final double bottomMargin;
+  final double leftMargin;
+  final double rightMargin;
 }
 
 class WriterStudioPage {
@@ -215,6 +239,8 @@ class WriterStudioPage {
     required this.extraStrokes,
     required this.strokeKinds,
     required this.nearEdge,
+    this.presetName,
+    this.guide,
   });
   final int number;
   final double widthMm, heightMm;
@@ -228,6 +254,68 @@ class WriterStudioPage {
   /// that order after routing, so a missing map must remain unknown.
   final List<WriterStudioStrokeKind>? strokeKinds;
   final bool nearEdge;
+  final String? presetName;
+  final WriterStudioGuide? guide;
+}
+
+const _guideKeys = {
+  'style',
+  'grid_x',
+  'grid_y',
+  'line_spacing',
+  'double_gap',
+  'top_margin',
+  'bottom_margin',
+  'left_margin',
+  'right_margin',
+  'baseline_offset',
+  'line_width',
+  'color',
+  'rotation',
+};
+
+String? _presetName(Object? value) {
+  if (value is! String) _invalid();
+  return value.isEmpty ? null : value;
+}
+
+WriterStudioGuide _guide(Object? value) {
+  final map = _object(value);
+  if (map.length != _guideKeys.length) _invalid();
+  _allow(map, _guideKeys);
+  final style = map['style'];
+  if (style is! String ||
+      !const {'grid', 'lines', 'double_lines', 'none'}.contains(style)) {
+    _invalid();
+  }
+  _number(map['grid_x'], 1, 500);
+  _number(map['grid_y'], 1, 500);
+  final spacing = _number(map['line_spacing'], 2, 100);
+  _number(map['double_gap'], 0.5, 20);
+  final top = _number(map['top_margin'], 0, 200);
+  final bottom = _number(map['bottom_margin'], 0, 200);
+  final left = _number(map['left_margin'], 0, 200);
+  final right = _number(map['right_margin'], 0, 200);
+  _number(map['baseline_offset'], -20, 20);
+  _number(map['line_width'], 0.5, 6);
+  final color = map['color'];
+  if (color is! String ||
+      (color.isNotEmpty &&
+          !RegExp(r'^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$').hasMatch(color))) {
+    _invalid();
+  }
+  final rotation = map['rotation'];
+  if (rotation is! int || !const {0, 90, 180, 270}.contains(rotation)) {
+    _invalid();
+  }
+  return WriterStudioGuide(
+    style: style,
+    lineSpacing: spacing,
+    topMargin: top,
+    bottomMargin: bottom,
+    leftMargin: left,
+    rightMargin: right,
+  );
 }
 
 List<WriterStudioStrokeKind> _strokeKinds(

@@ -35,6 +35,31 @@ def number(value):
     return type(value) in (int, float) and math.isfinite(value)
 
 
+GUIDE_KEYS = set(
+    "style grid_x grid_y line_spacing double_gap top_margin bottom_margin "
+    "left_margin right_margin baseline_offset line_width color rotation".split()
+)
+
+
+def validate_guide(guide, n):
+    fields(guide, " ".join(sorted(GUIDE_KEYS)))
+    require(guide["style"] in ("grid", "lines", "double_lines", "none"), f"第 {n} 页辅助线样式无效")
+    for key, lo, hi in (
+        ("grid_x", 1, 500), ("grid_y", 1, 500), ("line_spacing", 2, 100),
+        ("double_gap", 0.5, 20), ("top_margin", 0, 200), ("bottom_margin", 0, 200),
+        ("left_margin", 0, 200), ("right_margin", 0, 200), ("baseline_offset", -20, 20),
+        ("line_width", 0.5, 6),
+    ):
+        require(number(guide[key]) and lo <= guide[key] <= hi, f"第 {n} 页辅助线参数 {key} 无效")
+    color = guide["color"]
+    require(isinstance(color, str) and (
+        color == "" or (color.startswith("#") and len(color) in (4, 7)
+                        and all(c in "0123456789abcdefABCDEF" for c in color[1:]))
+    ), f"第 {n} 页辅助线颜色无效")
+    require(type(guide["rotation"]) is int and guide["rotation"] in (0, 90, 180, 270),
+            f"第 {n} 页辅助线旋转角度无效")
+
+
 def validate(data):
     """Whitelist the Panache subset before handing even a temporary copy to WriterStudio."""
     has_meta = isinstance(data, dict) and "metadata" in data
@@ -65,11 +90,18 @@ def validate(data):
         if multi:
             require(sheet["id"] == f"panache-{n}" and sheet["name"] == f"Panache {n}", "页序错误")
         spec = sheet["page"]
-        fields(spec, "width height margin")
+        require(isinstance(spec, dict)
+                and {"width", "height", "margin"} <= spec.keys()
+                <= {"width", "height", "margin", "preset_name", "guide"},
+                f"第 {n} 页字段无效")
         w, h = spec["width"], spec["height"]
         require(all(number(v) and 10 <= v <= 1000 for v in (w, h))
                 and number(spec["margin"]) and spec["margin"] == 0,
                 f"第 {n} 页尺寸无效")
+        if "preset_name" in spec:
+            require(isinstance(spec["preset_name"], str), f"第 {n} 页纸张预设名无效")
+        if "guide" in spec:
+            validate_guide(spec["guide"], n)
         require(isinstance(sheet["objects"], list) and len(sheet["objects"]) == 1,
                 f"第 {n} 页应只有一个静态对象")
         obj = sheet["objects"][0]
@@ -126,6 +158,10 @@ def check_geometry(project, pages):
         require((page.page.width, page.page.height, page.page.margin) ==
                 (spec["width"], spec["height"], 0) and len(page.objects) == 1 and not page.references,
                 f"第 {n} 页加载后尺寸或对象数量改变")
+        if "preset_name" in spec:
+            require(page.page.preset_name == spec["preset_name"], f"第 {n} 页纸张预设名改变")
+        if "guide" in spec:
+            require(page.page.guide == spec["guide"], f"第 {n} 页辅助线配置改变")
         strokes = collect_strokes(page.objects)
         expected = sheet["objects"][0]["strokes"]
         require(len(strokes) == len(expected) and all(

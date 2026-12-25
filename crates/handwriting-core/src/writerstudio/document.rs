@@ -108,7 +108,7 @@ pub fn generate(
             let number = index + 1;
             let (trace_peak, faint_peak) =
                 render::plotter::trace_peaks(&request.params, paths.thinnest_script);
-            let project = super::trace_page(
+            let mut project = super::trace_page(
                 &ink,
                 options.width_mm,
                 options.pen(),
@@ -118,6 +118,12 @@ pub fn generate(
                 cancel,
             )
             .map_err(|e| Error::new(e.code, format!("第 {number} 页：{}", e.message)))?;
+            project.page_meta = Some(super::page::page_meta(
+                &request.params,
+                ink.dimensions(),
+                project.width_mm,
+                project.height_mm,
+            ));
             budget = budget.combine(
                 Budget {
                     points: project.strokes.iter().map(|s| s.pts.len()).sum(),
@@ -160,8 +166,15 @@ struct Sheet<'a> {
 }
 
 fn sheet(project: &Project) -> Sheet<'_> {
+    let mut page = json!({"width":project.width_mm,"height":project.height_mm,"margin":0});
+    if let Some(meta) = &project.page_meta {
+        if let Some(name) = meta.preset_name {
+            page["preset_name"] = json!(name);
+        }
+        page["guide"] = serde_json::to_value(&meta.guide).expect("guide is serializable");
+    }
     Sheet {
-        page: json!({"width":project.width_mm,"height":project.height_mm,"margin":0}),
+        page,
         objects: [Object {
             name: "Panache",
             source: json!({"kind":"static","data":{}}),

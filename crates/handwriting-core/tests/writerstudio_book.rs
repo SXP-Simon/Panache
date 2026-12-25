@@ -78,11 +78,22 @@ fn two_pages_and_direct_selection_replay_the_identical_second_page() {
     assert_eq!(book["doc"]["current_page_index"], 0);
     let (single, _) = export(&request(Some(2)));
     assert_eq!(single["doc"]["objects"], book["doc"]["pages"][1]["objects"]);
-    assert_eq!(
-        single["doc"]["page"],
-        json!({"width":148.0,"height":210.0,"margin":0})
-    );
+    assert_eq!(single["doc"]["page"], book["doc"]["pages"][1]["page"]);
+    assert_eq!(single["doc"]["page"]["width"], 148.0);
+    assert_eq!(single["doc"]["page"]["height"], 210.0);
+    assert_eq!(single["doc"]["page"]["margin"], 0);
+    assert_eq!(single["doc"]["page"]["preset_name"], "A5");
+    assert_eq!(single["doc"]["page"]["guide"]["style"], "lines");
+    assert_eq!(single["doc"]["page"]["guide"]["line_spacing"], 15.6);
+    assert_eq!(single["doc"]["page"]["guide"]["top_margin"], 31.6);
+    assert_eq!(single["doc"]["page"]["guide"]["bottom_margin"], 22.39);
+    assert_eq!(single["doc"]["page"]["guide"]["left_margin"], 16.4);
+    assert_eq!(single["doc"]["page"]["guide"]["right_margin"], 12.0);
     assert!(single["doc"].get("pages").is_none());
+    let mut blank = request(Some(1));
+    blank.params.underlined = false;
+    let (blank_doc, _) = export(&blank);
+    assert_eq!(blank_doc["doc"]["page"]["guide"]["style"], "none");
     let receipt = &single["metadata"]["panache"];
     assert_eq!(receipt["pen_mm"], 0.38);
     assert_eq!(receipt["pages"][0]["page"], 2);

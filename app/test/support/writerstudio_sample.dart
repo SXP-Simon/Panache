@@ -12,7 +12,7 @@ const WriterStudioRequest testPlot = (
 );
 
 Map<String, dynamic> plotSheet(double width) => {
-  'page': {'width': width, 'height': 297, 'margin': 0},
+  'page': <String, dynamic>{'width': width, 'height': 297, 'margin': 0},
   'objects': [
     {
       'source': {'kind': 'static', 'data': {}},

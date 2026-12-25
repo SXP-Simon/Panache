@@ -177,4 +177,49 @@ void main() {
       throwsFormatException,
     );
   });
+
+  test('decodes optional preset_name and canonical guide metadata', () async {
+    const guide = {
+      'style': 'lines',
+      'grid_x': 10.0,
+      'grid_y': 10.0,
+      'line_spacing': 12.0,
+      'double_gap': 2.0,
+      'top_margin': 30.0,
+      'bottom_margin': 20.0,
+      'left_margin': 15.0,
+      'right_margin': 15.0,
+      'baseline_offset': 0.0,
+      'line_width': 1.2,
+      'color': '',
+      'rotation': 0,
+    };
+    final valid = projectBytes(
+      testPlot,
+      change: (p) {
+        p['doc']['page']['preset_name'] = 'A4';
+        p['doc']['page']['guide'] = guide;
+      },
+    );
+    final page = (await WriterStudioProject.read(valid, testPlot)).pages.single;
+    expect(page.presetName, 'A4');
+    expect(page.guide?.style, 'lines');
+    expect(page.guide?.lineSpacing, 12.0);
+    for (final edit in <void Function(dynamic)>[
+      (p) => p['doc']['page']['preset_name'] = 123,
+      (p) => p['doc']['page']['guide'] = {...guide, 'style': 'invalid'},
+      (p) => p['doc']['page']['guide'] = {...guide, 'line_spacing': 1.5},
+      (p) => p['doc']['page']['guide'] = {...guide, 'rotation': 45},
+      (p) => p['doc']['page']['guide'] = {...guide, 'color': 'red'},
+      (p) => p['doc']['page']['guide'] = {...guide, 'unknown': 1},
+    ]) {
+      await expectLater(
+        WriterStudioProject.read(
+          projectBytes(testPlot, change: edit),
+          testPlot,
+        ),
+        throwsFormatException,
+      );
+    }
+  });
 }

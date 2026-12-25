@@ -8,6 +8,7 @@ use std::io::Write;
 mod document;
 pub use document::{Book, Mode, Options, generate};
 mod junction;
+mod page;
 mod route;
 mod weight;
 pub use weight::{Compensation, Pen};
@@ -54,6 +55,7 @@ pub struct Project {
     pub width_mm: f64,
     pub height_mm: f64,
     strokes: Vec<Stroke>,
+    page_meta: Option<page::PageMeta>,
 }
 
 impl Project {
@@ -149,6 +151,7 @@ fn trace_page(
         width_mm,
         height_mm,
         strokes: vec![],
+        page_meta: None,
     };
     if (native.strokes.is_empty() && native.dots.is_empty()) || ink.pixels().any(|p| p[3] > 0) {
         let mut grid = Grid::new(ink, trace_peak, faint_peak, cancel)?;

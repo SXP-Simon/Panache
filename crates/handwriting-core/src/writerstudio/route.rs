@@ -129,6 +129,7 @@ mod tests {
                 kind,
             })
             .into(),
+            page_meta: None,
         };
         page.arrange(&Cancellation::default()).unwrap();
         assert_eq!(

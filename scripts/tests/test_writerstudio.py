@@ -128,6 +128,30 @@ class OfflineTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "来源标记"):
                 checker.check(self.single)
 
+    def test_preset_and_guide_roundtrip_and_reject_invalid(self):
+        guide = dict(
+            style="lines", grid_x=10.0, grid_y=10.0, line_spacing=8.5, double_gap=2.0,
+            top_margin=20.0, bottom_margin=15.0, left_margin=10.0, right_margin=10.0,
+            baseline_offset=0.0, line_width=1.2, color="", rotation=0,
+        )
+        data = sample(True)
+        data["doc"]["page"]["preset_name"] = "A5"
+        data["doc"]["page"]["guide"] = guide
+        self.single.write_text(json.dumps(data), encoding="utf-8")
+        checker.check(self.single)
+        for bad_guide in (
+            {**guide, "style": "dots"},
+            {**guide, "line_spacing": 1.0},
+            {**guide, "rotation": 45},
+            {**guide, "color": "blue"},
+            {**guide, "extra": 1},
+        ):
+            bad = sample(True)
+            bad["doc"]["page"]["guide"] = bad_guide
+            self.single.write_text(json.dumps(bad), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                checker.check(self.single)
+
     def test_moved_same_length_single_page_fails(self):
         data = sample(True)
         data["doc"]["objects"][0]["strokes"][0]["pts"] = [[2, 2], [5, 6]]

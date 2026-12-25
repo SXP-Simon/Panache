@@ -265,4 +265,43 @@ void main() {
       expect(t.takeException(), isNull);
     },
   );
+
+  testWidgets('displays preset name and draws non-printing ruled guide lines', (
+    t,
+  ) async {
+    const guide = {
+      'style': 'lines',
+      'grid_x': 10.0,
+      'grid_y': 10.0,
+      'line_spacing': 20.0,
+      'double_gap': 2.0,
+      'top_margin': 40.0,
+      'bottom_margin': 200.0,
+      'left_margin': 10.0,
+      'right_margin': 10.0,
+      'baseline_offset': 0.0,
+      'line_width': 1.2,
+      'color': '',
+      'rotation': 0,
+    };
+    final ruled = await WriterStudioProject.read(
+      projectBytes(
+        testPlot,
+        change: (p) {
+          p['doc']['page']['preset_name'] = 'A4';
+          p['doc']['page']['guide'] = guide;
+        },
+      ),
+      testPlot,
+    );
+    await t.pumpWidget(view(ruled));
+    await t.pumpAndSettle();
+    expect(find.textContaining('A4 ·'), findsOneWidget);
+    await _checkPixels(t, (at) {
+      // First line is at top_margin = 40 mm -> y = 400 px at 10 px/mm.
+      final line = at(150, 400);
+      expect(line.b, greaterThan(line.r));
+      expect(at(150, 450), Colors.white);
+    });
+  });
 }
