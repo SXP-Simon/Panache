@@ -226,6 +226,16 @@ void main() {
     expect(w.saved, same(w.received));
   });
 
+  test('browser download dispatch is distinct from a confirmed save', () async {
+    for (final locale in const [Locale('zh'), Locale('en')]) {
+      final l = await AppLocalizations.delegate.load(locale);
+      expect(writerStudioSaveMessage(l, web: true), l.plotDownloadRequested);
+      expect(writerStudioSaveMessage(l, web: false), l.saved);
+      expect(l.plotDownloadRequested, isNot(l.saved));
+      expect(l.plotDownloadRequested, contains('.wsproj'));
+    }
+  });
+
   testWidgets(
     'the native save dialog can cancel, fail and retry without rendering again',
     (t) async {
@@ -256,10 +266,13 @@ void main() {
       await _tap(t, 'plot-save');
       expect(_key('plot-save'), findsOneWidget);
       expect(_key('plot-message'), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
       await _tap(t, 'plot-save');
       expect(_key('plot-message'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
       await _tap(t, 'plot-save');
       expect(find.byType(WriterStudioDialog), findsNothing);
+      expect(find.widgetWithText(SnackBar, '已保存'), findsOneWidget);
       expect(w.requests, hasLength(1));
       expect(requests, hasLength(3));
       for (final packet in requests) {

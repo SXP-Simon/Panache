@@ -664,7 +664,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
           save: (bytes) => saveBytes(bytes, 'wsproj'),
         ),
       );
-      if (mounted && saved == true) notify(l.saved);
+      if (mounted && saved == true) notify(writerStudioSaveMessage(l));
     });
   }
 

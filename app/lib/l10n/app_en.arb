@@ -374,6 +374,7 @@
   "plotFailedHelp": "Check the page number and paper size, or try one page with compensation off.",
   "plotChoosePage": "Choose one page",
   "plotChangeWidth": "Adjust paper width",
+  "plotDownloadRequested": "Requested a .wsproj download. Check your browser’s downloads.",
   "plotSaveFailed": "Could not save the project. Try again.",
   "plotWorking": "Generating paths…",
   "plotRefresh": "Update preview",

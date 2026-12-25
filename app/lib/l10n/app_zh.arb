@@ -414,6 +414,7 @@
   "plotFailedHelp": "请检查页码和纸张尺寸，或关闭补偿后导出单页。",
   "plotChoosePage": "选择单页",
   "plotChangeWidth": "调整纸宽",
+  "plotDownloadRequested": "已请求下载 .wsproj，请在浏览器的下载列表中确认。",
   "plotSaveFailed": "未能保存工程，请重试。",
   "plotWorking": "正在生成笔路…",
   "plotRefresh": "更新预览",
