@@ -147,6 +147,47 @@ impl Glyphs<'_> {
         })
     }
 
+    /// Move only the centreline, before separating double shafts, clipping
+    /// labels or cutting dashes. A short collar protects both end tangents.
+    fn ink_route(&self, route: &Route, m: &Measures, index: usize) -> Stroke {
+        let naturalness = self.pen.naturalness;
+        if !self.sketched_lines || naturalness == 0. {
+            return match route.points.as_slice() {
+                [a, b] => self
+                    .pen
+                    .bowed_segment(m.size, naturalness, index, *a, *b)
+                    .collect(),
+                _ => route.dense(1.),
+            };
+        }
+        let path = route.dense(0.8);
+        let collar = 1.75 * m.barb;
+        let free = route.length() - 2. * collar;
+        if free < 8. {
+            return path;
+        }
+        let hand = self.touch_at('→', index as u64);
+        let reach = (m.size * 0.038).min(2.1).min(free * 0.023) * naturalness;
+        let mut ink = path.clone();
+        let mut along = 0.;
+        for (offset, triple) in path.windows(3).enumerate() {
+            let (a, p, b) = (triple[0], triple[1], triple[2]);
+            along += (p.0 - a.0).hypot(p.1 - a.1);
+            let t = (along - collar) / free;
+            if !(0.0..1.0).contains(&t) {
+                continue;
+            }
+            let u = std::f32::consts::PI * t;
+            // Slow wrist drift plus one smaller correction. No independent
+            // point noise: denser sampling must not make the shaft rougher.
+            let sway = 0.68 * hand.entry() + 0.32 * hand.exit() * (2. * u).sin();
+            let drift = reach * u.sin().powi(2) * sway;
+            let (dx, dy) = unit(a, b);
+            ink[offset + 1] = (p.0 - dy * drift, p.1 + dx * drift);
+        }
+        ink
+    }
+
     fn arrow_strokes(&self, diagram: &Diagram, plan: &Arrangement, m: &Measures) -> Vec<Stroke> {
         let mut strokes = Vec::new();
         for (index, arrow) in diagram.arrows.iter().enumerate() {
@@ -154,14 +195,7 @@ impl Glyphs<'_> {
                 continue;
             }
             let route = &plan.routes[index];
-            // The hand bends straight shafts slightly and never moves their two ends.
-            let path: Stroke = match route.points.as_slice() {
-                [a, b] => self
-                    .pen
-                    .bowed_segment(m.size, self.pen.naturalness, index, *a, *b)
-                    .collect(),
-                _ => route.dense(1.),
-            };
+            let path = self.ink_route(route, m, index);
             let path = Route { points: path };
             let separation = m.separation(arrow.line);
             let double = arrow.line == Line::Double;

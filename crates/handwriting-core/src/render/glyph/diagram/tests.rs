@@ -385,3 +385,47 @@ fn descriptions_near_either_end_do_not_cover_arrowheads() {
         }
     }
 }
+
+#[test]
+fn seeded_paths_preserve_arrowheads_and_vary_both_straight_and_curved_shafts() {
+    let (_, diagram) = fixtures()
+        .into_iter()
+        .find(|(id, _)| id == "bent-composite")
+        .unwrap();
+    let (plan, m) = settled(&diagram, 1.);
+    let mut glyphs = Glyphs::new(&FONT);
+    glyphs.pen.naturalness = 1.;
+    for (index, route) in plan.routes.iter().enumerate() {
+        let nominal = route.dense(0.8);
+        glyphs.pen.seed = 42;
+        let ink = glyphs.ink_route(route, &m, index);
+        assert_eq!(ink, glyphs.ink_route(route, &m, index));
+        assert_eq!(ink.len(), nominal.len());
+        assert_ne!(ink, nominal);
+        for (p, q) in ink.iter().zip(&nominal) {
+            assert!((p.0 - q.0).hypot(p.1 - q.1) <= 2.11);
+        }
+        let collar = (m.barb / 0.8) as usize;
+        assert_eq!(ink[..collar], nominal[..collar]);
+        assert_eq!(ink[ink.len() - collar..], nominal[nominal.len() - collar..]);
+        glyphs.pen.seed = 84;
+        assert_ne!(ink, glyphs.ink_route(route, &m, index));
+    }
+}
+
+#[test]
+fn saved_diagrams_keep_their_original_shafts() {
+    use crate::fine_edit::{Adjustments, LayoutVersion, key_for_version};
+    let text =
+        r#"⟦ diagram: {"grid":[2,2],"nodes":[[0,0,"A"],[0,1,"B"]],"edges":[{"from":0,"to":1}]} ⟧"#;
+    let mut p = crate::Parameters {
+        fine_edit: true,
+        ..Default::default()
+    };
+    assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine31);
+    p.fine_edits = Some(Adjustments {
+        key: key_for_version(text, &p, LayoutVersion::Fine30),
+        glyphs: vec![],
+    });
+    assert!(LayoutVersion::for_document(text, &p) == LayoutVersion::Fine30);
+}
