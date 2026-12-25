@@ -27,6 +27,17 @@ extension on WriterStudioStrokeKind {
   };
 }
 
+/// The point under the viewport centre, relative to the paper centre.
+/// Retain only viewing choices when comparing pen settings, never old ink.
+typedef WriterStudioInspection = ({
+  int number,
+  Size paperMm,
+  double zoom,
+  Offset offsetMm,
+  bool travel,
+  bool kinds,
+});
+
 /// Draw only the selected sheet. Zoom, travel lines and path colors are local
 /// viewing choices. They never modify the project to save.
 class WriterStudioPreview extends StatefulWidget {
@@ -35,17 +46,19 @@ class WriterStudioPreview extends StatefulWidget {
     required this.project,
     required this.penMm,
     this.initialPage = 0,
+    this.inspection,
   });
 
   final WriterStudioProject project;
   final double penMm;
   final int initialPage;
+  final WriterStudioInspection? inspection;
 
   @override
-  State<WriterStudioPreview> createState() => _WriterStudioPreviewState();
+  WriterStudioPreviewState createState() => WriterStudioPreviewState();
 }
 
-class _WriterStudioPreviewState extends State<WriterStudioPreview> {
+class WriterStudioPreviewState extends State<WriterStudioPreview> {
   final _transform = TransformationController();
   late int _index = widget.initialPage;
   bool _travel = false, _showKinds = false;
@@ -53,6 +66,38 @@ class _WriterStudioPreviewState extends State<WriterStudioPreview> {
   Size _viewport = Size.zero;
 
   WriterStudioPage get _page => widget.project.pages[_index];
+  WriterStudioInspection? _restore;
+
+  WriterStudioInspection? get inspection {
+    final fit = _paths.fit(_viewport);
+    if (fit <= 0) return null;
+    final center = _viewport.center(Offset.zero);
+    return (
+      number: _page.number,
+      paperMm: Size(_page.widthMm, _page.heightMm),
+      zoom: _transform.value.getMaxScaleOnAxis(),
+      offsetMm: (_transform.toScene(center) - center) / fit,
+      travel: _travel,
+      kinds: _showKinds,
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final view = widget.inspection;
+    if (view == null) return;
+    final index = widget.project.pages.indexWhere(
+      (page) =>
+          page.number == view.number &&
+          Size(page.widthMm, page.heightMm) == view.paperMm,
+    );
+    if (index < 0) return;
+    _index = index;
+    _travel = view.travel;
+    _showKinds = view.kinds;
+    _restore = view;
+  }
 
   @override
   void didUpdateWidget(WriterStudioPreview oldWidget) {
@@ -60,6 +105,7 @@ class _WriterStudioPreviewState extends State<WriterStudioPreview> {
     if (widget.project != oldWidget.project) _showKinds = false;
     if (widget.project != oldWidget.project ||
         widget.initialPage != oldWidget.initialPage) {
+      _restore = null;
       _index = widget.initialPage;
       _paths = _PagePaths(_page);
       _transform.value = Matrix4.identity();
@@ -109,19 +155,21 @@ class _WriterStudioPreviewState extends State<WriterStudioPreview> {
   }
 
   void _resize(Size size) {
-    final old = _viewport;
+    if (_viewport == size) return;
+    final view = _restore ?? inspection;
     _viewport = size;
-    if (old == size || _paths.fit(old) <= 0 || _paths.fit(size) <= 0) return;
+    if (view == null || _paths.fit(size) <= 0) return;
+    _restore = null;
+    if (view.zoom <= 1) return;
+    // The legend and measurements may wrap differently on the new project.
+    // Convert the paper point back to pixels after the canvas is laid out.
     final matrix = _transform.value;
-    final scale = matrix.getMaxScaleOnAxis();
-    if (scale <= 1) return;
-    // Translations are in screen pixels. Keep the same spot on the page
-    // centered after relayout, even when the fitted paper size has changed.
-    final center = old.center(Offset.zero);
-    final mm = (_transform.toScene(center) - center) / _paths.fit(old);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _viewport == size && _transform.value == matrix) {
-        _focus(scale, size.center(Offset.zero) + mm * _paths.fit(size));
+        _focus(
+          view.zoom,
+          size.center(Offset.zero) + view.offsetMm * _paths.fit(size),
+        );
       }
     });
   }
