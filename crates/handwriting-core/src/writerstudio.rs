@@ -7,6 +7,7 @@ use std::io::Write;
 
 mod document;
 pub use document::{Book, Mode, Options, generate};
+mod junction;
 mod route;
 mod weight;
 pub use weight::{Compensation, Pen};
@@ -135,7 +136,7 @@ fn trace_page(
         height_mm,
         strokes: vec![],
     };
-    if native.strokes.is_empty() || ink.pixels().any(|p| p[3] > 0) {
+    if (native.strokes.is_empty() && native.dots.is_empty()) || ink.pixels().any(|p| p[3] > 0) {
         let mut grid = Grid::new(ink, cancel)?;
         grid.thin(cancel)?;
         grid.paths(scale, &mut project, cancel)?;
@@ -143,17 +144,15 @@ fn trace_page(
         project.compensate(ink, pen, cancel)?;
     }
     let mut points: usize = project.strokes.iter().map(|s| s.pts.len()).sum();
+    let to_mm = |(x, y): (f32, f32)| {
+        [
+            round_mm((f64::from(x) + 0.5) * scale),
+            round_mm(height_mm - (f64::from(y) + 0.5) * scale),
+        ]
+    };
     for path in native.strokes {
         cancel.check()?;
-        let mut pts: Vec<_> = path
-            .into_iter()
-            .map(|(x, y)| {
-                [
-                    round_mm((f64::from(x) + 0.5) * scale),
-                    round_mm(height_mm - (f64::from(y) + 0.5) * scale),
-                ]
-            })
-            .collect();
+        let mut pts: Vec<_> = path.into_iter().map(to_mm).collect();
         pts.dedup();
         if pts.len() < 2 {
             return Err(invalid("笔路小于可表示的精度，请改用中心线模式"));
@@ -167,6 +166,15 @@ fn trace_page(
             closed: false,
             kind: Kind::Native,
         });
+    }
+    for dot in native.dots {
+        cancel.check()?;
+        if project.strokes.len() >= MAX_STROKES {
+            return Err(over_limit("单页笔路过多，请减小文稿或改用中心线模式"));
+        }
+        let stroke = junction::fill(dot.map(to_mm), pen.diameter_mm, MAX_POINTS - points, cancel)?;
+        points += stroke.pts.len();
+        project.strokes.push(stroke);
     }
     project.arrange(cancel)?;
     Ok(project)
