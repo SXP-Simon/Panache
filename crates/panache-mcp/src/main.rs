@@ -674,7 +674,7 @@ impl Panache {
 
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
-        description = "Discover TeX capabilities before saving unfamiliar notation. With no query, list built-in package IDs, short purposes and default flags. Search by a topic fragment, ID or command for a usage example. Leave tex_packages omitted for default built-ins and ordinary TeX. Use include_custom=true only when the user asks for their configured custom packages. A matching custom command returns its spelling and argument syntax. An unconfigured file or an empty match is a reason to ask the user or use an already approved standard equivalent. This tool accepts no file paths and changes no settings."
+        description = "Discover TeX capabilities before saving unfamiliar notation. With no query, list built-in package IDs, short purposes and default flags. Search by topic, ID, command or environment. standard_examples contain ready-to-paste markdown for supported core notation, not package IDs. Leave tex_packages omitted for default built-ins and ordinary TeX. Use include_custom=true only when the user asks for their configured custom packages. A matching custom command returns its spelling and argument syntax. An empty search is not a support verdict. Keep unfamiliar source intact. This tool accepts no file paths and changes no settings."
     )]
     async fn list_tex_packages(
         &self,

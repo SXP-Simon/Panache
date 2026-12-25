@@ -36,7 +36,7 @@ pub struct CustomTexPackage {
 #[derive(Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ListTexPackages {
-    /// Filter by topic words (all must match, such as "laplace transform"), part of an ID, or one TeX command (such as cearrow). A command hit returns only command matches. Use the returned command spelling and example.
+    /// Filter by topic words (all must match, such as "laplace transform"), part of an ID, one TeX command (such as cearrow), or an environment (such as tikzcd). A command hit returns only command matches. Use the returned command spelling and example.
     #[schemars(length(max = 64))]
     query: String,
     /// Set true only when the user asks to use their configured custom packages. With a command query, returns its argument syntax as well as package IDs.

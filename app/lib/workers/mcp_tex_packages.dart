@@ -2,6 +2,7 @@ import '../tex_packages/tex_package.dart';
 import '../tex_packages/tex_package_builtins.dart';
 import '../tex_packages/tex_package_validator.dart';
 import '../utils/prepare_text.dart';
+import 'mcp_standard_tex.dart';
 
 const _maxPackages = 32;
 const _maxRules = 512;
@@ -264,11 +265,18 @@ Map<String, Object?> _listPackages(
       });
     }
   }
+  final standard = customCommands.isNotEmpty
+      ? const []
+      : standardTexMatches(query, exactOnly: commandOnly);
   return {
     'builtins': builtinRows,
+    if (standard.isNotEmpty) 'standard_examples': standard,
     'custom_ids': customIds,
     if (customCommands.isNotEmpty) 'custom_commands': customCommands,
-    if (query.isNotEmpty && builtinRows.isEmpty && customIds.isEmpty)
+    if (query.isNotEmpty &&
+        builtinRows.isEmpty &&
+        customIds.isEmpty &&
+        standard.isEmpty)
       'note':
           'No package matches. Standard TeX needs no package; '
           'otherwise try one topic word or a command name.',
