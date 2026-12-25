@@ -1,0 +1,44 @@
+[
+  {
+    "case": "a-off",
+    "down": 468,
+    "ink": 2081.1,
+    "air_before": 11925.2,
+    "air_after": 1819.6
+  },
+  {
+    "case": "a-light",
+    "down": 543,
+    "ink": 2460.1,
+    "air_before": 13536.5,
+    "air_after": 2106.2
+  },
+  {
+    "case": "a-full",
+    "down": 694,
+    "ink": 2652.5,
+    "air_before": 15577.7,
+    "air_after": 2225.5
+  },
+  {
+    "case": "b-off",
+    "down": 476,
+    "ink": 1904.7,
+    "air_before": 11610.5,
+    "air_after": 1552.1
+  },
+  {
+    "case": "b-light",
+    "down": 518,
+    "ink": 2133.2,
+    "air_before": 12313.9,
+    "air_after": 1656.0
+  },
+  {
+    "case": "b-full",
+    "down": 553,
+    "ink": 2188.3,
+    "air_before": 13155.2,
+    "air_after": 1713.2
+  }
+]
