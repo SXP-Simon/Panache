@@ -1,0 +1,6 @@
+HTTP off 47862 bytes, identical: true
+HTTP light 93305 bytes, identical: true
+HTTP full 101293 bytes, identical: true
+FFI off 47862 bytes, identical: true
+FFI light 93305 bytes, identical: true
+FFI full 101293 bytes, identical: true

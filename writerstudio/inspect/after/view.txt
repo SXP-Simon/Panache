@@ -1,0 +1,10 @@
+desktop-sample-off page=1 zoom=10.4858 x=99.5000 y=86.2500 colored=false travel=false
+desktop-sample-light page=1 zoom=10.4858 x=99.5000 y=86.2500 colored=false travel=false
+desktop-sample-full page=1 zoom=10.4858 x=99.5000 y=86.2500 colored=false travel=false
+desktop-book-hybrid page=2 zoom=2.5600 x=75.0000 y=75.0000 colored=true travel=true
+desktop-book-centerline page=2 zoom=2.5600 x=75.0000 y=75.0000 colored=true travel=true
+mobile-sample-off page=1 zoom=10.4858 x=99.5000 y=86.2500 colored=false travel=false
+mobile-sample-light page=1 zoom=10.4858 x=99.5000 y=86.2500 colored=false travel=false
+mobile-sample-full page=1 zoom=10.4858 x=99.5000 y=86.2500 colored=false travel=false
+mobile-book-hybrid page=2 zoom=2.5600 x=75.0000 y=75.0000 colored=true travel=true
+mobile-book-centerline page=2 zoom=2.5600 x=75.0000 y=75.0000 colored=true travel=true
