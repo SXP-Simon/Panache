@@ -146,15 +146,17 @@ fn trace_page(
         project.compensate(ink, pen, cancel)?;
     }
     let mut points: usize = project.strokes.iter().map(|s| s.pts.len()).sum();
+    // A dot is a centre and two points on its rim. Keep the whole basis
+    // until fill() has computed its radius and how many rings it needs.
     let to_mm = |(x, y): (f32, f32)| {
         [
-            round_mm((f64::from(x) + 0.5) * scale),
-            round_mm(height_mm - (f64::from(y) + 0.5) * scale),
+            (f64::from(x) + 0.5) * scale,
+            height_mm - (f64::from(y) + 0.5) * scale,
         ]
     };
     for path in native.strokes {
         cancel.check()?;
-        let mut pts: Vec<_> = path.into_iter().map(to_mm).collect();
+        let mut pts: Vec<_> = path.into_iter().map(|p| to_mm(p).map(round_mm)).collect();
         pts.dedup();
         if pts.len() < 2 {
             return Err(invalid("笔路小于可表示的精度，请改用中心线模式"));
