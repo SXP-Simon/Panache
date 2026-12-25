@@ -3,9 +3,10 @@
 use crate::{Cancellation, Error, Result};
 use image::RgbaImage;
 use serde::Serialize;
-use serde_json::json;
 use std::io::Write;
 
+mod document;
+pub use document::{Book, Mode, Options, generate};
 mod route;
 mod weight;
 pub use weight::{Compensation, Pen};
@@ -28,6 +29,7 @@ pub struct Project {
     pub height_mm: f64,
     strokes: Vec<Stroke>,
     extra: usize,
+    native: usize,
 }
 
 impl Project {
@@ -40,6 +42,10 @@ impl Project {
         self.extra
     }
 
+    pub fn native_strokes(&self) -> usize {
+        self.native
+    }
+
     pub fn travel_mm(&self) -> f64 {
         self.strokes
             .iter()
@@ -50,44 +56,7 @@ impl Project {
 
     /// Write geometry only. No local file references, serial settings or device commands.
     pub fn write(&self, writer: impl Write) -> serde_json::Result<()> {
-        #[derive(Serialize)]
-        struct Object<'a> {
-            name: &'static str,
-            source: serde_json::Value,
-            strokes: &'a [Stroke],
-            transform: [i32; 6],
-            visible: bool,
-            locked: bool,
-        }
-        #[derive(Serialize)]
-        struct Document<'a> {
-            page: serde_json::Value,
-            objects: [Object<'a>; 1],
-        }
-        #[derive(Serialize)]
-        struct File<'a> {
-            format: &'static str,
-            version: u8,
-            doc: Document<'a>,
-        }
-        serde_json::to_writer(
-            writer,
-            &File {
-                format: "writerstudio-project",
-                version: 1,
-                doc: Document {
-                    page: json!({"width":self.width_mm,"height":self.height_mm,"margin":0}),
-                    objects: [Object {
-                        name: "Panache",
-                        source: json!({"kind":"static","data":{}}),
-                        strokes: &self.strokes,
-                        transform: [1, 0, 0, 1, 0, 0],
-                        visible: true,
-                        locked: false,
-                    }],
-                },
-            },
-        )
+        document::single(self, writer)
     }
 }
 
@@ -124,6 +93,7 @@ pub fn trace_with_pen(
         height_mm,
         strokes: vec![],
         extra: 0,
+        native: 0,
     };
     let mut grid = Grid::new(ink, cancel)?;
     grid.thin(cancel)?;

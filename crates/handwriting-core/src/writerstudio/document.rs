@@ -1,0 +1,240 @@
+//! A document is rendered once, in paper coordinates. Only the selected pages
+//! are converted. Keep the image of at most one page and bound the vector data.
+use super::{Compensation, Pen, Project, Stroke, invalid};
+use crate::{Cancellation, Error, RenderRequest, Result, render};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::io::{self, Write};
+
+const MAX_FILE: usize = 24 * 1024 * 1024;
+const MAX_PAGES: usize = 200;
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "local-fonts", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    #[default]
+    Centerline,
+}
+
+fn default_pen() -> f64 {
+    Pen::default().diameter_mm
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Options {
+    pub width_mm: f64,
+    #[serde(default = "default_pen")]
+    pub pen_mm: f64,
+    #[serde(default)]
+    pub compensation: Compensation,
+    #[serde(default)]
+    pub mode: Mode,
+    /// One-based. None means all pages, including for a one-page document.
+    pub page: Option<usize>,
+}
+
+impl Options {
+    pub fn pen(self) -> Pen {
+        Pen {
+            diameter_mm: self.pen_mm,
+            compensation: self.compensation,
+        }
+    }
+
+    pub fn validate(self) -> Result<()> {
+        if !(10.0..=1000.).contains(&self.width_mm)
+            || self.page.is_some_and(|p| !(1..=MAX_PAGES).contains(&p))
+        {
+            return Err(Error::new(
+                "invalid_parameter",
+                "写字机纸宽须为 10 到 1000 毫米，页码从 1 开始且不超过 200",
+            ));
+        }
+        self.pen()
+            .validate()
+            .map_err(|e| Error::new("invalid_parameter", e.message))
+    }
+}
+
+pub struct Book {
+    options: Options,
+    pages: Vec<Project>,
+}
+
+pub fn generate(
+    request: &RenderRequest,
+    options: Options,
+    cancel: &Cancellation,
+    mut on_page: impl FnMut(usize) -> Result<()>,
+) -> Result<Book> {
+    options.validate()?;
+    if request.params.preview || request.params.pdf_save || request.params.preview_page.is_some() {
+        return Err(invalid("写字机需要使用完整稿件的排版"));
+    }
+    let mut pages = Vec::new();
+    let mut points = 0;
+    let mut strokes = 0;
+    let stop = options.page.unwrap_or(usize::MAX);
+    render::render_output(request, cancel, stop, None, true, |index, ink| {
+        let number = index + 1;
+        if options.page.is_some_and(|n| n != number) {
+            return Ok(());
+        }
+        let project = super::trace_with_pen(&ink, options.width_mm, options.pen(), cancel)
+            .map_err(|e| Error::new(e.code, format!("第 {number} 页：{}", e.message)))?;
+        points += project.strokes.iter().map(|s| s.pts.len()).sum::<usize>();
+        strokes += project.stroke_count();
+        if points > 800_000 || strokes > 60_000 || pages.len() >= MAX_PAGES {
+            return Err(invalid("整稿路径过多，请改为单页导出或关闭补偿"));
+        }
+        pages.push(project);
+        on_page(pages.len())?;
+        cancel.check()
+    })?;
+    if pages.is_empty() {
+        return Err(invalid("指定的页面不存在，请核对预览页码"));
+    }
+    Ok(Book { options, pages })
+}
+
+#[derive(Serialize)]
+struct Object<'a> {
+    name: &'static str,
+    source: serde_json::Value,
+    strokes: &'a [Stroke],
+    transform: [i32; 6],
+    visible: bool,
+    locked: bool,
+}
+
+#[derive(Serialize)]
+struct Sheet<'a> {
+    page: serde_json::Value,
+    objects: [Object<'a>; 1],
+}
+
+fn sheet(project: &Project) -> Sheet<'_> {
+    Sheet {
+        page: json!({"width":project.width_mm,"height":project.height_mm,"margin":0}),
+        objects: [Object {
+            name: "Panache",
+            source: json!({"kind":"static","data":{}}),
+            strokes: &project.strokes,
+            transform: [1, 0, 0, 1, 0, 0],
+            visible: true,
+            locked: false,
+        }],
+    }
+}
+
+#[derive(Serialize)]
+struct File<T> {
+    format: &'static str,
+    version: u8,
+    doc: T,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    metadata: Option<serde_json::Value>,
+}
+
+fn file<T>(doc: T, metadata: Option<serde_json::Value>) -> File<T> {
+    File {
+        format: "writerstudio-project",
+        version: 1,
+        doc,
+        metadata,
+    }
+}
+
+pub(super) fn single(project: &Project, writer: impl Write) -> serde_json::Result<()> {
+    serde_json::to_writer(writer, &file(sheet(project), None))
+}
+
+#[derive(Serialize)]
+struct NamedPage<'a> {
+    id: String,
+    name: String,
+    #[serde(flatten)]
+    sheet: Sheet<'a>,
+}
+
+#[derive(Serialize)]
+struct Pages<'a> {
+    pages: Vec<NamedPage<'a>>,
+    current_page_index: usize,
+}
+
+impl Book {
+    pub fn pages(&self) -> &[Project] {
+        &self.pages
+    }
+
+    fn metadata(&self) -> serde_json::Value {
+        let options = self.options;
+        let stats:Vec<_>=self.pages.iter().enumerate().map(|(index,p)|json!({
+            "page":options.page.unwrap_or(index+1), "native_strokes":p.native_strokes(),
+            "extra_strokes":p.extra_strokes(),"pen_down_mm":p.travel_mm(),"strokes":p.stroke_count()
+        })).collect();
+        json!({"panache":{"mode":options.mode,"pen_mm":options.pen_mm,
+            "compensation":options.compensation,"pages":stats}})
+    }
+
+    /// No machine calibration, serial settings, font paths or original text.
+    pub fn write(&self, writer: impl Write, cancel: &Cancellation) -> Result<()> {
+        cancel.check()?;
+        let mut output = io::BufWriter::new(Bounded {
+            writer,
+            remaining: MAX_FILE,
+            cancel,
+        });
+        let metadata = Some(self.metadata());
+        let result = if let [one] = self.pages.as_slice() {
+            serde_json::to_writer(&mut output, &file(sheet(one), metadata))
+        } else {
+            let pages = self
+                .pages
+                .iter()
+                .enumerate()
+                .map(|(i, p)| NamedPage {
+                    id: format!("panache-{}", i + 1),
+                    name: format!("Panache {}", i + 1),
+                    sheet: sheet(p),
+                })
+                .collect();
+            serde_json::to_writer(
+                &mut output,
+                &file(
+                    Pages {
+                        pages,
+                        current_page_index: 0,
+                    },
+                    metadata,
+                ),
+            )
+        };
+        let result = result.map_err(io::Error::from).and_then(|_| output.flush());
+        cancel.check()?;
+        result.map_err(|e| Error::new("storage_failed", e.to_string()))
+    }
+}
+
+struct Bounded<'a, W> {
+    writer: W,
+    remaining: usize,
+    cancel: &'a Cancellation,
+}
+impl<W: Write> Write for Bounded<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.cancel.check().map_err(io::Error::other)?;
+        if buf.len() > self.remaining {
+            return Err(io::Error::other("写字机工程超过 24 MiB，请单页导出"));
+        }
+        let n = self.writer.write(buf)?;
+        self.remaining -= n;
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.writer.flush()
+    }
+}

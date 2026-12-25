@@ -1,6 +1,6 @@
 # 把 Panache 手写页交给 WriterStudio
 
-实验功能。适合已经在 Panache 调好字体、行距和页边距，希望用实体笔写在纸上的单页稿件。导出的 `.wsproj` 可以在 [WriterStudio](https://github.com/ZhengXieGang/WriterStudio) 打开。WriterStudio 负责笔路检查、设备标定和 G-code 生成。Panache 不连接串口，也不会下发运动指令。
+实验功能。适合已经在 Panache 调好字体、行距和页边距，希望用实体笔写在纸上的稿件。导出的 `.wsproj` 可以在 [WriterStudio](https://github.com/ZhengXieGang/WriterStudio) 打开。WriterStudio 负责笔路检查、设备标定和 G-code 生成。Panache 不连接串口，也不会下发运动指令。
 
 ## 从透明 PNG 导出
 
@@ -15,6 +15,16 @@ cargo run --locked -p handwriting-core --example writerstudio -- 0.png 148 page.
 1. 在 WriterStudio 打开工程，核对页面宽高、朝向和四边留白。检查细小的标点、字母内孔、分数线和交叉处。整页是一个静态笔画对象，可以编辑笔画。需要改字、换字体时回到 Panache 修改并重新导出。
 2. 先看原始路径。已有的字形变化和徒手格线都在墨迹里，再加一次抖动可能使交点偏移。检查自动优化笔序后相邻笔画是否被连接。
 3. 在 WriterStudio 中按自己的设备核对纸张原点、可达范围、笔宽和抬落笔行程。首次使用先走空程，再在废纸上试写小样。文稿中不含机器参数和标定信息。
+
+## 多页工程和单独选页
+
+生成整稿时，Panache 按原稿顺序逐页排版。每页单独换算毫米，保留整张纸和原有边距。单独选第 2 页，仍会先排前 1 页，以重现换行、种子和微调，完成所选页后停止。只有被选中的页会提取笔路。原稿和底纸都不会随工程发送。
+
+在仓库根目录执行 `cargo run --locked -p handwriting-core --example writerstudio_book -- target/plotter-demo`。输出目录需尚未使用。用 WriterStudio 分别打开 `both.wsproj` 和 `second.wsproj`，对照第 2 页与同目录的透明原稿。请逐页检查行程并按机型换纸。多页工程本身不会控制自动进纸。
+
+单页文件保存 `doc.page` 和 `doc.objects`，多页文件保存 `doc.pages`。每个对象都使用绝对毫米坐标和单位变换。顶层 `metadata.panache` 记录选择的笔宽、补偿方式、源页码、每页路径数与落笔距离，供客户端查看。外部编辑器调整笔路后这些统计可能失效。
+
+文档生成接口使用 `writerstudio` JSON 选项。纸宽必填，页码从 1 开始，省略页码表示整稿。每页最多 25,000 条笔路、500,000 个点。整稿最多 200 页、60,000 条笔路、800,000 个点和 24 MiB，也受当前平台限制。指定空白页、超出范围或取消操作时不交付残缺工程。大稿可只选一页，或关闭补偿后重试。
 
 ## 为什么工程里的笔画会重新排序
 

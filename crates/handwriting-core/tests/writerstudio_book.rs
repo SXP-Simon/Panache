@@ -1,0 +1,168 @@
+use handwriting_core::{
+    Cancellation, FontBook, Limits, Parameters, RenderRequest,
+    generation::{self, Event, Output},
+    writerstudio,
+};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+fn form(options: Value) -> HashMap<String, String> {
+    HashMap::from([
+        ("preview".into(), "false".into()),
+        ("writerstudio".into(), options.to_string()),
+    ])
+}
+
+fn request(page: Option<usize>) -> RenderRequest {
+    let mut opts =
+        json!({"width_mm":148.0,"pen_mm":0.38,"compensation":"light","mode":"centerline"});
+    if let Some(number) = page {
+        opts["page"] = json!(number);
+    }
+    let p = Parameters::from_form(&form(opts)).unwrap();
+    RenderRequest {
+        text: "Line one 1.0\n---\nTest 2.0".into(),
+        params: Parameters {
+            width: Some(740),
+            height: Some(1050),
+            left_margin: 82.,
+            right_margin: 60.,
+            top_margin: 80.,
+            bottom_margin: 60.,
+            line_spacing: 78.,
+            font_size: 44.,
+            underlined: true,
+            seed: 57,
+            strikethrough_probability: 0.,
+            ..p
+        },
+        fonts: FontBook::new(include_bytes!("../assets/latin/Handlee-Regular.ttf"), &[]).unwrap(),
+        limits: Limits::default(),
+        background: None,
+        extra_backgrounds: vec![],
+    }
+}
+
+fn export(r: &RenderRequest) -> (Value, Vec<Event>) {
+    let mut bytes = Vec::new();
+    let mut events = Vec::new();
+    generation::generate(
+        r,
+        &Cancellation::default(),
+        Output::WriterStudio(&mut bytes),
+        |e| {
+            events.push(e);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(!std::str::from_utf8(&bytes).unwrap().contains("Line one"));
+    (serde_json::from_slice(&bytes).unwrap(), events)
+}
+
+#[test]
+fn two_pages_and_direct_selection_replay_the_identical_second_page() {
+    let r = request(None);
+    let (book, events) = export(&r);
+    assert_eq!(
+        events,
+        [
+            Event::Rendering,
+            Event::PageReady(1),
+            Event::PageReady(2),
+            Event::Exporting
+        ]
+    );
+    assert!(book.get("machine").is_none());
+    assert_eq!(book["doc"]["pages"].as_array().unwrap().len(), 2);
+    assert_eq!(book["doc"]["current_page_index"], 0);
+    let (single, _) = export(&request(Some(2)));
+    assert_eq!(single["doc"]["objects"], book["doc"]["pages"][1]["objects"]);
+    assert_eq!(
+        single["doc"]["page"],
+        json!({"width":148.0,"height":210.0,"margin":0})
+    );
+    assert!(single["doc"].get("pages").is_none());
+    let receipt = &single["metadata"]["panache"];
+    assert_eq!(receipt["pen_mm"], 0.38);
+    assert_eq!(receipt["pages"][0]["page"], 2);
+    assert_eq!(receipt["pages"][0], book["metadata"]["panache"]["pages"][1]);
+    let lines = single["doc"]["objects"][0]["strokes"].as_array().unwrap();
+    assert_eq!(receipt["pages"][0]["strokes"], lines.len());
+    assert!(
+        lines
+            .iter()
+            .flat_map(|s| s["pts"].as_array().unwrap())
+            .all(|p| p[1].as_f64().unwrap() > 155.)
+    );
+    assert_eq!(book, export(&r).0);
+}
+
+#[test]
+fn invalid_or_ambiguous_delivery_is_rejected_before_render() {
+    for input in [
+        json!({}),
+        json!({"width_mm":2}),
+        json!({"width_mm":100,"pen_mm":0.}),
+        json!({"width_mm":148,"page":0}),
+        json!({"width_mm":148,"page":201}),
+        json!({"width_mm":148,"compensation":"bold"}),
+        json!({"width_mm":148,"mode":"photo"}),
+        json!({"width_mm":148,"path":"/other/receipt"}),
+    ] {
+        assert!(Parameters::from_form(&form(input)).is_err());
+    }
+    for (key, v) in [
+        ("preview", "true"),
+        ("pdf_save", "true"),
+        ("preview_page", "1"),
+        ("export_blur_px", "1"),
+    ] {
+        let mut fields = form(json!({"width_mm":148}));
+        fields.insert(key.into(), v.into());
+        assert!(Parameters::from_form(&fields).is_err(), "{key}");
+    }
+}
+
+#[test]
+fn missing_page_and_cancellation_publish_no_bytes() {
+    for page in [Some(3), None] {
+        let request = request(page);
+        let token = Cancellation::default();
+        let mut out = Vec::new();
+        let err = generation::generate(&request, &token, Output::WriterStudio(&mut out), |e| {
+            if e == Event::PageReady(1) {
+                token.cancel();
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(
+            err.code,
+            if page.is_none() {
+                "cancelled"
+            } else {
+                "writerstudio"
+            }
+        );
+        assert!(out.is_empty());
+    }
+}
+
+#[test]
+fn writer_failure_reaches_the_caller() {
+    struct Full;
+    impl std::io::Write for Full {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("test disk full"))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let req = request(Some(1));
+    let token = Cancellation::default();
+    let book =
+        writerstudio::generate(&req, req.params.writerstudio.unwrap(), &token, |_| Ok(())).unwrap();
+    assert_eq!(book.write(Full, &token).unwrap_err().code, "storage_failed");
+}
