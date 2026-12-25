@@ -6,6 +6,12 @@ use serde::Serialize;
 use serde_json::json;
 use std::io::Write;
 
+mod weight;
+pub use weight::{Compensation, Pen};
+
+const MAX_POINTS: usize = 500_000;
+const MAX_STROKES: usize = 25_000;
+
 fn invalid(message: &str) -> Error {
     Error::new("writerstudio", message)
 }
@@ -20,11 +26,17 @@ pub struct Project {
     pub width_mm: f64,
     pub height_mm: f64,
     strokes: Vec<Stroke>,
+    extra: usize,
 }
 
 impl Project {
     pub fn stroke_count(&self) -> usize {
         self.strokes.len()
+    }
+
+    /// Additional pen-down paths, before any WriterStudio optimization.
+    pub fn extra_strokes(&self) -> usize {
+        self.extra
     }
 
     pub fn travel_mm(&self) -> f64 {
@@ -84,7 +96,17 @@ fn round_mm(value: f64) -> f64 {
 
 /// Fit the *whole canvas* to width_mm, retaining its margins and aspect ratio.
 pub fn trace(ink: &RgbaImage, width_mm: f64, cancel: &Cancellation) -> Result<Project> {
+    trace_with_pen(ink, width_mm, Pen::default(), cancel)
+}
+
+pub fn trace_with_pen(
+    ink: &RgbaImage,
+    width_mm: f64,
+    pen: Pen,
+    cancel: &Cancellation,
+) -> Result<Project> {
     cancel.check()?;
+    pen.validate()?;
     let (w, h) = (ink.width() as usize, ink.height() as usize);
     if w == 0 || h == 0 || w.max(h) > 12000 || w * h > 20_000_000 {
         return Err(invalid("单页最多 2000 万像素，长边最多 12000 像素"));
@@ -100,10 +122,13 @@ pub fn trace(ink: &RgbaImage, width_mm: f64, cancel: &Cancellation) -> Result<Pr
         width_mm,
         height_mm,
         strokes: vec![],
+        extra: 0,
     };
     let mut grid = Grid::new(ink, cancel)?;
     grid.thin(cancel)?;
     grid.paths(scale, &mut project, cancel)?;
+    drop(grid);
+    project.compensate(ink, pen, cancel)?;
     Ok(project)
 }
 
@@ -282,7 +307,7 @@ impl Grid {
                     pts.iter_mut().for_each(|p| *p = paper(*p));
                 }
                 points += pts.len();
-                if points > 500_000 || project.strokes.len() >= 25_000 {
+                if points > MAX_POINTS || project.strokes.len() >= MAX_STROKES {
                     return Err(invalid("单页笔路过多，请缩小稿件或分开导出"));
                 }
                 project.strokes.push(Stroke { pts, closed: false });
@@ -295,9 +320,17 @@ impl Grid {
 // Emit all but the final vertex. Limit each Douglas–Peucker pass to 64 edges
 // so a noisy, very long stroke cannot cause unbounded recursion or quadratic work.
 fn simplify(points: &[[f64; 2]], output: &mut Vec<[f64; 2]>) {
+    simplify_at(points, output, 0.45)
+}
+
+fn simplify_at(points: &[[f64; 2]], output: &mut Vec<[f64; 2]>, tolerance: f64) {
     if points.len() > 65 {
         for start in (0..points.len() - 1).step_by(64) {
-            simplify(&points[start..=(start + 64).min(points.len() - 1)], output);
+            simplify_at(
+                &points[start..=(start + 64).min(points.len() - 1)],
+                output,
+                tolerance,
+            );
         }
         return;
     }
@@ -305,7 +338,7 @@ fn simplify(points: &[[f64; 2]], output: &mut Vec<[f64; 2]>) {
     let [u, v] = points[points.len() - 1];
     let (dx, dy) = (u - x, v - y);
     let mut furthest = 0;
-    let mut max = 0.45_f64.powi(2);
+    let mut max = tolerance.powi(2);
     for (i, &[a, b]) in points.iter().enumerate().skip(1).take(points.len() - 2) {
         let t =
             (((a - x) * dx + (b - y) * dy) / (dx * dx + dy * dy).max(f64::EPSILON)).clamp(0., 1.);
@@ -318,7 +351,7 @@ fn simplify(points: &[[f64; 2]], output: &mut Vec<[f64; 2]>) {
     if furthest == 0 {
         output.push(points[0]);
     } else {
-        simplify(&points[..=furthest], output);
-        simplify(&points[furthest..], output);
+        simplify_at(&points[..=furthest], output, tolerance);
+        simplify_at(&points[furthest..], output, tolerance);
     }
 }
