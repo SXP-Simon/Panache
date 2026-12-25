@@ -125,13 +125,14 @@ fn passes_stay_in_wide_ink_and_leave_the_skeleton_untouched() {
     for mode in [Light, Full] {
         let (n, paths) = with_pen(&ink, 0.35, mode);
         assert_eq!(n, 2);
-        let split = base.as_array().unwrap().len();
-        assert_eq!(
-            &paths.as_array().unwrap()[..split],
-            base.as_array().unwrap()
-        );
+        let mut extras = paths.as_array().unwrap().clone();
+        for original in base.as_array().unwrap() {
+            let index = extras.iter().position(|s| s == original).unwrap();
+            extras.remove(index);
+        }
+        assert_eq!(extras.len(), n);
         let mut span: f64 = 0.;
-        for line in &paths.as_array().unwrap()[split..] {
+        for line in &extras {
             for p in line["pts"].as_array().unwrap() {
                 let y = p[1].as_f64().unwrap();
                 assert!((11.17..=11.83).contains(&y));
@@ -160,4 +161,47 @@ fn invalid_pen_and_isolated_dots_are_never_retraced() {
     let mut ink = RgbaImage::new(200, 140);
     ink.put_pixel(50, 98, PEN);
     assert_eq!(with_pen(&ink, 0.1, Full).0, 0);
+}
+
+#[test]
+fn scattered_strokes_are_written_in_neighbourhoods_without_reversing_or_joining() {
+    use handwriting_core::writerstudio::Compensation::Off;
+    let mut ink = RgbaImage::new(1000, 200);
+    for row in 0..4 {
+        for col in 0..8 {
+            for y in 0..=6 {
+                ink.put_pixel(30 + col * 120 + row * 4, 25 + row * 10 + y, PEN);
+            }
+        }
+    }
+    let (_, paths) = with_pen(&ink, 0.35, Off);
+    let paths = paths.as_array().unwrap();
+    assert_eq!(paths.len(), 32);
+    let mut end: Option<(f64, f64)> = None;
+    let mut air = 0.;
+    let mut starts = Vec::new();
+    for line in paths {
+        let pts = line["pts"].as_array().unwrap();
+        assert_eq!(pts.len(), 2);
+        let x = pts[0][0].as_f64().unwrap();
+        let y = pts[0][1].as_f64().unwrap();
+        let bottom = pts[1][1].as_f64().unwrap();
+        assert_eq!(pts[1][0], pts[0][0]);
+        assert!((y - bottom - 0.6).abs() < 1e-6);
+        if let Some((u, v)) = end {
+            air += (x - u).hypot(y - v);
+        }
+        starts.push((
+            (10. * x - 0.5).round() as u32,
+            (10. * (20. - y) - 0.5).round() as u32,
+        ));
+        end = Some((x, bottom));
+    }
+    starts.sort_unstable();
+    let expected: Vec<_> = (0..8)
+        .flat_map(|c| (0..4).map(move |r| (30 + c * 120 + r * 4, 25 + r * 10)))
+        .collect();
+    assert_eq!(starts, expected);
+    // A row-by-row scan would travel over 580 mm between these 32 marks.
+    assert!(air < 135., "{air}");
 }

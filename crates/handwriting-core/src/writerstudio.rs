@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::json;
 use std::io::Write;
 
+mod route;
 mod weight;
 pub use weight::{Compensation, Pen};
 
@@ -129,6 +130,7 @@ pub fn trace_with_pen(
     grid.paths(scale, &mut project, cancel)?;
     drop(grid);
     project.compensate(ink, pen, cancel)?;
+    project.arrange(cancel)?;
     Ok(project)
 }
 
