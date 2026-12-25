@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -23,6 +24,7 @@ void main() {
       expect(page.nearEdge, isFalse);
       expect(page.nativeStrokes, 1);
       expect(page.extraStrokes, 0);
+      expect(page.strokeKinds, isNull);
     },
   );
   test(
@@ -46,6 +48,7 @@ void main() {
       expect(page.number, 3);
       expect(page.nearEdge, isTrue);
       expect(page.nativeStrokes, isNull);
+      expect(page.strokeKinds, isNull);
     },
   );
   test('one file may contain several distinct sheets', () async {
@@ -74,6 +77,49 @@ void main() {
       throwsFormatException,
     );
   });
+  test(
+    'only a complete, ordered ASCII source map matching page totals is valid',
+    () async {
+      final doc = jsonDecode(utf8.decode(projectBytes(testPlot)));
+      final stats = doc['metadata']['panache']['pages'].single;
+      Future<WriterStudioProject> read(Object? kinds) {
+        stats['stroke_kinds'] = kinds;
+        return WriterStudioProject.read(utf8.encode(jsonEncode(doc)), testPlot);
+      }
+
+      final page = (await read('CN')).pages.single;
+      expect(page.strokeKinds, [
+        WriterStudioStrokeKind.centerline,
+        WriterStudioStrokeKind.native,
+      ]);
+      for (final kinds in [
+        null,
+        false,
+        42,
+        ['C', 'N'],
+        '',
+        'C',
+        'CNN',
+        'CN ',
+        'ＣN',
+        'CN\n',
+        'cN',
+        'XN',
+        'nc',
+        'NN',
+        'CC',
+        'NE',
+        'EC',
+      ]) {
+        await expectLater(
+          read(kinds),
+          throwsFormatException,
+          reason: 'map: $kinds',
+        );
+      }
+    },
+  );
+
   test('limits individual pages and the overall file before drawing', () async {
     final crowded = projectBytes(
       testPlot,

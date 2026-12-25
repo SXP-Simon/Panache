@@ -11,8 +11,24 @@ String _mm(double value) =>
 String _length(double mm) =>
     mm < 1000 ? '${_mm(mm)} mm' : '${(mm / 1000).toStringAsFixed(2)} m';
 
-/// Draw only the selected sheet. Zooming and showing lifts are local actions;
-/// neither one changes the project to save.
+// The paper stays white in both themes. Keep the same swatches on the
+// legend and the sheet, separate from orange pen-up travel.
+extension on WriterStudioStrokeKind {
+  Color get color => switch (this) {
+    WriterStudioStrokeKind.native => const Color(0xff00745d),
+    WriterStudioStrokeKind.centerline => const Color(0xff2549a0),
+    WriterStudioStrokeKind.extra => const Color(0xffbc1d65),
+  };
+
+  String countLabel(AppLocalizations l, int count) => switch (this) {
+    WriterStudioStrokeKind.native => l.plotNativeCount(count),
+    WriterStudioStrokeKind.centerline => l.plotTracedCount(count),
+    WriterStudioStrokeKind.extra => l.plotExtraCount(count),
+  };
+}
+
+/// Draw only the selected sheet. Zoom, travel lines and path colors are local
+/// viewing choices. They never modify the project to save.
 class WriterStudioPreview extends StatefulWidget {
   const WriterStudioPreview({
     super.key,
@@ -32,7 +48,7 @@ class WriterStudioPreview extends StatefulWidget {
 class _WriterStudioPreviewState extends State<WriterStudioPreview> {
   final _transform = TransformationController();
   late int _index = widget.initialPage;
-  bool _travel = false;
+  bool _travel = false, _showKinds = false;
   late _PagePaths _paths = _PagePaths(_page);
   Size _viewport = Size.zero;
 
@@ -41,6 +57,7 @@ class _WriterStudioPreviewState extends State<WriterStudioPreview> {
   @override
   void didUpdateWidget(WriterStudioPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.project != oldWidget.project) _showKinds = false;
     if (widget.project != oldWidget.project ||
         widget.initialPage != oldWidget.initialPage) {
       _index = widget.initialPage;
@@ -82,18 +99,15 @@ class _WriterStudioPreviewState extends State<WriterStudioPreview> {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, box) {
-      // Large text can move controls onto extra rows. Keep a usable drawing
-      // area and let the measurements scroll instead of clipping the preview.
-      if (box.maxHeight < 380 ||
-          MediaQuery.textScalerOf(context).scale(16) > 19) {
-        return SingleChildScrollView(child: _sheet(scrollable: true));
-      }
-      return _sheet(scrollable: false);
-    },
+    builder: (context, box) => SingleChildScrollView(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: box.maxHeight),
+        child: IntrinsicHeight(child: _sheet(narrow: box.maxWidth < 450)),
+      ),
+    ),
   );
 
-  Widget _sheet({required bool scrollable}) {
+  Widget _sheet({required bool narrow}) {
     final l = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final c = theme.colorScheme;
@@ -114,8 +128,22 @@ class _WriterStudioPreviewState extends State<WriterStudioPreview> {
     ];
     final extra = page.extraStrokes;
     final native = page.nativeStrokes;
+    final counts = <WriterStudioStrokeKind, int>{};
+    if (page.strokeKinds != null && native != null && extra != null) {
+      final traced = page.strokes.length - native - extra;
+      if (native > 0) counts[WriterStudioStrokeKind.native] = native;
+      if (traced > 0) counts[WriterStudioStrokeKind.centerline] = traced;
+      if (extra > 0) counts[WriterStudioStrokeKind.extra] = extra;
+    }
+    final canColor = counts.length > 1;
+    final colored = canColor && _showKinds;
+    final compact = canColor && narrow;
+    final padding = compact
+        ? const EdgeInsets.symmetric(horizontal: 3, vertical: 4)
+        : null;
+    final compactLabel = compact ? theme.textTheme.labelMedium : null;
     final drawing = Semantics(
-      label: '$title  $measurement',
+      label: [title, measurement, if (colored) l.plotKindsHint].join('  '),
       image: true,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(20),
@@ -129,7 +157,7 @@ class _WriterStudioPreviewState extends State<WriterStudioPreview> {
                 transformationController: _transform,
                 maxScale: 12,
                 child: CustomPaint(
-                  painter: _PlotPainter(_paths, widget.penMm, _travel),
+                  painter: _PlotPainter(_paths, widget.penMm, _travel, colored),
                   size: bounds.biggest,
                 ),
               );
@@ -155,7 +183,9 @@ class _WriterStudioPreviewState extends State<WriterStudioPreview> {
                     icon: const Icon(Icons.chevron_left),
                     tooltip: l.previousPage,
                   ),
-                Text(title, style: theme.textTheme.titleMedium),
+                Flexible(
+                  child: Text(title, style: theme.textTheme.titleMedium),
+                ),
                 if (count > 1)
                   IconButton(
                     key: const ValueKey('plot-next'),
@@ -171,9 +201,9 @@ class _WriterStudioPreviewState extends State<WriterStudioPreview> {
           ],
         ),
         const SizedBox(height: 8),
-        scrollable
-            ? SizedBox(height: 310, child: drawing)
-            : Expanded(child: drawing),
+        // Let the paper take all spare space. If labels wrap or text grows,
+        // the whole sheet scrolls instead of shrinking the canvas below 310.
+        Expanded(child: SizedBox(height: 310, child: drawing)),
         const SizedBox(height: 4),
         Wrap(
           alignment: WrapAlignment.center,
@@ -189,6 +219,11 @@ class _WriterStudioPreviewState extends State<WriterStudioPreview> {
               valueListenable: _transform,
               builder: (context, matrix, _) => TextButton.icon(
                 key: const ValueKey('plot-fit'),
+                style: canColor
+                    ? TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                      )
+                    : null,
                 onPressed: () => _transform.value = Matrix4.identity(),
                 icon: const Icon(Icons.fit_screen_outlined),
                 label: Tooltip(
@@ -203,13 +238,40 @@ class _WriterStudioPreviewState extends State<WriterStudioPreview> {
               icon: const Icon(Icons.add_circle_outline),
               tooltip: l.previewZoomIn,
             ),
-            FilterChip(
-              key: const ValueKey('plot-travel'),
-              avatar: const Icon(Icons.route_outlined, size: 18),
-              label: Text(l.plotTravel),
-              showCheckmark: false,
-              selected: _travel,
-              onSelected: (value) => setState(() => _travel = value),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 6,
+              children: [
+                FilterChip(
+                  key: const ValueKey('plot-travel'),
+                  avatar: const Icon(Icons.route_outlined, size: 18),
+                  label: Text(l.plotTravel),
+                  padding: padding,
+                  labelStyle: compactLabel,
+                  labelPadding: canColor
+                      ? const EdgeInsets.symmetric(horizontal: 3)
+                      : null,
+                  showCheckmark: false,
+                  selected: _travel,
+                  onSelected: (value) => setState(() => _travel = value),
+                ),
+                if (canColor)
+                  FilterChip(
+                    key: const ValueKey('plot-kinds'),
+                    avatar: Icon(
+                      colored ? Icons.palette : Icons.palette_outlined,
+                      size: 18,
+                    ),
+                    label: Text(l.plotKinds),
+                    padding: padding,
+                    labelStyle: compactLabel,
+                    tooltip: l.plotKindsHint,
+                    labelPadding: const EdgeInsets.symmetric(horizontal: 3),
+                    showCheckmark: false,
+                    selected: colored,
+                    onSelected: (value) => setState(() => _showKinds = value),
+                  ),
+              ],
             ),
           ],
         ),
@@ -222,7 +284,38 @@ class _WriterStudioPreviewState extends State<WriterStudioPreview> {
               Text(metric, style: theme.textTheme.labelLarge),
           ],
         ),
-        if (native != null && extra != null)
+        if (colored)
+          Wrap(
+            key: const ValueKey('plot-legend'),
+            alignment: WrapAlignment.center,
+            spacing: 14,
+            runSpacing: 3,
+            children: [
+              for (final item in counts.entries)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 12,
+                      height: 12,
+                      decoration: BoxDecoration(
+                        color: item.key.color,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        item.key.countLabel(l, item.value),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          )
+        else if (native != null && extra != null)
           Text(
             l.plotSources(native, page.strokes.length - native - extra, extra),
             textAlign: TextAlign.center,
@@ -236,6 +329,8 @@ class _WriterStudioPreviewState extends State<WriterStudioPreview> {
               ? l.plotEdge
               : _travel
               ? l.plotTravelHelp
+              : colored
+              ? l.plotKindsPreview
               : l.plotSimulated,
           textAlign: TextAlign.center,
           style: theme.textTheme.bodySmall?.copyWith(
@@ -251,23 +346,39 @@ class _PagePaths {
   _PagePaths(this.page) {
     for (final line in page.strokes) {
       if (line != page.strokes.first) lifts.lineTo(line[0], line[1]);
-      ink.moveTo(line[0], line[1]);
-      for (var i = 2; i < line.length; i += 2) {
-        ink.lineTo(line[i], line[i + 1]);
-      }
+      _append(ink, line);
       lifts.moveTo(line[line.length - 2], line.last);
     }
   }
   final WriterStudioPage page;
   final ink = Path();
   final lifts = Path();
+
+  // Materialize the diagnostic layers only when requested, for this page.
+  late final byKind = _split();
+
+  static void _append(Path path, List<double> line) {
+    path.moveTo(line[0], line[1]);
+    for (var i = 2; i < line.length; i += 2) {
+      path.lineTo(line[i], line[i + 1]);
+    }
+  }
+
+  Map<WriterStudioStrokeKind, Path> _split() {
+    final kinds = page.strokeKinds!;
+    final layers = <WriterStudioStrokeKind, Path>{};
+    for (var i = 0; i < kinds.length; i++) {
+      _append(layers.putIfAbsent(kinds[i], Path.new), page.strokes[i]);
+    }
+    return layers;
+  }
 }
 
 class _PlotPainter extends CustomPainter {
-  const _PlotPainter(this.paths, this.penMm, this.travel);
+  const _PlotPainter(this.paths, this.penMm, this.travel, this.colored);
   final _PagePaths paths;
   final double penMm;
-  final bool travel;
+  final bool travel, colored;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -297,15 +408,21 @@ class _PlotPainter extends CustomPainter {
           ..strokeWidth = .19,
       );
     }
-    canvas.drawPath(
-      paths.ink,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = penMm
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round
-        ..color = const Color(0xff162f45),
-    );
+    final pen = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = penMm
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    if (colored) {
+      // Show extra passes on top even where they touch a centerline.
+      for (final kind in WriterStudioStrokeKind.values) {
+        if (paths.byKind[kind] case final path?) {
+          canvas.drawPath(path, pen..color = kind.color);
+        }
+      }
+    } else {
+      canvas.drawPath(paths.ink, pen..color = const Color(0xff162f45));
+    }
     canvas.restore();
   }
 
@@ -313,5 +430,6 @@ class _PlotPainter extends CustomPainter {
   bool shouldRepaint(_PlotPainter oldDelegate) =>
       oldDelegate.paths != paths ||
       oldDelegate.penMm != penMm ||
-      oldDelegate.travel != travel;
+      oldDelegate.travel != travel ||
+      oldDelegate.colored != colored;
 }
