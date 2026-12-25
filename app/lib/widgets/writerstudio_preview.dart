@@ -69,6 +69,7 @@ class WriterStudioPreviewState extends State<WriterStudioPreview> {
   WriterStudioInspection? _restore;
 
   WriterStudioInspection? get inspection {
+    if (_restore != null) return _restore;
     final fit = _paths.fit(_viewport);
     if (fit <= 0) return null;
     final center = _viewport.center(Offset.zero);
@@ -120,6 +121,7 @@ class WriterStudioPreviewState extends State<WriterStudioPreview> {
 
   void _move(int index) {
     setState(() {
+      _restore = null;
       _index = index;
       _paths = _PagePaths(_page);
       _transform.value = Matrix4.identity();
@@ -156,16 +158,18 @@ class WriterStudioPreviewState extends State<WriterStudioPreview> {
 
   void _resize(Size size) {
     if (_viewport == size) return;
-    final view = _restore ?? inspection;
+    final view = inspection;
     _viewport = size;
-    if (view == null || _paths.fit(size) <= 0) return;
-    _restore = null;
-    if (view.zoom <= 1) return;
-    // The legend and measurements may wrap differently on the new project.
-    // Convert the paper point back to pixels after the canvas is laid out.
+    if (view == null) return;
+    // A parent may try several sizes in one frame. The matrix still belongs
+    // to the last painted size, so keep its paper point until layout settles.
+    _restore = view.zoom > 1 ? view : null;
+    if (_restore == null || _paths.fit(size) <= 0) return;
     final matrix = _transform.value;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _viewport == size && _transform.value == matrix) {
+      if (!mounted || _viewport != size || _restore != view) return;
+      _restore = null;
+      if (_transform.value == matrix) {
         _focus(
           view.zoom,
           size.center(Offset.zero) + view.offsetMm * _paths.fit(size),
