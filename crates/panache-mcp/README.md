@@ -66,6 +66,8 @@ cargo build --locked --release -p panache-mcp
 
 ### TeX 扩展包
 
+查询 `list_tex_packages` 时，`standard_examples` 列出工作台直接支持的常用写法。可搜 `tikzcd`、`推理树`、`三线表`、`crefrange`、`qty` 等命令、环境或主题。把返回的 `markdown` 原样传给 `save_section` 即可，示例的 `name` 不能作为扩展包 ID。一次最多给四例，未命中也可能是示例尚未收录。省略查询仍只列扩展包。
+
 新稿省略 `tex_packages` 时会启用与工作台同源的默认内置包。可以直接写 `$\ce{2H2 + O2 ->[\Delta] 2H2O}$`，生成带条件的反应箭头。用 Markdown 反引号包住命令即可按字面打印。`tex_packages: []` 关闭扩展，普通公式仍可使用。
 
 如需自定义包，在 MCP 客户端的 `panache.env` 中设置 `PANACHE_MCP_TEX_PACKAGE_FILE`，值为运行 MCP 的电脑上的 JSON 文件绝对路径。支持[扩展包指南](../../docs/tex-packages.md)中的单包、包数组和 `{ "packages": [...] }`。只有请求查看或选用自定义包时才读取这个文件。MCP 与工作台各自配置扩展包，MCP 工具可按稿件选择包。

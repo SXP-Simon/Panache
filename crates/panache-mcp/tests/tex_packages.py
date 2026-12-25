@@ -162,6 +162,14 @@ async def verify(args, root):
         assert len(builtin_ids) == 10 and listing.structuredContent["custom_ids"] == []
         assert len(listing.content[0].text.encode()) < 1600
         assert all(item["summary"] and "example" not in item for item in listing.structuredContent["builtins"])
+        assert "standard_examples" not in listing.structuredContent
+        for query, name in [(r"\begin{tikzcd}", "tikzcd"), ("推理树", "inferrule"),
+                            ("三线表", "tabular"), ("qty", "qty"), ("crefrange", "crefrange")]:
+            match = (await call(client, "list_tex_packages", query=query)).structuredContent
+            example, = match["standard_examples"]
+            assert example["name"] == name and "note" not in match
+            result = await save(client, example["markdown"])
+            assert result.structuredContent["revision"] == 1
         filtered = await call(client, "list_tex_packages", query="cearrow")
         chemistry, = filtered.structuredContent["builtins"]
         assert chemistry["id"] == BUILTIN and chemistry["default_enabled"]
