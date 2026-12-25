@@ -7,7 +7,9 @@ use std::f32::consts::{PI, TAU};
 
 mod branch;
 mod flowchart;
+mod ports;
 pub(super) use flowchart::pen_width as text_pen_width;
+use ports::PortRings;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Stroke {
@@ -374,11 +376,14 @@ impl Drawing {
             }
         }
     }
-    fn finish(mut self) -> Vec<CircuitPath> {
+    fn finish(mut self, mut ports: Option<&mut PortRings>) -> Vec<CircuitPath> {
         // 2026-10-22：在合成前裁剪空心端口内的导线；保持透明背景与真实拓扑。
         for center in &self.holes {
             let (cx, cy) = self.point(*center);
             let radius = (self.scale * 0.055).max(2.);
+            let mut port = ports
+                .as_deref_mut()
+                .map(|ports| ports.entry((cx, cy)).or_default());
             let mut paths: Vec<CircuitPath> = Vec::new();
             for (points, thickness) in self.paths {
                 // For intersecting ports, keep the exact clipped scanlines
@@ -428,6 +433,16 @@ impl Drawing {
                             )
                         };
                         let (a, b) = (point(low), point(high));
+                        if let Some(port) = &mut port
+                            && thickness == Stroke::Pen
+                        {
+                            if low > 0. {
+                                port.insert(a);
+                            }
+                            if high < 1. {
+                                port.insert(b);
+                            }
+                        }
                         if let Some((line, _)) = paths[first..].last_mut()
                             && line.last() == Some(&a)
                         {
@@ -473,8 +488,9 @@ fn pen_paths(
     paths: Vec<CircuitPath>,
     width: f32,
     pen_offset: f32,
-    record_paths: bool,
+    mut ports: Option<PortRings>,
 ) -> Result<Option<Glyph>> {
+    let record_paths = ports.is_some();
     let mut points = paths.iter().flat_map(|(points, _)| points);
     let Some(&(x, y)) = points.next() else {
         return Ok(None);
@@ -509,7 +525,14 @@ fn pen_paths(
                 native.dot((x - left) as f32, (y - top) as f32, radius as f32 + 0.5);
             }
             None
-        } else if record_paths && matches!(pen, Stroke::OpenPort { .. }) && !terminals.insert(pen) {
+        } else if let Stroke::OpenPort { x, y } = pen {
+            if let Some(ring) = ports.as_mut().and_then(|p| p.remove(&(x, y))) {
+                native.line(
+                    ports::pinned(&points, ring)
+                        .into_iter()
+                        .map(|(u, v)| (u - left as f32 + offset, v - top as f32 + offset)),
+                );
+            }
             None
         } else if record_paths
             && (matches!(pen, Stroke::ClippedFill)
@@ -751,7 +774,9 @@ impl Glyphs<'_> {
         } else {
             0.
         };
-        if let Some(ink) = pen_paths(draw.finish(), width, offset, self.pen.record_paths)? {
+        let mut ports = self.pen.record_paths.then(PortRings::new);
+        let paths = draw.finish(ports.as_mut());
+        if let Some(ink) = pen_paths(paths, width, offset, ports)? {
             children.push((ink, 0, 0));
         }
         let mut result = Self::compose(0., children, Vec::new())?;
@@ -802,7 +827,7 @@ mod tests {
     #[test]
     fn horizontal_ink_coverage_tracks_fractional_pen_width() {
         for width in [0.75, 1., 1.4, 2., 2.8] {
-            let ink = pen_paths(vec![(vec![(0, 0), (20, 0)], Stroke::Pen)], width, 0., false)
+            let ink = pen_paths(vec![(vec![(0, 0), (20, 0)], Stroke::Pen)], width, 0., None)
                 .unwrap()
                 .unwrap();
             let coverage: f32 = (0..ink.mask.height())
@@ -816,7 +841,7 @@ mod tests {
     fn subpixel_wires_remain_continuous_in_all_directions() {
         use imageproc::region_labelling::{Connectivity, connected_components};
         for end in [(72, 31), (31, -72), (-72, -13), (-17, 72), (72, 0), (0, 72)] {
-            let wire = pen_paths(vec![(vec![(0, 0), end], Stroke::Pen)], 0.75, 0., false)
+            let wire = pen_paths(vec![(vec![(0, 0), end], Stroke::Pen)], 0.75, 0., None)
                 .unwrap()
                 .unwrap();
             let ink = GrayImage::from_fn(wire.mask.width(), wire.mask.height(), |x, y| {
