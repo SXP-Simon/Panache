@@ -96,7 +96,7 @@ pub fn generate(
             points += project.strokes.iter().map(|s| s.pts.len()).sum::<usize>();
             strokes += project.stroke_count();
             if points > 800_000 || strokes > 60_000 || pages.len() >= MAX_PAGES {
-                return Err(invalid("整稿路径过多，请改为单页导出或关闭补偿"));
+                return Err(super::over_limit("整稿路径过多，请改为单页导出或关闭补偿"));
             }
             pages.push(project);
             on_page(pages.len())?;
@@ -104,7 +104,10 @@ pub fn generate(
         },
     )?;
     if pages.is_empty() {
-        return Err(invalid("指定的页面不存在，请核对预览页码"));
+        return Err(Error::new(
+            "writerstudio_page",
+            "指定的页面不存在，请核对预览页码",
+        ));
     }
     Ok(Book { options, pages })
 }
@@ -241,7 +244,10 @@ impl Book {
         };
         let result = result.map_err(io::Error::from).and_then(|_| output.flush());
         cancel.check()?;
-        result.map_err(|e| Error::new("storage_failed", e.to_string()))
+        result.map_err(|e| match e.kind() {
+            io::ErrorKind::FileTooLarge => super::over_limit(&e.to_string()),
+            _ => Error::new("storage_failed", e.to_string()),
+        })
     }
 }
 
@@ -254,7 +260,10 @@ impl<W: Write> Write for Bounded<'_, W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.cancel.check().map_err(io::Error::other)?;
         if buf.len() > self.remaining {
-            return Err(io::Error::other("写字机工程超过 24 MiB，请单页导出"));
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                "写字机工程超过 24 MiB，请单页导出",
+            ));
         }
         let n = self.writer.write(buf)?;
         self.remaining -= n;

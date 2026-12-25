@@ -142,7 +142,7 @@ fn missing_page_and_cancellation_publish_no_bytes() {
             if page.is_none() {
                 "cancelled"
             } else {
-                "writerstudio"
+                "writerstudio_page"
             }
         );
         assert!(out.is_empty());
@@ -165,4 +165,24 @@ fn writer_failure_reaches_the_caller() {
     let book =
         writerstudio::generate(&req, req.params.writerstudio.unwrap(), &token, |_| Ok(())).unwrap();
     assert_eq!(book.write(Full, &token).unwrap_err().code, "storage_failed");
+}
+
+#[test]
+fn page_failures_are_actionable_without_parsing_translated_messages() {
+    let cancel = Cancellation::default();
+    let mut r = request(Some(2));
+    r.params.writerstudio.as_mut().unwrap().width_mm = 950.;
+    let error = generation::generate(&r, &cancel, Output::WriterStudio(&mut Vec::new()), |_| {
+        Ok(())
+    })
+    .unwrap_err();
+    // Width alone is valid, but the A5 aspect ratio puts the height over 1 m.
+    assert_eq!(error.code, "writerstudio_size");
+    assert!(error.message.contains("第 2 页"));
+    let empty = image::RgbaImage::new(250, 320);
+    let error = writerstudio::trace(&empty, 148., &cancel).err().unwrap();
+    assert_eq!(error.code, "writerstudio_blank");
+    let oversize = image::RgbaImage::new(12_001, 10);
+    let error = writerstudio::trace(&oversize, 148., &cancel).err().unwrap();
+    assert_eq!(error.code, "writerstudio_limit");
 }

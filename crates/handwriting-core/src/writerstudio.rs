@@ -14,6 +14,10 @@ pub use weight::{Compensation, Pen};
 const MAX_POINTS: usize = 500_000;
 const MAX_STROKES: usize = 25_000;
 
+fn over_limit(message: &str) -> Error {
+    Error::new("writerstudio_limit", message)
+}
+
 fn invalid(message: &str) -> Error {
     Error::new("writerstudio", message)
 }
@@ -91,12 +95,13 @@ fn trace_page(
     pen.validate()?;
     let (w, h) = (ink.width() as usize, ink.height() as usize);
     if w == 0 || h == 0 || w.max(h) > 12000 || w * h > 20_000_000 {
-        return Err(invalid("单页最多 2000 万像素，长边最多 12000 像素"));
+        return Err(over_limit("单页最多 2000 万像素，长边最多 12000 像素"));
     }
     let scale = width_mm / w as f64;
     let height_mm = round_mm(h as f64 * scale);
     if !(10.0..=1000.).contains(&width_mm) || !(10.0..=1000.).contains(&height_mm) {
-        return Err(invalid(
+        return Err(Error::new(
+            "writerstudio_size",
             "请按整页提供实际纸宽，宽和高均需在 10 到 1000 毫米之间",
         ));
     }
@@ -132,7 +137,7 @@ fn trace_page(
         }
         points += pts.len();
         if points > MAX_POINTS || project.strokes.len() >= MAX_STROKES {
-            return Err(invalid("单页笔路过多，请减小文稿或改用中心线模式"));
+            return Err(over_limit("单页笔路过多，请减小文稿或改用中心线模式"));
         }
         project.strokes.push(Stroke { pts, closed: false });
         project.native += 1;
@@ -157,7 +162,7 @@ impl Grid {
         let mut active = Vec::new();
         let peak = ink.pixels().map(|p| p[3]).max().unwrap_or(0);
         if peak == 0 {
-            return Err(invalid("本页没有可书写的墨迹"));
+            return Err(Error::new("writerstudio_blank", "本页没有可书写的墨迹"));
         }
         let threshold = peak.div_ceil(3);
         for (y, row) in ink.rows().enumerate() {
@@ -288,7 +293,7 @@ impl Grid {
                     line.push(i);
                     direction = d;
                     if line.len() > 500_000 {
-                        return Err(invalid("单笔路径过长"));
+                        return Err(over_limit("单笔路径过长"));
                     }
                 }
                 let mut pts = Vec::new();
@@ -317,7 +322,7 @@ impl Grid {
                 }
                 points += pts.len();
                 if points > MAX_POINTS || project.strokes.len() >= MAX_STROKES {
-                    return Err(invalid("单页笔路过多，请缩小稿件或分开导出"));
+                    return Err(over_limit("单页笔路过多，请缩小稿件或分开导出"));
                 }
                 project.strokes.push(Stroke { pts, closed: false });
             }

@@ -40,6 +40,17 @@ cargo run --locked -p handwriting-core --example writerstudio -- 0.png 148 page.
 
 `width_mm` 必填，`pen_mm` 默认 0.35，支持 0.1–2 mm。`compensation` 可用 `off`（默认）、`light` 或 `full`。配置中不能附带串口或设备参数。
 
+生成任务失败时先读取错误码，再显示具体消息。客户端无需匹配某种语言的错误文案。
+
+| 错误码 | 可以怎样处理 |
+| --- | --- |
+| `writerstudio_page` | 核对原稿页码。单选页从 1 开始。 |
+| `writerstudio_blank` | 确认该页有可见笔迹。整稿中如有空页，可以单独导出有内容的页。 |
+| `writerstudio_size` | 按整页宽高比换算后，纸宽、纸高都需在 10–1000 mm 内。 |
+| `writerstudio_limit` | 先尝试单页、关闭补偿，或降低原稿分辨率。 |
+
+取消和存储错误仍使用已有的 `cancelled`、`storage_failed`。轮询时需等 `cancelling` 变为终态后再检查结果清理。
+
 ### 在 Linux 上核对两个引擎
 
 在仓库根目录构建测试动态库，在一个终端启动仅监听本机的服务。以下示例使用默认的 Cargo 输出目录。运行前请先按[开发环境说明](../.agents/README.md)准备工具和依赖。

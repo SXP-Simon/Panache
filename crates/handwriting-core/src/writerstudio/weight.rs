@@ -1,6 +1,6 @@
 //! A round pen can cover a wider patch by overlapping a second pass.
 //! Never replace or move the original skeleton. Test each side independently.
-use super::{MAX_POINTS, MAX_STROKES, Project, Stroke, invalid, round_mm, simplify_at};
+use super::{MAX_POINTS, MAX_STROKES, Project, Stroke, invalid, over_limit, round_mm, simplify_at};
 use crate::{Cancellation, Result, render::sample_coverage};
 use image::{GrayImage, RgbaImage};
 use serde::{Deserialize, Serialize};
@@ -92,7 +92,7 @@ fn resample(
         let count = (distance(a, b) / step).ceil() as usize;
         *budget = budget
             .checked_sub(count)
-            .ok_or_else(|| invalid("补偿采样过多，请关闭粗细补偿"))?;
+            .ok_or_else(|| over_limit("补偿采样过多，请关闭粗细补偿"))?;
         for i in 1..=count {
             if samples.len().is_multiple_of(4096) {
                 cancel.check()?;
@@ -190,7 +190,7 @@ impl Project {
                             if points > MAX_POINTS
                                 || self.strokes.len() + extra.len() >= MAX_STROKES
                             {
-                                return Err(invalid("补偿后笔路过多，请关闭粗细补偿"));
+                                return Err(over_limit("补偿后笔路过多，请关闭粗细补偿"));
                             }
                             extra.push(Stroke { pts, closed: false });
                         }
