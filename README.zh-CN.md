@@ -1,5 +1,6 @@
 # Panache
 
+[English](README.md) · [Türkçe](README.tr.md)
 **把正文、公式、表格和电路图写成手写稿，写在内置纸样上，或写在你拍下的纸上。**
 
 [▶ 观看展示视频（72 秒）](https://heliannuits.me/Panache/assets/panache-promo-6757a4fb253766.mp4) · [下载 Panache](https://github.com/SXP-Simon/Panache/releases/latest) · [写下第一页](https://heliannuits.me/Panache/guide/getting-started/) · [自行部署网页版](https://heliannuits.me/Panache/self-hosting/docker/) · [English](README.md)

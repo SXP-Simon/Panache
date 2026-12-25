@@ -1,5 +1,6 @@
 # Panache
 
+[简体中文](README.zh-CN.md) · [Türkçe](README.tr.md)
 **Turn text, equations, tables, and circuit diagrams into handwritten pages, on built-in paper or on a photo of your own.**
 
 [▶ Watch the demo (72 s, in Chinese)](https://heliannuits.me/Panache/assets/panache-promo-6757a4fb253766.mp4) · [Download Panache](https://github.com/SXP-Simon/Panache/releases/latest) · [Write your first page](https://heliannuits.me/Panache/en/guide/getting-started/) · [Self-host the web app](https://heliannuits.me/Panache/en/self-hosting/docker/) · [简体中文](README.zh-CN.md)
