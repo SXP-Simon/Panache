@@ -56,6 +56,9 @@ fn default_latin_scale() -> u8 {
 pub struct Parameters {
     #[serde(skip)]
     pub png_finish: Option<crate::export_blur::Finish>,
+    /// A delivery option, deliberately excluded from the saved layout identity.
+    #[serde(skip)]
+    pub writerstudio: Option<crate::writerstudio::Options>,
     #[serde(flatten)]
     pub camera: crate::export::CameraInput,
     #[serde(default)]
@@ -152,6 +155,7 @@ impl Default for Parameters {
     fn default() -> Self {
         Self {
             png_finish: None,
+            writerstudio: None,
             camera: Default::default(),
             layout_style: LayoutStyle::Standard,
             math_writing_style: MathWritingStyle::Neat,
@@ -389,6 +393,22 @@ impl Parameters {
             .transpose()
             .map_err(|_| Error::new("invalid_parameter", "两点渐变柔化参数格式无效"))?;
         p.png_finish = crate::export_blur::finish(uniform, gradient)?;
+        if let Some(s) = f.get("writerstudio") {
+            if p.preview
+                || p.pdf_save
+                || p.png_finish.is_some_and(|finish| finish.active())
+                || s.len() > 1024
+            {
+                return Err(Error::new(
+                    "invalid_parameter",
+                    "写字机导出不能同时请求图片预览、PDF 或图片柔化",
+                ));
+            }
+            let options: crate::writerstudio::Options = serde_json::from_str(s)
+                .map_err(|_| Error::new("invalid_parameter", "写字机导出参数格式无效"))?;
+            options.validate()?;
+            p.writerstudio = Some(options);
+        }
         p.ink_layers = boolean(f, "ink_layers", false)?;
         p.illustration_uses_pen = boolean(f, "illustration_uses_pen", false)?;
         p.hand_drawn_tables = boolean(f, "hand_drawn_tables", false)?;
@@ -476,6 +496,12 @@ impl Parameters {
 
     pub fn validate(&self, width: u32, height: u32, limits: &Limits) -> Result<()> {
         self.validate_script_thickness()?;
+        if let Some(options) = self.writerstudio {
+            options.validate()?;
+            if options.page.is_some_and(|page| page > limits.max_pages) {
+                return Err(Error::new("page_limit", "写字机页码超出上限"));
+            }
+        }
         if let Some(page) = self.preview_page
             && page > limits.max_pages
         {
