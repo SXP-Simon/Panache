@@ -55,6 +55,7 @@ import '../theme/handwriting_theme.dart';
 import '../services/updates/update_controller.dart';
 import '../services/updates/update_prompt_coordinator.dart';
 import 'dialogs/app_update_dialog.dart';
+import 'dialogs/writerstudio_dialog.dart';
 
 class Workbench extends StatefulWidget {
   const Workbench({
@@ -338,12 +339,12 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     return uploads;
   }
 
-  Future<void> saveBytes(
+  Future<bool> saveBytes(
     Uint8List bytes,
     String extension, {
     String name = 'Panache',
   }) async {
-    await FileSaver.instance.saveAs(
+    final saved = await FileSaver.instance.saveAs(
       name: name,
       bytes: bytes,
       fileExtension: extension,
@@ -351,9 +352,11 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
         'pdf' => MimeType.pdf,
         'png' => MimeType.png,
         'json' => MimeType.json,
+        'wsproj' => MimeType.other,
         _ => MimeType.zip,
       },
     );
+    return saved != null;
   }
 
   void rememberEditorSelection() {
@@ -627,10 +630,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     w.edit();
   });
 
-  Future<void> generate({bool preview = true, bool pdf = false}) async {
-    // Recheck before marking a revision. A stale button callback can run
-    // after a file picker starts or while a rejected preview is cooling down.
-    if (editingLocked || !w.generation.available) return;
+  bool _validateGeneration({required bool pdf}) {
     syncEditorText();
     final formValid = form.currentState?.validate() ?? true;
     final issue = w.validationIssue(pdf: pdf);
@@ -644,8 +644,35 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
                 issue,
               ),
       );
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> openWriterStudio() async {
+    if (editingLocked || !w.generation.available || !w.supportsWriterStudio) {
       return;
     }
+    if (!_validateGeneration(pdf: true)) return;
+    FocusScope.of(context).unfocus();
+    await action(() async {
+      final saved = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => WriterStudioDialog(
+          workspace: w,
+          save: (bytes) => saveBytes(bytes, 'wsproj'),
+        ),
+      );
+      if (mounted && saved == true) notify(l.saved);
+    });
+  }
+
+  Future<void> generate({bool preview = true, bool pdf = false}) async {
+    // Recheck before marking a revision. A stale button callback can run
+    // after a file picker starts or while a rejected preview is cooling down.
+    if (editingLocked || !w.generation.available) return;
+    if (!_validateGeneration(pdf: pdf)) return;
     // PDF renders the current layout and its keyed fine edits in one request.
     if (!preview && !pdf && w.finePreviewNeedsRefresh) {
       final refreshed = await w.generate(
@@ -866,6 +893,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   );
 
   String _resolvedError() {
+    if (writerStudioError(l, w) case final message?) return message;
     if (w.error != 'validation') return w.error;
     final issue = w.lastValidationIssue ?? w.validationIssue();
     if (issue == null) return 'validation';
@@ -915,6 +943,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     onPreview: generate,
     onPdf: () => generate(preview: false, pdf: true),
     onZip: () => generate(preview: false),
+    onWriterStudio: w.supportsWriterStudio ? openWriterStudio : null,
     onCancel: w.busy && !w.stopping && w.api.supportsCancel
         ? () => action(w.cancel, allowBusy: true)
         : null,
