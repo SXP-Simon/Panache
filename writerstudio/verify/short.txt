@@ -1,0 +1,31 @@
+project page count small(<=0.2) optimize simplify partial/entirely outside: [0.002] [0.05] [0.175]mm
+hybrid/both                    1  687  64 1 0.00  24/ 0   4/ 0   0/ 0
+hybrid/both                    1  687  64 1 0.25  24/ 0   7/ 0   0/ 0
+hybrid/both                    2  522  37 1 0.00  19/ 0   4/ 0   0/ 0
+hybrid/both                    2  522  37 1 0.25  19/ 0   3/ 0   0/ 0
+hybrid/light                   1  839  64 1 0.00  24/ 0   4/ 0   0/ 0
+hybrid/light                   1  839  64 1 0.25  24/ 0   6/ 0   0/ 0
+hybrid/light                   2  628  37 1 0.00  19/ 0   3/ 0   0/ 0
+hybrid/light                   2  628  37 1 0.25  19/ 0   3/ 0   0/ 0
+hybrid/full                    1 1003  64 1 0.00  24/ 0   4/ 0   0/ 0
+hybrid/full                    1 1003  64 1 0.25  24/ 0   7/ 0   0/ 0
+hybrid/full                    2  778  37 1 0.00  21/ 0   4/ 0   0/ 0
+hybrid/full                    2  778  37 1 0.25  21/ 0   4/ 0   0/ 0
+origins/multi                  1  725  71 1 0.00  22/ 0   4/ 0   0/ 0
+origins/multi                  1  725  71 1 0.25  22/ 0   6/ 0   0/ 0
+origins/multi                  2  303  10 1 0.00   3/ 0   1/ 0   0/ 0
+origins/multi                  2  303  10 1 0.25   3/ 0   1/ 0   0/ 0
+origins/multi-centerline       1  859 214 1 0.00  36/ 0   5/ 0   0/ 0
+origins/multi-centerline       1  859 214 1 0.25  37/ 0   8/ 0   0/ 0
+origins/multi-centerline       2  300  10 1 0.00   3/ 0   1/ 0   0/ 0
+origins/multi-centerline       2  300  10 1 0.25   3/ 0   1/ 0   0/ 0
+verify/whole                   1   18   1 1 0.00   0/ 0   0/ 0   0/ 0
+verify/whole                   1   18   1 1 0.25   0/ 0   0/ 0   0/ 0
+verify/whole                   2  170   1 1 0.00   0/ 0   0/ 0   0/ 0
+verify/whole                   2  170   1 1 0.25   0/ 0   0/ 0   0/ 0
+route/a-5-full                 1  886  55 1 0.00  23/ 0   6/ 0   0/ 0
+route/a-5-full                 1  886  55 1 0.25  24/ 0   9/ 0   0/ 0
+route/b-5-off                  1  545  57 1 0.00  15/ 0   1/ 0   0/ 0
+route/b-5-off                  1  545  57 1 0.25  16/ 0   1/ 0   0/ 0
+simplify=0, pages=14, all=8263, small=722, misses=[233, 0, 41, 0, 0, 0]
+simplify=0.25, pages=14, all=8263, small=722, misses=[236, 0, 56, 0, 0, 0]
