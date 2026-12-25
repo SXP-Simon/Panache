@@ -1,0 +1,11 @@
+WriterStudio native acceleration False
+before/case0.png native=0 total=3 direct=3 optimized=3 missing=[]
+before/case1.png native=0 total=2 direct=2 optimized=2 missing=[]
+before/case2.png native=0 total=3 direct=3 optimized=3 missing=[]
+before/case3.png native=3 total=3 direct=3 optimized=2 missing=[]
+before/case4.png native=3 total=3 direct=3 optimized=3 missing=[]
+after/case0.png native=1 total=3 direct=3 optimized=3 missing=[]
+after/case1.png native=1 total=2 direct=2 optimized=2 missing=[]
+after/case2.png native=1 total=3 direct=3 optimized=3 missing=[]
+after/case3.png native=3 total=3 direct=3 optimized=2 missing=[]
+after/case4.png native=3 total=3 direct=3 optimized=3 missing=[]
