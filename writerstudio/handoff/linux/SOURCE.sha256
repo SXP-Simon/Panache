@@ -1,0 +1,5 @@
+05bf9f8624ae0f83255c36607cb003f7290a6c7797b7e8a0e949cfaa65bfb7b1  app/lib/screens/dialogs/writerstudio_dialog.dart
+c2a1a9e6a2d10393cbb3b311e0340a7ef64ce3488c19cbe8ac7cf8ff57b144fc  app/lib/screens/workbench.dart
+80bebb1d4dae6d8d510f3528a4f6db222afbf44d602cedd31c2c2345ed971e41  app/lib/l10n/app_en.arb
+f8656ca8b6fb2e6a39b675783db2d1b5bb2bf2255953cd15a700804ff3017c9d  app/lib/l10n/app_zh.arb
+ba69a399284dba511121bd7acd580b9f797e46d1643c7133014a59c1f566f519  app/pubspec.lock

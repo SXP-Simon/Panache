@@ -1,0 +1,16 @@
+LINUX_VERIFY desktop sidecar connected with a plotter-capable engine
+LINUX_VERIFY preview has 2 pages, export controls present
+LINUX_VERIFY page=1 dimensions=148.0x210.0 strokes=892 native=1 extra=538 down_mm=2903.67521505501 up_mm=2928.6185229287044
+LINUX_VERIFY page=2 dimensions=148.0x210.0 strokes=445 native=9 extra=283 down_mm=2074.163444020013 up_mm=1921.1923928123767
+LINUX_VERIFY cancel preserved original clipboard
+LINUX_VERIFY GTK save offer preserved original clipboard
+LINUX_VERIFY independent GTK and Flutter text reads both matched the saved absolute path
+LINUX_VERIFY default filename Panache.wsproj, full file byte-for-byte equal to latest server response
+LINUX_VERIFY GTK cancel/retry saved Panache.wsproj (171868 bytes), every stroke equals preview
+LINUX_VERIFY sidecar stopped
+
+SHA-256
+saved and preview file  8962f202731e9e7d81d92021c00178440b59ecaea32e848065984fe814d295a0
+local renderer binary   24a20ced4748b70dbbcf51c434dbd58a6d9498057cda78f159e75fda74faa37a
+ready.png               0edde4a37fac09ee0f6af1f91bfdbc4ca3b00fb78e5bddec9a201ab13a63640d
+copied.png              9e15bf967f7724f026cceb9a87311b4a2b85a0a717e20f38a0fdcc387bc5319b
