@@ -18,17 +18,19 @@ fn retained(value: u8, thickness: f64) -> u8 {
     ((eroded * 7 + sample * 3 + 5) / 10) as u8
 }
 
-pub(crate) fn trace_peak(p: &Parameters) -> u8 {
-    if (p.ink_layers || p.fine_edit) && p.ink_thickness < 0. {
+// Even an unthinned pen can be translucent next to an untinted illustration.
+// Direct painting uses fill alpha; only the layered pipeline applies opacity.
+fn trace_peak(p: &Parameters) -> u8 {
+    if p.ink_layers || p.fine_edit {
         ink_effects::layer_alpha(retained(255, p.ink_thickness), p)
     } else {
-        255
+        p.fill[3]
     }
 }
 
 // Estimate a thin stem's surviving coverage, in rendering order. Only
 // layout units placed on this page contribute a script offset.
-pub(crate) fn script_peak(p: &Parameters, offset: i8) -> u8 {
+fn script_peak(p: &Parameters, offset: i8) -> u8 {
     if offset >= 0 {
         return 255;
     }
@@ -40,18 +42,35 @@ pub(crate) fn script_peak(p: &Parameters, offset: i8) -> u8 {
     }
 }
 
+// Keep the usual cutoff around dark illustration edges. A lighter pen
+// only lowers the candidate cutoff for the connected-component recovery.
+// With whole-page erosion even one stroke can mix thin and dense areas.
+pub(crate) fn trace_peaks(p: &Parameters, offset: i8) -> (u8, u8) {
+    let pen = trace_peak(p);
+    let script = script_peak(p, offset);
+    if (p.ink_layers || p.fine_edit) && p.ink_thickness < 0. {
+        (pen, script)
+    } else if pen == 0 {
+        (255, 255)
+    } else {
+        (255, script.min(pen))
+    }
+}
+
 // Local fading can place an entire character below a dark neighbour's
 // cutoff. Lift only its sampled non-zero pixels up to the tracing threshold.
 // A ramp keeps its relative fade and erased areas always remain blank.
 pub(crate) fn lift(
-    p: &Parameters,
+    base_alpha: u32,
     base_thickness: f64,
     thickness: f64,
     opacity: u32,
 ) -> Option<impl Fn(u8) -> u8> {
     let base = retained(255, base_thickness);
     let local = retained(255, thickness).min(base);
-    let cap = trace_peak(p).div_ceil(3);
+    // Use the tile's real alpha. An untinted illustration is independent of
+    // the writing pen, even when the user makes the pen fully transparent.
+    let cap = ink_effects::scaled_alpha(base, base_alpha).div_ceil(3);
     let gain = u32::from(base) * 100;
     let weight = u32::from(local) * opacity;
     (weight > 0 && weight < gain).then_some(move |alpha| {

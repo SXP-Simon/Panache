@@ -7,7 +7,12 @@ pub(crate) fn concentration(shade: u8, alpha: u8) -> u8 {
 }
 
 pub(crate) fn layer_alpha(sample: u8, p: &Parameters) -> u8 {
-    ((u32::from(sample) * u32::from(p.ink_opacity) * u32::from(p.fill[3]) + 12_750) / 25_500) as u8
+    scaled_alpha(sample, u32::from(p.ink_opacity) * u32::from(p.fill[3]))
+}
+
+/// Apply the base opacity percentage and fill alpha in one rounding step.
+pub(crate) fn scaled_alpha(sample: u8, base_alpha: u32) -> u8 {
+    ((u32::from(sample) * base_alpha + 12_750) / 25_500) as u8
 }
 
 pub fn coverage(ink: &RgbaImage) -> GrayImage {
