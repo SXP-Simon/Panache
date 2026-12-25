@@ -77,19 +77,16 @@ pub fn generate(
     let mut pages = Vec::new();
     let mut points = 0;
     let mut strokes = 0;
-    let stop = options.page.unwrap_or(usize::MAX);
+    let selected = options.page.map_or(0..usize::MAX, |n| n - 1..n);
     render::render_with_paths(
         request,
         cancel,
-        stop,
+        selected,
         None,
         true,
         options.mode == Mode::Hybrid,
         |index, ink, paths| {
             let number = index + 1;
-            if options.page.is_some_and(|n| n != number) {
-                return Ok(());
-            }
             let project =
                 super::trace_page(&ink, options.width_mm, options.pen(), paths, cancel)
                     .map_err(|e| Error::new(e.code, format!("第 {number} 页：{}", e.message)))?;
