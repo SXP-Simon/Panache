@@ -1,0 +1,324 @@
+//! Experimental, offline WriterStudio v1 projects from a transparent ink plane.
+//! Centre lines approximate the final page. They do not recover font stroke order.
+use crate::{Cancellation, Error, Result};
+use image::RgbaImage;
+use serde::Serialize;
+use serde_json::json;
+use std::io::Write;
+
+fn invalid(message: &str) -> Error {
+    Error::new("writerstudio", message)
+}
+
+#[derive(Serialize)]
+struct Stroke {
+    pts: Vec<[f64; 2]>,
+    closed: bool,
+}
+
+pub struct Project {
+    pub width_mm: f64,
+    pub height_mm: f64,
+    strokes: Vec<Stroke>,
+}
+
+impl Project {
+    pub fn stroke_count(&self) -> usize {
+        self.strokes.len()
+    }
+
+    pub fn travel_mm(&self) -> f64 {
+        self.strokes
+            .iter()
+            .flat_map(|s| s.pts.windows(2))
+            .map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]))
+            .sum()
+    }
+
+    /// Write geometry only. No local file references, serial settings or device commands.
+    pub fn write(&self, writer: impl Write) -> serde_json::Result<()> {
+        #[derive(Serialize)]
+        struct Object<'a> {
+            name: &'static str,
+            source: serde_json::Value,
+            strokes: &'a [Stroke],
+            transform: [i32; 6],
+            visible: bool,
+            locked: bool,
+        }
+        #[derive(Serialize)]
+        struct Document<'a> {
+            page: serde_json::Value,
+            objects: [Object<'a>; 1],
+        }
+        #[derive(Serialize)]
+        struct File<'a> {
+            format: &'static str,
+            version: u8,
+            doc: Document<'a>,
+        }
+        serde_json::to_writer(
+            writer,
+            &File {
+                format: "writerstudio-project",
+                version: 1,
+                doc: Document {
+                    page: json!({"width":self.width_mm,"height":self.height_mm,"margin":0}),
+                    objects: [Object {
+                        name: "Panache",
+                        source: json!({"kind":"static","data":{}}),
+                        strokes: &self.strokes,
+                        transform: [1, 0, 0, 1, 0, 0],
+                        visible: true,
+                        locked: false,
+                    }],
+                },
+            },
+        )
+    }
+}
+
+fn round_mm(value: f64) -> f64 {
+    (value * 10000.).round() / 10000.
+}
+
+/// Fit the *whole canvas* to width_mm, retaining its margins and aspect ratio.
+pub fn trace(ink: &RgbaImage, width_mm: f64, cancel: &Cancellation) -> Result<Project> {
+    cancel.check()?;
+    let (w, h) = (ink.width() as usize, ink.height() as usize);
+    if w == 0 || h == 0 || w.max(h) > 12000 || w * h > 20_000_000 {
+        return Err(invalid("单页最多 2000 万像素，长边最多 12000 像素"));
+    }
+    let scale = width_mm / w as f64;
+    let height_mm = round_mm(h as f64 * scale);
+    if !(10.0..=1000.).contains(&width_mm) || !(10.0..=1000.).contains(&height_mm) {
+        return Err(invalid(
+            "请按整页提供实际纸宽，宽和高均需在 10 到 1000 毫米之间",
+        ));
+    }
+    let mut project = Project {
+        width_mm,
+        height_mm,
+        strokes: vec![],
+    };
+    let mut grid = Grid::new(ink, cancel)?;
+    grid.thin(cancel)?;
+    grid.paths(scale, &mut project, cancel)?;
+    Ok(project)
+}
+
+// One transparent pixel around the sheet makes all eight neighbours addressable.
+struct Grid {
+    stride: usize,
+    pixels: Vec<u8>,
+    active: Vec<usize>,
+    steps: [isize; 8],
+}
+
+impl Grid {
+    fn new(ink: &RgbaImage, cancel: &Cancellation) -> Result<Self> {
+        let stride = ink.width() as usize + 2;
+        let s = stride as isize;
+        let mut pixels = vec![0; stride * (ink.height() as usize + 2)];
+        let mut active = Vec::new();
+        let peak = ink.pixels().map(|p| p[3]).max().unwrap_or(0);
+        if peak == 0 {
+            return Err(invalid("本页没有可书写的墨迹"));
+        }
+        let threshold = peak.div_ceil(3);
+        for (y, row) in ink.rows().enumerate() {
+            cancel.check()?;
+            for (x, pixel) in row.enumerate() {
+                if pixel[3] >= threshold {
+                    let i = (y + 1) * stride + x + 1;
+                    active.push(i);
+                    pixels[i] = 1;
+                    if active.len() > 2_000_000 {
+                        return Err(invalid("墨迹过密，请使用透明背景的单页文字稿"));
+                    }
+                }
+            }
+        }
+        if active.len() * 2 >= ink.width() as usize * ink.height() as usize {
+            return Err(invalid("请使用透明背景的墨迹图，不要传入整张底纸"));
+        }
+        Ok(Self {
+            stride,
+            pixels,
+            active,
+            steps: [-s, 1 - s, 1, 1 + s, s, s - 1, -1, -s - 1],
+        })
+    }
+    fn neighbors(&self, index: usize) -> [bool; 8] {
+        self.steps
+            .map(|offset| self.pixels[index.wrapping_add_signed(offset)] != 0)
+    }
+
+    // Guo–Hall parallel thinning. Erase only after each sub-iteration so that
+    // a one-pixel diagonal, a dot or a closed counter survives the scan.
+    fn thin(&mut self, cancel: &Cancellation) -> Result<()> {
+        let mut erase = Vec::new();
+        for _ in 0..64 {
+            let before = self.active.len();
+            for odd in [false, true] {
+                for (n, &i) in self.active.iter().enumerate() {
+                    if n % 16384 == 0 {
+                        cancel.check()?;
+                    }
+                    let [a, b, c, d, e, f, g, h] = self.neighbors(i);
+                    let transitions = [
+                        !a && (b || c),
+                        !c && (d || e),
+                        !e && (f || g),
+                        !g && (h || a),
+                    ];
+                    if transitions.into_iter().filter(|x| *x).count() != 1 {
+                        continue;
+                    }
+                    let pairs = |p: [bool; 4]| p.into_iter().filter(|x| *x).count();
+                    let degree = pairs([h || a, b || c, d || e, f || g]).min(pairs([
+                        a || b,
+                        c || d,
+                        e || f,
+                        g || h,
+                    ]));
+                    let protected = if odd {
+                        (a || b || !d) && c
+                    } else {
+                        (e || f || !h) && g
+                    };
+                    if (2..=3).contains(&degree) && !protected {
+                        erase.push(i);
+                    }
+                }
+                for i in erase.drain(..) {
+                    self.pixels[i] = 0;
+                }
+                self.active.retain(|i| self.pixels[*i] != 0);
+            }
+            if before == self.active.len() {
+                return Ok(());
+            }
+        }
+        Err(invalid("墨块过厚，无法可靠提取单线"))
+    }
+
+    fn paths(&self, scale: f64, project: &mut Project, cancel: &Cancellation) -> Result<()> {
+        let mut edges = vec![0u8; self.pixels.len()];
+        let mut junction = vec![false; self.pixels.len()];
+        for &i in &self.active {
+            let n = self.neighbors(i);
+            for d in 0..8 {
+                // A diagonal shortcut across a right angle would add a spurious loop.
+                if n[d] && (d % 2 == 0 || !(n[(d + 7) % 8] || n[(d + 1) % 8])) {
+                    edges[i] |= 1 << d;
+                }
+            }
+            junction[i] = edges[i].count_ones() > 2;
+        }
+        let xy = |i: usize| {
+            [
+                (i % self.stride) as f64 - 0.5,
+                (i / self.stride) as f64 - 0.5,
+            ]
+        };
+        let paper =
+            |[x, y]: [f64; 2]| [round_mm(x * scale), round_mm(project.height_mm - y * scale)];
+        let mut points = 0;
+        // Start with endpoints, then remaining junctions and closed loops.
+        for ends in [true, false] {
+            for (index, &start) in self.active.iter().enumerate() {
+                if index % 8192 == 0 {
+                    cancel.check()?;
+                }
+                if ends && edges[start].count_ones() > 1 {
+                    continue;
+                }
+                let dot = ends && edges[start] == 0 && !self.neighbors(start).contains(&true);
+                if !dot && edges[start] == 0 {
+                    continue;
+                }
+                let mut line = vec![start];
+                let mut i = start;
+                let mut direction: usize = 0;
+                while edges[i] != 0 {
+                    // Continue as straight as possible through a crossing.
+                    let d = [0, 1, 7, 2, 6, 3, 5, 4]
+                        .into_iter()
+                        .map(|k| (direction + k) % 8)
+                        .find(|d| edges[i] & (1 << d) != 0)
+                        .unwrap();
+                    edges[i] &= !(1 << d);
+                    i = i.wrapping_add_signed(self.steps[d]);
+                    edges[i] &= !(1 << ((d + 4) % 8));
+                    line.push(i);
+                    direction = d;
+                    if line.len() > 500_000 {
+                        return Err(invalid("单笔路径过长"));
+                    }
+                }
+                let mut pts = Vec::new();
+                if dot {
+                    // WriterStudio ignores singletons. Keep each dot inside its pixel.
+                    let [x, y] = xy(start);
+                    pts.extend([paper([x - 0.25, y]), paper([x + 0.25, y])]);
+                } else {
+                    let mut span = vec![xy(start)];
+                    for triple in line.windows(3) {
+                        let [a, b, c] = [xy(triple[0]), xy(triple[1]), xy(triple[2])];
+                        // Smooth the pixel staircase without pulling a branch off a junction.
+                        if junction[triple[1]] {
+                            span.push(b);
+                            simplify(&span, &mut pts);
+                            span.clear();
+                            span.push(b);
+                        } else {
+                            span.push(std::array::from_fn(|j| (a[j] + 2. * b[j] + c[j]) * 0.25));
+                        }
+                    }
+                    span.push(xy(i));
+                    simplify(&span, &mut pts);
+                    pts.push(xy(i));
+                    pts.iter_mut().for_each(|p| *p = paper(*p));
+                }
+                points += pts.len();
+                if points > 500_000 || project.strokes.len() >= 25_000 {
+                    return Err(invalid("单页笔路过多，请缩小稿件或分开导出"));
+                }
+                project.strokes.push(Stroke { pts, closed: false });
+            }
+        }
+        Ok(())
+    }
+}
+
+// Emit all but the final vertex. Limit each Douglas–Peucker pass to 64 edges
+// so a noisy, very long stroke cannot cause unbounded recursion or quadratic work.
+fn simplify(points: &[[f64; 2]], output: &mut Vec<[f64; 2]>) {
+    if points.len() > 65 {
+        for start in (0..points.len() - 1).step_by(64) {
+            simplify(&points[start..=(start + 64).min(points.len() - 1)], output);
+        }
+        return;
+    }
+    let [x, y] = points[0];
+    let [u, v] = points[points.len() - 1];
+    let (dx, dy) = (u - x, v - y);
+    let mut furthest = 0;
+    let mut max = 0.45_f64.powi(2);
+    for (i, &[a, b]) in points.iter().enumerate().skip(1).take(points.len() - 2) {
+        let t =
+            (((a - x) * dx + (b - y) * dy) / (dx * dx + dy * dy).max(f64::EPSILON)).clamp(0., 1.);
+        let dist = (a - x - t * dx).powi(2) + (b - y - t * dy).powi(2);
+        if dist > max {
+            max = dist;
+            furthest = i;
+        }
+    }
+    if furthest == 0 {
+        output.push(points[0]);
+    } else {
+        simplify(&points[..=furthest], output);
+        simplify(&points[furthest..], output);
+    }
+}

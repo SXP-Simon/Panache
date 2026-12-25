@@ -18,6 +18,7 @@ pub mod pdf_page;
 pub mod photo;
 pub mod render;
 pub mod text;
+pub mod writerstudio;
 pub use parameters::{LayoutStyle, Limits, MathWritingStyle, PaperPattern, Parameters};
 pub use render::{Cancellation, FontBook, RenderRequest, render};
 use thiserror::Error;
