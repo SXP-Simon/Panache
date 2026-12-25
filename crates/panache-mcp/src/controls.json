@@ -27,11 +27,11 @@
     "math_pen_dynamics": {"type":"boolean","default":false,"description":"Vary pressure on drawn math strokes. Slow turns gain weight and fast strokes taper at lift-off. Font outlines stay unchanged. Null restores the creation setting."},
     "math_writing_style": {"type":"choice","default":"neat","values":["neat","loose"],"description":"Pen shapes for math symbols, operators, Greek letters and radicals. Choose loose for scratch work or hurried lecture notes, neat for handouts or clean copies. Null restores this draft's creation style."},
     "font": {"type":"font"},
-    "latin_font": {"type":"choice","default":null,"values":[null,"handlee","patrick_hand","indie_flower","kalam","shadows_into_light"],"description":"Default: follow the main font for ASCII letters, with fallback for missing glyphs. Leave unset unless the user asks for a separate English hand or dislikes the lettering. In an existing draft, omitting this key keeps its current value; null clears the override."},
+    "latin_font": {"type":"choice","default":null,"values":[null,"handlee","patrick_hand","indie_flower","kalam","shadows_into_light"],"description":"Default: follow the main font for ASCII letters, with fallback for missing glyphs. Leave unset unless the user asks for a separate English hand or dislikes the lettering. In an existing draft, omitting this key keeps its current value; null restores the creation choice."},
     "latin_font_scale": {"type":"integer","min":50,"max":150,"unit":"%","default":100,"description":"Size of ASCII letters relative to the main font, also applies to digits when latin_digits is true. Reset to 100 for an unscaled sample."},
     "latin_thickness": {"type":"number","min":-2,"max":2,"unit":"px","step":0.1,"default":0,"description":"Adjust A-Z and a-z strokes before the global ink filter, independently of digits and font selection."},
     "digit_thickness": {"type":"number","min":-2,"max":2,"unit":"px","step":0.1,"default":0,"description":"Adjust 0-9 strokes before the global ink filter, whether digits use the main or Latin face."},
-    "latin_digits": {"type":"boolean","default":false,"description":"Leave unset on new drafts. False keeps 0–9 at the main font and size. True applies the Latin size and any selected Latin font to digits."}
+    "latin_digits": {"type":"boolean","default":false,"description":"Defaults to false. False keeps 0–9 at the main font and size. True applies the Latin size and any selected Latin font to digits."}
   },
   "ink": {
     "hand_drawn_tables": {"type":"boolean","default":false,"description":"Vary pen pressure and curvature along solid Markdown table rules while keeping intersections fixed. Dashed rules and matrices are unchanged. Null restores the creation setting."},

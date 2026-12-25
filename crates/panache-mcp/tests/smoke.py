@@ -191,7 +191,23 @@ async def mixed_script_sample(client):
     override = {"latin_font": "kalam", "latin_digits": True, "latin_font_scale": 120,
                 "latin_thickness": -0.4, "digit_thickness": 0.3}
     await call(client, "tune_handwriting", **key, expected_revision=1, changes=override)
-    assert png(await call(client, "preview_handwriting", **key)) != primary
+    tuned = png(await call(client, "preview_handwriting", **key))
+    assert tuned != primary
+    style = {"font": "李国夫手写体.ttf", "seed": 17, **override}
+    created = (await call(client, "save_section", markdown="样品 A 的质量为 12.5 g。",
+                          style=style)).structuredContent
+    fresh = {"draft_id": created["draft_id"]}
+    assert created["revision"] == 1
+    assert png(await call(client, "preview_handwriting", **fresh)) == tuned
+    await call(client, "tune_handwriting", **fresh, expected_revision=1,
+               changes={"latin_thickness": 0.0, "digit_thickness": 0.0})
+    await call(client, "tune_handwriting", **fresh, expected_revision=2,
+               changes={"latin_thickness": None, "digit_thickness": None})
+    assert png(await call(client, "preview_handwriting", **fresh)) == tuned
+    for field, bad in (("latin_font", "missing"), ("latin_font_scale", 49), ("latin_font_scale", 151),
+                       ("digit_thickness", 0.25), ("latin_thickness", -2.1)):
+        result = await client.call_tool("save_section", {"markdown": "A2", "style": {field: bad}})
+        assert result.isError, field
     await call(client, "tune_handwriting", **key, expected_revision=2, changes={"ink_opacity": 90})
     current = (await call(client, "describe_controls", **key, group="typography")).structuredContent
     assert {k: current["values"][k] for k in override} == override

@@ -61,10 +61,21 @@ fn validate_options(input: &Save, bundled: &[String]) -> Result<Option<Style>> {
             style.optical_spacing <= 100,
             "optical_spacing must be 0..100"
         );
-        if let Some(thickness) = style.ink_thickness {
+        if let Some(scale) = style.latin_font_scale {
+            ensure!(
+                (50..=150).contains(&scale),
+                "latin_font_scale must be 50..150"
+            );
+        }
+        for (name, value) in [
+            ("ink_thickness", style.ink_thickness),
+            ("latin_thickness", style.latin_thickness),
+            ("digit_thickness", style.digit_thickness),
+        ] {
+            let Some(thickness) = value else { continue };
             ensure!(
                 (-2.0..=2.0).contains(&thickness) && (thickness * 10.).fract() == 0.,
-                "ink_thickness must be -2..2 paper-space px in steps of 0.1"
+                "{name} must be -2..2 paper-space px in steps of 0.1"
             );
         }
         ensure!(
