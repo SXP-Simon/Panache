@@ -548,6 +548,63 @@ fn script_weight_changes_only_selected_rows_even_with_latin_flow() {
 }
 
 #[test]
+fn han_weight_does_not_move_right_aligned_letters_or_digits() {
+    let mut r = request(">>> A2   春");
+    let original = pages(&r).remove(0);
+    r.params.han_thickness = 2.;
+    let thicker = pages(&r).remove(0);
+    let prefix = |p: &RgbaImage| image::imageops::crop_imm(p, 0, 0, 195, 180).to_image();
+    let before = prefix(&original);
+    assert!(before.pixels().any(|p| p[0] < 128));
+    assert!(before == prefix(&thicker));
+    assert_ne!(original, thicker);
+}
+
+#[test]
+fn han_weight_preserves_seeded_strokes_on_the_same_and_following_pages() {
+    let mut r = request("春风落纸\n\nA2, Ω 7\n---\nPanache 2026");
+    r.params.full_preview = true;
+    r.params.line_spacing = 48.;
+    r.params.font_size = 31.;
+    r.params.width = Some(360);
+    r.params.height = Some(200);
+    r.params.han_variation = 45;
+    r.params.latin_flow = 60;
+    r.params.optical_spacing = 55;
+    r.params.ink_depth_sigma = 30.;
+    r.params.latin_thickness = -0.2;
+    r.params.digit_thickness = 0.2;
+    for (jitter, fine, grid) in [
+        (0., false, false),
+        (1., false, false),
+        (1., true, false),
+        (1., false, true),
+    ] {
+        r.params.perturb_x_sigma = jitter;
+        r.params.perturb_y_sigma = jitter;
+        r.params.perturb_theta_sigma = jitter * 0.025;
+        r.params.fine_edit = fine;
+        r.params.monospaced = grid;
+        r.params.han_thickness = 0.;
+        let original = pages(&r);
+        assert_eq!(original.len(), 2);
+        let split = 100 * 360 * 4;
+        let (han, mixed) = original[0].as_raw().split_at(split);
+        for offset in [-1.2, 0.6, 2.] {
+            r.params.han_thickness = offset;
+            let adjusted = pages(&r);
+            let (changed, untouched) = adjusted[0].as_raw().split_at(split);
+            assert_ne!(changed, han);
+            assert!(
+                untouched == mixed,
+                "jitter={jitter}, fine={fine}, grid={grid}, offset={offset}"
+            );
+            assert!(adjusted[1..] == original[1..]);
+        }
+    }
+}
+
+#[test]
 fn latin_fonts_and_scaling_leave_cjk_and_main_digits_unchanged() {
     let mut request = request("中\n1234\nWavy");
     let original = pages(&request).remove(0);

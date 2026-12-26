@@ -54,8 +54,9 @@ struct Stroke {
 }
 
 // The transparent border lets both floods visit neighboring cells with fixed offsets.
-// Unclaimed cells retain source coverage (0..=255); assigned cells store their stroke ID.
-const FIRST_STROKE: u32 = 256;
+// Keep newly covered pixels distinct from original coverage (0..=255) and stroke IDs.
+const ADDED: u32 = 256;
+const FIRST_STROKE: u32 = ADDED + 1;
 
 struct Owners {
     cells: Vec<u32>,
@@ -69,11 +70,86 @@ impl Owners {
     }
 }
 
+// A wider Han stroke can join two cores, or a thinner one can fall below
+// 128. Number components from the original cores so changing this setting
+// cannot shift the sequence of random samples for the rest of the document.
+// Two bits per pixel distinguish empty, weak and solid. OR mirrors the
+// max-coverage paste even when multiple glyphs overlap.
+#[derive(Default)]
+pub(in crate::render) struct StrokeCores(Vec<u64>);
+
+impl StrokeCores {
+    pub(in crate::render) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(in crate::render) fn record(&mut self, page: (u32, u32), mask: &GrayImage, x: i32, y: i32) {
+        let width = page.0 as usize;
+        if self.0.is_empty() {
+            self.0.resize((width * page.1 as usize).div_ceil(32), 0);
+        }
+        for (dx, dy, row) in super::coverage::clipped_rows(mask, page, x, y) {
+            let start = dy * width + dx;
+            for (i, &alpha) in row.iter().enumerate() {
+                if alpha != 0 {
+                    let pos = start + i;
+                    let class = if alpha >= 128 { 2 } else { 1 };
+                    self.0[pos / 32] |= class << (2 * (pos % 32));
+                }
+            }
+        }
+    }
+
+    fn classify(&self, pos: usize, adjusted: u8) -> u32 {
+        match (self.0[pos / 32] >> (2 * (pos % 32))) & 3 {
+            0 if adjusted == 0 => 0,
+            0 => ADDED,
+            1 => 1,
+            _ => 128,
+        }
+    }
+}
+
+// Grow the original fringes first. Widening a Han stroke must not let it
+// take over the antialiased edge of an adjacent letter or digit.
+#[derive(Default)]
+struct Fringes {
+    original: VecDeque<usize>,
+    added: VecDeque<usize>,
+    expanding: bool,
+}
+
+impl Fringes {
+    fn claim(&mut self, cells: &mut [u32], pos: usize, id: u32) {
+        let queue = match cells[pos] {
+            1..=127 if !self.expanding => &mut self.original,
+            ADDED => &mut self.added,
+            _ => return,
+        };
+        cells[pos] = id;
+        queue.push_back(pos);
+    }
+
+    fn pop(&mut self) -> Option<usize> {
+        self.original.pop_front().or_else(|| {
+            self.expanding = true;
+            self.added.pop_front()
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::render) struct StrokeLayout<'a> {
+    pub(in crate::render) cores: Option<&'a StrokeCores>,
+    pub(in crate::render) motion: &'a dyn Fn((f64, f64)) -> Option<[f64; 3]>,
+}
+
 // Number solid cores in the original scan order. Grow all their weak fringes together so
 // neighboring strokes keep separate transforms even when their antialiasing touches.
 fn stroke_owners(
     mask: &GrayImage,
     band: Bounds,
+    cores: Option<&StrokeCores>,
     cancel: &Cancellation,
 ) -> Result<(Owners, Vec<Stroke>)> {
     let width = (band.right - band.left + 1) as usize;
@@ -88,16 +164,23 @@ fn stroke_owners(
     {
         cancel.check()?;
         let offset = (band.top as usize + y) * mask.width() as usize + band.left as usize;
-        for (dst, &src) in row[1..width + 1]
-            .iter_mut()
-            .zip(&mask.as_raw()[offset..offset + width])
-        {
-            *dst = u32::from(src);
+        let source = &mask.as_raw()[offset..offset + width];
+        let target = &mut row[1..width + 1];
+        if let Some(cores) = cores {
+            // New coverage belongs to a fringe, never to a new solid core.
+            // The renderer still paints the actual alpha from the adjusted mask.
+            for (pos, (dst, &src)) in (offset..).zip(target.iter_mut().zip(source)) {
+                *dst = cores.classify(pos, src);
+            }
+        } else {
+            for (dst, &src) in target.iter_mut().zip(source) {
+                *dst = u32::from(src);
+            }
         }
     }
     let mut strokes = Vec::new();
     let mut core = Vec::new();
-    let mut fringe = VecDeque::new();
+    let mut fringe = Fringes::default();
     let mut visited = 0usize;
     for y in 0..height {
         cancel.check()?;
@@ -120,18 +203,11 @@ fn stroke_owners(
                             cells[adj] = id;
                             core.push(adj);
                         }
-                        1..=127 => {
-                            cells[adj] = id;
-                            fringe.push_back(adj);
-                        }
-                        _ => (),
+                        _ => fringe.claim(&mut cells, adj, id),
                     }
                 }
                 for adj in [up - 1, up + 1, down - 1, down + 1] {
-                    if (1..128).contains(&cells[adj]) {
-                        cells[adj] = id;
-                        fringe.push_back(adj);
-                    }
+                    fringe.claim(&mut cells, adj, id);
                 }
                 visited += 1;
                 if visited.is_multiple_of(8192) {
@@ -144,7 +220,7 @@ fn stroke_owners(
             });
         }
     }
-    while let Some(pos) = fringe.pop_front() {
+    while let Some(pos) = fringe.pop() {
         let id = cells[pos];
         strokes[(id - FIRST_STROKE) as usize]
             .bounds
@@ -161,10 +237,7 @@ fn stroke_owners(
             down,
             down + 1,
         ] {
-            if (1..128).contains(&cells[adj]) {
-                cells[adj] = id;
-                fringe.push_back(adj);
-            }
+            fringe.claim(&mut cells, adj, id);
         }
         visited += 1;
         if visited.is_multiple_of(8192) {
@@ -261,9 +334,9 @@ fn paint_band(
     p: &Parameters,
     rng: &mut ChaCha8Rng,
     cancel: &Cancellation,
-    motion: &dyn Fn((f64, f64)) -> Option<[f64; 3]>,
+    layout: StrokeLayout<'_>,
 ) -> Result<()> {
-    let (owners, strokes) = stroke_owners(mask, band, cancel)?;
+    let (owners, strokes) = stroke_owners(mask, band, layout.cores, cancel)?;
     if p.perturb_x_sigma == 0. && p.perturb_y_sigma == 0. && p.perturb_theta_sigma == 0. {
         let colors: Vec<_> = strokes
             .iter()
@@ -316,7 +389,7 @@ fn paint_band(
             stroke.center.1 + f64::from(band.top),
         );
         let mut sample = Motion::sample(p, rng);
-        if let Some([dx, dy, angle]) = motion(center) {
+        if let Some([dx, dy, angle]) = (layout.motion)(center) {
             let k = crate::render::glyph::flow::movement(p);
             sample.dx += k * (dx - sample.dx * 0.78);
             sample.dy += k * (dy - sample.dy * 0.72);
@@ -365,25 +438,38 @@ pub(in crate::render) fn perturb(
     rng: &mut ChaCha8Rng,
     cancel: &Cancellation,
 ) -> Result<()> {
-    perturb_with_motion(mask, canvas, p, rng, cancel, &|_| None)
+    perturb_with_layout(
+        mask,
+        canvas,
+        p,
+        rng,
+        cancel,
+        StrokeLayout {
+            cores: None,
+            motion: &|_| None,
+        },
+    )
 }
 
-pub(in crate::render) fn perturb_with_motion(
+pub(in crate::render) fn needs_stroke_owners(p: &Parameters) -> bool {
+    p.perturb_x_sigma != 0.
+        || p.perturb_y_sigma != 0.
+        || p.perturb_theta_sigma != 0.
+        || p.ink_depth_sigma != 0.
+}
+
+pub(in crate::render) fn perturb_with_layout(
     mask: &mut GrayImage,
     canvas: &mut RgbaImage,
     p: &Parameters,
     rng: &mut ChaCha8Rng,
     cancel: &Cancellation,
-    motion: &dyn Fn((f64, f64)) -> Option<[f64; 3]>,
+    layout: StrokeLayout<'_>,
 ) -> Result<()> {
     if mask.is_empty() {
         return Ok(());
     }
-    if p.perturb_x_sigma == 0.
-        && p.perturb_y_sigma == 0.
-        && p.perturb_theta_sigma == 0.
-        && p.ink_depth_sigma == 0.
-    {
+    if !needs_stroke_owners(p) {
         return paint_in_place(
             mask,
             canvas,
@@ -406,11 +492,11 @@ pub(in crate::render) fn perturb_with_motion(
             bounds.right = bounds.right.max(right as u32);
             bounds.bottom = y;
         } else if let Some(bounds) = band.take() {
-            paint_band(mask, canvas, bounds, p, rng, cancel, motion)?;
+            paint_band(mask, canvas, bounds, p, rng, cancel, layout)?;
         }
     }
     if let Some(bounds) = band {
-        paint_band(mask, canvas, bounds, p, rng, cancel, motion)?;
+        paint_band(mask, canvas, bounds, p, rng, cancel, layout)?;
     }
     Ok(())
 }
@@ -467,7 +553,7 @@ mod tests {
         )
         .unwrap();
         let (owners, strokes) =
-            stroke_owners(&mask, Bounds::full(&mask), &Cancellation::default()).unwrap();
+            stroke_owners(&mask, Bounds::full(&mask), None, &Cancellation::default()).unwrap();
         assert_eq!(strokes.len(), 3);
         assert_eq!(owners.row(1)[2], FIRST_STROKE);
         assert_eq!(owners.row(1)[3], FIRST_STROKE);
@@ -476,6 +562,80 @@ mod tests {
         assert_eq!(owners.row(2)[8], 9);
         assert_eq!(strokes[0].center, (1., 1.5));
         assert_eq!(strokes[1].center, (5., 1.));
+    }
+
+    #[test]
+    fn wider_stroke_does_not_steal_existing_fringes() {
+        let original = GrayImage::from_raw(8, 1, vec![200, 0, 0, 30, 30, 30, 30, 200]).unwrap();
+        let mut cores = StrokeCores::default();
+        cores.record(original.dimensions(), &original, 0, 0);
+        let mut wider = original.clone();
+        wider[(1, 0)][0] = 200;
+        wider[(2, 0)][0] = 200;
+        let (owners, strokes) = stroke_owners(
+            &wider,
+            Bounds::full(&wider),
+            Some(&cores),
+            &Cancellation::default(),
+        )
+        .unwrap();
+        assert_eq!(strokes.len(), 2);
+        assert_eq!(owners.row(0)[0], FIRST_STROKE);
+        assert!(owners.row(0)[1..3].iter().all(|&id| id >= FIRST_STROKE));
+        assert_eq!(&owners.row(0)[3..], &[FIRST_STROKE + 1; 5]);
+    }
+
+    #[test]
+    fn adjusted_coverage_keeps_clipped_core_order_without_repainting_the_original_ink() {
+        let (w, h) = (67, 4);
+        let mark = GrayImage::from_raw(5, 1, vec![255, 0, 128, 127, 255]).unwrap();
+        let mut cores = StrokeCores::default();
+        let mut mask = GrayImage::new(w, h);
+        for (x, y) in [(-2, 0), (62, 0), (64, 3)] {
+            cores.record((w, h), &mark, x, y);
+            super::super::paste_mask(&mut mask, &mark, x, y);
+        }
+        let params = Parameters {
+            perturb_x_sigma: 0.,
+            perturb_y_sigma: 0.,
+            perturb_theta_sigma: 0.,
+            ink_depth_sigma: 20.,
+            ..Parameters::default()
+        };
+        let cancel = Cancellation::default();
+        let mut rng = ChaCha8Rng::seed_from_u64(42);
+        let mut control = rng.clone();
+        let mut original = RgbaImage::new(w, h);
+        perturb(
+            &mut mask.clone(),
+            &mut original,
+            &params,
+            &mut control,
+            &cancel,
+        )
+        .unwrap();
+
+        // Join two cores, and fade another one below the solid threshold.
+        mask[(63, 0)][0] = 255;
+        mask[(0, 0)][0] = 40;
+        let mut adjusted = RgbaImage::new(w, h);
+        perturb_with_layout(
+            &mut mask,
+            &mut adjusted,
+            &params,
+            &mut rng,
+            &cancel,
+            StrokeLayout {
+                cores: Some(&cores),
+                motion: &|_| None,
+            },
+        )
+        .unwrap();
+        assert_eq!(control.next_u64(), rng.next_u64());
+        assert_eq!(adjusted[(63, 0)][3], 255);
+        assert_eq!(adjusted[(0, 0)][3], 40);
+        assert!((0..w).all(|x| original[(x, 3)] == adjusted[(x, 3)]));
+        assert!(mask.as_raw().iter().all(|&v| v == 0));
     }
 
     #[test]

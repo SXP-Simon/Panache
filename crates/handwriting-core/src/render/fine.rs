@@ -200,9 +200,17 @@ fn capture_one(
         if legacy_mask {
             ink::legacy_perturb(&mut raw, &mut rendered, p, &mut rng, cancel)?;
         } else if unit.motion.is_some() {
-            ink::perturb_with_motion(&mut raw, &mut rendered, p, &mut rng, cancel, &|_| {
-                unit.motion
-            })?;
+            ink::perturb_with_layout(
+                &mut raw,
+                &mut rendered,
+                p,
+                &mut rng,
+                cancel,
+                ink::StrokeLayout {
+                    cores: None,
+                    motion: &|_| unit.motion,
+                },
+            )?;
         } else {
             ink::perturb(&mut raw, &mut rendered, p, &mut rng, cancel)?;
         }
