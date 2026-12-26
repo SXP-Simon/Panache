@@ -31,6 +31,13 @@ def mcp_files(root, windows=False):
         path.write_text(data)
 
 
+def font_files(root, assets):
+    for path in (root / 'assets/font_assets/云.ttf',
+                 assets / 'packages/handwriting_assets/font_assets/%E4%BA%91.ttf'):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'original font')
+
+
 class DesktopReleaseVersionTest(unittest.TestCase):
     def test_linux_archive_keeps_permissions_markers_and_independent_helper(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -40,7 +47,6 @@ class DesktopReleaseVersionTest(unittest.TestCase):
                 'crates/handwriting-core/NOTICE': 'notice',
                 'crates/handwriting-core/licenses/license.txt': 'license',
                 'assets/licenses/font.txt': 'font license',
-                'assets/font_assets/font.ttf': 'font',
                 'target/release/handwriting-server': 'backend',
                 'app/build/linux/x64/release/bundle/handwriting_app': 'app',
             }
@@ -49,6 +55,7 @@ class DesktopReleaseVersionTest(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(value)
             mcp_files(root)
+            font_files(root, root / 'app/build/linux/x64/release/bundle/data/flutter_assets')
             def fake_run(*arguments, **_kwargs):
                 if 'compile' in arguments:
                     helper = root / 'target/panache-updater'
@@ -67,6 +74,9 @@ class DesktopReleaseVersionTest(unittest.TestCase):
                 self.assertEqual(marker['build_number'], 12)
                 self.assertEqual(archive.extractfile('Panache/backend/panache-mcp').read(), b'mcp')
                 self.assertEqual(archive.extractfile('Panache/backend/prepare-text-worker.js').read(), b'worker')
+                self.assertEqual([name for name in archive.getnames() if name.endswith('.ttf')], [
+                    'Panache/data/flutter_assets/packages/handwriting_assets/font_assets/%E4%BA%91.ttf',
+                ])
                 if os.name != 'nt':
                     self.assertEqual(archive.getmember('Panache/backend/panache-updater').mode & 0o111, 0o111)
 
@@ -79,7 +89,6 @@ class DesktopReleaseVersionTest(unittest.TestCase):
                 "crates/handwriting-core/NOTICE": "notice",
                 "crates/handwriting-core/licenses/license.txt": "core license",
                 "assets/licenses/font-license.txt": "font license",
-                "assets/font_assets/font.ttf": "font",
                 "target/release/handwriting-server.exe": "backend",
                 "app/build/windows/x64/runner/Release/handwriting_app.exe": "app",
                 "app/build/windows/x64/runner/Release/backend/stale.dat": "old backend",
@@ -89,6 +98,7 @@ class DesktopReleaseVersionTest(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(value, encoding="utf-8")
             mcp_files(root, windows=True)
+            font_files(root, root / 'app/build/windows/x64/runner/Release/data/flutter_assets')
             sdk_bin = root / "Flutter SDK/bin"
             sdk_bin.mkdir(parents=True)
             flutter = str(sdk_bin / "flutter.bat")
@@ -122,6 +132,9 @@ class DesktopReleaseVersionTest(unittest.TestCase):
             with zipfile.ZipFile(archive) as package:
                 runtime = 'Panache/versions/2.3.4-2003004'
                 self.assertNotIn(f"{runtime}/backend/stale.dat", package.namelist())
+                self.assertEqual([name for name in package.namelist() if name.endswith('.ttf')], [
+                    f'{runtime}/data/flutter_assets/packages/handwriting_assets/font_assets/%E4%BA%91.ttf',
+                ])
                 self.assertEqual(package.read(f"{runtime}/backend/VERSION"), b"2.3.4\n")
                 self.assertIn("Panache/handwriting_app.exe", package.namelist())
                 self.assertEqual(package.read('Panache/handwriting_app.exe'), b'independent updater')
@@ -148,10 +161,17 @@ class DesktopReleaseVersionTest(unittest.TestCase):
             mcp_files(root)
             (root / 'target/panache-updater').write_text('updater')
             (products / 'Panache.app/Contents/Resources/backend').mkdir(parents=True)
+            font_files(root, products / 'Panache.app/Contents/Frameworks/App.framework/Resources/flutter_assets')
+
+            def fake_run(*args, **kwargs):
+                if args[0] == 'ditto':
+                    Path(args[-1]).touch()
+
             with patch.object(MODULE, "ROOT", root), \
                  patch.object(MODULE.platform, "system", return_value="Darwin"), \
                  patch.object(MODULE.platform, "machine", return_value="arm64"), \
-                 patch.object(MODULE, "run") as run, \
+                 patch.object(MODULE.subprocess, "check_output", return_value="arm64\n") as lipo, \
+                 patch.object(MODULE, "run", side_effect=fake_run) as run, \
                  patch("sys.argv", [str(SOURCE), "--version", "2.3.4"]):
                 MODULE.main()
             output = root / "target/desktop-package/macos"
@@ -159,6 +179,32 @@ class DesktopReleaseVersionTest(unittest.TestCase):
             self.assertEqual((output / "Panache.app/Contents/Resources/backend/panache-mcp").read_text(), "mcp")
             self.assertFalse((output / "HandwritingWeb.app").exists())
             self.assertIn(str(output / "Panache-2.3.4-arm64.zip"), run.call_args.args)
+            build = next(c for c in run.call_args_list if c.args[1:3] == ('build', 'macos'))
+            self.assertEqual(build.kwargs['env']['FLUTTER_MACOS_ARM64_ONLY'], 'true')
+            self.assertEqual(
+                [Path(c.args[0][-1]).name for c in lipo.call_args_list],
+                ['Panache', 'App', 'FlutterMacOS'],
+            )
+
+    def test_macos_rejects_universal_framework_before_signing(self):
+        with patch.object(MODULE.subprocess, 'check_output', side_effect=['arm64', 'x86_64 arm64']), \
+             patch.object(MODULE, 'run') as run:
+            with self.assertRaisesRegex(ValueError, 'App.framework'):
+                MODULE.archive_bundle(Path('Panache.app'), Path('out'), 'macos', '1.2.3')
+            run.assert_not_called()
+
+    def test_packaging_rejects_missing_or_stale_flutter_fonts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            assets = root / 'web/assets'
+            font_files(root, assets)
+            font = assets / 'packages/handwriting_assets/font_assets/%E4%BA%91.ttf'
+            font.write_bytes(b'different font')
+            with self.assertRaisesRegex(ValueError, 'outdated'):
+                MODULE.verify_fonts(root / 'assets/font_assets', assets)
+            font.unlink()
+            with self.assertRaisesRegex(ValueError, 'Missing'):
+                MODULE.verify_fonts(root / 'assets/font_assets', assets)
 
     def test_invalid_release_inputs_fail_before_running_builds(self):
         for arguments in [["--version", "../../wrong"], ["--version", "1.2.3", "--build-number", "0"],

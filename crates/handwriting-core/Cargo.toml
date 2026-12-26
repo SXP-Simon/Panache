@@ -6,11 +6,12 @@ publish.workspace = true
 license.workspace = true
 
 [features]
-local-fonts = ["dep:fontdb", "dep:schemars", "dep:write-fonts"]
+local-fonts = ["dep:fontdb", "dep:percent-encoding", "dep:schemars", "dep:write-fonts"]
 
 [dependencies]
 schemars = { version = "1", optional = true }
 fontdb = { version = "0.24", optional = true }
+percent-encoding = { version = "2", optional = true }
 write-fonts = { version = "0.56", default-features = false, features = ["read"], optional = true }
 base64 = "0.23.1"
 flate2 = "1.1.10"

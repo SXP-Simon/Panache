@@ -16,6 +16,7 @@ on:
       - "scripts/build-text-worker.py"
       - "scripts/tests/test_web_build_version.py"
       - "scripts/build-flutter-desktop.py"
+      - "scripts/bundled_fonts.py"
       - "scripts/windows_launcher.py"
       - "scripts/test-desktop-updater.ps1"
       - "scripts/tests/test_desktop_release_version.py"

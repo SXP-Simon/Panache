@@ -220,16 +220,7 @@ jobs:
               echo "::error::Debug-signed APK cannot be uploaded as a release"
               exit 1
             fi
-            python - "$APK" "$ABI" <<'PY'
-          import sys, zipfile
-          with zipfile.ZipFile(sys.argv[1]) as apk:
-              native = {n.split('/')[1] for n in apk.namelist() if n.startswith('lib/') and n.endswith('.so')}
-              if native != {sys.argv[2]}:
-                  raise SystemExit(f"Unexpected APK ABIs: {native}")
-              for library in ('libflutter.so', 'libapp.so', 'libhandwriting_bridge.so'):
-                  if f'lib/{sys.argv[2]}/{library}' not in apk.namelist():
-                      raise SystemExit(f"Missing runtime library: {library}")
-          PY
+            python3 ../scripts/check-android-release.py "$APK" "$ABI"
           done
       - name: Stage signed APKs by architecture
         shell: bash

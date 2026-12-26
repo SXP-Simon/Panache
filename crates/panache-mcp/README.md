@@ -44,7 +44,7 @@ cargo build --locked --release -p panache-mcp
 }
 ```
 
-开发构建从仓库读取字体和生成的 `app/web/prepare-text-worker.js`。移动可执行文件时，可将 `font_assets/` 和 `prepare-text-worker.js` 放在程序旁，或用 `PANACHE_FONT_DIR`、`PANACHE_MARKDOWN_WORKER` 指定位置。字体保留各自的[许可记录](../../assets/licenses/FONT-LICENSES.md)。
+桌面发行包中的 MCP 与客户端共用内置字体。开发构建从仓库读取字体和生成的 `app/web/prepare-text-worker.js`。单独移动可执行文件时，可将 `font_assets/` 和 `prepare-text-worker.js` 放在程序旁，或用 `PANACHE_FONT_DIR`、`PANACHE_MARKDOWN_WORKER` 指定位置。字体保留各自的[许可记录](../../assets/licenses/FONT-LICENSES.md)。
 
 ### 英文与数字混排
 

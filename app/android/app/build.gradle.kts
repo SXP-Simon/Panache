@@ -30,7 +30,11 @@ android {
         // Flutter configures ABI splits itself. Combining splits with ndk ABI
         // filters is rejected by the Android Gradle plugin.
         if (project.findProperty("split-per-abi") != "true") {
-            ndk { abiFilters += engineAbis }
+            ndk {
+                // Flutter pre-populates this set, including armeabi-v7a without a Rust engine.
+                abiFilters.clear()
+                abiFilters += engineAbis
+            }
         }
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
@@ -69,6 +73,14 @@ android {
             // the complete signing environment and checks its certificate.
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        // Direct-download APKs trade install-time extraction for smaller downloads.
+        // Keep debug builds and Play-generated APKs on their default packaging.
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
     }
 }
 

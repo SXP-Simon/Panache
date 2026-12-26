@@ -53,6 +53,10 @@ Android 正式发布需要以下 GitHub Actions Secrets：
 传给 Gradle，构建结束清理。没有完整签名配置时省略 Android 发布；普通本地
 release-mode 调试仍可使用调试签名，调试签名包不能作为正式发布产物上传。
 
+直接分发的 Android release APK 按 ABI 拆分并压缩原生库。系统安装时会解压对应架构的
+`.so`，下载量减少，安装后会额外占用存储空间。Debug 和通过 App Bundle 生成的 APK
+沿用默认打包方式。比较下载体积时应使用同版本、同 ABI 和相同签名配置的 APK。
+
 macOS 桌面包使用 ad-hoc 签名，未配置 Apple Developer ID 或公证；首次使用时
 可能需要在系统隐私与安全性设置中允许打开。iOS 需要分发证书与 provisioning，
 未配置时不发布不可安装的 IPA。

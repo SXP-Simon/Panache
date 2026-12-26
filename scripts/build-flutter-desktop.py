@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 
+from bundled_fonts import verify_fonts
 from windows_launcher import brand_launcher
 
 # 保留调用者选用的 ASCII junction，避免 Windows 原生构建工具重新落回中文路径。
@@ -80,6 +81,7 @@ def stage_desktop_bundle(output, target, version):
         source = ROOT / 'app/build/macos/Build/Products/Release/Panache.app'
         bundle = output / source.name
         shutil.copytree(source, bundle, symlinks=True)
+        verify_fonts(ROOT / 'assets/font_assets', bundle / 'Contents/Frameworks/App.framework/Resources/flutter_assets')
         return bundle, bundle / 'Contents/Resources/backend'
 
     if target == 'windows':
@@ -95,7 +97,7 @@ def stage_desktop_bundle(output, target, version):
     backend.mkdir()
     binary = 'handwriting-server.exe' if target == 'windows' else 'handwriting-server'
     shutil.copy2(ROOT / 'target/release' / binary, backend / binary)
-    shutil.copytree(ROOT / 'assets/font_assets', backend / 'font_assets')
+    verify_fonts(ROOT / 'assets/font_assets', bundle / 'data/flutter_assets')
     (backend / 'VERSION').write_text(f'{version}\n', encoding='utf-8', newline='\n')
     shutil.copy2(ROOT / 'LICENSE', backend / 'LICENSE')
     shutil.copy2(ROOT / 'crates/handwriting-core/NOTICE', backend / 'NOTICE')
@@ -106,6 +108,13 @@ def stage_desktop_bundle(output, target, version):
 
 def archive_bundle(bundle, output, target, version):
     if target == 'macos':
+        # The Rust executables and updater only support Apple Silicon in this package.
+        for relative in ('MacOS/Panache', 'Frameworks/App.framework/App',
+                         'Frameworks/FlutterMacOS.framework/FlutterMacOS'):
+            binary = bundle / 'Contents' / relative
+            archs = subprocess.check_output(['xcrun', 'lipo', '-archs', str(binary)], text=True)
+            if archs.split() != ['arm64']:
+                raise ValueError(f'Expected arm64 only in {relative}, found {archs.strip()}')
         run('codesign', '--force', '--sign', '-', '--entitlements', str(ROOT / 'app/macos/Runner/Release.entitlements'), str(bundle))
         run('codesign', '--verify', '--deep', '--strict', str(bundle))
         archive = output / f'Panache-{version}-{platform.machine()}.zip'
@@ -135,7 +144,12 @@ def main():
     run(sys.executable, str(ROOT / 'scripts/build-text-worker.py'), '--flutter', flutter)
     run(flutter, 'pub', 'get', cwd=ROOT / 'app')
     build = int(args.build_number or 1)
-    run(flutter, 'build', target, '--release', f'--build-name={version}', f'--build-number={build}', cwd=ROOT / 'app')
+    # Scope Flutter's architecture selection to packaging, leaving local builds alone.
+    build_env = os.environ.copy()
+    if target == 'macos':
+        build_env['FLUTTER_MACOS_ARM64_ONLY'] = 'true'
+    run(flutter, 'build', target, '--release', f'--build-name={version}', f'--build-number={build}',
+        cwd=ROOT / 'app', env=build_env)
     output = ROOT / 'target/desktop-package' / target
     if output.exists():
         shutil.rmtree(output)
@@ -149,7 +163,7 @@ def main():
         run('codesign', '--force', '--sign', '-', str(backend / mcp))
     bundle_updater(bundle, backend, target, version, build, flutter)
     archive = archive_bundle(bundle, output, target, version)
-    print(f'独立客户端：{bundle}\n分发包：{archive}')
+    print(f'独立客户端：{bundle}\n分发包：{archive}（{Path(archive).stat().st_size:,} 字节）')
 
 
 if __name__ == '__main__':

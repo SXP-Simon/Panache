@@ -37,6 +37,15 @@ void main() {
         expect(api.accessToken, isNotEmpty);
         final unauthenticated = await http.get(api.uri('/api/fonts_info'));
         expect(unauthenticated.statusCode, 401);
+        final expectedFonts =
+            Directory('../assets/font_assets')
+                .listSync(followLinks: false)
+                .whereType<File>()
+                .map((file) => file.uri.pathSegments.last)
+                .where((name) => RegExp(r'\.(ttf|otf|ttc)$').hasMatch(name))
+                .toList()
+              ..sort();
+        expect(await api.getJson('/api/fonts_info'), expectedFonts);
         SharedPreferences.setMockInitialValues({
           'flutter.api': 'http://127.0.0.1:1',
         });

@@ -55,12 +55,21 @@ jobs:
         working-directory: app
       - run: flutter build apk --release --target-platform android-arm64,android-x64
         working-directory: app
+      - name: Check native libraries in the release APK
+        run: python3 scripts/check-android-release.py app/build/app/outputs/flutter-apk/app-release.apk arm64-v8a x86_64
       - run: sudo chmod 666 /dev/kvm
+      # The engine failure screen keeps the process alive. Only a connected
+      # workspace exposes the preview button's Android accessibility ID.
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           arch: x86_64
-          script: cd app && flutter test integration_test/mobile_engine_test.dart -d emulator-5554
+          script: |
+            adb install app/build/app/outputs/flutter-apk/app-release.apk
+            adb shell am start -W -n io.github.sxpsimon.handwriting/.MainActivity
+            timeout 90s sh -c 'until adb shell uiautomator dump /sdcard/workbench.xml && adb shell grep -q preview-btn /sdcard/workbench.xml; do adb shell pidof io.github.sxpsimon.handwriting || exit 1; done'
+            adb uninstall io.github.sxpsimon.handwriting
+            cd app && flutter test integration_test/mobile_engine_test.dart -d emulator-5554
       - uses: actions/upload-artifact@v4
         with:
           name: android-release
