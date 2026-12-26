@@ -151,6 +151,16 @@ fn formula_nodes_and_marker_boundaries() {
     );
 }
 #[test]
+fn png_export_matches_the_generic_writer_byte_for_byte() {
+    // Include alpha, odd dimensions and unused trailing storage in the pixel buffer.
+    let image = RgbaImage::from_raw(7, 9, (0..=255).collect()).unwrap();
+    let mut expected = Cursor::new(Vec::new());
+    image
+        .write_to(&mut expected, image::ImageFormat::Png)
+        .unwrap();
+    assert_eq!(export::png(&image).unwrap(), expected.into_inner());
+}
+#[test]
 fn exports_are_valid_and_keep_page_geometry() {
     let image = pages(&request("导出")).remove(0);
     let mut pdf = export::PdfExport::new();
