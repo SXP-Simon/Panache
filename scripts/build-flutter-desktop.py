@@ -106,6 +106,13 @@ def stage_desktop_bundle(output, target, version):
 
 def archive_bundle(bundle, output, target, version):
     if target == 'macos':
+        # The Rust executables and updater only support Apple Silicon in this package.
+        for relative in ('MacOS/Panache', 'Frameworks/App.framework/App',
+                         'Frameworks/FlutterMacOS.framework/FlutterMacOS'):
+            binary = bundle / 'Contents' / relative
+            archs = subprocess.check_output(['xcrun', 'lipo', '-archs', str(binary)], text=True)
+            if archs.split() != ['arm64']:
+                raise ValueError(f'Expected arm64 only in {relative}, found {archs.strip()}')
         run('codesign', '--force', '--sign', '-', '--entitlements', str(ROOT / 'app/macos/Runner/Release.entitlements'), str(bundle))
         run('codesign', '--verify', '--deep', '--strict', str(bundle))
         archive = output / f'Panache-{version}-{platform.machine()}.zip'
@@ -135,7 +142,12 @@ def main():
     run(sys.executable, str(ROOT / 'scripts/build-text-worker.py'), '--flutter', flutter)
     run(flutter, 'pub', 'get', cwd=ROOT / 'app')
     build = int(args.build_number or 1)
-    run(flutter, 'build', target, '--release', f'--build-name={version}', f'--build-number={build}', cwd=ROOT / 'app')
+    # Scope Flutter's architecture selection to packaging, leaving local builds alone.
+    build_env = os.environ.copy()
+    if target == 'macos':
+        build_env['FLUTTER_MACOS_ARM64_ONLY'] = 'true'
+    run(flutter, 'build', target, '--release', f'--build-name={version}', f'--build-number={build}',
+        cwd=ROOT / 'app', env=build_env)
     output = ROOT / 'target/desktop-package' / target
     if output.exists():
         shutil.rmtree(output)

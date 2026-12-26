@@ -151,6 +151,7 @@ class DesktopReleaseVersionTest(unittest.TestCase):
             with patch.object(MODULE, "ROOT", root), \
                  patch.object(MODULE.platform, "system", return_value="Darwin"), \
                  patch.object(MODULE.platform, "machine", return_value="arm64"), \
+                 patch.object(MODULE.subprocess, "check_output", return_value="arm64\n") as lipo, \
                  patch.object(MODULE, "run") as run, \
                  patch("sys.argv", [str(SOURCE), "--version", "2.3.4"]):
                 MODULE.main()
@@ -159,6 +160,19 @@ class DesktopReleaseVersionTest(unittest.TestCase):
             self.assertEqual((output / "Panache.app/Contents/Resources/backend/panache-mcp").read_text(), "mcp")
             self.assertFalse((output / "HandwritingWeb.app").exists())
             self.assertIn(str(output / "Panache-2.3.4-arm64.zip"), run.call_args.args)
+            build = next(c for c in run.call_args_list if c.args[1:3] == ('build', 'macos'))
+            self.assertEqual(build.kwargs['env']['FLUTTER_MACOS_ARM64_ONLY'], 'true')
+            self.assertEqual(
+                [Path(c.args[0][-1]).name for c in lipo.call_args_list],
+                ['Panache', 'App', 'FlutterMacOS'],
+            )
+
+    def test_macos_rejects_universal_framework_before_signing(self):
+        with patch.object(MODULE.subprocess, 'check_output', side_effect=['arm64', 'x86_64 arm64']), \
+             patch.object(MODULE, 'run') as run:
+            with self.assertRaisesRegex(ValueError, 'App.framework'):
+                MODULE.archive_bundle(Path('Panache.app'), Path('out'), 'macos', '1.2.3')
+            run.assert_not_called()
 
     def test_invalid_release_inputs_fail_before_running_builds(self):
         for arguments in [["--version", "../../wrong"], ["--version", "1.2.3", "--build-number", "0"],
