@@ -405,7 +405,8 @@ String _copiedBody(String body, int width) {
   return _delimitedBody(_restoreCopiedSubscripts(decoded));
 }
 
-MathSegment? _copiedMath(String text, int start) {
+/// Match the same escaped delimiters in prose and Markdown table rows.
+MathSegment? copiedMathAt(String text, int start) {
   final open = _copiedDelimiter.matchAsPrefix(text, start);
   if (open == null) return null;
   final display = open[2] == '[';
@@ -524,7 +525,7 @@ MathSegment? _segmentAt(
     }
   }
   if (braceDepth == 0 && text.startsWith(r'\\', start)) {
-    final copied = _copiedMath(text, start);
+    final copied = copiedMathAt(text, start);
     if (copied != null) return copied;
   }
   final boundary =
