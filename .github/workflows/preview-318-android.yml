@@ -1,0 +1,236 @@
+name: Panache 1.30.2-preview Android upgrade (PR 318)
+on:
+  push:
+    branches: [build/preview-318]
+    paths: [.github/workflows/preview-318-android.yml]
+
+permissions:
+  contents: read
+
+env:
+  HANDWRITING_BUILD_VERSION: 1.30.2-preview
+  # 沿用 v1.30.1 的版本号供手动覆盖，给下一个正式补丁保留更高的版本号。
+  HANDWRITING_BUILD_NUMBER: "1030001"
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'SXP-Simon/Panache' && !github.event.forced &&
+      github.event.before == '34aacdae5b11911b0cd1992f0cec270f77775d47'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Free space for Android and Rust release builds
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 268e70a723d060c1504836f58dd3af5ec60b47e7
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.94.1"
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.5"
+          cache: true
+      - name: Build release-mode inputs without the distribution key
+        working-directory: app
+        run: |
+          set -euo pipefail
+          INIT_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$INIT_DIR" ../inputs
+          cp ../scripts/android-release-compat.gradle "$INIT_DIR/handwriting-release.gradle"
+          flutter pub get
+          for ABI in arm64-v8a x86_64; do
+            case "$ABI" in
+              arm64-v8a) PLATFORM=android-arm64 ;;
+              x86_64) PLATFORM=android-x64 ;;
+            esac
+            flutter build apk --release --split-per-abi --target-platform "$PLATFORM" \
+              --build-name "$HANDWRITING_BUILD_VERSION" --build-number "$HANDWRITING_BUILD_NUMBER"
+            APK="../inputs/app-$ABI-release.apk"
+            cp "build/app/outputs/flutter-apk/app-$ABI-release.apk" "$APK"
+            python3 ../scripts/check-android-release.py "$APK" "$ABI"
+            "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$APK" > "$RUNNER_TEMP/badging"
+            node - "$ABI" "$RUNNER_TEMP/badging" <<'JS'
+          const { verifyAndroidPackage } = require('../scripts/flutter-release.cjs');
+          verifyAndroidPackage(require('node:fs').readFileSync(process.argv[3], 'utf8'), 'android-' + process.argv[2], {
+            version: process.env.HANDWRITING_BUILD_VERSION, build_number: Number(process.env.HANDWRITING_BUILD_NUMBER)
+          });
+          JS
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: intermediate-apks-for-signing
+          path: inputs/*.apk
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # 独立 runner 不检出源代码，不运行 Gradle、Rust 或 APK。
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: intermediate-apks-for-signing
+          path: inputs
+      - name: Check exact installation identity and alignment
+        run: |
+          set -euo pipefail
+          TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$TOOLS/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+          fi
+          for ABI in arm64-v8a x86_64; do
+            APK="inputs/app-$ABI-release.apk"
+            [[ -f "$APK" && ! -L "$APK" ]]
+            if [[ "$ABI" = arm64-v8a ]]; then CODE=1032001; else CODE=1034001; fi
+            "$TOOLS/zipalign" -c -P 16 4 "$APK"
+            "$TOOLS/aapt2" dump badging "$APK" > "$RUNNER_TEMP/badging"
+            grep -F "package: name='io.github.sxpsimon.handwriting' versionCode='$CODE' versionName='1.30.2-preview'" "$RUNNER_TEMP/badging"
+            grep -Fx "native-code: '$ABI'" "$RUNNER_TEMP/badging"
+            if grep -q '^application-debuggable' "$RUNNER_TEMP/badging"; then exit 1; fi
+          done
+      - name: Replace the staging signature using the existing release key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.HANDWRITING_ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.HANDWRITING_ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.HANDWRITING_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.HANDWRITING_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          KEYSTORE="$(mktemp "$RUNNER_TEMP/panache-XXXXXX")"
+          trap 'rm -f -- "$KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          unset KEYSTORE_BASE64
+          mkdir signed
+          for ABI in arm64-v8a x86_64; do
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign \
+              --ks "$KEYSTORE" --ks-pass env:STORE_PASSWORD --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASSWORD \
+              --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled false --v4-signing-enabled false \
+              --out "signed/app-$ABI-release.apk" "inputs/app-$ABI-release.apk"
+          done
+      - name: Require the single v1.30.1 signer and identical application contents
+        run: |
+          set -euo pipefail
+          TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          for APK in signed/*.apk; do
+            "$TOOLS/zipalign" -c -P 16 4 "$APK"
+            "$TOOLS/apksigner" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/cert"
+            grep -Fx 'Number of signers: 1' "$RUNNER_TEMP/cert"
+            grep -Fx 'Signer #1 certificate SHA-256 digest: 78db3be0235416f0ec2dd14149ab57086800ffaad4bc24a96229f105f004f996' "$RUNNER_TEMP/cert"
+          done
+          python3 - <<'PY'
+          import hashlib, pathlib, zipfile
+          def contents(path):
+              with zipfile.ZipFile(path) as z:
+                  assert len(z.namelist()) == len(set(z.namelist()))
+                  return {e.filename: (e.compress_type, hashlib.sha256(z.read(e)).digest()) for e in z.infolist()}
+          for name in ('app-arm64-v8a-release.apk', 'app-x86_64-release.apk'):
+              assert contents(pathlib.Path('inputs', name)) == contents(pathlib.Path('signed', name))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-android-preview
+          path: signed/*.apk
+          compression-level: 0
+          if-no-files-found: error
+
+  upgrade:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: signed-android-preview
+          path: signed
+      - name: Pin the previous stable APK and prepare the installation test
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 -o stable.apk https://github.com/SXP-Simon/Panache/releases/download/v1.30.1/Flutter-Panache-1.30.1-android-x86_64.apk
+          echo "656edd53b0ad881459d931d795c8d2c3f2d2517a346f4a4525a2d75d8c9d997a  stable.apk" | sha256sum -c -
+          sudo chmod 666 /dev/kvm
+          cat > upgrade.py <<'PY'
+          import re
+          import subprocess
+          import time
+          import xml.etree.ElementTree as ET
+
+          package = 'io.github.sxpsimon.handwriting'
+          marker = 'panache318draft'
+
+
+          def adb(*args):
+              return subprocess.check_output(['adb', *map(str, args)], text=True, timeout=90).strip()
+
+
+          def start(version):
+              info = adb('shell', 'dumpsys', 'package', package)
+              assert f'versionName={version}' in info and 'versionCode=1034001 ' in info
+              identity = adb('shell', 'pm', 'list', 'packages', '-U', package)
+              assert f'package:{package} uid:' in identity
+              print(version, identity, flush=True)
+              adb('shell', 'am', 'start', '-W', '-n', package + '/.MainActivity')
+              return identity
+
+
+          def workbench(*, draft=False):
+              end = time.monotonic() + 105
+              ids = []
+              while time.monotonic() < end:
+                  try:
+                      adb('shell', 'uiautomator', 'dump', '/sdcard/workbench.xml')
+                      xml = adb('exec-out', 'cat', '/sdcard/workbench.xml')
+                      nodes = list(ET.fromstring(xml).iter('node'))
+                  except (subprocess.CalledProcessError, ET.ParseError):
+                      continue
+                  ids = [n.get('resource-id') for n in nodes if n.get('package') == package]
+                  if 'preview-btn' not in ids or (draft and marker not in xml.lower()):
+                      continue
+                  for n in nodes:
+                      if n.get('resource-id') == 'text-input' or n.get('class') == 'android.widget.EditText':
+                          x, y, r, b = map(int, re.findall(r'\d+', n.get('bounds')))
+                          if r > x and b > y:
+                              return (x + r) // 2, (y + b) // 2
+              raise RuntimeError(f'Workspace or draft missing, identifiers: {ids[:40]}')
+
+
+          print(adb('install', 'stable.apk'))
+          uid = start('1.30.1')
+          x, y = workbench()
+          adb('shell', 'input', 'tap', x, y)
+          time.sleep(1)
+          adb('shell', 'input', 'text', marker)
+          time.sleep(2)
+          adb('shell', 'am', 'force-stop', package)
+          assert start('1.30.1') == uid
+          workbench(draft=True)
+          print('Stable cold start restored the test draft', flush=True)
+          print(adb('install', '-r', 'signed/app-x86_64-release.apk'))
+          assert start('1.30.2-preview') == uid
+          workbench(draft=True)
+          print('PASS: upgrade retained UID, draft and connected workspace', flush=True)
+          PY
+      - name: Test a real draft across an in-place update
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: python3 upgrade.py
