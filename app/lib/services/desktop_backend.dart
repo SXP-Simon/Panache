@@ -33,6 +33,7 @@ class DesktopBackend {
   }) async {
     if (_process != null) throw StateError('Backend already started');
     final binary = executable ?? bundledExecutable();
+    final legacyFonts = Directory('${File(binary).parent.path}/font_assets');
     final random = Random.secure();
     final token = base64UrlEncode(
       List.generate(32, (_) => random.nextInt(256)),
@@ -47,8 +48,10 @@ class DesktopBackend {
           'HANDWRITING_LISTEN_ADDR': '127.0.0.1:0',
           'HANDWRITING_ACCESS_TOKEN': token,
           'HANDWRITING_DESKTOP_SIDECAR': '1',
-          // Use the installed assets, ignoring any font override from the shell.
-          'HANDWRITING_FONT_DIR': '',
+          // Older engines require an explicit path. Never inherit shell overrides.
+          'HANDWRITING_FONT_DIR': await legacyFonts.exists()
+              ? legacyFonts.path
+              : '',
           'HANDWRITING_WEB_DIR': '',
           'HANDWRITING_DATA_DIR': ?dataDirectory,
         },
