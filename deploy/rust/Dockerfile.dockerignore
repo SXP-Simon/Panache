@@ -8,8 +8,6 @@
 !LICENSE
 !assets/licenses/
 !assets/licenses/**
-!assets/font_assets/
-!assets/font_assets/**
 !app/
 !app/build/
 !app/build/web/

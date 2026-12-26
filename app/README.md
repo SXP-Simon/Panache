@@ -38,7 +38,7 @@ python3 scripts/build-flutter-desktop.py --flutter /path/to/flutter
 
 脚本构建当前平台的原生 UI、Rust 服务和独立原生更新助手，随包复制默认字体、VERSION 和许可。产物在 `target/desktop-package/<platform>/`：macOS 为 `.app` 和 ZIP，Windows 为完整应用目录和 ZIP，Linux 为应用目录和 tar.gz。Windows 可用 `python` 执行脚本。必须分发完整目录，不能只复制 UI 可执行文件；Windows 根目录的 `handwriting_app.exe` 是稳定启动器，实际应用位于 `versions/`。版本读取根目录的 `VERSION`，正式发布由构建参数覆盖。
 
-重新打包 Linux 桌面版时，请保留两处字体的原始路径。Flutter 在 `data/flutter_assets/packages/handwriting_assets/font_assets/` 下用百分号编码保存中文文件名，预览时按中文名自动查找对应资源。Rust 引擎直接读取 `backend/font_assets/` 下的中文文件名。手动改名或合并目录可能导致预览或生成时找不到字体。
+桌面客户端、随包 Rust 引擎和 MCP 共用 Flutter 的 `packages/handwriting_assets/font_assets/`。重新打包时请保留百分号编码的文件名、相对路径和 `backend/VERSION`。Linux 和 Windows 的字体位于 `data/flutter_assets/` 下，macOS 位于 `Contents/Frameworks/App.framework/Resources/flutter_assets/` 下。手动升级时请解压到新目录，旧版遗留的 `backend/font_assets/` 会被优先读取。
 
 启动 `.app`、Windows 目录中的 `.exe` 或 Linux 目录中的 `handwriting_app` 即可。客户端自动拉起内置服务，等待握手和健康检查，再恢复草稿并连接工作台。服务只绑定 `127.0.0.1` 的随机端口，访问令牌每次随机生成；桌面模式忽略保存的远程地址并禁用地址切换。生成、文档导入、背景识别与导出不需要网络；项目链接和 GitHub 问题反馈需要网络。
 

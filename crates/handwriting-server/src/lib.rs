@@ -17,10 +17,10 @@ use axum::{
 };
 use handwriting_core::{
     Error, Limits, Parameters, Result, document, imaging,
-    local_fonts::{FontPage, FontSearch, LocalFonts},
+    local_fonts::{FontDirectory, FontPage, FontSearch, LocalFonts},
 };
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -33,7 +33,7 @@ use tower_http::services::{ServeDir, ServeFile};
 pub struct Config {
     pub desktop: bool,
     pub data_dir: PathBuf,
-    pub font_dir: PathBuf,
+    pub font_dir: FontDirectory,
     pub web_dir: Option<PathBuf>,
     pub allowed_origins: Vec<String>,
     pub access_token: Option<String>,
@@ -48,7 +48,7 @@ impl Default for Config {
         Self {
             desktop: false,
             data_dir: PathBuf::from(".handwriting-rust"),
-            font_dir: PathBuf::from("assets/font_assets"),
+            font_dir: FontDirectory::Plain(PathBuf::from("assets/font_assets")),
             web_dir: None,
             allowed_origins: vec!["http://127.0.0.1:5006".into()],
             access_token: None,
@@ -64,7 +64,7 @@ struct App {
     config: Config,
     store: Mutex<Store>,
     semaphore: Arc<Semaphore>,
-    fonts: Vec<String>,
+    fonts: BTreeMap<String, PathBuf>,
     font_cache: Mutex<HashMap<String, Arc<fontdue::Font>>>,
     local_fonts: Option<LocalFonts>,
     rates: Mutex<HashMap<String, (Instant, u32)>>,
@@ -125,20 +125,15 @@ impl Server {
         }
         std::fs::create_dir_all(&config.data_dir).map_err(storage_error)?;
         config.data_dir = std::fs::canonicalize(&config.data_dir).map_err(storage_error)?;
-        config.font_dir = std::fs::canonicalize(&config.font_dir).map_err(storage_error)?;
         if let Some(dir) = &config.web_dir
             && !dir.join("index.html").is_file()
         {
             return Err(Error::new("invalid_config", "Web 目录必须包含 index.html"));
         }
-        let mut fonts: Vec<_> = std::fs::read_dir(&config.font_dir)
-            .map_err(storage_error)?
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|s| s.ends_with(".ttf") || s.ends_with(".otf") || s.ends_with(".ttc"))
-            .collect();
-        fonts.sort();
+        let fonts = config
+            .font_dir
+            .files(|s| s.ends_with(".ttf") || s.ends_with(".otf") || s.ends_with(".ttc"))
+            .map_err(storage_error)?;
         if fonts.is_empty() {
             return Err(Error::new("invalid_config", "未找到默认字体"));
         }
@@ -244,7 +239,7 @@ async fn health() -> Json<serde_json::Value> {
     )
 }
 async fn fonts(State(s): State<Server>) -> Json<Vec<String>> {
-    Json(s.0.fonts.clone())
+    Json(s.0.fonts.keys().cloned().collect())
 }
 async fn local_fonts(
     State(s): State<Server>,

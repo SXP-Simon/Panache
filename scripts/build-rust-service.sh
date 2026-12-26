@@ -8,13 +8,14 @@ if [[ "${1:-}" != "--skip-web" ]]; then
   python3 scripts/build-flutter-web.py
 fi
 [[ -f app/build/web/index.html ]] || { echo "缺少 Flutter Web 产物，请先构建。" >&2; exit 1; }
+python3 scripts/bundled_fonts.py app/build/web/assets
 cargo build --locked --release -p handwriting-server
 PACKAGE_DIR="$PROJECT_ROOT/target/service-package"
-mkdir -p "$PACKAGE_DIR/web" "$PACKAGE_DIR/font_assets" "$PACKAGE_DIR/licenses"
+mkdir -p "$PACKAGE_DIR/web" "$PACKAGE_DIR/licenses"
 # 专用产物目录，每次清除旧 Web 文件，避免残留缓存。
+rm -rf "$PACKAGE_DIR/font_assets"
 find "$PACKAGE_DIR/web" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 cp -R app/build/web/. "$PACKAGE_DIR/web/"
-cp assets/font_assets/* "$PACKAGE_DIR/font_assets/"
 cp VERSION "$PACKAGE_DIR/VERSION"
 cp LICENSE "$PACKAGE_DIR/LICENSE"
 cp crates/handwriting-core/NOTICE "$PACKAGE_DIR/NOTICE"

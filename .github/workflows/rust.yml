@@ -20,6 +20,7 @@ on:
       - "vendor/**"
       - "LICENSE"
       - "scripts/build-rust-service.sh"
+      - "scripts/bundled_fonts.py"
       - "deploy/rust/**"
       - ".github/workflows/rust.yml"
       - "!**/*.md"
@@ -86,3 +87,18 @@ jobs:
           name: handwriting-rust-linux
           path: target/service-package/
       - run: docker build -f deploy/rust/Dockerfile -t handwriting-rust .
+      - name: 验证容器中的内置字体名称与顺序
+        shell: bash
+        run: |
+          set -euo pipefail
+          token=$(openssl rand -hex 32)
+          container=$(docker run --rm -d -p 127.0.0.1:5006:5006 -e HANDWRITING_ACCESS_TOKEN="$token" handwriting-rust)
+          trap 'docker rm -f "$container"' EXIT
+          curl -fsS --retry 5 --retry-all-errors -H "Authorization: Bearer $token" \
+            -H 'Host: localhost:5006' http://127.0.0.1:5006/api/fonts_info > "$RUNNER_TEMP/fonts.json"
+          python3 - "$RUNNER_TEMP/fonts.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+          expected = sorted(p.name for p in Path('assets/font_assets').iterdir() if p.suffix in {'.ttf', '.otf', '.ttc'})
+          assert json.loads(Path(sys.argv[1]).read_text()) == expected
+          PY

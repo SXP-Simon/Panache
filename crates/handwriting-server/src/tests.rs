@@ -9,7 +9,9 @@ fn setup() -> (tempfile::TempDir, Server) {
     let dir = tempfile::tempdir().unwrap();
     let server = Server::new(Config {
         data_dir: dir.path().into(),
-        font_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets"),
+        font_dir: FontDirectory::Plain(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets"),
+        ),
         ..Config::default()
     })
     .unwrap();

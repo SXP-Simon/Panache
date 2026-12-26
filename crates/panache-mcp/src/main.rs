@@ -21,7 +21,7 @@ use drafts::Drafts;
 use engine::Engine;
 use handwriting_core::{
     Cancellation, Limits,
-    local_fonts::{FontSearch, LocalFonts},
+    local_fonts::{FontDirectory, FontSearch, LocalFonts},
 };
 use inputs::*;
 use rmcp::{
@@ -1079,31 +1079,32 @@ impl Panache {
     }
 }
 
-fn asset(key: &str, beside: &Path, name: &str, source: &str) -> PathBuf {
-    env::var_os(key).map(PathBuf::from).unwrap_or_else(|| {
-        let installed = beside.join(name);
-        if installed.exists() || beside.join("VERSION").is_file() {
-            installed
-        } else {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .join(source)
-        }
-    })
+fn asset(beside: &Path, name: &str, source: &str) -> PathBuf {
+    let installed = beside.join(name);
+    if installed.exists() || beside.join("VERSION").is_file() {
+        installed
+    } else {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(source)
+    }
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let exe = env::current_exe()?;
     let beside = exe.parent().context("Missing executable directory")?;
-    let font_dir = asset(
-        "PANACHE_FONT_DIR",
-        beside,
-        "font_assets",
-        "assets/font_assets",
-    );
-    let engine = Engine::new(font_dir.clone())?;
-    let worker=asset("PANACHE_MARKDOWN_WORKER",beside,"prepare-text-worker.js","app/web/prepare-text-worker.js")
+    let font_dir = env::var_os("PANACHE_FONT_DIR")
+        .map(|dir| FontDirectory::Plain(dir.into()))
+        .or_else(|| FontDirectory::installed(beside))
+        .unwrap_or_else(|| {
+            FontDirectory::Plain(asset(beside, "font_assets", "assets/font_assets"))
+        });
+    let engine = Engine::new(font_dir)?;
+    let fonts: Vec<_> = engine.font_files.keys().cloned().collect();
+    let worker = env::var_os("PANACHE_MARKDOWN_WORKER")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| asset(beside, "prepare-text-worker.js", "app/web/prepare-text-worker.js"))
         .canonicalize().context("Build the Markdown worker with python scripts/build-text-worker.py, or set PANACHE_MARKDOWN_WORKER")?;
     let home = env::var_os("PANACHE_MCP_HOME")
         .map(PathBuf::from)
@@ -1133,9 +1134,9 @@ async fn main() -> Result<()> {
         tools: Panache::visible_tools(rsi_enabled),
         storage: storage::Storage::open(&home)?,
         drafts,
-        local_fonts: LocalFonts::new(engine.names.clone(), Limits::default().max_file_bytes)
-            .with_bundled_dir(font_dir),
-        fonts: engine.names.clone(),
+        local_fonts: LocalFonts::new(fonts.clone(), Limits::default().max_file_bytes)
+            .with_bundled_files(engine.font_files.clone()),
+        fonts,
         engine: Mutex::new(engine),
         paper_focus: Default::default(),
         worker: fs::read_to_string(worker)?.into(),

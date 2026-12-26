@@ -1,3 +1,4 @@
+use handwriting_core::local_fonts::FontDirectory;
 use handwriting_server::Config;
 use std::{
     env,
@@ -50,7 +51,7 @@ impl Endpoint {
         config.data_dir = env::var_os("HANDWRITING_DATA_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(default_data_dir);
-        config.font_dir = font_dir(&root);
+        config.font_dir = font_dir(&root, self.desktop);
         config.web_dir = web_dir(&root);
         config.allowed_origins = allowed_origins(bound)?;
         if let Ok(version) = env::var("HANDWRITING_APP_VERSION") {
@@ -93,17 +94,15 @@ fn default_data_dir() -> PathBuf {
     }
 }
 
-fn font_dir(root: &Path) -> PathBuf {
-    env::var_os("HANDWRITING_FONT_DIR")
-        .or_else(|| env::var_os("FONT_ASSETS_DIR"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            if root.join("font_assets").is_dir() {
-                root.join("font_assets")
-            } else {
-                PathBuf::from("assets/font_assets")
-            }
-        })
+fn font_dir(root: &Path, desktop: bool) -> FontDirectory {
+    let fallback =
+        match env::var_os("HANDWRITING_FONT_DIR").or_else(|| env::var_os("FONT_ASSETS_DIR")) {
+            // A bundled client clears inherited overrides. Never fall back to its working directory.
+            Some(dir) if desktop && dir.is_empty() => root.join("font_assets"),
+            Some(dir) => return FontDirectory::Plain(dir.into()),
+            None => PathBuf::from("assets/font_assets"),
+        };
+    FontDirectory::installed(root).unwrap_or(FontDirectory::Plain(fallback))
 }
 
 fn web_dir(root: &Path) -> Option<PathBuf> {

@@ -47,7 +47,8 @@ class DesktopBackend {
           'HANDWRITING_LISTEN_ADDR': '127.0.0.1:0',
           'HANDWRITING_ACCESS_TOKEN': token,
           'HANDWRITING_DESKTOP_SIDECAR': '1',
-          'HANDWRITING_FONT_DIR': '${File(binary).parent.path}/font_assets',
+          // Use the installed assets, ignoring any font override from the shell.
+          'HANDWRITING_FONT_DIR': '',
           'HANDWRITING_WEB_DIR': '',
           'HANDWRITING_DATA_DIR': ?dataDirectory,
         },

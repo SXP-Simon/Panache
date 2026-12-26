@@ -80,14 +80,14 @@ impl Server {
                 fields
                     .get("font_option")
                     .map(String::as_str)
-                    .unwrap_or(&self.0.fonts[0]),
+                    .unwrap_or_else(|| self.0.fonts.keys().next().unwrap()),
             )?
         };
         let text = fields
             .remove("text")
             .ok_or_else(|| Error::new("invalid_parameter", "缺少 text"))?;
         let fonts = FontBook::with_request_fallbacks(primary, &text, &p, |name| {
-            if self.0.fonts.iter().any(|available| available == name) {
+            if self.0.fonts.contains_key(name) {
                 self.font(name).map(Some)
             } else {
                 Ok(None)
@@ -119,14 +119,16 @@ impl Server {
     }
 
     fn font(&self, name: &str) -> Result<Arc<fontdue::Font>> {
-        if !self.0.fonts.iter().any(|s| s == name) {
-            return Err(Error::new("invalid_font", "字体不存在"));
-        }
+        let path = self
+            .0
+            .fonts
+            .get(name)
+            .ok_or_else(|| Error::new("invalid_font", "字体不存在"))?;
         let mut cache = self.0.font_cache.lock().unwrap();
         if let Some(font) = cache.get(name) {
             return Ok(font.clone());
         }
-        let bytes = std::fs::read(self.0.config.font_dir.join(name)).map_err(storage_error)?;
+        let bytes = std::fs::read(path).map_err(storage_error)?;
         let font = FontBook::load(&bytes)?;
         if cache.len() >= 3 {
             cache.clear();
