@@ -23,7 +23,7 @@ Widget workbench(
   required ValueChanged<String?> onSelect,
   required Brightness brightness,
   required Locale locale,
-  SettingsSection section = SettingsSection.layout,
+  SettingsSection section = SettingsSection.fonts,
 }) => MaterialApp(
   debugShowCheckedModeBanner: false,
   theme: handwritingTheme(brightness),
@@ -42,7 +42,6 @@ Widget workbench(
       onInkChanged: (_) {},
       onEdited: noop,
       onSelectFont: onSelect,
-      onColorSelected: (_) {},
       onUploadFont: noop,
       onRemoveFont: noop,
       onDefaultPreset: noop,
@@ -133,7 +132,7 @@ void main() {
     final han = find.byKey(const ValueKey('han-thickness'));
     final latin = find.byKey(const ValueKey('latin-thickness'));
     final digit = find.byKey(const ValueKey('digit-thickness-number'));
-    await show(SettingsSection.layout);
+    await show(SettingsSection.fonts);
     expect(find.byKey(const ValueKey('latin-font-scale')), findsOneWidget);
     expect(han, findsNothing);
     expect(latin, findsNothing);

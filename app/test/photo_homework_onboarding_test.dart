@@ -159,7 +159,7 @@ void main() {
             );
             expect(keyed('paper-upload-tip'), findsOneWidget);
 
-            // Step 3 -> Font & layout section with layout preset control.
+            // Step 3 opens Layout directly at the homework style control.
             await openGuide();
             await tap('guide-photo-step-3');
             await t.scrollUntilVisible(
@@ -169,34 +169,36 @@ void main() {
             );
             expect(keyed('layout-style'), findsOneWidget);
 
-            // Step 4 -> Ink section with ink effects hint & variation hint.
+            // Step 4 opens Ink, with rhythm and variation in their own section.
             await openGuide();
             await tap('guide-photo-step-4');
             expect(keyed('ink-effects-hint'), findsOneWidget);
-            final variationHeader = find.byKey(
-              const PageStorageKey('settings-variation'),
-            );
-            await t.scrollUntilVisible(
-              variationHeader,
-              150,
-              scrollable: settingsScrollable(),
-            );
-            await t.pumpAndSettle();
-            await t.tap(
-              find
-                  .descendant(
-                    of: variationHeader,
-                    matching: find.byType(InkWell),
-                  )
-                  .first,
-            );
-            await t.pumpAndSettle();
+            expect(keyed('writing_rhythm'), findsNothing);
+            if (size.width >= 900) {
+              await tap('workspace-tool-variation');
+            } else {
+              await tap('settings-section');
+              await tap('settings-section-variation');
+            }
+            expect(keyed('writing_rhythm'), findsOneWidget);
             await t.scrollUntilVisible(
               keyed('variation-hint'),
               150,
               scrollable: settingsScrollable(),
             );
             expect(keyed('variation-hint'), findsOneWidget);
+
+            // A server with PNG finish support can open it directly from step 5.
+            workspace.api.supportsPngBlur = true;
+            await openGuide();
+            await tap('guide-photo-step-5');
+            expect(
+              t
+                  .widget<WorkbenchSettings>(find.byType(WorkbenchSettings))
+                  .activeSection,
+              SettingsSection.output,
+            );
+            expect(keyed('png-blur-gradient'), findsOneWidget);
 
             // Guide one-click apply + SnackBar Undo restores previous values.
             await openGuide();
@@ -297,6 +299,15 @@ void main() {
       expect(workspace.settings.values['ink_opacity'], '100');
 
       // Cross-section shortcuts jump to Layout and Ink cleanly.
+      final goFonts = find.byKey(const ValueKey('photo-workflow-go-fonts'));
+      await t.ensureVisible(goFonts);
+      await t.pumpAndSettle();
+      await t.tap(goFonts);
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('font-picker-trigger')), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('workspace-tool-paper')));
+      await t.pumpAndSettle();
+
       final goLayout = find.byKey(const ValueKey('photo-workflow-go-layout'));
       await t.ensureVisible(goLayout);
       await t.pumpAndSettle();
@@ -398,7 +409,6 @@ void main() {
                   supportsPngBlur: true,
                   onEdited: () {},
                   onSelectFont: (_) {},
-                  onColorSelected: (_) {},
                   onUploadFont: () {},
                   onRemoveFont: () {},
                   onDefaultPreset: () {},

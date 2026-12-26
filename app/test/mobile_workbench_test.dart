@@ -365,18 +365,86 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  Future<void> selectGroup(WidgetTester tester, SettingsSection section) async {
+    final menu = find.byKey(const ValueKey('settings-section'));
+    final compact = menu.evaluate().isNotEmpty;
+    if (compact) {
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+    }
+    final prefix = compact ? 'settings-section' : 'workspace-tool';
+    final item = find.byKey(ValueKey('$prefix-${section.name}')).last;
+    await tester.ensureVisible(item);
+    await tester.pumpAndSettle();
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+  }
+
   Future<void> openPaperSettings(WidgetTester tester, bool narrow) async {
     if (narrow) {
-      final l = labels(tester);
       await tester.tap(find.byKey(const ValueKey('open-paper')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('settings-section')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(l.mobilePaper).last);
-    } else {
-      await tester.tap(find.byKey(const ValueKey('workspace-tool-paper')));
     }
-    await tester.pumpAndSettle();
+    await selectGroup(tester, SettingsSection.paper);
+  }
+
+  for (final width in [375.0, 1280.0]) {
+    testWidgets('every settings group opens directly at $width px', (
+      tester,
+    ) async {
+      final workspace = await openWorkbench(tester, size: Size(width, 800));
+      if (width < 900) {
+        await tester.tap(find.byKey(const ValueKey('open-paper')));
+        await tester.pumpAndSettle();
+      }
+      final firstControl = {
+        SettingsSection.presets: 'scenario-presets-group',
+        SettingsSection.fonts: 'font-picker-trigger',
+        SettingsSection.layout: 'layout-style',
+        SettingsSection.paper: 'paper-style-dots',
+        SettingsSection.ink: 'han-thickness',
+        SettingsSection.variation: 'writing_rhythm',
+        SettingsSection.strike: 'enable-strikethrough',
+        SettingsSection.notation: 'math-pen-dynamics',
+      };
+      for (final section in SettingsSection.values) {
+        await selectGroup(tester, section);
+        final panel = find.byType(WorkbenchSettings);
+        expect(tester.widget<WorkbenchSettings>(panel).activeSection, section);
+        expect(find.byType(ExpansionTile), findsNothing);
+        for (final entry in firstControl.entries) {
+          expect(
+            find.byKey(ValueKey(entry.value)),
+            entry.key == section ? findsOneWidget : findsNothing,
+            reason: 'Expected only the controls for $section',
+          );
+        }
+        final l = AppLocalizations.of(tester.element(panel))!;
+        expect(
+          find.text(l.transparentPng),
+          section == SettingsSection.output ? findsOneWidget : findsNothing,
+        );
+        if (section == SettingsSection.ink) {
+          final slider = find.byKey(const ValueKey('han-thickness'));
+          tester.widget<Slider>(slider).onChanged!(0.5);
+          await tester.pumpAndSettle();
+        }
+        if (section == SettingsSection.strike) {
+          await tester.tap(find.byKey(const ValueKey('enable-strikethrough')));
+          await tester.pumpAndSettle();
+        }
+        expect(tester.takeException(), isNull);
+      }
+      expect(workspace.settings.hanThickness, 0.5);
+      expect(workspace.settings.strikethroughEnabled, isTrue);
+      await selectGroup(tester, SettingsSection.ink);
+      expect(
+        tester
+            .widget<Slider>(find.byKey(const ValueKey('han-thickness')))
+            .value,
+        0.5,
+      );
+    });
   }
 
   testWidgets(
@@ -439,6 +507,8 @@ void main() {
         'c.png',
       ]);
       expect(find.byKey(const ValueKey('add-rotation-paper')), findsNothing);
+      // The paper list can settle before the draft save timer fires.
+      await tester.pump(const Duration(milliseconds: 400));
     },
     variant: const TargetPlatformVariant({
       TargetPlatform.android,
@@ -495,6 +565,9 @@ void main() {
       await scrollTo(lastMargin, 180);
       expect(lastMargin.hitTestable(), findsOneWidget);
 
+      await selectGroup(tester, SettingsSection.output);
+      expect(camera, findsNothing);
+      expect(find.text(l.transparentPng), findsOneWidget);
       final plain = (await workspace.api.preview('paper')).first;
       final modelOnly = base64Decode('SUkqAAgAAAABABABAgAEAAAAQUJDAAAAAAA=');
       workspace.background = Upload(
@@ -503,10 +576,10 @@ void main() {
       );
       workspace.emit();
       await tester.pumpAndSettle();
-      await scrollTo(camera, -180);
+      await scrollTo(camera, 180);
       expect(find.textContaining('ABC'), findsOneWidget);
       expect(workspace.settings.camera, isEmpty);
-      expect(find.widgetWithText(TextFormField, 'ISO'), findsNothing);
+      expect(find.widgetWithText(TextFormField, 'ISO'), findsOneWidget);
 
       workspace.background = Upload('paper.png', plain);
       workspace.emit();
@@ -514,13 +587,12 @@ void main() {
       await scrollTo(camera, -180);
       expect(find.textContaining('ABC'), findsNothing);
       expect(find.text(l.paperCameraEmpty), findsOneWidget);
-      await tester.tap(camera);
-      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       final iso = find.widgetWithText(TextFormField, 'ISO');
       await scrollTo(iso, 180);
       await tester.enterText(iso, '400');
       expect(workspace.settings.camera['camera_iso'], '400');
+      await selectGroup(tester, SettingsSection.paper);
       await scrollTo(lastMargin, 180);
       expect(lastMargin.hitTestable(), findsOneWidget);
 
@@ -530,6 +602,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pumpAndSettle();
       expect(workspace.background, isNull);
+      await selectGroup(tester, SettingsSection.output);
       expect(camera, findsNothing);
       expect(tester.takeException(), isNull);
     });
@@ -1153,7 +1226,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('settings-section')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(l.fontAndLayout).last);
+    await tester.tap(find.text(l.layout).last);
     await tester.pumpAndSettle();
     final group = find.byKey(const PageStorageKey('settings-layout'));
     final settingsList = find
