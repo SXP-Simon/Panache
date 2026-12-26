@@ -115,6 +115,7 @@ pub(super) struct Glyphs<'a> {
     latin_font: Option<&'static fontdue::Font>,
     latin_digits: bool,
     latin_scale: f32,
+    han_thickness: f64,
     latin_thickness: f64,
     digit_thickness: f64,
     root_widths: [std::cell::OnceCell<f32>; 2],
@@ -161,6 +162,7 @@ impl<'a> Glyphs<'a> {
             latin_font: None,
             latin_digits: false,
             latin_scale: 1.,
+            han_thickness: 0.,
             latin_thickness: 0.,
             digit_thickness: 0.,
             root_widths: Default::default(),
@@ -224,6 +226,7 @@ impl<'a> Glyphs<'a> {
             .map(crate::fonts::LatinFont::load)
             .transpose()?;
         glyphs.latin_digits = p.latin_digits;
+        glyphs.han_thickness = p.han_thickness;
         glyphs.latin_thickness = p.latin_thickness;
         glyphs.digit_thickness = p.digit_thickness;
         glyphs.latin_scale = f32::from(p.latin_font_scale) / 100.;
@@ -255,6 +258,8 @@ impl<'a> Glyphs<'a> {
             self.latin_thickness
         } else if c.is_ascii_digit() {
             self.digit_thickness
+        } else if self.han_thickness != 0. && han::is_han_letter(c) {
+            self.han_thickness
         } else {
             return 0;
         };

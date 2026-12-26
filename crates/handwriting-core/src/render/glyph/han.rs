@@ -4,14 +4,15 @@ use crate::{Parameters, render::sample_coverage};
 use icu_properties::{CodePointMapData, props::Script};
 use image::{GrayImage, Luma};
 
+pub(super) fn is_han_letter(c: char) -> bool {
+    c.is_alphabetic() && CodePointMapData::<Script>::new().get(c) == Script::Han
+}
+
 impl Glyph {
     pub(in crate::render) fn vary_han(&mut self, c: char, index: usize, p: &Parameters) {
         let (w, h) = self.mask.dimensions();
         let short = w.min(h);
-        if short <= 14
-            || !c.is_alphabetic()
-            || CodePointMapData::<Script>::new().get(c) != Script::Han
-        {
+        if short <= 14 || !is_han_letter(c) {
             return;
         }
         // Independent of measurements, cache hits, and the page's spacing RNG.
@@ -47,6 +48,39 @@ mod tests {
         Limits,
         render::glyph::{Glyphs, tests::book},
     };
+
+    #[test]
+    fn stroke_offset_follows_han_letters_including_extensions_only() {
+        let fonts =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets");
+        let read = |name| std::fs::read(fonts.join(name)).unwrap();
+        let book =
+            crate::FontBook::new(&read("李国夫手写体.ttf"), &[read("霞鹜文楷.ttf")]).unwrap();
+        let mut glyphs = Glyphs::with_parameters(
+            &book,
+            &Parameters {
+                han_thickness: 0.6,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for c in ['中', '體', '㐀', '𠮷'] {
+            assert_eq!(glyphs.stroke_offset(c), 6, "{c}");
+        }
+        for c in [
+            '，', '。', '「', 'A', '2', '９', 'Ω', '∑', '√', 'あ', '한', '⼀',
+        ] {
+            assert_eq!(glyphs.stroke_offset(c), 0, "{c}");
+        }
+        let mut plain = Glyphs::new(&book);
+        for c in ['田', '𠮷'] {
+            let a = plain.glyph(c, 48.).unwrap();
+            let b = glyphs.glyph(c, 48.).unwrap();
+            assert_eq!(a.advance, b.advance);
+            assert_ne!(a.mask, b.mask, "{c}");
+            assert_eq!(glyphs.glyph(c, 48.).unwrap().mask, b.mask);
+        }
+    }
 
     #[test]
     fn interior_moves_without_rewriting_cached_ink_or_changing_advance() {

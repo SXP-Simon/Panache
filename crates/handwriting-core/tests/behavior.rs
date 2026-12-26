@@ -520,6 +520,7 @@ fn script_weight_changes_only_selected_rows_even_with_latin_flow() {
             let image = pages(r).remove(0);
             [16, 68, 120].map(|y| mass(&image, y))
         };
+        r.params.han_thickness = 0.;
         r.params.latin_thickness = 0.;
         r.params.digit_thickness = 0.;
         let [han, digits, letters] = sample(&r);
@@ -532,6 +533,17 @@ fn script_weight_changes_only_selected_rows_even_with_latin_flow() {
         assert_eq!(both[0], han);
         assert_eq!(both[2], thin[2]);
         assert!(both[1] > digits);
+        for offset in [-0.4, 0.4] {
+            r.params.han_thickness = offset;
+            let adjusted = sample(&r);
+            assert_eq!(adjusted[1..], both[1..]);
+            assert!(adjusted[0] > 0);
+            if offset < 0. {
+                assert!(adjusted[0] < han);
+            } else {
+                assert!(adjusted[0] > han);
+            }
+        }
     }
 }
 
