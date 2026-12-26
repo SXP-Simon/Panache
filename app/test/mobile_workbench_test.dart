@@ -79,6 +79,9 @@ class MobileTestApi extends HandwritingApi {
 
 class _HeldImportPicker extends FilePicker {
   int calls = 0;
+  FileType? requestedType;
+  bool? multiple, withBytes;
+  List<String>? extensions;
   final gate = Completer<FilePickerResult?>();
   @override
   Future<FilePickerResult?> pickFiles({
@@ -96,6 +99,10 @@ class _HeldImportPicker extends FilePicker {
     bool readSequential = false,
   }) {
     calls++;
+    requestedType = type;
+    multiple = allowMultiple;
+    withBytes = withData;
+    extensions = allowedExtensions;
     return gate.future;
   }
 }
@@ -371,6 +378,95 @@ void main() {
     }
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'phone paper picker offers albums and files and limits rotation to free slots',
+    (tester) async {
+      final workspace = await openWorkbench(tester, size: const Size(375, 812));
+      final l = labels(tester);
+      final picker = _HeldImportPicker();
+      FilePicker.platform = picker;
+      await openPaperSettings(tester, true);
+
+      Future<void> tap(Finder button) async {
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text(l.uploadBackground));
+      expect(find.text(l.chooseFromGallery), findsOneWidget);
+      await tap(find.text(l.cancel));
+      expect(picker.calls, 0);
+      expect(workspace.background, isNull);
+
+      await tap(find.text(l.uploadBackground));
+      await tap(find.text(l.chooseFromFiles));
+      expect(picker.requestedType, FileType.custom);
+      expect(picker.extensions, ['png', 'jpg', 'jpeg']);
+      expect(picker.multiple, isFalse);
+      picker.gate.complete(null);
+      await tester.pumpAndSettle();
+      expect(workspace.background, isNull);
+
+      final bytes = (await workspace.api.preview('paper')).single;
+      workspace.background = Upload('image_4f4c0a.png', bytes);
+      workspace.emit();
+      await tester.pumpAndSettle();
+      expect(find.text('image_4f4c0a.png'), findsNothing);
+      expect(find.text(l.replaceBackground), findsOneWidget);
+      final gallery = _HeldImportPicker();
+      FilePicker.platform = gallery;
+      await tap(find.byKey(const ValueKey('add-rotation-paper')));
+      await tap(find.text(l.chooseFromGallery));
+      expect(gallery.requestedType, FileType.image);
+      expect(gallery.extensions, isNull);
+      expect(gallery.multiple, isTrue);
+      expect(gallery.withBytes, isFalse);
+      gallery.gate.complete(
+        FilePickerResult([
+          for (final name in ['a.png', 'b.png', 'c.png'])
+            PlatformFile(name: name, bytes: bytes, size: bytes.length),
+          PlatformFile(name: 'ignored.png', size: 100),
+        ]),
+      );
+      await tester.pumpAndSettle();
+      expect(workspace.backgrounds.map((file) => file.name), [
+        'image_4f4c0a.png',
+        'a.png',
+        'b.png',
+        'c.png',
+      ]);
+      expect(find.byKey(const ValueKey('add-rotation-paper')), findsNothing);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
+  testWidgets(
+    'desktop paper upload opens the filtered file picker directly',
+    (tester) async {
+      await openWorkbench(tester, size: const Size(1440, 900));
+      final picker = _HeldImportPicker();
+      FilePicker.platform = picker;
+      final l = labels(tester);
+      await openPaperSettings(tester, false);
+      final upload = find.text(l.uploadBackground);
+      await tester.ensureVisible(upload);
+      await tester.pumpAndSettle();
+      await tester.tap(upload);
+      await tester.pumpAndSettle();
+      expect(find.text(l.chooseFromGallery), findsNothing);
+      expect(picker.requestedType, FileType.custom);
+      expect(picker.extensions, ['png', 'jpg', 'jpeg']);
+      picker.gate.complete(null);
+      await tester.pumpAndSettle();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
 
   for (final width in [375.0, 1440.0]) {
     testWidgets('paper camera follows the background and scrolls at $width px', (
