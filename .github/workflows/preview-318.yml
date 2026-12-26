@@ -1,0 +1,187 @@
+name: Panache 1.30.2-preview (PR 318)
+on:
+  push:
+    branches: [build/preview-318]
+
+# 仅构建固定的 PR 提交。此分支无发布权限，不使用正式版签名。
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+  HANDWRITING_BUILD_VERSION: 1.30.2-preview
+  HANDWRITING_BUILD_NUMBER: "1030001"
+
+jobs:
+  desktop:
+    if: github.event.created && !github.event.deleted && github.repository == 'SXP-Simon/Panache'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+          - os: ubuntu-24.04
+            platform: linux-x64
+          - os: macos-15
+            platform: macos-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 268e70a723d060c1504836f58dd3af5ec60b47e7
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.94.1"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.os }}
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.5"
+          cache: true
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev
+      - name: Build pinned Flutter desktop source with the release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          FLUTTER_BIN="$(python -c 'import shutil; print(shutil.which("flutter") or "flutter")')"
+          python scripts/build-flutter-desktop.py --flutter "$FLUTTER_BIN" --version "$HANDWRITING_BUILD_VERSION" --build-number "$HANDWRITING_BUILD_NUMBER"
+      - name: Validate the packaged backend and displayed release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          BINARY="$(find target/desktop-package -type f \( -name handwriting-server -o -name handwriting-server.exe \) -print -quit)"
+          BINARY="$(python -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).resolve())' "$BINARY")"
+          cd app
+          flutter test test/desktop_backend_test.dart --dart-define="DESKTOP_BACKEND_EXECUTABLE=$BINARY" --dart-define="EXPECTED_APP_VERSION=$HANDWRITING_BUILD_VERSION"
+      - name: Smoke-test the Linux archive on the build baseline
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          unpacked="$(mktemp -d)"
+          tar -xzf target/desktop-package/linux/*.tar.gz -C "$unpacked"
+          python scripts/check-linux-glibc.py "$unpacked/Panache" --max-glibc 2.39
+          python -m pip install "mcp>=1.12,<2" Pillow
+          python crates/panache-mcp/tests/smoke.py "$unpacked/Panache/backend/panache-mcp"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-${{ matrix.platform }}
+          path: |
+            target/desktop-package/**/*.zip
+            target/desktop-package/**/*.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+
+  android:
+    if: github.event.created && !github.event.deleted && github.repository == 'SXP-Simon/Panache'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Free space for Android and Rust release builds
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v4
+        with:
+          ref: 268e70a723d060c1504836f58dd3af5ec60b47e7
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.94.1"
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.5"
+          cache: true
+      - name: Keep the preview separate from installed stable apps
+        run: |
+          set -euo pipefail
+          INIT_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$INIT_DIR"
+          cp scripts/android-release-compat.gradle "$INIT_DIR/handwriting-release.gradle"
+          cat > "$INIT_DIR/panache-preview.gradle" <<'GRADLE'
+          gradle.beforeProject { project ->
+              project.pluginManager.withPlugin('com.android.application') {
+                  project.extensions.getByName('androidComponents').finalizeDsl { android ->
+                      android.buildTypes.getByName('release').applicationIdSuffix = '.preview318'
+                  }
+              }
+          }
+          GRADLE
+          sed -i 's/android:label="Panache"/android:label="Panache Preview"/' app/android/app/src/main/AndroidManifest.xml
+      - name: Build and check both split APKs with one disposable preview key
+        working-directory: app
+        run: |
+          set -euo pipefail
+          flutter pub get
+          umask 077
+          export HANDWRITING_ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/preview-318.p12"
+          trap 'rm -f -- "$HANDWRITING_ANDROID_KEYSTORE_PATH"' EXIT
+          export HANDWRITING_ANDROID_KEY_ALIAS=preview318
+          HANDWRITING_ANDROID_STORE_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$HANDWRITING_ANDROID_STORE_PASSWORD"
+          export HANDWRITING_ANDROID_STORE_PASSWORD
+          export HANDWRITING_ANDROID_KEY_PASSWORD="$HANDWRITING_ANDROID_STORE_PASSWORD"
+          keytool -genkeypair -keystore "$HANDWRITING_ANDROID_KEYSTORE_PATH" -storetype PKCS12 \
+            -storepass:env HANDWRITING_ANDROID_STORE_PASSWORD -alias "$HANDWRITING_ANDROID_KEY_ALIAS" \
+            -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Panache Preview 318"
+          TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          mkdir -p ../preview
+          for ABI in arm64-v8a x86_64; do
+            case "$ABI" in
+              arm64-v8a) PLATFORM=android-arm64; CODE=1032001 ;;
+              x86_64) PLATFORM=android-x64; CODE=1034001 ;;
+            esac
+            flutter build apk --release --split-per-abi --target-platform "$PLATFORM" \
+              --build-name "$HANDWRITING_BUILD_VERSION" --build-number "$HANDWRITING_BUILD_NUMBER"
+            APK="../preview/app-$ABI-release.apk"
+            cp "build/app/outputs/flutter-apk/app-$ABI-release.apk" "$APK"
+            python3 ../scripts/check-android-release.py "$APK" "$ABI"
+            "$TOOLS/zipalign" -c -P 16 4 "$APK"
+            "$TOOLS/aapt2" dump badging "$APK" > "$RUNNER_TEMP/badging"
+            grep -F "package: name='io.github.sxpsimon.handwriting.preview318' versionCode='$CODE' versionName='$HANDWRITING_BUILD_VERSION'" "$RUNNER_TEMP/badging"
+            grep -F "application-label:'Panache Preview'" "$RUNNER_TEMP/badging"
+            "$TOOLS/apksigner" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/signature"
+            grep -Fx 'Signer #1 certificate DN: CN=Panache Preview 318' "$RUNNER_TEMP/signature"
+          done
+      - name: Fetch the pinned stable APK for side-by-side testing
+        run: |
+          curl --fail --location --retry 3 -o stable.apk https://github.com/SXP-Simon/Panache/releases/download/v1.30.1/Flutter-Panache-1.30.1-android-x86_64.apk
+          echo "656edd53b0ad881459d931d795c8d2c3f2d2517a346f4a4525a2d75d8c9d997a  stable.apk" | sha256sum -c -
+          sudo chmod 666 /dev/kvm
+      - name: Verify a connected workspace alongside v1.30.1 on Android 35
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: |
+            adb install stable.apk
+            adb install preview/app-x86_64-release.apk
+            adb shell pm path io.github.sxpsimon.handwriting
+            adb shell am start -W -n io.github.sxpsimon.handwriting.preview318/io.github.sxpsimon.handwriting.MainActivity
+            timeout 90s sh -c 'until adb shell uiautomator dump /sdcard/workbench.xml && adb shell grep -q preview-btn /sdcard/workbench.xml; do adb shell pidof io.github.sxpsimon.handwriting.preview318 || exit 1; done'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-android
+          path: preview/*.apk
+          compression-level: 0
+          if-no-files-found: error
