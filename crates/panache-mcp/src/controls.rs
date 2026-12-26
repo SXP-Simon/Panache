@@ -103,6 +103,7 @@ pub fn parameters(draft: &Snapshot<'_>, section: u32, changes: &Changes) -> Resu
         bottom_margin: 55.,
         fill: style.ink_rgba()?,
         ink_thickness: style.ink_thickness.unwrap_or_default(),
+        han_thickness: style.han_thickness.unwrap_or_default(),
         latin_font: style.latin_font,
         latin_digits: style.latin_digits.unwrap_or_default(),
         latin_font_scale: style.latin_font_scale.unwrap_or(100),

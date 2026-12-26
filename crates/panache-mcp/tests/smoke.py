@@ -182,15 +182,22 @@ async def mixed_script_sample(client):
                         style={"font": "李国夫手写体.ttf", "seed": 17})).structuredContent
     key = {"draft_id": saved["draft_id"]}
     inherited = {"latin_font": None, "latin_digits": False, "latin_font_scale": 100,
-                 "latin_thickness": 0, "digit_thickness": 0}
+                 "han_thickness": 0, "latin_thickness": 0, "digit_thickness": 0}
     initial = (await call(client, "describe_controls", **key, group="typography")).structuredContent
     assert {k: initial["controls"][k]["default"] for k in inherited} == inherited
     assert {k: initial["values"][k] for k in inherited} == inherited
     assert None in initial["controls"]["latin_font"]["values"]
     primary = png(await call(client, "preview_handwriting", **key))
+    invalid = await client.call_tool("tune_handwriting", {
+        **key, "expected_revision": 1, "changes": {"han_thickness": 0.25},
+    })
+    assert invalid.isError
+    await call(client, "tune_handwriting", **key, expected_revision=1,
+               changes={"typography": {"han_thickness": 0.6}})
+    assert png(await call(client, "preview_handwriting", **key)) != primary
     override = {"latin_font": "kalam", "latin_digits": True, "latin_font_scale": 120,
-                "latin_thickness": -0.4, "digit_thickness": 0.3}
-    await call(client, "tune_handwriting", **key, expected_revision=1, changes=override)
+                "han_thickness": 0.6, "latin_thickness": -0.4, "digit_thickness": 0.3}
+    await call(client, "tune_handwriting", **key, expected_revision=2, changes=override)
     tuned = png(await call(client, "preview_handwriting", **key))
     assert tuned != primary
     style = {"font": "李国夫手写体.ttf", "seed": 17, **override}
@@ -200,18 +207,19 @@ async def mixed_script_sample(client):
     assert created["revision"] == 1
     assert png(await call(client, "preview_handwriting", **fresh)) == tuned
     await call(client, "tune_handwriting", **fresh, expected_revision=1,
-               changes={"latin_thickness": 0.0, "digit_thickness": 0.0})
+               changes={"han_thickness": 0.0, "latin_thickness": 0.0, "digit_thickness": 0.0})
     await call(client, "tune_handwriting", **fresh, expected_revision=2,
-               changes={"latin_thickness": None, "digit_thickness": None})
+               changes={"han_thickness": None, "latin_thickness": None, "digit_thickness": None})
     assert png(await call(client, "preview_handwriting", **fresh)) == tuned
     for field, bad in (("latin_font", "missing"), ("latin_font_scale", 49), ("latin_font_scale", 151),
-                       ("digit_thickness", 0.25), ("latin_thickness", -2.1)):
+                       ("digit_thickness", 0.25), ("latin_thickness", -2.1),
+                       ("han_thickness", 0.25), ("han_thickness", 2.1)):
         result = await client.call_tool("save_section", {"markdown": "A2", "style": {field: bad}})
         assert result.isError, field
-    await call(client, "tune_handwriting", **key, expected_revision=2, changes={"ink_opacity": 90})
+    await call(client, "tune_handwriting", **key, expected_revision=3, changes={"ink_opacity": 90})
     current = (await call(client, "describe_controls", **key, group="typography")).structuredContent
     assert {k: current["values"][k] for k in override} == override
-    await call(client, "tune_handwriting", **key, expected_revision=3,
+    await call(client, "tune_handwriting", **key, expected_revision=4,
                changes={**inherited, "ink_opacity": None})
     spec = (await call(client, "describe_controls", **key, group="typography")).structuredContent
     assert {name: spec["values"][name] for name in inherited} == inherited
