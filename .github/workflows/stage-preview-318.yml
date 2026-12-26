@@ -1,0 +1,143 @@
+name: Stage verified 1.30.2-preview assets (PR 318)
+on:
+  push:
+    branches: [build/preview-318]
+    paths: [.github/workflows/stage-preview-318.yml]
+
+permissions: {}
+
+jobs:
+  stage:
+    if: >-
+      github.repository == 'SXP-Simon/Panache' && !github.event.forced &&
+      github.event.before == 'fb42de1441f99edc4980d511e95f33b080fed555'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    env:
+      LC_ALL: C
+    steps:
+      - name: Fetch only the pinned desktop and production-signed mobile packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for platform in windows-x64 macos-arm64 linux-x64; do
+            gh run download 51958518389 -R "$GITHUB_REPOSITORY" -n "preview-$platform" -D "input/$platform"
+          done
+          gh run download 51959225637 -R "$GITHUB_REPOSITORY" -n signed-android-preview -D input/android
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/scripts/flutter-release.cjs?ref=268e70a723d060c1504836f58dd3af5ec60b47e7" > pinned-flutter-release.cjs
+          echo "26ee2b7f42c77a9db585e5e73d1eaf1b3e88fcee747643c9066e527cbeafba09  pinned-flutter-release.cjs" | sha256sum -c -
+      - name: Recreate and pin the complete reviewed file set
+        run: |
+          set -euo pipefail
+          cat > Flutter-source.json <<'JSON'
+          {
+            "schema_version": 1,
+            "repository": "SXP-Simon/Panache",
+            "product_name": "Panache",
+            "release_tag": "1.30.2-preview",
+            "version": "1.30.2-preview",
+            "build_number": 1030001,
+            "prerelease": true,
+            "flutter_sha": "268e70a723d060c1504836f58dd3af5ec60b47e7",
+            "source_pr": 318,
+            "quality_runs": {
+              "flutter.yml": {
+                "id": 51954225415,
+                "head_sha": "268e70a723d060c1504836f58dd3af5ec60b47e7",
+                "event": "pull_request",
+                "url": "https://github.com/SXP-Simon/Panache/actions/runs/51954225415"
+              },
+              "rust.yml": {
+                "id": 51954225395,
+                "head_sha": "268e70a723d060c1504836f58dd3af5ec60b47e7",
+                "event": "pull_request",
+                "url": "https://github.com/SXP-Simon/Panache/actions/runs/51954225395"
+              },
+              "flutter_mobile.yml": {
+                "id": 51954225397,
+                "head_sha": "268e70a723d060c1504836f58dd3af5ec60b47e7",
+                "event": "pull_request",
+                "url": "https://github.com/SXP-Simon/Panache/actions/runs/51954225397"
+              },
+              "flutter_desktop.yml": {
+                "id": 51954225407,
+                "head_sha": "268e70a723d060c1504836f58dd3af5ec60b47e7",
+                "event": "pull_request",
+                "url": "https://github.com/SXP-Simon/Panache/actions/runs/51954225407"
+              }
+            },
+            "desktop_preview_build": {
+              "id": 51958518389,
+              "head_sha": "34aacdae5b11911b0cd1992f0cec270f77775d47",
+              "event": "push",
+              "url": "https://github.com/SXP-Simon/Panache/actions/runs/51958518389",
+              "workflow": ".github/workflows/preview-318.yml",
+              "source_ref": "268e70a723d060c1504836f58dd3af5ec60b47e7"
+            },
+            "android_preview_build": {
+              "id": 51959225637,
+              "head_sha": "fb42de1441f99edc4980d511e95f33b080fed555",
+              "event": "push",
+              "url": "https://github.com/SXP-Simon/Panache/actions/runs/51959225637",
+              "workflow": ".github/workflows/preview-318-android.yml",
+              "source_ref": "268e70a723d060c1504836f58dd3af5ec60b47e7"
+            },
+            "android_application_id": "io.github.sxpsimon.handwriting",
+            "android_label": "Panache",
+            "android_signer_sha256": "78db3be0235416f0ec2dd14149ab57086800ffaad4bc24a96229f105f004f996",
+            "android_policy": "Same signing certificate and per-ABI versionCode as v1.30.1 for manual in-place testing.",
+            "ios_policy": "No IPA without distribution signing and provisioning."
+          }
+          JSON
+          node <<'JS'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const path = require('node:path');
+          const {stagePackage, verifyPackages} = require('./pinned-flutter-release.cjs');
+          const source = require('./Flutter-source.json');
+          assert.equal(source.prerelease, true);
+          assert.equal(source.release_tag, '1.30.2-preview');
+          assert.equal(source.flutter_sha, '268e70a723d060c1504836f58dd3af5ec60b47e7');
+          assert.equal(source.android_application_id, 'io.github.sxpsimon.handwriting');
+          for (const platform of ['windows-x64', 'macos-arm64', 'linux-x64']) {
+            const dir = 'input/' + platform;
+            const files = fs.readdirSync(dir, {recursive: true}).filter(name => /\.(zip|tar\.gz)$/.test(name));
+            assert.equal(files.length, 1);
+            stagePackage(path.join(dir, files[0]), 'upload', platform, source);
+          }
+          for (const abi of ['arm64-v8a','x86_64']) {
+            stagePackage('input/android/app-' + abi + '-release.apk', 'upload', 'android-' + abi, source);
+          }
+          verifyPackages('upload', source, true);
+          fs.copyFileSync('Flutter-source.json', 'upload/Flutter-source.json');
+          JS
+          cd upload
+          sha256sum Flutter-* > SHA256SUMS.txt
+          echo "161d389325d3fc43e484a258813f4ee9095f41f165ecfe7d0f452ac629284105  SHA256SUMS.txt" | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+      - name: Upload to the exact prerelease draft without publishing or overwriting
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: upload
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/498478808" > "$RUNNER_TEMP/draft.json"
+          jq -e '.draft and .prerelease and .id == 498478808 and .tag_name == "1.30.2-preview"
+            and .target_commitish == "268e70a723d060c1504836f58dd3af5ec60b47e7"' "$RUNNER_TEMP/draft.json"
+          for file in Flutter-* SHA256SUMS.txt; do
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            if jq -e --arg f "$file" --arg d "$digest" \
+              '.assets | any(.name == $f and .digest == $d and .state == "uploaded")' "$RUNNER_TEMP/draft.json" > /dev/null; then
+              continue
+            fi
+            gh release upload 1.30.2-preview "$file" -R "$GITHUB_REPOSITORY"
+          done
+          gh api "repos/$GITHUB_REPOSITORY/releases/498478808" > "$RUNNER_TEMP/check.json"
+          jq -e '.draft and .prerelease and (.assets | length) == 12' "$RUNNER_TEMP/check.json"
+          jq -r '.assets[] | select(.state == "uploaded") | .digest[7:] + "  " + .name' "$RUNNER_TEMP/check.json" | sort > "$RUNNER_TEMP/remote"
+          sha256sum Flutter-* SHA256SUMS.txt | sort | diff -u - "$RUNNER_TEMP/remote"
