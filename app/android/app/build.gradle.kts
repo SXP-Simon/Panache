@@ -30,7 +30,11 @@ android {
         // Flutter configures ABI splits itself. Combining splits with ndk ABI
         // filters is rejected by the Android Gradle plugin.
         if (project.findProperty("split-per-abi") != "true") {
-            ndk { abiFilters += engineAbis }
+            ndk {
+                // Flutter pre-populates this set, including armeabi-v7a without a Rust engine.
+                abiFilters.clear()
+                abiFilters += engineAbis
+            }
         }
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
