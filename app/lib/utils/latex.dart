@@ -1,3 +1,5 @@
+import 'dart:convert' show jsonDecode;
+
 import 'package:flutter_math_fork/tex.dart';
 
 import '../tex_packages/tex_package.dart';
@@ -1078,6 +1080,49 @@ class _Conversion {
 
 final _emptyCompiledPackages = CompiledTexPackages.compile(const []);
 
+// Markdown grids store copied formulas in JSON-quoted cells. Convert them
+// after splitting the grid so a row break or & cannot change its dimensions.
+// This also repairs grids produced by earlier versions.
+final _quotedGridCell = RegExp(r'(?<=\| )"(?:[^"\\]|\\.)*"(?= \|)');
+final _copiedCellOpen = RegExp(r'\\{4}[(\[]');
+
+String _restoreGridMath(String grid, String? Function(String) render) {
+  if (!grid.startsWith('⟦ ── ; | ') ||
+      !grid.endsWith(' | ; ── ⟧') ||
+      grid.length > 16000 ||
+      !_copiedCellOpen.hasMatch(grid)) {
+    return grid;
+  }
+  final result = grid.replaceAllMapped(_quotedGridCell, (match) {
+    final raw = match[0]!;
+    if (!_copiedCellOpen.hasMatch(raw)) return raw;
+    // A second chat export can double the four delimiter slashes but add
+    // only one to JSON-escaped command names (e.g. \\\bar becomes a backspace).
+    final encoded = raw.contains(r'\\\\\\\\(') && raw.contains(r'\\\\\\\\)')
+        ? raw.replaceAll(RegExp(r'(?<!\\)\\{3}(?=[a-zA-Z])'), r'\\')
+        : raw;
+    try {
+      final cell = jsonDecode(encoded) as String;
+      final out = StringBuffer();
+      var cursor = 0;
+      for (final segment in scanMathSegments(cell)) {
+        if (!segment.math || !cell.startsWith(r'\\', segment.start)) continue;
+        final value = render(segment.body);
+        if (value == null) continue;
+        out.write(cell.substring(cursor, segment.start));
+        out.write(value);
+        cursor = segment.end;
+      }
+      if (cursor == 0) return raw;
+      out.write(cell.substring(cursor));
+      return encodeTableCell(out.toString());
+    } on FormatException {
+      return raw;
+    }
+  });
+  return result.length <= 16000 ? result : grid;
+}
+
 String _convertText(
   String text, [
   _Conversion? conversion,
@@ -1202,7 +1247,11 @@ String _convertText(
     if (segment.math && needsSpaceBeforeUnicodeRadical(lastOutChar, chunk)) {
       writeOut(' ');
     }
-    writeOut(chunk);
+    writeOut(
+      (segment.math || segment.safeMathLiteral) && chunk.startsWith('⟦')
+          ? _restoreGridMath(chunk, renderFormula)
+          : chunk,
+    );
     cursor = segment.end;
   }
   final tail = text.substring(cursor);
