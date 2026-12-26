@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../l10n/app_localizations.dart';
 import '../../models/settings.dart';
 import '../../models/upload.dart';
+import '../../services/image_picker.dart';
 import '../../utils/paper_exif.dart';
 import '../paper_style_picker.dart';
 import 'settings_fields.dart';
@@ -51,7 +52,11 @@ List<Widget> paperSettings(
         onPressed: fields.locked ? null : onUploadBackground,
         icon: const Icon(Icons.image_outlined),
         label: Text(
-          background?.name ?? l.uploadBackground,
+          background == null
+              ? l.uploadBackground
+              : usesMobileImagePicker
+              ? l.replaceBackground
+              : background.name,
           overflow: TextOverflow.ellipsis,
         ),
       ),

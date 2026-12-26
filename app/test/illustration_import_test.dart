@@ -15,6 +15,8 @@ class _Picker extends FilePicker {
   _Picker(this.result);
   final FilePickerResult? result;
   bool? dataRequested, streamRequested;
+  FileType? requestedType;
+  List<String>? extensions;
   @override
   Future<FilePickerResult?> pickFiles({
     String? dialogTitle,
@@ -30,6 +32,8 @@ class _Picker extends FilePicker {
     bool lockParentWindow = false,
     bool readSequential = false,
   }) async {
+    requestedType = type;
+    extensions = allowedExtensions;
     dataRequested = withData;
     streamRequested = withReadStream;
     return result;
@@ -43,6 +47,8 @@ void main() {
     () async {
       final picker = _Picker(null);
       expect(await pickIllustration(picker: picker), isNull);
+      expect(picker.requestedType, FileType.custom);
+      expect(picker.extensions, ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp']);
       expect(picker.dataRequested, isFalse);
       expect(picker.streamRequested, isTrue);
     },
@@ -152,7 +158,15 @@ void main() {
       final insert = find.byKey(const ValueKey('insert-image'));
       await tester.ensureVisible(insert);
       await tester.pumpAndSettle();
-      await tester.runAsync(() => tester.tap(insert));
+      await tester.tap(insert);
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => tester.tap(find.text('从相册选择')));
+      await tester.pump();
+      final picker = FilePicker.platform as _Picker;
+      expect(picker.requestedType, FileType.image);
+      expect(picker.extensions, isNull);
+      expect(picker.dataRequested, isFalse);
+      expect(picker.streamRequested, isTrue);
       final apply = find.byKey(const ValueKey('illustration-apply'));
       // The native codec may finish after the tool sheet animation. Wait for
       // the dialog and its decoded preview, even on busy build machines.

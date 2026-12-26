@@ -281,6 +281,12 @@
     }
   },
   "background": "Paper background",
+  "replaceBackground": "Replace background",
+  "chooseFromGallery": "Choose from photos",
+  "galleryHint": "Browse albums and photo thumbnails",
+  "chooseFromFiles": "Choose from files",
+  "imageFilesHint": "Find images in Downloads or cloud storage",
+  "imagePickFailed": "Could not read the image. Try again or choose a PNG or JPEG from Files.",
   "uploadBackground": "Upload background",
   "detectBackground": "Detect margins & spacing",
   "remove": "Remove",

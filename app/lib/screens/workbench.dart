@@ -14,6 +14,7 @@ import '../utils/unconverted_tex.dart';
 import 'dialogs/connection_dialog.dart';
 import 'dialogs/document_import_dialog.dart';
 import 'dialogs/illustration_dialog.dart';
+import 'dialogs/image_source_sheet.dart';
 import 'dialogs/pdf_import_dialog.dart';
 import 'pdf_workbench.dart';
 import '../services/pdf_pages.dart';
@@ -30,6 +31,7 @@ import 'dialogs/tex_packages/guide_dialog.dart';
 import 'dialogs/text_preview_dialog.dart';
 import '../models/upload.dart';
 import '../services/illustration_import.dart';
+import '../services/image_picker.dart';
 import '../services/document_picker.dart';
 import '../services/workspace.dart';
 import '../models/fine_edit.dart';
@@ -311,32 +313,49 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   }
 
   Future<Upload?> pick(List<String> extensions) async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: extensions,
-      withData: true,
-    );
-    if (result == null) return null;
-    final file = result.files.single;
-    if (file.bytes == null) throw StateError('Unable to read file');
-    return Upload(file.name, file.bytes!);
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: extensions,
+        withData: true,
+      );
+      if (result == null) return null;
+      final file = result.files.single;
+      final bytes = file.bytes;
+      if (bytes != null && bytes.isNotEmpty) {
+        return Upload.picked(file.name, bytes);
+      }
+    } on PlatformException {
+      // Keep provider paths and platform diagnostics out of the UI.
+    }
+    if (mounted) notify(l.documentReadFailed);
+    return null;
   }
 
-  Future<List<Upload>> pickMultiple(List<String> extensions) async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: extensions,
-      allowMultiple: true,
-      withData: true,
+  Future<void> importPaper({bool rotation = false}) => action(() async {
+    final source = await chooseImageSource(
+      context,
+      title: rotation ? l.multiPaperAdd : l.paperBackground,
     );
-    if (result == null) return const [];
-    final uploads = <Upload>[];
-    for (final file in result.files) {
-      if (file.bytes == null) throw StateError('Unable to read file');
-      uploads.add(Upload(file.name, file.bytes!));
+    if (source == null || !mounted) return;
+    try {
+      final files = await pickPaperImages(
+        source,
+        limit: rotation ? Workspace.maxBackgrounds - w.backgrounds.length : 1,
+      );
+      if (files.isEmpty || !mounted) return;
+      if (rotation) {
+        await documents.addPaperBackgrounds(files);
+      } else if (await documents.setPaperBackground(files.single) && mounted) {
+        await detectPaper();
+      }
+    } on EngineFailure catch (error) {
+      if (error.code != 'image_limit') rethrow;
+      if (mounted) notify(l.paperImageTooLarge);
+    } catch (_) {
+      if (mounted) notify(l.imagePickFailed);
     }
-    return uploads;
-  }
+  });
 
   Future<void> saveBytes(
     Uint8List bytes,
@@ -582,7 +601,9 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
         : TextSelection.collapsed(offset: originalText.length);
     String source;
     try {
-      final file = await pickIllustration();
+      final choice = await chooseImageSource(context, title: l.insertImage);
+      if (choice == null || !mounted) return;
+      final file = await pickIllustration(source: choice);
       if (file == null || !mounted) return;
       source = await prepareIllustration(file.bytes);
     } catch (_) {
@@ -1203,28 +1224,8 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
         documents.importPreset(file);
       }
     }),
-    onUploadBackground: () => action(() async {
-      final file = await pick(['png', 'jpg', 'jpeg']);
-      if (file == null) return;
-      try {
-        if (!await documents.setPaperBackground(file) || !mounted) return;
-      } on EngineFailure catch (error) {
-        if (error.code != 'image_limit') rethrow;
-        if (mounted) notify(l.paperImageTooLarge);
-        return;
-      }
-      await detectPaper();
-    }),
-    onAddBackground: () => action(() async {
-      final files = await pickMultiple(['png', 'jpg', 'jpeg']);
-      if (files.isEmpty || !mounted) return;
-      try {
-        await documents.addPaperBackgrounds(files);
-      } on EngineFailure catch (error) {
-        if (error.code != 'image_limit') rethrow;
-        if (mounted) notify(l.paperImageTooLarge);
-      }
-    }),
+    onUploadBackground: importPaper,
+    onAddBackground: () => importPaper(rotation: true),
     onRemoveBackgroundAt: (index) {
       final promotedNext = index == 0 && w.backgrounds.length > 1;
       w.removeBackgroundAt(index);
