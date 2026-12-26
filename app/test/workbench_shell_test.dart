@@ -9,8 +9,12 @@ void main() {
     VoidCallback? onLocale,
     ValueChanged<int>? onDestination,
     Widget Function(bool, double)? workspaceBuilder,
+    Locale locale = const Locale('en'),
+    Brightness brightness = Brightness.light,
+    bool showBadges = false,
   }) => MaterialApp(
-    locale: const Locale('en'),
+    locale: locale,
+    theme: ThemeData(brightness: brightness),
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     home: WorkbenchShell(
@@ -19,6 +23,8 @@ void main() {
       connected: true,
       managedBackend: false,
       locked: false,
+      guideUnread: showBadges,
+      updateAvailable: showBadges,
       onConnection: () {},
       onToggleLocale: onLocale ?? () {},
       onToggleTheme: () {},
@@ -26,6 +32,136 @@ void main() {
       informationBuilder: () => const SizedBox.expand(),
     ),
   );
+
+  for (final locale in AppLocalizations.supportedLocales) {
+    for (final width in [320.0, 900.0, 1100.0, 1600.0]) {
+      for (final brightness in Brightness.values) {
+        testWidgets('support and settings at $width in $locale $brightness', (
+          tester,
+        ) async {
+          tester.view.physicalSize = Size(width, 800);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          final destinations = <int>[];
+          final workspace = find.byKey(
+            const ValueKey('support-test-workspace'),
+          );
+          await tester.pumpWidget(
+            shell(
+              locale: locale,
+              brightness: brightness,
+              showBadges: true,
+              onDestination: destinations.add,
+              workspaceBuilder: (_, _) => const SizedBox.expand(
+                key: ValueKey('support-test-workspace'),
+              ),
+            ),
+          );
+          final originalWorkspace = tester.element(workspace);
+          final l = AppLocalizations.of(originalWorkspace)!;
+          final appBar = find.byType(AppBar);
+          final support = find.byKey(const ValueKey('open-support-author'));
+          final settings = find.byKey(const ValueKey('app-preferences'));
+          final heart = find.descendant(
+            of: support,
+            matching: find.byIcon(Icons.favorite),
+          );
+          expect(
+            tester.widget<Icon>(heart).color,
+            brightness == Brightness.dark
+                ? const Color(0xffff8db7)
+                : const Color(0xffe3397a),
+          );
+          expect(find.byTooltip(l.supportAuthor), findsOneWidget);
+          expect(find.byTooltip(l.appPreferences), findsOneWidget);
+          expect(
+            tester.getCenter(support).dx,
+            lessThan(tester.getCenter(settings).dx),
+          );
+          expect(
+            find.descendant(
+              of: settings,
+              matching: find.byIcon(Icons.settings_outlined),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(of: appBar, matching: find.text(l.appPreferences)),
+            findsNothing,
+          );
+          if (width < 900) {
+            expect(tester.widget(support), isA<IconButton>());
+            expect(
+              find.descendant(of: appBar, matching: find.byType(IconButton)),
+              findsNWidgets(2),
+            );
+            expect(find.text(l.supportAuthor), findsNothing);
+            final badge = find.descendant(
+              of: settings,
+              matching: find.byType(Badge),
+            );
+            expect(tester.widget<Badge>(badge).isLabelVisible, isTrue);
+          } else {
+            final guide = find.byKey(const ValueKey('open-guide'));
+            expect(tester.widget(support), isA<TextButton>());
+            expect(find.text(l.supportAuthor), findsOneWidget);
+            expect(
+              tester.getCenter(support).dx,
+              lessThan(tester.getCenter(guide).dx),
+            );
+            if (width >= 1100) {
+              final tendrils = find.byKey(const ValueKey('workbench-tendrils'));
+              final project = find.byKey(const ValueKey('project-source-link'));
+              if (width == 1600) {
+                expect(tester.getSize(tendrils).width, greaterThan(0));
+              }
+              expect(
+                tester.getTopLeft(tendrils).dx,
+                greaterThanOrEqualTo(tester.getTopRight(project).dx),
+              );
+              expect(
+                tester.getTopRight(tendrils).dx,
+                lessThanOrEqualTo(tester.getTopLeft(support).dx),
+              );
+            }
+            final info = find.byTooltip(l.about);
+            expect(
+              tester.getCenter(info).dx,
+              lessThan(tester.getCenter(settings).dx),
+            );
+            final badge = find.descendant(
+              of: info,
+              matching: find.byType(Badge),
+            );
+            expect(tester.widget<Badge>(badge).isLabelVisible, isTrue);
+          }
+
+          await tester.tap(support);
+          await tester.pumpAndSettle();
+          final dialog = find.byType(AlertDialog);
+          expect(
+            find.descendant(of: dialog, matching: find.text(l.supportAuthor)),
+            findsOneWidget,
+          );
+          expect(find.text(l.wechatTipHint), findsOneWidget);
+          await tester.tap(find.widgetWithText(TextButton, l.close));
+          await tester.pumpAndSettle();
+          expect(dialog, findsNothing);
+          expect(tester.element(workspace), same(originalWorkspace));
+          expect(destinations, isEmpty);
+
+          await tester.tap(settings);
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const ValueKey('app-settings-list')),
+            findsOneWidget,
+          );
+          expect(destinations, isEmpty);
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+  }
 
   for (final width in [320.0, 375.0, 1280.0]) {
     testWidgets('repository link stays accessible at $width px', (

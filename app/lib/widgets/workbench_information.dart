@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../l10n/app_localizations.dart';
 import '../services/updates/update_controller.dart';
 import 'app_update_card.dart';
+import 'support_author.dart';
 import 'workbench_chapter_heading.dart';
 
 class WorkbenchInformation extends StatelessWidget {
@@ -69,34 +70,8 @@ class WorkbenchInformation extends StatelessWidget {
                           label: Text(l.feedback),
                         ),
                         OutlinedButton.icon(
-                          onPressed: () => showDialog<void>(
-                            context: context,
-                            builder: (context) => AlertDialog(
-                              scrollable: true,
-                              title: Text(l.supportAuthor),
-                              content: SizedBox(
-                                width: 288,
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Image.asset(
-                                      'assets/support/wechat-tip.jpg',
-                                      semanticLabel: l.wechatTipCode,
-                                    ),
-                                    const SizedBox(height: 12),
-                                    Text(l.wechatTipHint),
-                                  ],
-                                ),
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(context),
-                                  child: Text(l.close),
-                                ),
-                              ],
-                            ),
-                          ),
-                          icon: const Icon(Icons.favorite_border),
+                          onPressed: () => showSupportAuthorDialog(context),
+                          icon: const SupportAuthorIcon(),
                           label: Text(l.supportAuthor),
                         ),
                       ],

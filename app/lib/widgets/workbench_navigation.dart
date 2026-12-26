@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_localizations.dart';
+import 'support_author.dart';
 import 'workbench_guide.dart';
 import 'workbench_motion.dart';
 
@@ -25,12 +26,32 @@ List<Widget> workbenchAppActions(
   required Color foreground,
   required Color unreadColor,
   required ValueChanged<int> onDestinationSelected,
+  required VoidCallback onSupportAuthor,
   required VoidCallback onPreferences,
   required VoidCallback onToggleLocale,
   required VoidCallback onToggleTheme,
 }) {
   final compact = size == WorkbenchWidth.compact;
   return [
+    if (compact)
+      IconButton(
+        key: const ValueKey('open-support-author'),
+        tooltip: l.supportAuthor,
+        onPressed: onSupportAuthor,
+        icon: const SupportAuthorIcon(),
+      )
+    else
+      Tooltip(
+        message: l.supportAuthor,
+        excludeFromSemantics: true,
+        child: TextButton.icon(
+          key: const ValueKey('open-support-author'),
+          style: TextButton.styleFrom(foregroundColor: foreground),
+          onPressed: onSupportAuthor,
+          icon: const SupportAuthorIcon(),
+          label: Text(l.supportAuthor),
+        ),
+      ),
     if (!compact) ...[
       if (size == WorkbenchWidth.expanded)
         Semantics(
@@ -67,16 +88,16 @@ List<Widget> workbenchAppActions(
     ],
     Semantics(
       hint: guideUnread && compact ? l.guideUnread : null,
-      child: TextButton.icon(
+      child: IconButton(
         key: const ValueKey('app-preferences'),
-        style: TextButton.styleFrom(foregroundColor: foreground),
+        tooltip: l.appPreferences,
+        color: foreground,
         onPressed: onPreferences,
         icon: Badge(
           isLabelVisible: compact && (updateAvailable || guideUnread),
           backgroundColor: updateAvailable ? null : unreadColor,
-          child: const Icon(Icons.tune),
+          child: const Icon(Icons.settings_outlined),
         ),
-        label: Text(l.appPreferences),
       ),
     ),
     if (size == WorkbenchWidth.expanded) ...[

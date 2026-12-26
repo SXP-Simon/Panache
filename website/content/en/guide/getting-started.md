@@ -10,6 +10,8 @@ Choose a package for your system and processor from the [downloads](https://gith
 
 On a phone, dismiss the keyboard, tap **Settings** at the bottom, then choose **Fonts**, **Layout**, **Paper** or another group from the list at the top. Export actions are in **Preview**.
 
+The gear in the top bar opens app preferences. The pink heart opens **Support Simon**. Close the dialog to continue editing.
+
 ## Importing a PDF
 
 After choosing a PDF, pick how to use it:
