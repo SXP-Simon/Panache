@@ -27,6 +27,21 @@ List<Widget> inkSettings(
       );
     },
   );
+
+  Widget strokeOffset(
+    String id,
+    String label,
+    double value,
+    ValueChanged<double> apply,
+  ) => NumericSlider(
+    label: label,
+    id: id,
+    value: value,
+    parameter: inkThicknessParameter,
+    unit: 'px',
+    onChanged: fields.edited(apply),
+  );
+
   return [
     if (onInkChanged != null)
       settingsGroup('ink', l.inkEffects, Icons.tune, [
@@ -44,25 +59,23 @@ List<Widget> inkSettings(
           thicknessAdjustments: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              NumericSlider(
-                label: l.latinThickness,
-                id: 'latin-thickness',
-                value: settings.latinThickness,
-                parameter: inkThicknessParameter,
-                unit: 'px',
-                onChanged: fields.edited(
-                  (value) => settings.latinThickness = value,
-                ),
+              strokeOffset(
+                'han-thickness',
+                l.hanThickness,
+                settings.hanThickness,
+                (value) => settings.hanThickness = value,
               ),
-              NumericSlider(
-                label: l.digitThickness,
-                id: 'digit-thickness',
-                value: settings.digitThickness,
-                parameter: inkThicknessParameter,
-                unit: 'px',
-                onChanged: fields.edited(
-                  (value) => settings.digitThickness = value,
-                ),
+              strokeOffset(
+                'latin-thickness',
+                l.latinThickness,
+                settings.latinThickness,
+                (value) => settings.latinThickness = value,
+              ),
+              strokeOffset(
+                'digit-thickness',
+                l.digitThickness,
+                settings.digitThickness,
+                (value) => settings.digitThickness = value,
               ),
               mutedHint(
                 l.scriptThicknessHint,
