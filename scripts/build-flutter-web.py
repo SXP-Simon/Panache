@@ -14,6 +14,46 @@ import uuid
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def trim_web_assets(web):
+    """Flutter copies every SDK renderer, even for a CanvasKit-only build."""
+    bootstrap = web / 'flutter_bootstrap.js'
+    if not bootstrap.is_file():
+        return
+    source = bootstrap.read_text(encoding='utf-8')
+    match = re.search(r'^_flutter\.buildConfig\s*=\s*(\{.*\});', source, re.MULTILINE)
+    if not match:
+        return
+    try:
+        config = json.loads(match[1])
+    except json.JSONDecodeError:
+        return
+    builds = config.get('builds')
+    # The SDK appends an empty fallback entry. Keep all assets on a new or mixed build.
+    if not isinstance(builds, list) or not any(builds):
+        return
+    for build in builds:
+        if build == {}:
+            continue
+        if (not isinstance(build, dict) or build.get('compileTarget') != 'dart2js'
+                or build.get('renderer') != 'canvaskit'):
+            return
+    worker = web / 'flutter_service_worker.js'
+    if worker.is_file() and 'canvaskit/' in worker.read_text(encoding='utf-8'):
+        return  # Don't invalidate an existing precache manifest.
+
+    engines = web / 'canvaskit'
+    unused = ['skwasm', 'skwasm_heavy', 'wimp']
+    if 'preferWebParagraph' not in source[match.end():]:
+        unused.append('webparagraph/canvaskit')
+    for name in unused:
+        for suffix in ('.js', '.wasm', '.js.symbols'):
+            (engines / (name + suffix)).unlink(missing_ok=True)
+    # Keep both the full and Chromium CanvasKit runtime, including offline fallback.
+    for name in ('canvaskit', 'chromium/canvaskit'):
+        (engines / (name + '.js.symbols')).unlink(missing_ok=True)
+    (web / 'prepare-text-worker.js.deps').unlink(missing_ok=True)
+
+
 def build_identity():
     try:
         revision = subprocess.check_output(
@@ -70,6 +110,7 @@ def main():
         raise RuntimeError('Flutter Web output version does not match the compiled application')
     if args.build_number and metadata.get('build_number') != args.build_number:
         raise RuntimeError('Flutter Web output build number does not match the application')
+    trim_web_assets(metadata_path.parent)
     metadata['build_id'] = identity
     metadata_path.write_text(json.dumps(metadata, ensure_ascii=False) + '\n', encoding='utf-8')
     print(f'Flutter Web: {version} / {identity}')
