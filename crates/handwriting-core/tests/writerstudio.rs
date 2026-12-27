@@ -205,3 +205,152 @@ fn scattered_strokes_are_written_in_neighbourhoods_without_reversing_or_joining(
     // A row-by-row scan would travel over 580 mm between these 32 marks.
     assert!(air < 135., "{air}");
 }
+
+#[test]
+fn tilted_bars_and_rising_flicks_follow_human_direction_while_pie_stays_down_left() {
+    use handwriting_core::writerstudio::Compensation::Full;
+    // Draw a thick segment with linearly varying radius from p0 to p1.
+    let draw_taper = |img: &mut RgbaImage, p0: (f64, f64), p1: (f64, f64), r0: f64, r1: f64| {
+        let steps = 160;
+        for s in 0..=steps {
+            let t = s as f64 / steps as f64;
+            let cx = p0.0 + (p1.0 - p0.0) * t;
+            let cy = p0.1 + (p1.1 - p0.1) * t;
+            let r = r0 + (r1 - r0) * t;
+            let ri = r.ceil() as i32 + 1;
+            for dy in -ri..=ri {
+                for dx in -ri..=ri {
+                    let dist = (dx as f64).hypot(dy as f64);
+                    if dist <= r {
+                        let px = (cx.round() as i32 + dx) as u32;
+                        let py = (cy.round() as i32 + dy) as u32;
+                        if px < img.width() && py < img.height() {
+                            img.put_pixel(px, py, Rgba([20, 30, 50, 230]));
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    // 1. Upward-slanting horizontal bars (扛肩横, 4° and 12°) must trace left-to-right.
+    let mut bars = RgbaImage::new(260, 120);
+    draw_taper(&mut bars, (20., 40.), (140., 32.), 4.2, 4.2); // ~3.8°
+    draw_taper(&mut bars, (20., 95.), (140., 70.), 4.2, 4.2); // ~11.8°
+    let (_, paths) = with_pen(&bars, 0.35, Full);
+    let paths = paths.as_array().unwrap();
+    assert!(paths.len() >= 2);
+    for stroke in paths {
+        let pts = stroke["pts"].as_array().unwrap();
+        let x0 = pts.first().unwrap()[0].as_f64().unwrap();
+        let x1 = pts.last().unwrap()[0].as_f64().unwrap();
+        assert!(x1 > x0, "tilted bar or compensation reversed: {x0} -> {x1}");
+    }
+
+    // 2. Flat tapered pie (平撇, ~12°, heavy top-right -> sharp bottom-left) stays right-to-left.
+    let mut pie = RgbaImage::new(220, 120);
+    draw_taper(&mut pie, (160., 36.), (40., 62.), 5.5, 1.0);
+    let (_, pie_paths) = with_pen(
+        &pie,
+        0.35,
+        handwriting_core::writerstudio::Compensation::Off,
+    );
+    let pie_pts = pie_paths[0]["pts"].as_array().unwrap();
+    assert!(
+        pie_pts.first().unwrap()[0].as_f64().unwrap()
+            > pie_pts.last().unwrap()[0].as_f64().unwrap(),
+        "flat tapered pie should start at top-right: {pie_pts:?}"
+    );
+
+    // 3. Slanted tapered pie (~25°, heavy top-right -> sharp bottom-left) stays right-to-left.
+    let mut slant_pie = RgbaImage::new(220, 140);
+    draw_taper(&mut slant_pie, (150., 28.), (50., 76.), 5.5, 1.0);
+    let (_, sp_paths) = with_pen(
+        &slant_pie,
+        0.35,
+        handwriting_core::writerstudio::Compensation::Off,
+    );
+    let sp_pts = sp_paths[0]["pts"].as_array().unwrap();
+    assert!(
+        sp_pts.first().unwrap()[0].as_f64().unwrap() > sp_pts.last().unwrap()[0].as_f64().unwrap(),
+        "slanted pie should start at top-right: {sp_pts:?}"
+    );
+
+    // 4. Rising flick (提画 ㇀, ~28°, heavy bottom-left -> sharp top-right) reverses left-to-right.
+    let mut ti = RgbaImage::new(220, 140);
+    draw_taper(&mut ti, (50., 80.), (150., 28.), 5.5, 1.0);
+    let (_, ti_paths) = with_pen(&ti, 0.35, handwriting_core::writerstudio::Compensation::Off);
+    let ti_pts = ti_paths[0]["pts"].as_array().unwrap();
+    assert!(
+        ti_pts.first().unwrap()[0].as_f64().unwrap() < ti_pts.last().unwrap()[0].as_f64().unwrap(),
+        "rising flick should start at bottom-left: {ti_pts:?}"
+    );
+}
+
+#[test]
+fn closed_loop_sweeps_counter_clockwise_from_eleven_oclock() {
+    let ink = RgbaImage::from_fn(80, 80, |x, y| {
+        if (18.0..=24.).contains(&(x as f32 - 40.).hypot(y as f32 - 40.)) {
+            PEN
+        } else {
+            Rgba([0; 4])
+        }
+    });
+    let data = page(&ink);
+    let pts = data["doc"]["objects"][0]["strokes"][0]["pts"]
+        .as_array()
+        .unwrap();
+    assert_eq!(pts.first(), pts.last());
+    let ring: Vec<[f64; 2]> = pts[..pts.len() - 1]
+        .iter()
+        .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+        .collect();
+    // Positive signed area in WriterStudio Y-up coordinates means counter-clockwise.
+    let area2: f64 = (0..ring.len())
+        .map(|k| {
+            let a = ring[k];
+            let b = ring[(k + 1) % ring.len()];
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum();
+    assert!(area2 > 0.0, "expected CCW loop, got area2={area2}");
+    let cx = ring.iter().map(|p| p[0]).sum::<f64>() / ring.len() as f64;
+    let cy = ring.iter().map(|p| p[1]).sum::<f64>() / ring.len() as f64;
+    assert!(
+        ring[0][0] <= cx && ring[0][1] >= cy,
+        "expected 11-o'clock entry in top-left quadrant, got {:?} vs center ({cx}, {cy})",
+        ring[0]
+    );
+}
+
+#[test]
+fn open_ring_sweeps_counter_clockwise() {
+    // Draw a ring with a small brush-lift gap near 12 o'clock (like real handwriting '0'/'o').
+    let ink = RgbaImage::from_fn(90, 90, |x, y| {
+        let dx = x as f32 - 45.;
+        let dy = y as f32 - 45.;
+        let r = dx.hypot(dy);
+        let angle = dy.atan2(dx); // -PI/2 is 12 o'clock
+        let in_gap = (angle + std::f32::consts::FRAC_PI_2).abs() < 0.16;
+        if (18.0..=23.).contains(&r) && !in_gap {
+            PEN
+        } else {
+            Rgba([0; 4])
+        }
+    });
+    let data = page(&ink);
+    let pts = data["doc"]["objects"][0]["strokes"][0]["pts"]
+        .as_array()
+        .unwrap();
+    let p: Vec<[f64; 2]> = pts
+        .iter()
+        .map(|pt| [pt[0].as_f64().unwrap(), pt[1].as_f64().unwrap()])
+        .collect();
+    let cx = p.iter().map(|pt| pt[0]).sum::<f64>() / p.len() as f64;
+    let cy = p.iter().map(|pt| pt[1]).sum::<f64>() / p.len() as f64;
+    let area2: f64 = p
+        .windows(2)
+        .map(|w| (w[0][0] - cx) * (w[1][1] - cy) - (w[1][0] - cx) * (w[0][1] - cy))
+        .sum();
+    assert!(area2 > 0.0, "expected CCW open ring, got area2={area2}");
+}

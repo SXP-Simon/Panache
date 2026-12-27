@@ -185,7 +185,7 @@ fn trace_page(
     if (native.strokes.is_empty() && native.dots.is_empty()) || ink.pixels().any(|p| p[3] > 0) {
         let mut grid = Grid::new(ink, trace_peak, faint_peak, cancel)?;
         grid.thin(cancel)?;
-        grid.paths(scale, &mut project, cancel)?;
+        grid.paths(ink, scale, &mut project, cancel)?;
         drop(grid);
         project.compensate(ink, pen, cancel)?;
     }
@@ -407,7 +407,13 @@ impl Grid {
         Err(invalid("墨块过厚，无法可靠提取单线"))
     }
 
-    fn paths(&self, scale: f64, project: &mut Project, cancel: &Cancellation) -> Result<()> {
+    fn paths(
+        &self,
+        ink: &RgbaImage,
+        scale: f64,
+        project: &mut Project,
+        cancel: &Cancellation,
+    ) -> Result<()> {
         let mut edges = vec![0u8; self.pixels.len()];
         let mut junction = vec![false; self.pixels.len()];
         for &i in &self.active {
@@ -466,6 +472,50 @@ impl Grid {
                     // WriterStudio ignores singletons. Keep each dot inside its pixel.
                     let [x, y] = xy(start);
                     pts.extend([paper([x - 0.25, y]), paper([x + 0.25, y])]);
+                } else if line.len() >= 5
+                    && line.first() == line.last()
+                    && !line.iter().any(|&idx| junction[idx])
+                {
+                    // Pure closed loop: smooth cyclically, sweep counter-clockwise,
+                    // and begin near the 11-o'clock human entry point.
+                    let mut ring: Vec<[f64; 2]> =
+                        line[..line.len() - 1].iter().map(|&idx| xy(idx)).collect();
+                    let m = ring.len();
+                    let area2: f64 = (0..m)
+                        .map(|k| {
+                            let a = ring[k];
+                            let b = ring[(k + 1) % m];
+                            a[0] * b[1] - b[0] * a[1]
+                        })
+                        .sum();
+                    if area2 > 0.0 {
+                        ring.reverse();
+                    }
+                    let smoothed: Vec<[f64; 2]> = (0..m)
+                        .map(|k| {
+                            let a = ring[(k + m - 1) % m];
+                            let b = ring[k];
+                            let c = ring[(k + 1) % m];
+                            std::array::from_fn(|j| (a[j] + 2. * b[j] + c[j]) * 0.25)
+                        })
+                        .collect();
+                    let cx = smoothed.iter().map(|p| p[0]).sum::<f64>() / m as f64;
+                    let cy = smoothed.iter().map(|p| p[1]).sum::<f64>() / m as f64;
+                    let entry = (0..m)
+                        .min_by(|&a, &b| {
+                            let sa = (smoothed[a][1] - cy) + 0.45 * (smoothed[a][0] - cx);
+                            let sb = (smoothed[b][1] - cy) + 0.45 * (smoothed[b][0] - cx);
+                            sa.total_cmp(&sb).then_with(|| a.cmp(&b))
+                        })
+                        .unwrap_or(0);
+                    let mut span = Vec::with_capacity(m + 1);
+                    for offset in 0..m {
+                        span.push(smoothed[(entry + offset) % m]);
+                    }
+                    span.push(span[0]);
+                    simplify(&span, &mut pts);
+                    pts.push(span[0]);
+                    pts.iter_mut().for_each(|p| *p = paper(*p));
                 } else {
                     let mut span = vec![xy(start)];
                     for triple in line.windows(3) {
@@ -484,6 +534,63 @@ impl Grid {
                     simplify(&span, &mut pts);
                     pts.push(xy(i));
                     pts.iter_mut().for_each(|p| *p = paper(*p));
+                    // Row-major scanning hits the right tip of upward-slanting bars
+                    // (扛肩横) and rising flicks (提画) first, and traces nearly-closed
+                    // rings clockwise. Correct them while preserving tapered pie (撇).
+                    if line.first() != line.last()
+                        && let (Some(&[x0, y0]), Some(&[x1, y1])) = (pts.first(), pts.last())
+                    {
+                        let start_junc = junction[line[0]];
+                        let end_junc = junction[*line.last().unwrap()];
+                        let arc_len: f64 = pts
+                            .windows(2)
+                            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                            .sum();
+                        let chord = (x1 - x0).hypot(y1 - y0);
+                        if !start_junc
+                            && !end_junc
+                            && pts.len() >= 6
+                            && arc_len >= 4.0 * scale
+                            && chord <= 0.18 * arc_len
+                        {
+                            let cx = pts.iter().map(|p| p[0]).sum::<f64>() / pts.len() as f64;
+                            let cy = pts.iter().map(|p| p[1]).sum::<f64>() / pts.len() as f64;
+                            let area2: f64 = pts
+                                .windows(2)
+                                .map(|w| {
+                                    (w[0][0] - cx) * (w[1][1] - cy)
+                                        - (w[1][0] - cx) * (w[0][1] - cy)
+                                })
+                                .sum();
+                            if area2 < 0.0 {
+                                pts.reverse();
+                            }
+                        } else if x1 < x0 {
+                            let adx = x0 - x1;
+                            let ady = (y0 - y1).abs();
+                            if adx.hypot(ady) >= 1.5 * scale {
+                                let q = (line.len() / 4).clamp(1, 12);
+                                let start_mass =
+                                    endpoint_ink_width(ink, self.stride, &line, q, false);
+                                let end_mass = endpoint_ink_width(ink, self.stride, &line, q, true);
+                                let mid_mass = mid_ink_width(ink, self.stride, &line);
+                                let is_tapered_pie = !start_junc
+                                    && line.len() >= 6
+                                    && start_mass > mid_mass * 1.12
+                                    && end_mass < mid_mass * 0.72
+                                    && start_mass > end_mass * 1.55;
+                                let tilted_bar = ady <= adx * 0.45 && !is_tapered_pie;
+                                let rising_flick = ady > adx * 0.45
+                                    && ady <= adx * 0.80
+                                    && !end_junc
+                                    && line.len() >= 6
+                                    && end_mass > start_mass * 1.30;
+                                if tilted_bar || rising_flick {
+                                    pts.reverse();
+                                }
+                            }
+                        }
+                    }
                 }
                 points += pts.len();
                 if points > MAX_POINTS || project.strokes.len() >= MAX_STROKES {
@@ -498,6 +605,75 @@ impl Grid {
         }
         Ok(())
     }
+}
+
+fn avg_ink_width(ink: &RgbaImage, stride: usize, line: &[usize], start: usize, end: usize) -> f64 {
+    let n = line.len();
+    if n < 2 || start >= end || end > n {
+        return 0.0;
+    }
+    let (w, h) = (ink.width() as i32, ink.height() as i32);
+    let pos = |idx: usize| ((idx % stride) as f64 - 1.0, (idx / stride) as f64 - 1.0);
+    let t0 = pos(line[start.saturating_sub(1)]);
+    let t1 = pos(line[end.min(n - 1)]);
+    let len = (t1.0 - t0.0).hypot(t1.1 - t0.1);
+    if len < 1e-6 {
+        return 0.0;
+    }
+    let (nx, ny) = (-(t1.1 - t0.1) / len, (t1.0 - t0.0) / len);
+    let alpha_at = |x: f64, y: f64| -> u8 {
+        let px = x.round() as i32;
+        let py = y.round() as i32;
+        if px >= 0 && px < w && py >= 0 && py < h {
+            ink[(px as u32, py as u32)][3]
+        } else {
+            0
+        }
+    };
+    let slice = &line[start..end];
+    let mut total = 0.0;
+    for &idx in slice {
+        let (cx, cy) = pos(idx);
+        let center_a = alpha_at(cx, cy);
+        if center_a == 0 {
+            continue;
+        }
+        let mut span = f64::from(center_a) / 255.0;
+        for sign in [-1.0_f64, 1.0] {
+            for step in 1..=32 {
+                let d = step as f64 * 0.5 * sign;
+                let a = alpha_at(cx + nx * d, cy + ny * d);
+                if a < 32 {
+                    break;
+                }
+                span += f64::from(a) / 255.0 * 0.5;
+            }
+        }
+        total += span;
+    }
+    total / slice.len() as f64
+}
+
+fn endpoint_ink_width(
+    ink: &RgbaImage,
+    stride: usize,
+    line: &[usize],
+    window: usize,
+    from_end: bool,
+) -> f64 {
+    let n = line.len();
+    if from_end {
+        avg_ink_width(ink, stride, line, n.saturating_sub(window), n)
+    } else {
+        avg_ink_width(ink, stride, line, 0, window.min(n))
+    }
+}
+
+fn mid_ink_width(ink: &RgbaImage, stride: usize, line: &[usize]) -> f64 {
+    let n = line.len();
+    let start = n / 3;
+    let end = (2 * n / 3).max(start + 1).min(n);
+    avg_ink_width(ink, stride, line, start, end)
 }
 
 // Emit all but the final vertex. Limit each Douglas–Peucker pass to 64 edges
