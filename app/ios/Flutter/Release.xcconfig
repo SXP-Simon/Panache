@@ -3,4 +3,6 @@
 // Dart looks these up through DynamicLibrary.process(). Keep both entry points
 // while letting the linker omit unreferenced members of the Rust static library.
 DEAD_CODE_STRIPPING = YES
-OTHER_LDFLAGS = $(inherited) -Wl,-u,_handwriting_bridge_call -Wl,-u,_handwriting_bridge_free "$(BUILT_PRODUCTS_DIR)/mobile-engine/libhandwriting_bridge.a" -Wl,-export_dynamic
+BRIDGE_LDFLAGS = -Wl,-u,_handwriting_bridge_call -Wl,-u,_handwriting_bridge_free "$(BUILT_PRODUCTS_DIR)/mobile-engine/libhandwriting_bridge.a"
+// Hide Rust implementation symbols without changing Swift or plugin exports.
+OTHER_LDFLAGS = $(inherited) $(BRIDGE_LDFLAGS) -Wl,-export_dynamic -Xlinker -unexported_symbols_list -Xlinker "$(SRCROOT)/Flutter/PrivateRustSymbols.txt"

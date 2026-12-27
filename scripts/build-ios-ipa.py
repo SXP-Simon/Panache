@@ -2,6 +2,7 @@
 """构建可自行签名的 Panache iOS 真机 IPA（需要 macOS 和 Xcode）。"""
 import argparse
 import filecmp
+from fnmatch import fnmatchcase
 import os
 from pathlib import Path
 import plistlib
@@ -15,6 +16,7 @@ from bundled_fonts import verify_fonts
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_ID = 'io.github.sxpsimon.handwriting'
+PRIVATE_SYMBOLS = ROOT / 'app/ios/Flutter/PrivateRustSymbols.txt'
 
 
 def build_app(version, number):
@@ -79,9 +81,17 @@ def prepare_binaries(bundle):
         if binary in expected_exports:
             subprocess.run(['xcrun', 'strip', '-x', binary], check=True)
             symbols = subprocess.check_output(['xcrun', 'nm', '-gUj', binary], text=True)
-            missing = expected_exports[binary].difference(symbols.splitlines())
+            exports = set(symbols.splitlines())
+            missing = expected_exports[binary].difference(exports)
             if missing:
                 raise ValueError(f'Missing Dart FFI exports in {binary}: {sorted(missing)}')
+            if binary == bundle / 'Runner':
+                for pattern in PRIVATE_SYMBOLS.read_text().splitlines():
+                    if any(fnmatchcase(symbol, pattern) for symbol in exports):
+                        raise ValueError(f'Unexpected Rust implementation exports: {pattern}')
+        # Flutter can emit App.framework/App with mode 0644. Keep all bundle
+        # executables runnable when the IPA is extracted by a signing tool.
+        binary.chmod(binary.stat().st_mode | 0o111)
     platform = subprocess.check_output(['xcrun', 'vtool', '-show-build', bundle / 'Runner'], text=True)
     if not re.search(r'^\s*platform\s+IOS\s*$', platform, re.MULTILINE):
         raise ValueError('Expected an iOS device executable')

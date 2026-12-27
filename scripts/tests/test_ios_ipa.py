@@ -90,8 +90,20 @@ class IosReleaseTest(unittest.TestCase):
             self.assertTrue(all(p.startswith('Payload/Runner.app/') for p in ipa.namelist()))
             self.assertFalse(any('_CodeSignature' in p for p in ipa.namelist()))
             self.assertTrue(all(f.compress_type == zipfile.ZIP_DEFLATED for f in ipa.infolist()))
-            self.assertTrue((ipa.getinfo('Payload/Runner.app/Runner').external_attr >> 16) & 0o111)
+            for name in ('Runner', 'Frameworks/App.framework/App', 'Frameworks/Flutter.framework/Flutter'):
+                self.assertTrue((ipa.getinfo(f'Payload/Runner.app/{name}').external_attr >> 16) & 0o111)
+        self.assertFalse((self.bundle / 'Frameworks/App.framework/App').stat().st_mode & 0o111)
         self.assertTrue((self.bundle / '_CodeSignature/CodeResources').exists())
+
+    @unittest.skipIf(sys.platform == 'win32', 'IPA needs Unix executable permissions')
+    def test_rejects_rust_internals_but_allows_plugin_exports(self):
+        self.exports.append('_OBJC_CLASS_$_Plugin')
+        self.package()
+        for symbol in ('__ZN15some_rust_crate17h21cb23e960feea32E', '__RNvCs1Y7DaGC1cwg_7___rustc10rust_panic'):
+            self.exports.append(symbol)
+            with self.assertRaisesRegex(ValueError, 'Rust implementation exports'):
+                self.package()
+            self.exports.pop()
 
     def test_rejects_profile_debug_files_and_stale_fonts(self):
         for path in ('embedded.mobileprovision', 'kernel_blob.bin', 'debug.symbols'):
