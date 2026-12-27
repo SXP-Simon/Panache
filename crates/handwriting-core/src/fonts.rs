@@ -76,9 +76,16 @@ impl LatinFont {
 }
 
 #[derive(Clone)]
+pub enum PrimaryFont {
+    Outline(Arc<Font>),
+    SingleLine(Arc<crate::svg_font::SingleLineSvgFont>),
+}
+
+#[derive(Clone)]
 pub struct FontBook {
     fonts: Vec<Arc<Font>>,
     coverage: HashMap<char, usize>,
+    single_line: Option<Arc<crate::svg_font::SingleLineSvgFont>>,
 }
 
 // 2026-10-15：部分手写字体把数学符号映射到空白轮廓；cmap 存在不等于实际可写。
@@ -205,14 +212,36 @@ fn rendered_characters(source: &str) -> Vec<char> {
 }
 impl FontBook {
     pub fn new(primary: &[u8], fallbacks: &[Vec<u8>]) -> Result<Self> {
-        let mut fonts = vec![Self::load(primary)?];
+        let primary = Self::load_primary(primary)?;
+        let mut fonts = Vec::with_capacity(fallbacks.len() + 1);
+        let single_line = match primary {
+            PrimaryFont::Outline(font) => {
+                fonts.push(font);
+                None
+            }
+            PrimaryFont::SingleLine(svg) => Some(svg),
+        };
         for bytes in fallbacks {
             fonts.push(Self::load(bytes)?);
+        }
+        if fonts.is_empty() {
+            // Keep `self.fonts[0]` valid for metrics, MathPen sampling, and uncovered symbols.
+            fonts.push(Arc::new(LatinFont::Handlee.load()?.clone()));
         }
         Ok(Self {
             fonts,
             coverage: HashMap::new(),
+            single_line,
         })
+    }
+    pub fn load_primary(bytes: &[u8]) -> Result<PrimaryFont> {
+        if crate::svg_font::SingleLineSvgFont::looks_like_svg_font(bytes) {
+            Ok(PrimaryFont::SingleLine(
+                crate::svg_font::SingleLineSvgFont::parse(bytes)?,
+            ))
+        } else {
+            Ok(PrimaryFont::Outline(Self::load(bytes)?))
+        }
     }
     pub fn load(bytes: &[u8]) -> Result<Arc<Font>> {
         let face = ttf_parser::Face::parse(bytes, 0)
@@ -231,10 +260,18 @@ impl FontBook {
         text: &str,
         load: impl FnMut(&str) -> Result<Option<Arc<Font>>>,
     ) -> Result<Self> {
-        Self::with_blackboard_mode(primary, text, true, load)
+        Self::with_blackboard_mode(PrimaryFont::Outline(primary), text, true, load)
     }
     pub fn with_request_fallbacks(
         primary: Arc<Font>,
+        text: &str,
+        params: &crate::Parameters,
+        load: impl FnMut(&str) -> Result<Option<Arc<Font>>>,
+    ) -> Result<Self> {
+        Self::with_primary_request_fallbacks(PrimaryFont::Outline(primary), text, params, load)
+    }
+    pub fn with_primary_request_fallbacks(
+        primary: PrimaryFont,
         text: &str,
         params: &crate::Parameters,
         load: impl FnMut(&str) -> Result<Option<Arc<Font>>>,
@@ -247,15 +284,26 @@ impl FontBook {
         )
     }
     fn with_blackboard_mode(
-        primary: Arc<Font>,
+        primary: PrimaryFont,
         text: &str,
         bmp_blackboard: bool,
         mut load: impl FnMut(&str) -> Result<Option<Arc<Font>>>,
     ) -> Result<Self> {
+        let (primary, single_line) = match primary {
+            PrimaryFont::Outline(font) => (font, None),
+            PrimaryFont::SingleLine(svg) => {
+                (Arc::new(LatinFont::Handlee.load()?.clone()), Some(svg))
+            }
+        };
         let mut missing = rendered_characters(text);
         let mut coverage = HashMap::new();
         missing.retain(|c| {
-            if visible_glyph(&primary, *c) {
+            if single_line
+                .as_ref()
+                .is_some_and(|svg| svg.glyph(*c).is_some())
+            {
+                false
+            } else if visible_glyph(&primary, *c) {
                 coverage.insert(*c, 0);
                 false
             } else {
@@ -353,6 +401,7 @@ impl FontBook {
         }
         let mut book = Self::from_fonts(primary, fallbacks);
         book.coverage = coverage;
+        book.single_line = single_line;
         Ok(book)
     }
     pub fn from_fonts(primary: Arc<Font>, fallbacks: Vec<Arc<Font>>) -> Self {
@@ -361,7 +410,14 @@ impl FontBook {
         Self {
             fonts,
             coverage: HashMap::new(),
+            single_line: None,
         }
+    }
+    pub(crate) fn single_line_glyph(&self, c: char) -> Option<&crate::svg_font::SvgGlyph> {
+        self.single_line.as_ref()?.glyph(c)
+    }
+    pub(crate) fn has_single_line(&self, c: char) -> bool {
+        self.single_line_glyph(c).is_some()
     }
     pub(crate) fn for_char(&self, c: char) -> &Font {
         if let Some(index) = self.coverage.get(&c) {

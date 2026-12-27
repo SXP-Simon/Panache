@@ -41,6 +41,65 @@ impl Glyphs<'_> {
         uses_latin: bool,
         gesture: Option<PenGesture>,
     ) -> Result<Glyph> {
+        if let Some(svg_glyph) = self.book.single_line_glyph(c) {
+            let advance = svg_glyph.advance_em * size;
+            if svg_glyph.polylines.is_empty() {
+                return Ok(Glyph::empty(advance));
+            }
+            let (mut min_px, mut min_py) = (f32::INFINITY, f32::INFINITY);
+            let (mut max_px, mut max_py) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+            for poly in &svg_glyph.polylines {
+                for &(x_em, y_em) in poly {
+                    let (px, py) = (x_em * size, y_em * size);
+                    if px.is_finite() && py.is_finite() {
+                        min_px = min_px.min(px);
+                        min_py = min_py.min(py);
+                        max_px = max_px.max(px);
+                        max_py = max_py.max(py);
+                    }
+                }
+            }
+            if !min_px.is_finite() || !min_py.is_finite() {
+                return Ok(Glyph::empty(advance));
+            }
+            let diameter = self.pen.thickness(size).max(1.1);
+            let pad = (diameter * 0.5 + 1.5).ceil();
+            let min_x = (min_px - pad).floor() as i32;
+            let min_y = (min_py - pad).floor() as i32;
+            let max_x = (max_px + pad).ceil() as i32;
+            let max_y = (max_py + pad).ceil() as i32;
+            let w = (max_x - min_x + 1).max(1) as u32;
+            let h = (max_y - min_y + 1).max(1) as u32;
+            Self::check_size(w, h)?;
+            let mut mask = GrayImage::new(w, h);
+            let mut rec = super::native::Recorder::new(self.pen.record_paths);
+            for poly in &svg_glyph.polylines {
+                if poly.len() < 2 {
+                    continue;
+                }
+                let local = |p: (f32, f32)| (p.0 * size - min_x as f32, p.1 * size - min_y as f32);
+                for pair in poly.windows(2) {
+                    super::stroke::round_segment(
+                        &mut mask,
+                        local(pair[0]),
+                        local(pair[1]),
+                        diameter,
+                        0.,
+                        false,
+                    );
+                }
+                rec.line(poly.iter().copied().map(local));
+            }
+            let glyph = Glyph {
+                native: rec.finish(),
+                mask,
+                advance,
+                left: min_x,
+                top: min_y,
+                ink: true,
+            };
+            return Ok(Self::trim(glyph));
+        }
         if self.written_calculus
             && let Some(glyph) = self.pen.calculus(c, size, gesture)?
         {

@@ -18,7 +18,7 @@ impl Glyphs<'_> {
         let mut g = self.glyph_at_size(c, size, uses_latin, 0)?;
         let slot = (index as u64) << 32;
         let (w, h) = g.mask.dimensions();
-        if !g.ink || h < 11 || w < 3 || size > 256. {
+        if !g.ink || h < 11 || w < 3 || size > 256. || self.book.has_single_line(c) {
             return Self::adjust_strokes(g, offset);
         }
         let gain = f64::from(strength) / 100. * ((f64::from(h) - 10.) / 12.).min(1.);

@@ -128,7 +128,13 @@ pub(in crate::render) fn paint_math_unit(
                     v * cos - u * sin + ink.cy + offset_y,
                 )
             },
-            [left as f32, top as f32, right as f32, bottom as f32],
+            [
+                (left as f32 - 0.5).min(p.left_margin.max(0.)),
+                (top as f32 - 0.5).min(p.top_margin.max(0.)),
+                (right as f32 + 0.5)
+                    .max(canvas.width() as f32 - 1. - p.effective_right_margin().max(0.)),
+                (bottom as f32 + 0.5).max(canvas.height() as f32 - 1. - p.bottom_margin.max(0.)),
+            ],
         ) || !rec.check_taps(ink.fill[0], |x, y| {
             let (rx, ry) = (x - offset_x - ink.cx, y - offset_y - ink.cy);
             let sx = rx * cos - ry * sin + ink.cx;

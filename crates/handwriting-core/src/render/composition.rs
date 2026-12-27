@@ -89,6 +89,7 @@ impl<'a> UnitComposer<'a> {
         let node = &unit[0];
         if p.han_variation != 0
             && let [Node::Char(c)] = unit
+            && !glyphs.book.has_single_line(*c)
         {
             glyph.vary_han(*c, node_index, p);
         }

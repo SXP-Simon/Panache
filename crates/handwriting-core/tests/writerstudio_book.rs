@@ -720,3 +720,102 @@ fn multipen_layers_pause_on_color_and_arc_subdivision() {
         assert!(line.is_ascii(), "non-ASCII: {line}");
     }
 }
+
+#[test]
+fn single_line_svg_font_emits_native_strokes_and_falls_back_for_cjk() {
+    use handwriting_core::LayoutStyle;
+    let svg_font = br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="MiniEMS" horiz-adv-x="500">
+      <font-face font-family="MiniEMS" units-per-em="1000" ascent="800" descent="-200"/>
+      <glyph unicode=" " horiz-adv-x="280"/>
+      <glyph unicode="A" horiz-adv-x="600" d="M 50 0 L 300 700 L 550 0 M 140 260 H 460"/>
+      <glyph unicode="H" horiz-adv-x="600" d="M 100 0 V 700 M 500 0 V 700 M 100 350 H 500"/>
+      <glyph unicode="O" horiz-adv-x="600" d="M 300 700 C 50 700 50 0 300 0 S 550 700 300 700 Z"/>
+      <glyph unicode="0" horiz-adv-x="580" d="M 290 700 C 70 700 70 0 290 0 S 510 700 290 700 Z"/>
+    </font>
+  </defs>
+</svg>"#;
+    let opts = json!({"width_mm":148.0,"pen_mm":0.35,"compensation":"off","mode":"hybrid"});
+    let base_p = Parameters::from_form(&form(opts)).unwrap();
+    let fonts = FontBook::new(svg_font, &[]).unwrap();
+
+    for (layout, fine_edit, latin_flow) in [
+        (LayoutStyle::Standard, false, 80),
+        (LayoutStyle::Homework, false, 80),
+        (LayoutStyle::Homework, false, 0),
+        (LayoutStyle::Homework, true, 80),
+    ] {
+        let r = RenderRequest {
+            text: "AH O0".into(),
+            params: Parameters {
+                width: Some(740),
+                height: Some(1050),
+                left_margin: 80.,
+                right_margin: 60.,
+                top_margin: 80.,
+                bottom_margin: 60.,
+                line_spacing: 36.,
+                font_size: 18., // ~2.2 mm height on A5 — would suffer skeletonization with TTF.
+                layout_style: layout,
+                latin_flow,
+                han_variation: 60,
+                fine_edit,
+                strikethrough_probability: 0.,
+                seed: 19,
+                ..base_p.clone()
+            },
+            fonts: fonts.clone(),
+            limits: Limits::default(),
+            background: None,
+            extra_backgrounds: vec![],
+        };
+        let (doc, _) = export(&r);
+        let page = &doc["metadata"]["panache"]["pages"][0];
+        let strokes = page["strokes"].as_u64().unwrap();
+        let native = page["native_strokes"].as_u64().unwrap();
+        assert!(
+            strokes >= 7,
+            "expected >=7 strokes for AH O0, got {strokes}"
+        );
+        assert_eq!(
+            native, strokes,
+            "layout={layout:?} fine_edit={fine_edit} latin_flow={latin_flow}: expected 100% native strokes, got {native}/{strokes}"
+        );
+    }
+
+    // Mix covered SVG Latin glyphs with an uncovered CJK character via TTF fallback.
+    let cjk_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let cjk_bytes = std::fs::read(&cjk_path).expect("bundled CJK fallback font");
+    let mixed_fonts = FontBook::new(svg_font, &[cjk_bytes]).unwrap();
+    let r_mixed = RenderRequest {
+        text: "A中H".into(),
+        params: Parameters {
+            width: Some(740),
+            height: Some(1050),
+            left_margin: 80.,
+            right_margin: 60.,
+            top_margin: 80.,
+            bottom_margin: 60.,
+            line_spacing: 78.,
+            font_size: 48.,
+            strikethrough_probability: 0.,
+            seed: 23,
+            ..base_p
+        },
+        fonts: mixed_fonts,
+        limits: Limits::default(),
+        background: None,
+        extra_backgrounds: vec![],
+    };
+    let (mixed_doc, _) = export(&r_mixed);
+    let mixed_page = &mixed_doc["metadata"]["panache"]["pages"][0];
+    let mixed_strokes = mixed_page["strokes"].as_u64().unwrap();
+    let mixed_native = mixed_page["native_strokes"].as_u64().unwrap();
+    assert!(
+        mixed_native > 0 && mixed_native < mixed_strokes,
+        "expected hybrid SVG native + CJK centerline strokes, got {mixed_native}/{mixed_strokes}"
+    );
+}

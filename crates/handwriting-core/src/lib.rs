@@ -17,6 +17,7 @@ mod parameters;
 pub mod pdf_page;
 pub mod photo;
 pub mod render;
+pub mod svg_font;
 pub mod text;
 pub mod writerstudio;
 pub use parameters::{LayoutStyle, Limits, MathWritingStyle, PaperPattern, Parameters};
