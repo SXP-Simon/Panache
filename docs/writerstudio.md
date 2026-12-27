@@ -32,6 +32,12 @@
 cargo run --locked -p handwriting-core --example diy_plotter_kit -- target/diy-demo
 ```
 
+运行下面的命令可生成纯矢量四分区离线硬件标定样张（`calibration.wsproj`、`calibration.svg`、`calibration.plotter.json`、`calibration-z.gcode`、`calibration.hpgl`），涵盖对角基准点 `A/B` 与正交毫米标尺、笔宽重叠量规（`0.15–0.50 mm`）、抬落笔与 `dot_dwell_ms` 短点阶梯（`4.0–0.05 mm`）以及 11 点逆时针圆/尖角/三笔「口」回差检测块，并保证四块纵向包围盒互不重叠：
+
+```sh
+cargo run --locked -p handwriting-core --example plotter_calibration_sheet -- target/cal-demo 148 210 0.35
+```
+
 ### 交给 WriterStudio 前
 
 先保存 WriterStudio 中正在做的工作。在「机器控制 → 参数 → 读取」中确认选择「使用上次使用的参数」，再通过「文件 → 打开」选择工程。Panache 不携带设备参数。WriterStudio 0.4.5 选择从文件读取参数时，可能把设备配置和写字起点换成默认值。检查时保持设备断开。

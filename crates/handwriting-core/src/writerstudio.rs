@@ -5,6 +5,8 @@ use image::RgbaImage;
 use serde::Serialize;
 use std::io::Write;
 
+mod calibration;
+pub use calibration::{CalibrationSpec, calibration_project};
 mod document;
 pub use document::{Book, Mode, Options, generate};
 mod gcode;

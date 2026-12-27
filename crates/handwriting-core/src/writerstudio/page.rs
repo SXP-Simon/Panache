@@ -91,6 +91,13 @@ pub(super) fn page_meta(
     }
 }
 
+pub(super) fn blank_meta(width_mm: f64, height_mm: f64) -> PageMeta {
+    PageMeta {
+        preset_name: preset_for(width_mm, height_mm),
+        guide: Guide::none(),
+    }
+}
+
 fn build_guide(p: &Parameters, (w, h): (u32, u32), width_mm: f64, height_mm: f64) -> Guide {
     let ruled = (p.underlined && p.paper_pattern.is_none())
         || p.background_ruled

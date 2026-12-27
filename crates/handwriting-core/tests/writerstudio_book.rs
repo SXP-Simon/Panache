@@ -957,3 +957,65 @@ fn hpgl_and_dot_dwell_export_clean_offline_commands() {
         base_out
     );
 }
+
+#[test]
+fn calibration_sheet_exports_all_five_plotter_formats() {
+    use handwriting_core::writerstudio::{
+        CalibrationSpec, GcodeConfig, HpglConfig, calibration_project,
+    };
+    let spec = CalibrationSpec::default();
+    let proj = calibration_project(spec).unwrap();
+    assert_eq!(proj.object_count(), 4);
+    assert_eq!(proj.native_strokes(), proj.stroke_count());
+
+    let mut wsproj = Vec::new();
+    proj.write(&mut wsproj).unwrap();
+    let ws_doc: Value = serde_json::from_slice(&wsproj).unwrap();
+    assert_eq!(ws_doc["doc"]["page"]["preset_name"], "A5");
+    assert_eq!(ws_doc["doc"]["objects"].as_array().unwrap().len(), 4);
+    for obj in ws_doc["doc"]["objects"].as_array().unwrap() {
+        for s in obj["strokes"].as_array().unwrap() {
+            assert_eq!(
+                s.as_object().unwrap().len(),
+                2,
+                "unexpected stroke keys: {s}"
+            );
+        }
+    }
+
+    let mut svg = Vec::new();
+    proj.write_svg(spec.pen_mm, &mut svg).unwrap();
+    let svg_text = std::str::from_utf8(&svg).unwrap();
+    assert!(svg_text.contains(r#"width="148mm" height="210mm" viewBox="0 0 148 210""#));
+
+    let mut json_buf = Vec::new();
+    proj.write_plotter_json(spec.pen_mm, &mut json_buf).unwrap();
+    let json_doc: Value = serde_json::from_slice(&json_buf).unwrap();
+    assert_eq!(json_doc["format"], "panache-plotter");
+    assert_eq!(json_doc["pages"][0]["blocks"].as_array().unwrap().len(), 4);
+    assert_eq!(json_doc["pages"][0]["pens"].as_array().unwrap().len(), 1);
+
+    let g_cfg = GcodeConfig {
+        dot_dwell_ms: 80,
+        bed_mm: Some([160.0, 220.0]),
+        ..GcodeConfig::default()
+    };
+    let mut gcode = Vec::new();
+    proj.write_gcode(spec.pen_mm, &g_cfg, &mut gcode).unwrap();
+    let g_text = std::str::from_utf8(&gcode).unwrap();
+    assert!(g_text.contains("G4 P0.08\n"));
+    assert!(g_text.is_ascii() && !g_text.contains("-0"));
+    assert!(g_text.lines().all(|l| l.len() < 72));
+
+    let h_cfg = HpglConfig {
+        velocity_cm_s: Some(15),
+        bed_mm: Some([160.0, 220.0]),
+        ..HpglConfig::default()
+    };
+    let mut hpgl = Vec::new();
+    proj.write_hpgl(&h_cfg, &mut hpgl).unwrap();
+    let h_text = std::str::from_utf8(&hpgl).unwrap();
+    assert!(h_text.starts_with("IN;\nVS15;\nSP1;\n") && h_text.ends_with("PU0,0;\nSP0;\n"));
+    assert!(h_text.is_ascii() && !h_text.contains("-0"));
+    assert!(h_text.lines().all(|l| l.len() < 72 && l.ends_with(';')));
+}
