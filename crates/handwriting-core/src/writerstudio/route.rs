@@ -187,9 +187,66 @@ fn emit_cell_recursive(
         }
 
         // 2. Semi-enclosed radicals precede top/bottom wrap so `辶`'s bottom sweep
-        // is not peeled off as a plain `bottom_base` (which would leave `D, Z` on the left).
+        // is not peeled off as a plain `bottom_base`, and lower-left `辶` runs before
+        // upper-left `广/厂` so wide core bars (e.g. `运`/`达`) are never split out.
         if cw >= 2.0 && ch >= 2.0 {
-            // 2a. Upper-left enclosure (左上包围：广/厂/尸/户) — outer frame before inner core.
+            // 2a. Lower-left enclosure (左下包围：辶/廴) — inner core before outer cradle.
+            let mut outer_ll = Vec::new();
+            let mut inner_ur = Vec::new();
+            let mut has_l_cradle = false;
+            let mut has_bottom_sweep = false;
+            let mut has_left_wing = false;
+            for b in cell {
+                let is_l_cradle = b.left <= c_left + 0.28 * cw
+                    && b.bottom >= c_top + 0.78 * ch
+                    && b.w() >= 0.58 * cw
+                    && b.h() >= 0.42 * ch
+                    && {
+                        let mut saw_upper = false;
+                        let all_left = b
+                            .indices
+                            .iter()
+                            .flat_map(|&i| &strokes[i].pts)
+                            .filter(|p| height_mm - p[1] < c_top + 0.60 * ch)
+                            .all(|p| {
+                                saw_upper = true;
+                                p[0] <= c_left + 0.40 * cw
+                            });
+                        saw_upper && all_left
+                    };
+                let is_bottom_sweep = b.left <= c_left + 0.34 * cw
+                    && b.w() >= 0.58 * cw
+                    && b.top >= c_top + 0.58 * ch
+                    && b.bottom >= c_top + 0.78 * ch;
+                // Keep tall vertical stems (e.g. `亻` in `但`) from matching `辶` wings.
+                let is_left_wing = b.right <= c_left + 0.38 * cw && b.bottom <= c_top + 0.85 * ch;
+                if is_l_cradle {
+                    has_l_cradle = true;
+                    outer_ll.push(b);
+                } else if is_bottom_sweep {
+                    has_bottom_sweep = true;
+                    outer_ll.push(b);
+                } else if is_left_wing {
+                    has_left_wing = true;
+                    outer_ll.push(b);
+                } else {
+                    inner_ur.push(b);
+                }
+            }
+            if (has_l_cradle || (has_bottom_sweep && has_left_wing))
+                && !inner_ur.is_empty()
+                && inner_ur
+                    .iter()
+                    .all(|b| b.left >= c_left + 0.20 * cw && b.bottom <= c_top + 0.90 * ch)
+            {
+                emit_cell_recursive(inner_ur, strokes, height_mm, cursor, order, depth + 1);
+                emit_cell_flat(outer_ll, strokes, cursor, order);
+                return;
+            }
+            outer_ll.extend(inner_ur);
+            cell = outer_ll;
+
+            // 2b. Upper-left enclosure (左上包围：广/厂/尸/户) — outer frame before inner core.
             let mut outer_ul = Vec::new();
             let mut inner_lr = Vec::new();
             let mut has_l_frame = false;
@@ -207,7 +264,9 @@ fn emit_cell_recursive(
                     && b.right <= c_left + 0.38 * cw
                     && b.h() >= 0.48 * ch
                     && b.bottom >= c_top + 0.70 * ch;
-                let is_top_bar = b.w() >= 0.52 * cw && b.bottom <= c_top + 0.36 * ch;
+                let is_top_bar = b.left <= c_left + 0.30 * cw
+                    && b.w() >= 0.52 * cw
+                    && b.bottom <= c_top + 0.36 * ch;
                 let is_canopy_dot = b.bottom <= c_top + 0.22 * ch && b.w() <= 0.35 * cw;
                 if is_l_frame {
                     has_l_frame = true;
@@ -236,61 +295,6 @@ fn emit_cell_recursive(
             }
             outer_ul.extend(inner_lr);
             cell = outer_ul;
-
-            // 2b. Lower-left enclosure (左下包围：辶/廴) — inner core before outer cradle.
-            let mut outer_ll = Vec::new();
-            let mut inner_ur = Vec::new();
-            let mut has_l_cradle = false;
-            let mut has_bottom_sweep = false;
-            let mut has_left_wing = false;
-            for b in cell {
-                let is_l_cradle = b.left <= c_left + 0.28 * cw
-                    && b.bottom >= c_top + 0.78 * ch
-                    && b.w() >= 0.58 * cw
-                    && b.h() >= 0.42 * ch
-                    && {
-                        let mut saw_upper = false;
-                        let all_left = b
-                            .indices
-                            .iter()
-                            .flat_map(|&i| &strokes[i].pts)
-                            .filter(|p| height_mm - p[1] < c_top + 0.60 * ch)
-                            .all(|p| {
-                                saw_upper = true;
-                                p[0] <= c_left + 0.40 * cw
-                            });
-                        saw_upper && all_left
-                    };
-                let is_bottom_sweep = b.left <= c_left + 0.34 * cw
-                    && b.w() >= 0.58 * cw
-                    && b.top >= c_top + 0.58 * ch
-                    && b.bottom >= c_top + 0.78 * ch;
-                let is_left_wing = b.right <= c_left + 0.38 * cw;
-                if is_l_cradle {
-                    has_l_cradle = true;
-                    outer_ll.push(b);
-                } else if is_bottom_sweep {
-                    has_bottom_sweep = true;
-                    outer_ll.push(b);
-                } else if is_left_wing {
-                    has_left_wing = true;
-                    outer_ll.push(b);
-                } else {
-                    inner_ur.push(b);
-                }
-            }
-            if (has_l_cradle || (has_bottom_sweep && has_left_wing))
-                && !inner_ur.is_empty()
-                && inner_ur
-                    .iter()
-                    .all(|b| b.left >= c_left + 0.20 * cw && b.bottom <= c_top + 0.90 * ch)
-            {
-                emit_cell_recursive(inner_ur, strokes, height_mm, cursor, order, depth + 1);
-                emit_cell_flat(outer_ll, strokes, cursor, order);
-                return;
-            }
-            outer_ll.extend(inner_ur);
-            cell = outer_ll;
 
             // 3. Top-canopy / bottom-base wrap around an inner core (上下包左右).
             let mut top_canopy = Vec::new();
@@ -1064,5 +1068,68 @@ mod tests {
             })
             .collect();
         assert_eq!(tags, ['O', 'O', 'O', 'I', 'I', 'I']);
+    }
+
+    #[test]
+    fn wide_core_zouzhidi_and_tall_left_radical_do_not_misclassify() {
+        let h = 40.0;
+        let mk = |pts: Vec<[f64; 2]>| Stroke {
+            pts: pts.into_iter().map(|[x, y]| [x, h - y]).collect(),
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+        };
+        // `运`/`达`-like in top-to-bottom raster scan order: straight tall zhe + wide inner top bar + bottom sweep.
+        let wide_yun = vec![
+            mk(vec![[10.2, 10.6], [11.2, 11.4]]),               // D dot
+            mk(vec![[13.0, 11.4], [17.6, 11.4]]),               // C wide top bar
+            mk(vec![[10.2, 12.6], [10.8, 16.4]]),               // Z straight tall zhe
+            mk(vec![[12.8, 13.6], [17.6, 13.6]]),               // C mid bar
+            mk(vec![[14.8, 13.6], [16.8, 16.2]]),               // C lower stroke
+            mk(vec![[10.0, 17.6], [14.0, 17.9], [18.0, 17.9]]), // S sweep
+        ];
+        let mut page_yun = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: wide_yun,
+            blocks: vec![],
+            page_meta: None,
+        };
+        page_yun.arrange(&Cancellation::default()).unwrap();
+        let tags_yun: Vec<char> = page_yun
+            .strokes
+            .iter()
+            .map(|s| if s.pts[0][0] < 11.5 { 'O' } else { 'C' })
+            .collect();
+        assert_eq!(tags_yun, ['C', 'C', 'C', 'O', 'O', 'O']);
+
+        // `但`-like: tall `亻` stem descending to bottom (`18.0`) + wide right bottom bar intruding left.
+        let dan_like = vec![
+            mk(vec![[10.6, 10.4], [10.6, 18.0]]), // L tall stem (bottom == c_bottom)
+            mk(vec![[12.2, 17.6], [18.0, 17.6]]), // R wide bottom bar (left=12.2 <= 10+0.34*8)
+            mk(vec![[13.0, 11.0], [17.2, 11.0]]), // R top bar
+            mk(vec![[13.0, 13.8], [17.2, 13.8]]), // R mid bar
+            mk(vec![[13.0, 11.0], [13.0, 15.8]]), // R left stem
+        ];
+        let mut page_dan = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: dan_like,
+            blocks: vec![],
+            page_meta: None,
+        };
+        page_dan.arrange(&Cancellation::default()).unwrap();
+        // Tall `亻` stem must NOT be deferred behind the upper-right strokes as a `辶` wing.
+        let first_is_left_stem = page_dan.strokes[0].pts[0][0] < 11.5;
+        assert!(
+            first_is_left_stem,
+            "expected tall left radical before right bottom bar, got {:?}",
+            page_dan
+                .strokes
+                .iter()
+                .map(|s| s.pts[0])
+                .collect::<Vec<_>>()
+        );
     }
 }

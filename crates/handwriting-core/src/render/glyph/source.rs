@@ -132,8 +132,10 @@ impl Glyphs<'_> {
             {
                 let letter = if c == '℃' { 'C' } else { 'F' };
                 let body = if self.book.has_single_line(letter) {
+                    // Reuse the glyph cache directly; single-line paths never erode
+                    // coverage, and keeping thinnest_script untouched avoids cache-order drift.
                     let letter_offset = (self.latin_thickness * 10.).round() as i8;
-                    self.draw_character(letter, size, true, None, letter_offset)?
+                    self.glyph_at_size(letter, size, true, letter_offset)?
                 } else {
                     let base_font = match self.latin_font {
                         Some(font) if crate::fonts::visible_glyph(font, letter) => font,

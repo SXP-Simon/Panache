@@ -128,6 +128,8 @@ pub(in crate::render) fn paint_math_unit(
                     v * cos - u * sin + ink.cy + offset_y,
                 )
             },
+            // Allow up to 1 px to cancel ceil/floor rounding on fractional margins
+            // while remaining clamped to the actual paper margins.
             [
                 p.left_margin.max(0.).max(left as f32 - 1.),
                 p.top_margin.max(0.).max(top as f32 - 1.),
