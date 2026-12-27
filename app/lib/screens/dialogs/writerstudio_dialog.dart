@@ -439,6 +439,13 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
       final page =
           preview.key.currentState?.currentPage ?? preview.project.pages.first;
       final (bytes, ext, name, savedNotice, webNotice) = switch (kind) {
+        'gcode-frame' => (
+          utf8.encode(page.toFramingGcode(penMm: preview.request.penMm)),
+          'gcode',
+          'Panache-p${page.number}-frame',
+          _l.plotFrameGcodeSaved,
+          _l.plotGcodeDownloadRequested,
+        ),
         'gcode-z' => (
           utf8.encode(page.toGcode(penMm: preview.request.penMm)),
           'gcode',
@@ -975,6 +982,15 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
                   if (_current && !settings && widget.saveExtra != null)
                     MenuAnchor(
                       menuChildren: [
+                        MenuItemButton(
+                          key: const ValueKey('plot-save-gcode-frame'),
+                          leadingIcon: const Icon(Icons.crop_free),
+                          onPressed:
+                              !_working && !_saving && _w.supportsWriterStudio
+                              ? () => unawaited(_saveExtraFormat('gcode-frame'))
+                              : null,
+                          child: Text(_l.plotSaveGcodeFrame),
+                        ),
                         MenuItemButton(
                           key: const ValueKey('plot-save-gcode-z'),
                           leadingIcon: const Icon(Icons.vertical_align_center),

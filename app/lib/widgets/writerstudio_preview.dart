@@ -206,10 +206,15 @@ class WriterStudioPreviewState extends State<WriterStudioPreview> {
     final title = count == 1
         ? l.plotSheet(page.number)
         : '${_index + 1} / $count';
+    final est = page.estimatedSeconds().round();
+    final estText = est >= 60
+        ? '${est ~/ 60}m ${(est % 60).toString().padLeft(2, '0')}s'
+        : '${est}s';
     final metrics = [
       l.plotCount(page.strokes.length),
       l.plotInkLength(_length(page.penDownMm)),
       l.plotAirLength(_length(page.penUpMm)),
+      l.plotEstTime(estText),
     ];
     final extra = page.extraStrokes;
     final native = page.nativeStrokes;

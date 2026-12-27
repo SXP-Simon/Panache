@@ -828,6 +828,15 @@ void main() {
         final l = AppLocalizations.of(t.element(_key('plot-more-formats')))!;
 
         await _tap(t, 'plot-more-formats');
+        await _tap(t, 'plot-save-gcode-frame');
+        expect(w.savedExtra.last.$1, 'gcode');
+        expect(w.savedExtra.last.$2, 'Panache-p1-frame');
+        final frameText = utf8.decode(w.savedExtra.last.$3);
+        expect(frameText, contains('; Pen-up dry-run framing rectangle'));
+        expect(frameText, isNot(contains('G1 Z')));
+        expect(find.text(l.plotFrameGcodeSaved), findsOneWidget);
+
+        await _tap(t, 'plot-more-formats');
         await _tap(t, 'plot-save-gcode-z');
         expect(w.savedExtra.last.$1, 'gcode');
         expect(w.savedExtra.last.$2, 'Panache-p1');

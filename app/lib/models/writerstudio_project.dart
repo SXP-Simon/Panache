@@ -338,6 +338,124 @@ class WriterStudioPage {
     return out.toString();
   }
 
+  /// Tight ink bounding box `[minX, minY, maxX, maxY]` in top-left mm coordinates.
+  List<double>? get inkBboxMm {
+    var minX = double.infinity;
+    var minY = double.infinity;
+    var maxX = double.negativeInfinity;
+    var maxY = double.negativeInfinity;
+    for (final line in strokes) {
+      for (var i = 0; i + 1 < line.length; i += 2) {
+        final x = line[i];
+        final y = line[i + 1];
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+    if (!minX.isFinite) return null;
+    return [_roundMm(minX), _roundMm(minY), _roundMm(maxX), _roundMm(maxY)];
+  }
+
+  /// Estimate total plotting duration in seconds under a trapezoidal velocity
+  /// profile matching Rust `Project::estimate_duration_seconds`.
+  double estimatedSeconds({bool servo = false}) {
+    const drawFeed = 1800.0;
+    const travelFeed = 3000.0;
+    const accel = 500.0;
+    final liftS = servo ? 2.0 * (0.12 + 0.02) : 2.0 * 3.0 / (600.0 / 60.0);
+    var totalS = 0.0;
+    var cx = 0.0;
+    var cy = 0.0;
+    for (final line in strokes) {
+      if (line.length < 4) continue;
+      final count = line.length ~/ 2;
+      double xAt(int i) => line[i * 2].clamp(0.0, widthMm);
+      double yAt(int i) => (heightMm - line[i * 2 + 1]).clamp(0.0, heightMm);
+      final sx = xAt(0);
+      final sy = yAt(0);
+      totalS += _segDuration(
+        math.sqrt((sx - cx) * (sx - cx) + (sy - cy) * (sy - cy)),
+        travelFeed,
+        accel,
+      ) + liftS;
+      var len = 0.0;
+      for (var i = 1; i < count; i++) {
+        final dx = xAt(i) - xAt(i - 1);
+        final dy = yAt(i) - yAt(i - 1);
+        len += math.sqrt(dx * dx + dy * dy);
+      }
+      for (var i = 1; i < count; i++) {
+        final dx = xAt(i) - xAt(i - 1);
+        final dy = yAt(i) - yAt(i - 1);
+        final d = math.sqrt(dx * dx + dy * dy);
+        var feed = drawFeed;
+        if (len < 1.0) {
+          feed *= 0.65;
+        } else if (i + 1 < count) {
+          final bx = xAt(i + 1) - xAt(i);
+          final by = yAt(i + 1) - yAt(i);
+          final la = d;
+          final lb = math.sqrt(bx * bx + by * by);
+          if (la > 1e-5 && lb > 1e-5) {
+            final cos = ((dx * bx + dy * by) / (la * lb)).clamp(-1.0, 1.0);
+            if (cos < 0.2588) {
+              feed *= (0.45 + 0.55 * ((cos + 1.0) / 1.2588)).clamp(0.45, 1.0);
+            }
+          }
+        }
+        totalS += _segDuration(d, feed, accel);
+      }
+      cx = xAt(count - 1);
+      cy = yAt(count - 1);
+    }
+    return totalS + _segDuration(math.sqrt(cx * cx + cy * cy), travelFeed, accel);
+  }
+
+  /// Export a pen-up dry-run framing rectangle around this page's ink bounds.
+  String toFramingGcode({required double penMm, bool servo = false}) {
+    if (!penMm.isFinite || penMm < 0.1 || penMm > 2.0) {
+      throw ArgumentError.value(penMm, 'penMm', 'must be between 0.1 and 2.0');
+    }
+    final top = inkBboxMm ?? const [0.0, 0.0, 0.0, 0.0];
+    final x0 = top[0].clamp(0.0, widthMm);
+    final x1 = top[2].clamp(0.0, widthMm);
+    final y0 = (heightMm - top[3]).clamp(0.0, heightMm);
+    final y1 = (heightMm - top[1]).clamp(0.0, heightMm);
+    final frameSecs = _framingSeconds(x0, y0, x1, y1);
+    final out = StringBuffer()
+      ..writeln('; Panache Offline GRBL G-code')
+      ..writeln(
+        '; Sheet: ${_gcodeMm(widthMm)} x ${_gcodeMm(heightMm)} mm, pen=${_gcodeMm(penMm)} mm',
+      )
+      ..writeln(
+        '; Lift: ${servo ? 'servo_pwm' : 'z_axis'}, mode=frame, origin=bottom_left',
+      )
+      ..writeln(
+        '; Bounds: ${_gcodeMm(x0)}..${_gcodeMm(x1)}, ${_gcodeMm(y0)}..${_gcodeMm(y1)} mm',
+      )
+      ..writeln('; Est. time: ${_fmtDuration(frameSecs)}')
+      ..writeln('; Offline only: verify origin, pen height & travel.')
+      ..writeln('G21')
+      ..writeln('G90');
+    if (servo) {
+      out
+        ..writeln('M3 S30')
+        ..writeln('G4 P0.12');
+    } else {
+      out.writeln('G0 Z3');
+    }
+    out.writeln('; Pen-up dry-run framing rectangle');
+    for (final (x, y) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]) {
+      out.writeln('G0 X${_gcodeMm(x)} Y${_gcodeMm(y)}');
+    }
+    out.writeln('G0 X0 Y0');
+    if (servo) out.writeln('M5');
+    out.writeln('M2');
+    return out.toString();
+  }
+
   /// Export this sheet as offline deterministic GRBL 1.1 G-code (bottom-left
   /// origin, Z-axis lift or SG90/MG90S servo PWM, corner slowdown, < 72 chars/line).
   String toGcode({required double penMm, bool servo = false}) {
@@ -345,14 +463,27 @@ class WriterStudioPage {
       throw ArgumentError.value(penMm, 'penMm', 'must be between 0.1 and 2.0');
     }
     const drawFeed = 1800.0;
+    final top = inkBboxMm ?? const [0.0, 0.0, 0.0, 0.0];
+    final bx0 = top[0].clamp(0.0, widthMm);
+    final bx1 = top[2].clamp(0.0, widthMm);
+    final by0 = (heightMm - top[3]).clamp(0.0, heightMm);
+    final by1 = (heightMm - top[1]).clamp(0.0, heightMm);
+    final estSecs = estimatedSeconds(servo: servo);
     final out = StringBuffer()
       ..writeln('; Panache Offline GRBL G-code')
       ..writeln(
-        '; Page $number: ${_gcodeMm(widthMm)} x ${_gcodeMm(heightMm)} mm, pen=${_gcodeMm(penMm)} mm, origin=bottom_left',
+        '; Page $number: ${_gcodeMm(widthMm)} x ${_gcodeMm(heightMm)} mm, pen=${_gcodeMm(penMm)} mm',
       )
       ..writeln(
-        '; Lift: ${servo ? 'servo_pwm' : 'z_axis'}, strokes=${strokes.length}, pen_down=${_gcodeMm(penDownMm)} mm',
+        '; Lift: ${servo ? 'servo_pwm' : 'z_axis'}, mode=plot, origin=bottom_left',
       )
+      ..writeln(
+        '; Bounds: ${_gcodeMm(bx0)}..${_gcodeMm(bx1)}, ${_gcodeMm(by0)}..${_gcodeMm(by1)} mm',
+      )
+      ..writeln(
+        '; Travel: strokes=${strokes.length}, pen_down=${_gcodeMm(penDownMm)} mm',
+      )
+      ..writeln('; Est. time: ${_fmtDuration(estSecs)}')
       ..writeln('; Offline only: verify origin, pen height & travel.')
       ..writeln('G21')
       ..writeln('G90');
@@ -509,10 +640,53 @@ class WriterStudioPage {
         'extra_strokes': extra,
         'pen_down_mm': _roundMm(penDownMm),
         'air_travel_mm': _roundMm(penUpMm),
+        'ink_bbox_mm': inkBboxMm ?? [0, 0, 0, 0],
+        'estimated_seconds': (estimatedSeconds() * 10).roundToDouble() / 10,
       },
       'blocks': blocks,
     };
   }
+}
+
+double _segDuration(double distMm, double feedMmMin, double accelMmS2) {
+  if (distMm <= 1e-6) return 0.0;
+  final v = math.max(feedMmMin / 60.0, 0.1);
+  final a = math.max(accelMmS2, 1.0);
+  final rampDist = (v * v) / a;
+  if (distMm < rampDist) return 2.0 * math.sqrt(distMm / a);
+  return (distMm / v) + (v / a);
+}
+
+double _framingSeconds(double x0, double y0, double x1, double y1) {
+  const travelFeed = 3000.0;
+  const accel = 500.0;
+  final corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)];
+  var secs = _segDuration(
+    math.sqrt(corners[0].$1 * corners[0].$1 + corners[0].$2 * corners[0].$2),
+    travelFeed,
+    accel,
+  );
+  for (var i = 1; i < corners.length; i++) {
+    final dx = corners[i].$1 - corners[i - 1].$1;
+    final dy = corners[i].$2 - corners[i - 1].$2;
+    secs += _segDuration(math.sqrt(dx * dx + dy * dy), travelFeed, accel);
+  }
+  return secs +
+      _segDuration(
+        math.sqrt(corners[4].$1 * corners[4].$1 + corners[4].$2 * corners[4].$2),
+        travelFeed,
+        accel,
+      );
+}
+
+String _fmtDuration(double seconds) {
+  final rounded = math.max(0.0, seconds).round();
+  final mins = rounded ~/ 60;
+  final secs = rounded % 60;
+  if (mins > 0) {
+    return '${mins}m ${secs.toString().padLeft(2, '0')}s (${rounded}s)';
+  }
+  return '${secs}s';
 }
 
 double _roundMm(double value) {

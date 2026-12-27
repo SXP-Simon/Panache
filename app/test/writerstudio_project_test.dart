@@ -283,12 +283,21 @@ void main() {
     final file = await WriterStudioProject.read(projectBytes(testPlot), testPlot);
     final page = file.pages.single;
     final zGcode = page.toGcode(penMm: 0.35);
+    expect(zGcode, contains('; Bounds: '));
+    expect(zGcode, contains('; Est. time: '));
     expect(zGcode, contains('G21\nG90\nG0 Z3\n'));
     expect(zGcode, contains('G0 X10 Y277\nG1 Z0 F600\n'));
     expect(zGcode, contains('G1 X13 Y273 F1800\n'));
     expect(zGcode, endsWith('G0 Z3\nG0 X0 Y0\nM2\n'));
     expect(zGcode, isNot(contains('-0')));
     expect(zGcode.split('\n').every((line) => line.length < 72), isTrue);
+
+    final frameGcode = page.toFramingGcode(penMm: 0.35);
+    expect(frameGcode, contains('; Pen-up dry-run framing rectangle'));
+    expect(frameGcode, isNot(contains('G1 Z')));
+    expect(frameGcode.split('\n').every((line) => line.length < 72), isTrue);
+    expect(page.estimatedSeconds(), greaterThan(0));
+    expect(page.inkBboxMm, isNotNull);
 
     final servoGcode = page.toGcode(penMm: 0.35, servo: true);
     expect(servoGcode, contains('M3 S30\nG4 P0.12\n'));
@@ -319,6 +328,8 @@ void main() {
     final first = pages.first as Map<String, dynamic>;
     expect(first['stats']['strokes'], 2);
     expect(first['stats']['air_travel_mm'], 3);
+    expect(first['stats']['ink_bbox_mm'], [10, 20, 20, 27]);
+    expect(first['stats']['estimated_seconds'], greaterThan(0));
     expect(first['guide']['reference_only'], isTrue);
     final block = (first['blocks'] as List).single as Map<String, dynamic>;
     expect(block['bbox_mm'], [10, 20, 20, 27]);
