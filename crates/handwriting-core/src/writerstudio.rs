@@ -695,10 +695,55 @@ impl Grid {
                     // with no forward (±45°) continuation, stop rather than hijacking one
                     // half of an untraced through-bar at a >= 90° bend.
                     let d = if line.len() >= 4 && junction[i] {
-                        let forward = [0, 1, 7]
+                        let orig_forward = [0, 1, 7]
                             .into_iter()
                             .map(|k| (direction + k) % 8)
                             .find(|&d| edges[i] & (1 << d) != 0);
+                        let forward = if let Some(d0) = orig_forward {
+                            if direction % 2 == 1 {
+                                let anchor = line[line.len().saturating_sub(6)];
+                                let [ax, ay] = xy(anchor);
+                                let [ix, iy] = xy(i);
+                                let in_vec = [ix - ax, iy - ay];
+                                let in_len = in_vec[0].hypot(in_vec[1]);
+                                let branch_cos = |cand: usize| -> f64 {
+                                    let ov = branch_vector(
+                                        &edges,
+                                        &self.steps,
+                                        &junction,
+                                        self.stride,
+                                        i,
+                                        cand,
+                                        4,
+                                    );
+                                    let out_len = ov[0].hypot(ov[1]);
+                                    if in_len <= 1e-6 || out_len <= 1e-6 {
+                                        -1.0
+                                    } else {
+                                        (in_vec[0] * ov[0] + in_vec[1] * ov[1]) / (in_len * out_len)
+                                    }
+                                };
+                                let orig_cos = branch_cos(d0);
+                                if orig_cos < 0.75 {
+                                    (0..8usize)
+                                        .filter(|&cand| {
+                                            cand != d0
+                                                && edges[i] & (1 << cand) != 0
+                                                && branch_reaches(&edges, &self.steps, i, cand, 3)
+                                        })
+                                        .map(|cand| (cand, branch_cos(cand)))
+                                        .filter(|&(_, cos)| cos >= 0.80 && cos >= orig_cos + 0.12)
+                                        .max_by(|a, b| a.1.total_cmp(&b.1))
+                                        .map_or(Some(d0), |(best, _)| Some(best))
+                                } else {
+                                    Some(d0)
+                                }
+                            } else {
+                                Some(d0)
+                            }
+                        } else {
+                            None
+                        };
                         if let Some(d) = forward {
                             d
                         } else {
@@ -862,6 +907,17 @@ impl Grid {
                             // Vertical stem traced bottom-to-top in Y-up paper space
                             // (including stems tilted slightly left).
                             pts.reverse();
+                        } else if x0 - x1 >= 0.45_f64.max(2.5 * scale)
+                            && y1 - y0 >= 0.45_f64.max(2.5 * scale)
+                            && chord >= 0.50 * arc_len
+                        {
+                            // No human non-loop stroke travels bottom-right -> top-left
+                            // (covers junction-anchored `捺` `\`, `横折` `┐`, `竖折` `└`, and `乚`).
+                            pts.reverse();
+                        } else if is_reversed_hooked_stem(&pts, start_junc, end_junc, scale) {
+                            // Hooked vertical stem (`亅`) traced from free hook tip down
+                            // through the bottom valley and up into an upper bar junction.
+                            pts.reverse();
                         } else if x1 < x0 {
                             let adx = x0 - x1;
                             let ady = (y0 - y1).abs();
@@ -920,6 +976,56 @@ fn branch_reaches(
         }
     }
     true
+}
+
+fn branch_vector(
+    edges: &[u8],
+    steps: &[isize; 8],
+    junction: &[bool],
+    stride: usize,
+    start: usize,
+    mut dir: usize,
+    depth: usize,
+) -> [f64; 2] {
+    let pt = |idx: usize| [(idx % stride) as f64, (idx / stride) as f64];
+    let p0 = pt(start);
+    let mut cur = start;
+    for step in 0..depth {
+        if edges[cur] & (1 << dir) == 0 {
+            break;
+        }
+        cur = cur.wrapping_add_signed(steps[dir]);
+        if step + 1 < depth && !junction[cur] {
+            let Some(next_dir) = [0, 1, 7, 2, 6]
+                .into_iter()
+                .map(|k| (dir + k) % 8)
+                .find(|&nd| nd != (dir + 4) % 8 && edges[cur] & (1 << nd) != 0)
+            else {
+                break;
+            };
+            dir = next_dir;
+        } else {
+            break;
+        }
+    }
+    let p1 = pt(cur);
+    [p1[0] - p0[0], p1[1] - p0[1]]
+}
+
+fn is_reversed_hooked_stem(pts: &[[f64; 2]], start_junc: bool, end_junc: bool, scale: f64) -> bool {
+    if !end_junc || start_junc || pts.len() < 3 {
+        return false;
+    }
+    let ([_, y0], [x1, y1]) = (pts[0], *pts.last().unwrap());
+    if y1 - y0 < 0.45_f64.max(3.0 * scale) {
+        return false;
+    }
+    let [vx, min_y] = pts
+        .iter()
+        .copied()
+        .min_by(|a, b| a[1].total_cmp(&b[1]))
+        .unwrap();
+    y0 - min_y >= 1.2 * scale && y1 - min_y >= 4.0 * scale && (x1 - vx).abs() <= (y1 - min_y) * 0.35
 }
 
 impl Project {
@@ -1381,5 +1487,15 @@ mod contrast_tests {
         }
         let grid = Grid::new(&ink, 255, 77, &Cancellation::default()).unwrap();
         assert_eq!(grid.active.len(), 8);
+    }
+
+    #[test]
+    fn hooked_stem_detector_skips_monotonic_rising_ti() {
+        let hooked = [[4.0, 2.2], [5.8, 0.8], [6.0, 8.2]];
+        assert!(is_reversed_hooked_stem(&hooked, false, true, 0.1));
+        assert!(!is_reversed_hooked_stem(&hooked, true, true, 0.1));
+
+        let rising_ti = [[2.0, 4.0], [4.0, 5.2], [6.0, 6.4]];
+        assert!(!is_reversed_hooked_stem(&rising_ti, false, true, 0.1));
     }
 }

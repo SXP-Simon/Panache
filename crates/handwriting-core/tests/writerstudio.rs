@@ -617,3 +617,124 @@ fn paired_width_compensation_keeps_extra_passes_next_to_parent_in_radical_order(
         ]
     );
 }
+
+#[test]
+fn junction_anchored_na_folds_and_hooked_stems_follow_human_order() {
+    use handwriting_core::writerstudio::Compensation::Off;
+    let draw_line = |img: &mut RgbaImage, p0: (f64, f64), p1: (f64, f64)| {
+        let steps = (p1.0 - p0.0).hypot(p1.1 - p0.1).ceil().max(1.0) as i32;
+        for i in 0..=steps {
+            let t = i as f64 / steps as f64;
+            let x = (p0.0 + (p1.0 - p0.0) * t).round() as u32;
+            let y = (p0.1 + (p1.1 - p0.1) * t).round() as u32;
+            if x < img.width() && y < img.height() {
+                img.put_pixel(x, y, PEN);
+            }
+        }
+    };
+    let find_stroke = |paths: &Value, pred: &dyn Fn([f64; 2], [f64; 2]) -> bool| {
+        paths
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|s| {
+                let pts = s["pts"].as_array().unwrap();
+                let a = [
+                    pts.first().unwrap()[0].as_f64().unwrap(),
+                    pts.first().unwrap()[1].as_f64().unwrap(),
+                ];
+                let b = [
+                    pts.last().unwrap()[0].as_f64().unwrap(),
+                    pts.last().unwrap()[1].as_f64().unwrap(),
+                ];
+                pred(a, b).then_some((a, b))
+            })
+            .unwrap_or_else(|| panic!("expected stroke not found in {paths}"))
+    };
+
+    // 1. `木`-like cross + `捺` (\) attached to center junction.
+    let mut na = RgbaImage::new(120, 120);
+    draw_line(&mut na, (20., 40.), (100., 40.));
+    draw_line(&mut na, (60., 16.), (60., 104.));
+    draw_line(&mut na, (60., 40.), (96., 92.));
+    let (_, na_paths) = with_pen(&na, 0.35, Off);
+    let (a, b) = find_stroke(&na_paths, &|a, b| {
+        (b[0] - a[0]).abs() > 2.0 && (b[1] - a[1]).abs() > 3.0
+    });
+    assert!(
+        b[0] > a[0] && b[1] < a[1],
+        "捺 traced backwards: {a:?} -> {b:?}"
+    );
+
+    // 2. `区`-like overhanging top bar + `竖折` (└).
+    let mut shuzhe = RgbaImage::new(120, 120);
+    draw_line(&mut shuzhe, (16., 24.), (104., 24.));
+    draw_line(&mut shuzhe, (28., 24.), (28., 88.));
+    draw_line(&mut shuzhe, (28., 88.), (96., 88.));
+    let (_, sz_paths) = with_pen(&shuzhe, 0.35, Off);
+    let (a, b) = find_stroke(&sz_paths, &|a, b| {
+        (b[0] - a[0]).abs() > 4.0 && (b[1] - a[1]).abs() > 4.0
+    });
+    assert!(
+        b[0] > a[0] && b[1] < a[1],
+        "竖折 traced backwards: {a:?} -> {b:?}"
+    );
+
+    // 3. `日`-like overhanging left stem + `横折` (┐).
+    let mut hengzhe = RgbaImage::new(120, 120);
+    draw_line(&mut hengzhe, (26., 18.), (26., 102.));
+    draw_line(&mut hengzhe, (26., 32.), (88., 32.));
+    draw_line(&mut hengzhe, (88., 32.), (88., 92.));
+    let (_, hz_paths) = with_pen(&hengzhe, 0.35, Off);
+    let (a, b) = find_stroke(&hz_paths, &|a, b| {
+        (b[0] - a[0]).abs() > 4.0 && (b[1] - a[1]).abs() > 4.0
+    });
+    assert!(
+        b[0] > a[0] && b[1] < a[1],
+        "横折 traced backwards: {a:?} -> {b:?}"
+    );
+
+    // 4. `丁`-like top bar + `竖钩` (亅) with pronounced hook valley.
+    let mut gou = RgbaImage::new(120, 120);
+    draw_line(&mut gou, (18., 26.), (102., 26.));
+    draw_line(&mut gou, (64., 26.), (64., 96.));
+    draw_line(&mut gou, (64., 96.), (46., 82.));
+    let (_, gou_paths) = with_pen(&gou, 0.35, Off);
+    let (a, b) = find_stroke(&gou_paths, &|a, b| (b[1] - a[1]).abs() > 4.0);
+    assert!(
+        a[1] > b[1],
+        "竖钩 traced upward from hook tip: {a:?} -> {b:?}"
+    );
+
+    // 5. `扌`-like 3 px vertical stem + thicker rising `提画` (㇀) creating an acute
+    // junction neck jog: the stem must continue straight through and the rising flick
+    // must keep left-to-right upward human direction.
+    let mut ti = RgbaImage::new(120, 120);
+    for dx in -1i32..=1 {
+        draw_line(&mut ti, (62. + dx as f64, 16.), (62. + dx as f64, 104.));
+    }
+    for i in 0..=60 {
+        let t = i as f64 / 60.0;
+        let cx = 20.0 + 44.0 * t;
+        let cy = 72.0 - 20.0 * t;
+        let r = 1.2 + 2.2 * t;
+        let ri = r.ceil() as i32;
+        for dy in -ri..=ri {
+            for dx in -ri..=ri {
+                if (dx as f64).hypot(dy as f64) <= r {
+                    ti.put_pixel(
+                        (cx.round() as i32 + dx) as u32,
+                        (cy.round() as i32 + dy) as u32,
+                        PEN,
+                    );
+                }
+            }
+        }
+    }
+    let (_, ti_paths) = with_pen(&ti, 0.35, Off);
+    let (a, b) = find_stroke(&ti_paths, &|a, b| (b[0] - a[0]).abs() > 2.5);
+    assert!(
+        b[0] > a[0] && b[1] > a[1],
+        "提画 reversed: {a:?} -> {b:?}; all={ti_paths}"
+    );
+}
