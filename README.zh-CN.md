@@ -16,8 +16,8 @@
 | --- | --- |
 | Windows x64、Apple 芯片 Mac、Linux x64 | [下载桌面版](https://github.com/SXP-Simon/Panache/releases/latest)，离线可用，随附本地 MCP |
 | Arch Linux x86_64 | 通过 AUR 安装和更新社区维护的 [`panache-app`](https://aur.archlinux.org/packages/panache-app)。使用 yay 时运行 `yay -S panache-app`，再从应用菜单启动 Panache。 |
-| Android（arm64-v8a、x86_64） | [下载 APK](https://github.com/SXP-Simon/Panache/releases/latest)，离线可用 |
-| iOS | 需从源码构建，见[客户端说明](app/README.md) |
+| Android（arm64-v8a、x86_64） | [下载 `.apk`](https://github.com/SXP-Simon/Panache/releases/latest)，离线可用。`.apk.gz` 仅供应用内更新使用 |
+| iOS / iPadOS 15+ | 如[发布页](https://github.com/SXP-Simon/Panache/releases)提供 `ios-unsigned.ipa`，请用自己的 Apple 账户[签名后安装](docs/ios.zh-CN.md) |
 | 网页版 | [用 Docker 自行部署](https://heliannuits.me/Panache/self-hosting/docker/) |
 
 ## 写在你拍的纸上

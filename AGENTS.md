@@ -77,6 +77,6 @@ python3 scripts/build-flutter-web.py
 - Rust 原生构建需要目标平台工具链；不能假设当前机器产物能在其它 CPU 架构运行。
 - 桌面 sidecar 只绑定 loopback，使用随机访问令牌，父进程持有 stdin，EOF 时退出。保留来源校验和令牌验证。
 - macOS sidecar 在 Xcode 构建阶段嵌入并签名；分发包使用 ad-hoc 签名，尚无 Developer ID 签名或公证。
-- Android/iOS 的 Gradle/Xcode 调用 `scripts/build-mobile-engine.py` 编译 Rust FFI 库；Android 正式发布签名仍需配置。
+- Android/iOS 的 Gradle/Xcode 调用 `scripts/build-mobile-engine.py` 编译 Rust FFI 库；Android 正式 APK 与对应的更新传输包共用同一份签名结果。iOS 通过 `scripts/build-ios-ipa.py` 生成未签名的 arm64 真机 IPA，安装前由用户签名。
 - Windows 构建与日志涉及中文时使用 UTF-8，保留 CI 的 `PYTHONUTF8` / `PYTHONIOENCODING`。
 - 保留算法 `NOTICE` 和 `licenses/`，字体分发遵守各字体许可。

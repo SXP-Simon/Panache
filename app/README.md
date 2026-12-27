@@ -82,10 +82,16 @@ flutter build apk --release --target-platform android-arm64,android-x64
 flutter build appbundle --release --target-platform android-arm64,android-x64
 # iOS 15+：本地检查编译，生成未签名 .app
 flutter build ios --release --no-codesign
-# 发布 IPA 需配置 Apple 签名后使用 flutter build ipa
 ```
 
-本地 Android release 构建在缺少密钥时会回退到 debug 签名。CI 使用发布密钥为正式 APK 签名，见[发布说明](../docs/release.md)。iOS 的未签名 `.app` 不能直接安装到真机。Android 不支持 armv7；iOS 真机为 arm64，模拟器支持 arm64/x86_64。
+本地 Android release 构建在缺少密钥时会回退到 debug 签名。CI 使用发布密钥为正式 APK 签名，见[发布说明](../docs/release.md)。手动安装请选择对应架构的 `.apk`，`.apk.gz` 仅供[应用内更新](../docs/app-updates.md)使用。Android 不支持 armv7。
+
+iOS 真机为 arm64，模拟器支持 arm64/x86_64。在装有 Xcode、CocoaPods 和上述工具链的 Mac 上，从仓库根目录运行以下命令可生成真机用的未签名 IPA。安装前请先[用个人 Apple 账户签名](../docs/ios.zh-CN.md)。
+
+```bash
+(cd app/updater && dart pub get)
+python3 scripts/build-ios-ipa.py --version "$(cat VERSION)" --build-number 1 --output target/Panache-ios-unsigned.ipa
+```
 
 阻塞 FFI 调用运行在 Dart background isolate，生成运行在 Rust worker thread；参数、状态和私有目录路径通过 JSON 传递，PNG/PDF/ZIP 从文件读取。字体由本地 `handwriting_assets` package 复用 `assets/font_assets/`，避免重复维护；首次启动将内置字体提取到应用缓存目录，草稿继续保存在 preferences；生成结果是可清理的缓存，需主动保存导出。单次只执行一个生成任务，最多保留 8 个任务结果。热重启会先取消原生任务并清理旧缓存；应用进入 paused 状态请求协作取消，恢复后可重新生成。
 
@@ -102,7 +108,7 @@ flutter drive --driver=test_driver/workflow.dart --target=integration_test/edito
 flutter test test/mobile_api_test.dart --dart-define=MOBILE_ENGINE_LIBRARY=<仓库绝对路径>/target/release/libhandwriting_bridge.dylib
 ```
 
-移动构建与模拟器集成测试 CI 见 `.github/workflows/flutter_mobile.yml`，在相关路径的 `main` 推送和 pull request 时执行，也可手动触发。Android 在 x86_64 模拟器运行随包引擎测试，iOS 在 macOS runner 的 iPhone 模拟器运行同一集成测试。系统文件选择和保存使用现有 Flutter 插件；需要真机检查系统授权、分享/保存目标和后台切换。
+移动端 CI 见 `.github/workflows/flutter_mobile.yml`，Android 在 x86_64 模拟器运行随包引擎测试。移动端 CI 和发布工作流共用 `.github/workflows/build_ios.yml`，在 macOS 上构建并校验 iOS 真机 IPA。系统文件选择和保存使用现有 Flutter 插件，需要真机检查系统授权、分享/保存目标和后台切换。
 
 ## 验证
 
