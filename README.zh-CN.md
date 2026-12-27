@@ -6,7 +6,7 @@
 
 | 浅色 | 深色 |
 | --- | --- |
-| [![浅色模式下的鸢尾、青瓷和珊瑚玫瑰工作台](docs/assets/images/panache-themes-light-d13d5ad454b9.webp)](docs/assets/images/panache-themes-light-d13d5ad454b9.webp) | [![深色模式下相同的三套主题和手稿](docs/assets/images/panache-themes-dark-138a044cb61a.webp)](docs/assets/images/panache-themes-dark-138a044cb61a.webp) |
+| [![浅色模式下的鸢尾、青瓷和珊瑚玫瑰工作台](docs/assets/images/panache-themes-light-5f537dba71a4.webp)](docs/assets/images/panache-themes-light-5f537dba71a4.webp) | [![深色模式下相同的三套主题和手稿](docs/assets/images/panache-themes-dark-ff76054b9ae5.webp)](docs/assets/images/panache-themes-dark-ff76054b9ae5.webp) |
 
 新艺术运动风格的工作台，鸢尾、青瓷和珊瑚玫瑰三套配色，深浅色均可切换。桌面左侧可以直接切换字体、排版、纸张、笔迹等工具，右侧随时预览纸上效果。手机上点「参数」也能找到相同的分组。
 
