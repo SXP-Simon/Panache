@@ -207,22 +207,25 @@ pub fn calibration_project(spec: CalibrationSpec) -> Result<Project> {
     let b4_start = strokes.len();
     let b4_top = top - usable_h * 0.78;
     let b4_bot = bot;
+    let b4_h = b4_top - b4_bot;
     let b4_mid = 0.5 * (b4_top + b4_bot);
-    let max_r = ((b4_top - b4_bot) * 0.36).clamp(1.5, 4.0);
-    let radii = [1.0_f64.min(max_r * 0.3), 2.0_f64.min(max_r * 0.6), max_r];
-    let mut cx = margin + usable_w * 0.08;
+    let max_r = (b4_h * 0.34).min(usable_w * 0.055).clamp(1.2, 4.0);
+    let radii = [1.0_f64.min(max_r * 0.25), 2.0_f64.min(max_r * 0.55), max_r];
+    let circle_gap = usable_w * 0.025;
+    let mut cx = margin + usable_w * 0.02;
     for r in radii {
+        cx += r;
         push_ccw_circle_11(&mut strokes, cx, b4_mid, r, 24);
-        cx += r * 2.0 + usable_w * 0.07;
+        cx += r + circle_gap;
     }
-    let leg = ((b4_top - b4_bot) * 0.62).clamp(4.5, 11.0);
+    let leg = (b4_h * 0.62).min(usable_w * 0.075).clamp(3.6, 11.0);
     for (k, &deg) in [90.0_f64, 60.0, 30.0].iter().enumerate() {
         let apex_x = margin + usable_w * (0.42 + k as f64 * 0.12);
         push_chevron(&mut strokes, apex_x, b4_mid - leg * 0.42, leg, deg);
     }
     // 3-stroke human `口` square (left vert down, top+right connected, bottom left->right).
-    let sq = ((b4_top - b4_bot) * 0.45).clamp(4.0, 5.5);
-    let sx = margin + usable_w * 0.76;
+    let sq = (b4_h * 0.45).min(usable_w * 0.09).clamp(3.2, 5.5);
+    let sx = margin + usable_w * 0.74;
     let sy = b4_mid - sq * 0.5;
     push_stroke(&mut strokes, &[[sx, sy + sq], [sx, sy]]);
     push_stroke(
@@ -252,6 +255,9 @@ mod tests {
         for (w, h, preset) in [
             (148.0, 210.0, Some("A5")),
             (80.0, 80.0, None),
+            (80.0, 1000.0, None),
+            (100.0, 148.0, Some("明信片 100×148")),
+            (1000.0, 80.0, None),
             (1000.0, 1000.0, None),
         ] {
             let proj = calibration_project(CalibrationSpec {
@@ -267,11 +273,13 @@ mod tests {
 
             let mut offset = 0usize;
             let mut ranges = Vec::new();
-            for &count in &proj.blocks {
+            let mut b4_slice: &[Stroke] = &[];
+            for (bi, &count) in proj.blocks.iter().enumerate() {
                 assert!(count > 0);
                 let mut min_y = f64::INFINITY;
                 let mut max_y = f64::NEG_INFINITY;
-                for s in &proj.strokes[offset..offset + count] {
+                let slice = &proj.strokes[offset..offset + count];
+                for s in slice {
                     for &[x, y] in &s.pts {
                         assert!(
                             (0.0..=proj.width_mm).contains(&x),
@@ -285,6 +293,9 @@ mod tests {
                         max_y = max_y.max(y);
                     }
                 }
+                if bi == 3 {
+                    b4_slice = slice;
+                }
                 ranges.push((min_y, max_y));
                 offset += count;
             }
@@ -294,6 +305,34 @@ mod tests {
                 assert!(
                     pair[0].0 > pair[1].1,
                     "{w}x{h}: calibration bands overlapped: {:?} vs {:?}",
+                    pair[0],
+                    pair[1]
+                );
+            }
+            // Block 4 contains: 3 circles (0..3), 3 chevrons (3..6), 3-stroke `口` (6..9), fiducial B (9..11).
+            assert_eq!(b4_slice.len(), 11);
+            let x_span = |slice: &[Stroke]| {
+                slice
+                    .iter()
+                    .flat_map(|s| s.pts.iter().map(|p| p[0]))
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+                        (lo.min(x), hi.max(x))
+                    })
+            };
+            let b4_spans = [
+                x_span(&b4_slice[0..1]),
+                x_span(&b4_slice[1..2]),
+                x_span(&b4_slice[2..3]),
+                x_span(&b4_slice[3..4]),
+                x_span(&b4_slice[4..5]),
+                x_span(&b4_slice[5..6]),
+                x_span(&b4_slice[6..9]),
+                x_span(&b4_slice[9..11]),
+            ];
+            for pair in b4_spans.windows(2) {
+                assert!(
+                    pair[0].1 < pair[1].0,
+                    "{w}x{h}: Block 4 horizontal overlap: {:?} vs {:?}",
                     pair[0],
                     pair[1]
                 );

@@ -22,8 +22,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         height_mm: parse(3, 210.0)?,
         pen_mm: parse(4, 0.35)?,
     };
-    fs::create_dir_all(&dir)?;
     let proj = calibration_project(spec)?;
+    fs::create_dir_all(&dir)?;
 
     proj.write(fs::File::create(dir.join("calibration.wsproj"))?)?;
     proj.write_svg(spec.pen_mm, fs::File::create(dir.join("calibration.svg"))?)?;
