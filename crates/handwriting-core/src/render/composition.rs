@@ -56,7 +56,12 @@ impl<'a> UnitComposer<'a> {
         {
             let run = self.letters.next(*c, node_index, p.seed);
             let letter = glyphs.write_letter(*c, size, node_index, run, p.latin_flow)?;
-            (letter.compact(size), None, None)
+            let letter = if glyphs.book.uses_single_line(*c) {
+                letter.keep_single_line_bearings(size)
+            } else {
+                letter.compact(size)
+            };
+            (letter, None, None)
         } else if glyph::flow::enabled(p)
             && unit.len() > 1
             && unit.iter().all(|node| matches!(node, Node::Char(_)))

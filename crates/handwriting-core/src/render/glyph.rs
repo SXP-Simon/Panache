@@ -58,6 +58,23 @@ impl Glyph {
         };
         self
     }
+    pub(super) fn keep_single_line_bearings(mut self, size: f32) -> Self {
+        if !self.ink {
+            self.left = 0;
+            if !self.advance.is_finite() || self.advance <= 0. {
+                self.advance = (size * 0.25).round().max(1.);
+            }
+            return self;
+        }
+        if self.left < 0 {
+            let shift = (-self.left) as f32;
+            self.left = 0;
+            self.advance += shift;
+        }
+        let min_gap = (size * 0.05).round().max(1.);
+        self.advance = self.advance.max(self.right() as f32 + min_gap);
+        self
+    }
     pub(super) fn step(&self, unit: &[Node], p: &Parameters, extra: f32, compound: bool) -> f32 {
         if (p.first_line_indent || p.monospaced) && matches!(unit, [Node::Char('\u{3000}')]) {
             p.font_size
@@ -551,8 +568,14 @@ impl<'a> Glyphs<'a> {
         } else {
             self.node(node, size)?
         };
-        if matches!(node, Node::Char(_)) && !super::units::keeps_grid_cell(nodes) {
-            glyph = glyph.compact(size);
+        if let Node::Char(c) = node
+            && !super::units::keeps_grid_cell(nodes)
+        {
+            glyph = if self.book.uses_single_line(*c) {
+                glyph.keep_single_line_bearings(size)
+            } else {
+                glyph.compact(size)
+            };
         }
         Ok((glyph, offset))
     }

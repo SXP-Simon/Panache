@@ -259,10 +259,14 @@ impl Glyphs<'_> {
                 } else {
                     self.node_at(node, size, depth + 1)?
                 };
-                if matches!(node, Node::Char(_))
+                if let Node::Char(c) = node
                     && !super::super::units::keeps_grid_cell(std::slice::from_ref(node))
                 {
-                    glyph = glyph.compact(size);
+                    glyph = if self.book.uses_single_line(*c) {
+                        glyph.keep_single_line_bearings(size)
+                    } else {
+                        glyph.compact(size)
+                    };
                 }
                 let clamp_tall = self.written_fine30
                     && matches!(
@@ -327,10 +331,14 @@ impl Glyphs<'_> {
                 }
                 _ => self.node_at(node, size, 1)?,
             };
-            if matches!(node, Node::Char(_))
+            if let Node::Char(c) = node
                 && !super::super::units::keeps_grid_cell(std::slice::from_ref(node))
             {
-                glyph = glyph.compact(size);
+                glyph = if self.book.uses_single_line(*c) {
+                    glyph.keep_single_line_bearings(size)
+                } else {
+                    glyph.compact(size)
+                };
             }
             let at = x.round() as i32;
             child_bytes = child_bytes.saturating_add(glyph.mask.len());
@@ -360,7 +368,12 @@ impl Glyphs<'_> {
             let Node::Char(c) = *node else {
                 continue;
             };
-            let g = self.glyph(c, size)?.compact(size);
+            let g = self.glyph(c, size)?;
+            let g = if self.book.uses_single_line(c) {
+                g.keep_single_line_bearings(size)
+            } else {
+                g.compact(size)
+            };
             prime_bytes = prime_bytes.saturating_add(g.mask.len());
             if prime_bytes > 16_000_000 {
                 return Err(Error::new("invalid_layout", "数学子结构超过内存预算"));

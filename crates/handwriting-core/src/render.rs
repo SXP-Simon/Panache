@@ -280,12 +280,24 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>> Pages<'_,
             if self.fine_layout != fine_edit::LayoutVersion::Fine2 && u.is_grid_table {
                 self.table_edge.resize(self.canvas.width() as usize, 0);
             }
+            let mut single_line_text_params;
+            let unit_params = if self.is_single_line && u.is_text {
+                single_line_text_params = self.p.clone();
+                single_line_text_params.perturb_x_sigma = self
+                    .p
+                    .perturb_x_sigma
+                    .min((self.p.font_size * 0.015).max(0.25));
+                single_line_text_params.perturb_theta_sigma = self.p.perturb_theta_sigma.min(0.018);
+                &single_line_text_params
+            } else {
+                self.p
+            };
             if self.p.fine_edit {
                 for tile in fine::capture(
                     u,
                     origin,
                     anchor.round() as i32,
-                    self.p,
+                    unit_params,
                     self.fine_layout.legacy_mask(),
                     self.cancel,
                 )? {
@@ -327,7 +339,7 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>> Pages<'_,
                             &mut []
                         },
                     },
-                    self.p,
+                    unit_params,
                     &mut self.rng,
                     self.cancel,
                 )?;
@@ -915,12 +927,26 @@ fn render_planes(
                     .round()
                     .clamp(-usable_height * 0.25, usable_height * 0.25)
                     as i32;
+                let single_line_char = glyphs.book.is_single_line()
+                    && matches!(unit, [Node::Char(c)] if !c.is_whitespace() && glyphs.book.uses_single_line(*c));
                 let extra = if p.grid_layout && keeps_grid_cell(unit) {
                     0.
                 } else {
-                    normal(&mut pages.rng, p.word_spacing_sigma)
+                    let ws_sigma = if single_line_char {
+                        p.word_spacing_sigma.min((p.font_size * 0.015).max(0.2))
+                    } else {
+                        p.word_spacing_sigma
+                    };
+                    normal(&mut pages.rng, ws_sigma)
                 };
-                let advance = g.step(unit, p, extra, compound);
+                let mut advance = g.step(unit, p, extra, compound);
+                if single_line_char && cell.is_none() && (!p.grid_layout || !keeps_grid_cell(unit))
+                {
+                    let min_step =
+                        (g.right() as f32 + (p.font_size * 0.04).max(1.) + p.word_spacing.min(0.))
+                            .max(1.);
+                    advance = advance.max(min_step);
+                }
                 pages.x = x + advance;
                 if let Some(children) = flow_parts
                     && g.mask.dimensions() == unscaled_dims

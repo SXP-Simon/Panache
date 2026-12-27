@@ -1488,3 +1488,171 @@ fn custom_svg_glyphs_override_mathpen_and_synthetic_fallbacks() {
     assert_eq!(page["strokes"].as_u64().unwrap(), 4);
     assert_eq!(page["native_strokes"].as_u64().unwrap(), 4);
 }
+
+#[test]
+fn single_line_svg_preserves_sidebearings_and_prevents_narrow_glyph_collisions() {
+    let svg = br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="MiniEMSBearings" horiz-adv-x="560">
+      <font-face font-family="MiniEMSBearings" units-per-em="1000" ascent="800" descent="-200"/>
+      <glyph unicode=" " horiz-adv-x="280"/>
+      <glyph unicode="A" horiz-adv-x="600" d="M 50 0 L 300 700 L 550 0 M 140 260 H 460"/>
+      <glyph unicode="C" horiz-adv-x="560" d="M 500 600 C 120 740 80 -20 500 100"/>
+      <glyph unicode="H" horiz-adv-x="600" d="M 100 0 V 700 M 500 0 V 700 M 100 350 H 500"/>
+      <glyph unicode="I" horiz-adv-x="260" d="M 130 0 V 700"/>
+      <glyph unicode="a" horiz-adv-x="520" d="M 420 420 C 120 500 80 0 420 80 M 420 420 V 0"/>
+      <glyph unicode="e" horiz-adv-x="500" d="M 80 240 H 440 C 440 540 80 540 80 240 C 80 -20 380 -40 440 80"/>
+      <glyph unicode="f" horiz-adv-x="360" d="M 320 680 C 200 760 150 640 150 0 M 60 440 H 280"/>
+      <glyph unicode="i" horiz-adv-x="260" d="M 130 420 V 0 M 130 580 L 130 620"/>
+      <glyph unicode="l" horiz-adv-x="260" d="M 130 0 V 720"/>
+      <glyph unicode="n" horiz-adv-x="520" d="M 100 420 V 0 M 100 320 C 200 500 420 460 420 260 V 0"/>
+      <glyph unicode="v" horiz-adv-x="480" d="M 60 420 L 240 0 L 420 420"/>
+      <glyph unicode="1" horiz-adv-x="440" d="M 220 0 V 700 L 120 580"/>
+      <glyph unicode="2" horiz-adv-x="540" d="M 100 560 C 180 760 480 700 440 440 L 100 0 H 480"/>
+    </font>
+  </defs>
+</svg>"#;
+    let opts = json!({"width_mm":148.0,"pen_mm":0.35,"compensation":"off","mode":"hybrid"});
+    let base_p = Parameters::from_form(&form(opts)).unwrap();
+    let mm_per_px = 148.0_f64 / 740.0_f64;
+
+    let count_strokes = |ch: char, font_size: f32| -> usize {
+        let r = RenderRequest {
+            text: ch.to_string(),
+            params: Parameters {
+                width: Some(740),
+                height: Some(300),
+                left_margin: 40.,
+                right_margin: 40.,
+                top_margin: 40.,
+                bottom_margin: 40.,
+                line_spacing: 60.,
+                font_size,
+                latin_flow: 0,
+                strikethrough_probability: 0.,
+                seed: 1,
+                ..base_p.clone()
+            },
+            fonts: FontBook::new(svg, &[]).unwrap(),
+            limits: Limits::default(),
+            background: None,
+            extra_backgrounds: vec![],
+        };
+        let (doc, _) = export(&r);
+        doc["metadata"]["panache"]["pages"][0]["strokes"]
+            .as_u64()
+            .unwrap() as usize
+    };
+
+    for &font_size in &[32.0_f32, 42.0_f32] {
+        let counts: std::collections::HashMap<char, usize> = [
+            '1', '2', 'C', 'a', 'f', 'é', 'n', 'ï', 'v', 'e', 'I', 'l', '!', ':',
+        ]
+        .into_iter()
+        .map(|c| (c, count_strokes(c, font_size)))
+        .collect();
+        for &(seed, latin_flow, fine_edit) in &[
+            (1_u64, 0_u8, false),
+            (7, 42, false),
+            (42, 42, false),
+            (42, 0, true),
+        ] {
+            for word in ["1122", "Café", "naïve", "Il!:"] {
+                let r = RenderRequest {
+                    text: word.into(),
+                    params: Parameters {
+                        width: Some(740),
+                        height: Some(300),
+                        left_margin: 60.,
+                        right_margin: 60.,
+                        top_margin: 60.,
+                        bottom_margin: 60.,
+                        line_spacing: 60.,
+                        font_size,
+                        perturb_x_sigma: 3.0,
+                        word_spacing_sigma: 2.0,
+                        perturb_theta_sigma: 0.05,
+                        latin_flow,
+                        fine_edit,
+                        strikethrough_probability: 0.,
+                        seed,
+                        ..base_p.clone()
+                    },
+                    fonts: FontBook::new(svg, &[]).unwrap(),
+                    limits: Limits::default(),
+                    background: None,
+                    extra_backgrounds: vec![],
+                };
+                let (doc, _) = export(&r);
+                let page_meta = &doc["metadata"]["panache"]["pages"][0];
+                let total = page_meta["strokes"].as_u64().unwrap();
+                assert_eq!(
+                    page_meta["native_strokes"].as_u64().unwrap(),
+                    total,
+                    "word={word} size={font_size} seed={seed} flow={latin_flow} fine={fine_edit}"
+                );
+                let strokes: Vec<[f64; 2]> = doc["doc"]["objects"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .flat_map(|o| o["strokes"].as_array().unwrap())
+                    .map(|s| {
+                        let pts = s["pts"].as_array().unwrap();
+                        let min_x = pts
+                            .iter()
+                            .map(|p| p[0].as_f64().unwrap())
+                            .fold(f64::INFINITY, f64::min);
+                        let max_x = pts
+                            .iter()
+                            .map(|p| p[0].as_f64().unwrap())
+                            .fold(f64::NEG_INFINITY, f64::max);
+                        [min_x, max_x]
+                    })
+                    .collect();
+                let chars: Vec<char> = word.chars().collect();
+                let expected: usize = chars.iter().map(|c| counts[c]).sum();
+                assert_eq!(
+                    strokes.len(),
+                    expected,
+                    "stroke count mismatch for {word} size={font_size}"
+                );
+                let mut offset = 0;
+                let mut boxes = Vec::with_capacity(chars.len());
+                for ch in &chars {
+                    let n = counts[ch];
+                    let min_x = strokes[offset..offset + n]
+                        .iter()
+                        .map(|b| b[0])
+                        .fold(f64::INFINITY, f64::min);
+                    let max_x = strokes[offset..offset + n]
+                        .iter()
+                        .map(|b| b[1])
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    boxes.push([min_x, max_x]);
+                    offset += n;
+                }
+                for (pair_idx, w) in boxes.windows(2).enumerate() {
+                    assert!(
+                        w[1][0] > w[0][1],
+                        "glyph collision in '{word}' between '{}' ({:?}) and '{}' ({:?}) at size={font_size} seed={seed} flow={latin_flow} fine={fine_edit}",
+                        chars[pair_idx],
+                        w[0],
+                        chars[pair_idx + 1],
+                        w[1]
+                    );
+                }
+                if word == "1122" {
+                    let c0 = 0.5 * (boxes[0][0] + boxes[0][1]);
+                    let c1 = 0.5 * (boxes[1][0] + boxes[1][1]);
+                    let pitch_mm = c1 - c0;
+                    let min_pitch_mm = 0.36 * f64::from(font_size) * mm_per_px;
+                    assert!(
+                        pitch_mm >= min_pitch_mm,
+                        "expected '1' pitch >= {min_pitch_mm:.3} mm from horiz-adv-x=440, got {pitch_mm:.3} mm"
+                    );
+                }
+            }
+        }
+    }
+}
