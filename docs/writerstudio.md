@@ -38,6 +38,23 @@ cargo run --locked -p handwriting-core --example diy_plotter_kit -- target/diy-d
 cargo run --locked -p handwriting-core --example plotter_calibration_sheet -- target/cal-demo 148 210 0.35
 ```
 
+### 无头 UNIX 管道命令行前端（`panache-plot`）
+
+需要把 Panache 直接嵌入 Python / Node 脚本、`vpype` 管线或自动化流程而不启动 GUI / HTTP 守护进程时，可运行零额外依赖的 `panache-plot` 二进制（默认从 `stdin` 读取 Markdown/LaTeX、向 `stdout` 输出无杂讯结果，`--stats` 仅写入 `stderr`）：
+
+```sh
+cargo build --locked -p handwriting-core --bin panache-plot
+# 免字体直出四分区硬件标定页 G-code
+./target/debug/panache-plot --calibration --format gcode -o cal.gcode
+# stdin -> stdout 管道：SVG 1.1 单线主字库 + 中文回退 -> 分层 SVG / 舵机 G-code
+printf '实验公式：$E = mc^2$\n' | ./target/debug/panache-plot \
+  --font path/to/EMS.svg --fallback-font assets/font_assets/霞鹜文楷.ttf \
+  --format svg --svg-grouping by-kind > out.svg
+./target/debug/panache-plot --help
+```
+
+支持 `--format json|gcode|frame-gcode|hpgl|svg|wsproj`、`--max-segment-mm`、`--lift z|servo`、`--servo-dialect`、`--merge-gap-mm`、`--dot-dwell-ms`、`--pause-on-color`、`--bed-mm W,H` 与 `--velocity-cm-s` 等参数。全程离线运行，不连接任何串口或 USB 硬件。
+
 ### 交给 WriterStudio 前
 
 先保存 WriterStudio 中正在做的工作。在「机器控制 → 参数 → 读取」中确认选择「使用上次使用的参数」，再通过「文件 → 打开」选择工程。Panache 不携带设备参数。WriterStudio 0.4.5 选择从文件读取参数时，可能把设备配置和写字起点换成默认值。检查时保持设备断开。
