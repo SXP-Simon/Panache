@@ -9,13 +9,15 @@ mod document;
 pub use document::{Book, Mode, Options, generate};
 mod gcode;
 pub use gcode::{
-    GcodeConfig, GcodeMode, GcodeOrigin, PenLift, PlotterFormat, ServoDialect, TwoPointAlign,
+    GcodeConfig, GcodeMode, GcodeOrigin, MultiPenMode, PenLift, PlotterFormat, ServoDialect,
+    TwoPointAlign,
 };
 mod junction;
 mod page;
 mod plotter_json;
 mod route;
 mod svg;
+pub use svg::SvgGrouping;
 mod weight;
 pub use weight::{Compensation, Pen};
 
@@ -55,6 +57,8 @@ struct Stroke {
     kind: Kind,
     #[serde(skip)]
     pressure: Vec<u8>,
+    #[serde(skip)]
+    color: [u8; 3],
     pts: Vec<[f64; 2]>,
     closed: bool,
 }
@@ -154,25 +158,47 @@ impl Project {
         document::single(self, writer)
     }
 
-    /// Export geometry as a 1:1 physical-millimetre single-line SVG.
+    /// Export geometry as a 1:1 physical-millimetre single-line SVG (`SvgGrouping::Blocks`).
     pub fn write_svg(&self, pen_mm: f64, writer: impl Write) -> Result<()> {
+        self.write_svg_with_grouping(pen_mm, SvgGrouping::Blocks, writer)
+    }
+
+    /// Export geometry as a 1:1 physical-millimetre single-line SVG grouped by block,
+    /// ink color, or stroke kind (Inkscape/AxiDraw/`vpype` compatible layers).
+    pub fn write_svg_with_grouping(
+        &self,
+        pen_mm: f64,
+        grouping: SvgGrouping,
+        writer: impl Write,
+    ) -> Result<()> {
         Pen {
             diameter_mm: pen_mm,
             ..Pen::default()
         }
         .validate()?;
-        svg::write_svg(self, pen_mm, writer)
+        svg::write_svg_with_grouping(self, pen_mm, grouping, writer)
             .map_err(|e| Error::new("storage_failed", e.to_string()))
     }
 
     /// Export open `panache-plotter` v1 trajectory JSON with top-left mm coordinates and sampled pressure.
     pub fn write_plotter_json(&self, pen_mm: f64, writer: impl Write) -> Result<()> {
+        self.write_plotter_json_with_max_segment(pen_mm, None, writer)
+    }
+
+    /// Export open `panache-plotter` v1 trajectory JSON with optional uniform arc-length subdivision.
+    pub fn write_plotter_json_with_max_segment(
+        &self,
+        pen_mm: f64,
+        max_segment_mm: Option<f64>,
+        writer: impl Write,
+    ) -> Result<()> {
         Pen {
             diameter_mm: pen_mm,
             ..Pen::default()
         }
         .validate()?;
-        plotter_json::write_single(self, pen_mm, writer)
+        plotter_json::validate_max_segment(max_segment_mm)?;
+        plotter_json::write_single(self, pen_mm, max_segment_mm, writer)
     }
 
     /// Export offline deterministic GRBL/Marlin G-code for Z-axis or servo lift.
@@ -282,7 +308,7 @@ fn trace_page(
             height_mm - (f64::from(y) + 0.5) * scale,
         ]
     };
-    for path in native.strokes {
+    for (idx, path) in native.strokes.into_iter().enumerate() {
         cancel.check()?;
         let Some(&(x, y)) = path.first() else {
             continue;
@@ -301,19 +327,28 @@ fn trace_page(
         if points > MAX_POINTS || project.strokes.len() >= MAX_STROKES {
             return Err(over_limit("单页笔路过多，请减小文稿或改用中心线模式"));
         }
+        let color = native.stroke_colors.get(idx).copied().unwrap_or([0, 0, 0]);
         project.strokes.push(Stroke {
             pts,
             closed: false,
             kind: Kind::Native,
             pressure: Vec::new(),
+            color,
         });
     }
-    for dot in native.dots {
+    for (idx, dot) in native.dots.into_iter().enumerate() {
         cancel.check()?;
         if project.strokes.len() >= MAX_STROKES {
             return Err(over_limit("单页笔路过多，请减小文稿或改用中心线模式"));
         }
-        let stroke = junction::fill(dot.map(to_mm), pen.diameter_mm, MAX_POINTS - points, cancel)?;
+        let color = native.dot_colors.get(idx).copied().unwrap_or([0, 0, 0]);
+        let stroke = junction::fill(
+            dot.map(to_mm),
+            pen.diameter_mm,
+            MAX_POINTS - points,
+            color,
+            cancel,
+        )?;
         points += stroke.pts.len();
         project.strokes.push(stroke);
     }
@@ -614,11 +649,13 @@ impl Grid {
             if points > MAX_POINTS || project.strokes.len() >= MAX_STROKES {
                 return Err(over_limit("单页笔路过多，请减小稿件或分开导出"));
             }
+            let color = sample_stroke_color(ink, &pts, scale, project.height_mm);
             project.strokes.push(Stroke {
                 pts,
                 closed: false,
                 kind: Kind::Centerline,
                 pressure: Vec::new(),
+                color,
             });
             Ok(())
         };
@@ -974,6 +1011,33 @@ fn decompose_rect_box(ring: &[[f64; 2]], area2: f64, scale: f64) -> Option<[Vec<
     let mut bottom_bar = slice_cw(br, bl);
     bottom_bar.reverse();
     Some([left_vert, top_right, bottom_bar])
+}
+
+fn sample_stroke_color(ink: &RgbaImage, pts: &[[f64; 2]], scale: f64, height_mm: f64) -> [u8; 3] {
+    let (w, h) = (ink.width() as i32, ink.height() as i32);
+    let mut best_a = 0u8;
+    let mut best_rgb = [0u8, 0, 0];
+    let mut sample = |x_mm: f64, y_mm: f64| {
+        let px = (x_mm / scale).round() as i32;
+        let py = ((height_mm - y_mm) / scale).round() as i32;
+        if (0..w).contains(&px) && (0..h).contains(&py) {
+            let p = ink[(px as u32, py as u32)];
+            if p[3] > best_a {
+                best_a = p[3];
+                best_rgb = [p[0], p[1], p[2]];
+            }
+        }
+    };
+    for p in pts {
+        sample(p[0], p[1]);
+    }
+    for pair in pts.windows(2) {
+        sample(
+            0.5 * (pair[0][0] + pair[1][0]),
+            0.5 * (pair[0][1] + pair[1][1]),
+        );
+    }
+    best_rgb
 }
 
 fn avg_ink_width(ink: &RgbaImage, stride: usize, line: &[usize], start: usize, end: usize) -> f64 {

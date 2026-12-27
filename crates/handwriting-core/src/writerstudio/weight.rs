@@ -197,6 +197,7 @@ impl Project {
                                 closed: false,
                                 kind: super::Kind::Extra,
                                 pressure: Vec::new(),
+                                color: stroke.color,
                             });
                         }
                         span.clear();

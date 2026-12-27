@@ -331,7 +331,8 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>> Pages<'_,
                     self.cancel,
                 )?;
                 if let Some(ink) = native {
-                    self.paths.append(*ink)?;
+                    let fill = self.original_ink.fill;
+                    self.paths.append(*ink, [fill[0], fill[1], fill[2]])?;
                 }
             } else {
                 if let Some(motion) = u.motion {

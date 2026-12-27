@@ -1,13 +1,29 @@
 //! Open, vendor-neutral trajectory JSON format (`panache-plotter` v1) with
 //! top-left millimetre coordinates, precomputed ruling guides, layout blocks,
-//! and per-vertex sampled ink pressure (`0.0..=1.0`).
-use super::{Book, Kind, Project, round_mm};
+//! per-vertex sampled ink pressure (`0.0..=1.0`), per-stroke pen colors, and
+//! optional uniform arc-length subdivision for SCARA/BrachioGraph kinematics.
+use super::{Book, Kind, Project, invalid, round_mm};
 use crate::{Cancellation, Error, Result};
 use serde::Serialize;
 use std::io::{self, Write};
 
 fn round_pressure(v: u8) -> f64 {
     ((f64::from(v) / 255.0) * 1000.0).round() / 1000.0
+}
+
+fn hex_color([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+pub(super) fn validate_max_segment(max_segment_mm: Option<f64>) -> Result<()> {
+    if let Some(m) = max_segment_mm
+        && (!m.is_finite() || !(0.1..=50.0).contains(&m))
+    {
+        return Err(invalid(
+            "弧长细分步长 max_segment_mm 须在 0.1 到 50 mm 之间",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -18,10 +34,19 @@ struct PlotterFile<'a> {
     origin: &'static str,
     pen_mm: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
+    max_segment_mm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     mode: Option<super::Mode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     compensation: Option<super::Compensation>,
     pages: Vec<PlotterPage<'a>>,
+}
+
+#[derive(Serialize)]
+struct PlotterPen {
+    index: usize,
+    color: String,
+    strokes: usize,
 }
 
 #[derive(Serialize)]
@@ -33,6 +58,7 @@ struct PlotterPage<'a> {
     preset_name: Option<&'static str>,
     guide: PlotterGuide,
     stats: PlotterStats,
+    pens: Vec<PlotterPen>,
     blocks: Vec<PlotterBlock<'a>>,
 }
 
@@ -71,6 +97,8 @@ struct PlotterBlock<'a> {
 #[derive(Serialize)]
 struct PlotterStroke<'a> {
     kind: &'static str,
+    color: String,
+    pen_index: usize,
     pts: Vec<[f64; 2]>,
     pressure: Vec<f64>,
     #[serde(skip)]
@@ -120,7 +148,49 @@ fn build_guide(project: &Project) -> PlotterGuide {
     }
 }
 
-fn build_page(project: &Project, page_number: usize) -> PlotterPage<'_> {
+fn subdivide_stroke(
+    raw_pts: Vec<[f64; 2]>,
+    raw_press: Vec<f64>,
+    max_segment_mm: Option<f64>,
+) -> (Vec<[f64; 2]>, Vec<f64>) {
+    let Some(step) = max_segment_mm else {
+        return (raw_pts, raw_press);
+    };
+    if raw_pts.len() < 2 {
+        return (raw_pts, raw_press);
+    }
+    let mut pts = Vec::with_capacity(raw_pts.len());
+    let mut press = Vec::with_capacity(raw_press.len());
+    pts.push(raw_pts[0]);
+    press.push(raw_press[0]);
+    for i in 0..raw_pts.len() - 1 {
+        let a = raw_pts[i];
+        let b = raw_pts[i + 1];
+        let pa = raw_press[i];
+        let pb = raw_press[i + 1];
+        let dist = (b[0] - a[0]).hypot(b[1] - a[1]);
+        if dist > step {
+            let n = (dist / step).ceil() as usize;
+            for k in 1..n {
+                let t = k as f64 / n as f64;
+                pts.push([
+                    round_mm(a[0] + (b[0] - a[0]) * t),
+                    round_mm(a[1] + (b[1] - a[1]) * t),
+                ]);
+                press.push(((pa + (pb - pa) * t) * 1000.0).round() / 1000.0);
+            }
+        }
+        pts.push(b);
+        press.push(pb);
+    }
+    (pts, press)
+}
+
+fn build_page(
+    project: &Project,
+    page_number: usize,
+    max_segment_mm: Option<f64>,
+) -> PlotterPage<'_> {
     let slices: Vec<&[super::Stroke]> = if project.blocks.len() <= 1 {
         if project.strokes.is_empty() {
             vec![]
@@ -140,6 +210,7 @@ fn build_page(project: &Project, page_number: usize) -> PlotterPage<'_> {
         parts
     };
     let single = slices.len() == 1;
+    let mut pens: Vec<([u8; 3], usize)> = Vec::new();
     let mut blocks = Vec::with_capacity(slices.len());
     for (idx, slice) in slices.into_iter().enumerate() {
         let (mut min_x, mut min_y, mut max_x, mut max_y) = (
@@ -150,7 +221,7 @@ fn build_page(project: &Project, page_number: usize) -> PlotterPage<'_> {
         );
         let mut strokes = Vec::with_capacity(slice.len());
         for s in slice {
-            let pts: Vec<[f64; 2]> = s
+            let raw_pts: Vec<[f64; 2]> = s
                 .pts
                 .iter()
                 .map(|&[x, y]| {
@@ -163,13 +234,24 @@ fn build_page(project: &Project, page_number: usize) -> PlotterPage<'_> {
                     [xt, yt]
                 })
                 .collect();
-            let pressure: Vec<f64> = if s.pressure.len() == pts.len() {
+            let raw_press: Vec<f64> = if s.pressure.len() == raw_pts.len() {
                 s.pressure.iter().copied().map(round_pressure).collect()
             } else {
-                vec![0.9; pts.len()]
+                vec![0.9; raw_pts.len()]
             };
+            let (pts, pressure) = subdivide_stroke(raw_pts, raw_press, max_segment_mm);
+            let pen_pos = pens
+                .iter()
+                .position(|(c, _)| *c == s.color)
+                .unwrap_or_else(|| {
+                    pens.push((s.color, 0));
+                    pens.len() - 1
+                });
+            pens[pen_pos].1 += 1;
             strokes.push(PlotterStroke {
                 kind: kind_name(s.kind),
+                color: hex_color(s.color),
+                pen_index: pen_pos + 1,
                 pts,
                 pressure,
                 _marker: std::marker::PhantomData,
@@ -195,6 +277,15 @@ fn build_page(project: &Project, page_number: usize) -> PlotterPage<'_> {
             strokes,
         });
     }
+    let pen_summaries = pens
+        .into_iter()
+        .enumerate()
+        .map(|(i, (c, count))| PlotterPen {
+            index: i + 1,
+            color: hex_color(c),
+            strokes: count,
+        })
+        .collect();
     let native_strokes = project.native_strokes();
     let extra_strokes = project.extra_strokes();
     let total = project.stroke_count();
@@ -220,32 +311,45 @@ fn build_page(project: &Project, page_number: usize) -> PlotterPage<'_> {
             ink_bbox_mm,
             estimated_seconds: est_secs,
         },
+        pens: pen_summaries,
         blocks,
     }
 }
 
-pub(super) fn write_single(project: &Project, pen_mm: f64, writer: impl Write) -> Result<()> {
+pub(super) fn write_single(
+    project: &Project,
+    pen_mm: f64,
+    max_segment_mm: Option<f64>,
+    writer: impl Write,
+) -> Result<()> {
     let payload = PlotterFile {
         format: "panache-plotter",
         version: 1,
         units: "mm",
         origin: "top_left",
         pen_mm: round_mm(pen_mm),
+        max_segment_mm: max_segment_mm.map(round_mm),
         mode: None,
         compensation: None,
-        pages: vec![build_page(project, 1)],
+        pages: vec![build_page(project, 1, max_segment_mm)],
     };
     serde_json::to_writer(writer, &payload).map_err(|e| Error::new("storage_failed", e.to_string()))
 }
 
-pub(super) fn write_book(book: &Book, writer: impl Write, cancel: &Cancellation) -> Result<()> {
+pub(super) fn write_book(
+    book: &Book,
+    max_segment_mm: Option<f64>,
+    writer: impl Write,
+    cancel: &Cancellation,
+) -> Result<()> {
     cancel.check()?;
+    validate_max_segment(max_segment_mm)?;
     let options = book.options;
     let pages = book
         .pages
         .iter()
         .enumerate()
-        .map(|(i, p)| build_page(p, options.page.unwrap_or(i + 1)))
+        .map(|(i, p)| build_page(p, options.page.unwrap_or(i + 1), max_segment_mm))
         .collect();
     let payload = PlotterFile {
         format: "panache-plotter",
@@ -253,6 +357,7 @@ pub(super) fn write_book(book: &Book, writer: impl Write, cancel: &Cancellation)
         units: "mm",
         origin: "top_left",
         pen_mm: round_mm(options.pen_mm),
+        max_segment_mm: max_segment_mm.map(round_mm),
         mode: Some(options.mode),
         compensation: Some(options.compensation),
         pages,

@@ -8,6 +8,7 @@ pub(super) fn fill(
     [[x, y], u, v]: [[f64; 2]; 3],
     pen: f64,
     remaining: usize,
+    color: [u8; 3],
     cancel: &Cancellation,
 ) -> Result<Stroke> {
     let (a, b) = (u[0] - x, u[1] - y);
@@ -50,6 +51,7 @@ pub(super) fn fill(
         closed: false,
         kind: Kind::Native,
         pressure: Vec::new(),
+        color,
     })
 }
 
@@ -61,7 +63,7 @@ mod tests {
     fn dense_fills_obey_the_page_point_budget_and_stay_in_their_ellipse() {
         let cancel = Cancellation::default();
         let ellipse = [[8., 9.], [8., 12.], [6., 9.]];
-        let stroke = fill(ellipse, 0.1, 100_000, &cancel).unwrap();
+        let stroke = fill(ellipse, 0.1, 100_000, [0, 0, 0], &cancel).unwrap();
         assert_eq!(stroke.pts[0], ellipse[0]);
         assert!(
             stroke
@@ -69,7 +71,7 @@ mod tests {
                 .iter()
                 .all(|&[x, y]| { ((x - 8.) / 2.).powi(2) + ((y - 9.) / 3.).powi(2) <= 1. })
         );
-        let err = fill(ellipse, 0.1, stroke.pts.len() - 1, &cancel)
+        let err = fill(ellipse, 0.1, stroke.pts.len() - 1, [0, 0, 0], &cancel)
             .err()
             .expect("budget must be checked before allocating rings");
         assert_eq!(err.code, "writerstudio_limit");

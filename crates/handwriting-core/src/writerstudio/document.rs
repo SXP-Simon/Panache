@@ -332,10 +332,21 @@ impl Book {
         })
     }
 
-    /// Export one page as a 1:1 physical-millimetre single-line SVG.
+    /// Export one page as a 1:1 physical-millimetre single-line SVG (`SvgGrouping::Blocks`).
     pub fn write_svg(
         &self,
         page_index: usize,
+        writer: impl Write,
+        cancel: &Cancellation,
+    ) -> Result<()> {
+        self.write_svg_with_grouping(page_index, super::SvgGrouping::Blocks, writer, cancel)
+    }
+
+    /// Export one page as a 1:1 physical-millimetre SVG grouped by block, color, or stroke kind.
+    pub fn write_svg_with_grouping(
+        &self,
+        page_index: usize,
+        grouping: super::SvgGrouping,
         writer: impl Write,
         cancel: &Cancellation,
     ) -> Result<()> {
@@ -349,8 +360,9 @@ impl Book {
             remaining: MAX_FILE,
             cancel,
         });
-        let result = super::svg::write_svg(page, self.options.pen_mm, &mut output)
-            .and_then(|_| output.flush());
+        let result =
+            super::svg::write_svg_with_grouping(page, self.options.pen_mm, grouping, &mut output)
+                .and_then(|_| output.flush());
         cancel.check()?;
         result.map_err(|e| match e.kind() {
             io::ErrorKind::FileTooLarge => super::over_limit(&e.to_string()),
@@ -360,7 +372,17 @@ impl Book {
 
     /// Export all pages in this book as open `panache-plotter` v1 trajectory JSON.
     pub fn write_plotter_json(&self, writer: impl Write, cancel: &Cancellation) -> Result<()> {
-        super::plotter_json::write_book(self, writer, cancel)
+        self.write_plotter_json_with_max_segment(None, writer, cancel)
+    }
+
+    /// Export all pages as `panache-plotter` v1 JSON with optional uniform arc-length subdivision.
+    pub fn write_plotter_json_with_max_segment(
+        &self,
+        max_segment_mm: Option<f64>,
+        writer: impl Write,
+        cancel: &Cancellation,
+    ) -> Result<()> {
+        super::plotter_json::write_book(self, max_segment_mm, writer, cancel)
     }
 
     /// Export one page as offline deterministic GRBL 1.1 G-code.

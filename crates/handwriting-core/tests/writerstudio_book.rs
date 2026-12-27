@@ -602,3 +602,121 @@ fn framing_alignment_dialects_and_bed_bounds_work_offline() {
     };
     assert!(bad_marlin.validate().is_err());
 }
+
+#[test]
+fn multipen_layers_pause_on_color_and_arc_subdivision() {
+    use handwriting_core::fine_edit::{self, Adjustment, Adjustments};
+    use writerstudio::{GcodeConfig, MultiPenMode, SvgGrouping};
+
+    let mut r = request(Some(1));
+    r.text = "AB\n⟦ 甲 | 乙 ; ── ; 1 | 2 ⟧".into();
+    r.params.fine_edit = true;
+    r.params.ink_layers = true;
+    r.params.hand_drawn_tables = true;
+    r.params.fill = [20, 30, 50, 255];
+    r.params.writerstudio.as_mut().unwrap().mode = writerstudio::Mode::Hybrid;
+    let cancel = Cancellation::default();
+    let (key, boxes) = fine_edit::inspect_page(&r, 1, &cancel).unwrap();
+    let red = |id: u32| -> Adjustment {
+        serde_json::from_value(json!({
+            "id": id,
+            "dx": 0,
+            "dy": 0,
+            "scale": 100,
+            "angle": 0,
+            "opacity": 100,
+            "color": [200, 35, 45]
+        }))
+        .unwrap()
+    };
+    let mut edits = vec![red(boxes[0].id)];
+    if let Some(tbl) = boxes.iter().find(|b| b.is_grid_table) {
+        edits.push(red(tbl.id));
+    }
+    r.params.fine_edits = Some(Adjustments { key, glyphs: edits });
+    let opts = r.params.writerstudio.unwrap();
+    let book = writerstudio::generate(&r, opts, &cancel, |_| Ok(())).unwrap();
+
+    // 1. .wsproj strokes must NEVER leak color or pen_index (doc.page.guide legitimately has `color`).
+    let mut wsproj = Vec::new();
+    book.write(&mut wsproj, &cancel).unwrap();
+    let wsproj_doc: Value = serde_json::from_slice(&wsproj).unwrap();
+    for obj in wsproj_doc["doc"]["objects"].as_array().unwrap() {
+        for s in obj["strokes"].as_array().unwrap() {
+            assert!(s.get("color").is_none(), "stroke leaked color: {s}");
+            assert!(s.get("pen_index").is_none(), "stroke leaked pen_index: {s}");
+        }
+    }
+
+    // 2. Default SVG stays plain Blocks; ByColor & ByKind emit Inkscape/AxiDraw layers.
+    let mut default_svg = Vec::new();
+    book.write_svg(0, &mut default_svg, &cancel).unwrap();
+    assert!(
+        !std::str::from_utf8(&default_svg)
+            .unwrap()
+            .contains("inkscape:groupmode")
+    );
+    let mut color_svg = Vec::new();
+    book.write_svg_with_grouping(0, SvgGrouping::ByColor, &mut color_svg, &cancel)
+        .unwrap();
+    let color_svg_text = std::str::from_utf8(&color_svg).unwrap();
+    assert!(color_svg_text.contains("xmlns:inkscape="));
+    assert!(color_svg_text.contains(r#"inkscape:groupmode="layer""#));
+    assert!(color_svg_text.contains("#c8232d"));
+    assert!(color_svg_text.contains("#141e32"));
+
+    let mut kind_svg = Vec::new();
+    book.write_svg_with_grouping(0, SvgGrouping::ByKind, &mut kind_svg, &cancel)
+        .unwrap();
+    let kind_svg_text = std::str::from_utf8(&kind_svg).unwrap();
+    assert!(kind_svg_text.contains("-native\""));
+    assert!(kind_svg_text.contains("-centerline\""));
+
+    // 3. Plotter JSON reports pens summary and subdivides segments <= max_segment_mm.
+    let mut json_bytes = Vec::new();
+    book.write_plotter_json_with_max_segment(Some(0.8), &mut json_bytes, &cancel)
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&json_bytes).unwrap();
+    let page = &doc["pages"][0];
+    let pens = page["pens"].as_array().unwrap();
+    assert_eq!(pens.len(), 2, "expected 2 pen colors: {pens:?}");
+    for blk in page["blocks"].as_array().unwrap() {
+        for s in blk["strokes"].as_array().unwrap() {
+            let pts = s["pts"].as_array().unwrap();
+            let press = s["pressure"].as_array().unwrap();
+            assert_eq!(pts.len(), press.len());
+            assert!(s["color"].as_str().unwrap().starts_with('#'));
+            assert!((1..=2).contains(&s["pen_index"].as_u64().unwrap()));
+            for w in pts.windows(2) {
+                let d = (w[1][0].as_f64().unwrap() - w[0][0].as_f64().unwrap())
+                    .hypot(w[1][1].as_f64().unwrap() - w[0][1].as_f64().unwrap());
+                assert!(d <= 0.802, "segment exceeded 0.8 mm: {d}");
+            }
+        }
+    }
+    assert!(
+        book.write_plotter_json_with_max_segment(Some(0.05), &mut Vec::new(), &cancel)
+            .is_err()
+    );
+
+    // 4. PauseOnColor groups all strokes by color into exactly N-1 = 1 M0 pause.
+    let mp_cfg = GcodeConfig {
+        multi_pen: MultiPenMode::PauseOnColor,
+        ..GcodeConfig::default()
+    };
+    let mut gcode_bytes = Vec::new();
+    book.write_gcode(0, &mp_cfg, &mut gcode_bytes, &cancel)
+        .unwrap();
+    let gcode_text = std::str::from_utf8(&gcode_bytes).unwrap();
+    assert_eq!(
+        gcode_text.lines().filter(|&l| l == "M0").count(),
+        1,
+        "expected exactly 1 pen change pause for 2 colors"
+    );
+    assert!(gcode_text.contains("; Pen 1: #"));
+    assert!(gcode_text.contains("; Pen 2 -> #"));
+    for line in gcode_text.lines() {
+        assert!(line.len() < 72, "line too long: {line}");
+        assert!(line.is_ascii(), "non-ASCII: {line}");
+    }
+}

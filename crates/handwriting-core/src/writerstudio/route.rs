@@ -457,6 +457,7 @@ mod tests {
                 closed: false,
                 kind,
                 pressure: Vec::new(),
+                color: [0, 0, 0],
             })
             .into(),
             blocks: vec![],
@@ -481,6 +482,7 @@ mod tests {
                 closed: false,
                 kind: Kind::Centerline,
                 pressure: Vec::new(),
+                color: [0, 0, 0],
             });
         let sets = groups(&strokes, &Cancellation::default()).unwrap();
         assert_eq!(sets, vec![vec![0, 2, 3], vec![1], vec![4]]);
@@ -501,12 +503,14 @@ mod tests {
                 closed: false,
                 kind,
                 pressure: Vec::new(),
+                color: [0, 0, 0],
             });
             strokes.push(Stroke {
                 pts: vec![[10., y], [15., y]],
                 closed: false,
                 kind,
                 pressure: Vec::new(),
+                color: [0, 0, 0],
             });
         }
         let mut page = Project {
@@ -564,6 +568,7 @@ mod tests {
                     closed: false,
                     kind: Kind::Centerline,
                     pressure: Vec::new(),
+                    color: [0, 0, 0],
                 });
             }
         }
@@ -608,12 +613,14 @@ mod tests {
             closed: false,
             kind: Kind::Centerline,
             pressure: Vec::new(),
+            color: [0, 0, 0],
         };
         let horizontal = Stroke {
             pts: vec![[15.0, height_mm - 14.5], [25.0, height_mm - 14.5]],
             closed: false,
             kind: Kind::Centerline,
             pressure: Vec::new(),
+            color: [0, 0, 0],
         };
         let mut page = Project {
             width_mm: 50.0,

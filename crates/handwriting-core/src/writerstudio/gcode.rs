@@ -40,6 +40,15 @@ pub enum GcodeMode {
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "local-fonts", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+pub enum MultiPenMode {
+    #[default]
+    SinglePen,
+    PauseOnColor,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "local-fonts", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum ServoDialect {
     #[default]
     GrblM3,
@@ -134,6 +143,8 @@ pub struct GcodeConfig {
     pub origin: GcodeOrigin,
     #[serde(default)]
     pub mode: GcodeMode,
+    #[serde(default)]
+    pub multi_pen: MultiPenMode,
     #[serde(default = "default_draw_feed")]
     pub draw_feed_mm_min: f64,
     #[serde(default)]
@@ -158,6 +169,7 @@ impl Default for GcodeConfig {
             lift: PenLift::default(),
             origin: GcodeOrigin::default(),
             mode: GcodeMode::default(),
+            multi_pen: MultiPenMode::default(),
             draw_feed_mm_min: default_draw_feed(),
             travel_feed_mm_min: None,
             accel_mm_s2: default_accel(),
@@ -489,6 +501,29 @@ fn framing_seconds(project: &Project, config: &GcodeConfig) -> f64 {
     )
 }
 
+fn stroke_order(strokes: &[Stroke], multi_pen: MultiPenMode) -> Vec<usize> {
+    if multi_pen == MultiPenMode::SinglePen {
+        return (0..strokes.len()).collect();
+    }
+    let mut palette: Vec<[u8; 3]> = Vec::new();
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (idx, stroke) in strokes.iter().enumerate() {
+        if stroke.pts.len() < 2 {
+            continue;
+        }
+        let pos = palette
+            .iter()
+            .position(|&c| c == stroke.color)
+            .unwrap_or_else(|| {
+                palette.push(stroke.color);
+                groups.push(Vec::new());
+                palette.len() - 1
+            });
+        groups[pos].push(idx);
+    }
+    groups.into_iter().flatten().collect()
+}
+
 pub(super) fn estimate_duration_seconds(project: &Project, config: &GcodeConfig) -> f64 {
     if config.mode == GcodeMode::Frame {
         return framing_seconds(project, config);
@@ -501,10 +536,19 @@ pub(super) fn estimate_duration_seconds(project: &Project, config: &GcodeConfig)
     } else {
         0.0
     };
-    let mut cursor = [0.0, 0.0];
-    for stroke in &project.strokes {
+    let mut cursor = [0.0_f64, 0.0];
+    let mut active_color: Option<[u8; 3]> = None;
+    for idx in stroke_order(&project.strokes, config.multi_pen) {
+        let stroke = &project.strokes[idx];
         if stroke.pts.len() < 2 {
             continue;
+        }
+        if config.multi_pen == MultiPenMode::PauseOnColor {
+            if active_color.is_some_and(|c| c != stroke.color) {
+                total_s += seg_duration(cursor[0].hypot(cursor[1]), travel_f, config.accel_mm_s2);
+                cursor = [0.0, 0.0];
+            }
+            active_color = Some(stroke.color);
         }
         let pts: Vec<[f64; 2]> = stroke
             .pts
@@ -823,9 +867,25 @@ pub(super) fn write_gcode(
         PenLift::ZAxis { z_pressure_mm, .. } if z_pressure_mm > 0.0
     );
 
-    for stroke in &project.strokes {
+    let mut active_color: Option<[u8; 3]> = None;
+    let mut pen_changes = 0usize;
+    for idx in stroke_order(&project.strokes, config.multi_pen) {
+        let stroke = &project.strokes[idx];
         if stroke.pts.len() < 2 {
             continue;
+        }
+        if config.multi_pen == MultiPenMode::PauseOnColor && active_color != Some(stroke.color) {
+            pen_changes += 1;
+            let [r, g, b] = stroke.color;
+            if active_color.is_some() {
+                writeln!(out, "G0 X0 Y0")?;
+                writeln!(out, "; Pen {pen_changes} -> #{r:02x}{g:02x}{b:02x}")?;
+                writeln!(out, "M0")?;
+                last_feed = None;
+            } else {
+                writeln!(out, "; Pen 1: #{r:02x}{g:02x}{b:02x}")?;
+            }
+            active_color = Some(stroke.color);
         }
         let raw_pts: Vec<[f64; 2]> = stroke
             .pts

@@ -196,12 +196,14 @@ impl Capture<'_> {
 pub(crate) struct Lines {
     pub(crate) thinnest_script: i8,
     pub(crate) strokes: Vec<Vec<(f32, f32)>>,
+    pub(crate) stroke_colors: Vec<[u8; 3]>,
     pub(crate) dots: Vec<Dot>,
+    pub(crate) dot_colors: Vec<[u8; 3]>,
     points: usize,
 }
 
 impl Lines {
-    pub(super) fn append(&mut self, ink: NativeInk) -> Result<()> {
+    pub(super) fn append(&mut self, ink: NativeInk, color: [u8; 3]) -> Result<()> {
         self.points += ink.points();
         if self.points > 1_000_000 || self.strokes.len() + self.dots.len() + ink.len() > 25_000 {
             return Err(Error::new(
@@ -209,6 +211,10 @@ impl Lines {
                 "原生笔路过多，请改用中心线模式",
             ));
         }
+        self.stroke_colors
+            .extend(std::iter::repeat_n(color, ink.paths.len()));
+        self.dot_colors
+            .extend(std::iter::repeat_n(color, ink.dots.len()));
         self.strokes.extend(ink.paths);
         self.dots.extend(ink.dots);
         Ok(())
@@ -279,7 +285,10 @@ impl Lines {
             return Ok(false);
         }
         let residual = ink.residual.take();
-        self.append(*ink)?;
+        let color = edit
+            .and_then(|e| e.color)
+            .unwrap_or([p.fill[0], p.fill[1], p.fill[2]]);
+        self.append(*ink, color)?;
         if let Some(mask) = residual {
             tile.mask = mask;
             Ok(false)
