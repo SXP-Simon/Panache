@@ -226,6 +226,10 @@ fn trace_page(
         grid.thin(cancel)?;
         grid.paths(ink, scale, &mut project, cancel)?;
         drop(grid);
+        let max_spur_mm = (pen.diameter_mm * 0.85)
+            .max(1.05 * scale)
+            .min(0.45_f64.max(1.05 * scale));
+        project.prune_spurs(max_spur_mm);
         project.compensate(ink, pen, cancel)?;
     }
     let mut points: usize = project.strokes.iter().map(|s| s.pts.len()).sum();
@@ -561,6 +565,22 @@ impl Grid {
         let paper =
             |[x, y]: [f64; 2]| [round_mm(x * scale), round_mm(project.height_mm - y * scale)];
         let mut points = 0;
+        let mut push_stroke = |pts: Vec<[f64; 2]>| -> Result<()> {
+            if pts.len() < 2 {
+                return Ok(());
+            }
+            points += pts.len();
+            if points > MAX_POINTS || project.strokes.len() >= MAX_STROKES {
+                return Err(over_limit("单页笔路过多，请减小稿件或分开导出"));
+            }
+            project.strokes.push(Stroke {
+                pts,
+                closed: false,
+                kind: Kind::Centerline,
+                pressure: Vec::new(),
+            });
+            Ok(())
+        };
         // Start with endpoints, then remaining junctions and closed loops.
         for ends in [true, false] {
             for (index, &start) in self.active.iter().enumerate() {
@@ -602,8 +622,6 @@ impl Grid {
                     && line.first() == line.last()
                     && !line.iter().any(|&idx| junction[idx])
                 {
-                    // Pure closed loop: smooth cyclically, sweep counter-clockwise,
-                    // and begin near the 11-o'clock human entry point.
                     let mut ring: Vec<[f64; 2]> =
                         line[..line.len() - 1].iter().map(|&idx| xy(idx)).collect();
                     let m = ring.len();
@@ -614,6 +632,22 @@ impl Grid {
                             a[0] * b[1] - b[0] * a[1]
                         })
                         .sum();
+                    if let Some([s1, s2, s3]) = decompose_rect_box(&ring, area2, scale) {
+                        for mut span in [s1, s2, s3] {
+                            if span.len() < 2 {
+                                continue;
+                            }
+                            let mut simplified = Vec::new();
+                            simplify(&span, &mut simplified);
+                            simplified.push(*span.last().unwrap());
+                            span = simplified;
+                            span.iter_mut().for_each(|p| *p = paper(*p));
+                            push_stroke(span)?;
+                        }
+                        continue;
+                    }
+                    // Pure round/oval closed loop: smooth cyclically, sweep CCW,
+                    // and begin near the 11-o'clock human entry point.
                     if area2 > 0.0 {
                         ring.reverse();
                     }
@@ -661,8 +695,8 @@ impl Grid {
                     pts.push(xy(i));
                     pts.iter_mut().for_each(|p| *p = paper(*p));
                     // Row-major scanning hits the right tip of upward-slanting bars
-                    // (扛肩横) and rising flicks (提画) first, and traces nearly-closed
-                    // rings clockwise. Correct them while preserving tapered pie (撇).
+                    // (扛肩横) and rising flicks (提画) first, traces nearly-closed
+                    // rings clockwise, and can walk internal vertical stems upward.
                     if line.first() != line.last()
                         && let (Some(&[x0, y0]), Some(&[x1, y1])) = (pts.first(), pts.last())
                     {
@@ -691,6 +725,14 @@ impl Grid {
                             if area2 < 0.0 {
                                 pts.reverse();
                             }
+                        } else if y1 > y0
+                            && (y1 - y0) >= 0.45_f64.max(3.0 * scale)
+                            && (x1 - x0).abs() <= (y1 - y0) * 0.35
+                            && chord >= 0.65 * arc_len
+                        {
+                            // Vertical stem traced bottom-to-top in Y-up paper space
+                            // (including stems tilted slightly left).
+                            pts.reverse();
                         } else if x1 < x0 {
                             let adx = x0 - x1;
                             let ady = (y0 - y1).abs();
@@ -718,20 +760,179 @@ impl Grid {
                         }
                     }
                 }
-                points += pts.len();
-                if points > MAX_POINTS || project.strokes.len() >= MAX_STROKES {
-                    return Err(over_limit("单页笔路过多，请缩小稿件或分开导出"));
-                }
-                project.strokes.push(Stroke {
-                    pts,
-                    closed: false,
-                    kind: Kind::Centerline,
-                    pressure: Vec::new(),
-                });
+                push_stroke(pts)?;
             }
         }
         Ok(())
     }
+}
+
+impl Project {
+    // Remove short dangling skeleton barbs attached to another stroke's vertex or
+    // interior without altering pixel thinning topology or touching isolated dots.
+    fn prune_spurs(&mut self, max_spur_mm: f64) {
+        if self.strokes.len() < 2 || max_spur_mm <= 0.0 {
+            return;
+        }
+        const CELL: f64 = 1.0;
+        const TOL: f64 = 0.02;
+        const TOL2: f64 = TOL * TOL;
+        let near = |a: [f64; 2], b: [f64; 2]| -> bool {
+            let dx = a[0] - b[0];
+            let dy = a[1] - b[1];
+            dx * dx + dy * dy <= TOL2
+        };
+        let point_on_seg = |p: [f64; 2], a: [f64; 2], b: [f64; 2]| -> bool {
+            let abx = b[0] - a[0];
+            let aby = b[1] - a[1];
+            let len2 = abx * abx + aby * aby;
+            if len2 < 1e-12 {
+                return near(p, a);
+            }
+            let t = (((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / len2).clamp(0.0, 1.0);
+            let proj = [a[0] + abx * t, a[1] + aby * t];
+            near(p, proj)
+        };
+        let mut grid: std::collections::HashMap<(i32, i32), Vec<usize>> =
+            std::collections::HashMap::new();
+        for (i, s) in self.strokes.iter().enumerate() {
+            if s.pts.len() < 2 {
+                continue;
+            }
+            for w in s.pts.windows(2) {
+                let x0 = ((w[0][0].min(w[1][0]) - TOL) / CELL).floor() as i32;
+                let x1 = ((w[0][0].max(w[1][0]) + TOL) / CELL).floor() as i32;
+                let y0 = ((w[0][1].min(w[1][1]) - TOL) / CELL).floor() as i32;
+                let y1 = ((w[0][1].max(w[1][1]) + TOL) / CELL).floor() as i32;
+                for gx in x0..=x1 {
+                    for gy in y0..=y1 {
+                        let bucket = grid.entry((gx, gy)).or_default();
+                        if bucket.last() != Some(&i) {
+                            bucket.push(i);
+                        }
+                    }
+                }
+            }
+        }
+        let is_attached = |idx: usize, pt: [f64; 2], strokes: &[Stroke], drop: &[bool]| -> bool {
+            let cell = ((pt[0] / CELL).floor() as i32, (pt[1] / CELL).floor() as i32);
+            let Some(candidates) = grid.get(&cell) else {
+                return false;
+            };
+            candidates.iter().copied().any(|j| {
+                j != idx
+                    && !drop[j]
+                    && strokes[j]
+                        .pts
+                        .windows(2)
+                        .any(|w| point_on_seg(pt, w[0], w[1]))
+            })
+        };
+        let mut drop = vec![false; self.strokes.len()];
+        for i in 0..self.strokes.len() {
+            let s = &self.strokes[i];
+            if s.kind != Kind::Centerline || s.closed || s.pts.len() < 2 {
+                continue;
+            }
+            let len: f64 = s
+                .pts
+                .windows(2)
+                .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                .sum();
+            if len > max_spur_mm {
+                continue;
+            }
+            let a_att = is_attached(i, s.pts[0], &self.strokes, &drop);
+            let b_att = is_attached(i, *s.pts.last().unwrap(), &self.strokes, &drop);
+            if a_att ^ b_att {
+                drop[i] = true;
+            }
+        }
+        if drop.iter().any(|&d| d) {
+            let mut idx = 0;
+            self.strokes.retain(|_| {
+                let keep = !drop[idx];
+                idx += 1;
+                keep
+            });
+        }
+    }
+}
+
+// Recognize an axis-aligned rectangular closed loop (e.g. 汉字 `口` / `囗`)
+// and decompose it into three human strokes: left vertical (top->bottom),
+// top-right fold (left->right->bottom), and bottom closing bar (left->right).
+// Round/oval loops (`0`, `o`, `。`) have fill ratio ~pi/4 (~0.785) and are rejected.
+fn decompose_rect_box(ring: &[[f64; 2]], area2: f64, scale: f64) -> Option<[Vec<[f64; 2]>; 3]> {
+    let m = ring.len();
+    if m < 12 {
+        return None;
+    }
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for &[x, y] in ring {
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    let w = max_x - min_x;
+    let h = max_y - min_y;
+    if w * scale < 1.6 || h * scale < 1.6 || h < 1e-6 || !(0.45..=2.2).contains(&(w / h)) {
+        return None;
+    }
+    let fill = (0.5 * area2.abs()) / (w * h);
+    if fill < 0.845 {
+        return None;
+    }
+    // Orient clockwise in Y-down pixel coordinates: TL -> TR -> BR -> BL -> TL.
+    let mut cw = ring.to_vec();
+    if area2 < 0.0 {
+        cw.reverse();
+    }
+    let nearest = |tx: f64, ty: f64| -> (usize, f64) {
+        cw.iter()
+            .enumerate()
+            .map(|(i, p)| (i, (p[0] - tx).hypot(p[1] - ty)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap()
+    };
+    let (tl, d_tl) = nearest(min_x, min_y);
+    let (tr, d_tr) = nearest(max_x, min_y);
+    let (br, d_br) = nearest(max_x, max_y);
+    let (bl, d_bl) = nearest(min_x, max_y);
+    let max_corner = 0.22 * w.min(h);
+    if d_tl.max(d_tr).max(d_br).max(d_bl) > max_corner {
+        return None;
+    }
+    if tl == tr || tr == br || br == bl || bl == tl {
+        return None;
+    }
+    let slice_cw = |from: usize, to: usize| -> Vec<[f64; 2]> {
+        let mut out = Vec::new();
+        let mut idx = from;
+        for _ in 0..=m {
+            out.push(cw[idx]);
+            if idx == to {
+                break;
+            }
+            idx = (idx + 1) % m;
+        }
+        out
+    };
+    // 1. Left vertical (TL -> BL downward = reverse of CW BL -> TL).
+    let mut left_vert = slice_cw(bl, tl);
+    left_vert.reverse();
+    // 2. Top-right fold (CW TL -> TR -> BR).
+    let top_right = slice_cw(tl, br);
+    // 3. Bottom closing bar (BL -> BR left-to-right = reverse of CW BR -> BL).
+    let mut bottom_bar = slice_cw(br, bl);
+    bottom_bar.reverse();
+    Some([left_vert, top_right, bottom_bar])
 }
 
 fn avg_ink_width(ink: &RgbaImage, stride: usize, line: &[usize], start: usize, end: usize) -> f64 {
