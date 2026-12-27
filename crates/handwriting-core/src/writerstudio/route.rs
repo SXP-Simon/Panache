@@ -143,7 +143,22 @@ fn emit_cell_order(
                 let d = distance(*cursor, start);
                 let dy_pen = (b.top - min_top).max(0.0) * 1.45;
                 let dx_pen = (b.left - min_left).max(0.0) * 0.35;
-                (i, d + dy_pen + dx_pen)
+                let is_vert = b.h() > b.w() * 1.8 && b.h() >= 1.0;
+                let cross_pen = if is_vert
+                    && remaining.iter().enumerate().any(|(j, other)| {
+                        j != i
+                            && other.w() > other.h() * 1.8
+                            && other.w() >= 1.0
+                            && other.left <= b.right + 0.2
+                            && other.right >= b.left - 0.2
+                            && other.cy() >= b.top - 0.15 * b.h()
+                            && other.cy() <= b.bottom - 0.18 * b.h()
+                    }) {
+                    b.h() * 2.5
+                } else {
+                    0.0
+                };
+                (i, d + dy_pen + dx_pen + cross_pen)
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .unwrap();
@@ -580,5 +595,40 @@ mod tests {
                 "expected top-to-bottom within cell, got {ys:?}"
             );
         }
+    }
+
+    #[test]
+    fn crossing_horizontal_precedes_vertical_within_cell() {
+        // Place a vertical stem whose top starts slightly higher than the horizontal bar
+        // (like `十` or `+`). Without the crossing penalty, top-down ordering would pick
+        // the vertical stroke first.
+        let height_mm = 40.0;
+        let vertical = Stroke {
+            pts: vec![[20.0, height_mm - 10.0], [20.0, height_mm - 20.0]],
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+        };
+        let horizontal = Stroke {
+            pts: vec![[15.0, height_mm - 14.5], [25.0, height_mm - 14.5]],
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+        };
+        let mut page = Project {
+            width_mm: 50.0,
+            height_mm,
+            strokes: vec![vertical, horizontal],
+            blocks: vec![],
+            page_meta: None,
+        };
+        page.arrange(&Cancellation::default()).unwrap();
+        let first_dx = (page.strokes[0].pts[1][0] - page.strokes[0].pts[0][0]).abs();
+        let first_dy = (page.strokes[0].pts[1][1] - page.strokes[0].pts[0][1]).abs();
+        assert!(
+            first_dx > first_dy,
+            "expected horizontal bar before crossing vertical, got {:?}",
+            page.strokes[0].pts
+        );
     }
 }

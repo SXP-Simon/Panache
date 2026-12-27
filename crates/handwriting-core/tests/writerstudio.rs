@@ -354,3 +354,118 @@ fn open_ring_sweeps_counter_clockwise() {
         .sum();
     assert!(area2 > 0.0, "expected CCW open ring, got area2={area2}");
 }
+
+#[test]
+fn prune_spurs_removes_junction_barbs_while_keeping_dots() {
+    let mut ink = RgbaImage::new(40, 40);
+    // Horizontal bar with a 1-px barb sticking off its midpoint, plus an isolated dot.
+    for x in 6..=32 {
+        ink.put_pixel(x, 20, PEN);
+    }
+    ink.put_pixel(19, 19, PEN);
+    ink.put_pixel(8, 8, PEN);
+    // Scale = 1 mm/px -> max_spur_px = 1.0 removes the 1-px junction barb, leaves bar & dot.
+    let data = page(&ink);
+    let strokes = data["doc"]["objects"][0]["strokes"].as_array().unwrap();
+    assert_eq!(strokes.len(), 2, "expected bar + isolated dot: {strokes:?}");
+}
+
+#[test]
+fn rect_box_decomposes_into_three_human_strokes_while_circle_stays_one_loop() {
+    // 1. Axis-aligned thin rectangle (like 汉字 `口`) at 0.1 mm/px: 40x40 px = 4.0x4.0 mm
+    //    on a 120x120 px (12x12 mm) sheet to satisfy the 10 mm minimum sheet size.
+    let mut rect_img = RgbaImage::new(120, 120);
+    for t in 40..=80 {
+        rect_img.put_pixel(t, 40, PEN);
+        rect_img.put_pixel(t, 80, PEN);
+        rect_img.put_pixel(40, t, PEN);
+        rect_img.put_pixel(80, t, PEN);
+    }
+    let (_, paths) = with_pen(
+        &rect_img,
+        0.35,
+        handwriting_core::writerstudio::Compensation::Off,
+    );
+    let paths = paths.as_array().unwrap();
+    assert_eq!(paths.len(), 3, "expected 3 strokes for rect box: {paths:?}");
+    let p0 = paths[0]["pts"].as_array().unwrap();
+    let p1 = paths[1]["pts"].as_array().unwrap();
+    let p2 = paths[2]["pts"].as_array().unwrap();
+    // 1. Left vertical top->bottom.
+    assert!(
+        p0.first().unwrap()[1].as_f64().unwrap() > p0.last().unwrap()[1].as_f64().unwrap(),
+        "left vertical should go top->bottom: {p0:?}"
+    );
+    // 2. Top-right fold starts near top-left and ends near bottom-right.
+    assert!(
+        p1.first().unwrap()[0].as_f64().unwrap() < p1.last().unwrap()[0].as_f64().unwrap()
+            && p1.first().unwrap()[1].as_f64().unwrap() > p1.last().unwrap()[1].as_f64().unwrap(),
+        "top-right fold should run TL->TR->BR: {p1:?}"
+    );
+    // 3. Bottom closing bar runs left->right.
+    assert!(
+        p2.first().unwrap()[0].as_f64().unwrap() < p2.last().unwrap()[0].as_f64().unwrap(),
+        "bottom closing bar should run left->right: {p2:?}"
+    );
+
+    // 2. Circle of comparable size remains a single closed loop.
+    let circle_img = RgbaImage::from_fn(120, 120, |x, y| {
+        if (18.0..=23.).contains(&(x as f32 - 60.).hypot(y as f32 - 60.)) {
+            PEN
+        } else {
+            Rgba([0; 4])
+        }
+    });
+    let (_, circle_paths) = with_pen(
+        &circle_img,
+        0.35,
+        handwriting_core::writerstudio::Compensation::Off,
+    );
+    let circle_paths = circle_paths.as_array().unwrap();
+    assert_eq!(circle_paths.len(), 1);
+    let pts = circle_paths[0]["pts"].as_array().unwrap();
+    assert_eq!(pts.first(), pts.last());
+}
+
+#[test]
+fn internal_vertical_stem_traced_upward_reverses_top_to_bottom() {
+    // 120x120 px (12x12 mm) frame containing an internal vertical divider (like `由`/`日`
+    // rotated), where junction traversal leaves vertical strokes eligible to start low.
+    let mut ink = RgbaImage::new(120, 120);
+    for t in 35..=85 {
+        ink.put_pixel(t, 40, PEN);
+        ink.put_pixel(t, 80, PEN);
+    }
+    for y in 40..=80 {
+        ink.put_pixel(35, y, PEN);
+        ink.put_pixel(60, y, PEN);
+        ink.put_pixel(85, y, PEN);
+    }
+    let (_, paths) = with_pen(
+        &ink,
+        0.35,
+        handwriting_core::writerstudio::Compensation::Off,
+    );
+    let paths = paths.as_array().unwrap();
+    let verticals: Vec<_> = paths
+        .iter()
+        .filter(|s| {
+            let pts = s["pts"].as_array().unwrap();
+            let dx = (pts.last().unwrap()[0].as_f64().unwrap()
+                - pts.first().unwrap()[0].as_f64().unwrap())
+            .abs();
+            let dy = (pts.last().unwrap()[1].as_f64().unwrap()
+                - pts.first().unwrap()[1].as_f64().unwrap())
+            .abs();
+            dy > 2.0 && dx < 0.5
+        })
+        .collect();
+    assert!(!verticals.is_empty(), "expected vertical stems: {paths:?}");
+    for vert in verticals {
+        let pts = vert["pts"].as_array().unwrap();
+        assert!(
+            pts.first().unwrap()[1].as_f64().unwrap() > pts.last().unwrap()[1].as_f64().unwrap(),
+            "vertical stem should trace top->bottom: {pts:?}"
+        );
+    }
+}
