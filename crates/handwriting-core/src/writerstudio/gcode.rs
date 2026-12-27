@@ -149,6 +149,9 @@ impl GcodeConfig {
                 if !z_pressure_mm.is_finite() || !(0.0..=3.0).contains(&z_pressure_mm) {
                     return Err(invalid("弹簧笔压感深度须在 0 到 3 mm 之间"));
                 }
+                if pen_down_mm - z_pressure_mm < -50.0 {
+                    return Err(invalid("落笔深度叠加弹簧笔压感后不能低于 -50 mm"));
+                }
                 if !taper_mm.is_finite() || !(0.0..=10.0).contains(&taper_mm) {
                     return Err(invalid("起收笔渐入渐出长度须在 0 到 10 mm 之间"));
                 }
@@ -325,8 +328,12 @@ pub(super) fn write_gcode(
     )?;
     writeln!(
         out,
-        "; Lift: {lift_tag}, strokes={}, pen_down={} mm, air={} mm",
-        project.stroke_count(),
+        "; Lift: {lift_tag}, strokes={}",
+        project.stroke_count()
+    )?;
+    writeln!(
+        out,
+        "; Travel: pen_down={} mm, air={} mm",
         fmt_num(project.travel_mm()),
         fmt_num(project.air_travel_mm())
     )?;
@@ -337,11 +344,7 @@ pub(super) fn write_gcode(
 
     let dynamic_z = matches!(
         config.lift,
-        PenLift::ZAxis {
-            z_pressure_mm,
-            taper_mm,
-            ..
-        } if z_pressure_mm > 0.0 || taper_mm > 0.0
+        PenLift::ZAxis { z_pressure_mm, .. } if z_pressure_mm > 0.0
     );
 
     let mut last_feed: Option<f64> = None;
@@ -358,8 +361,12 @@ pub(super) fn write_gcode(
             .map(|i| stroke_pressure(stroke, i))
             .collect();
         let taper_mm = match config.lift {
-            PenLift::ZAxis { taper_mm, .. } => taper_mm,
-            PenLift::Servo { .. } => 0.0,
+            PenLift::ZAxis {
+                z_pressure_mm,
+                taper_mm,
+                ..
+            } if z_pressure_mm > 0.0 => taper_mm,
+            _ => 0.0,
         };
         let (pts, press, cum) = subdivide_for_taper(&raw_pts, &raw_press, taper_mm);
         let total = *cum.last().unwrap_or(&0.0);
