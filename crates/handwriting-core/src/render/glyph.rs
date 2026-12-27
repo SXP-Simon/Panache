@@ -383,6 +383,20 @@ impl<'a> Glyphs<'a> {
         Self::compose_ink(advance, children, paths, legacy, false)
     }
 
+    pub(super) fn compose_recorded_paths(
+        advance: f32,
+        children: Vec<PositionedGlyph>,
+        paths: Vec<Path>,
+        legacy: bool,
+        record_paths: bool,
+    ) -> Result<Glyph> {
+        Self::compose_ink(advance, children, paths, legacy, record_paths)
+    }
+
+    pub(super) fn record_native_paths(&self) -> bool {
+        self.pen.record_paths
+    }
+
     fn compose_ink(
         advance: f32,
         children: Vec<PositionedGlyph>,

@@ -794,3 +794,42 @@ fn script_recovery_never_writes_pixels_rounded_to_zero() {
         }
     }
 }
+
+#[test]
+fn cross_out_slashes_become_native_strokes_without_changing_png() {
+    let mut r = request("ABCD", false);
+    r.params.strikethrough_probability = 1.0;
+    let hybrid = project(&r, opts(Mode::Hybrid));
+    let centerline = project(&r, opts(Mode::Centerline));
+    assert_eq!(native(&centerline), 0);
+    assert!(
+        native(&hybrid) >= 4,
+        "expected >=4 native cross-out slashes, got {}",
+        native(&hybrid)
+    );
+    let mut png_bytes = Vec::new();
+    handwriting_core::generation::generate(
+        &r,
+        &Cancellation::default(),
+        handwriting_core::generation::Output::Preview(&mut |_, bytes| {
+            png_bytes = bytes;
+            Ok(())
+        }),
+        |_| Ok(()),
+    )
+    .unwrap();
+    let mut r_clean = request("ABCD", false);
+    r_clean.params.strikethrough_probability = 1.0;
+    let mut clean_png = Vec::new();
+    handwriting_core::generation::generate(
+        &r_clean,
+        &Cancellation::default(),
+        handwriting_core::generation::Output::Preview(&mut |_, bytes| {
+            clean_png = bytes;
+            Ok(())
+        }),
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(png_bytes, clean_png);
+}
