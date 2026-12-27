@@ -8,7 +8,7 @@ use std::io::Write;
 mod calibration;
 pub use calibration::{CalibrationSpec, calibration_project};
 mod document;
-pub use document::{Book, Mode, Options, generate};
+pub use document::{Book, Mode, Options, calibration_book, generate};
 mod gcode;
 pub use gcode::{
     GcodeConfig, GcodeMode, GcodeOrigin, MultiPenMode, PenLift, PlotterFormat, ServoDialect,

@@ -51,9 +51,46 @@ pub fn generate(
             .params
             .writerstudio
             .ok_or_else(|| Error::new("invalid_parameter", "缺少写字机参数"))?;
-        let book = crate::writerstudio::generate(request, options, cancel, |n| {
-            progress(Event::PageReady(n))
-        })?;
+        let book = if request.params.plotter_calibration {
+            if options.page.is_some_and(|p| p != 1) {
+                return Err(Error::new("invalid_parameter", "硬件标定样张仅包含第 1 页"));
+            }
+            let (pw, ph) = match (request.params.width, request.params.height) {
+                (Some(w), Some(h)) => (w, h),
+                _ => {
+                    if let Some(bg) = &request.background {
+                        image::ImageReader::new(std::io::Cursor::new(bg))
+                            .with_guessed_format()
+                            .ok()
+                            .and_then(|r| r.into_dimensions().ok())
+                            .unwrap_or((
+                                request.params.width.unwrap_or(2481),
+                                request.params.height.unwrap_or(3507),
+                            ))
+                    } else {
+                        (
+                            request.params.width.unwrap_or(2481),
+                            request.params.height.unwrap_or(3507),
+                        )
+                    }
+                }
+            };
+            let height_mm =
+                (options.width_mm * f64::from(ph.max(1)) / f64::from(pw.max(1)) * 10_000.0).round()
+                    / 10_000.0;
+            let book =
+                crate::writerstudio::calibration_book(crate::writerstudio::CalibrationSpec {
+                    width_mm: options.width_mm,
+                    height_mm,
+                    pen_mm: options.pen_mm,
+                })?;
+            progress(Event::PageReady(1))?;
+            book
+        } else {
+            crate::writerstudio::generate(request, options, cancel, |n| {
+                progress(Event::PageReady(n))
+            })?
+        };
         progress(Event::Exporting)?;
         match request.params.plotter_format {
             crate::writerstudio::PlotterFormat::Wsproj => book.write(writer, cancel)?,

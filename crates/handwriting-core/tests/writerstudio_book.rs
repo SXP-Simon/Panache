@@ -1110,3 +1110,83 @@ fn merge_gap_reduces_lifts_and_preserves_default_bytes() {
             .all(|l| l.len() < 72 && l.ends_with(';'))
     );
 }
+
+#[test]
+fn calibration_mode_exports_via_generate_without_rendering_text() {
+    use handwriting_core::{
+        generation::{Event, Output, generate},
+        writerstudio::PlotterFormat,
+    };
+    let cancel = Cancellation::default();
+    for fmt in [
+        PlotterFormat::Wsproj,
+        PlotterFormat::Svg,
+        PlotterFormat::Json,
+        PlotterFormat::Gcode,
+        PlotterFormat::Hpgl,
+    ] {
+        let mut form = json!({"width_mm": 148.0, "pen_mm": 0.35, "page": 1});
+        let form_map = {
+            let mut m = HashMap::new();
+            m.insert("preview".into(), "false".into());
+            m.insert("writerstudio".into(), form.to_string());
+            m.insert("plotter_calibration".into(), "true".into());
+            m.insert(
+                "plotter_format".into(),
+                match fmt {
+                    PlotterFormat::Wsproj => "wsproj",
+                    PlotterFormat::Svg => "svg",
+                    PlotterFormat::Json => "json",
+                    PlotterFormat::Gcode => "gcode",
+                    PlotterFormat::Hpgl => "hpgl",
+                }
+                .into(),
+            );
+            m
+        };
+        let mut params = Parameters::from_form(&form_map).unwrap();
+        params.width = Some(1480);
+        params.height = Some(2100);
+        let r = RenderRequest {
+            text: "ignored manuscript text".into(),
+            params,
+            fonts: FontBook::new(include_bytes!("../assets/latin/Handlee-Regular.ttf"), &[])
+                .unwrap(),
+            limits: Limits::default(),
+            background: None,
+            extra_backgrounds: vec![],
+        };
+        let mut out = Vec::new();
+        let mut pages_ready = 0usize;
+        generate(&r, &cancel, Output::WriterStudio(&mut out), |ev| {
+            if matches!(ev, Event::PageReady(_)) {
+                pages_ready += 1;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(pages_ready, 1);
+        assert!(!out.is_empty());
+        let text = std::str::from_utf8(&out).unwrap();
+        match fmt {
+            PlotterFormat::Wsproj => {
+                let doc: Value = serde_json::from_str(text).unwrap();
+                assert_eq!(doc["doc"]["page"]["preset_name"], "A5");
+                assert_eq!(doc["doc"]["objects"].as_array().unwrap().len(), 4);
+            }
+            PlotterFormat::Svg => assert!(text.contains(r#"width="148mm" height="210mm""#)),
+            PlotterFormat::Json => {
+                let doc: Value = serde_json::from_str(text).unwrap();
+                assert_eq!(doc["pages"][0]["blocks"].as_array().unwrap().len(), 4);
+                assert_eq!(doc["pages"][0]["pens"].as_array().unwrap().len(), 1);
+            }
+            PlotterFormat::Gcode => assert!(text.contains("G21\n") && text.contains("M2\n")),
+            PlotterFormat::Hpgl => assert!(text.starts_with("IN;\nSP1;\n")),
+        }
+        // Page 2 must be rejected in calibration mode.
+        form["page"] = json!(2);
+        let mut bad_map = form_map;
+        bad_map.insert("writerstudio".into(), form.to_string());
+        assert!(Parameters::from_form(&bad_map).is_err());
+    }
+}

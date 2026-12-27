@@ -677,6 +677,13 @@ pub struct WriterStudio {
     pub mode: handwriting_core::writerstudio::Mode,
     #[serde(default)]
     pub compensation: handwriting_core::writerstudio::Compensation,
+    /// Emit a deterministic 4-block pure-vector hardware calibration sheet (fiducials A/B + 5/10 mm ruler, 0.15..0.50 mm nib overlap gauge, 4.0..0.05 mm lift/dot_dwell_ms ladder, CCW 11-o'clock circles + chevrons + 3-stroke box) instead of rendering manuscript text.
+    #[serde(default)]
+    pub calibration: bool,
+    /// Optional explicit calibration sheet height in mm (80..=1000) when calibration=true; defaults to the draft paper aspect ratio.
+    #[schemars(range(min = 80, max = 1000))]
+    #[serde(default)]
+    pub calibration_height_mm: Option<f64>,
     /// Embed files up to 512 KiB.
     #[serde(default)]
     pub include_file: bool,

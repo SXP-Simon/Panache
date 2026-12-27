@@ -69,6 +69,8 @@ pub struct Parameters {
     pub plotter_svg_grouping: crate::writerstudio::SvgGrouping,
     #[serde(skip)]
     pub plotter_max_segment_mm: Option<f64>,
+    #[serde(skip)]
+    pub plotter_calibration: bool,
     #[serde(flatten)]
     pub camera: crate::export::CameraInput,
     #[serde(default)]
@@ -173,6 +175,7 @@ impl Default for Parameters {
             plotter_hpgl: Default::default(),
             plotter_svg_grouping: Default::default(),
             plotter_max_segment_mm: None,
+            plotter_calibration: false,
             camera: Default::default(),
             layout_style: LayoutStyle::Standard,
             math_writing_style: MathWritingStyle::Neat,
@@ -516,12 +519,17 @@ impl Parameters {
                     "SVG、G-code 与 HP-GL 每次导出一页，请在 writerstudio 中指定 page 页码",
                 ));
             }
+            p.plotter_calibration = boolean(f, "plotter_calibration", false)?;
+            if p.plotter_calibration && options.page.is_some_and(|page| page != 1) {
+                return Err(Error::new("invalid_parameter", "硬件标定样张仅包含第 1 页"));
+            }
             p.writerstudio = Some(options);
         } else if f.contains_key("plotter_format")
             || f.contains_key("plotter_gcode")
             || f.contains_key("plotter_hpgl")
             || f.contains_key("plotter_svg_grouping")
             || f.contains_key("plotter_max_segment_mm")
+            || f.contains_key("plotter_calibration")
         {
             return Err(Error::new("invalid_parameter", "缺少写字机参数"));
         }
@@ -639,6 +647,21 @@ impl Parameters {
             }
             if options.page.is_some_and(|page| page > limits.max_pages) {
                 return Err(Error::new("page_limit", "写字机页码超出上限"));
+            }
+            if self.plotter_calibration {
+                if options.page.is_some_and(|page| page != 1) {
+                    return Err(Error::new("invalid_parameter", "硬件标定样张仅包含第 1 页"));
+                }
+                let height_mm = (options.width_mm * f64::from(height) / f64::from(width.max(1))
+                    * 10_000.0)
+                    .round()
+                    / 10_000.0;
+                crate::writerstudio::CalibrationSpec {
+                    width_mm: options.width_mm,
+                    height_mm,
+                    pen_mm: options.pen_mm,
+                }
+                .validate()?;
             }
         }
         if let Some(page) = self.preview_page
@@ -1090,5 +1113,17 @@ mod tests {
         assert!(matches!(servo.plotter_gcode.lift, PenLift::Servo { .. }));
         form.insert("plotter_format".into(), "json".into());
         assert!(Parameters::from_form(&form).is_err());
+
+        let mut cal_form = HashMap::new();
+        cal_form.insert("preview".into(), "false".into());
+        cal_form.insert("plotter_calibration".into(), "true".into());
+        assert!(Parameters::from_form(&cal_form).is_err());
+        cal_form.insert("writerstudio".into(), r#"{"width_mm":148,"page":2}"#.into());
+        assert!(Parameters::from_form(&cal_form).is_err());
+        cal_form.insert("writerstudio".into(), r#"{"width_mm":148,"page":1}"#.into());
+        let cal = Parameters::from_form(&cal_form).unwrap();
+        assert!(cal.plotter_calibration);
+        assert!(cal.validate(1480, 2100, &Limits::default()).is_ok());
+        assert!(cal.validate(5000, 1000, &Limits::default()).is_err());
     }
 }

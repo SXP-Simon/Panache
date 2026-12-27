@@ -168,6 +168,28 @@ pub fn generate(
     })
 }
 
+/// Wrap a deterministic hardware calibration sheet as a single-page `Book`
+/// so callers reuse the same `.wsproj`/`.svg`/`.plotter.json`/`.gcode`/`.hpgl` writers.
+pub fn calibration_book(spec: super::CalibrationSpec) -> Result<Book> {
+    let project = super::calibration_project(spec)?;
+    let budget = Budget {
+        points: project.strokes.iter().map(|s| s.pts.len()).sum(),
+        strokes: project.stroke_count(),
+    };
+    let options = Options {
+        width_mm: spec.width_mm,
+        pen_mm: spec.pen_mm,
+        compensation: Compensation::Off,
+        mode: Mode::Hybrid,
+        page: Some(1),
+    };
+    Ok(Book {
+        options,
+        pages: vec![project],
+        budget,
+    })
+}
+
 #[derive(Serialize)]
 struct Object<'a> {
     name: Cow<'static, str>,

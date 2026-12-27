@@ -305,6 +305,37 @@ async def check_draft(client, home):
     replay, _ = await export(client, key, sources, all_pages=True, revision=4)
     assert Path(whole["path"]).read_bytes() == Path(replay["path"]).read_bytes()
 
+    # Calibration sheet export works offline across formats and enforces page=1.
+    assert (await client.call_tool(
+        TOOL, {**key, "width_mm": 148, "calibration": True, "all_pages": True},
+    )).isError
+    assert (await client.call_tool(
+        TOOL, {**key, "width_mm": 148, "calibration": True, "page": 2},
+    )).isError
+    assert (await client.call_tool(
+        TOOL, {**key, "width_mm": 148, "calibration_height_mm": 210},
+    )).isError
+    cal_json = (await call(
+        client, TOOL, **key, width_mm=148, calibration=True, calibration_height_mm=210,
+        format="json",
+    )).structuredContent
+    assert cal_json["calibration"] is True and cal_json["width_mm"] == 148 and cal_json["height_mm"] == 210
+    assert cal_json["native_strokes"] == cal_json["strokes"] and cal_json["extra_strokes"] == 0
+    cal_doc = json.loads(Path(cal_json["path"]).read_text(encoding="utf-8"))
+    assert len(cal_doc["pages"][0]["blocks"]) == 4
+    cal_g = (await call(
+        client, TOOL, **key, width_mm=148, calibration=True, calibration_height_mm=210,
+        format="gcode", gcode={"dot_dwell_ms": 80, "bed_mm": [160, 220]},
+    )).structuredContent
+    cal_g_text = Path(cal_g["path"]).read_text(encoding="utf-8")
+    assert "G4 P0.08\n" in cal_g_text and all(len(l) < 72 for l in cal_g_text.splitlines())
+    cal_h = (await call(
+        client, TOOL, **key, width_mm=148, calibration=True, calibration_height_mm=210,
+        format="hpgl", hpgl={"velocity_cm_s": 15, "bed_mm": [160, 220]},
+    )).structuredContent
+    cal_h_text = Path(cal_h["path"]).read_text(encoding="ascii")
+    assert cal_h_text.startswith("IN;\nVS15;\nSP1;\n") and cal_h_text.endswith("PU0,0;\nSP0;\n")
+
 
 async def check_limits(client):
     # Each line fills a small sheet. Each section fits, but 100 + 101 exceeds the draft limit.

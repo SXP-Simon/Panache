@@ -41,6 +41,17 @@ pub(super) fn export(
             "max_segment_mm 须在 0.1 到 50 mm 之间。"
         );
     }
+    if !input.calibration && input.calibration_height_mm.is_some() {
+        bail!("calibration_height_mm 仅在 calibration=true 时可用。");
+    }
+    if input.calibration {
+        if input.all_pages {
+            bail!("硬件标定样张仅包含第 1 页，请省略 all_pages。");
+        }
+        if input.page.is_some_and(|p| p != 1) {
+            bail!("硬件标定样张仅包含第 1 页。");
+        }
+    }
     let gcode = input.gcode.unwrap_or_default();
     gcode.validate()?;
     let hpgl = input.hpgl.unwrap_or_default();
@@ -59,12 +70,37 @@ pub(super) fn export(
     };
     options.validate()?;
     let draft = state.drafts.snapshot(&input.draft_id, input.revision)?;
-    let sections = state.drafts.sections(draft.id, draft.revision, section)?;
     let mut sources = Vec::new();
-    let book = engine.plotter_book(&draft, sections, options, cancel, |section, page| {
-        sources.push(json!({"section": section, "page": page}));
-        progress(sources.len());
-    })?;
+    let book = if input.calibration {
+        let height_mm = if let Some(h) = input.calibration_height_mm {
+            h
+        } else {
+            let (pw, ph) = if let Some(paper) = &draft.paper {
+                (paper.width, paper.height)
+            } else {
+                let params = crate::controls::parameters(&draft, 1, &draft.controls)?;
+                (params.width.unwrap_or(2481), params.height.unwrap_or(3507))
+            };
+            (input.width_mm * f64::from(ph.max(1)) / f64::from(pw.max(1)) * 10_000.0).round()
+                / 10_000.0
+        };
+        let book = handwriting_core::writerstudio::calibration_book(
+            handwriting_core::writerstudio::CalibrationSpec {
+                width_mm: input.width_mm,
+                height_mm,
+                pen_mm: input.pen_mm,
+            },
+        )?;
+        sources.push(json!({"calibration": true}));
+        progress(1);
+        book
+    } else {
+        let sections = state.drafts.sections(draft.id, draft.revision, section)?;
+        engine.plotter_book(&draft, sections, options, cancel, |section, page| {
+            sources.push(json!({"section": section, "page": page}));
+            progress(sources.len());
+        })?
+    };
     let pages = book.pages();
     let first = pages.first().context("没有可导出的页面")?;
     cancel.check()?;
@@ -97,21 +133,25 @@ pub(super) fn export(
         },
     )?;
     let native = pages.iter().map(Project::native_strokes).sum::<usize>();
-    let notice = match input.format {
-        PlotterFormat::Wsproj => {
-            "离线静态笔路，笔顺和粗细为近似效果。未连接设备。打开前在 WriterStudio 选择「使用上次使用的参数」，逐页核对旧起点标记、轴向、纸张尺寸、行程、标点和交点。"
-        }
-        PlotterFormat::Svg => {
-            "1:1 物理毫米单线 SVG（不含底纸、字体或设备命令）。未连接设备。可在 WriterStudio 通过「插入 → SVG 矢量图」放入现有页面而不覆盖原工程，也可用于其他写字机工具；导入后请核对尺寸、起点与笔宽。"
-        }
-        PlotterFormat::Json => {
-            "开放 panache-plotter v1 轨迹 JSON（左上原点毫米坐标、预计算横线参考、分块包围盒及 0..1 墨迹压感采样，不含底纸与设备命令）。未连接设备。上机前请在自制脚本或上位机中核对坐标变换、行程、笔宽与抬落笔高度。"
-        }
-        PlotterFormat::Gcode => {
-            "离线确定性 GRBL/Marlin G-code（单页，Z 轴抬笔或舵机 PWM，支持短点驻留 dot_dwell_ms 与微间隙接笔 merge_gap_mm，不含串口操作）。未连接设备。正式落笔前请先抬笔空程核对原点、可达行程、进给速度及抬落笔方向/PWM 脉宽。"
-        }
-        PlotterFormat::Hpgl => {
-            "离线确定性 HP-GL（单页，40 整数绘图单位/mm，支持 SP1..SP8 笔轮映射、微间隙接笔 merge_gap_mm 与床尺寸预检，不含串口操作）。未连接设备。上机前请在 Inkcut/Chiplotle 或绘图仪面板核对原点、笔槽颜色、笔速与有效画幅。"
+    let notice = if input.calibration {
+        "离线四分区纯矢量硬件标定样张（含对角基准 A/B 与 5/10 mm 正交尺、0.15..0.50 mm 笔宽重叠尺、4.0..0.05 mm 抬笔/短点驻留阶梯、11 点逆时针圆/折角/三笔「口」回差检测块），不渲染稿件正文，未连接设备。上机前请先抬笔空程核对原点、行程与抬落笔高度。"
+    } else {
+        match input.format {
+            PlotterFormat::Wsproj => {
+                "离线静态笔路，笔顺和粗细为近似效果。未连接设备。打开前在 WriterStudio 选择「使用上次使用的参数」，逐页核对旧起点标记、轴向、纸张尺寸、行程、标点和交点。"
+            }
+            PlotterFormat::Svg => {
+                "1:1 物理毫米单线 SVG（不含底纸、字体或设备命令）。未连接设备。可在 WriterStudio 通过「插入 → SVG 矢量图」放入现有页面而不覆盖原工程，也可用于其他写字机工具；导入后请核对尺寸、起点与笔宽。"
+            }
+            PlotterFormat::Json => {
+                "开放 panache-plotter v1 轨迹 JSON（左上原点毫米坐标、预计算横线参考、分块包围盒及 0..1 墨迹压感采样，不含底纸与设备命令）。未连接设备。上机前请在自制脚本或上位机中核对坐标变换、行程、笔宽与抬落笔高度。"
+            }
+            PlotterFormat::Gcode => {
+                "离线确定性 GRBL/Marlin G-code（单页，Z 轴抬笔或舵机 PWM，支持短点驻留 dot_dwell_ms 与微间隙接笔 merge_gap_mm，不含串口操作）。未连接设备。正式落笔前请先抬笔空程核对原点、可达行程、进给速度及抬落笔方向/PWM 脉宽。"
+            }
+            PlotterFormat::Hpgl => {
+                "离线确定性 HP-GL（单页，40 整数绘图单位/mm，支持 SP1..SP8 笔轮映射、微间隙接笔 merge_gap_mm 与床尺寸预检，不含串口操作）。未连接设备。上机前请在 Inkcut/Chiplotle 或绘图仪面板核对原点、笔槽颜色、笔速与有效画幅。"
+            }
         }
     };
     let est_seconds = pages
@@ -120,6 +160,7 @@ pub(super) fn export(
         .sum::<f64>();
     let info = json!({
         "draft_id": draft.id, "revision": draft.revision, "section": section, "page": page,
+        "calibration": input.calibration,
         "path": file.path, "export_id": file.id, "format": format_name,
         "pages": file.pages, "source_pages": sources,
         "width_mm": first.width_mm, "height_mm": first.height_mm,
