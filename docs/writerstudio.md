@@ -53,7 +53,7 @@ printf '实验公式：$E = mc^2$\n' | ./target/debug/panache-plot \
 ./target/debug/panache-plot --help
 ```
 
-支持 `--format json|gcode|frame-gcode|hpgl|svg|wsproj`、`--max-segment-mm`、`--lift z|servo`、`--servo-dialect`、`--merge-gap-mm`、`--dot-dwell-ms`、`--pause-on-color`、`--bed-mm W,H` 与 `--velocity-cm-s` 等参数。全程离线运行，不连接任何串口或 USB 硬件。
+支持 `--format json|gcode|frame-gcode|hpgl|svg|wsproj`、`--raw`（跳过 Markdown/LaTeX 预处理并按引擎内部标记直传）、`--hand-drawn-tables`、`--max-segment-mm`、`--lift z|servo`、`--servo-dialect`、`--merge-gap-mm`、`--dot-dwell-ms`、`--pause-on-color`、`--bed-mm W,H` 与 `--velocity-cm-s` 等参数。默认自动预处理常用 Markdown/LaTeX（`$...$`/`$$...$$`、上下标、`\frac`、`\sqrt`、`\binom`、`\boxed`、`\cancel`、`\mathbb`/`\mathcal`/`\mathfrak`、矩阵/`cases` 与 GFM 管道表格）并按需挂载随包数学字母子集；`-i` 传入 `.docx`/`.pdf` 时直接离线提取正文与 OMML 公式。全程离线运行，不连接任何串口或 USB 硬件。
 
 ### 交给 WriterStudio 前
 

@@ -313,6 +313,7 @@ fn invalid_cli_arguments_return_exit_code_2_and_empty_stdout() {
             "--height-mm",
             "100",
         ],
+        vec!["--font", "dummy.ttf", "--input", "notes.docx", "--raw"],
     ] {
         let out = Command::new(BIN).args(&args).output().unwrap();
         assert_eq!(
@@ -324,4 +325,199 @@ fn invalid_cli_arguments_return_exit_code_2_and_empty_stdout() {
         );
         assert!(out.stdout.is_empty(), "args={args:?} polluted stdout");
     }
+}
+
+#[test]
+fn markdown_latex_preprocessing_and_builtin_math_subsets() {
+    let dir = tempfile::tempdir().unwrap();
+    let svg_font = dir.path().join("mini.svg");
+    std::fs::write(
+        &svg_font,
+        br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="Mini" horiz-adv-x="600">
+      <font-face font-family="Mini" units-per-em="1000" ascent="800" descent="-200"/>
+      <glyph unicode=" " horiz-adv-x="280"/>
+      <glyph unicode="E" horiz-adv-x="560" d="M 480 700 H 120 V 0 H 480 M 120 350 H 400"/>
+      <glyph unicode="m" horiz-adv-x="700" d="M 80 0 V 460 M 80 340 C 160 500 320 480 340 300 V 0 M 340 340 C 420 500 580 480 600 300 V 0"/>
+      <glyph unicode="c" horiz-adv-x="520" d="M 460 400 C 120 540 80 -40 460 80"/>
+      <glyph unicode="2" horiz-adv-x="560" d="M 100 560 C 180 760 500 700 460 440 L 100 0 H 500"/>
+      <glyph unicode="=" horiz-adv-x="520" d="M 80 420 H 440 M 80 240 H 440"/>
+    </font>
+  </defs>
+</svg>"#,
+    )
+    .unwrap();
+    let cjk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+
+    let run = |args: &[&str], input: &str| -> std::process::Output {
+        let mut child = Command::new(BIN)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    // 1. Single-line SVG font ONLY (no fallback font): `$E = mc^2$` must have
+    // zero centerline strokes (no literal `$` or `^`) and a raised, smaller `2`.
+    let formula_out = run(
+        &[
+            "--font",
+            svg_font.to_str().unwrap(),
+            "--format",
+            "json",
+            "--seed",
+            "7",
+        ],
+        "$E = mc^2$",
+    );
+    assert!(
+        formula_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&formula_out.stderr)
+    );
+    let doc: Value = serde_json::from_slice(&formula_out.stdout).unwrap();
+    let stats = &doc["pages"][0]["stats"];
+    let total = stats["strokes"].as_u64().unwrap();
+    let native = stats["native_strokes"].as_u64().unwrap();
+    assert!(total > 0 && native == total, "stats={stats}");
+    let strokes = doc["pages"][0]["blocks"][0]["strokes"].as_array().unwrap();
+    let bbox = |s: &Value| -> (f64, f64, f64, f64) {
+        let pts = s["pts"].as_array().unwrap();
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for p in pts {
+            let x = p[0].as_f64().unwrap();
+            let y = p[1].as_f64().unwrap();
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+        (min_x, min_y, max_x, max_y)
+    };
+    let e_box = strokes
+        .iter()
+        .map(bbox)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .unwrap();
+    let two_box = strokes
+        .iter()
+        .map(bbox)
+        .max_by(|a, b| a.2.total_cmp(&b.2))
+        .unwrap();
+    let e_h = e_box.3 - e_box.1;
+    let two_h = two_box.3 - two_box.1;
+    assert!(
+        two_box.3 < e_box.3,
+        "expected raised superscript: E={e_box:?} 2={two_box:?}"
+    );
+    assert!(
+        two_h < e_h * 0.85,
+        "expected smaller superscript: e_h={e_h} two_h={two_h}"
+    );
+
+    // 2. Compare default prep vs `--raw` with CJK fallback: `--raw` emits extra
+    // centerline strokes for literal `$` and `^`.
+    let prepped_with_cjk = run(
+        &[
+            "--font",
+            svg_font.to_str().unwrap(),
+            "--fallback-font",
+            cjk.to_str().unwrap(),
+            "--format",
+            "json",
+            "--seed",
+            "7",
+        ],
+        "$E = mc^2$",
+    );
+    let raw_with_cjk = run(
+        &[
+            "--font",
+            svg_font.to_str().unwrap(),
+            "--fallback-font",
+            cjk.to_str().unwrap(),
+            "--raw",
+            "--format",
+            "json",
+            "--seed",
+            "7",
+        ],
+        "$E = mc^2$",
+    );
+    assert!(prepped_with_cjk.status.success() && raw_with_cjk.status.success());
+    let prep_doc: Value = serde_json::from_slice(&prepped_with_cjk.stdout).unwrap();
+    let raw_doc: Value = serde_json::from_slice(&raw_with_cjk.stdout).unwrap();
+    assert!(
+        raw_doc["pages"][0]["stats"]["strokes"].as_u64().unwrap()
+            > prep_doc["pages"][0]["stats"]["strokes"].as_u64().unwrap(),
+        "--raw must keep literal $ and ^ strokes"
+    );
+
+    // 3. Fraction + blackboard subset (without extra math font) + GFM pipe table.
+    let stem_md = "## 欧姆定律\n\n$$\\frac{U}{I} = R, \\quad x \\in \\mathbb{R}$$\n\n| U | I |\n|---|---|\n| 2 | 1 |\n";
+    let stem_out = run(
+        &[
+            "--font",
+            cjk.to_str().unwrap(),
+            "--hand-drawn-tables",
+            "--format",
+            "json",
+            "--seed",
+            "9",
+        ],
+        stem_md,
+    );
+    assert!(
+        stem_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&stem_out.stderr)
+    );
+    let stem_doc: Value = serde_json::from_slice(&stem_out.stdout).unwrap();
+    assert!(
+        stem_doc["pages"][0]["stats"]["native_strokes"]
+            .as_u64()
+            .unwrap()
+            >= 4
+    );
+}
+
+#[test]
+fn docx_input_exports_clean_svg() {
+    let docx = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/documents/stem/stem-homework.docx");
+    let cjk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let out = Command::new(BIN)
+        .args([
+            "-i",
+            docx.to_str().unwrap(),
+            "--font",
+            cjk.to_str().unwrap(),
+            "--format",
+            "svg",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let svg = String::from_utf8(out.stdout).unwrap();
+    assert!(svg.contains("<svg") && svg.contains("<path"));
 }

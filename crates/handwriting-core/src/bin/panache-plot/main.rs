@@ -5,8 +5,10 @@
 //! or WriterStudio `.wsproj` directly to stdout (or `--output`) without
 //! starting a GUI, HTTP daemon, or touching serial/USB hardware.
 
+mod prep;
+
 use handwriting_core::{
-    Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest,
+    Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest, document,
     writerstudio::{
         self, CalibrationSpec, Compensation, GcodeConfig, GcodeMode, HpglConfig, Mode,
         MultiPenMode, Options, PenLift, ServoDialect, SvgGrouping,
@@ -42,6 +44,8 @@ struct Cli {
     font: Option<PathBuf>,
     fallback_fonts: Vec<PathBuf>,
     calibration: bool,
+    raw: bool,
+    hand_drawn_tables: bool,
     format: OutputFormat,
     width_mm: f64,
     height_mm: Option<f64>,
@@ -76,6 +80,8 @@ impl Default for Cli {
             font: None,
             fallback_fonts: Vec::new(),
             calibration: false,
+            raw: false,
+            hand_drawn_tables: false,
             format: OutputFormat::Json,
             width_mm: 148.0,
             height_mm: None,
@@ -112,10 +118,11 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
 
 输入与输出:
   -h, --help                         显示本帮助并退出
-  -i, --input <path|->               输入 Markdown/LaTeX 文件（默认 -，读取 stdin）
+  -i, --input <path|->               输入 Markdown/LaTeX/.docx/.pdf 文件（默认 -，读取 stdin）
   -o, --output <path|->              输出路径（默认 -，写入 stdout，无杂讯日志）
   --font <path>                      主字库路径（.ttf/.otf/.svg 单线字体；非标定模式必填）
   --fallback-font <path>             回退字库路径，可重复指定（如为 .svg 单线字挂载中文字库）
+  --raw                              跳过 Markdown/LaTeX 预处理，按引擎内部标记直传（不支持 .docx/.pdf）
   --calibration                      生成纯矢量四分区硬件标定样张（无需 --font）
   --stats                            将笔画数与预估耗时等摘要输出至 stderr
 
@@ -128,6 +135,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --font-size <f32>                  基础字号 px（默认 34）
   --line-spacing <f32>               行距 px（可选，默认 round(font_size × 1.85)）
   --ruled                            启用横线信纸参考辅助线
+  --hand-drawn-tables                为表格边框启用手绘自然微抖动
   --seed <u64>                       确定性随机种子（默认 42）
   --mode <hybrid|centerline>         轨迹提取模式（默认 hybrid）
   --compensation <off|light|full>    笔宽补偿等级（默认 off）
@@ -147,7 +155,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
 
 管道示例:
   panache-plot --calibration --format gcode -o cal.gcode
-  echo 'E = mc^2' | panache-plot --font EMS.svg --fallback-font 霞鹜文楷.ttf --format svg | vpype read - stat
+  echo '$E = mc^2$' | panache-plot --font EMS.svg --fallback-font 霞鹜文楷.ttf --format svg | vpype read - stat
 
 安全提示: 上机前请务必抬笔空程核对原点、纸张对齐、行程与抬落笔方向/脉宽。
 "
@@ -198,7 +206,9 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                     .push(PathBuf::from(next_value(&mut args, &flag)?));
             }
             "--calibration" => cli.calibration = true,
+            "--raw" => cli.raw = true,
             "--ruled" => cli.ruled = true,
+            "--hand-drawn-tables" => cli.hand_drawn_tables = true,
             "--all-pages" => cli.all_pages = true,
             "--pause-on-color" => cli.pause_on_color = true,
             "--stats" => cli.stats = true,
@@ -471,7 +481,16 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
                 .to_owned(),
         );
     }
+    if cli.raw && cli.input.as_deref().is_some_and(is_document_path) {
+        return Err("--raw 不能与 .docx / .pdf 文档输入同时使用".to_owned());
+    }
     Ok(())
+}
+
+fn is_document_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "docx" | "pdf"))
 }
 
 fn read_bounded(mut reader: impl Read, limit: u64, label: &str) -> Result<Vec<u8>, String> {
@@ -514,6 +533,32 @@ fn read_text(path: Option<&Path>) -> Result<String, String> {
         None => read_bounded(io::stdin(), MAX_INPUT_BYTES, "stdin")?,
     };
     String::from_utf8(bytes).map_err(|e| format!("输入内容不是有效的 UTF-8 文本: {e}"))
+}
+
+fn load_manuscript_text(cli: &Cli, limits: &Limits) -> Result<String, (u8, String)> {
+    if let Some(path) = cli.input.as_deref()
+        && is_document_path(path)
+    {
+        let label = format!("文档文件 {}", path.display());
+        let bytes = read_regular_file_bounded(path, limits.max_file_bytes as u64, &label)
+            .map_err(|e| (1, e))?;
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("document.docx");
+        let mut extracted =
+            document::extract_with_warnings(name, &bytes, limits).map_err(map_core_error)?;
+        extracted.text.retain(|c| c != '\0');
+        if extracted.text.trim().is_empty() {
+            return Err((1, "文档没有可导出的正文内容".to_owned()));
+        }
+        for warn in extracted.warnings {
+            let _ = writeln!(io::stderr(), "document_warning={warn}");
+        }
+        return Ok(prep::prepare(&extracted.text));
+    }
+    let raw = read_text(cli.input.as_deref()).map_err(|e| (1, e))?;
+    Ok(if cli.raw { raw } else { prep::prepare(&raw) })
 }
 
 fn write_output_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -610,8 +655,8 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         })
         .map_err(|e| (2, e.to_string()))?
     } else {
-        let text = read_text(cli.input.as_deref()).map_err(|e| (1, e))?;
         let limits = Limits::default();
+        let text = load_manuscript_text(cli, &limits)?;
         handwriting_core::validate_document(&text, &limits).map_err(map_core_error)?;
         let font_path = cli.font.as_deref().unwrap();
         let primary = read_font_file(font_path).map_err(|e| (1, e))?;
@@ -619,7 +664,8 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         for fb in &cli.fallback_fonts {
             fallbacks.push(read_font_file(fb).map_err(|e| (1, e))?);
         }
-        let fonts = FontBook::new(&primary, &fallbacks).map_err(|e| (1, e.to_string()))?;
+        let fonts = FontBook::new_with_math_fallbacks(&primary, &fallbacks, &text)
+            .map_err(|e| (1, e.to_string()))?;
         let height_ratio = height_mm / cli.width_mm;
         let canvas_w = 1000u32;
         let canvas_h = ((f64::from(canvas_w) * height_ratio).round() as u32).clamp(200, 4000);
@@ -645,6 +691,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             font_size: cli.font_size,
             layout_style: cli.layout,
             underlined: cli.ruled,
+            hand_drawn_tables: cli.hand_drawn_tables,
             strikethrough_probability: 0.0,
             seed: cli.seed,
             preview: false,

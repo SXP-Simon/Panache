@@ -234,6 +234,48 @@ impl FontBook {
             single_line,
         })
     }
+    /// Load primary and user fallback fonts in priority order, then append
+    /// embedded OFL math-alphabet subsets only for characters still uncovered.
+    pub fn new_with_math_fallbacks(
+        primary: &[u8],
+        fallbacks: &[Vec<u8>],
+        text: &str,
+    ) -> Result<Self> {
+        let mut book = Self::new(primary, fallbacks)?;
+        let needed = rendered_characters(text);
+        let uncovered = |c: char, book: &Self| {
+            !book.uses_single_line(c) && !book.fonts.iter().any(|f| visible_glyph(f, c))
+        };
+        if needed
+            .iter()
+            .any(|&c| CALLIGRAPHIC_CAPITALS.contains(c) && uncovered(c, &book))
+        {
+            book.fonts.push(Self::load(include_bytes!(
+                "../assets/PanacheMathScript.ttf"
+            ))?);
+        }
+        if needed.iter().any(|&c| {
+            (BLACKBOARD_CAPITALS.contains(c) || ('\u{1d538}'..='\u{1d551}').contains(&c))
+                && uncovered(c, &book)
+        }) {
+            book.fonts.push(Self::load(include_bytes!(
+                "../assets/HandwritingMathSymbols.ttf"
+            ))?);
+        }
+        if needed
+            .iter()
+            .any(|&c| FRAKTUR_LETTERS.contains(c) && uncovered(c, &book))
+        {
+            book.fonts.push(Self::load(include_bytes!(
+                "../assets/PanacheMathFraktur.ttf"
+            ))?);
+        }
+        if book.is_single_line() && !fallbacks.is_empty() {
+            book.fonts
+                .push(Arc::new(LatinFont::Handlee.load()?.clone()));
+        }
+        Ok(book)
+    }
     pub fn load_primary(bytes: &[u8]) -> Result<PrimaryFont> {
         if crate::svg_font::SingleLineSvgFont::looks_like_svg_font(bytes) {
             Ok(PrimaryFont::SingleLine(
