@@ -6,7 +6,7 @@
 
 | Light | Dark |
 | --- | --- |
-| [![The Iris, Celadon and Coral Rose workbenches in light mode](docs/assets/images/panache-themes-light-d13d5ad454b9.webp)](docs/assets/images/panache-themes-light-d13d5ad454b9.webp) | [![The same three themes and manuscript in dark mode](docs/assets/images/panache-themes-dark-138a044cb61a.webp)](docs/assets/images/panache-themes-dark-138a044cb61a.webp) |
+| [![The Iris, Celadon and Coral Rose workbenches in light mode](docs/assets/images/panache-themes-light-5f537dba71a4.webp)](docs/assets/images/panache-themes-light-5f537dba71a4.webp) | [![The same three themes and manuscript in dark mode](docs/assets/images/panache-themes-dark-ff76054b9ae5.webp)](docs/assets/images/panache-themes-dark-ff76054b9ae5.webp) |
 
 The Art Nouveau workbench comes in Iris, Celadon, and Coral Rose, each in light and dark. On desktop, choose fonts, layout, paper and ink from the left sidebar while previewing the page on the right. On a phone, open **Settings** for the same groups.
 
