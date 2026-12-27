@@ -11,7 +11,7 @@
 | Linux 电脑（Intel 或 AMD，64 位） | `linux-x64.tar.gz` |
 | 大多数安卓手机 | `android-arm64-v8a.apk` |
 | x86_64 安卓设备或模拟器 | `android-x86_64.apk` |
-| iPhone / iPad（系统 15 及以上） | `ios-unsigned.ipa`（如该版本提供，需自行签名） |
+| iPhone / iPad（系统 15 及以上） | `ios-unsigned.ipa`（需自行签名） |
 
 **安卓**手动安装请选择 `.apk`。同名的 `.apk.gz` 供应用内更新节省流量，无需下载或解压。
 

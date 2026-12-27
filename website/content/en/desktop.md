@@ -11,7 +11,7 @@ Expand **Assets** and choose the file for your device. Files ending in `.json` c
 | Linux PC (64-bit Intel or AMD) | `linux-x64.tar.gz` |
 | Most Android phones | `android-arm64-v8a.apk` |
 | x86_64 Android device or emulator | `android-x86_64.apk` |
-| iPhone or iPad (iOS or iPadOS 15+) | `ios-unsigned.ipa` (when available, requires signing) |
+| iPhone or iPad (iOS or iPadOS 15+) | `ios-unsigned.ipa` (requires signing) |
 
 **Android** users installing manually should download the `.apk`. Panache uses `.apk.gz` for smaller in-app downloads. You can skip that file.
 
