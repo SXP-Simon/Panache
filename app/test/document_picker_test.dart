@@ -64,7 +64,7 @@ void main() {
       final bytes = Uint8List.fromList([37, 80, 68, 70]);
       final file = await pickDocument(
         picker: _Picker(
-          file: PlatformFile(name: '题目.PDF', size: 4, bytes: bytes),
+          file: PlatformFile(name: '/storage/下载/题目.PDF', size: 4, bytes: bytes),
         ),
       );
       expect(file!.name, '题目.PDF');
@@ -73,6 +73,19 @@ void main() {
       expect(nativeCalls, 0);
     },
   );
+
+  test('mobile picker failures do not expose provider paths', () async {
+    final picker = _Picker(
+      error: PlatformException(
+        code: 'read_failed',
+        message: '/storage/draft.pdf',
+      ),
+    );
+    await expectLater(
+      pickDocument(picker: picker),
+      throwsA(failure('document_unreadable')),
+    );
+  });
 
   test(
     'unknown_path only offers recovery on Android without retrying',

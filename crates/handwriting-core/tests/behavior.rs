@@ -151,6 +151,16 @@ fn formula_nodes_and_marker_boundaries() {
     );
 }
 #[test]
+fn png_export_matches_the_generic_writer_byte_for_byte() {
+    // Include alpha, odd dimensions and unused trailing storage in the pixel buffer.
+    let image = RgbaImage::from_raw(7, 9, (0..=255).collect()).unwrap();
+    let mut expected = Cursor::new(Vec::new());
+    image
+        .write_to(&mut expected, image::ImageFormat::Png)
+        .unwrap();
+    assert_eq!(export::png(&image).unwrap(), expected.into_inner());
+}
+#[test]
 fn exports_are_valid_and_keep_page_geometry() {
     let image = pages(&request("导出")).remove(0);
     let mut pdf = export::PdfExport::new();
@@ -510,6 +520,7 @@ fn script_weight_changes_only_selected_rows_even_with_latin_flow() {
             let image = pages(r).remove(0);
             [16, 68, 120].map(|y| mass(&image, y))
         };
+        r.params.han_thickness = 0.;
         r.params.latin_thickness = 0.;
         r.params.digit_thickness = 0.;
         let [han, digits, letters] = sample(&r);
@@ -522,6 +533,74 @@ fn script_weight_changes_only_selected_rows_even_with_latin_flow() {
         assert_eq!(both[0], han);
         assert_eq!(both[2], thin[2]);
         assert!(both[1] > digits);
+        for offset in [-0.4, 0.4] {
+            r.params.han_thickness = offset;
+            let adjusted = sample(&r);
+            assert_eq!(adjusted[1..], both[1..]);
+            assert!(adjusted[0] > 0);
+            if offset < 0. {
+                assert!(adjusted[0] < han);
+            } else {
+                assert!(adjusted[0] > han);
+            }
+        }
+    }
+}
+
+#[test]
+fn han_weight_does_not_move_right_aligned_letters_or_digits() {
+    let mut r = request(">>> A2   春");
+    let original = pages(&r).remove(0);
+    r.params.han_thickness = 2.;
+    let thicker = pages(&r).remove(0);
+    let prefix = |p: &RgbaImage| image::imageops::crop_imm(p, 0, 0, 195, 180).to_image();
+    let before = prefix(&original);
+    assert!(before.pixels().any(|p| p[0] < 128));
+    assert!(before == prefix(&thicker));
+    assert_ne!(original, thicker);
+}
+
+#[test]
+fn han_weight_preserves_seeded_strokes_on_the_same_and_following_pages() {
+    let mut r = request("春风落纸\n\nA2, Ω 7\n---\nPanache 2026");
+    r.params.full_preview = true;
+    r.params.line_spacing = 48.;
+    r.params.font_size = 31.;
+    r.params.width = Some(360);
+    r.params.height = Some(200);
+    r.params.han_variation = 45;
+    r.params.latin_flow = 60;
+    r.params.optical_spacing = 55;
+    r.params.ink_depth_sigma = 30.;
+    r.params.latin_thickness = -0.2;
+    r.params.digit_thickness = 0.2;
+    for (jitter, fine, grid) in [
+        (0., false, false),
+        (1., false, false),
+        (1., true, false),
+        (1., false, true),
+    ] {
+        r.params.perturb_x_sigma = jitter;
+        r.params.perturb_y_sigma = jitter;
+        r.params.perturb_theta_sigma = jitter * 0.025;
+        r.params.fine_edit = fine;
+        r.params.monospaced = grid;
+        r.params.han_thickness = 0.;
+        let original = pages(&r);
+        assert_eq!(original.len(), 2);
+        let split = 100 * 360 * 4;
+        let (han, mixed) = original[0].as_raw().split_at(split);
+        for offset in [-1.2, 0.6, 2.] {
+            r.params.han_thickness = offset;
+            let adjusted = pages(&r);
+            let (changed, untouched) = adjusted[0].as_raw().split_at(split);
+            assert_ne!(changed, han);
+            assert!(
+                untouched == mixed,
+                "jitter={jitter}, fine={fine}, grid={grid}, offset={offset}"
+            );
+            assert!(adjusted[1..] == original[1..]);
+        }
     }
 }
 

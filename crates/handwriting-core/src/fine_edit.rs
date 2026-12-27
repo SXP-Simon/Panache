@@ -1459,6 +1459,11 @@ fn original_key(text: &str, p: &Parameters, version: &[u8]) -> String {
             hash.update(((offset * 10.).round() as i8).to_le_bytes());
         }
     }
+    // Keep existing letter/digit-only keys byte-for-byte compatible.
+    if p.han_thickness != 0. {
+        hash.update(b"han-thickness-1");
+        hash.update(((p.han_thickness * 10.).round() as i8).to_le_bytes());
+    }
     if p.latin_flow > 0 {
         hash.update(b"latin-flow-1");
         hash.update([p.latin_flow]);

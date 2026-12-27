@@ -2018,6 +2018,10 @@ String _matrixCell(String value, String mode) {
       mode == 'rcases')) {
     return value;
   }
+  return encodeTableCell(value);
+}
+
+String encodeTableCell(String value) {
   if (RegExp(r'[\x00-\x1f\x7f]').hasMatch(value)) {
     throw const FormatException('Table cell control character');
   }

@@ -82,7 +82,7 @@ pub(crate) fn compare(
     let mut blocks = Vec::new();
     for id in choices {
         cancel.check()?;
-        let (name, primary) = if id.starts_with("upload:") || engine.names.iter().any(|f| f == id) {
+        let (name, primary) = if id.starts_with("upload:") || engine.font_files.contains_key(id) {
             (id.to_owned(), engine.draft_font(&draft, id)?)
         } else {
             let (entry, bytes) = state.local_fonts.read(id)?;

@@ -26,6 +26,16 @@ void main() {
       final support = find.text(l.supportAuthor);
       await tester.scrollUntilVisible(support, 160);
       await tester.pumpAndSettle();
+      final heart = find.descendant(
+        of: find.ancestor(
+          of: support,
+          matching: find.byWidgetPredicate(
+            (widget) => widget is OutlinedButton,
+          ),
+        ),
+        matching: find.byIcon(Icons.favorite),
+      );
+      expect(tester.widget<Icon>(heart).color, const Color(0xffe3397a));
       await tester.tap(support);
       await tester.pumpAndSettle();
       expect(find.text(l.wechatTipHint), findsOneWidget);
@@ -44,6 +54,7 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, l.close));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsNothing);
+      expect(support, findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

@@ -3,12 +3,14 @@
 Choose a package for your system and processor from the [downloads](https://github.com/SXP-Simon/Panache/releases/latest). Desktop clients include fonts and the rendering engine and work offline.
 
 1. Enter a few lines in Text or choose **Import document** to read a TXT, DOCX, PDF or RTF file.
-2. Pick a handwriting font. The **Live specimen** in font selection shows the same text in each font side by side. Choose **Edit sample text** to compare spacing and stroke shape with your own sentence.
+2. Choose a handwriting font under **Fonts**. The **Live specimen** in font selection shows the same text in each font side by side. Choose **Edit sample text** to compare spacing and stroke shape with your own sentence.
 3. Choose blank, ruled, grid or dotted paper, or use **Upload background** for a photo of your own paper. Leave space around the text and at the foot of the page.
 4. Generate a preview. Enable all-page preview and check the last page for the end of your text.
 5. Save the current page as PNG or export the document as PDF or an image ZIP.
 
-On a phone, use the workbench sections. Dismiss the keyboard to reveal bottom navigation and export actions.
+On a phone, dismiss the keyboard, tap **Settings** at the bottom, then choose **Fonts**, **Layout**, **Paper** or another group from the list at the top. Export actions are in **Preview**.
+
+The gear in the top bar opens app preferences. The pink heart opens **Support Simon**. Close the dialog to continue editing.
 
 ## Importing a PDF
 

@@ -77,6 +77,8 @@ pub struct Parameters {
     pub latin_font_scale: u8,
     /// Per-character ink offsets in paper pixels, before the global ink filter.
     #[serde(default)]
+    pub han_thickness: f64,
+    #[serde(default)]
     pub latin_thickness: f64,
     #[serde(default)]
     pub digit_thickness: f64,
@@ -164,6 +166,7 @@ impl Default for Parameters {
             latin_font: None,
             latin_digits: false,
             latin_font_scale: default_latin_scale(),
+            han_thickness: 0.,
             latin_thickness: 0.,
             digit_thickness: 0.,
             first_line_indent: false,
@@ -263,6 +266,7 @@ impl Parameters {
             ink_thickness,
             ink_softness,
             latin_font_scale,
+            han_thickness,
             latin_thickness,
             digit_thickness,
             seed
@@ -478,6 +482,7 @@ impl Parameters {
     }
     fn validate_script_thickness(&self) -> Result<()> {
         for (key, value) in [
+            ("han_thickness", self.han_thickness),
             ("latin_thickness", self.latin_thickness),
             ("digit_thickness", self.digit_thickness),
         ] {
@@ -688,6 +693,7 @@ fn field_label(key: &str) -> &str {
         "ink_opacity" => "墨色浓淡",
         "ink_thickness" => "笔画粗细",
         "ink_softness" => "边缘柔化",
+        "han_thickness" => "中文粗细补偿",
         "latin_thickness" => "英文粗细补偿",
         "digit_thickness" => "数字粗细补偿",
         "latin_font_scale" => "英文字号比例",
@@ -825,7 +831,7 @@ mod tests {
         let mut p = Parameters::default();
         let old = key(&p);
         let mut keys = std::collections::HashSet::new();
-        for field in ["latin_thickness", "digit_thickness"] {
+        for field in ["han_thickness", "latin_thickness", "digit_thickness"] {
             let form =
                 |value: &str| Parameters::from_form(&[(field.to_owned(), value.to_owned())].into());
             for v in ["NaN", "inf", "-2.1", "2.1", "0.15"] {

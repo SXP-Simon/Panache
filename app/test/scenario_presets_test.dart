@@ -69,7 +69,7 @@ Widget _buildPresetsHarness({
                 setState(() => applyRecommendedFont = value),
             onEdited: () => setState(() {}),
             onSelectFont: (_) {},
-            onColorSelected: (_) {},
+            onInkChanged: (_) {},
             onUploadFont: () {},
             onRemoveFont: () {},
             onDefaultPreset: () {},

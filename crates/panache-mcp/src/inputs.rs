@@ -68,6 +68,11 @@ pub struct Style {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = -2, max = 2))]
     pub ink_thickness: Option<f64>,
+    /// Han character stroke offset before ink_thickness. Positive thickens, negative
+    /// thins, and zero is the default. Use steps of 0.1 px.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -2, max = 2))]
+    pub han_thickness: Option<f64>,
     /// Optional separate handwriting for A-Z and a-z. Omit to follow the main font.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub latin_font: Option<handwriting_core::fonts::LatinFont>,
@@ -131,6 +136,7 @@ impl Default for Style {
             paper: Paper::Plain,
             ink: "#302c30".into(),
             ink_thickness: None,
+            han_thickness: None,
             latin_font: None,
             latin_font_scale: None,
             latin_digits: None,

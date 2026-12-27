@@ -109,10 +109,13 @@ class Settings {
   String get _primaryKey => uploadedFontHash == null
       ? 'font:${font ?? ''}'
       : 'upload:$uploadedFontHash';
+  String get _hanKey => 'han:$_primaryKey';
   String get _letterKey => 'letters:${latinFont ?? ''}:$_primaryKey';
   String get _digitKey =>
       'digits:${latinDigits ? latinFont ?? '' : ''}:$_primaryKey';
 
+  double get hanThickness => _strokeMemory[_hanKey] ?? 0;
+  set hanThickness(double value) => _strokeMemory[_hanKey] = value;
   double get latinThickness => _strokeMemory[_letterKey] ?? 0;
   set latinThickness(double value) => _strokeMemory[_letterKey] = value;
   double get digitThickness => _strokeMemory[_digitKey] ?? 0;
@@ -181,6 +184,7 @@ class Settings {
     'font_option': font,
     'latin_font_option': latinFont,
     'latin_font_scale': latinScale,
+    'han_thickness': hanThickness,
     'latin_thickness': latinThickness,
     'digit_thickness': digitThickness,
     'digit_font': latinDigits ? 'latin' : 'primary',
@@ -284,6 +288,7 @@ class Settings {
       }
     }
 
+    restoreOffset('han_thickness', _hanKey);
     restoreOffset('latin_thickness', _letterKey);
     restoreOffset('digit_thickness', _digitKey);
   }
@@ -397,6 +402,7 @@ class Settings {
     'font_option': ?font,
     'latin_font_option': ?latinFont,
     'latin_font_scale': '$latinScale',
+    if (hanThickness != 0) 'han_thickness': '$hanThickness',
     if (latinThickness != 0) 'latin_thickness': '$latinThickness',
     if (digitThickness != 0) 'digit_thickness': '$digitThickness',
     'digit_font': latinDigits ? 'latin' : 'primary',

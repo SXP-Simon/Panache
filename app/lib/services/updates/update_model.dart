@@ -72,6 +72,22 @@ class ReleaseAsset {
   final String name;
   final Uri url;
   final int size;
+
+  bool get isDownloadable =>
+      isReleaseAssetUrl(url) &&
+      url.pathSegments.last == name &&
+      RegExp(r'^Flutter-Panache-[\w.\-]+$').hasMatch(name) &&
+      size > 0 &&
+      size <= 2 * 1024 * 1024 * 1024;
+
+  bool matchesGzip(ReleaseAsset compressed) =>
+      isDownloadable &&
+      (name.endsWith('-android-arm64-v8a.apk') ||
+          name.endsWith('-android-x86_64.apk')) &&
+      compressed.isDownloadable &&
+      compressed.name == '$name.gz' &&
+      compressed.url == url.resolve(compressed.name) &&
+      compressed.size >= 18; // At least a gzip header and trailer.
 }
 
 class AppRelease {
@@ -93,17 +109,37 @@ class AppRelease {
 }
 
 class VerifiedPackage {
-  const VerifiedPackage(this.asset, this.sha256, this.buildNumber);
+  const VerifiedPackage(this.asset, this.sha256, this.buildNumber, {this.gzip});
   final ReleaseAsset asset;
   final String sha256;
   final int buildNumber;
+  // Only the transfer changes. The installer always receives the signed APK.
+  final ({ReleaseAsset asset, String sha256})? gzip;
+  ReleaseAsset get transferAsset => gzip?.asset ?? asset;
+
+  void checkDownload() {
+    final compressed = gzip;
+    if (!asset.isDownloadable ||
+        !updateDigest.hasMatch(sha256) ||
+        (compressed != null &&
+            (!asset.matchesGzip(compressed.asset) ||
+                compressed.asset.size >= asset.size ||
+                !updateDigest.hasMatch(compressed.sha256)))) {
+      throw const UpdateException(UpdateProblem.verification);
+    }
+  }
 }
+
+final updateDigest = RegExp(r'^[a-f0-9]{64}$');
 
 bool isReleaseAssetUrl(Uri uri) =>
     uri.scheme == 'https' &&
     uri.host == 'github.com' &&
     !uri.hasPort &&
     uri.userInfo.isEmpty &&
+    !uri.hasQuery &&
+    !uri.hasFragment &&
+    uri.pathSegments.length == 6 &&
     uri.path.startsWith('/$releaseRepository/releases/download/');
 
 class DownloadCancellation {

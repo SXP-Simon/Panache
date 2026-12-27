@@ -195,6 +195,23 @@ void main() {
     });
   });
 
+  testWidgets('mobile gallery formats are converted to PNG before rendering', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final gif = base64Decode(
+        'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==',
+      );
+      final paper = await preparePaperBackground(
+        Upload('photo.gif', gif),
+        mobile: true,
+      );
+      expect(paper.file.name, 'photo.png');
+      expect(paper.file.bytes.take(4), [0x89, 0x50, 0x4e, 0x47]);
+      expect((paper.width, paper.height), (1, 1));
+    });
+  });
+
   testWidgets(
     'mobile paper import keeps one bounded image for detection and rendering',
     (tester) async {

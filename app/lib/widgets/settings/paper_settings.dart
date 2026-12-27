@@ -3,17 +3,15 @@ import 'package:flutter/material.dart';
 import '../../l10n/app_localizations.dart';
 import '../../models/settings.dart';
 import '../../models/upload.dart';
-import '../../utils/paper_exif.dart';
+import '../../services/image_picker.dart';
 import '../paper_style_picker.dart';
 import 'settings_fields.dart';
-import 'png_blur_settings.dart';
 
 List<Widget> paperSettings(
   AppLocalizations l,
   SettingsFields fields, {
   required Upload? background,
   List<Upload> backgrounds = const [],
-  required bool supportsPngBlur,
   required VoidCallback onUploadBackground,
   VoidCallback? onAddBackground,
   ValueChanged<int>? onRemoveBackgroundAt,
@@ -21,6 +19,7 @@ List<Widget> paperSettings(
   required VoidCallback onDetectBackground,
   required VoidCallback? onAdjustBackground,
   VoidCallback? onApplyPhotoHomework,
+  VoidCallback? onOpenFonts,
   VoidCallback? onOpenLayout,
   VoidCallback? onOpenInk,
 }) {
@@ -51,7 +50,11 @@ List<Widget> paperSettings(
         onPressed: fields.locked ? null : onUploadBackground,
         icon: const Icon(Icons.image_outlined),
         label: Text(
-          background?.name ?? l.uploadBackground,
+          background == null
+              ? l.uploadBackground
+              : usesMobileImagePicker
+              ? l.replaceBackground
+              : background.name,
           overflow: TextOverflow.ellipsis,
         ),
       ),
@@ -207,6 +210,7 @@ List<Widget> paperSettings(
       ],
       if (background != null &&
           (onApplyPhotoHomework != null ||
+              onOpenFonts != null ||
               onOpenLayout != null ||
               onOpenInk != null))
         Builder(
@@ -256,34 +260,26 @@ List<Widget> paperSettings(
                       icon: const Icon(Icons.auto_fix_high_outlined, size: 18),
                       label: Text(l.photoWorkflowApply),
                     ),
-                  if (onOpenLayout != null || onOpenInk != null)
+                  if (onOpenFonts != null || onOpenLayout != null || onOpenInk != null)
                     Wrap(
                       spacing: 4,
                       runSpacing: 2,
                       children: [
-                        if (onOpenLayout != null)
-                          TextButton.icon(
-                            key: const ValueKey('photo-workflow-go-layout'),
-                            style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
+                        for (final (id, label, icon, open) in [
+                          ('fonts', l.photoWorkflowGoFonts, Icons.font_download_outlined, onOpenFonts),
+                          ('layout', l.photoWorkflowGoLayout, Icons.format_line_spacing, onOpenLayout),
+                          ('ink', l.photoWorkflowGoInk, Icons.gesture, onOpenInk),
+                        ])
+                          if (open != null)
+                            TextButton.icon(
+                              key: ValueKey('photo-workflow-go-$id'),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              onPressed: open,
+                              icon: Icon(icon, size: 16),
+                              label: Text(label),
                             ),
-                            onPressed: onOpenLayout,
-                            icon: const Icon(
-                              Icons.font_download_outlined,
-                              size: 16,
-                            ),
-                            label: Text(l.photoWorkflowGoLayout),
-                          ),
-                        if (onOpenInk != null)
-                          TextButton.icon(
-                            key: const ValueKey('photo-workflow-go-ink'),
-                            style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            onPressed: onOpenInk,
-                            icon: const Icon(Icons.gesture, size: 16),
-                            label: Text(l.photoWorkflowGoInk),
-                          ),
                       ],
                     ),
                 ],
@@ -291,19 +287,7 @@ List<Widget> paperSettings(
             );
           },
         ),
-      fields.settingSwitch(
-        l.transparentPng,
-        settings.transparentBackground,
-        (value) => settings.transparentBackground = value,
-        icon: Icons.texture,
-        subtitle: l.transparentPngHint,
-      ),
-      if (background != null) _paperCamera(l, fields, background),
     ], collapsible: false),
-    if (supportsPngBlur)
-      settingsGroup('png-blur', l.pngBlur, Icons.blur_on, [
-        PngBlurSettings(fields: fields, background: background),
-      ], collapsible: false),
     settingsGroup('dimensions', l.paperSizeAndMargins, Icons.space_bar, [
       fields.parameterGrid(
         parameters.where(
@@ -315,55 +299,4 @@ List<Widget> paperSettings(
       ),
     ], collapsible: false),
   ];
-}
-
-Widget _paperCamera(AppLocalizations l, SettingsFields fields, Upload paper) {
-  final photo = paperCameraFields(paper.bytes);
-  final labels = [
-    ('camera_make', l.cameraMake),
-    ('camera_model', l.cameraModel),
-    ('camera_lens', l.cameraLens),
-    ('camera_iso', 'ISO'),
-  ];
-  final details = [
-    for (final (key, label) in labels)
-      if (photo[key] case final value?) '$label · $value',
-  ];
-  final title = Text(l.paperCamera);
-  final subtitle = Text(
-    details.isEmpty
-        ? l.paperCameraEmpty
-        : l.paperCameraFromPhoto(details.join('\n')),
-  );
-  return ExpansionTile(
-    title: title,
-    subtitle: subtitle,
-    children: [
-      Text(l.paperCameraHint),
-      for (final field in labels)
-        TextFormField(
-          // Keep the field's scroll offset separate from the tile's expanded state.
-          key: PageStorageKey('${field.$1}-${fields.settingsRevision}'),
-          initialValue: fields.settings.camera[field.$1] ?? '',
-          enabled: !fields.locked,
-          maxLength: field.$1 == 'camera_iso' ? 5 : 96,
-          keyboardType: field.$1 == 'camera_iso'
-              ? TextInputType.number
-              : TextInputType.text,
-          decoration: InputDecoration(labelText: field.$2),
-          autovalidateMode: AutovalidateMode.onUserInteraction,
-          validator: (value) => Settings.validCameraValue(field.$1, value ?? '')
-              ? null
-              : l.cameraValueHint,
-          onChanged: (s) {
-            if (s.isEmpty) {
-              fields.settings.camera.remove(field.$1);
-            } else {
-              fields.settings.camera[field.$1] = s;
-            }
-            fields.onEdited();
-          },
-        ),
-    ],
-  );
 }

@@ -36,6 +36,7 @@ Future<Upload?> pickDocument({FilePicker? picker}) async {
         _android ? 'document_picker_recoverable' : 'document_unreadable',
       );
     }
+    if (_mobile) throw const DocumentPickerException('document_unreadable');
     rethrow;
   }
   if (result == null) return null;
@@ -87,5 +88,5 @@ Upload _checkedUpload(String name, Uint8List bytes) {
       !documentImportExtensions.contains(name.split('.').last.toLowerCase())) {
     throw const DocumentPickerException('document_type_unsupported');
   }
-  return Upload(name, bytes);
+  return Upload.picked(name, bytes);
 }

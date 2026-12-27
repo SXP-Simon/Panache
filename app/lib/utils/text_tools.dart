@@ -463,6 +463,10 @@ String cleanMarkdown(
   s = s.replaceAll(RegExp(r'&#(?:x0*20|0*32);', caseSensitive: false), ' ');
   final beforeEscaped = s;
   s = s.replaceAllMapped(
+    RegExp(r'^([ \t]*\d{1,9})\\\.(?=[ \t])', multiLine: true),
+    (m) => '${m[1]}.',
+  );
+  s = s.replaceAllMapped(
     RegExp(r'^([ \t]*)\\(#{1,6})(?=[ \t])', multiLine: true),
     (m) => '${m[1]}${m[2]}',
   );
@@ -887,6 +891,11 @@ Iterable<int> _tableSeparators(String row) sync* {
       if (token == mathEnd) mathEnd = null;
       continue;
     }
+    if (token == r'\\') {
+      final copied = copiedMathAt(row, match.start);
+      if (copied != null) skipUntil = copied.end;
+      continue;
+    }
     if (token == r'\v') {
       final verb = matchVerbLiteral(row, match.start);
       if (verb != null) {
@@ -929,7 +938,11 @@ String _tableLatexCell(String cell) {
   for (final segment in scanMathSegments(cell)) {
     output.write(_tableText(cell.substring(cursor, segment.start)));
     final value = cell.substring(segment.start, segment.end);
-    if (value.startsWith(r'\(') && value.endsWith(r'\)')) {
+    if (segment.math && value.startsWith(r'\\')) {
+      // Carry copied math verbatim through the array parser. In particular,
+      // a TeX \| is not a Markdown escape once inside a formula.
+      output.write(_escapeTableText(value));
+    } else if (value.startsWith(r'\(') && value.endsWith(r'\)')) {
       output.write(value.substring(2, value.length - 2));
     } else if (value.startsWith(r'$$') && value.endsWith(r'$$')) {
       output.write(value.substring(2, value.length - 2));
@@ -967,7 +980,10 @@ String _tableText(String value) {
     _singleStarEmphasis,
     (match) => '${match[1]}${match[2]}',
   );
-  value = code.restore(scripts.restore(value));
+  return _escapeTableText(code.restore(scripts.restore(value)));
+}
+
+String _escapeTableText(String value) {
   const escapes = <String, String>{
     '\\': r'\textbackslash{}',
     '{': r'\{',

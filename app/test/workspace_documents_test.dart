@@ -77,6 +77,7 @@ void main() {
             jsonEncode({
               'font_option': 'missing.ttf',
               'font_size': 80,
+              'han_thickness': 0.6,
               'latin_thickness': -0.4,
             }),
           ),
@@ -87,6 +88,7 @@ void main() {
     expect(workspace.settings.values['font_size'], '80');
     final exported = jsonDecode(utf8.decode(documents.exportPreset()));
     expect(exported['font_option'], 'available.ttf');
+    expect(exported['han_thickness'], 0.6);
     expect(exported['latin_thickness'], -0.4);
     expect(exported.containsKey('strokeMemory'), isFalse);
   });

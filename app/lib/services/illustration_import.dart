@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 
 import '../models/upload.dart';
+import 'image_picker.dart';
 
 const maxIllustrationImportBytes = 12 * 1024 * 1024;
 
@@ -23,7 +24,7 @@ Future<Upload> readIllustrationFile(PlatformFile file) async {
     }
     final bytes = builder.takeBytes();
     if (bytes.isEmpty) throw const FormatException('image-empty');
-    return Upload(file.name, bytes);
+    return Upload.picked(file.name, bytes);
   }
   // Some adapters already provide bounded bytes. Never fall back to an
   // unbounded file read if a platform cannot supply the requested stream.
@@ -33,15 +34,17 @@ Future<Upload> readIllustrationFile(PlatformFile file) async {
       bytes.length > maxIllustrationImportBytes) {
     throw const FormatException('image-unreadable');
   }
-  return Upload(file.name, bytes);
+  return Upload.picked(file.name, bytes);
 }
 
-Future<Upload?> pickIllustration({FilePicker? picker}) async {
-  final result = await (picker ?? FilePicker.platform).pickFiles(
-    type: FileType.custom,
-    allowedExtensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'],
-    withData: false,
-    withReadStream: true,
+Future<Upload?> pickIllustration({
+  ImageSource source = ImageSource.files,
+  FilePicker? picker,
+}) async {
+  final result = await source.pick(
+    extensions: const ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'],
+    stream: true,
+    picker: picker,
   );
   if (result == null) return null;
   if (result.files.length != 1) throw const FormatException('image-selection');

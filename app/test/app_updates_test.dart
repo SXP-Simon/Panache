@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/l10n/app_localizations.dart';
 import 'package:handwriting_app/services/updates/update_controller.dart';
+import 'package:handwriting_app/services/updates/update_host_native.dart';
 import 'package:handwriting_app/services/updates/update_model.dart';
 import 'package:handwriting_app/services/updates/update_repository.dart';
 import 'package:handwriting_app/services/updates/update_deployment.dart';
@@ -28,6 +29,12 @@ final url = Uri.parse(
   'https://github.com/SXP-Simon/Panache/releases/download/v1.7.0/$name',
 );
 final hash = List.filled(64, 'a').join();
+const compressedSize = 64 * 1048576 - 327680;
+final gzipInfo = {
+  'file': '$name.gz',
+  'size': compressedSize,
+  'sha256': 'c' * 64,
+};
 
 Map<String, Object> manifest() => {
   'schema_version': 1,
@@ -43,6 +50,7 @@ Map<String, Object> manifest() => {
 Map<String, Object> releaseData({
   String version = '1.7.0',
   bool withAsset = true,
+  int? gzipSize,
 }) => {
   'tag_name': 'v$version',
   'draft': false,
@@ -56,6 +64,8 @@ Map<String, Object> releaseData({
           'browser_download_url': '$url$suffix',
           'size': 64 * 1048576,
         },
+    if (gzipSize != null)
+      {'name': '$name.gz', 'browser_download_url': '$url.gz', 'size': gzipSize},
   ],
 };
 UpdateRepository repository({
@@ -79,10 +89,17 @@ UpdateRepository repository({
   ),
 );
 
+UpdateRepository gzipRepository() => repository(
+  release: releaseData(gzipSize: compressedSize),
+  metadata: {...manifest(), 'gzip': gzipInfo},
+);
+
 class FakeHost implements UpdateHost {
   InstalledApp app = const InstalledApp('1.6.0', target);
   DeployedApp? deployment;
   UpdateProblem? failure;
+  UpdateProblem? gzipFailure;
+  final transfers = <VerifiedPackage>[];
   int downloads = 0, opens = 0;
   bool cancelledAtEnd = false;
   Completer<void>? hold;
@@ -97,8 +114,12 @@ class FakeHost implements UpdateHost {
     void Function(int, int) progress,
   ) async {
     downloads++;
-    progress(20 * 1048576, 64 * 1048576);
+    transfers.add(package);
+    progress(20 * 1048576, package.transferAsset.size);
     await hold?.future;
+    if (package.gzip != null && gzipFailure != null) {
+      throw UpdateException(gzipFailure!);
+    }
     if (failure != null) throw UpdateException(failure!);
     if (cancelledAtEnd) cancellation.cancel();
     cancellation.check();
@@ -231,6 +252,51 @@ void main() {
       }
     },
   );
+  test('iOS and macOS keep the full prerelease version over the numeric plist value', () {
+    const preview = '1.30.2-preview.2';
+    expect(
+      installedAppVersion('1.30.2', '1', apple: true, releaseVersion: preview),
+      preview,
+    );
+    expect(
+      installedAppVersion('1.30.2', '1', apple: true, releaseVersion: ''),
+      '1.30.2',
+    );
+    expect(
+      installedAppVersion('1.30.1', '1', apple: false, releaseVersion: preview),
+      '1.30.1',
+    );
+    expect(
+      installedAppVersion('0.1.0', '1', apple: true, releaseVersion: ''),
+      '',
+    );
+    expect(parseAppVersion(preview), parseAppVersion('v$preview'));
+    expect(
+      parseAppVersion('1.30.2-preview.2.1')?.toString(),
+      '1.30.2-preview.2.1',
+    );
+    expect(
+      parseAppVersion(preview)!.compareTo(parseAppVersion('1.30.2')!),
+      lessThan(0),
+    );
+  });
+  test(
+    'Apple preview sees a stable update with the same numeric version',
+    () async {
+      final version = installedAppVersion(
+        '1.7.0',
+        '1',
+        apple: true,
+        releaseVersion: '1.7.0-preview.2',
+      );
+      final host = FakeHost()
+        ..app = InstalledApp(version, const UpdateTarget('macos', 'arm64'));
+      final controller = UpdateController(host: host, repository: repository());
+      await controller.check();
+      expect(controller.phase, UpdatePhase.available);
+      controller.dispose();
+    },
+  );
   test(
     'platform names select exact Flutter architecture packages only',
     () async {
@@ -258,6 +324,73 @@ void main() {
     final package = await repo.verifiedPackage(await repo.latest(), target);
     expect(package.buildNumber, 1009000);
     expect(package.sha256, hash);
+    expect(package.gzip, isNull);
+  });
+  test(
+    'Android only uses smaller gzip with a matching release asset and manifest',
+    () async {
+      final repo = gzipRepository();
+      final value = await repo.verifiedPackage(await repo.latest(), target);
+      expect(value.transferAsset.url, Uri.parse('$url.gz'));
+      expect(value.gzip?.sha256, gzipInfo['sha256']);
+      expect(value.asset.name, name);
+      expect(value.sha256, hash);
+      expect(value.buildNumber, 1009000);
+      const equalSize = 64 * 1048576;
+      for (final legacy in [
+        repository(release: releaseData(gzipSize: compressedSize)),
+        repository(metadata: {...manifest(), 'gzip': gzipInfo}),
+        repository(
+          release: releaseData(gzipSize: equalSize),
+          metadata: {
+            ...manifest(),
+            'gzip': {...gzipInfo, 'size': equalSize},
+          },
+        ),
+      ]) {
+        final raw = await legacy.verifiedPackage(await legacy.latest(), target);
+        expect(raw.transferAsset.name, name);
+        expect(raw.gzip, isNull);
+      }
+    },
+  );
+  test('malformed gzip metadata cannot downgrade to an APK download', () async {
+    for (final invalid in [
+      'bad',
+      {...gzipInfo, 'file': 'other.apk.gz'},
+      {...gzipInfo, 'size': compressedSize + 1},
+      {...gzipInfo, 'size': compressedSize.toDouble()},
+      {...gzipInfo, 'sha256': 'D' * 64},
+      {...gzipInfo, 'sha256': 'c' * 63},
+    ]) {
+      final repo = repository(
+        release: releaseData(gzipSize: compressedSize),
+        metadata: {...manifest(), 'gzip': invalid},
+      );
+      await expectLater(
+        repo.verifiedPackage(await repo.latest(), target),
+        throwsA(
+          isA<UpdateException>().having(
+            (e) => e.problem,
+            'problem',
+            UpdateProblem.verification,
+          ),
+        ),
+      );
+    }
+  });
+  test('an ambiguous gzip asset cannot become a download', () async {
+    final duplicate = releaseData(gzipSize: compressedSize);
+    final assets = duplicate['assets'] as List;
+    assets.add(assets.last);
+    final repo = repository(
+      release: duplicate,
+      metadata: {...manifest(), 'gzip': gzipInfo},
+    );
+    await expectLater(
+      repo.verifiedPackage(await repo.latest(), target),
+      throwsA(isA<UpdateException>()),
+    );
   });
   test('explicit Android version code must match the ABI build code', () async {
     for (final code in [1009000, 1007000]) {
@@ -442,6 +575,45 @@ void main() {
     },
   );
   test(
+    'only a gzip network failure retries the original verified APK once',
+    () async {
+      for (final problem in [
+        UpdateProblem.network,
+        UpdateProblem.verification,
+        UpdateProblem.storage,
+        UpdateProblem.cancelled,
+      ]) {
+        final host = FakeHost()..gzipFailure = problem;
+        final controller = UpdateController(
+          host: host,
+          repository: gzipRepository(),
+        );
+        final progress = <(int, int)>[];
+        controller.addListener(
+          () => progress.add((controller.received, controller.total)),
+        );
+        await controller.check();
+        await controller.download();
+        expect(host.transfers.first.transferAsset.name, '$name.gz');
+        expect(progress, contains((20 * 1048576, compressedSize)));
+        if (problem == UpdateProblem.network) {
+          expect(host.downloads, 2);
+          expect(host.transfers.last.transferAsset.name, name);
+          expect(host.transfers.last.sha256, hash);
+          expect(host.transfers.last.buildNumber, 1009000);
+          expect(progress, contains((0, 64 * 1048576)));
+          expect(controller.phase, UpdatePhase.ready);
+        } else {
+          expect(host.downloads, 1);
+          expect(controller.problem, problem);
+          expect(controller.downloadedPath, isNull);
+        }
+        expect(host.opens, 0);
+        controller.dispose();
+      }
+    },
+  );
+  test(
     'verification failure never becomes installable; retry can recover',
     () async {
       final host = FakeHost()..failure = UpdateProblem.verification;
@@ -490,6 +662,44 @@ void main() {
     );
     expect(const DeployedApp('1.6.0', '').differsFrom('unknown', ''), isFalse);
     controller.dispose();
+  });
+
+  testWidgets('update card shows gzip progress and then the installable APK', (
+    tester,
+  ) async {
+    final host = FakeHost()..hold = Completer<void>();
+    final controller = UpdateController(
+      host: host,
+      repository: gzipRepository(),
+    );
+    addTearDown(controller.dispose);
+    await tester.runAsync(controller.check);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: AppUpdateCard(controller: controller, onReload: () async {}),
+          ),
+        ),
+      ),
+    );
+    late Future<void> download;
+    await tester.runAsync(() async {
+      download = controller.download();
+      await Future<void>.delayed(Duration.zero);
+    });
+    expect(controller.total, compressedSize);
+    await tester.pump();
+    expect(find.text('20.0 / 63.7 MB'), findsOneWidget);
+    await tester.runAsync(() async {
+      host.hold!.complete();
+      await download;
+    });
+    await tester.pumpAndSettle();
+    expect(find.text(name), findsOneWidget);
+    expect(host.opens, 0);
   });
 
   for (final brightness in Brightness.values) {

@@ -19,6 +19,17 @@ import 'update_http_native.dart';
 
 UpdateHost createUpdateHost() => NativeUpdateHost();
 
+String installedAppVersion(
+  String version,
+  String buildNumber, {
+  required bool apple,
+  String releaseVersion = const String.fromEnvironment('PANACHE_APP_VERSION'),
+}) {
+  // CFBundleShortVersionString cannot include the prerelease suffix.
+  if (apple && releaseVersion.isNotEmpty) return releaseVersion;
+  return version == '0.1.0' && buildNumber == '1' ? '' : version;
+}
+
 class NativeUpdateHost implements UpdateHost, DesktopUpdateHost {
   static const channel = MethodChannel('io.github.sxpsimon.panache/updates');
   final Map<String, String> _verifiedHashes = {};
@@ -37,7 +48,11 @@ class NativeUpdateHost implements UpdateHost, DesktopUpdateHost {
       arch = androidUpdateTarget(abis).arch;
     }
     return InstalledApp(
-      info.version == '0.1.0' && info.buildNumber == '1' ? '' : info.version,
+      installedAppVersion(
+        info.version,
+        info.buildNumber,
+        apple: Platform.isIOS || Platform.isMacOS,
+      ),
       UpdateTarget(os, arch),
       canRestartDesktop:
           usesDesktopBackend && updater.supportsAutomaticDesktopUpdate(),
@@ -80,15 +95,11 @@ class NativeUpdateHost implements UpdateHost, DesktopUpdateHost {
     DownloadCancellation cancellation,
     void Function(int, int) progress,
   ) async {
-    final asset = package.asset;
-    if (!isReleaseAssetUrl(asset.url) ||
-        !RegExp(r'^Flutter-Panache-[\w.\-]+$').hasMatch(asset.name) ||
-        asset.size <= 0 ||
-        asset.size > 2 * 1024 * 1024 * 1024) {
-      throw const UpdateException(UpdateProblem.verification);
-    }
+    package.checkDownload();
+    final asset = package.transferAsset;
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20);
+    if (package.gzip != null) client.autoUncompress = false;
     // Respect the operating system's configured proxy environment.
     client.findProxy = HttpClient.findProxyFromEnvironment;
     cancellation.abort = () => client.close(force: true);
@@ -105,6 +116,9 @@ class NativeUpdateHost implements UpdateHost, DesktopUpdateHost {
             .getUrl(uri)
             .timeout(const Duration(seconds: 20));
         request.followRedirects = false;
+        if (package.gzip != null) {
+          request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+        }
         response = await request.close().timeout(const Duration(seconds: 20));
         if ({301, 302, 303, 307, 308}.contains(response.statusCode)) {
           final location = response.headers.value('location');
@@ -131,6 +145,11 @@ class NativeUpdateHost implements UpdateHost, DesktopUpdateHost {
       }
       if (response == null || response.statusCode != 200) {
         throw const UpdateException(UpdateProblem.network);
+      }
+      if (package.gzip != null &&
+          response.contentLength >= 0 &&
+          response.contentLength != asset.size) {
+        throw const UpdateException(UpdateProblem.verification);
       }
       final path = await saveVerifiedUpdate(
         stream: response,

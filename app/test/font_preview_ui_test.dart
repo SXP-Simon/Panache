@@ -23,7 +23,7 @@ Widget workbench(
   required ValueChanged<String?> onSelect,
   required Brightness brightness,
   required Locale locale,
-  SettingsSection section = SettingsSection.layout,
+  SettingsSection section = SettingsSection.fonts,
 }) => MaterialApp(
   debugShowCheckedModeBanner: false,
   theme: handwritingTheme(brightness),
@@ -42,7 +42,6 @@ Widget workbench(
       onInkChanged: (_) {},
       onEdited: noop,
       onSelectFont: onSelect,
-      onColorSelected: (_) {},
       onUploadFont: noop,
       onRemoveFont: noop,
       onDefaultPreset: noop,
@@ -68,33 +67,43 @@ void main() {
         ..font = '云烟体.ttf'
         ..latinFont = 'kalam'
         ..latinDigits = true
+        ..hanThickness = 0.6
         ..latinThickness = -0.4
         ..digitThickness = 0.3;
       final copy = Settings()..restore(settings.toJson());
       for (final preview in [true, false]) {
         final form = copy.form('中A1', preview: preview, pdf: !preview);
+        expect(form['han_thickness'], '0.6');
         expect(form['latin_thickness'], '-0.4');
         expect(form['digit_thickness'], '0.3');
         expect(form['ink_thickness'], '0');
       }
       for (final draft in [
-        {'latin_thickness': 'NaN', 'digit_thickness': 2.1},
-        {'latin_thickness': -0.15, 'digit_thickness': 'no'},
+        {
+          'han_thickness': 'NaN',
+          'latin_thickness': 'NaN',
+          'digit_thickness': 2.1,
+        },
+        {
+          'han_thickness': 0.15,
+          'latin_thickness': -0.15,
+          'digit_thickness': 'no',
+        },
         <String, dynamic>{},
       ]) {
         copy.restore(draft);
+        expect(copy.hanThickness, 0);
         expect(copy.latinThickness, 0);
         expect(copy.digitThickness, 0);
         final fields = copy.form('A1', preview: true, pdf: false);
+        expect(fields.keys, isNot(contains('han_thickness')));
         expect(fields.keys, isNot(contains('latin_thickness')));
         expect(fields.keys, isNot(contains('digit_thickness')));
       }
     },
   );
 
-  testWidgets('only Ink groups overall, letter and digit strokes at 360px', (
-    tester,
-  ) async {
+  testWidgets('Ink groups all four stroke sliders at 360px', (tester) async {
     FontPreviewLoader.resetForTest(overrideLoader: (_, _) async {});
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 800);
@@ -120,16 +129,21 @@ void main() {
     }
 
     final overall = find.byKey(const ValueKey('ink-thickness'));
+    final han = find.byKey(const ValueKey('han-thickness'));
     final latin = find.byKey(const ValueKey('latin-thickness'));
     final digit = find.byKey(const ValueKey('digit-thickness-number'));
-    await show(SettingsSection.layout);
+    await show(SettingsSection.fonts);
     expect(find.byKey(const ValueKey('latin-font-scale')), findsOneWidget);
+    expect(han, findsNothing);
     expect(latin, findsNothing);
     expect(digit, findsNothing);
     await show(SettingsSection.ink);
     expect(find.byKey(const ValueKey('latin-font-scale')), findsNothing);
-    expect(tester.getCenter(overall).dy, lessThan(tester.getCenter(latin).dy));
+    expect(tester.getCenter(overall).dy, lessThan(tester.getCenter(han).dy));
+    expect(tester.getCenter(han).dy, lessThan(tester.getCenter(latin).dy));
     expect(tester.getCenter(latin).dy, lessThan(tester.getCenter(digit).dy));
+    tester.widget<Slider>(han).onChanged!(0.6);
+    expect(settings.latinThickness, 0);
     tester.widget<Slider>(latin).onChanged!(-0.4);
     expect(settings.digitThickness, 0);
     await tester.ensureVisible(digit);
@@ -139,11 +153,62 @@ void main() {
     final sample = tester.widget<FontSpecimenPreview>(
       find.byType(FontSpecimenPreview),
     );
+    expect(sample.hanThickness, 0.6);
     expect(sample.latinThickness, -0.4);
     expect(sample.digitThickness, 0.3);
     expect(sample.overallThickness, 0.2);
     expect(settings.inkLook.thickness, 0.2);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the specimen offsets only Han runs inside a mixed sample', (
+    tester,
+  ) async {
+    const sample = '「中文，𠮷\u{E0100}A1。Ω」';
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: SpecimenSlip(
+            text: sample,
+            primaryFamily: null,
+            latinFamily: null,
+            latinScale: 100,
+            latinDigits: false,
+            baseFontSize: 24,
+            paperFontSize: 48,
+            inkColor: Colors.black,
+            loading: false,
+            hanThickness: -0.6,
+          ),
+        ),
+      ),
+    );
+    final layers = tester.widgetList<Text>(
+      find.byWidgetPredicate(
+        (w) => w is Text && w.textSpan?.toPlainText() == sample,
+      ),
+    );
+    expect(layers, hasLength(2));
+    final strokes = (layers.last.textSpan! as TextSpan).children!
+        .cast<TextSpan>();
+    expect(strokes.map((run) => run.text), [
+      '「',
+      '中文',
+      '，',
+      '𠮷\u{E0100}',
+      'A',
+      '1',
+      '。Ω」',
+    ]);
+    for (final run in strokes) {
+      final stroke = run.style!.foreground!;
+      if (run.text == '中文' || run.text == '𠮷\u{E0100}') {
+        expect(stroke.blendMode, BlendMode.dstOut);
+        expect(stroke.strokeWidth, closeTo(0.6, 1e-6));
+      } else {
+        expect(stroke.color, Colors.transparent);
+      }
+    }
   });
 
   test('display names remove only a final supported extension', () {

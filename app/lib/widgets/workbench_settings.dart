@@ -6,6 +6,8 @@ import '../models/settings.dart';
 import '../models/upload.dart';
 import 'settings/ink_settings.dart';
 import 'settings/layout_settings.dart';
+import 'settings/notation_settings.dart';
+import 'settings/output_settings.dart';
 import 'settings/paper_settings.dart';
 import 'settings/scenario_preset_cards.dart';
 import 'settings/settings_fields.dart';
@@ -14,23 +16,29 @@ import 'workbench_controls.dart';
 export 'settings/settings_fields.dart' show SettingsFieldLabel;
 
 enum SettingsSection {
-  presets,
-  layout,
-  paper,
-  ink;
+  presets(Icons.auto_awesome_outlined),
+  fonts(Icons.font_download_outlined),
+  layout(Icons.format_line_spacing),
+  paper(Icons.description_outlined),
+  ink(Icons.gesture),
+  variation(Icons.draw_outlined),
+  strike(Icons.strikethrough_s),
+  notation(Icons.functions),
+  output(Icons.image_outlined);
+
+  const SettingsSection(this.icon);
+  final IconData icon;
 
   String label(AppLocalizations l) => switch (this) {
     presets => l.presets,
-    layout => l.fontAndLayout,
+    fonts => l.fontTools,
+    layout => l.layout,
     paper => l.mobilePaper,
     ink => l.inkTools,
-  };
-
-  IconData get icon => switch (this) {
-    presets => Icons.auto_awesome_outlined,
-    layout => Icons.font_download_outlined,
-    paper => Icons.description_outlined,
-    ink => Icons.gesture,
+    variation => l.writingVariation,
+    strike => l.strike,
+    notation => l.mathAndTables,
+    output => l.outputSettings,
   };
 }
 
@@ -50,7 +58,7 @@ class WorkbenchSettings extends StatelessWidget {
     this.onLayoutDrag,
     this.layoutPreview,
     required this.onSelectFont,
-    required this.onColorSelected,
+    required this.onInkChanged,
     required this.onUploadFont,
     this.onBrowseLocalFonts,
     required this.onRemoveFont,
@@ -73,7 +81,6 @@ class WorkbenchSettings extends StatelessWidget {
     this.activeSection,
     this.onSectionChanged,
     this.onOpenSection,
-    this.onInkChanged,
     this.supportsPngBlur = false,
   });
   final Settings settings;
@@ -99,7 +106,6 @@ class WorkbenchSettings extends StatelessWidget {
   final ValueChanged<bool>? onApplyScenarioRecommendedFontChanged;
   final ValueChanged<bool>? onLayoutDrag;
   final ValueChanged<String?> onSelectFont;
-  final ValueChanged<Color> onColorSelected;
   final ValueChanged<int>? onRemoveBackgroundAt;
   final VoidCallback? onAddBackground,
       onAdjustBackground,
@@ -107,7 +113,7 @@ class WorkbenchSettings extends StatelessWidget {
       onBrowseLocalFonts;
   final SettingsSection? activeSection;
   final ValueChanged<SettingsSection>? onSectionChanged, onOpenSection;
-  final ValueChanged<InkLook>? onInkChanged;
+  final ValueChanged<InkLook> onInkChanged;
   final Widget? layoutPreview;
   final bool supportsPngBlur;
 
@@ -135,7 +141,6 @@ class WorkbenchSettings extends StatelessWidget {
                 decoration: InputDecoration(
                   filled: true,
                   fillColor: Theme.of(context).colorScheme.secondaryContainer,
-                  prefixIcon: Icon(activeSection?.icon ?? Icons.tune),
                 ),
                 borderRadius: BorderRadius.circular(24),
                 isExpanded: true,
@@ -144,10 +149,18 @@ class WorkbenchSettings extends StatelessWidget {
                     DropdownMenuItem(
                       key: ValueKey('settings-section-${section.name}'),
                       value: section,
-                      child: Text(
-                        section.label(l),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      child: Row(
+                        children: [
+                          Icon(section.icon, size: 20),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              section.label(l),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                 ],
@@ -210,21 +223,21 @@ class WorkbenchSettings extends StatelessWidget {
                     collapsible: false,
                   ),
                 ],
-                if (show(SettingsSection.layout)) ...[
+                if (show(SettingsSection.fonts))
                   fontSettings(
                     l,
                     fields,
                     fonts: fonts,
                     fontFile: fontFile,
-                    showInkColor: activeSection == null,
                     onSelectFont: onSelectFont,
-                    onColorSelected: onColorSelected,
                     onUploadFont: onUploadFont,
                     onRemoveFont: onRemoveFont,
                     onBrowseLocalFonts: onBrowseLocalFonts,
                   ),
+                if (show(SettingsSection.layout)) ...[
                   layoutPresetSettings(context, l, fields),
                   spacingSettings(l, fields, onLayoutDrag),
+                  opticalSpacingSettings(l, fields),
                 ],
                 if (show(SettingsSection.paper))
                   ...paperSettings(
@@ -232,7 +245,6 @@ class WorkbenchSettings extends StatelessWidget {
                     fields,
                     background: background,
                     backgrounds: backgrounds,
-                    supportsPngBlur: supportsPngBlur,
                     onUploadBackground: onUploadBackground,
                     onAddBackground: onAddBackground,
                     onRemoveBackgroundAt: onRemoveBackgroundAt,
@@ -240,6 +252,9 @@ class WorkbenchSettings extends StatelessWidget {
                     onDetectBackground: onDetectBackground,
                     onAdjustBackground: onAdjustBackground,
                     onApplyPhotoHomework: onApplyPhotoHomework,
+                    onOpenFonts: openSection == null
+                        ? null
+                        : () => openSection(SettingsSection.fonts),
                     onOpenLayout: openSection == null
                         ? null
                         : () => openSection(SettingsSection.layout),
@@ -248,7 +263,19 @@ class WorkbenchSettings extends StatelessWidget {
                         : () => openSection(SettingsSection.ink),
                   ),
                 if (show(SettingsSection.ink))
-                  ...inkSettings(l, fields, onInkChanged, fontFile: fontFile),
+                  inkSettings(l, fields, onInkChanged, fontFile: fontFile),
+                if (show(SettingsSection.variation))
+                  ...variationSettings(l, fields),
+                if (show(SettingsSection.strike)) strikeSettings(l, fields),
+                if (show(SettingsSection.notation))
+                  ...notationSettings(l, fields),
+                if (show(SettingsSection.output))
+                  ...outputSettings(
+                    l,
+                    fields,
+                    background: background,
+                    supportsPngBlur: supportsPngBlur,
+                  ),
               ],
             ),
           ),

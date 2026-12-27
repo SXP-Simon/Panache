@@ -929,6 +929,7 @@ dependencies = [
  "lopdf",
  "pdf-extract",
  "pdf-writer",
+ "percent-encoding",
  "quick-xml",
  "rand 0.10.3",
  "rand_chacha 0.10.0",

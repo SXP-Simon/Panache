@@ -57,7 +57,7 @@ async function planRelease({ repository, sha, tag, signing }, io) {
       quality_runs: qualityRuns,
       android_initial_status: signing ? "release-signing-configured" : "skipped-missing-release-signing-secrets",
       android_policy: "Release-signed APKs only.",
-      ios_policy: "No IPA without distribution signing and provisioning.",
+      ios_policy: "Unsigned arm64 device IPA. Sign with your own certificate and provisioning profile before installation.",
     },
     notes,
   };
@@ -68,6 +68,7 @@ function formatReleaseNotes(manifest, notes) {
     ["Windows 电脑（Intel 或 AMD，64 位）", "windows-x64"],
     ["Mac（Apple M 系列芯片）", "macos-arm64"],
     ["Linux 电脑（Intel 或 AMD，64 位）", "linux-x64"],
+    ["iPhone、iPad（系统 15 及以上，未签名 IPA）", "ios-unsigned"],
   ];
   const android = manifest.android_initial_status === "release-signing-configured";
   if (android) {
@@ -77,6 +78,7 @@ function formatReleaseNotes(manifest, notes) {
     );
   }
   const base = `https://github.com/${manifest.repository}/releases/download/${manifest.release_tag}`;
+  const docs = `https://github.com/${manifest.repository}/blob/${manifest.release_tag}/docs`;
   const rows = devices.map(([device, platform]) => {
     const url = `${base}/${packageName(manifest, platform)}`;
     return `| ${device} | [下载](${url}) | [备用下载](https://gh-proxy.com/${url}) |`;
@@ -87,7 +89,15 @@ function formatReleaseNotes(manifest, notes) {
     "| 你的设备 | GitHub | 国内备用下载 |",
     "| --- | --- | --- |",
     ...rows, "",
-    "Windows、Mac 和 Linux 用户请完整解压后再启动 Panache。" + (android ? "安卓下载后打开 APK 安装。" : ""),
+    "**Windows、Mac 和 Linux** 请完整解压后再启动 Panache。",
+    ...(android ? [
+      "",
+      "**安卓** 手动安装请下载表中的 `.apk`。同名的 `.apk.gz` 供应用内更新使用，无需手动下载或解压。",
+    ] : []),
+    "",
+    "**iPhone 和 iPad** 下载未签名的 `.ipa`，用自己的 Apple 账户签名才能安装。" +
+      "使用 AltStore Classic 时，点 **My Apps → +** 选择 IPA。免费账户每 7 天需续签一次，到期前连接 AltServer 并点 **Refresh All**。" +
+      `升级前请备份草稿，用原账户覆盖安装。查看[安装、续签与升级指南](${docs}/ios.zh-CN.md) · [iOS installation guide in English](${docs}/ios.md)。`,
     "",
     "**Arch Linux x86_64** 用户也可通过 AUR 安装和更新社区维护的 [`panache-app`](https://aur.archlinux.org/packages/panache-app)。使用 yay 时运行 `yay -S panache-app`，再从应用菜单启动 Panache。",
     "", "## 更新内容", "", notes, "",

@@ -54,6 +54,7 @@ use units::{fixed_cell, keeps_grid_cell, layout_units_with_features};
 // 2026-10-15：先缓存整行，知道最高根式/最低分母后再统一落笔，避免后出现的公式撞进上一行。
 struct LineUnit {
     thinnest_script: i8,
+    han_offset: i8,
     letter: Option<char>,
     motion: Option<glyph::flow::Gesture>,
     is_grid_table: bool,
@@ -83,6 +84,7 @@ where
     canvas: RgbaImage,
     ink_layer: Option<RgbaImage>,
     mask: GrayImage,
+    cores: ink::StrokeCores,
     motion: glyph::flow::MotionMap,
     tiles: Vec<fine_edit::Tile>,
     tile_area: usize,
@@ -123,7 +125,7 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>> Pages<'_,
         if self.p.fine_edit {
             return Ok(());
         }
-        if !glyph::flow::enabled(self.p) && !self.join_scripts {
+        if !glyph::flow::enabled(self.p) && !self.join_scripts && self.cores.is_empty() {
             return ink::perturb(
                 &mut self.mask,
                 self.ink_layer.as_mut().unwrap_or(&mut self.canvas),
@@ -133,13 +135,16 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>> Pages<'_,
             );
         }
         let motion = std::mem::take(&mut self.motion);
-        ink::perturb_with_motion(
+        let cores = std::mem::take(&mut self.cores);
+        ink::perturb_with_layout(
             &mut self.mask,
             self.ink_layer.as_mut().unwrap_or(&mut self.canvas),
             self.p,
             &mut self.rng,
             self.cancel,
-            &|center| motion.lookup(center),
+            ink::StrokeLayout::new((!cores.is_empty()).then_some(&cores), &|center| {
+                motion.lookup(center)
+            }),
         )
     }
 
@@ -239,10 +244,23 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>> Pages<'_,
             } else {
                 self.paths.thinnest_script = self.paths.thinnest_script.min(u.thinnest_script);
             }
-            let origin = (
-                u.x + u.glyph.left,
-                anchor.round() as i32 + u.dy + u.glyph.top,
-            );
+            let baseline = anchor.round() as i32 + u.dy;
+            if self.p.han_thickness != 0.
+                && !u.rigid
+                && !self.p.fine_edit
+                && ink::needs_stroke_owners(self.p)
+            {
+                self.cores.record(
+                    self.mask.dimensions(),
+                    &u.glyph.mask,
+                    u.x + u.glyph.left,
+                    baseline + u.glyph.top,
+                );
+            }
+            if u.han_offset != 0 {
+                u.glyph = Glyphs::adjust_strokes(u.glyph, u.han_offset)?;
+            }
+            let origin = (u.x + u.glyph.left, baseline + u.glyph.top);
             if self.join_scripts
                 && !u.rigid
                 && u.letter.is_some_and(|c| {
@@ -722,6 +740,7 @@ fn render_planes(
             GrayImage::new(w, h)
         },
         motion: Default::default(),
+        cores: Default::default(),
         tiles: Vec::new(),
         tile_area: 0,
         paths: Lines::default(),
@@ -861,6 +880,7 @@ fn render_planes(
                 let composition::PreparedGlyph {
                     glyph,
                     compound,
+                    han_offset,
                     fine_parts,
                     flow_parts,
                 } = composer.prepare(&mut glyphs, &mut pages.rng, unit, i, node_index)?;
@@ -914,6 +934,7 @@ fn render_planes(
                         let circled = glyph::is_circled(c);
                         pages.line.push(LineUnit {
                             thinnest_script: glyphs.thinnest_script,
+                            han_offset: 0,
                             motion: None,
                             letter: (!circled).then_some(c),
                             is_grid_table: false,
@@ -943,6 +964,7 @@ fn render_planes(
                 } else {
                     pages.line.push(LineUnit {
                         thinnest_script: glyphs.thinnest_script,
+                        han_offset,
                         motion: None,
                         letter: match unit {
                             [Node::Char(c)] if !compound => Some(*c),
@@ -992,6 +1014,7 @@ mod ruled_tests {
     pub(super) fn sample_line() -> Vec<LineUnit> {
         vec![LineUnit {
             thinnest_script: 0,
+            han_offset: 0,
             letter: None,
             motion: None,
             is_grid_table: false,
@@ -1069,6 +1092,7 @@ mod ruled_tests {
                 canvas: bg,
                 ink_layer: None,
                 mask: GrayImage::new(180, 193),
+                cores: Default::default(),
                 motion: Default::default(),
                 tiles: Vec::new(),
                 tile_area: 0,

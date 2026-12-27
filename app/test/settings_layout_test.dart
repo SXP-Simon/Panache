@@ -146,39 +146,44 @@ void main() {
           addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
           final settings = Settings()..font = 'test.ttf';
           void noop() {}
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: handwritingTheme(brightness),
-              locale: locale,
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-              home: Scaffold(
-                body: WorkbenchSettings(
-                  settings: settings,
-                  fonts: const ['test.ttf'],
-                  fontFile: null,
-                  background: null,
-                  settingsRevision: 0,
-                  locked: false,
-                  onEdited: noop,
-                  onSelectFont: (_) {},
-                  onColorSelected: (_) {},
-                  onUploadFont: noop,
-                  onRemoveFont: noop,
-                  onDefaultPreset: noop,
-                  onSmallPreset: noop,
-                  onSavePreset: noop,
-                  onLoadPreset: noop,
-                  onExportPreset: noop,
-                  onImportPreset: noop,
-                  onUploadBackground: noop,
-                  onDetectBackground: noop,
-                  onRemoveBackground: noop,
+          Future<void> show(SettingsSection section) async {
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: handwritingTheme(brightness),
+                locale: locale,
+                localizationsDelegates: AppLocalizations.localizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                home: Scaffold(
+                  body: WorkbenchSettings(
+                    activeSection: section,
+                    settings: settings,
+                    fonts: const ['test.ttf'],
+                    fontFile: null,
+                    background: null,
+                    settingsRevision: 0,
+                    locked: false,
+                    onEdited: noop,
+                    onSelectFont: (_) {},
+                    onInkChanged: (_) {},
+                    onUploadFont: noop,
+                    onRemoveFont: noop,
+                    onDefaultPreset: noop,
+                    onSmallPreset: noop,
+                    onSavePreset: noop,
+                    onLoadPreset: noop,
+                    onExportPreset: noop,
+                    onImportPreset: noop,
+                    onUploadBackground: noop,
+                    onDetectBackground: noop,
+                    onRemoveBackground: noop,
+                  ),
                 ),
               ),
-            ),
-          );
-          await tester.pumpAndSettle();
+            );
+            await tester.pumpAndSettle();
+          }
+
+          await show(SettingsSection.fonts);
           final context = tester.element(find.byType(WorkbenchSettings));
           final l = AppLocalizations.of(context)!;
           final viewport = find.byType(ListView);
@@ -210,25 +215,7 @@ void main() {
                   .top,
             ),
           );
-          final mathStyle = find.text(l.mathWritingNeat).hitTestable();
-          await tester.scrollUntilVisible(
-            mathStyle,
-            180,
-            scrollable: scrollable,
-          );
-          await tester.pumpAndSettle();
-          await tester.tap(mathStyle);
-          await tester.pumpAndSettle();
-          await tester.tap(find.text(l.mathWritingLoose).last);
-          await tester.pumpAndSettle();
-          expect(settings.mathWritingStyle, MathWritingStyle.loose);
-          final pressure = find.text(l.mathPenDynamics);
-          await tester.ensureVisible(pressure);
-          await tester.pumpAndSettle();
-          expect(settings.mathPenDynamics, isFalse);
-          await tester.tap(pressure);
-          await tester.pumpAndSettle();
-          expect(settings.mathPenDynamics, isTrue);
+          await show(SettingsSection.layout);
           final layout = find.text(l.sizeSpacing);
           await tester.scrollUntilVisible(
             layout,
@@ -268,6 +255,26 @@ void main() {
           FocusManager.instance.primaryFocus?.unfocus();
           tester.view.resetViewInsets();
           await tester.pumpAndSettle();
+          await show(SettingsSection.notation);
+          final mathStyle = find.text(l.mathWritingNeat).hitTestable();
+          await tester.scrollUntilVisible(
+            mathStyle,
+            180,
+            scrollable: scrollable,
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(mathStyle);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(l.mathWritingLoose).last);
+          await tester.pumpAndSettle();
+          expect(settings.mathWritingStyle, MathWritingStyle.loose);
+          final pressure = find.text(l.mathPenDynamics);
+          await tester.ensureVisible(pressure);
+          await tester.pumpAndSettle();
+          expect(settings.mathPenDynamics, isFalse);
+          await tester.tap(pressure);
+          await tester.pumpAndSettle();
+          expect(settings.mathPenDynamics, isTrue);
           expect(tester.takeException(), isNull);
         });
       }

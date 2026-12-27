@@ -25,20 +25,20 @@ Future<({Upload file, int width, int height})> preparePaperBackground(
       final plan = _decodePlan(
         width,
         height,
-        file.bytes.length,
+        file.bytes,
         mobile: mobile,
         correctedSize: correctedSize,
       );
-      if (!plan.resize && correctedSize == null) {
+      if (!plan.encodePng && correctedSize == null) {
         return (file: file, width: width, height: height);
       }
-      final exif = plan.resize ? await readPaperExif?.call(file) : null;
+      final exif = plan.encodePng ? await readPaperExif?.call(file) : null;
       for (final scale in plan.scales) {
         final prepared = await _decodePaper(
           descriptor,
           file,
           scale: scale,
-          resize: plan.resize,
+          encodePng: plan.encodePng,
           exif: exif,
         );
         if (prepared != null) return prepared;
@@ -55,10 +55,15 @@ Future<({Upload file, int width, int height})> preparePaperBackground(
   }
 }
 
-({bool resize, List<double> scales}) _decodePlan(
+bool _isJpegOrPng(Uint8List bytes) => switch (bytes) {
+  [0xff, 0xd8, 0xff, ...] || [0x89, 0x50, 0x4e, 0x47, ...] => true,
+  _ => false,
+};
+
+({bool encodePng, List<double> scales}) _decodePlan(
   int width,
   int height,
-  int byteLength, {
+  Uint8List bytes, {
   required bool mobile,
   required ({int width, int height})? correctedSize,
 }) {
@@ -82,20 +87,25 @@ Future<({Upload file, int width, int height})> preparePaperBackground(
   final area = reserveForDeskew
       ? originalPixels + ((width * width + height * height) * .22).ceil()
       : originalPixels;
-  final resize =
-      mobile && (area > mobilePaperPixels || byteLength > mobileImageBytes);
-  if (!resize) return (resize: false, scales: const [1.0]);
+  // Galleries may supply HEIC and other formats that only the platform
+  // can decode. Use the same bounded PNG conversion as for large images.
+  final encodePng =
+      mobile &&
+      (area > mobilePaperPixels ||
+          bytes.length > mobileImageBytes ||
+          (correctedSize == null && !_isJpegOrPng(bytes)));
+  if (!encodePng) return (encodePng: false, scales: const [1.0]);
   final initial = math.min(1.0, math.sqrt(11800000 / area));
   // A 3.8 MP RGBA image leaves room for PNG overhead within 16 MiB.
   final fallback = math.min(initial, math.sqrt(3800000 / originalPixels));
-  return (resize: true, scales: [initial, fallback]);
+  return (encodePng: true, scales: [initial, fallback]);
 }
 
 Future<({Upload file, int width, int height})?> _decodePaper(
   ui.ImageDescriptor descriptor,
   Upload file, {
   required double scale,
-  required bool resize,
+  required bool encodePng,
   required Uint8List? exif,
 }) async {
   final codec = await descriptor.instantiateCodec(
@@ -106,7 +116,7 @@ Future<({Upload file, int width, int height})?> _decodePaper(
     final frame = await codec.getNextFrame();
     final image = frame.image;
     try {
-      if (!resize) {
+      if (!encodePng) {
         return (file: file, width: descriptor.width, height: descriptor.height);
       }
       final png = await image.toByteData(format: ui.ImageByteFormat.png);

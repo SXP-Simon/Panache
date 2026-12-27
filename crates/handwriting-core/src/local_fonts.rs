@@ -1,11 +1,13 @@
 //! Searchable on-device font catalog shared by the desktop sidecar and the stdio MCP server.
+mod bundled;
 use crate::{Error, FontBook, Result};
+pub use bundled::FontDirectory;
 use fontdb::{Database, Source};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     env, fs,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -66,7 +68,7 @@ struct Index {
 
 pub struct LocalFonts {
     bundled: Vec<String>,
-    bundled_dir: Option<PathBuf>,
+    bundled_files: BTreeMap<String, PathBuf>,
     user_dir: Option<PathBuf>,
     max_bytes: usize,
     index: Mutex<Option<Index>>,
@@ -185,15 +187,24 @@ impl LocalFonts {
     pub fn new(bundled: Vec<String>, max_bytes: usize) -> Self {
         Self {
             bundled,
-            bundled_dir: None,
+            bundled_files: BTreeMap::new(),
             user_dir: user_dir(),
             max_bytes,
             index: Mutex::new(None),
         }
     }
 
-    pub fn with_bundled_dir(mut self, dir: PathBuf) -> Self {
-        self.bundled_dir = Some(dir);
+    pub fn with_bundled_dir(self, dir: PathBuf) -> Self {
+        let files = self
+            .bundled
+            .iter()
+            .map(|name| (name.clone(), dir.join(name)))
+            .collect();
+        self.with_bundled_files(files)
+    }
+
+    pub fn with_bundled_files(mut self, files: BTreeMap<String, PathBuf>) -> Self {
+        self.bundled_files = files;
         self
     }
 
@@ -232,9 +243,9 @@ impl LocalFonts {
                 keywords: {
                     let mut keywords = name.to_lowercase();
                     if let Some(families) = self
-                        .bundled_dir
-                        .as_ref()
-                        .and_then(|dir| bundled_families(&dir.join(name)))
+                        .bundled_files
+                        .get(name)
+                        .and_then(|path| bundled_families(path))
                     {
                         for family in families {
                             keywords.push(' ');

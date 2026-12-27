@@ -8,7 +8,7 @@
 | --- | --- |
 | [![浅色模式下的鸢尾、青瓷和珊瑚玫瑰工作台](docs/assets/images/panache-themes-light-d13d5ad454b9.webp)](docs/assets/images/panache-themes-light-d13d5ad454b9.webp) | [![深色模式下相同的三套主题和手稿](docs/assets/images/panache-themes-dark-138a044cb61a.webp)](docs/assets/images/panache-themes-dark-138a044cb61a.webp) |
 
-新艺术运动风格的工作台，鸢尾、青瓷和珊瑚玫瑰三套配色，深浅色均可切换。左侧是文字、字体排版、纸张、笔迹和参数预设，右侧随时预览纸上效果。
+新艺术运动风格的工作台，鸢尾、青瓷和珊瑚玫瑰三套配色，深浅色均可切换。桌面左侧可以直接切换字体、排版、纸张、笔迹等工具，右侧随时预览纸上效果。手机上点「参数」也能找到相同的分组。
 
 ## 下载与平台
 
@@ -16,8 +16,8 @@
 | --- | --- |
 | Windows x64、Apple 芯片 Mac、Linux x64 | [下载桌面版](https://github.com/SXP-Simon/Panache/releases/latest)，离线可用，随附本地 MCP |
 | Arch Linux x86_64 | 通过 AUR 安装和更新社区维护的 [`panache-app`](https://aur.archlinux.org/packages/panache-app)。使用 yay 时运行 `yay -S panache-app`，再从应用菜单启动 Panache。 |
-| Android（arm64-v8a、x86_64） | [下载 APK](https://github.com/SXP-Simon/Panache/releases/latest)，离线可用 |
-| iOS | 需从源码构建，见[客户端说明](app/README.md) |
+| Android（arm64-v8a、x86_64） | [下载 `.apk`](https://github.com/SXP-Simon/Panache/releases/latest)，离线可用。`.apk.gz` 仅供应用内更新使用 |
+| iPhone 或 iPad（iOS / iPadOS 15 及以上） | [下载未签名的 IPA](https://github.com/SXP-Simon/Panache/releases/latest)，用自己的 Apple 账户签名后安装。查看[安装、续签与升级指南](docs/ios.zh-CN.md) |
 | 网页版 | [用 Docker 自行部署](https://heliannuits.me/Panache/self-hosting/docker/) |
 
 ## 写在你拍的纸上

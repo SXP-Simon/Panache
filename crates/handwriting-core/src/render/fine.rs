@@ -215,9 +215,14 @@ fn capture_one(
                     (f64::from(raw.height()) - 1.) * 0.5,
                 );
             }
-            ink::perturb_with_motion(&mut raw, &mut rendered, p, &mut rng, cancel, &|_| {
-                Some(gesture)
-            })?;
+            ink::perturb_with_layout(
+                &mut raw,
+                &mut rendered,
+                p,
+                &mut rng,
+                cancel,
+                ink::StrokeLayout::new(None, &|_| Some(gesture)),
+            )?;
         } else {
             ink::perturb(&mut raw, &mut rendered, p, &mut rng, cancel)?;
         }

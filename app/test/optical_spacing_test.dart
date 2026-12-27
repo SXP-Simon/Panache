@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/l10n/app_localizations.dart';
 import 'package:handwriting_app/models/settings.dart';
-import 'package:handwriting_app/widgets/settings/ink_settings.dart';
+import 'package:handwriting_app/widgets/settings/layout_settings.dart';
 import 'package:handwriting_app/widgets/settings/settings_fields.dart';
 
 void main() {
@@ -48,11 +48,12 @@ void main() {
           home: Scaffold(
             body: Builder(
               builder: (context) => ListView(
-                children: inkSettings(
-                  AppLocalizations.of(context)!,
-                  SettingsFields(settings, 0, false, () => edits++),
-                  null,
-                ),
+                children: [
+                  opticalSpacingSettings(
+                    AppLocalizations.of(context)!,
+                    SettingsFields(settings, 0, false, () => edits++),
+                  ),
+                ],
               ),
             ),
           ),

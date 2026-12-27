@@ -97,7 +97,7 @@ void main() {
             activeSection: SettingsSection.paper,
             onEdited: () {},
             onSelectFont: (_) {},
-            onColorSelected: (_) {},
+            onInkChanged: (_) {},
             onUploadFont: () {},
             onRemoveFont: () {},
             onDefaultPreset: () {},

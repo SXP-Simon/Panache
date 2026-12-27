@@ -1,0 +1,64 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+      version:
+        type: string
+      build_number:
+        type: string
+        default: "1"
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.94.1"
+          targets: aarch64-apple-ios
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.5"
+          cache: true
+      - name: Check iOS toolchain and package validation
+        run: |
+          xcodebuild -version
+          pod --version
+          python3 -m unittest discover -s scripts/tests -p 'test_*ios*.py'
+      - run: dart pub get
+        working-directory: app/updater
+      - name: Build and verify unsigned arm64 device IPA
+        env:
+          VERSION: ${{ inputs.version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          python3 scripts/build-ios-ipa.py --version "${VERSION:-$(cat VERSION)}" \
+            --build-number "$BUILD_NUMBER" --output ios-package/Panache-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned
+          path: ios-package/Panache-unsigned.ipa
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-debug-symbols
+          path: app/build/symbols/ios/
+          retention-days: 14
+          if-no-files-found: error

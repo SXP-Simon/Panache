@@ -26,6 +26,8 @@ On a phone, choose **Full-screen edit**.
 
 ## Before you deliver
 
+Open **Export settings** to adjust these options.
+
 - **PNG finish**: Distant parts of a photo are often slightly out of focus. Choose **Uniform** to soften the whole page, or **Two-point gradient** and tap **Start A** and **End B** on the page to fade from sharp to soft. It applies to previews, single PNGs and image ZIPs, not PDFs. Set it to **Off** before fine editing.
 - **Ink only**: Turn on **Transparent PNG (ink only)** to remove the paper and layer the handwriting onto a poster or another image.
 - **Camera information**: Exports keep the photo's camera and exposure details, without GPS or capture time. Add missing fields under **Paper camera**. See [Preview, refine and export](site:guide/preview-export).

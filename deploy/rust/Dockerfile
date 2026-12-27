@@ -11,7 +11,6 @@ RUN useradd --uid 10001 --create-home handwriting && mkdir /data && chown handwr
 WORKDIR /opt/handwriting
 COPY --from=build /source/target/release/handwriting-server ./
 COPY app/build/web ./web
-COPY assets/font_assets ./font_assets
 COPY VERSION ./VERSION
 COPY LICENSE ./LICENSE
 COPY crates/handwriting-core/NOTICE ./NOTICE

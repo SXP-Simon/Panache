@@ -30,7 +30,12 @@ class ProjectSourceLink extends StatelessWidget {
           ),
         ),
       ),
-      label: const Text('SXP-Simon/Panache', style: TextStyle(fontSize: 13)),
+      label: const Text(
+        'SXP-Simon/Panache',
+        style: TextStyle(fontSize: 13),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
     ),
   );
 }
