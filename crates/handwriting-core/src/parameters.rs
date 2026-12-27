@@ -63,6 +63,10 @@ pub struct Parameters {
     pub plotter_format: crate::writerstudio::PlotterFormat,
     #[serde(skip)]
     pub plotter_gcode: crate::writerstudio::GcodeConfig,
+    #[serde(skip)]
+    pub plotter_svg_grouping: crate::writerstudio::SvgGrouping,
+    #[serde(skip)]
+    pub plotter_max_segment_mm: Option<f64>,
     #[serde(flatten)]
     pub camera: crate::export::CameraInput,
     #[serde(default)]
@@ -164,6 +168,8 @@ impl Default for Parameters {
             writerstudio: None,
             plotter_format: Default::default(),
             plotter_gcode: Default::default(),
+            plotter_svg_grouping: Default::default(),
+            plotter_max_segment_mm: None,
             camera: Default::default(),
             layout_style: LayoutStyle::Standard,
             math_writing_style: MathWritingStyle::Neat,
@@ -443,6 +449,43 @@ impl Parameters {
                 cfg.validate()?;
                 p.plotter_gcode = cfg;
             }
+            if let Some(raw_grouping) = f.get("plotter_svg_grouping") {
+                if p.plotter_format != crate::writerstudio::PlotterFormat::Svg {
+                    return Err(Error::new(
+                        "invalid_parameter",
+                        "plotter_svg_grouping 仅在 plotter_format 为 svg 时可用",
+                    ));
+                }
+                p.plotter_svg_grouping = match raw_grouping.as_str() {
+                    "blocks" => crate::writerstudio::SvgGrouping::Blocks,
+                    "by_color" => crate::writerstudio::SvgGrouping::ByColor,
+                    "by_kind" => crate::writerstudio::SvgGrouping::ByKind,
+                    _ => {
+                        return Err(Error::new(
+                            "invalid_parameter",
+                            "SVG 分组方式无效，仅支持 blocks、by_color 或 by_kind",
+                        ));
+                    }
+                };
+            }
+            if let Some(raw_seg) = f.get("plotter_max_segment_mm") {
+                if p.plotter_format != crate::writerstudio::PlotterFormat::Json {
+                    return Err(Error::new(
+                        "invalid_parameter",
+                        "plotter_max_segment_mm 仅在 plotter_format 为 json 时可用",
+                    ));
+                }
+                let step = raw_seg
+                    .parse::<f64>()
+                    .map_err(|_| Error::new("invalid_parameter", "弧长细分步长格式无效"))?;
+                if !step.is_finite() || !(0.1..=50.0).contains(&step) {
+                    return Err(Error::new(
+                        "invalid_parameter",
+                        "弧长细分步长 plotter_max_segment_mm 须在 0.1 到 50 mm 之间",
+                    ));
+                }
+                p.plotter_max_segment_mm = Some(step);
+            }
             if matches!(
                 p.plotter_format,
                 crate::writerstudio::PlotterFormat::Svg | crate::writerstudio::PlotterFormat::Gcode
@@ -454,7 +497,11 @@ impl Parameters {
                 ));
             }
             p.writerstudio = Some(options);
-        } else if f.contains_key("plotter_format") || f.contains_key("plotter_gcode") {
+        } else if f.contains_key("plotter_format")
+            || f.contains_key("plotter_gcode")
+            || f.contains_key("plotter_svg_grouping")
+            || f.contains_key("plotter_max_segment_mm")
+        {
             return Err(Error::new("invalid_parameter", "缺少写字机参数"));
         }
         p.ink_layers = boolean(f, "ink_layers", false)?;
@@ -548,6 +595,14 @@ impl Parameters {
         if let Some(options) = self.writerstudio {
             options.validate()?;
             self.plotter_gcode.validate()?;
+            if let Some(step) = self.plotter_max_segment_mm
+                && (!step.is_finite() || !(0.1..=50.0).contains(&step))
+            {
+                return Err(Error::new(
+                    "invalid_parameter",
+                    "弧长细分步长 plotter_max_segment_mm 须在 0.1 到 50 mm 之间",
+                ));
+            }
             if matches!(
                 self.plotter_format,
                 crate::writerstudio::PlotterFormat::Svg | crate::writerstudio::PlotterFormat::Gcode

@@ -20,6 +20,20 @@ pub(super) fn export(
     if input.gcode.is_some() && input.format != PlotterFormat::Gcode {
         bail!("gcode 参数仅在 format=\"gcode\" 时可用。");
     }
+    if input.svg_grouping != handwriting_core::writerstudio::SvgGrouping::Blocks
+        && input.format != PlotterFormat::Svg
+    {
+        bail!("svg_grouping 参数仅在 format=\"svg\" 时可用。");
+    }
+    if input.max_segment_mm.is_some() && input.format != PlotterFormat::Json {
+        bail!("max_segment_mm 参数仅在 format=\"json\" 时可用。");
+    }
+    if let Some(step) = input.max_segment_mm {
+        ensure!(
+            step.is_finite() && (0.1..=50.0).contains(&step),
+            "max_segment_mm 须在 0.1 到 50 mm 之间。"
+        );
+    }
     let gcode = input.gcode.unwrap_or_default();
     gcode.validate()?;
     let (section, page) = match (input.all_pages, input.page) {
@@ -60,8 +74,12 @@ pub(super) fn export(
         |out| {
             match input.format {
                 PlotterFormat::Wsproj => book.write(out, cancel)?,
-                PlotterFormat::Svg => book.write_svg(0, out, cancel)?,
-                PlotterFormat::Json => book.write_plotter_json(out, cancel)?,
+                PlotterFormat::Svg => {
+                    book.write_svg_with_grouping(0, input.svg_grouping, out, cancel)?
+                }
+                PlotterFormat::Json => {
+                    book.write_plotter_json_with_max_segment(input.max_segment_mm, out, cancel)?
+                }
                 PlotterFormat::Gcode => book.write_gcode(0, &gcode, out, cancel)?,
             }
             Ok((pages.len(), None))

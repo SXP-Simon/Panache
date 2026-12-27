@@ -252,6 +252,39 @@ async fn plotter_formats_deliver_open_json_svg_and_offline_gcode() {
         stroke["pressure"].as_array().unwrap().len(),
         stroke["pts"].as_array().unwrap().len()
     );
+    assert!(!payload["pages"][0]["pens"].as_array().unwrap().is_empty());
+
+    let sub_id = generate(
+        &s,
+        &[
+            ("preview", "false"),
+            ("pdf_save", "false"),
+            ("text", base_text),
+            ("width", "420"),
+            ("height", "315"),
+            ("seed", "0"),
+            ("hand_drawn_tables", "true"),
+            ("writerstudio", r#"{"width_mm":148,"page":1}"#),
+            ("plotter_format", "json"),
+            ("plotter_max_segment_mm", "0.8"),
+        ],
+    )
+    .await;
+    let (_, sub_body) = call(
+        &s,
+        &format!("/api/generate_handwriting/task/{sub_id}/result"),
+    )
+    .await;
+    let sub_doc: serde_json::Value = serde_json::from_slice(&sub_body).unwrap();
+    for blk in sub_doc["pages"][0]["blocks"].as_array().unwrap() {
+        for st in blk["strokes"].as_array().unwrap() {
+            for w in st["pts"].as_array().unwrap().windows(2) {
+                let d = (w[1][0].as_f64().unwrap() - w[0][0].as_f64().unwrap())
+                    .hypot(w[1][1].as_f64().unwrap() - w[0][1].as_f64().unwrap());
+                assert!(d <= 0.802, "segment exceeded 0.8mm: {d}");
+            }
+        }
+    }
 
     let svg_id = generate(
         &s,
@@ -264,6 +297,7 @@ async fn plotter_formats_deliver_open_json_svg_and_offline_gcode() {
             ("seed", "0"),
             ("writerstudio", r#"{"width_mm":148,"page":2}"#),
             ("plotter_format", "svg"),
+            ("plotter_svg_grouping", "by_color"),
         ],
     )
     .await;
@@ -282,6 +316,14 @@ async fn plotter_formats_deliver_open_json_svg_and_offline_gcode() {
     assert_eq!(
         header(resp.headers(), "content-disposition"),
         Some("attachment; filename=panache.svg")
+    );
+    let svg_body = axum::body::to_bytes(resp.into_body(), 24 * 1024 * 1024)
+        .await
+        .unwrap();
+    assert!(
+        std::str::from_utf8(&svg_body)
+            .unwrap()
+            .contains(r#"inkscape:groupmode="layer""#)
     );
 
     for (extra, marker) in [

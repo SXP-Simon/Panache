@@ -653,9 +653,16 @@ pub struct WriterStudio {
     /// Project file (.wsproj, default), 1:1 physical-millimetre single-line SVG (.svg, one page per call), vendor-neutral trajectory JSON (.json, panache-plotter v1 with top-left mm, guides, blocks, and sampled 0..1 ink pressure), or offline GRBL 1.1 G-code (.gcode, one page per call, Z-axis or SG90 servo).
     #[serde(default)]
     pub format: PlotterFormat,
-    /// Optional GRBL 1.1 parameters when format is "gcode" (Z-axis spring pressure/taper or SG90 servo PWM). Rejected for other formats.
+    /// Optional GRBL/Marlin parameters when format is "gcode" (Z-axis spring pressure/taper, servo dialect, dry-run framing, two-point alignment, multi-pen M0 pause, bed bounds). Rejected for other formats.
     #[serde(default)]
     pub gcode: Option<handwriting_core::writerstudio::GcodeConfig>,
+    /// SVG grouping when format is "svg": blocks (default, WriterStudio compatible), by_color (AxiDraw/vpype Inkscape layers), or by_kind.
+    #[serde(default)]
+    pub svg_grouping: handwriting_core::writerstudio::SvgGrouping,
+    /// Optional uniform arc-length subdivision step in mm (0.1..=50) when format is "json" for SCARA/BrachioGraph inverse kinematics.
+    #[schemars(range(min = 0.1, max = 50))]
+    #[serde(default)]
+    pub max_segment_mm: Option<f64>,
     /// Full sheet width including margins. Height scales to match.
     #[schemars(range(min = 10, max = 1000))]
     pub width_mm: f64,

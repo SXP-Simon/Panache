@@ -163,11 +163,25 @@ async def check_draft(client, home):
     assert base64.b64decode(svg_resources[0].blob, validate=True) == svg_raw
     svg_text = svg_raw.decode("utf-8")
     assert 'width="148mm" height="210mm" viewBox="0 0 148 210"' in svg_text
+    svg_layered = await call(
+        client, TOOL, **key, width_mm=148, **selected, format="svg", svg_grouping="by_color"
+    )
+    layered_text = Path(svg_layered.structuredContent["path"]).read_text(encoding="utf-8")
+    assert 'inkscape:groupmode="layer"' in layered_text and "xmlns:inkscape=" in layered_text
+    assert (await client.call_tool(
+        TOOL, {**key, "width_mm": 148, **selected, "format": "json", "svg_grouping": "by_color"}
+    )).isError
+    assert (await client.call_tool(
+        TOOL, {**key, "width_mm": 148, **selected, "format": "svg", "max_segment_mm": 0.8}
+    )).isError
     svg_plan = (await call(client, "plan_cleanup", **key)).structuredContent
     assert any(e["id"] == svg_meta["export_id"] and e["format"] == "svg"
                and e["class"] == "delivered_report_only" for e in svg_plan["entries"])
 
-    json_res = await call(client, TOOL, **key, width_mm=148, all_pages=True, format="json", include_file=True)
+    json_res = await call(
+        client, TOOL, **key, width_mm=148, all_pages=True, format="json",
+        max_segment_mm=0.8, include_file=True,
+    )
     json_meta = json_res.structuredContent
     assert json_meta["format"] == "json" and json_meta["pages"] == len(sources)
     assert json_meta["air_travel_mm"] > 0 and json_meta["path"].endswith(".json")
@@ -177,6 +191,12 @@ async def check_draft(client, home):
     assert len(json_data["pages"]) == len(sources)
     sample_stroke = json_data["pages"][0]["blocks"][0]["strokes"][0]
     assert len(sample_stroke["pressure"]) == len(sample_stroke["pts"])
+    assert len(json_data["pages"][0]["pens"]) >= 1
+    assert sample_stroke["color"].startswith("#")
+    for blk in json_data["pages"][2]["blocks"]:
+        for st in blk["strokes"]:
+            for a, b in zip(st["pts"], st["pts"][1:]):
+                assert math.dist(a, b) <= 0.802
     assert len(json_data["pages"][0]["stats"]["ink_bbox_mm"]) == 4
     assert json_data["pages"][0]["stats"]["estimated_seconds"] > 0
     assert len(json_meta["ink_bbox_mm"]) == 4 and json_meta["estimated_seconds"] > 0

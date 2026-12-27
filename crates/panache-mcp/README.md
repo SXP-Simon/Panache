@@ -246,9 +246,9 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 
 - `format` 默认 `wsproj`。支持四类导出：
   - `"wsproj"`：WriterStudio v1 多页/单页静态工程；
-  - `"svg"`：单页 `1:1` 物理毫米单线 SVG（`width`/`height` 标为 `mm`，不接受 `all_pages=true`），便于在 WriterStudio 用「插入 → SVG 矢量图」放入现有页面而不覆盖当前工程，也可直接交给 Inkscape/AxiDraw、`vpype` 等工具；
-  - `"json"`：开放 `panache-plotter` v1 轨迹 JSON（左上原点毫米坐标、预计算横线参考 `ruling_y_mm`、分块包围盒及逐点 `0..1` 墨迹压感采样），支持单页或整稿，便于自制 CoreXY/SCARA 写字机脚本二次开发；
-  - `"gcode"`：离线确定性 GRBL 1.1 单页 G-code（不接受 `all_pages=true`），支持默认 Z 轴（可选弹簧笔压感 `z_pressure_mm` 与起收笔渐入渐出 `taper_mm`）与 SG90 舵机（`M3 S..` + `G4 P..`），可选传入 `gcode` 参数对象。
+  - `"svg"`：单页 `1:1` 物理毫米单线 SVG（`width`/`height` 标为 `mm`，不接受 `all_pages=true`），便于在 WriterStudio 用「插入 → SVG 矢量图」放入现有页面而不覆盖当前工程，也可直接交给 Inkscape/AxiDraw、`vpype` 等工具；可选 `svg_grouping`（默认 `blocks` 兼容 WriterStudio，`by_color`/`by_kind` 输出 Inkscape/AxiDraw 图层）；
+  - `"json"`：开放 `panache-plotter` v1 轨迹 JSON（左上原点毫米坐标、预计算横线参考 `ruling_y_mm`、分块包围盒、笔色 `color`/`pens`、预估耗时及逐点 `0..1` 墨迹压感采样），支持单页或整稿；可选 `max_segment_mm`（`0.1–50` mm）为 SCARA/BrachioGraph 等非线性机构做等弧长细分与压感线性插值；
+  - `"gcode"`：离线确定性 GRBL 1.1 / Marlin 单页 G-code（不接受 `all_pages=true`），支持默认 Z 轴（可选弹簧笔压感 `z_pressure_mm` 与起收笔渐入渐出 `taper_mm`）、舵机方言（`grbl_m3` / `laser_m3_m5` / `marlin_m280`）、空走框定（`mode: "frame" | "frame_then_pause"`）、两点斜纸刚体对齐（`two_point_align`）、床尺寸预检（`bed_mm`）与多笔换笔暂停（`multi_pen: "pause_on_color"`）。
 - `gcode` 仅在 `format="gcode"` 时可用，例如 `{"lift":{"kind":"servo","pen_up_pwm":35,"pen_down_pwm":95,"dwell_ms":120},"origin":"bottom_left","draw_feed_mm_min":1800}`。
 - `mode` 默认 `hybrid`，沿用手绘格线、导线等已有笔路，其余墨迹估算中心线。选择 `centerline` 可全部按墨迹提取中心线。
 - `pen_mm` 是实测落纸线宽，默认 0.35 毫米，范围 0.1–2 毫米。`compensation` 可选 `off`（默认）、`light` 或 `full`，只在较宽的中心线笔画旁补线。

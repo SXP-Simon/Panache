@@ -57,8 +57,17 @@ pub fn generate(
         progress(Event::Exporting)?;
         match request.params.plotter_format {
             crate::writerstudio::PlotterFormat::Wsproj => book.write(writer, cancel)?,
-            crate::writerstudio::PlotterFormat::Svg => book.write_svg(0, writer, cancel)?,
-            crate::writerstudio::PlotterFormat::Json => book.write_plotter_json(writer, cancel)?,
+            crate::writerstudio::PlotterFormat::Svg => book.write_svg_with_grouping(
+                0,
+                request.params.plotter_svg_grouping,
+                writer,
+                cancel,
+            )?,
+            crate::writerstudio::PlotterFormat::Json => book.write_plotter_json_with_max_segment(
+                request.params.plotter_max_segment_mm,
+                writer,
+                cancel,
+            )?,
             crate::writerstudio::PlotterFormat::Gcode => {
                 book.write_gcode(0, &request.params.plotter_gcode, writer, cancel)?
             }

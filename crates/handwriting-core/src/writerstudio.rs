@@ -1020,11 +1020,16 @@ fn sample_stroke_color(ink: &RgbaImage, pts: &[[f64; 2]], scale: f64, height_mm:
     let mut sample = |x_mm: f64, y_mm: f64| {
         let px = (x_mm / scale).round() as i32;
         let py = ((height_mm - y_mm) / scale).round() as i32;
-        if (0..w).contains(&px) && (0..h).contains(&py) {
-            let p = ink[(px as u32, py as u32)];
-            if p[3] > best_a {
-                best_a = p[3];
-                best_rgb = [p[0], p[1], p[2]];
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let (nx, ny) = (px + dx, py + dy);
+                if (0..w).contains(&nx) && (0..h).contains(&ny) {
+                    let p = ink[(nx as u32, ny as u32)];
+                    if p[3] > best_a {
+                        best_a = p[3];
+                        best_rgb = [p[0], p[1], p[2]];
+                    }
+                }
             }
         }
     };
