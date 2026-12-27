@@ -96,9 +96,15 @@ test("release notes link each package directly and omit Android when unsigned", 
     assert.ok(body.includes("| 你的设备 | GitHub | 国内备用下载 |"));
     assert.ok(body.endsWith("\n## 更新内容\n\n" + notes + "\n"));
     assert.doesNotMatch(body, /Flutter \/ Rust|Windows x64 ·|Source:/u);
-    assert.ok(install.includes("不能直接安装未签名包"));
-    assert.ok(install.includes("/blob/v1.16.0/docs/ios.zh-CN.md"));
-    assert.ok(install.includes("/blob/v1.16.0/docs/ios.md"));
+    assert.ok(install.includes("未签名") && install.includes("Apple 账户签名才能安装"));
+    assert.ok(install.includes("AltStore Classic") && install.includes("My Apps → +"));
+    assert.ok(install.includes("7 天") && install.includes("Refresh All"));
+    assert.ok(install.includes("备份草稿") && install.includes("覆盖安装"));
+    const docs = `https://github.com/${repository}/blob/${manifest.release_tag}/docs`;
+    assert.ok(install.includes(`[安装、续签与升级指南](${docs}/ios.zh-CN.md)`));
+    assert.ok(install.includes(`[iOS installation guide in English](${docs}/ios.md)`));
+    // Older clients show the first five bullets as the update summary.
+    assert.doesNotMatch(install, /^\s*[-*+]\s+/mu);
     assert.equal(install.includes(".apk.gz"), signing);
     assert.equal(install.includes("手动安装请下载表中的"), signing);
   }

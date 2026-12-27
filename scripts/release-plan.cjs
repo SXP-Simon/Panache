@@ -89,13 +89,15 @@ function formatReleaseNotes(manifest, notes) {
     "| 你的设备 | GitHub | 国内备用下载 |",
     "| --- | --- | --- |",
     ...rows, "",
-    "Windows、Mac 和 Linux 用户请完整解压后再启动 Panache。",
-    "",
-    `**iPhone 和 iPad** 请先用自己的证书和描述文件给 IPA 签名，不能直接安装未签名包。查看[签名与安装指南](${docs}/ios.zh-CN.md) · [English](${docs}/ios.md)。`,
+    "**Windows、Mac 和 Linux** 请完整解压后再启动 Panache。",
     ...(android ? [
       "",
-      "**安卓** 手动安装请下载表中的 `.apk`。附件中的 `.apk.gz` 供应用内更新使用，不能直接安装。压缩包更小时，支持该方式的客户端会边下载边解压，并校验压缩文件和还原后的签名 APK。",
+      "**安卓** 手动安装请下载表中的 `.apk`。同名的 `.apk.gz` 供应用内更新使用，无需手动下载或解压。",
     ] : []),
+    "",
+    "**iPhone 和 iPad** 下载未签名的 `.ipa`，用自己的 Apple 账户签名才能安装。" +
+      "使用 AltStore Classic 时，点 **My Apps → +** 选择 IPA。免费账户每 7 天需续签一次，到期前连接 AltServer 并点 **Refresh All**。" +
+      `升级前请备份草稿，用原账户覆盖安装。查看[安装、续签与升级指南](${docs}/ios.zh-CN.md) · [iOS installation guide in English](${docs}/ios.md)。`,
     "",
     "**Arch Linux x86_64** 用户也可通过 AUR 安装和更新社区维护的 [`panache-app`](https://aur.archlinux.org/packages/panache-app)。使用 yay 时运行 `yay -S panache-app`，再从应用菜单启动 Panache。",
     "", "## 更新内容", "", notes, "",
