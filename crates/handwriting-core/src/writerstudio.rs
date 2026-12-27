@@ -1938,7 +1938,7 @@ fn native_stroke_pressure(pts: &[[f64; 2]], closed: bool) -> Vec<u8> {
         cum.push(cum.last().copied().unwrap_or(0.0) + seg);
     }
     let total = *cum.last().unwrap_or(&0.0);
-    if n == 1 || total < 0.35 {
+    if n == 1 || !total.is_finite() || total < 0.35 {
         return vec![to_u8(0.86); n];
     }
     if n == 2 {
@@ -2353,5 +2353,46 @@ mod contrast_tests {
 
         let rising_ti = [[2.0, 4.0], [4.0, 5.2], [6.0, 6.4]];
         assert!(!is_reversed_hooked_stem(&rising_ti, false, true, 0.1));
+    }
+
+    #[test]
+    fn native_stroke_pressure_handles_all_edge_cases() {
+        assert!(native_stroke_pressure(&[], false).is_empty());
+        assert_eq!(native_stroke_pressure(&[[0.0, 0.0]], false), vec![219]);
+        assert_eq!(
+            native_stroke_pressure(&[[0.0, 0.0], [0.2, 0.0]], false),
+            vec![219, 219]
+        );
+        assert_eq!(
+            native_stroke_pressure(&[[0.0, 0.0], [1.0, 0.0]], false),
+            vec![230, 224]
+        );
+        assert_eq!(
+            native_stroke_pressure(&[[0.0, 0.0], [5.0, 0.0]], false),
+            vec![224, 209]
+        );
+        assert_eq!(
+            native_stroke_pressure(&[[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]], false),
+            vec![219, 219, 219]
+        );
+        assert_eq!(
+            native_stroke_pressure(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 0.0]], false),
+            vec![230; 4]
+        );
+        assert_eq!(
+            native_stroke_pressure(&[[0.0, 0.0], [f64::NAN, 1.0], [3.0, 0.0]], false),
+            vec![219; 3]
+        );
+        assert_eq!(
+            native_stroke_pressure(&[[0.0, 0.0], [f64::INFINITY, 0.0], [3.0, 0.0]], false),
+            vec![219; 3]
+        );
+        let curve: Vec<[f64; 2]> = (0..=12).map(|i| [i as f64 * 0.5, 0.0]).collect();
+        let p = native_stroke_pressure(&curve, false);
+        assert_eq!(p.len(), curve.len());
+        assert_eq!(p[0], 173);
+        assert_eq!(*p.last().unwrap(), 148);
+        assert!(p.iter().all(|&v| (64..=255).contains(&v)));
+        assert!(p[1] > p[0] && p[1] < p[4] && p[4] == 242);
     }
 }

@@ -423,39 +423,28 @@ fn push_upper_mark(out: &mut Vec<Vec<(f32, f32)>>, cx: f32, bot_y: f32, mark: Di
 
 fn attach_diacritic(base_char: char, base: &SvgGlyph, mark: Diacritic) -> SvgGlyph {
     let mut polylines = base.polylines.clone();
+    let poly_bbox = |poly: &[(f32, f32)]| -> (f32, f32, f32, f32) {
+        poly.iter().fold(
+            (
+                f32::INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY,
+            ),
+            |(l, t, r, b), &(x, y)| (l.min(x), t.min(y), r.max(x), b.max(y)),
+        )
+    };
     if base_char == 'i' && polylines.len() >= 2 {
         let stem_min_y = polylines
             .iter()
             .filter_map(|poly| {
-                let (mut l, mut t, mut r, mut b) = (
-                    f32::INFINITY,
-                    f32::INFINITY,
-                    f32::NEG_INFINITY,
-                    f32::NEG_INFINITY,
-                );
-                for &(x, y) in poly {
-                    l = l.min(x);
-                    t = t.min(y);
-                    r = r.max(x);
-                    b = b.max(y);
-                }
+                let (l, t, r, b) = poly_bbox(poly);
                 (b - t > 0.12 || r - l > 0.12).then_some(t)
             })
             .fold(f32::INFINITY, f32::min);
         if stem_min_y.is_finite() {
             polylines.retain(|poly| {
-                let (mut l, mut t, mut r, mut b) = (
-                    f32::INFINITY,
-                    f32::INFINITY,
-                    f32::NEG_INFINITY,
-                    f32::NEG_INFINITY,
-                );
-                for &(x, y) in poly {
-                    l = l.min(x);
-                    t = t.min(y);
-                    r = r.max(x);
-                    b = b.max(y);
-                }
+                let (l, t, r, b) = poly_bbox(poly);
                 let is_dot = b < stem_min_y - 0.05 && (r - l) <= 0.12 && (b - t) <= 0.12;
                 !is_dot
             });
@@ -1095,5 +1084,30 @@ mod tests {
         let parsed = SingleLineSvgFont::parse(empty_non_ws.as_bytes()).unwrap();
         assert!(parsed.glyph('中').is_none());
         assert!(parsed.glyph('A').is_some());
+    }
+
+    #[test]
+    fn diacritic_strips_dot_on_lowercase_i_and_keeps_stem() {
+        let font = SingleLineSvgFont::parse(
+            br#"<svg><font><font-face units-per-em="1000" ascent="800" descent="-200"/>
+            <glyph unicode="i" horiz-adv-x="260" d="M 130 420 V 0 M 130 580 L 130 620"/></font></svg>"#,
+        )
+        .unwrap();
+        let i_dia = font.synthesize_glyph('ï').unwrap();
+        // Original dot stripped (1 stem remains) + 2 diaeresis ticks = 3 polylines.
+        assert_eq!(i_dia.polylines.len(), 3);
+        assert_eq!(i_dia.advance_em, 0.26);
+        assert!(
+            i_dia
+                .polylines
+                .iter()
+                .any(|p| p == &vec![(0.13, -0.42), (0.13, 0.0)])
+        );
+        assert!(
+            !i_dia
+                .polylines
+                .iter()
+                .any(|p| p == &vec![(0.13, -0.58), (0.13, -0.62)])
+        );
     }
 }

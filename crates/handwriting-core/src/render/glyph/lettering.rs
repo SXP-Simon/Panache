@@ -190,7 +190,7 @@ impl Glyphs<'_> {
             level(40),
             level(48),
         );
-        let gain = (f64::from(strength) / 100.0)
+        let gain = (f64::from(strength.min(100)) / 100.0)
             * ((f64::from(size) - 10.0) / 14.0).clamp(0.15, 1.0)
             * 0.55;
         let stem = w < 0.33 * h;

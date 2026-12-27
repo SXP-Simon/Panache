@@ -1440,3 +1440,51 @@ fn single_line_svg_font_keeps_mathpen_accents_flow_and_smooth_pressure_native() 
         "expected >=3 densely sampled open Native strokes with smooth intermediate pressure samples, got {checked_smooth}"
     );
 }
+
+#[test]
+fn custom_svg_glyphs_override_mathpen_and_synthetic_fallbacks() {
+    let svg_custom = br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="CustomWins" horiz-adv-x="600">
+      <font-face font-family="CustomWins" units-per-em="1000" ascent="800" descent="-200"/>
+      <glyph unicode=" " horiz-adv-x="280"/>
+      <glyph unicode="+" horiz-adv-x="600" d="M 100 300 H 500"/>
+      <glyph unicode="=" horiz-adv-x="600" d="M 100 200 H 500"/>
+      <glyph unicode="e" horiz-adv-x="500" d="M 100 200 H 400 V 400 H 100 Z"/>
+      <glyph unicode="&#x00e9;" horiz-adv-x="500" d="M 100 100 L 400 500"/>
+      <glyph unicode="." horiz-adv-x="300" d="M 100 0 L 200 100"/>
+    </font>
+  </defs>
+</svg>"#;
+    let opts = json!({"width_mm":148.0,"pen_mm":0.35,"compensation":"off","mode":"hybrid"});
+    let base_p = Parameters::from_form(&form(opts)).unwrap();
+    let fonts = FontBook::new(svg_custom, &[]).unwrap();
+    let r = RenderRequest {
+        text: "+ = é .".into(),
+        params: Parameters {
+            width: Some(740),
+            height: Some(400),
+            left_margin: 60.,
+            right_margin: 60.,
+            top_margin: 60.,
+            bottom_margin: 60.,
+            line_spacing: 56.,
+            font_size: 32.,
+            latin_flow: 0,
+            strikethrough_probability: 0.,
+            seed: 7,
+            ..base_p.clone()
+        },
+        fonts,
+        limits: Limits::default(),
+        background: None,
+        extra_backgrounds: vec![],
+    };
+    let (doc, _) = export(&r);
+    let page = &doc["metadata"]["panache"]["pages"][0];
+    // Each of the 4 custom glyphs defines exactly 1 polyline. If MathPen (`+`/`=` have 2)
+    // or synthesize_glyph (`é` has >=2) overrode them, stroke count would exceed 4.
+    assert_eq!(page["strokes"].as_u64().unwrap(), 4);
+    assert_eq!(page["native_strokes"].as_u64().unwrap(), 4);
+}
