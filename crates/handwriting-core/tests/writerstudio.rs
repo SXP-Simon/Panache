@@ -1073,4 +1073,31 @@ fn loop_walls_and_crossing_strokes_stay_unbroken_on_real_cjk_glyphs() {
         1,
         "round ring `0` must stay 1 closed loop"
     );
+
+    // Real Kai-script `口` (64px, footed corner) decomposes into 3 strokes without losing walls.
+    let kou = render_with_scale(&render_char('口', 64.0, 96), 96.0 * 0.148);
+    assert!(
+        (3..=4).contains(&kou.len()),
+        "real Kai `口` expected 3 strokes (+optional tiny serif foot), got {kou:?}"
+    );
+
+    // Real Kai-script `千` and `禾`: top flat `撇` must not be flipped bottom-left -> top-right.
+    for ch in ['千', '禾'] {
+        let st = render_with_scale(&render_char(ch, 64.0, 96), 96.0 * 0.148);
+        let top_pie = st
+            .iter()
+            .map(pts_of)
+            .max_by(|a, b| {
+                a[0][1]
+                    .max(a.last().unwrap()[1])
+                    .total_cmp(&b[0][1].max(b.last().unwrap()[1]))
+            })
+            .unwrap();
+        let (p0, p1) = (top_pie[0], *top_pie.last().unwrap());
+        let reversed_pie = p1[0] > p0[0] && p1[1] > p0[1] && (p1[1] - p0[1]) > 0.20;
+        assert!(
+            !reversed_pie,
+            "{ch} top flat `撇` was reversed bottom-left -> top-right: {p0:?} -> {p1:?}"
+        );
+    }
 }

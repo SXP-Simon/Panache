@@ -311,7 +311,7 @@ fn trace_page(
             .max(1.05 * scale)
             .min(0.45_f64.max(1.05 * scale));
         project.prune_spurs(max_spur_mm);
-        project.reconnect_collinear_crossings(scale, pen.diameter_mm);
+        project.reconnect_collinear_crossings(ink, scale, pen.diameter_mm, cancel)?;
         project.compensate(ink, pen, cancel)?;
     }
     let mut points: usize = project.strokes.iter().map(|s| s.pts.len()).sum();
@@ -939,8 +939,9 @@ impl Grid {
                                 && start_mass > mid_mass * 1.12
                                 && end_mass < mid_mass * 0.72
                                 && start_mass > end_mass * 1.55;
-                            let tilted_bar = ady <= adx * 0.45 && !is_tapered_pie;
-                            let rising_flick = ady > adx * 0.45
+                            let tilted_bar = (ady <= adx * 0.25 && !is_tapered_pie)
+                                || (start_junc && !end_junc && ady <= adx * 0.45);
+                            let rising_flick = ady > adx * 0.25
                                 && ady <= adx * 0.80
                                 && !end_junc
                                 && line.len() >= 6
@@ -1184,17 +1185,24 @@ impl Project {
     // (`十`, `王`, `丰`, `井`, `表`). Strictly requires a transverse witness stroke
     // near the midpoint so parallel bars (`=`), dashed lines, and `口` corners
     // are never merged.
-    fn reconnect_collinear_crossings(&mut self, scale: f64, pen_mm: f64) {
+    fn reconnect_collinear_crossings(
+        &mut self,
+        ink: &RgbaImage,
+        scale: f64,
+        pen_mm: f64,
+        cancel: &Cancellation,
+    ) -> Result<()> {
         if self.strokes.len() < 3 {
-            return;
+            return Ok(());
         }
-        let max_gap = (4.5 * scale).max(pen_mm * 1.35);
+        let max_gap = (4.5 * scale).max(pen_mm.min(0.8) * 1.35);
         let witness_tol = (1.6 * scale).max(0.04);
         let witness_tol2 = witness_tol * witness_tol;
         let window_mm = (3.5 * scale).max(0.25);
         let min_half_len = 1.5 * scale;
         let min_merged_len = 4.0 * scale;
-        let cell_size = max_gap.max(witness_tol).max(0.5);
+        let cell_size = max_gap.max(witness_tol).max(1.0);
+        let height_mm = self.height_mm;
 
         let arc_len = |pts: &[[f64; 2]]| -> f64 {
             pts.windows(2)
@@ -1215,6 +1223,39 @@ impl Project {
             let dy = p[1] - (a[1] + aby * t);
             let len = len2.sqrt();
             (dx * dx + dy * dy, [abx / len, aby / len])
+        };
+        let local_alpha_mass = |pt: [f64; 2]| -> f64 {
+            let px = (pt[0] / scale - 0.5).round() as i32;
+            let py = ((height_mm - pt[1]) / scale - 0.5).round() as i32;
+            let (w, h) = (ink.width() as i32, ink.height() as i32);
+            let mut sum = 0.0_f64;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (ix, iy) = (px + dx, py + dy);
+                    if ix >= 0 && iy >= 0 && ix < w && iy < h {
+                        sum += f64::from(ink[(ix as u32, iy as u32)][3]);
+                    }
+                }
+            }
+            sum / 9.0
+        };
+        let is_tapered_pie_mm = |pts: &[[f64; 2]]| -> bool {
+            let n = pts.len();
+            if n < 3 {
+                return false;
+            }
+            let sample_band = |from: usize, to: usize| -> f64 {
+                let end = to.max(from + 1).min(n);
+                let sum: f64 = pts[from..end].iter().map(|&p| local_alpha_mass(p)).sum();
+                sum / (end - from) as f64
+            };
+            let q = (n / 4).clamp(1, 4);
+            let start_mass = sample_band(0, q);
+            let end_mass = sample_band(n.saturating_sub(q), n);
+            let mid_mass = sample_band(n / 3, (2 * n / 3).max(n / 3 + 1));
+            start_mass > mid_mass * 1.12
+                && end_mass < mid_mass * 0.72
+                && start_mass > end_mass * 1.55
         };
         // Returns unit tangent pointing outward from endpoint (`is_end == true` -> last pt,
         // `false` -> first pt) only when the local window is straight (chord/arc >= 0.88).
@@ -1257,28 +1298,37 @@ impl Project {
         };
 
         for _round in 0..4 {
+            cancel.check()?;
             let n = self.strokes.len();
             if n < 3 {
                 break;
             }
-            // Spatial grid over all stroke segments for transverse witness lookup.
-            let mut seg_grid: std::collections::HashMap<(i32, i32), Vec<usize>> =
+            // Spatial grid keyed by `(stroke_idx, seg_idx)` using segment stepping so a
+            // single long diagonal never fills a giant AABB of HashMap buckets.
+            let mut seg_grid: std::collections::HashMap<(i32, i32), Vec<(usize, usize)>> =
                 std::collections::HashMap::new();
+            let mut visited_segs = 0usize;
             for (i, s) in self.strokes.iter().enumerate() {
                 if s.pts.len() < 2 {
                     continue;
                 }
-                for w in s.pts.windows(2) {
-                    let x0 = ((w[0][0].min(w[1][0]) - witness_tol) / cell_size).floor() as i32;
-                    let x1 = ((w[0][0].max(w[1][0]) + witness_tol) / cell_size).floor() as i32;
-                    let y0 = ((w[0][1].min(w[1][1]) - witness_tol) / cell_size).floor() as i32;
-                    let y1 = ((w[0][1].max(w[1][1]) + witness_tol) / cell_size).floor() as i32;
-                    for gx in x0..=x1 {
-                        for gy in y0..=y1 {
-                            let bucket = seg_grid.entry((gx, gy)).or_default();
-                            if bucket.last() != Some(&i) {
-                                bucket.push(i);
-                            }
+                for (seg_idx, w) in s.pts.windows(2).enumerate() {
+                    if visited_segs.is_multiple_of(2048) {
+                        cancel.check()?;
+                    }
+                    visited_segs += 1;
+                    let dx = w[1][0] - w[0][0];
+                    let dy = w[1][1] - w[0][1];
+                    let seg_len = dx.hypot(dy);
+                    let steps = ((seg_len / (0.5 * cell_size)).ceil().max(1.0) as usize).min(4096);
+                    let mut last_cell: Option<(i32, i32)> = None;
+                    for k in 0..=steps {
+                        let t = k as f64 / steps as f64;
+                        let gx = ((w[0][0] + dx * t) / cell_size).floor() as i32;
+                        let gy = ((w[0][1] + dy * t) / cell_size).floor() as i32;
+                        if last_cell != Some((gx, gy)) {
+                            seg_grid.entry((gx, gy)).or_default().push((i, seg_idx));
+                            last_cell = Some((gx, gy));
                         }
                     }
                 }
@@ -1313,23 +1363,30 @@ impl Project {
                 |idx_a: usize, idx_b: usize, mid: [f64; 2], axis: [f64; 2]| -> bool {
                     let cx = (mid[0] / cell_size).floor() as i32;
                     let cy = (mid[1] / cell_size).floor() as i32;
-                    let Some(cands) = seg_grid.get(&(cx, cy)) else {
-                        return false;
-                    };
-                    for &c in cands {
-                        if c == idx_a || c == idx_b {
-                            continue;
-                        }
-                        let cs = &self.strokes[c];
-                        if cs.pts.len() < 2 {
-                            continue;
-                        }
-                        for w in cs.pts.windows(2) {
-                            let (d2, u_c) = point_to_seg_dist2(mid, w[0], w[1]);
-                            if d2 <= witness_tol2 && u_c != [0.0, 0.0] {
-                                let dot = (axis[0] * u_c[0] + axis[1] * u_c[1]).abs();
-                                if dot <= 0.80 {
-                                    return true;
+                    for gx in (cx - 1)..=(cx + 1) {
+                        for gy in (cy - 1)..=(cy + 1) {
+                            let Some(cands) = seg_grid.get(&(gx, gy)) else {
+                                continue;
+                            };
+                            for &(c, seg_idx) in cands {
+                                if c == idx_a || c == idx_b {
+                                    continue;
+                                }
+                                let pts = &self.strokes[c].pts;
+                                let (a, b) = (pts[seg_idx], pts[seg_idx + 1]);
+                                if mid[0] < a[0].min(b[0]) - witness_tol
+                                    || mid[0] > a[0].max(b[0]) + witness_tol
+                                    || mid[1] < a[1].min(b[1]) - witness_tol
+                                    || mid[1] > a[1].max(b[1]) + witness_tol
+                                {
+                                    continue;
+                                }
+                                let (d2, u_c) = point_to_seg_dist2(mid, a, b);
+                                if d2 <= witness_tol2 && u_c != [0.0, 0.0] {
+                                    let dot = (axis[0] * u_c[0] + axis[1] * u_c[1]).abs();
+                                    if dot <= 0.80 {
+                                        return true;
+                                    }
                                 }
                             }
                         }
@@ -1339,6 +1396,9 @@ impl Project {
 
             let mut candidates: Vec<(f64, usize, bool, usize, bool, f64)> = Vec::new();
             for (i, si) in self.strokes.iter().enumerate() {
+                if i.is_multiple_of(512) {
+                    cancel.check()?;
+                }
                 if !eligible[i] {
                     continue;
                 }
@@ -1445,7 +1505,8 @@ impl Project {
                 if let (Some(&[x0, y0]), Some(&[x1, y1])) = (a_pts.first(), a_pts.last()) {
                     let adx = (x0 - x1).abs();
                     let ady = (y0 - y1).abs();
-                    let flip_h = ady <= adx * 0.45 && x1 < x0;
+                    let is_pie = y1 < y0 && x1 < x0 && is_tapered_pie_mm(&a_pts);
+                    let flip_h = ady <= adx * 0.25 && x1 < x0 && !is_pie;
                     let flip_v = (x1 - x0).abs() <= (y1 - y0) * 0.35 && y1 > y0;
                     let flip_br_tl = x0 - x1 >= 2.5 * scale && y1 - y0 >= 2.5 * scale;
                     if flip_h || flip_v || flip_br_tl {
@@ -1466,6 +1527,7 @@ impl Project {
                 keep
             });
         }
+        Ok(())
     }
 }
 
@@ -1520,6 +1582,9 @@ fn decompose_rect_box(ring: &[[f64; 2]], area2: f64, scale: f64) -> Option<[Vec<
         return None;
     }
     if tl == tr || tr == br || br == bl || bl == tl {
+        return None;
+    }
+    if (tr + m - tl) % m >= (br + m - tl) % m || (br + m - tl) % m >= (bl + m - tl) % m {
         return None;
     }
     let slice_cw = |from: usize, to: usize| -> Vec<[f64; 2]> {
