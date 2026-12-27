@@ -880,7 +880,7 @@ impl Grid {
                     let min_side = w_px.min(h_px);
                     let m = ring.len();
                     let gap_px = (ring[0][0] - ring[m - 1][0]).hypot(ring[0][1] - ring[m - 1][1]);
-                    if min_side >= 4.0 && gap_px <= 0.22 * min_side {
+                    if min_side >= 4.0 && gap_px <= 5.5 && gap_px <= 0.22 * min_side {
                         let area2: f64 = (0..m)
                             .map(|k| {
                                 let a = ring[k];
@@ -1615,6 +1615,7 @@ impl Project {
 
         // Pass A: split fused 3-wall rectangular polylines (`⊐`, `冂`, `⊏`, `凵`)
         // into their canonical 2-stroke human forms before collecting `┐` boxes.
+        let mut total_points: usize = self.strokes.iter().map(|s| s.pts.len()).sum();
         let total_a = self.strokes.len();
         let old_a = std::mem::take(&mut self.strokes);
         let mut mid = Vec::with_capacity(total_a);
@@ -1626,7 +1627,8 @@ impl Project {
             let can_split = s.kind == Kind::Centerline
                 && !s.closed
                 && s.pts.len() >= 4
-                && mid.len() + remaining < MAX_STROKES;
+                && mid.len() + remaining < MAX_STROKES
+                && total_points < MAX_POINTS;
             if !can_split {
                 mid.push(s);
                 continue;
@@ -1638,7 +1640,7 @@ impl Project {
                 continue;
             }
             let tol = 0.24 * w.min(h);
-            let ctol = 0.18 * w.min(h);
+            let ctol = 0.14 * w.min(h);
             let p0 = [s.pts[0][0], height_mm - s.pts[0][1]];
             let p1 = [
                 s.pts.last().unwrap()[0],
@@ -1653,7 +1655,8 @@ impl Project {
             let split_oriented = |pts: &[[f64; 2]],
                                   start_target: [f64; 2],
                                   corner: [f64; 2],
-                                  other_corner: [f64; 2]|
+                                  other_corner: [f64; 2],
+                                  other_before: bool|
              -> Option<(Polyline, Polyline)> {
                 let first_d = (p0[0] - start_target[0]).hypot(p0[1] - start_target[1]);
                 let last_d = (p1[0] - start_target[0]).hypot(p1[1] - start_target[1]);
@@ -1663,7 +1666,8 @@ impl Project {
                 }
                 let (k_c, d_c) = nearest_interior(&ordered, corner[0], corner[1])?;
                 let (k_o, d_o) = nearest_interior(&ordered, other_corner[0], other_corner[1])?;
-                if d_c > ctol || d_o > ctol || k_c == k_o || k_c == 0 || k_c + 1 >= ordered.len() {
+                let ordered_ok = if other_before { k_o < k_c } else { k_c < k_o };
+                if d_c > ctol || d_o > ctol || !ordered_ok || k_c == 0 || k_c + 1 >= ordered.len() {
                     return None;
                 }
                 let first = ordered[..=k_c].to_vec();
@@ -1693,63 +1697,71 @@ impl Project {
                 });
             };
 
-            // `⊐` (endpoints TL & BL, interior TR & BR) -> `┐` (TL->TR->BR) + `一` (BL->BR).
+            // `⊐` (endpoints TL & BL, interior TR -> BR) -> `┐` (TL->TR->BR) + `一` (BL->BR).
             if ((near(p0, l, t) && near(p1, l, b)) || (near(p0, l, b) && near(p1, l, t)))
                 && pts_all(&s.pts, &|x, yd| {
                     on_top(x, yd) || on_right(x, yd) || on_bot(x, yd)
                 })
-                && let Some((tr_fold, mut bot)) = split_oriented(&s.pts, [l, t], [r, b], [r, t])
+                && let Some((tr_fold, mut bot)) =
+                    split_oriented(&s.pts, [l, t], [r, b], [r, t], true)
             {
                 if bot.last().unwrap()[0] < bot[0][0] {
                     bot.reverse();
                 }
                 emit_pair(&mut mid, tr_fold, bot, s.color);
+                total_points += 1;
                 continue;
             }
-            // `冂` (endpoints BL & BR, interior TL & TR) -> `丨` (TL->BL) + `┐` (TL->TR->BR).
+            // `冂` (endpoints BL & BR, interior TL -> TR) -> `丨` (TL->BL) + `┐` (TL->TR->BR).
             if ((near(p0, l, b) && near(p1, r, b)) || (near(p0, r, b) && near(p1, l, b)))
                 && pts_all(&s.pts, &|x, yd| {
                     on_left(x, yd) || on_top(x, yd) || on_right(x, yd)
                 })
-                && let Some((mut left_v, tr_fold)) = split_oriented(&s.pts, [l, b], [l, t], [r, t])
+                && let Some((mut left_v, tr_fold)) =
+                    split_oriented(&s.pts, [l, b], [l, t], [r, t], false)
             {
                 if left_v.last().unwrap()[1] > left_v[0][1] {
                     left_v.reverse();
                 }
                 emit_pair(&mut mid, left_v, tr_fold, s.color);
+                total_points += 1;
                 continue;
             }
-            // `⊏` (endpoints TR & BR, interior TL & BL) -> `一` (TL->TR) + `∟` (TL->BL->BR).
+            // `⊏` (endpoints TR & BR, interior TL -> BL) -> `一` (TL->TR) + `∟` (TL->BL->BR).
             if ((near(p0, r, t) && near(p1, r, b)) || (near(p0, r, b) && near(p1, r, t)))
                 && pts_all(&s.pts, &|x, yd| {
                     on_top(x, yd) || on_left(x, yd) || on_bot(x, yd)
                 })
-                && let Some((mut top_b, bot_fold)) = split_oriented(&s.pts, [r, t], [l, t], [l, b])
+                && let Some((mut top_b, bot_fold)) =
+                    split_oriented(&s.pts, [r, t], [l, t], [l, b], false)
             {
                 if top_b.last().unwrap()[0] < top_b[0][0] {
                     top_b.reverse();
                 }
                 emit_pair(&mut mid, top_b, bot_fold, s.color);
+                total_points += 1;
                 continue;
             }
-            // `凵`-fused (endpoints TL & TR, interior BL & BR) -> `∟` (TL->BL->BR) + `丨` (TR->BR).
+            // `凵`-fused (endpoints TL & TR, interior BL -> BR) -> `∟` (TL->BL->BR) + `丨` (TR->BR).
             if ((near(p0, l, t) && near(p1, r, t)) || (near(p0, r, t) && near(p1, l, t)))
                 && pts_all(&s.pts, &|x, yd| {
                     on_left(x, yd) || on_bot(x, yd) || on_right(x, yd)
                 })
-                && let Some((u_fold, mut right_v)) = split_oriented(&s.pts, [l, t], [r, b], [l, b])
+                && let Some((u_fold, mut right_v)) =
+                    split_oriented(&s.pts, [l, t], [r, b], [l, b], true)
             {
                 if right_v.last().unwrap()[1] > right_v[0][1] {
                     right_v.reverse();
                 }
                 emit_pair(&mut mid, u_fold, right_v, s.color);
+                total_points += 1;
                 continue;
             }
             mid.push(s);
         }
         self.strokes = mid;
 
-        let mut tr_boxes: Vec<[f64; 4]> = Vec::new();
+        let mut tr_boxes: Vec<([f64; 4], [u8; 3])> = Vec::new();
         for (idx, s) in self.strokes.iter().enumerate() {
             if idx % 1024 == 0 {
                 cancel.check()?;
@@ -1783,7 +1795,7 @@ impl Project {
             let near_tl = |p: [f64; 2]| p[0] <= l + 0.24 * w && p[1] <= t + 0.24 * h;
             let near_br = |p: [f64; 2]| p[0] >= r - 0.24 * w && p[1] >= b - 0.24 * h;
             if (near_tl(p0) && near_br(p1)) || (near_br(p0) && near_tl(p1)) {
-                tr_boxes.push([l, t, r, b]);
+                tr_boxes.push(([l, t, r, b], s.color));
             }
         }
 
@@ -1798,7 +1810,8 @@ impl Project {
             let can_split = s.kind == Kind::Centerline
                 && !s.closed
                 && s.pts.len() >= 3
-                && out.len() + remaining < MAX_STROKES;
+                && out.len() + remaining < MAX_STROKES
+                && total_points < MAX_POINTS;
             if !can_split {
                 out.push(s);
                 continue;
@@ -1862,6 +1875,7 @@ impl Project {
                         pressure: Vec::new(),
                         color: s.color,
                     });
+                    total_points += 1;
                     continue;
                 }
             }
@@ -1877,8 +1891,9 @@ impl Project {
             {
                 let near_tl = |p: [f64; 2]| p[0] <= l + 0.24 * w && p[1] <= t + 0.24 * h;
                 let near_br = |p: [f64; 2]| p[0] >= r - 0.24 * w && p[1] >= b - 0.24 * h;
-                let paired = tr_boxes.iter().any(|&[tx0, ty0, tx1, ty1]| {
-                    (tx0 - l).abs() <= 0.25 * w
+                let paired = tr_boxes.iter().any(|&([tx0, ty0, tx1, ty1], color)| {
+                    color == s.color
+                        && (tx0 - l).abs() <= 0.25 * w
                         && (ty0 - t).abs() <= 0.25 * h
                         && (tx1 - r).abs() <= 0.25 * w
                         && (ty1 - b).abs() <= 0.25 * h
@@ -1914,6 +1929,7 @@ impl Project {
                         pressure: Vec::new(),
                         color: s.color,
                     });
+                    total_points += 1;
                     continue;
                 }
             }

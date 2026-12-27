@@ -1210,8 +1210,13 @@ fn arrange_slice(
     emit_rules_nearest(tall, strokes, &mut cursor, &mut order);
 
     let original: Vec<_> = (0..strokes.len()).collect();
-    let allowance = canonical_cells as f64 * (unit_h * 2.5);
-    if travel(strokes, &order) < travel(strokes, &original) + allowance {
+    let orig_travel = travel(strokes, &original);
+    let allowance = if canonical_cells == 0 {
+        0.0
+    } else {
+        (canonical_cells as f64 * (unit_h * 2.5)).min((unit_h * 2.5).max(orig_travel * 0.25))
+    };
+    if travel(strokes, &order) < orig_travel + allowance {
         let mut items: Vec<_> = strokes.drain(..).map(Some).collect();
         strokes.extend(order.into_iter().map(|i| items[i].take().unwrap()));
     }
@@ -2106,5 +2111,41 @@ mod tests {
             })
             .collect();
         assert_eq!(tags_f2, ['U', 'I', 'I', 'B']);
+    }
+
+    #[test]
+    fn native_only_enclosure_keeps_zero_travel_allowance() {
+        let h = 40.0;
+        let mk_native = |pts: Vec<[f64; 2]>| Stroke {
+            pts: pts.into_iter().map(|[x, y]| [x, h - y]).collect(),
+            closed: false,
+            kind: Kind::Native,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+        };
+        // Feed a `囗`-like box in a tighter travel order (seal before inner core).
+        // Because all strokes are `Kind::Native`, `canonical_cells` must stay 0 so
+        // `allowance == 0.0` rejects the longer canonical outer-inner-seal detour.
+        let strokes = vec![
+            mk_native(vec![[10.0, 10.0], [10.0, 18.0]]), // left wall
+            mk_native(vec![[10.6, 18.0], [18.0, 18.0]]), // bottom seal (kept early to minimize travel)
+            mk_native(vec![[18.0, 18.0], [18.0, 10.0], [10.6, 10.0]]), // right/top fold
+            mk_native(vec![[12.5, 13.0], [15.5, 13.0]]), // inner top
+            mk_native(vec![[14.0, 13.5], [14.0, 16.0]]), // inner stem
+        ];
+        let orig_order: Vec<Vec<[f64; 2]>> = strokes.iter().map(|s| s.pts.clone()).collect();
+        let mut page = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes,
+            blocks: vec![],
+            page_meta: None,
+        };
+        page.arrange(&Cancellation::default()).unwrap();
+        let got_order: Vec<Vec<[f64; 2]>> = page.strokes.iter().map(|s| s.pts.clone()).collect();
+        assert_eq!(
+            got_order, orig_order,
+            "all-Native enclosure must not take a canonical travel detour"
+        );
     }
 }

@@ -1384,4 +1384,125 @@ fn full_three_sided_and_symmetric_glyphs_follow_human_order_on_real_cjk() {
             );
         }
     }
+
+    // 5. Negative guards:
+    // (a) Large 200x200 px square frame with an intentional 30 px (~15%) top opening stays 1 open stroke.
+    let mut open_sq = RgbaImage::new(240, 240);
+    for x in 20..=220 {
+        if !(105..=135).contains(&x) {
+            open_sq.put_pixel(x, 20, PEN);
+        }
+        open_sq.put_pixel(x, 220, PEN);
+    }
+    for y in 20..=220 {
+        open_sq.put_pixel(20, y, PEN);
+        open_sq.put_pixel(220, y, PEN);
+    }
+    let mut out_sq = Vec::new();
+    trace_with_pen(
+        &open_sq,
+        36.0,
+        Pen {
+            diameter_mm: 0.35,
+            compensation: Off,
+        },
+        &Cancellation::default(),
+    )
+    .unwrap()
+    .write(&mut out_sq)
+    .unwrap();
+    let sq_doc: Value = serde_json::from_slice(&out_sq).unwrap();
+    let sq_strokes = sq_doc["doc"]["objects"][0]["strokes"].as_array().unwrap();
+    assert_eq!(
+        sq_strokes.len(),
+        1,
+        "large square frame with intentional 30 px gap must stay 1 open stroke: {sq_strokes:?}"
+    );
+
+    // (b) Left-Right real Kai glyphs must NOT be misclassified by 0c `凵` or 0b `囗`.
+    for ch in ['明', '林', '树', '但', '礼', '旧'] {
+        let (h, st) = render_strokes(ch, 64.0, 96);
+        let (cl, _ct, cr, _cb) = glyph_bounds(&st, h);
+        let mid_x = 0.5 * (cl + cr);
+        let first_cx = st[0].iter().map(|p| p[0]).sum::<f64>() / st[0].len() as f64;
+        assert!(
+            first_cx <= mid_x + 0.08 * (cr - cl),
+            "{ch} (64px): first stroke should start in left radical, got cx={first_cx:.3} vs mid={mid_x:.3}; strokes={st:?}"
+        );
+    }
+
+    // (c) Unpaired `竖折` (`└`) stays 1 unbroken stroke when there is no matching right-side `┐`:
+    // first verify on a synthetic `匚` bitmap (separate top bar + unpaired `└` + inner cross),
+    // then verify on real Kai `凶` (64px) whose lower `凵` cradle has an unpaired `└`.
+    let mut fang_img = RgbaImage::new(128, 128);
+    for x in 28..=100 {
+        fang_img.put_pixel(x, 20, PEN);
+    }
+    for y in 28..=100 {
+        fang_img.put_pixel(20, y, PEN);
+    }
+    for x in 20..=104 {
+        fang_img.put_pixel(x, 100, PEN);
+    }
+    for i in 0..=40 {
+        fang_img.put_pixel(44 + i, 38 + i, PEN);
+        fang_img.put_pixel(84 - i, 38 + i, PEN);
+    }
+    let mut out_fang = Vec::new();
+    trace_with_pen(
+        &fang_img,
+        24.0,
+        Pen {
+            diameter_mm: 0.35,
+            compensation: Off,
+        },
+        &Cancellation::default(),
+    )
+    .unwrap()
+    .write(&mut out_fang)
+    .unwrap();
+    let fang_doc: Value = serde_json::from_slice(&out_fang).unwrap();
+    let fang_st: Vec<Vec<[f64; 2]>> = fang_doc["doc"]["objects"][0]["strokes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            s["pts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                .collect()
+        })
+        .collect();
+    let (fl, ft, fr, fb) = glyph_bounds(&fang_st, 24.0);
+    let (fw, fh) = (fr - fl, fb - ft);
+    let has_synth_shuzhe = fang_st.iter().any(|s| {
+        let (l, t, r, b) = bbox_down(s, 24.0);
+        l <= fl + 0.16 * fw
+            && (r - l) >= 0.78 * fw
+            && (b - t) >= 0.65 * fh
+            && t <= ft + 0.22 * fh
+            && b >= fb - 0.12 * fh
+    });
+    assert!(
+        has_synth_shuzhe,
+        "synthetic unpaired `匚-└` must remain 1 unbroken stroke (Rule K2 requires paired `┐`): {fang_st:?}"
+    );
+
+    let (xh, xst) = render_strokes('凶', 64.0, 96);
+    let (xcl, xct, xcr, xcb) = glyph_bounds(&xst, xh);
+    let (xcw, xch) = (xcr - xcl, xcb - xct);
+    let has_xiong_shuzhe = xst.iter().any(|s| {
+        let (l, t, r, b) = bbox_down(s, xh);
+        l <= xcl + 0.18 * xcw
+            && (r - l) >= 0.72 * xcw
+            && (b - t) >= 0.52 * xch
+            && t <= xct + 0.45 * xch
+            && b >= xcb - 0.22 * xch
+    });
+    assert!(
+        has_xiong_shuzhe,
+        "凶 (64px) must preserve unpaired `竖折` as 1 unbroken stroke: {xst:?}"
+    );
 }
