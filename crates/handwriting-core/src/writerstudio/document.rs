@@ -177,8 +177,8 @@ pub fn calibration_book(spec: super::CalibrationSpec) -> Result<Book> {
         strokes: project.stroke_count(),
     };
     let options = Options {
-        width_mm: spec.width_mm,
-        pen_mm: spec.pen_mm,
+        width_mm: super::round_mm(spec.width_mm),
+        pen_mm: super::round_mm(spec.pen_mm),
         compensation: Compensation::Off,
         mode: Mode::Hybrid,
         page: Some(1),

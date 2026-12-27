@@ -158,8 +158,9 @@ pub(super) fn export(
         .iter()
         .map(|p| p.estimate_duration_seconds(&gcode))
         .sum::<f64>();
+    let receipt_page = if input.calibration { Some(1) } else { page };
     let info = json!({
-        "draft_id": draft.id, "revision": draft.revision, "section": section, "page": page,
+        "draft_id": draft.id, "revision": draft.revision, "section": section, "page": receipt_page,
         "calibration": input.calibration,
         "path": file.path, "export_id": file.id, "format": format_name,
         "pages": file.pages, "source_pages": sources,

@@ -416,6 +416,8 @@
   "plotLoadCalibration": "Load calibration sheet",
   "plotBackToManuscript": "Back to manuscript",
   "plotCalibrationSizeError": "Calibration sheet width and height must be 80–1000 mm",
+  "plotPenRangeError": "Pen width must be between 0.1 and 2 mm",
+  "plotChangePen": "Change pen width",
   "plotPageRange": "Enter a page from 1 to {max}",
   "saveImage": "Save current image",
   "saveTrimmedPng": "Save trimmed PNG",
