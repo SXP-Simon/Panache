@@ -33,6 +33,9 @@ git push origin refs/tags/v1.18.1
 
 历史 Release 和已有下载链接继续保留。旧 Web/Electron 源码可以在 `backup` 查看。
 
+`SHA256SUMS.txt` 列出本次发布的安装包、更新传输包和 JSON 清单的 SHA-256。
+在 Linux 上把校验表与所需的附件存到同一目录，运行 `sha256sum --check --ignore-missing SHA256SUMS.txt` 即可核对已下载的文件。发布作业会先对照 GitHub 草稿中每份附件的摘要，全部匹配后才公开。
+
 Linux x64 桌面 CI 与标签发布固定使用 Ubuntu 24.04（glibc 2.39）构建，避免随 runner 默认镜像升级而抬高系统要求。标签发布会解开待分发的 tar.gz，用随包 MCP 运行预览和导出测试。
 
 桌面构建可通过 `scripts/build-flutter-desktop.py --version <版本> --build-number <构建号>`
