@@ -27,9 +27,18 @@ class WriterStudioProject {
     required double penMm,
     required String mode,
     required String compensation,
+    double? maxSegmentMm,
   }) {
     if (!penMm.isFinite || penMm < 0.1 || penMm > 2.0) {
       throw ArgumentError.value(penMm, 'penMm', 'must be between 0.1 and 2.0');
+    }
+    if (maxSegmentMm != null &&
+        (!maxSegmentMm.isFinite || maxSegmentMm < 0.1 || maxSegmentMm > 50.0)) {
+      throw ArgumentError.value(
+        maxSegmentMm,
+        'maxSegmentMm',
+        'must be between 0.1 and 50.0',
+      );
     }
     return jsonEncode({
       'format': 'panache-plotter',
@@ -37,9 +46,12 @@ class WriterStudioProject {
       'units': 'mm',
       'origin': 'top_left',
       'pen_mm': _roundMm(penMm),
+      if (maxSegmentMm != null) 'max_segment_mm': _roundMm(maxSegmentMm),
       'mode': mode,
       'compensation': compensation,
-      'pages': [for (final page in pages) page._toPlotterJson()],
+      'pages': [
+        for (final page in pages) page._toPlotterJson(maxSegmentMm: maxSegmentMm),
+      ],
     });
   }
 
@@ -1011,12 +1023,14 @@ class WriterStudioPage {
     return out.toString();
   }
 
-  Map<String, dynamic> _toPlotterJson() {
+  Map<String, dynamic> _toPlotterJson({double? maxSegmentMm}) {
     final groups = objectStrokeCounts.isEmpty
         ? [strokes.length]
         : objectStrokeCounts;
     final single = groups.length == 1;
     final blocks = <Map<String, dynamic>>[];
+    const defaultColor = '#162f45';
+    var totalStrokesOut = 0;
     var offset = 0;
     for (var k = 0; k < groups.length; k++) {
       final count = groups[k];
@@ -1027,7 +1041,7 @@ class WriterStudioPage {
       final blockStrokes = <Map<String, dynamic>>[];
       for (var i = offset; i < offset + count; i++) {
         final line = strokes[i];
-        final pts = <List<double>>[];
+        final rawPts = <List<double>>[];
         for (var j = 0; j < line.length; j += 2) {
           final x = _roundMm(line[j]);
           final y = _roundMm(line[j + 1]);
@@ -1035,17 +1049,27 @@ class WriterStudioPage {
           if (y < minY) minY = y;
           if (x > maxX) maxX = x;
           if (y > maxY) maxY = y;
-          pts.add([x, y]);
+          rawPts.add([x, y]);
         }
+        final closed = rawPts.length >= 4 &&
+            rawPts.first[0] == rawPts.last[0] &&
+            rawPts.first[1] == rawPts.last[1];
+        final rawPress = _arcLengthPressure(rawPts, closed: closed);
+        final (pts, pressure) = maxSegmentMm == null
+            ? (rawPts, rawPress)
+            : _subdivideStroke(rawPts, rawPress, maxSegmentMm);
         final kind = switch (strokeKinds?[i]) {
           WriterStudioStrokeKind.native => 'native',
           WriterStudioStrokeKind.extra => 'extra',
           _ => 'centerline',
         };
+        totalStrokesOut++;
         blockStrokes.add({
           'kind': kind,
+          'color': defaultColor,
+          'pen_index': 1,
           'pts': pts,
-          'pressure': List<double>.filled(pts.length, 0.9),
+          'pressure': pressure,
         });
       }
       offset += count;
@@ -1092,9 +1116,87 @@ class WriterStudioPage {
         'ink_bbox_mm': inkBboxMm ?? [0, 0, 0, 0],
         'estimated_seconds': (estimatedSeconds() * 10).roundToDouble() / 10,
       },
+      'pens': totalStrokesOut == 0
+          ? const <Map<String, dynamic>>[]
+          : [
+              {'index': 1, 'color': defaultColor, 'strokes': totalStrokesOut},
+            ],
       'blocks': blocks,
     };
   }
+}
+
+double _roundPressure(double v) => (v * 1000.0).roundToDouble() / 1000.0;
+
+List<double> _arcLengthPressure(List<List<double>> pts, {required bool closed}) {
+  final n = pts.length;
+  if (n == 0) return const <double>[];
+  if (closed) return List<double>.filled(n, 0.9);
+  final cum = List<double>.filled(n, 0.0);
+  for (var i = 1; i < n; i++) {
+    final dx = pts[i][0] - pts[i - 1][0];
+    final dy = pts[i][1] - pts[i - 1][1];
+    cum[i] = cum[i - 1] + math.sqrt(dx * dx + dy * dy);
+  }
+  final total = cum[n - 1];
+  if (n == 1 || !total.isFinite || total < 0.35) {
+    return List<double>.filled(n, 0.86);
+  }
+  if (n == 2) {
+    return total < 1.5 ? [0.9, 0.88] : [0.88, 0.82];
+  }
+  final entryMm = math.min(1.2, 0.28 * total);
+  final exitMm = math.min(1.6, 0.34 * total);
+  final pMid = total < 1.5 ? 0.88 + 0.07 * (total / 1.5) : 0.95;
+  double smooth(double t) {
+    final u = t.clamp(0.0, 1.0);
+    return u * u * (3.0 - 2.0 * u);
+  }
+
+  return [
+    for (final s in cum)
+      _roundPressure(
+        s < entryMm && entryMm > 1e-6
+            ? 0.68 + (pMid - 0.68) * smooth(s / entryMm)
+            : (total - s < exitMm && exitMm > 1e-6
+                ? 0.58 + (pMid - 0.58) * smooth((total - s) / exitMm)
+                : pMid),
+      ),
+  ];
+}
+
+(List<List<double>>, List<double>) _subdivideStroke(
+  List<List<double>> rawPts,
+  List<double> rawPress,
+  double step,
+) {
+  if (rawPts.length < 2) return (rawPts, rawPress);
+  const maxPoints = 2000000;
+  final pts = <List<double>>[rawPts.first];
+  final press = <double>[rawPress.first];
+  for (var i = 0; i < rawPts.length - 1; i++) {
+    final a = rawPts[i];
+    final b = rawPts[i + 1];
+    final pa = rawPress[i];
+    final pb = rawPress[i + 1];
+    final dx = b[0] - a[0];
+    final dy = b[1] - a[1];
+    final dist = math.sqrt(dx * dx + dy * dy);
+    if (dist.isFinite && dist > step) {
+      final n = (dist / step).ceil();
+      if (pts.length + n > maxPoints) {
+        throw StateError('细分后笔路顶点数超过安全上限，请增大 maxSegmentMm');
+      }
+      for (var k = 1; k < n; k++) {
+        final t = k / n;
+        pts.add([_roundMm(a[0] + dx * t), _roundMm(a[1] + dy * t)]);
+        press.add(_roundPressure(pa + (pb - pa) * t));
+      }
+    }
+    pts.add(b);
+    press.add(pb);
+  }
+  return (pts, press);
 }
 
 double _segDuration(double distMm, double feedMmMin, double accelMmS2) {

@@ -342,11 +342,45 @@ void main() {
     expect(first['stats']['ink_bbox_mm'], [10, 20, 20, 27]);
     expect(first['stats']['estimated_seconds'], greaterThan(0));
     expect(first['guide']['reference_only'], isTrue);
+    expect(first['pens'], [
+      {'index': 1, 'color': '#162f45', 'strokes': 2},
+    ]);
     final block = (first['blocks'] as List).single as Map<String, dynamic>;
     expect(block['bbox_mm'], [10, 20, 20, 27]);
     final stroke = (block['strokes'] as List).first as Map<String, dynamic>;
+    expect(stroke['color'], '#162f45');
+    expect(stroke['pen_index'], 1);
     expect(stroke['pts'].first, [10, 20]);
-    expect(stroke['pressure'], [0.9, 0.9]);
+    expect(stroke['pressure'], [0.88, 0.82]);
+
+    final subdivided = jsonDecode(
+      file.toPlotterJson(
+        penMm: 0.35,
+        mode: 'hybrid',
+        compensation: 'light',
+        maxSegmentMm: 1.0,
+      ),
+    ) as Map<String, dynamic>;
+    expect(subdivided['max_segment_mm'], 1);
+    final subStroke =
+        (((subdivided['pages'] as List).first['blocks'] as List).single['strokes'] as List).first
+            as Map<String, dynamic>;
+    final subPts = subStroke['pts'] as List;
+    final subPress = (subStroke['pressure'] as List).cast<num>();
+    expect(subPts.length, greaterThan(4));
+    expect(subPress.length, subPts.length);
+    expect(subPress.first, closeTo(0.88, 1e-3));
+    expect(subPress.last, closeTo(0.82, 1e-3));
+    expect(subPress[1], lessThan(subPress.first));
+    expect(
+      () => file.toPlotterJson(
+        penMm: 0.35,
+        mode: 'hybrid',
+        compensation: 'light',
+        maxSegmentMm: 0.05,
+      ),
+      throwsArgumentError,
+    );
   });
 
   test('builds 4-block calibrationBytes matching Rust invariants across sizes', () async {

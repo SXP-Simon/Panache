@@ -730,3 +730,182 @@ fn calibration_fiducials_roundtrip_into_two_point_align_framing_and_hpgl() {
         assert!(out.stdout.is_empty());
     }
 }
+
+#[test]
+fn out_dir_batch_exports_multipage_manifest_and_matches_single_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let batch_dir = dir.path().join("batch-gcode");
+    let json_dir = dir.path().join("batch-json");
+    let cjk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let text = "第一页：欧姆定律 $U = IR$\n---\n第二页：焦耳定律 $Q = I^2 R t$\n";
+
+    let out = Command::new(BIN)
+        .args([
+            "--font",
+            cjk.to_str().unwrap(),
+            "--format",
+            "gcode",
+            "--out-dir",
+            batch_dir.to_str().unwrap(),
+            "--stats",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+            child.wait_with_output()
+        })
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stdout.is_empty());
+    let manifest: Value =
+        serde_json::from_slice(&std::fs::read(batch_dir.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["format"], "gcode");
+    assert_eq!(manifest["pages"], 2);
+    let files = manifest["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["file"], "page-001.gcode");
+    assert_eq!(files[1]["file"], "page-002.gcode");
+    assert!(files[1]["strokes"].as_u64().unwrap() > 0);
+    let batch_p2 = std::fs::read_to_string(batch_dir.join("page-002.gcode")).unwrap();
+
+    // Must match single-page `--page 2` byte-for-byte.
+    let single_p2 = Command::new(BIN)
+        .args([
+            "--font",
+            cjk.to_str().unwrap(),
+            "--format",
+            "gcode",
+            "--page",
+            "2",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+            child.wait_with_output()
+        })
+        .unwrap();
+    assert!(single_p2.status.success());
+    assert_eq!(
+        batch_p2,
+        String::from_utf8(single_p2.stdout).unwrap(),
+        "--out-dir page-002.gcode must match --page 2 output"
+    );
+
+    // Book format (`json`) emits `book.plotter.json` + `manifest.json`.
+    let jout = Command::new(BIN)
+        .args([
+            "--font",
+            cjk.to_str().unwrap(),
+            "--format",
+            "json",
+            "--out-dir",
+            json_dir.to_str().unwrap(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+            child.wait_with_output()
+        })
+        .unwrap();
+    assert!(jout.status.success());
+    let jmanifest: Value =
+        serde_json::from_slice(&std::fs::read(json_dir.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(jmanifest["pages"], 2);
+    assert_eq!(jmanifest["files"][0]["file"], "book.plotter.json");
+    let book: Value =
+        serde_json::from_slice(&std::fs::read(json_dir.join("book.plotter.json")).unwrap())
+            .unwrap();
+    assert_eq!(book["pages"].as_array().unwrap().len(), 2);
+
+    // Single-page vector format (`svg`) emits `page-001.svg` / `page-002.svg` + `manifest.json`.
+    let svg_dir = dir.path().join("batch-svg");
+    let sout = Command::new(BIN)
+        .args([
+            "--font",
+            cjk.to_str().unwrap(),
+            "--format",
+            "svg",
+            "--out-dir",
+            svg_dir.to_str().unwrap(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+            child.wait_with_output()
+        })
+        .unwrap();
+    assert!(
+        sout.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&sout.stderr)
+    );
+    let smanifest: Value =
+        serde_json::from_slice(&std::fs::read(svg_dir.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(smanifest["format"], "svg");
+    assert_eq!(smanifest["pages"], 2);
+    assert_eq!(smanifest["files"][0]["file"], "page-001.svg");
+    assert_eq!(smanifest["files"][1]["file"], "page-002.svg");
+    assert!(
+        std::fs::read_to_string(svg_dir.join("page-002.svg"))
+            .unwrap()
+            .contains("<svg ")
+    );
+
+    // Invalid flag combinations fail with exit code 2.
+    for args in [
+        vec![
+            "--calibration",
+            "--out-dir",
+            batch_dir.to_str().unwrap(),
+            "-o",
+            "x.gcode",
+        ],
+        vec![
+            "--calibration",
+            "--out-dir",
+            batch_dir.to_str().unwrap(),
+            "--page",
+            "1",
+        ],
+    ] {
+        let bad = Command::new(BIN).args(&args).output().unwrap();
+        assert_eq!(bad.status.code(), Some(2), "args={args:?}");
+        assert!(bad.stdout.is_empty());
+    }
+}
