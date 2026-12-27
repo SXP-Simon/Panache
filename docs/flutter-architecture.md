@@ -81,9 +81,9 @@ Rust 的 `handwriting-core::generation` 统一编排渲染、逐页 PNG 编码�
 
 写字机导出通过 `Workspace.generateWriterStudio` 复用普通导出的正文、底纸、字体和微调。能力来自当前引擎的 `capabilities.writerstudio`，重连时先清空。任务调度、进度和取消由 `GenerationViewModel` 统一管理。单独的交付回调接收工程字节，不覆盖常规预览、PDF 或 ZIP。
 
-笔路预览使用 `writerStudioRevision` 和提交时的正文校验有效性。只改变墨色、笔画粗细或局部微调时，常规排版可以复用，写字机工程仍需重新生成。切换引擎、字体、背景后也要丢弃旧结果。联调命令见 [WriterStudio 接入说明](writerstudio.md)。
+笔路预览使用 `writerStudioRevision` 和提交时的正文校验有效性。只改变墨色、整体笔画粗细或局部微调时，常规排版可以复用，写字机工程仍需重新生成。中文、英文和数字的独立粗细设置随排版请求提交。切换引擎、字体、背景后也要丢弃旧结果。联调命令见 [WriterStudio 接入说明](writerstudio.md)。
 
-写字机预览从 `models/writerstudio_project.dart` 读取原始工程、核对笔宽和页号、验证静态对象和路径，再换算为左上原点的毫米坐标。`widgets/writerstudio_preview.dart` 仅为当前页构造落笔、空程两条绘图路径。翻页、平移、放大和查看空程均在本地完成，不会改写保存的文件。大文件通过 Flutter `compute` 解析，在支持 isolate 的平台上可避免占用界面线程。
+写字机预览从 `models/writerstudio_project.dart` 读取原始工程、核对笔宽和页号、验证静态对象和路径，再换算为左上原点的毫米坐标。`widgets/writerstudio_preview.dart` 只为当前页构造绘图路径，按需区分原生线条、中心线、补线和空程。保存工程时沿用原始字节，导出 SVG 时直接将当前页的毫米坐标按对象分组写入单线图。翻页、平移、放大和查看空程均在本地完成，不会改写保存的文件。大文件通过 Flutter `compute` 解析，在支持 isolate 的平台上可避免占用界面线程。
 
 ## 引擎各入口的职责
 
