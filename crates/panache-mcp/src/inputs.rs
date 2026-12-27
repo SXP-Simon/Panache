@@ -656,7 +656,7 @@ pub struct WriterStudio {
     /// Optional GRBL/Marlin parameters when format is "gcode" (Z-axis spring pressure/taper, servo dialect, dry-run framing, two-point alignment, multi-pen M0 pause, bed bounds, dot_dwell_ms for gel/fountain-pen dots, merge_gap_mm to keep micro-gaps pen-down). Rejected for other formats.
     #[serde(default)]
     pub gcode: Option<handwriting_core::writerstudio::GcodeConfig>,
-    /// Optional classic HP-GL parameters when format is "hpgl" (origin, velocity_cm_s, 8-slot pen_carousel mapping, bed_mm bounds, merge_gap_mm to chain micro-gaps with PD). Rejected for other formats.
+    /// Optional classic HP-GL parameters when format is "hpgl" (origin, offset_mm, angle_deg, two_point_align, velocity_cm_s, 8-slot pen_carousel mapping, bed_mm bounds, merge_gap_mm to chain micro-gaps with PD). Rejected for other formats.
     #[serde(default)]
     pub hpgl: Option<handwriting_core::writerstudio::HpglConfig>,
     /// SVG grouping when format is "svg": blocks (default, WriterStudio compatible), by_color (AxiDraw/vpype Inkscape layers), or by_kind.

@@ -63,8 +63,11 @@ struct Cli {
     svg_grouping: SvgGrouping,
     max_segment_mm: Option<f64>,
     origin: GcodeOrigin,
+    origin_set: bool,
     offset_mm: [f64; 2],
+    offset_set: bool,
     angle_deg: f64,
+    angle_set: bool,
     two_point_align: Option<TwoPointAlign>,
     servo_lift: bool,
     servo_dialect: ServoDialect,
@@ -103,8 +106,11 @@ impl Default for Cli {
             svg_grouping: SvgGrouping::Blocks,
             max_segment_mm: None,
             origin: GcodeOrigin::BottomLeft,
+            origin_set: false,
             offset_mm: [0.0, 0.0],
+            offset_set: false,
             angle_deg: 0.0,
+            angle_set: false,
             two_point_align: None,
             servo_lift: false,
             servo_dialect: ServoDialect::GrblM3,
@@ -378,16 +384,19 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                         ));
                     }
                 };
+                cli.origin_set = true;
             }
             "--offset-mm" => {
                 cli.offset_mm =
                     parse_pair_f64(&next_value(&mut args, &flag)?, "--offset-mm", "10,15")?;
+                cli.offset_set = true;
             }
             "--angle-deg" => {
                 let v = next_value(&mut args, &flag)?;
                 cli.angle_deg = v
                     .parse()
                     .map_err(|_| format!("--angle-deg 不是有效数字: {v}"))?;
+                cli.angle_set = true;
             }
             "--two-point-align" => {
                 cli.two_point_align = Some(parse_two_point_align(&next_value(&mut args, &flag)?)?);
@@ -537,6 +546,21 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
     if cli.all_pages && single_page_format {
         return Err(
             "单页格式（svg / gcode / frame-gcode / frame-pause-gcode / hpgl）不支持 --all-pages，请改用 --page <N> 或切换为 json / wsproj"
+                .to_owned(),
+        );
+    }
+    let machine_format = matches!(
+        cli.format,
+        OutputFormat::Gcode
+            | OutputFormat::FrameGcode
+            | OutputFormat::FramePauseGcode
+            | OutputFormat::Hpgl
+    );
+    if !machine_format
+        && (cli.origin_set || cli.offset_set || cli.angle_set || cli.two_point_align.is_some())
+    {
+        return Err(
+            "--origin / --offset-mm / --angle-deg / --two-point-align 仅适用于 gcode / frame-gcode / frame-pause-gcode / hpgl 格式"
                 .to_owned(),
         );
     }
@@ -861,13 +885,17 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             .map(|p| p.estimate_duration_seconds(&gcode_cfg))
             .sum();
         if let Some(spec) = cal_spec {
-            let (fa, fb) = match cli.origin {
-                GcodeOrigin::BottomLeft => spec.fiducials_bottom_left_mm(),
-                GcodeOrigin::TopLeft => spec.fiducials_top_left_mm(),
+            let (fa, fb) = if matches!(cli.format, OutputFormat::Svg | OutputFormat::Json) {
+                spec.fiducials_top_left_mm()
+            } else {
+                match cli.origin {
+                    GcodeOrigin::BottomLeft => spec.fiducials_bottom_left_mm(),
+                    GcodeOrigin::TopLeft => spec.fiducials_top_left_mm(),
+                }
             };
             let _ = writeln!(
                 io::stderr(),
-                "pages={} strokes={} native={} bytes={} est_seconds={:.1} fiducial_a_mm={:.2},{:.2} fiducial_b_mm={:.2},{:.2}",
+                "pages={} strokes={} native={} bytes={} est_seconds={:.1} fiducial_a_mm={:.3},{:.3} fiducial_b_mm={:.3},{:.3}",
                 pages.len(),
                 strokes,
                 native,

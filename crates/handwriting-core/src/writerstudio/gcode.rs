@@ -311,8 +311,14 @@ pub(super) fn validate_rigid_transform(
             align.machine_a,
             align.machine_b,
         ] {
-            if !pt[0].is_finite() || !pt[1].is_finite() {
-                return Err(invalid("两点对齐坐标必须是有限数值"));
+            if !pt[0].is_finite()
+                || !pt[1].is_finite()
+                || !(-10_000.0..=10_000.0).contains(&pt[0])
+                || !(-10_000.0..=10_000.0).contains(&pt[1])
+            {
+                return Err(invalid(
+                    "两点对齐坐标须为 -10000 到 10000 mm 之间的有限数值",
+                ));
             }
         }
         let dp = (align.paper_b[0] - align.paper_a[0]).hypot(align.paper_b[1] - align.paper_a[1]);
@@ -471,9 +477,8 @@ pub(super) fn check_bounds(project: &Project, config: &GcodeConfig) -> Result<()
     else {
         return Ok(());
     };
-    if matches!(config.mode, GcodeMode::Frame | GcodeMode::FrameThenPause)
-        && let Some(quad) = framing_quad(project, config)
-    {
+    let is_framing = matches!(config.mode, GcodeMode::Frame | GcodeMode::FrameThenPause);
+    if is_framing && let Some(quad) = framing_quad(project, config) {
         for [qx, qy] in quad {
             min_x = min_x.min(qx);
             min_y = min_y.min(qy);
@@ -483,10 +488,15 @@ pub(super) fn check_bounds(project: &Project, config: &GcodeConfig) -> Result<()
     }
     const EPS: f64 = 1e-4;
     if min_x < -EPS || min_y < -EPS || max_x > bw + EPS || max_y > bh + EPS {
+        let label = if is_framing {
+            "变换后墨迹/框定包围盒"
+        } else {
+            "变换后墨迹包围盒"
+        };
         return Err(Error::new(
             "writerstudio_size",
             format!(
-                "变换后墨迹包围盒 ({:.2}..{:.2}, {:.2}..{:.2}) mm 超出机床行程 {} x {} mm",
+                "{label} ({:.2}..{:.2}, {:.2}..{:.2}) mm 超出机床行程 {} x {} mm",
                 min_x, max_x, min_y, max_y, bw, bh
             ),
         ));
@@ -579,15 +589,17 @@ fn framing_seconds(project: &Project, config: &GcodeConfig) -> f64 {
     secs
 }
 
+// Match `Project::air_travel_mm()` and docs/writerstudio.md: excludes the initial
+// move from machine origin to the first point and the final return to origin.
 fn effective_travel_mm(project: &Project, config: &GcodeConfig) -> [f64; 2] {
     if config.mode == GcodeMode::Frame {
         let Some(quad) = framing_quad(project, config) else {
             return [0.0, 0.0];
         };
-        let mut air = quad[0][0].hypot(quad[0][1]) + quad[4][0].hypot(quad[4][1]);
-        for w in quad.windows(2) {
-            air += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
-        }
+        let air = quad
+            .windows(2)
+            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+            .sum();
         return [0.0, air];
     }
     let tf = Transform::from_config(project.width_mm, project.height_mm, config);
@@ -624,7 +636,6 @@ fn effective_travel_mm(project: &Project, config: &GcodeConfig) -> [f64; 2] {
     if config.mode == GcodeMode::FrameThenPause
         && let Some(quad) = framing_quad(project, config)
     {
-        air += quad[0][0].hypot(quad[0][1]);
         for w in quad.windows(2) {
             air += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
         }
@@ -1548,14 +1559,43 @@ mod tests {
         };
         let [frame_down, frame_air] = effective_travel_mm(&proj, &frame_cfg);
         assert_eq!(frame_down, 0.0);
-        assert!(frame_air > 40.0);
+        // Perimeter of [10,10]..[30.2,10] is 2 * 20.2 = 40.4 mm (excludes origin moves).
+        assert!((frame_air - 40.4).abs() < 1e-6, "frame_air={frame_air}");
         let mut frame_out = Vec::new();
         write_gcode(&proj, 0.35, &frame_cfg, &mut frame_out).unwrap();
         let frame_text = String::from_utf8(frame_out).unwrap();
         assert!(
-            frame_text.contains("; Travel: pen_down=0 mm,"),
+            frame_text.contains("; Travel: pen_down=0 mm, air=40.4 mm"),
             "frame_text:\n{frame_text}"
         );
+
+        let pause_frame_cfg = GcodeConfig {
+            mode: GcodeMode::FrameThenPause,
+            ..GcodeConfig::default()
+        };
+        let [pf_down, pf_air] = effective_travel_mm(&proj, &pause_frame_cfg);
+        assert!((pf_down - 20.0).abs() < 1e-6);
+        // Frame perimeter (40.4) + quad[4] (10,10) -> first_start (10,10) (0) + gap (0.2).
+        assert!((pf_air - 40.6).abs() < 1e-6, "pf_air={pf_air}");
+
+        let color_proj = Project {
+            width_mm: 100.0,
+            height_mm: 100.0,
+            strokes: vec![
+                mk(vec![[10.0, 0.0], [20.0, 0.0]], [0, 0, 0]),
+                mk(vec![[0.0, 15.0], [0.0, 25.0]], [200, 0, 0]),
+            ],
+            blocks: Vec::new(),
+            page_meta: None,
+        };
+        let color_cfg = GcodeConfig {
+            multi_pen: MultiPenMode::PauseOnColor,
+            ..GcodeConfig::default()
+        };
+        let [c_down, c_air] = effective_travel_mm(&color_proj, &color_cfg);
+        assert!((c_down - 20.0).abs() < 1e-6);
+        // Mid-job swap returns (20,0)->(0,0) (20) then (0,0)->(0,15) (15).
+        assert!((c_air - 35.0).abs() < 1e-6, "c_air={c_air}");
 
         let base_cfg = GcodeConfig::default();
         let [base_down, base_air] = effective_travel_mm(&proj, &base_cfg);

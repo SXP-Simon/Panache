@@ -534,5 +534,18 @@ mod tests {
             .validate()
             .is_err()
         );
+        assert!(
+            HpglConfig {
+                two_point_align: Some(TwoPointAlign {
+                    paper_a: [1e50, 0.0],
+                    paper_b: [0.0, 0.0],
+                    machine_a: [1e50, 0.0],
+                    machine_b: [0.0, 0.0],
+                }),
+                ..HpglConfig::default()
+            }
+            .validate()
+            .is_err()
+        );
     }
 }

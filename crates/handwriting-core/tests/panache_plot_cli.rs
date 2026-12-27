@@ -642,6 +642,53 @@ fn calibration_fiducials_roundtrip_into_two_point_align_framing_and_hpgl() {
         let hpgl = String::from_utf8(h_out.stdout).unwrap();
         assert!(hpgl.is_ascii() && hpgl.starts_with("IN;\nSP1;\n"));
         assert!(hpgl.lines().all(|l| l.len() < 72 && l.ends_with(';')));
+        let target_a = [(ma[0] * 40.0).round() as i64, (ma[1] * 40.0).round() as i64];
+        let mut saw_a = false;
+        let mut min_x = i64::MAX;
+        let mut max_x = i64::MIN;
+        let mut pen_pos: Option<[i64; 2]> = None;
+        for line in hpgl.lines() {
+            if let Some(rest) = line.strip_prefix("PU").and_then(|s| s.strip_suffix(';')) {
+                let nums: Vec<i64> = rest
+                    .split(',')
+                    .filter_map(|t| t.parse::<i64>().ok())
+                    .collect();
+                if nums.len() >= 2 {
+                    pen_pos = Some([nums[nums.len() - 2], nums[nums.len() - 1]]);
+                }
+                continue;
+            }
+            let Some(rest) = line.strip_prefix("PD").and_then(|s| s.strip_suffix(';')) else {
+                continue;
+            };
+            let nums: Vec<i64> = rest
+                .split(',')
+                .filter_map(|t| t.parse::<i64>().ok())
+                .collect();
+            for pair in nums.chunks_exact(2) {
+                let [ux, uy] = [pair[0], pair[1]];
+                min_x = min_x.min(ux);
+                max_x = max_x.max(ux);
+                if let Some([px, py]) = pen_pos {
+                    min_x = min_x.min(px);
+                    max_x = max_x.max(px);
+                    let mx = (px + ux) / 2;
+                    let my = (py + uy) / 2;
+                    if (mx - target_a[0]).abs() <= 3 && (my - target_a[1]).abs() <= 3 {
+                        saw_a = true;
+                    }
+                }
+                pen_pos = Some([ux, uy]);
+            }
+        }
+        assert!(
+            saw_a,
+            "origin={origin} missing rotated fiducial A {target_a:?} in HP-GL"
+        );
+        assert!(
+            min_x < max_x && max_x > (ma[0].max(mb[0]) * 40.0) as i64 - 10,
+            "origin={origin} unexpected HP-GL X bounds {min_x}..{max_x}"
+        );
     }
 
     // Invalid alignment / framing flags exit with code 2 and empty stdout.
@@ -663,6 +710,14 @@ fn calibration_fiducials_roundtrip_into_two_point_align_framing_and_hpgl() {
             "frame-pause-gcode",
             "--all-pages",
         ],
+        vec![
+            "--calibration",
+            "--format",
+            "svg",
+            "--origin",
+            "bottom-left",
+        ],
+        vec!["--calibration", "--format", "json", "--angle-deg", "5"],
     ] {
         let out = Command::new(BIN).args(&args).output().unwrap();
         assert_eq!(
