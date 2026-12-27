@@ -213,43 +213,7 @@ impl GcodeConfig {
         if !self.accel_mm_s2.is_finite() || !(10.0..=50_000.0).contains(&self.accel_mm_s2) {
             return Err(invalid("加速度须在 10 到 50000 mm/s^2 之间"));
         }
-        if !self.offset_mm[0].is_finite()
-            || !self.offset_mm[1].is_finite()
-            || !(-1000.0..=1000.0).contains(&self.offset_mm[0])
-            || !(-1000.0..=1000.0).contains(&self.offset_mm[1])
-        {
-            return Err(invalid("坐标平移偏移须在 -1000 到 1000 mm 之间"));
-        }
-        if !self.angle_deg.is_finite() || !(-180.0..=180.0).contains(&self.angle_deg) {
-            return Err(invalid("纸张旋转角度须在 -180 到 180 度之间"));
-        }
-        if let Some(align) = self.two_point_align {
-            if self.offset_mm != [0.0, 0.0] || self.angle_deg != 0.0 {
-                return Err(invalid(
-                    "两点斜纸对齐不能与 offset_mm 或 angle_deg 同时设置",
-                ));
-            }
-            for pt in [
-                align.paper_a,
-                align.paper_b,
-                align.machine_a,
-                align.machine_b,
-            ] {
-                if !pt[0].is_finite() || !pt[1].is_finite() {
-                    return Err(invalid("两点对齐坐标必须是有限数值"));
-                }
-            }
-            let dp =
-                (align.paper_b[0] - align.paper_a[0]).hypot(align.paper_b[1] - align.paper_a[1]);
-            let dm = (align.machine_b[0] - align.machine_a[0])
-                .hypot(align.machine_b[1] - align.machine_a[1]);
-            if dp < 5.0 || dm < 5.0 {
-                return Err(invalid("两点对齐基准点间距须不小于 5 mm"));
-            }
-            if ((dm / dp) - 1.0).abs() > 0.03 {
-                return Err(invalid("两点对齐实测间距与纸面间距偏差超过 3%，请重新测量"));
-            }
-        }
+        validate_rigid_transform(self.offset_mm, self.angle_deg, self.two_point_align)?;
         if let Some([bw, bh]) = self.bed_mm
             && (!bw.is_finite()
                 || !bh.is_finite()
@@ -320,8 +284,52 @@ impl GcodeConfig {
     }
 }
 
+pub(super) fn validate_rigid_transform(
+    offset_mm: [f64; 2],
+    angle_deg: f64,
+    two_point_align: Option<TwoPointAlign>,
+) -> Result<()> {
+    if !offset_mm[0].is_finite()
+        || !offset_mm[1].is_finite()
+        || !(-1000.0..=1000.0).contains(&offset_mm[0])
+        || !(-1000.0..=1000.0).contains(&offset_mm[1])
+    {
+        return Err(invalid("坐标平移偏移须在 -1000 到 1000 mm 之间"));
+    }
+    if !angle_deg.is_finite() || !(-180.0..=180.0).contains(&angle_deg) {
+        return Err(invalid("纸张旋转角度须在 -180 到 180 度之间"));
+    }
+    if let Some(align) = two_point_align {
+        if offset_mm != [0.0, 0.0] || angle_deg != 0.0 {
+            return Err(invalid(
+                "两点斜纸对齐不能与 offset_mm 或 angle_deg 同时设置",
+            ));
+        }
+        for pt in [
+            align.paper_a,
+            align.paper_b,
+            align.machine_a,
+            align.machine_b,
+        ] {
+            if !pt[0].is_finite() || !pt[1].is_finite() {
+                return Err(invalid("两点对齐坐标必须是有限数值"));
+            }
+        }
+        let dp = (align.paper_b[0] - align.paper_a[0]).hypot(align.paper_b[1] - align.paper_a[1]);
+        let dm = (align.machine_b[0] - align.machine_a[0])
+            .hypot(align.machine_b[1] - align.machine_a[1]);
+        if dp < 5.0 || dm < 5.0 {
+            return Err(invalid("两点对齐基准点间距须不小于 5 mm"));
+        }
+        if ((dm / dp) - 1.0).abs() > 0.03 {
+            return Err(invalid("两点对齐实测间距与纸面间距偏差超过 3%，请重新测量"));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
-struct Transform {
+pub(super) struct Transform {
     cos: f64,
     sin: f64,
     pivot: [f64; 2],
@@ -331,8 +339,14 @@ struct Transform {
 }
 
 impl Transform {
-    fn from_config(width_mm: f64, height_mm: f64, config: &GcodeConfig) -> Self {
-        if let Some(align) = config.two_point_align {
+    pub(super) fn from_parts(
+        width_mm: f64,
+        height_mm: f64,
+        offset_mm: [f64; 2],
+        angle_deg: f64,
+        two_point_align: Option<TwoPointAlign>,
+    ) -> Self {
+        if let Some(align) = two_point_align {
             let pv = [
                 align.paper_b[0] - align.paper_a[0],
                 align.paper_b[1] - align.paper_a[1],
@@ -361,19 +375,29 @@ impl Transform {
                 clamp_sheet: None,
             };
         }
-        let identity = config.offset_mm == [0.0, 0.0] && config.angle_deg == 0.0;
-        let (sin, cos) = config.angle_deg.to_radians().sin_cos();
+        let identity = offset_mm == [0.0, 0.0] && angle_deg == 0.0;
+        let (sin, cos) = angle_deg.to_radians().sin_cos();
         Self {
             cos,
             sin,
             pivot: [0.0, 0.0],
-            tx: config.offset_mm[0],
-            ty: config.offset_mm[1],
+            tx: offset_mm[0],
+            ty: offset_mm[1],
             clamp_sheet: identity.then_some([width_mm, height_mm]),
         }
     }
 
-    fn apply(&self, [x, y]: [f64; 2], height_mm: f64, origin: GcodeOrigin) -> [f64; 2] {
+    fn from_config(width_mm: f64, height_mm: f64, config: &GcodeConfig) -> Self {
+        Self::from_parts(
+            width_mm,
+            height_mm,
+            config.offset_mm,
+            config.angle_deg,
+            config.two_point_align,
+        )
+    }
+
+    pub(super) fn apply(&self, [x, y]: [f64; 2], height_mm: f64, origin: GcodeOrigin) -> [f64; 2] {
         let base = match origin {
             GcodeOrigin::BottomLeft => [x, y],
             GcodeOrigin::TopLeft => [x, height_mm - y],
@@ -388,6 +412,30 @@ impl Transform {
             self.ty + self.sin * dx + self.cos * dy,
         ]
     }
+}
+
+/// Oriented framing quad (closed 5-point loop) in machine coordinates.
+/// Matches the unrotated axis-aligned rectangle byte-for-byte when
+/// `angle_deg == 0.0` and `two_point_align.is_none()`, and rotates with the
+/// sheet when skewed.
+fn framing_quad(project: &Project, config: &GcodeConfig) -> Option<[[f64; 2]; 5]> {
+    let [sx0, sy0, sx1, sy1] = project.ink_bbox_bottom_left_mm()?;
+    let tf = Transform::from_config(project.width_mm, project.height_mm, config);
+    let raw = match config.origin {
+        GcodeOrigin::BottomLeft => [[sx0, sy0], [sx1, sy0], [sx1, sy1], [sx0, sy1], [sx0, sy0]],
+        GcodeOrigin::TopLeft => [[sx0, sy1], [sx1, sy1], [sx1, sy0], [sx0, sy0], [sx0, sy1]],
+    };
+    let map = |pt: [f64; 2]| {
+        let [x, y] = tf.apply(pt, project.height_mm, config.origin);
+        [round_mm(x), round_mm(y)]
+    };
+    Some([
+        map(raw[0]),
+        map(raw[1]),
+        map(raw[2]),
+        map(raw[3]),
+        map(raw[4]),
+    ])
 }
 
 fn transformed_bounds(project: &Project, config: &GcodeConfig) -> Option<[f64; 4]> {
@@ -419,9 +467,20 @@ pub(super) fn check_bounds(project: &Project, config: &GcodeConfig) -> Result<()
     let Some([bw, bh]) = config.bed_mm else {
         return Ok(());
     };
-    let Some([min_x, min_y, max_x, max_y]) = transformed_bounds(project, config) else {
+    let Some([mut min_x, mut min_y, mut max_x, mut max_y]) = transformed_bounds(project, config)
+    else {
         return Ok(());
     };
+    if matches!(config.mode, GcodeMode::Frame | GcodeMode::FrameThenPause)
+        && let Some(quad) = framing_quad(project, config)
+    {
+        for [qx, qy] in quad {
+            min_x = min_x.min(qx);
+            min_y = min_y.min(qy);
+            max_x = max_x.max(qx);
+            max_y = max_y.max(qy);
+        }
+    }
     const EPS: f64 = 1e-4;
     if min_x < -EPS || min_y < -EPS || max_x > bw + EPS || max_y > bh + EPS {
         return Err(Error::new(
@@ -494,11 +553,10 @@ fn corner_feed(
 }
 
 fn framing_seconds(project: &Project, config: &GcodeConfig) -> f64 {
-    let Some([x0, y0, x1, y1]) = transformed_bounds(project, config) else {
+    let Some(corners) = framing_quad(project, config) else {
         return 0.0;
     };
     let travel_f = config.travel_feed_mm_min.unwrap_or(3000.0);
-    let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
     let mut secs = seg_duration(
         corners[0][0].hypot(corners[0][1]),
         travel_f,
@@ -511,11 +569,70 @@ fn framing_seconds(project: &Project, config: &GcodeConfig) -> f64 {
             config.accel_mm_s2,
         );
     }
-    secs + seg_duration(
-        corners[4][0].hypot(corners[4][1]),
-        travel_f,
-        config.accel_mm_s2,
-    )
+    if config.mode == GcodeMode::Frame {
+        secs += seg_duration(
+            corners[4][0].hypot(corners[4][1]),
+            travel_f,
+            config.accel_mm_s2,
+        );
+    }
+    secs
+}
+
+fn effective_travel_mm(project: &Project, config: &GcodeConfig) -> [f64; 2] {
+    if config.mode == GcodeMode::Frame {
+        let Some(quad) = framing_quad(project, config) else {
+            return [0.0, 0.0];
+        };
+        let mut air = quad[0][0].hypot(quad[0][1]) + quad[4][0].hypot(quad[4][1]);
+        for w in quad.windows(2) {
+            air += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        }
+        return [0.0, air];
+    }
+    let tf = Transform::from_config(project.width_mm, project.height_mm, config);
+    let mut pen_down = 0.0_f64;
+    let mut air = 0.0_f64;
+    let mut first_start: Option<[f64; 2]> = None;
+    let mut prev_meta: Option<([u8; 3], [f64; 2], f64)> = None;
+    for idx in stroke_order(&project.strokes, config.multi_pen) {
+        let stroke = &project.strokes[idx];
+        if stroke.pts.len() < 2 {
+            continue;
+        }
+        let pts: Vec<[f64; 2]> = stroke
+            .pts
+            .iter()
+            .map(|&p| tf.apply(p, project.height_mm, config.origin))
+            .collect();
+        let len = stroke_total_len(&pts);
+        if first_start.is_none() {
+            first_start = Some(pts[0]);
+        }
+        if let Some((pc, pe, pl)) = prev_meta {
+            if should_chain(config, pc, pe, pl, stroke.color, pts[0], len) {
+                pen_down += (pts[0][0] - pe[0]).hypot(pts[0][1] - pe[1]);
+            } else if config.multi_pen == MultiPenMode::PauseOnColor && pc != stroke.color {
+                air += pe[0].hypot(pe[1]) + pts[0][0].hypot(pts[0][1]);
+            } else {
+                air += (pts[0][0] - pe[0]).hypot(pts[0][1] - pe[1]);
+            }
+        }
+        pen_down += len;
+        prev_meta = Some((stroke.color, *pts.last().unwrap(), len));
+    }
+    if config.mode == GcodeMode::FrameThenPause
+        && let Some(quad) = framing_quad(project, config)
+    {
+        air += quad[0][0].hypot(quad[0][1]);
+        for w in quad.windows(2) {
+            air += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        }
+        if let Some(start) = first_start {
+            air += (start[0] - quad[4][0]).hypot(start[1] - quad[4][1]);
+        }
+    }
+    [pen_down, air]
 }
 
 pub(super) const DOT_LEN_THRESHOLD_MM: f64 = 0.45;
@@ -584,7 +701,11 @@ pub(super) fn estimate_duration_seconds(project: &Project, config: &GcodeConfig)
     } else {
         0.0
     };
-    let mut cursor = [0.0_f64, 0.0];
+    let mut cursor = if config.mode == GcodeMode::FrameThenPause {
+        framing_quad(project, config).map_or([0.0, 0.0], |q| q[4])
+    } else {
+        [0.0_f64, 0.0]
+    };
     let mut active_color: Option<[u8; 3]> = None;
     let mut prev_meta: Option<([u8; 3], [f64; 2], f64)> = None;
     for idx in stroke_order(&project.strokes, config.multi_pen) {
@@ -826,13 +947,12 @@ fn write_travel(
 
 fn write_framing_rect(
     out: &mut impl Write,
-    bounds: [f64; 4],
+    corners: [[f64; 2]; 5],
     travel_feed: Option<f64>,
     last_feed: &mut Option<f64>,
 ) -> io::Result<()> {
-    let [x0, y0, x1, y1] = bounds;
     writeln!(out, "; Pen-up dry-run framing rectangle")?;
-    for pt in [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]] {
+    for pt in corners {
         write_travel(out, pt, travel_feed, last_feed)?;
     }
     Ok(())
@@ -876,6 +996,7 @@ pub(super) fn write_gcode(
         } => "marlin_m280",
     };
     let bounds = transformed_bounds(project, config).unwrap_or([0.0, 0.0, 0.0, 0.0]);
+    let [pen_travel_mm, air_travel_mm] = effective_travel_mm(project, config);
     let est_secs = estimate_duration_seconds(project, config);
 
     writeln!(
@@ -906,8 +1027,8 @@ pub(super) fn write_gcode(
     writeln!(
         out,
         "; Travel: pen_down={} mm, air={} mm",
-        fmt_num(project.travel_mm()),
-        fmt_num(project.air_travel_mm())
+        fmt_num(pen_travel_mm),
+        fmt_num(air_travel_mm)
     )?;
     writeln!(out, "; Est. time: {}", fmt_duration(est_secs))?;
     writeln!(out, "; Offline only: verify origin, pen height & travel.")?;
@@ -917,7 +1038,9 @@ pub(super) fn write_gcode(
 
     let mut last_feed: Option<f64> = None;
     if matches!(config.mode, GcodeMode::Frame | GcodeMode::FrameThenPause) {
-        write_framing_rect(&mut out, bounds, config.travel_feed_mm_min, &mut last_feed)?;
+        if let Some(quad) = framing_quad(project, config) {
+            write_framing_rect(&mut out, quad, config.travel_feed_mm_min, &mut last_feed)?;
+        }
         if config.mode == GcodeMode::Frame {
             writeln!(out, "G0 X0 Y0")?;
             if matches!(
@@ -1261,5 +1384,197 @@ mod tests {
         let text = String::from_utf8(out).unwrap();
         assert_eq!(text.matches("G0 Z3\n").count(), 2); // header + final lift
         assert_eq!(text.matches("G1 Z").count(), 1);
+    }
+
+    fn parse_framing_points(gcode: &str) -> Vec<[f64; 2]> {
+        let mut pts = Vec::new();
+        let mut in_frame = false;
+        for line in gcode.lines() {
+            if line == "; Pen-up dry-run framing rectangle" {
+                in_frame = true;
+                continue;
+            }
+            if !in_frame {
+                continue;
+            }
+            if !line.starts_with("G0 X") && !line.starts_with("G1 X") {
+                break;
+            }
+            let mut x = None;
+            let mut y = None;
+            for tok in line.split_whitespace() {
+                if let Some(v) = tok.strip_prefix('X') {
+                    x = v.parse().ok();
+                } else if let Some(v) = tok.strip_prefix('Y') {
+                    y = v.parse().ok();
+                }
+            }
+            pts.push([x.unwrap(), y.unwrap()]);
+            if pts.len() == 5 {
+                break;
+            }
+        }
+        pts
+    }
+
+    #[test]
+    fn skewed_framing_rotates_quad_checks_bed_and_matches_axis_aligned_when_unrotated() {
+        let proj = Project {
+            width_mm: 120.0,
+            height_mm: 120.0,
+            strokes: vec![
+                mk(vec![[20.0, 20.0], [60.0, 20.0]], [0, 0, 0]),
+                mk(vec![[60.0, 20.0], [60.0, 40.0]], [0, 0, 0]),
+            ],
+            blocks: Vec::new(),
+            page_meta: None,
+        };
+        // Unrotated BottomLeft & TopLeft match axis-aligned corners exactly.
+        for origin in [GcodeOrigin::BottomLeft, GcodeOrigin::TopLeft] {
+            let cfg = GcodeConfig {
+                origin,
+                mode: GcodeMode::Frame,
+                ..GcodeConfig::default()
+            };
+            let mut out = Vec::new();
+            write_gcode(&proj, 0.35, &cfg, &mut out).unwrap();
+            let pts = parse_framing_points(&String::from_utf8(out).unwrap());
+            assert_eq!(pts.len(), 5);
+            let [x0, y0, x1, y1] = transformed_bounds(&proj, &cfg).unwrap();
+            assert_eq!(pts, vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]);
+        }
+
+        // 30-degree angle_deg produces framing edges at 30° and 120°.
+        let rot_cfg = GcodeConfig {
+            mode: GcodeMode::FrameThenPause,
+            offset_mm: [20.0, 20.0],
+            angle_deg: 30.0,
+            ..GcodeConfig::default()
+        };
+        let mut rot_out = Vec::new();
+        write_gcode(&proj, 0.35, &rot_cfg, &mut rot_out).unwrap();
+        let rot_text = String::from_utf8(rot_out).unwrap();
+        let rot_pts = parse_framing_points(&rot_text);
+        assert_eq!(rot_pts.len(), 5);
+        let e0 = (rot_pts[1][1] - rot_pts[0][1])
+            .atan2(rot_pts[1][0] - rot_pts[0][0])
+            .to_degrees();
+        let e1 = (rot_pts[2][1] - rot_pts[1][1])
+            .atan2(rot_pts[2][0] - rot_pts[1][0])
+            .to_degrees();
+        assert!((e0 - 30.0).abs() < 0.2, "edge0 angle={e0}, pts={rot_pts:?}");
+        assert!(
+            (e1 - 120.0).abs() < 0.2,
+            "edge1 angle={e1}, pts={rot_pts:?}"
+        );
+        assert_eq!(rot_pts[0], rot_pts[4]);
+        assert!(rot_text.contains("M0\n"));
+
+        // Two-point align (+30°): paper (20,20)->(60,20) mapped to machine (30,30)->(30+40cos30, 30+40sin30)
+        let cos30 = 30.0_f64.to_radians().cos();
+        let sin30 = 30.0_f64.to_radians().sin();
+        let align = TwoPointAlign {
+            paper_a: [20.0, 20.0],
+            paper_b: [60.0, 20.0],
+            machine_a: [30.0, 30.0],
+            machine_b: [30.0 + 40.0 * cos30, 30.0 + 40.0 * sin30],
+        };
+        let align_cfg = GcodeConfig {
+            mode: GcodeMode::FrameThenPause,
+            two_point_align: Some(align),
+            ..GcodeConfig::default()
+        };
+        let mut align_out = Vec::new();
+        write_gcode(&proj, 0.35, &align_cfg, &mut align_out).unwrap();
+        let align_pts = parse_framing_points(&String::from_utf8(align_out).unwrap());
+        assert_eq!(align_pts.len(), 5);
+        assert!((align_pts[0][0] - 30.0).abs() < 0.02);
+        assert!((align_pts[0][1] - 30.0).abs() < 0.02);
+        let ae0 = (align_pts[1][1] - align_pts[0][1])
+            .atan2(align_pts[1][0] - align_pts[0][0])
+            .to_degrees();
+        assert!((ae0 - 30.0).abs() < 0.2, "align edge0 angle={ae0}");
+
+        // L-shaped ink where corner (20, 40) has no stroke vertex, rotated so that framing corner exceeds bed_mm.
+        let l_proj = Project {
+            width_mm: 120.0,
+            height_mm: 120.0,
+            strokes: vec![mk(vec![[0.0, 0.0], [40.0, 0.0], [40.0, 40.0]], [0, 0, 0])],
+            blocks: Vec::new(),
+            page_meta: None,
+        };
+        // Rotate +45 deg around origin with offset (50, 10): ink max Y is 40*sqrt(2)=56.57 -> 66.57,
+        // wait: corner (0, 40) rotates to (-28.28, 28.28) + (50, 10) = (21.72, 38.28) inside.
+        // Instead use bed_mm tight to ink X range: ink min_x is (40,40)->(0,56.57)+(50,10)=(50,66.57),
+        // (0,0)->(50,10), (40,0)->(78.28,38.28). Wait, missing corner is (0,40)->(21.72,38.28)!
+        // Shift offset_mm to (25, 10): ink min_x = 25.0 >= 0, framing corner (0,40) has x = -3.28 < 0!
+        let tight_cfg = GcodeConfig {
+            mode: GcodeMode::FrameThenPause,
+            offset_mm: [25.0, 10.0],
+            angle_deg: 45.0,
+            bed_mm: Some([100.0, 100.0]),
+            ..GcodeConfig::default()
+        };
+        let err = check_bounds(&l_proj, &tight_cfg).unwrap_err();
+        assert_eq!(err.code, "writerstudio_size");
+        // Plot mode passes the same ink-only bed check because the empty corner is not inked.
+        assert!(
+            check_bounds(
+                &l_proj,
+                &GcodeConfig {
+                    mode: GcodeMode::Plot,
+                    ..tight_cfg
+                }
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn effective_travel_reflects_frame_only_and_merge_gap() {
+        let proj = Project {
+            width_mm: 100.0,
+            height_mm: 100.0,
+            strokes: vec![
+                mk(vec![[10.0, 10.0], [20.0, 10.0]], [0, 0, 0]),
+                mk(vec![[20.2, 10.0], [30.2, 10.0]], [0, 0, 0]),
+            ],
+            blocks: Vec::new(),
+            page_meta: None,
+        };
+        let frame_cfg = GcodeConfig {
+            mode: GcodeMode::Frame,
+            ..GcodeConfig::default()
+        };
+        let [frame_down, frame_air] = effective_travel_mm(&proj, &frame_cfg);
+        assert_eq!(frame_down, 0.0);
+        assert!(frame_air > 40.0);
+        let mut frame_out = Vec::new();
+        write_gcode(&proj, 0.35, &frame_cfg, &mut frame_out).unwrap();
+        let frame_text = String::from_utf8(frame_out).unwrap();
+        assert!(
+            frame_text.contains("; Travel: pen_down=0 mm,"),
+            "frame_text:\n{frame_text}"
+        );
+
+        let base_cfg = GcodeConfig::default();
+        let [base_down, base_air] = effective_travel_mm(&proj, &base_cfg);
+        assert!((base_down - 20.0).abs() < 1e-6);
+        assert!((base_air - 0.2).abs() < 1e-6);
+
+        let merged_cfg = GcodeConfig {
+            merge_gap_mm: 0.3,
+            ..base_cfg
+        };
+        let [merged_down, merged_air] = effective_travel_mm(&proj, &merged_cfg);
+        assert!((merged_down - 20.2).abs() < 1e-6);
+        assert!((merged_air - 0.0).abs() < 1e-6);
+        let mut merged_out = Vec::new();
+        write_gcode(&proj, 0.35, &merged_cfg, &mut merged_out).unwrap();
+        let merged_text = String::from_utf8(merged_out).unwrap();
+        assert!(
+            merged_text.contains("; Travel: pen_down=20.2 mm, air=0 mm"),
+            "merged_text:\n{merged_text}"
+        );
     }
 }

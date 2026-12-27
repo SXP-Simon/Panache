@@ -529,3 +529,149 @@ fn docx_raw_and_pdf_inputs_export_clean_svg() {
         );
     }
 }
+
+#[test]
+fn calibration_fiducials_roundtrip_into_two_point_align_framing_and_hpgl() {
+    let parse_pair = |stats: &str, key: &str| -> [f64; 2] {
+        let tok = stats
+            .split_whitespace()
+            .find_map(|w| w.strip_prefix(key))
+            .unwrap_or_else(|| panic!("missing {key} in stderr: {stats}"));
+        let (x, y) = tok.split_once(',').unwrap();
+        [x.parse().unwrap(), y.parse().unwrap()]
+    };
+    let rotate_shift = |[x, y]: [f64; 2], deg: f64, off: [f64; 2]| -> [f64; 2] {
+        let (s, c) = deg.to_radians().sin_cos();
+        [c * x - s * y + off[0], s * x + c * y + off[1]]
+    };
+
+    for origin in ["bottom-left", "top-left"] {
+        let cal = Command::new(BIN)
+            .args([
+                "--calibration",
+                "--origin",
+                origin,
+                "--format",
+                "gcode",
+                "--stats",
+            ])
+            .output()
+            .unwrap();
+        assert!(cal.status.success());
+        let stats = String::from_utf8(cal.stderr).unwrap();
+        let pa = parse_pair(&stats, "fiducial_a_mm=");
+        let pb = parse_pair(&stats, "fiducial_b_mm=");
+        let ma = rotate_shift(pa, 12.0, [40.0, 20.0]);
+        let mb = rotate_shift(pb, 12.0, [40.0, 20.0]);
+        let align_arg = format!(
+            "{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}",
+            pa[0], pa[1], pb[0], pb[1], ma[0], ma[1], mb[0], mb[1]
+        );
+
+        let g_out = Command::new(BIN)
+            .args([
+                "--calibration",
+                "--origin",
+                origin,
+                "--format",
+                "frame-pause-gcode",
+                "--two-point-align",
+                &align_arg,
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            g_out.status.success(),
+            "origin={origin} stderr={}",
+            String::from_utf8_lossy(&g_out.stderr)
+        );
+        let gcode = String::from_utf8(g_out.stdout).unwrap();
+        assert!(gcode.contains("mode=frame_then_pause"));
+        assert!(gcode.contains("; Pen-up dry-run framing rectangle"));
+        assert!(gcode.contains("M0\n"));
+        // First framing edge follows the 12-degree rotated sheet direction.
+        let mut frame_pts = Vec::new();
+        let mut in_frame = false;
+        for line in gcode.lines() {
+            if line == "; Pen-up dry-run framing rectangle" {
+                in_frame = true;
+                continue;
+            }
+            if in_frame {
+                if !line.starts_with("G0 X") && !line.starts_with("G1 X") {
+                    break;
+                }
+                let mut x = 0.0_f64;
+                let mut y = 0.0_f64;
+                for tok in line.split_whitespace() {
+                    if let Some(v) = tok.strip_prefix('X') {
+                        x = v.parse().unwrap();
+                    } else if let Some(v) = tok.strip_prefix('Y') {
+                        y = v.parse().unwrap();
+                    }
+                }
+                frame_pts.push([x, y]);
+                if frame_pts.len() == 5 {
+                    break;
+                }
+            }
+        }
+        assert_eq!(frame_pts.len(), 5);
+        let angle = (frame_pts[1][1] - frame_pts[0][1])
+            .atan2(frame_pts[1][0] - frame_pts[0][0])
+            .to_degrees();
+        assert!((angle - 12.0).abs() < 0.2, "origin={origin} angle={angle}");
+
+        let h_out = Command::new(BIN)
+            .args([
+                "--calibration",
+                "--origin",
+                origin,
+                "--format",
+                "hpgl",
+                "--two-point-align",
+                &align_arg,
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            h_out.status.success(),
+            "origin={origin} stderr={}",
+            String::from_utf8_lossy(&h_out.stderr)
+        );
+        let hpgl = String::from_utf8(h_out.stdout).unwrap();
+        assert!(hpgl.is_ascii() && hpgl.starts_with("IN;\nSP1;\n"));
+        assert!(hpgl.lines().all(|l| l.len() < 72 && l.ends_with(';')));
+    }
+
+    // Invalid alignment / framing flags exit with code 2 and empty stdout.
+    for args in [
+        vec!["--calibration", "--origin", "center"],
+        vec!["--calibration", "--offset-mm", "10"],
+        vec!["--calibration", "--angle-deg", "200"],
+        vec!["--calibration", "--two-point-align", "1,2,3"],
+        vec![
+            "--calibration",
+            "--two-point-align",
+            "0,0,10,0,0,0,10,0",
+            "--offset-mm",
+            "1,0",
+        ],
+        vec![
+            "--calibration",
+            "--format",
+            "frame-pause-gcode",
+            "--all-pages",
+        ],
+    ] {
+        let out = Command::new(BIN).args(&args).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "args={args:?} status={:?} stderr={}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.stdout.is_empty());
+    }
+}

@@ -10,8 +10,8 @@ mod prep;
 use handwriting_core::{
     Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest, document,
     writerstudio::{
-        self, CalibrationSpec, Compensation, GcodeConfig, GcodeMode, HpglConfig, Mode,
-        MultiPenMode, Options, PenLift, ServoDialect, SvgGrouping,
+        self, CalibrationSpec, Compensation, GcodeConfig, GcodeMode, GcodeOrigin, HpglConfig, Mode,
+        MultiPenMode, Options, PenLift, ServoDialect, SvgGrouping, TwoPointAlign,
     },
 };
 use std::{
@@ -31,6 +31,7 @@ enum OutputFormat {
     Json,
     Gcode,
     FrameGcode,
+    FramePauseGcode,
     Hpgl,
     Svg,
     Wsproj,
@@ -61,6 +62,10 @@ struct Cli {
     all_pages: bool,
     svg_grouping: SvgGrouping,
     max_segment_mm: Option<f64>,
+    origin: GcodeOrigin,
+    offset_mm: [f64; 2],
+    angle_deg: f64,
+    two_point_align: Option<TwoPointAlign>,
     servo_lift: bool,
     servo_dialect: ServoDialect,
     merge_gap_mm: f64,
@@ -97,6 +102,10 @@ impl Default for Cli {
             all_pages: false,
             svg_grouping: SvgGrouping::Blocks,
             max_segment_mm: None,
+            origin: GcodeOrigin::BottomLeft,
+            offset_mm: [0.0, 0.0],
+            angle_deg: 0.0,
+            two_point_align: None,
             servo_lift: false,
             servo_dialect: ServoDialect::GrblM3,
             merge_gap_mm: 0.0,
@@ -124,10 +133,10 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --fallback-font <path>             回退字库路径，可重复指定（如为 .svg 单线字挂载中文字库）
   --raw                              跳过 Markdown/LaTeX 预处理，按引擎内部标记或文档提取原文直传
   --calibration                      生成纯矢量四分区硬件标定样张（无需 --font）
-  --stats                            将笔画数与预估耗时等摘要输出至 stderr
+  --stats                            将笔画数、预估耗时及标定靶标坐标输出至 stderr
 
 版面与轨迹:
-  -f, --format <fmt>                 json | gcode | frame-gcode | hpgl | svg | wsproj（默认 json）
+  -f, --format <fmt>                 json | gcode | frame-gcode | frame-pause-gcode | hpgl | svg | wsproj
   --width-mm <f64>                   纸张物理宽度 mm（默认 148）
   --height-mm <f64>                  纸张物理高度 mm（可选，默认匹配标准竖版如 148→210 A5，否则 width×√2）
   --pen-mm <f64>                     笔尖直径 mm（默认 0.35）
@@ -145,6 +154,10 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
 格式与机床选项:
   --svg-grouping <g>                 blocks | by-color | by-kind（默认 blocks）
   --max-segment-mm <f64>             JSON 等弧长细分步长 mm（0.1..=50，适配 SCARA/连杆臂）
+  --origin <bottom-left|top-left>    G-code/HP-GL 坐标原点（默认 bottom-left）
+  --offset-mm <dx,dy>                G-code/HP-GL 平移偏移 mm（默认 0,0）
+  --angle-deg <deg>                  G-code/HP-GL 纸张旋转角度（-180..=180）
+  --two-point-align <8个数>          两点斜纸刚体对齐：pax,pay,pbx,pby,max,may,mbx,mby
   --lift <z|servo>                   G-code 抬笔机构（默认 z）
   --servo-dialect <d>                grbl-m3 | laser-m3-m5 | marlin-m280（默认 grbl-m3）
   --merge-gap-mm <f64>               微间隙接笔阈值 mm（0..=1，默认 0 关闭）
@@ -154,7 +167,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --velocity-cm-s <u8>               HP-GL 笔速 VS 参数（1..=120 cm/s）
 
 管道示例:
-  panache-plot --calibration --format gcode -o cal.gcode
+  panache-plot --calibration --format gcode --stats -o cal.gcode
   echo '$E = mc^2$' | panache-plot --font EMS.svg --fallback-font 霞鹜文楷.ttf --format svg | vpype read - stat
 
 安全提示: 上机前请务必抬笔空程核对原点、纸张对齐、行程与抬落笔方向/脉宽。
@@ -174,19 +187,49 @@ fn parse_path_arg(value: String) -> Option<PathBuf> {
     }
 }
 
-fn parse_pair_mm(s: &str) -> Result<[f64; 2], String> {
-    let (w, h) = s
-        .split_once(',')
-        .ok_or_else(|| format!("--bed-mm 格式须为 W,H（例如 210,297），实际收到: {s}"))?;
-    let bw = w
+fn parse_pair_f64(s: &str, flag: &str, example: &str) -> Result<[f64; 2], String> {
+    let (a, b) = s.split_once(',').ok_or_else(|| {
+        format!("{flag} 格式须为两个逗号分隔数字（例如 {example}），实际收到: {s}")
+    })?;
+    let x = a
         .trim()
         .parse::<f64>()
-        .map_err(|_| format!("--bed-mm 宽度不是有效数字: {w}"))?;
-    let bh = h
+        .map_err(|_| format!("{flag} 第一项不是有效数字: {a}"))?;
+    let y = b
         .trim()
         .parse::<f64>()
-        .map_err(|_| format!("--bed-mm 高度不是有效数字: {h}"))?;
-    Ok([bw, bh])
+        .map_err(|_| format!("{flag} 第二项不是有效数字: {b}"))?;
+    Ok([x, y])
+}
+
+fn parse_two_point_align(s: &str) -> Result<TwoPointAlign, String> {
+    let parts: Vec<&str> = s.split(',').collect();
+    if parts.len() != 8 {
+        return Err(format!(
+            "--two-point-align 须包含 8 个逗号分隔数字（pax,pay,pbx,pby,max,may,mbx,mby），实际收到 {} 项",
+            parts.len()
+        ));
+    }
+    let mut vals = [0.0_f64; 8];
+    for (i, raw) in parts.iter().enumerate() {
+        let v: f64 = raw
+            .trim()
+            .parse()
+            .map_err(|_| format!("--two-point-align 第 {} 项不是有效数字: {raw}", i + 1))?;
+        if !v.is_finite() {
+            return Err(format!(
+                "--two-point-align 第 {} 项须为有限数字: {raw}",
+                i + 1
+            ));
+        }
+        vals[i] = v;
+    }
+    Ok(TwoPointAlign {
+        paper_a: [vals[0], vals[1]],
+        paper_b: [vals[2], vals[3]],
+        machine_a: [vals[4], vals[5]],
+        machine_b: [vals[6], vals[7]],
+    })
 }
 
 fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
@@ -218,12 +261,13 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                     "json" => OutputFormat::Json,
                     "gcode" => OutputFormat::Gcode,
                     "frame-gcode" => OutputFormat::FrameGcode,
+                    "frame-pause-gcode" => OutputFormat::FramePauseGcode,
                     "hpgl" => OutputFormat::Hpgl,
                     "svg" => OutputFormat::Svg,
                     "wsproj" => OutputFormat::Wsproj,
                     _ => {
                         return Err(format!(
-                            "不支持的输出格式: {v}（可选: json, gcode, frame-gcode, hpgl, svg, wsproj）"
+                            "不支持的输出格式: {v}（可选: json, gcode, frame-gcode, frame-pause-gcode, hpgl, svg, wsproj）"
                         ));
                     }
                 };
@@ -323,6 +367,31 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                         .map_err(|_| format!("--max-segment-mm 不是有效数字: {v}"))?,
                 );
             }
+            "--origin" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.origin = match v.as_str() {
+                    "bottom-left" => GcodeOrigin::BottomLeft,
+                    "top-left" => GcodeOrigin::TopLeft,
+                    _ => {
+                        return Err(format!(
+                            "--origin 仅支持 bottom-left 或 top-left，收到: {v}"
+                        ));
+                    }
+                };
+            }
+            "--offset-mm" => {
+                cli.offset_mm =
+                    parse_pair_f64(&next_value(&mut args, &flag)?, "--offset-mm", "10,15")?;
+            }
+            "--angle-deg" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.angle_deg = v
+                    .parse()
+                    .map_err(|_| format!("--angle-deg 不是有效数字: {v}"))?;
+            }
+            "--two-point-align" => {
+                cli.two_point_align = Some(parse_two_point_align(&next_value(&mut args, &flag)?)?);
+            }
             "--lift" => {
                 let v = next_value(&mut args, &flag)?;
                 cli.servo_lift = match v.as_str() {
@@ -356,7 +425,13 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                     .parse()
                     .map_err(|_| format!("--dot-dwell-ms 不是有效整数: {v}"))?;
             }
-            "--bed-mm" => cli.bed_mm = Some(parse_pair_mm(&next_value(&mut args, &flag)?)?),
+            "--bed-mm" => {
+                cli.bed_mm = Some(parse_pair_f64(
+                    &next_value(&mut args, &flag)?,
+                    "--bed-mm",
+                    "210,297",
+                )?);
+            }
             "--velocity-cm-s" => {
                 let v = next_value(&mut args, &flag)?;
                 cli.velocity_cm_s = Some(
@@ -453,11 +528,15 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
     }
     let single_page_format = matches!(
         cli.format,
-        OutputFormat::Svg | OutputFormat::Gcode | OutputFormat::FrameGcode | OutputFormat::Hpgl
+        OutputFormat::Svg
+            | OutputFormat::Gcode
+            | OutputFormat::FrameGcode
+            | OutputFormat::FramePauseGcode
+            | OutputFormat::Hpgl
     );
     if cli.all_pages && single_page_format {
         return Err(
-            "单页格式（svg / gcode / frame-gcode / hpgl）不支持 --all-pages，请改用 --page <N> 或切换为 json / wsproj"
+            "单页格式（svg / gcode / frame-gcode / frame-pause-gcode / hpgl）不支持 --all-pages，请改用 --page <N> 或切换为 json / wsproj"
                 .to_owned(),
         );
     }
@@ -620,10 +699,14 @@ fn build_gcode_config(cli: &Cli) -> GcodeConfig {
     };
     GcodeConfig {
         lift,
-        mode: if cli.format == OutputFormat::FrameGcode {
-            GcodeMode::Frame
-        } else {
-            GcodeMode::Plot
+        origin: cli.origin,
+        offset_mm: cli.offset_mm,
+        angle_deg: cli.angle_deg,
+        two_point_align: cli.two_point_align,
+        mode: match cli.format {
+            OutputFormat::FrameGcode => GcodeMode::Frame,
+            OutputFormat::FramePauseGcode => GcodeMode::FrameThenPause,
+            _ => GcodeMode::Plot,
         },
         multi_pen: if cli.pause_on_color {
             MultiPenMode::PauseOnColor
@@ -639,6 +722,10 @@ fn build_gcode_config(cli: &Cli) -> GcodeConfig {
 
 fn build_hpgl_config(cli: &Cli) -> HpglConfig {
     HpglConfig {
+        origin: cli.origin,
+        offset_mm: cli.offset_mm,
+        angle_deg: cli.angle_deg,
+        two_point_align: cli.two_point_align,
         velocity_cm_s: cli.velocity_cm_s,
         bed_mm: cli.bed_mm,
         merge_gap_mm: cli.merge_gap_mm,
@@ -660,13 +747,13 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
     let height_mm = resolve_height_mm(cli);
     let gcode_cfg = build_gcode_config(cli);
     let hpgl_cfg = build_hpgl_config(cli);
-    let book = if cli.calibration {
-        writerstudio::calibration_book(CalibrationSpec {
-            width_mm: cli.width_mm,
-            height_mm,
-            pen_mm: cli.pen_mm,
-        })
-        .map_err(|e| (2, e.to_string()))?
+    let cal_spec = cli.calibration.then_some(CalibrationSpec {
+        width_mm: cli.width_mm,
+        height_mm,
+        pen_mm: cli.pen_mm,
+    });
+    let book = if let Some(spec) = cal_spec {
+        writerstudio::calibration_book(spec).map_err(|e| (2, e.to_string()))?
     } else {
         let limits = Limits::default();
         let text = load_manuscript_text(cli, &limits)?;
@@ -690,7 +777,9 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             OutputFormat::Wsproj => writerstudio::PlotterFormat::Wsproj,
             OutputFormat::Svg => writerstudio::PlotterFormat::Svg,
             OutputFormat::Json => writerstudio::PlotterFormat::Json,
-            OutputFormat::Gcode | OutputFormat::FrameGcode => writerstudio::PlotterFormat::Gcode,
+            OutputFormat::Gcode | OutputFormat::FrameGcode | OutputFormat::FramePauseGcode => {
+                writerstudio::PlotterFormat::Gcode
+            }
             OutputFormat::Hpgl => writerstudio::PlotterFormat::Hpgl,
         };
         let params = Parameters {
@@ -741,7 +830,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         OutputFormat::Json => book
             .write_plotter_json_with_max_segment(cli.max_segment_mm, &mut out, &cancel)
             .map_err(|e| (1, e.to_string()))?,
-        OutputFormat::Gcode | OutputFormat::FrameGcode => book
+        OutputFormat::Gcode | OutputFormat::FrameGcode | OutputFormat::FramePauseGcode => book
             .write_gcode(0, &gcode_cfg, &mut out, &cancel)
             .map_err(|e| (1, e.to_string()))?,
         OutputFormat::Hpgl => book
@@ -771,15 +860,35 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             .iter()
             .map(|p| p.estimate_duration_seconds(&gcode_cfg))
             .sum();
-        let _ = writeln!(
-            io::stderr(),
-            "pages={} strokes={} native={} bytes={} est_seconds={:.1}",
-            pages.len(),
-            strokes,
-            native,
-            out.len(),
-            est_s
-        );
+        if let Some(spec) = cal_spec {
+            let (fa, fb) = match cli.origin {
+                GcodeOrigin::BottomLeft => spec.fiducials_bottom_left_mm(),
+                GcodeOrigin::TopLeft => spec.fiducials_top_left_mm(),
+            };
+            let _ = writeln!(
+                io::stderr(),
+                "pages={} strokes={} native={} bytes={} est_seconds={:.1} fiducial_a_mm={:.2},{:.2} fiducial_b_mm={:.2},{:.2}",
+                pages.len(),
+                strokes,
+                native,
+                out.len(),
+                est_s,
+                fa[0],
+                fa[1],
+                fb[0],
+                fb[1]
+            );
+        } else {
+            let _ = writeln!(
+                io::stderr(),
+                "pages={} strokes={} native={} bytes={} est_seconds={:.1}",
+                pages.len(),
+                strokes,
+                native,
+                out.len(),
+                est_s
+            );
+        }
     }
     Ok(())
 }

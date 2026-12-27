@@ -50,6 +50,27 @@ impl CalibrationSpec {
         }
         .validate()
     }
+
+    /// Paper coordinates `(fiducial_a, fiducial_b)` in bottom-left origin mm.
+    pub fn fiducials_bottom_left_mm(self) -> ([f64; 2], [f64; 2]) {
+        let margin = (self.width_mm.min(self.height_mm) * 0.08).clamp(8.0, 15.0);
+        (
+            [round_mm(margin), round_mm(self.height_mm - margin)],
+            [round_mm(self.width_mm - margin), round_mm(margin)],
+        )
+    }
+
+    /// Paper coordinates `(fiducial_a, fiducial_b)` in top-left origin mm.
+    pub fn fiducials_top_left_mm(self) -> ([f64; 2], [f64; 2]) {
+        let margin = (self.width_mm.min(self.height_mm) * 0.08).clamp(8.0, 15.0);
+        (
+            [round_mm(margin), round_mm(margin)],
+            [
+                round_mm(self.width_mm - margin),
+                round_mm(self.height_mm - margin),
+            ],
+        )
+    }
 }
 
 fn push_stroke(strokes: &mut Vec<Stroke>, raw: &[[f64; 2]]) {

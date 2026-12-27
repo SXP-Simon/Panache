@@ -4,7 +4,11 @@
 //! Uses the standard metric scale of 40 integer plotter units per millimetre
 //! (`1016 DPI`), pure ASCII commands terminated by `;`, lines strictly shorter
 //! than 72 characters, zero `-0`, and optional 8-slot pen carousel mapping.
-use super::{GcodeOrigin, MultiPenMode, Project, gcode::stroke_order, invalid, round_mm};
+use super::{
+    GcodeOrigin, MultiPenMode, Project, TwoPointAlign,
+    gcode::{Transform, stroke_order, validate_rigid_transform},
+    invalid, round_mm,
+};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
@@ -37,6 +41,12 @@ pub struct HpglConfig {
     /// below which consecutive strokes on the same carousel slot continue with `PD`.
     #[serde(default)]
     pub merge_gap_mm: f64,
+    #[serde(default)]
+    pub offset_mm: [f64; 2],
+    #[serde(default)]
+    pub angle_deg: f64,
+    #[serde(default)]
+    pub two_point_align: Option<TwoPointAlign>,
 }
 
 impl Default for HpglConfig {
@@ -47,6 +57,9 @@ impl Default for HpglConfig {
             pen_carousel: true,
             bed_mm: None,
             merge_gap_mm: 0.0,
+            offset_mm: [0.0, 0.0],
+            angle_deg: 0.0,
+            two_point_align: None,
         }
     }
 }
@@ -69,20 +82,18 @@ impl HpglConfig {
         if !self.merge_gap_mm.is_finite() || !(0.0..=1.0).contains(&self.merge_gap_mm) {
             return Err(invalid("微间隙接笔阈值 merge_gap_mm 须在 0 到 1 mm 之间"));
         }
-        Ok(())
+        validate_rigid_transform(self.offset_mm, self.angle_deg, self.two_point_align)
     }
 }
 
-fn transform_point(project: &Project, [x, y]: [f64; 2], origin: GcodeOrigin) -> [f64; 2] {
-    let px = x.clamp(0.0, project.width_mm);
-    let py = match origin {
-        GcodeOrigin::BottomLeft => y.clamp(0.0, project.height_mm),
-        GcodeOrigin::TopLeft => (project.height_mm - y).clamp(0.0, project.height_mm),
-    };
-    [px, py]
-}
-
-fn transformed_bounds(project: &Project, origin: GcodeOrigin) -> Option<[f64; 4]> {
+fn transformed_bounds(project: &Project, config: &HpglConfig) -> Option<[f64; 4]> {
+    let tf = Transform::from_parts(
+        project.width_mm,
+        project.height_mm,
+        config.offset_mm,
+        config.angle_deg,
+        config.two_point_align,
+    );
     let (mut min_x, mut min_y, mut max_x, mut max_y) = (
         f64::INFINITY,
         f64::INFINITY,
@@ -91,7 +102,7 @@ fn transformed_bounds(project: &Project, origin: GcodeOrigin) -> Option<[f64; 4]
     );
     for stroke in &project.strokes {
         for &pt in &stroke.pts {
-            let [x, y] = transform_point(project, pt, origin);
+            let [x, y] = tf.apply(pt, project.height_mm, config.origin);
             min_x = min_x.min(x);
             min_y = min_y.min(y);
             max_x = max_x.max(x);
@@ -110,7 +121,7 @@ pub(super) fn check_bounds(project: &Project, config: &HpglConfig) -> Result<()>
     let Some([bw, bh]) = config.bed_mm else {
         return Ok(());
     };
-    let Some([min_x, min_y, max_x, max_y]) = transformed_bounds(project, config.origin) else {
+    let Some([min_x, min_y, max_x, max_y]) = transformed_bounds(project, config) else {
         return Ok(());
     };
     const EPS: f64 = 1e-4;
@@ -182,6 +193,13 @@ pub(super) fn write_hpgl(
         active_slot = Some(1);
     }
 
+    let tf = Transform::from_parts(
+        project.width_mm,
+        project.height_mm,
+        config.offset_mm,
+        config.angle_deg,
+        config.two_point_align,
+    );
     let mut line = String::new();
     let mut prev_end: Option<[f64; 2]> = None;
     let mut prev_end_pair: Option<String> = None;
@@ -209,7 +227,7 @@ pub(super) fn write_hpgl(
                 slot_changed = true;
             }
         }
-        let start = transform_point(project, stroke.pts[0], config.origin);
+        let start = tf.apply(stroke.pts[0], project.height_mm, config.origin);
         let start_pair = format_pair(start);
         let chained = config.merge_gap_mm > 0.0
             && !slot_changed
@@ -228,7 +246,7 @@ pub(super) fn write_hpgl(
         let mut last_pt = start;
         let mut last_pair = start_pair;
         for &raw in &stroke.pts[1..] {
-            last_pt = transform_point(project, raw, config.origin);
+            last_pt = tf.apply(raw, project.height_mm, config.origin);
             last_pair = format_pair(last_pt);
             push_pd_pair(&mut out, &mut line, &last_pair)?;
         }
@@ -446,5 +464,75 @@ mod tests {
                 .all(|l| l.len() < 72 && l.ends_with(';'))
         );
         assert!(merged_text.is_ascii() && !merged_text.contains("-0"));
+    }
+
+    #[test]
+    fn two_point_align_and_rotation_transform_hpgl_units_and_bounds() {
+        let make = |pts: Vec<[f64; 2]>| Stroke {
+            pts,
+            closed: false,
+            kind: Kind::Native,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+        };
+        let proj = Project {
+            width_mm: 100.0,
+            height_mm: 100.0,
+            strokes: vec![make(vec![[10.0, 20.0], [30.0, 20.0]])],
+            blocks: Vec::new(),
+            page_meta: None,
+        };
+        // +90 deg rotation around paper (10,20) -> machine (50,50)
+        let align = TwoPointAlign {
+            paper_a: [10.0, 20.0],
+            paper_b: [30.0, 20.0],
+            machine_a: [50.0, 50.0],
+            machine_b: [50.0, 70.0],
+        };
+        let cfg = HpglConfig {
+            two_point_align: Some(align),
+            bed_mm: Some([100.0, 100.0]),
+            ..HpglConfig::default()
+        };
+        assert!(cfg.validate().is_ok());
+        assert!(check_bounds(&proj, &cfg).is_ok());
+        let mut out = Vec::new();
+        write_hpgl(&proj, &cfg, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("PU2000,2000;\nPD2000,2800;\n"), "hpgl={text}");
+        assert!(text.lines().all(|l| l.len() < 72 && l.ends_with(';')));
+
+        // Reject bed overflow and validation conflicts / scale drift.
+        assert!(
+            check_bounds(
+                &proj,
+                &HpglConfig {
+                    bed_mm: Some([60.0, 60.0]),
+                    ..cfg
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            HpglConfig {
+                offset_mm: [1.0, 0.0],
+                ..cfg
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            HpglConfig {
+                two_point_align: Some(TwoPointAlign {
+                    paper_a: [0.0, 0.0],
+                    paper_b: [100.0, 0.0],
+                    machine_a: [0.0, 0.0],
+                    machine_b: [110.0, 0.0],
+                }),
+                ..HpglConfig::default()
+            }
+            .validate()
+            .is_err()
+        );
     }
 }
