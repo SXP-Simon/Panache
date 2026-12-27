@@ -2,7 +2,7 @@
 //! endpoints within one object, then visits the resulting chains in file order.
 use super::{Project, Stroke};
 use crate::{Cancellation, Result};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 
 type Point = [f64; 2];
 fn distance(a: Point, b: Point) -> f64 {
@@ -57,6 +57,126 @@ fn travel(strokes: &[Stroke], order: &[usize]) -> f64 {
         .sum()
 }
 
+struct BatchBox {
+    indices: Vec<usize>,
+    left: f64,
+    right: f64,
+    top: f64,
+    bottom: f64,
+}
+
+impl BatchBox {
+    fn from_group(indices: Vec<usize>, strokes: &[Stroke], width_mm: f64, height_mm: f64) -> Self {
+        let (mut l, mut t, mut r, mut b) = (width_mm, height_mm, 0.0_f64, 0.0_f64);
+        for &[x, y] in indices.iter().flat_map(|&i| &strokes[i].pts) {
+            let y_down = height_mm - y;
+            l = l.min(x);
+            r = r.max(x);
+            t = t.min(y_down);
+            b = b.max(y_down);
+        }
+        Self {
+            indices,
+            left: l,
+            right: r,
+            top: t,
+            bottom: b,
+        }
+    }
+
+    fn w(&self) -> f64 {
+        (self.right - self.left).max(0.0)
+    }
+
+    fn h(&self) -> f64 {
+        (self.bottom - self.top).max(0.0)
+    }
+
+    fn cy(&self) -> f64 {
+        0.5 * (self.top + self.bottom)
+    }
+}
+
+struct RowGroup {
+    top: f64,
+    bottom: f64,
+    batches: Vec<BatchBox>,
+}
+
+impl RowGroup {
+    fn height(&self) -> f64 {
+        (self.bottom - self.top).max(0.0)
+    }
+
+    fn cy(&self) -> f64 {
+        0.5 * (self.top + self.bottom)
+    }
+}
+
+struct CharCell {
+    left: f64,
+    right: f64,
+    batches: Vec<BatchBox>,
+}
+
+fn emit_cell_order(
+    cell: Vec<BatchBox>,
+    strokes: &[Stroke],
+    cursor: &mut Point,
+    order: &mut Vec<usize>,
+) {
+    let mut remaining = cell;
+    while !remaining.is_empty() {
+        let min_top = remaining
+            .iter()
+            .map(|b| b.top)
+            .fold(f64::INFINITY, f64::min);
+        let min_left = remaining
+            .iter()
+            .map(|b| b.left)
+            .fold(f64::INFINITY, f64::min);
+        let (pick, _) = remaining
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let start = strokes[b.indices[0]].pts[0];
+                let d = distance(*cursor, start);
+                let dy_pen = (b.top - min_top).max(0.0) * 1.45;
+                let dx_pen = (b.left - min_left).max(0.0) * 0.35;
+                (i, d + dy_pen + dx_pen)
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap();
+        let batch = remaining.remove(pick);
+        *cursor = *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+        order.extend(batch.indices);
+    }
+}
+
+fn emit_rules_nearest(
+    mut rules: Vec<BatchBox>,
+    strokes: &[Stroke],
+    cursor: &mut Point,
+    order: &mut Vec<usize>,
+) {
+    rules.sort_by(|a, b| {
+        a.top
+            .total_cmp(&b.top)
+            .then_with(|| a.left.total_cmp(&b.left))
+    });
+    while !rules.is_empty() {
+        let (pick, _) = rules
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (i, distance(*cursor, strokes[b.indices[0]].pts[0])))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap();
+        let batch = rules.remove(pick);
+        *cursor = *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+        order.extend(batch.indices);
+    }
+}
+
 fn arrange_slice(
     strokes: &mut Vec<Stroke>,
     width_mm: f64,
@@ -67,45 +187,131 @@ fn arrange_slice(
     if strokes.is_empty() {
         return Ok(start_at);
     }
-    let mut batches = groups(strokes, cancel)?;
-    // Sort by approximate rows first, so that a far-away table frame or
-    // the next paragraph does not compete with every letter on the page.
-    batches.sort_by_cached_key(|g| {
-        let (mut l, mut t, mut r, mut b) = (width_mm, height_mm, 0.0_f64, 0.0_f64);
-        for &[x, y] in g.iter().flat_map(|&i| &strokes[i].pts) {
-            l = l.min(x);
-            r = r.max(x);
-            t = t.min(y);
-            b = b.max(y);
+    let boxes: Vec<BatchBox> = groups(strokes, cancel)?
+        .into_iter()
+        .map(|g| BatchBox::from_group(g, strokes, width_mm, height_mm))
+        .collect();
+    // Estimate a characteristic glyph height from the 90th percentile of
+    // non-rule batches so fragmented handwriting strokes (e.g. 李国夫手写体)
+    // never shrink row_cap below a single text line height.
+    let mut sizes: Vec<f64> = boxes
+        .iter()
+        .filter(|b| b.w() <= 15.0 || b.w() <= b.h() * 3.0)
+        .map(|b| b.h().max(b.w().min(18.0) * 0.85).clamp(1.2, 40.0))
+        .collect();
+    if sizes.is_empty() {
+        sizes.push(6.0);
+    }
+    sizes.sort_by(f64::total_cmp);
+    let unit_h = sizes[(sizes.len() - 1) * 9 / 10];
+    let row_cap = (unit_h * 1.9).max(5.0);
+
+    // Keep very tall vertical strokes (table borders, circuit leads) from
+    // bridging distinct text rows into one giant band.
+    let mut normal = Vec::with_capacity(boxes.len());
+    let mut tall = Vec::new();
+    for b in boxes {
+        if b.h() > row_cap * 1.25 {
+            tall.push(b);
+        } else {
+            normal.push(b);
         }
-        (
-            ((height_mm - 0.5 * (t + b)) / 9.) as i32,
-            ((l + r) * 5000.).round() as i32,
-        )
+    }
+    normal.sort_by(|a, b| {
+        a.top
+            .total_cmp(&b.top)
+            .then_with(|| a.left.total_cmp(&b.left))
     });
-    let mut queue = VecDeque::from(batches);
-    let mut order = Vec::with_capacity(strokes.len());
-    let mut last = start_at;
-    while !queue.is_empty() {
-        if queue.len() % 256 == 0 {
+
+    let mut rows: Vec<RowGroup> = Vec::new();
+    for (idx, b) in normal.into_iter().enumerate() {
+        if idx % 512 == 0 {
             cancel.check()?;
         }
-        // A bounded lookahead with a small penalty for skipping a group.
-        // An entire path keeps its direction, even if its end is nearer.
-        let (index, _) = queue
-            .iter()
-            .take(96)
-            .enumerate()
-            .map(|(i, g)| {
-                let d = distance(last, strokes[g[0]].pts[0]);
-                (i, d + 0.05 * i as f64)
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .unwrap();
-        let batch = queue.remove(index).unwrap();
-        last = *strokes[*batch.last().unwrap()].pts.last().unwrap();
-        order.extend(batch);
+        let fits = rows.last().is_some_and(|row| {
+            let new_h = row.bottom.max(b.bottom) - row.top.min(b.top);
+            if new_h > row_cap {
+                return false;
+            }
+            let min_h = b.h().min(row.height()).max(0.4);
+            let overlaps = b.top <= row.bottom - 0.18 * min_h;
+            let small_gap = b.top <= row.bottom + 0.55 * unit_h;
+            overlaps || small_gap
+        });
+        if fits {
+            let row = rows.last_mut().unwrap();
+            row.top = row.top.min(b.top);
+            row.bottom = row.bottom.max(b.bottom);
+            row.batches.push(b);
+        } else {
+            rows.push(RowGroup {
+                top: b.top,
+                bottom: b.bottom,
+                batches: vec![b],
+            });
+        }
     }
+
+    // Reorder rows top-to-bottom after grouping.
+    rows.sort_by(|a, b| {
+        a.top
+            .total_cmp(&b.top)
+            .then_with(|| a.cy().total_cmp(&b.cy()))
+    });
+
+    let mut order = Vec::with_capacity(strokes.len());
+    let mut cursor = start_at;
+    for row in rows {
+        cancel.check()?;
+        let rh = row.height().clamp(2.5, 35.0);
+        let rule_thresh = (rh * 1.85).max(15.0);
+        let mut upper_rules = Vec::new();
+        let mut lower_rules = Vec::new();
+        let mut local = Vec::with_capacity(row.batches.len());
+        for b in row.batches {
+            if b.w() > rule_thresh {
+                if b.cy() < row.top + 0.35 * rh {
+                    upper_rules.push(b);
+                } else {
+                    lower_rules.push(b);
+                }
+            } else {
+                local.push(b);
+            }
+        }
+        emit_rules_nearest(upper_rules, strokes, &mut cursor, &mut order);
+
+        local.sort_by(|a, b| {
+            a.left
+                .total_cmp(&b.left)
+                .then_with(|| a.top.total_cmp(&b.top))
+        });
+        let mut cells: Vec<CharCell> = Vec::new();
+        for b in local {
+            let join = cells.last().is_some_and(|cell| {
+                b.left <= cell.right + 0.06 * rh
+                    && (cell.right.max(b.right) - cell.left) <= rh * 1.18
+            });
+            if join {
+                let cell = cells.last_mut().unwrap();
+                cell.right = cell.right.max(b.right);
+                cell.batches.push(b);
+            } else {
+                cells.push(CharCell {
+                    left: b.left,
+                    right: b.right,
+                    batches: vec![b],
+                });
+            }
+        }
+        for cell in cells {
+            emit_cell_order(cell.batches, strokes, &mut cursor, &mut order);
+        }
+        emit_rules_nearest(lower_rules, strokes, &mut cursor, &mut order);
+    }
+
+    emit_rules_nearest(tall, strokes, &mut cursor, &mut order);
+
     let original: Vec<_> = (0..strokes.len()).collect();
     if travel(strokes, &order) < travel(strokes, &original) {
         let mut items: Vec<_> = strokes.drain(..).map(Some).collect();
@@ -321,6 +527,53 @@ mod tests {
                 assert_eq!(xs, [10., 60.]);
                 assert_eq!(slice[0].kind, slice[1].kind);
             }
+        }
+    }
+
+    #[test]
+    fn adaptive_rows_keep_straddling_characters_together() {
+        // Place 4 "三"-like characters straddling the legacy 18 mm row boundary
+        // (top-down y = 14.0, 17.5, 21.0 mm) with an intentional bottom bar taller on char 2.
+        let height_mm = 60.0;
+        let mut strokes = Vec::new();
+        for c in 0..4 {
+            let x0 = 10.0 + c as f64 * 16.0;
+            for bar_y_down in [14.0, 17.5, 21.0] {
+                let y = height_mm - bar_y_down;
+                strokes.push(Stroke {
+                    pts: vec![[x0, y], [x0 + 8.0, y]],
+                    closed: false,
+                    kind: Kind::Centerline,
+                });
+            }
+        }
+        // Scramble input order to simulate row-major scanning across the page.
+        strokes.sort_by(|a, b| {
+            b.pts[0][1]
+                .total_cmp(&a.pts[0][1])
+                .then_with(|| a.pts[0][0].total_cmp(&b.pts[0][0]))
+        });
+        let mut page = Project {
+            width_mm: 100.0,
+            height_mm,
+            strokes,
+            blocks: vec![],
+            page_meta: None,
+        };
+        page.arrange(&Cancellation::default()).unwrap();
+        let cells: Vec<usize> = page
+            .strokes
+            .iter()
+            .map(|s| ((s.pts[0][0] - 10.0) / 16.0).round() as usize)
+            .collect();
+        // Every character must finish all 3 bars consecutively before starting the next.
+        assert_eq!(cells, [0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3]);
+        for chunk in page.strokes.chunks_exact(3) {
+            let ys: Vec<f64> = chunk.iter().map(|s| height_mm - s.pts[0][1]).collect();
+            assert!(
+                ys[0] < ys[1] && ys[1] < ys[2],
+                "expected top-to-bottom within cell, got {ys:?}"
+            );
         }
     }
 }
