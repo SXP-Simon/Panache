@@ -15,13 +15,13 @@ env:
   PYTHONIOENCODING: utf-8
   HANDWRITING_BUILD_VERSION: 1.30.2-preview.2
   HANDWRITING_BUILD_NUMBER: "1030001"
-  SOURCE_SHA: 9ba1558fed82cb9b5de2ecf6ca00b54544b23aad
+  SOURCE_SHA: 9206eb97206bf000d572aa983b164bfee92a6277
 
 jobs:
   source:
     if: >-
       github.repository == 'SXP-Simon/Panache' && !github.event.forced &&
-      github.event.before == '2e158f4e207254e3a14354f566bb43030bc98790'
+      github.event.before == '049da77cfa0d4d4a022dee0b6853124dc61f0794'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -42,32 +42,32 @@ jobs:
             "version": "1.30.2-preview.2",
             "build_number": 1030001,
             "prerelease": true,
-            "flutter_sha": "9ba1558fed82cb9b5de2ecf6ca00b54544b23aad",
+            "flutter_sha": "9206eb97206bf000d572aa983b164bfee92a6277",
             "source_pr": 318,
             "quality_runs": {
               "flutter.yml": {
                 "event": "pull_request",
-                "head_sha": "9ba1558fed82cb9b5de2ecf6ca00b54544b23aad",
-                "id": 52044938698,
-                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52044938698"
+                "head_sha": "9206eb97206bf000d572aa983b164bfee92a6277",
+                "id": 52046808132,
+                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52046808132"
               },
               "flutter_desktop.yml": {
                 "event": "pull_request",
-                "head_sha": "9ba1558fed82cb9b5de2ecf6ca00b54544b23aad",
-                "id": 52044938736,
-                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52044938736"
+                "head_sha": "9206eb97206bf000d572aa983b164bfee92a6277",
+                "id": 52046808105,
+                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52046808105"
               },
               "flutter_mobile.yml": {
                 "event": "pull_request",
-                "head_sha": "9ba1558fed82cb9b5de2ecf6ca00b54544b23aad",
-                "id": 52044938803,
-                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52044938803"
+                "head_sha": "9206eb97206bf000d572aa983b164bfee92a6277",
+                "id": 52046808224,
+                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52046808224"
               },
               "rust.yml": {
                 "event": "pull_request",
-                "head_sha": "9ba1558fed82cb9b5de2ecf6ca00b54544b23aad",
-                "id": 52044938712,
-                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52044938712"
+                "head_sha": "9206eb97206bf000d572aa983b164bfee92a6277",
+                "id": 52046808158,
+                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52046808158"
               }
             },
             "android_application_id": "io.github.sxpsimon.handwriting",
@@ -97,9 +97,9 @@ jobs:
 
   ios:
     needs: source
-    uses: SXP-Simon/Panache/.github/workflows/build_ios.yml@9ba1558fed82cb9b5de2ecf6ca00b54544b23aad
+    uses: SXP-Simon/Panache/.github/workflows/build_ios.yml@9206eb97206bf000d572aa983b164bfee92a6277
     with:
-      source_sha: 9ba1558fed82cb9b5de2ecf6ca00b54544b23aad
+      source_sha: 9206eb97206bf000d572aa983b164bfee92a6277
       version: 1.30.2-preview.2
       build_number: "1030001"
 
@@ -110,7 +110,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 9ba1558fed82cb9b5de2ecf6ca00b54544b23aad
+          ref: 9206eb97206bf000d572aa983b164bfee92a6277
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -120,20 +120,74 @@ jobs:
         with:
           flutter-version: "3.47.5"
           cache: true
-      - name: Exercise the offline Rust bridge in an iPhone simulator
+      - name: Build the unmodified offline engine suite for iPhone Simulator
         working-directory: app
         env:
           FLUTTER_XCODE_HANDWRITING_BUILD_VERSION: 1.30.2-preview.2
         run: |
           set -euo pipefail
           (cd updater && dart pub get)
-          flutter pub get
+          flutter pub get --enforce-lockfile
+          # Only the simulator has this test entry point. The device IPA is built in another job.
+          cat > integration_test/ios_engine_ci_test.dart <<'DART'
+          import 'dart:convert';
+          import 'dart:io';
+
+          import 'package:integration_test/integration_test.dart';
+
+          import 'mobile_engine_test.dart' as suite;
+
+          void main() {
+            final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+            binding.allTestsPassed.future.then((passed) {
+              final output = {
+                'passed': passed,
+                'tests': binding.results.map((name, result) => MapEntry(name, result.toString())),
+              };
+              final tmp = Directory.systemTemp.path;
+              File('$tmp/panache-suite.part')
+                ..writeAsStringSync(jsonEncode(output), flush: true)
+                ..renameSync('$tmp/panache-suite.json');
+            });
+            suite.main();
+          }
+          DART
+          flutter build ios --simulator --debug --target=integration_test/ios_engine_ci_test.dart \
+            --dart-define=INTEGRATION_TEST_SHOULD_REPORT_RESULTS_TO_NATIVE=false \
+            --dart-define="EXPECTED_APP_VERSION=$HANDWRITING_BUILD_VERSION"
+          git diff --exit-code -- integration_test/mobile_engine_test.dart
+      - name: Boot an iPhone and install the simulator build
+        timeout-minutes: 10
+        working-directory: app
+        run: |
+          set -euo pipefail
           xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
           device=$(jq -er '[.devices | to_entries[] | select(.key | contains("iOS-")) |
-            .value[] | select(.isAvailable and (.name | startswith("iPhone"))) | .udid] | last' "$RUNNER_TEMP/devices.json")
+            .value[] | select(.isAvailable and (.name | startswith("iPhone"))) | .udid] | first' "$RUNNER_TEMP/devices.json")
           xcrun simctl bootstatus "$device" -b
-          flutter test integration_test/mobile_engine_test.dart -d "$device" \
-            --dart-define="EXPECTED_APP_VERSION=$HANDWRITING_BUILD_VERSION" --reporter expanded
+          xcrun simctl install "$device" build/ios/iphonesimulator/Runner.app
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+      - name: Verify simulator test results without depending on a host VM connection
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          bundle=io.github.sxpsimon.handwriting
+          data="$(xcrun simctl get_app_container "$DEVICE" "$bundle" data)"
+          test -d "$data"
+          test ! -e "$data/tmp/panache-suite.json"
+          log="$RUNNER_TEMP/ios-test.log"
+          xcrun simctl launch --console "$DEVICE" "$bundle" > "$log" 2>&1 &
+          launcher=$!
+          trap 'tail -n 120 "$log" || true; xcrun simctl terminate "$DEVICE" "$bundle" || true' EXIT
+          for attempt in {1..180}; do
+            if [[ -f "$data/tmp/panache-suite.json" ]]; then break; fi
+            if ! kill -0 "$launcher" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          cat "$data/tmp/panache-suite.json"
+          jq -e '.passed == true and (.tests | length == 1) and
+            .tests["随包引擎离线导入、分页预览、PDF/ZIP 和取消"] == "success"' "$data/tmp/panache-suite.json"
+          echo "iPhone Simulator: All tests passed"
 
   desktop:
     needs: source
@@ -152,7 +206,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 9ba1558fed82cb9b5de2ecf6ca00b54544b23aad
+          ref: 9206eb97206bf000d572aa983b164bfee92a6277
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -251,7 +305,7 @@ jobs:
           df -h /
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 9ba1558fed82cb9b5de2ecf6ca00b54544b23aad
+          ref: 9206eb97206bf000d572aa983b164bfee92a6277
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -386,7 +440,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 9ba1558fed82cb9b5de2ecf6ca00b54544b23aad
+          ref: 9206eb97206bf000d572aa983b164bfee92a6277
           persist-credentials: false
           sparse-checkout: scripts/flutter-release.cjs
           sparse-checkout-cone-mode: false
