@@ -17,7 +17,8 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::ExitCode,
+    process::{self, ExitCode},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const MAX_INPUT_BYTES: u64 = 4 * 1024 * 1024;
@@ -121,7 +122,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
 版面与轨迹:
   -f, --format <fmt>                 json | gcode | frame-gcode | hpgl | svg | wsproj（默认 json）
   --width-mm <f64>                   纸张物理宽度 mm（默认 148）
-  --height-mm <f64>                  纸张物理高度 mm（可选，默认按 width × √2）
+  --height-mm <f64>                  纸张物理高度 mm（可选，默认匹配标准竖版如 148→210 A5，否则 width×√2）
   --pen-mm <f64>                     笔尖直径 mm（默认 0.35）
   --layout <standard|homework>       排版样式（默认 homework）
   --font-size <f32>                  基础字号 px（默认 34）
@@ -364,14 +365,56 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
     Ok(cli)
 }
 
+fn resolve_height_mm(cli: &Cli) -> f64 {
+    if let Some(h) = cli.height_mm {
+        return h;
+    }
+    const ISO_PORTRAIT: &[(f64, f64)] = &[
+        (105.0, 148.0),
+        (148.0, 210.0),
+        (176.0, 250.0),
+        (210.0, 297.0),
+        (250.0, 353.0),
+        (297.0, 420.0),
+        (420.0, 594.0),
+        (594.0, 841.0),
+    ];
+    for &(w, h) in ISO_PORTRAIT {
+        if (cli.width_mm - w).abs() <= 0.15 {
+            return h;
+        }
+    }
+    (cli.width_mm * std::f64::consts::SQRT_2).round()
+}
+
+fn build_options(cli: &Cli) -> Options {
+    let selected_page = if cli.all_pages {
+        None
+    } else {
+        Some(cli.page.unwrap_or(1))
+    };
+    Options {
+        width_mm: cli.width_mm,
+        pen_mm: cli.pen_mm,
+        compensation: cli.compensation,
+        mode: cli.mode,
+        page: selected_page,
+    }
+}
+
 fn validate_cli(cli: &Cli) -> Result<(), String> {
     if !cli.width_mm.is_finite() || !(10.0..=1000.0).contains(&cli.width_mm) {
         return Err("--width-mm 须在 10 到 1000 mm 之间".to_owned());
     }
-    if let Some(h) = cli.height_mm
-        && (!h.is_finite() || !(10.0..=1000.0).contains(&h))
-    {
+    let height_mm = resolve_height_mm(cli);
+    if !height_mm.is_finite() || !(10.0..=1000.0).contains(&height_mm) {
         return Err("--height-mm 须在 10 到 1000 mm 之间".to_owned());
+    }
+    let height_ratio = height_mm / cli.width_mm;
+    if !(0.2..=4.0).contains(&height_ratio) {
+        return Err(format!(
+            "纸张高宽比（height_mm/width_mm={height_ratio:.2}）须在 0.2 到 4.0 之间"
+        ));
     }
     if !cli.font_size.is_finite() || !(6.0..=400.0).contains(&cli.font_size) {
         return Err("--font-size 须在 6 到 400 px 之间".to_owned());
@@ -380,6 +423,20 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
         && (!ls.is_finite() || !(6.0..=800.0).contains(&ls))
     {
         return Err("--line-spacing 须在 6 到 800 px 之间".to_owned());
+    }
+    let effective_spacing = cli
+        .line_spacing
+        .unwrap_or_else(|| (cli.font_size * 1.85).round());
+    if effective_spacing < cli.font_size {
+        return Err("--line-spacing 不能小于 --font-size".to_owned());
+    }
+    build_options(cli).validate().map_err(|e| e.message)?;
+    build_gcode_config(cli).validate().map_err(|e| e.message)?;
+    build_hpgl_config(cli).validate().map_err(|e| e.message)?;
+    if let Some(step) = cli.max_segment_mm
+        && (!step.is_finite() || !(0.1..=50.0).contains(&step))
+    {
+        return Err("--max-segment-mm 须在 0.1 到 50 mm 之间".to_owned());
     }
     if cli.all_pages && cli.page.is_some() {
         return Err("--all-pages 与 --page 不能同时使用".to_owned());
@@ -395,9 +452,19 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
         );
     }
     if cli.calibration {
+        if cli.font.is_some() || !cli.fallback_fonts.is_empty() || cli.input.is_some() {
+            return Err("标定样张模式不需要且不接受 --font / --fallback-font / --input".to_owned());
+        }
         if cli.all_pages || cli.page.is_some_and(|p| p != 1) {
             return Err("标定样张仅有一页，不能使用 --all-pages 或 --page > 1".to_owned());
         }
+        CalibrationSpec {
+            width_mm: cli.width_mm,
+            height_mm,
+            pen_mm: cli.pen_mm,
+        }
+        .validate()
+        .map_err(|e| e.message)?;
     } else if cli.font.is_none() {
         return Err(
             "稿件模式必须通过 --font <path> 指定主字库（或传入 --calibration 生成标定页）"
@@ -411,7 +478,7 @@ fn read_bounded(mut reader: impl Read, limit: u64, label: &str) -> Result<Vec<u8
     let mut buf = Vec::new();
     reader
         .by_ref()
-        .take(limit + 1)
+        .take(limit.saturating_add(1))
         .read_to_end(&mut buf)
         .map_err(|e| format!("读取{label}失败: {e}"))?;
     if buf.len() as u64 > limit {
@@ -420,11 +487,20 @@ fn read_bounded(mut reader: impl Read, limit: u64, label: &str) -> Result<Vec<u8
     Ok(buf)
 }
 
+fn read_regular_file_bounded(path: &Path, limit: u64, label: &str) -> Result<Vec<u8>, String> {
+    let file = File::open(path).map_err(|e| format!("打开{label}失败: {e}"))?;
+    if let Ok(meta) = file.metadata()
+        && meta.is_file()
+        && meta.len() > limit
+    {
+        return Err(format!("{label}超出大小上限（{limit} 字节）"));
+    }
+    read_bounded(file, limit, label)
+}
+
 fn read_font_file(path: &Path) -> Result<Vec<u8>, String> {
-    let file =
-        File::open(path).map_err(|e| format!("打开字体文件 {} 失败: {e}", path.display()))?;
-    read_bounded(
-        file,
+    read_regular_file_bounded(
+        path,
         MAX_FONT_BYTES,
         &format!("字体文件 {}", path.display()),
     )
@@ -433,13 +509,43 @@ fn read_font_file(path: &Path) -> Result<Vec<u8>, String> {
 fn read_text(path: Option<&Path>) -> Result<String, String> {
     let bytes = match path {
         Some(p) => {
-            let file =
-                File::open(p).map_err(|e| format!("打开输入文件 {} 失败: {e}", p.display()))?;
-            read_bounded(file, MAX_INPUT_BYTES, &format!("输入文件 {}", p.display()))?
+            read_regular_file_bounded(p, MAX_INPUT_BYTES, &format!("输入文件 {}", p.display()))?
         }
         None => read_bounded(io::stdin(), MAX_INPUT_BYTES, "stdin")?,
     };
     String::from_utf8(bytes).map_err(|e| format!("输入内容不是有效的 UTF-8 文本: {e}"))
+}
+
+fn write_output_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if path.exists() && !path.is_file() {
+        return fs::write(path, bytes)
+            .map_err(|e| format!("写入输出文件 {} 失败: {e}", path.display()));
+    }
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let tmp = parent.join(format!(".panache-plot-{}-{nanos}.tmp", process::id()));
+    let write_res = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut f| {
+            f.write_all(bytes)?;
+            f.flush()
+        });
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("写入临时文件 {} 失败: {err}", tmp.display()));
+    }
+    if let Err(err) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("替换输出文件 {} 失败: {err}", path.display()));
+    }
+    Ok(())
 }
 
 fn build_gcode_config(cli: &Cli) -> GcodeConfig {
@@ -482,12 +588,21 @@ fn build_hpgl_config(cli: &Cli) -> HpglConfig {
     }
 }
 
+fn map_core_error(err: handwriting_core::Error) -> (u8, String) {
+    let code = if matches!(err.code, "invalid_parameter" | "page_limit") {
+        2
+    } else {
+        1
+    };
+    (code, err.to_string())
+}
+
 fn run(cli: &Cli) -> Result<(), (u8, String)> {
     let cancel = Cancellation::default();
+    let height_mm = resolve_height_mm(cli);
+    let gcode_cfg = build_gcode_config(cli);
+    let hpgl_cfg = build_hpgl_config(cli);
     let book = if cli.calibration {
-        let height_mm = cli
-            .height_mm
-            .unwrap_or_else(|| (cli.width_mm * std::f64::consts::SQRT_2).round());
         writerstudio::calibration_book(CalibrationSpec {
             width_mm: cli.width_mm,
             height_mm,
@@ -496,6 +611,8 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         .map_err(|e| (2, e.to_string()))?
     } else {
         let text = read_text(cli.input.as_deref()).map_err(|e| (1, e))?;
+        let limits = Limits::default();
+        handwriting_core::validate_document(&text, &limits).map_err(map_core_error)?;
         let font_path = cli.font.as_deref().unwrap();
         let primary = read_font_file(font_path).map_err(|e| (1, e))?;
         let mut fallbacks = Vec::with_capacity(cli.fallback_fonts.len());
@@ -503,56 +620,57 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             fallbacks.push(read_font_file(fb).map_err(|e| (1, e))?);
         }
         let fonts = FontBook::new(&primary, &fallbacks).map_err(|e| (1, e.to_string()))?;
-        let height_ratio = cli
-            .height_mm
-            .map_or(std::f64::consts::SQRT_2, |h| h / cli.width_mm);
+        let height_ratio = height_mm / cli.width_mm;
         let canvas_w = 1000u32;
         let canvas_h = ((f64::from(canvas_w) * height_ratio).round() as u32).clamp(200, 4000);
         let line_spacing = cli
             .line_spacing
             .unwrap_or_else(|| (cli.font_size * 1.85).round());
-        let selected_page = if cli.all_pages {
-            None
-        } else {
-            Some(cli.page.unwrap_or(1))
+        let options = build_options(cli);
+        let plotter_format = match cli.format {
+            OutputFormat::Wsproj => writerstudio::PlotterFormat::Wsproj,
+            OutputFormat::Svg => writerstudio::PlotterFormat::Svg,
+            OutputFormat::Json => writerstudio::PlotterFormat::Json,
+            OutputFormat::Gcode | OutputFormat::FrameGcode => writerstudio::PlotterFormat::Gcode,
+            OutputFormat::Hpgl => writerstudio::PlotterFormat::Hpgl,
         };
-        let options = Options {
-            width_mm: cli.width_mm,
-            pen_mm: cli.pen_mm,
-            compensation: cli.compensation,
-            mode: cli.mode,
-            page: selected_page,
+        let params = Parameters {
+            width: Some(canvas_w),
+            height: Some(canvas_h),
+            left_margin: 60.0,
+            right_margin: 60.0,
+            top_margin: 72.0,
+            bottom_margin: 60.0,
+            line_spacing,
+            font_size: cli.font_size,
+            layout_style: cli.layout,
+            underlined: cli.ruled,
+            strikethrough_probability: 0.0,
+            seed: cli.seed,
+            preview: false,
+            writerstudio: Some(options),
+            plotter_format,
+            plotter_gcode: gcode_cfg,
+            plotter_hpgl: hpgl_cfg,
+            plotter_svg_grouping: cli.svg_grouping,
+            plotter_max_segment_mm: cli.max_segment_mm,
+            ..Parameters::default()
         };
+        params
+            .validate(canvas_w, canvas_h, &limits)
+            .map_err(map_core_error)?;
         let request = RenderRequest {
             text,
-            params: Parameters {
-                width: Some(canvas_w),
-                height: Some(canvas_h),
-                left_margin: 60.0,
-                right_margin: 60.0,
-                top_margin: 72.0,
-                bottom_margin: 60.0,
-                line_spacing,
-                font_size: cli.font_size,
-                layout_style: cli.layout,
-                underlined: cli.ruled,
-                strikethrough_probability: 0.0,
-                seed: cli.seed,
-                preview: false,
-                writerstudio: Some(options),
-                ..Parameters::default()
-            },
+            params,
             fonts,
-            limits: Limits::default(),
+            limits,
             background: None,
             extra_backgrounds: Vec::new(),
         };
-        writerstudio::generate(&request, options, &cancel, |_| Ok(()))
-            .map_err(|e| (1, e.to_string()))?
+        writerstudio::generate(&request, options, &cancel, |_| Ok(())).map_err(map_core_error)?
     };
 
     let mut out = Vec::new();
-    let gcode_cfg = build_gcode_config(cli);
     match cli.format {
         OutputFormat::Wsproj => book
             .write(&mut out, &cancel)
@@ -567,20 +685,21 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             .write_gcode(0, &gcode_cfg, &mut out, &cancel)
             .map_err(|e| (1, e.to_string()))?,
         OutputFormat::Hpgl => book
-            .write_hpgl(0, &build_hpgl_config(cli), &mut out, &cancel)
+            .write_hpgl(0, &hpgl_cfg, &mut out, &cancel)
             .map_err(|e| (1, e.to_string()))?,
     }
 
     match &cli.output {
-        Some(path) => fs::write(path, &out)
-            .map_err(|e| (1, format!("写入输出文件 {} 失败: {e}", path.display())))?,
+        Some(path) => write_output_atomic(path, &out).map_err(|e| (1, e))?,
         None => {
             let stdout = io::stdout();
             let mut handle = stdout.lock();
-            handle
-                .write_all(&out)
-                .and_then(|_| handle.flush())
-                .map_err(|e| (1, format!("写入 stdout 失败: {e}")))?;
+            if let Err(err) = handle.write_all(&out).and_then(|_| handle.flush()) {
+                if err.kind() == io::ErrorKind::BrokenPipe {
+                    return Ok(());
+                }
+                return Err((1, format!("写入 stdout 失败: {err}")));
+            }
         }
     }
 

@@ -63,6 +63,8 @@ fn calibration_exports_all_six_formats_without_font() {
                 let doc: Value = serde_json::from_str(s).unwrap();
                 assert_eq!(doc["format"], "writerstudio-project");
                 assert_eq!(doc["doc"]["objects"].as_array().unwrap().len(), 4);
+                assert_eq!(doc["doc"]["page"]["height"], 210.0);
+                assert_eq!(doc["doc"]["page"]["preset_name"], "A5");
             }),
         ),
     ] {
@@ -164,13 +166,153 @@ fn stdin_to_stdout_pipeline_is_clean_and_deterministic() {
 }
 
 #[test]
+fn multipage_selection_stats_hpgl_and_atomic_output_protection() {
+    let dir = tempfile::tempdir().unwrap();
+    let cjk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let markdown: String = (1..=25)
+        .map(|i| format!("第{i}行实验记录：观察笔画顺序与换页。"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let run_pipe = |extra: &[&str]| -> std::process::Output {
+        let mut child = Command::new(BIN)
+            .args([
+                "--font",
+                cjk.to_str().unwrap(),
+                "--font-size",
+                "64",
+                "--line-spacing",
+                "120",
+                "--seed",
+                "11",
+            ])
+            .args(extra)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(markdown.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    let all_out = run_pipe(&["--all-pages", "--format", "json", "--stats"]);
+    assert!(
+        all_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&all_out.stderr)
+    );
+    let doc: Value = serde_json::from_slice(&all_out.stdout).unwrap();
+    assert!(doc["pages"].as_array().unwrap().len() >= 2);
+    let stderr = String::from_utf8(all_out.stderr).unwrap();
+    assert!(stderr.contains("pages="), "stderr={stderr}");
+
+    let p1 = run_pipe(&["--page", "1", "--format", "svg"]);
+    let p2 = run_pipe(&["--page", "2", "--format", "svg"]);
+    assert!(p1.status.success() && p2.status.success());
+    assert_ne!(p1.stdout, p2.stdout, "--page 2 must differ from --page 1");
+
+    let hpgl_out = run_pipe(&["--page", "1", "--format", "hpgl"]);
+    assert!(
+        hpgl_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&hpgl_out.stderr)
+    );
+    let hpgl = String::from_utf8(hpgl_out.stdout).unwrap();
+    assert!(hpgl.starts_with("IN;\nSP1;\n") && hpgl.ends_with("PU0,0;\nSP0;\n"));
+
+    let existing = dir.path().join("existing.gcode");
+    let missing = dir.path().join("missing.gcode");
+    std::fs::write(&existing, "KEEP").unwrap();
+    for target in [&existing, &missing] {
+        let out = Command::new(BIN)
+            .args([
+                "--calibration",
+                "--format",
+                "gcode",
+                "--bed-mm",
+                "20,20",
+                "-o",
+                target.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+    }
+    assert_eq!(std::fs::read_to_string(&existing).unwrap(), "KEEP");
+    assert!(!missing.exists());
+}
+
+#[test]
+fn broken_pipe_on_stdout_exits_zero_without_stderr() {
+    let mut child = Command::new(BIN)
+        .args(["--calibration", "--format", "gcode"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "status={:?} stderr={}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        out.stderr.is_empty(),
+        "unexpected stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
 fn invalid_cli_arguments_return_exit_code_2_and_empty_stdout() {
     for args in [
         vec!["--no-such-flag"],
         vec!["--format", "json"],
         vec!["--calibration", "--page", "2"],
         vec!["--calibration", "--all-pages"],
+        vec!["--calibration", "--width-mm", "50"],
+        vec!["--calibration", "--font", "dummy.ttf"],
         vec!["--font", "dummy.ttf", "--format", "gcode", "--all-pages"],
+        vec![
+            "--calibration",
+            "--format",
+            "gcode",
+            "--dot-dwell-ms",
+            "2500",
+        ],
+        vec![
+            "--calibration",
+            "--format",
+            "hpgl",
+            "--velocity-cm-s",
+            "200",
+        ],
+        vec![
+            "--calibration",
+            "--format",
+            "json",
+            "--max-segment-mm",
+            "80",
+        ],
+        vec!["--font", "dummy.ttf", "--pen-mm", "9"],
+        vec!["--font", "dummy.ttf", "--page", "201"],
+        vec![
+            "--font",
+            "dummy.ttf",
+            "--width-mm",
+            "1000",
+            "--height-mm",
+            "100",
+        ],
     ] {
         let out = Command::new(BIN).args(&args).output().unwrap();
         assert_eq!(
