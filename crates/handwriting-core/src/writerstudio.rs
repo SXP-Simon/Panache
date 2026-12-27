@@ -12,6 +12,8 @@ pub use gcode::{
     GcodeConfig, GcodeMode, GcodeOrigin, MultiPenMode, PenLift, PlotterFormat, ServoDialect,
     TwoPointAlign,
 };
+mod hpgl;
+pub use hpgl::HpglConfig;
 mod junction;
 mod page;
 mod plotter_json;
@@ -211,6 +213,14 @@ impl Project {
         config.validate()?;
         gcode::check_bounds(self, config)?;
         gcode::write_gcode(self, pen_mm, config, writer)
+            .map_err(|e| Error::new("storage_failed", e.to_string()))
+    }
+
+    /// Export offline deterministic classic HP-GL (40 integer units/mm).
+    pub fn write_hpgl(&self, config: &HpglConfig, writer: impl Write) -> Result<()> {
+        config.validate()?;
+        hpgl::check_bounds(self, config)?;
+        hpgl::write_hpgl(self, config, writer)
             .map_err(|e| Error::new("storage_failed", e.to_string()))
     }
 }

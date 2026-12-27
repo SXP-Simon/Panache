@@ -413,6 +413,35 @@ impl Book {
             _ => Error::new("storage_failed", e.to_string()),
         })
     }
+
+    /// Export one page as offline deterministic HP-GL (40 integer units/mm).
+    pub fn write_hpgl(
+        &self,
+        page_index: usize,
+        config: &super::HpglConfig,
+        writer: impl Write,
+        cancel: &Cancellation,
+    ) -> Result<()> {
+        cancel.check()?;
+        config.validate()?;
+        let page = self
+            .pages
+            .get(page_index)
+            .ok_or_else(|| Error::new("writerstudio_page", "指定的页面不存在，请核对预览页码"))?;
+        super::hpgl::check_bounds(page, config)?;
+        let mut output = io::BufWriter::new(Bounded {
+            writer,
+            remaining: MAX_FILE,
+            cancel,
+        });
+        let result =
+            super::hpgl::write_hpgl(page, config, &mut output).and_then(|_| output.flush());
+        cancel.check()?;
+        result.map_err(|e| match e.kind() {
+            io::ErrorKind::FileTooLarge => super::over_limit(&e.to_string()),
+            _ => Error::new("storage_failed", e.to_string()),
+        })
+    }
 }
 
 pub(super) struct Bounded<'a, W> {

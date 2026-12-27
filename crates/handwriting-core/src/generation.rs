@@ -71,6 +71,9 @@ pub fn generate(
             crate::writerstudio::PlotterFormat::Gcode => {
                 book.write_gcode(0, &request.params.plotter_gcode, writer, cancel)?
             }
+            crate::writerstudio::PlotterFormat::Hpgl => {
+                book.write_hpgl(0, &request.params.plotter_hpgl, writer, cancel)?
+            }
         }
         return cancel.check();
     }

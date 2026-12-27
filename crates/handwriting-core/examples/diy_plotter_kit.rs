@@ -119,6 +119,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &cancel,
     )?;
 
+    book.write_hpgl(
+        0,
+        &writerstudio::HpglConfig {
+            velocity_cm_s: Some(18),
+            ..Default::default()
+        },
+        fs::File::create(dir.join("homework-p1.hpgl"))?,
+        &cancel,
+    )?;
+
     let payload: serde_json::Value = serde_json::from_slice(&fs::read(&json_path)?)?;
     let (mut p_min, mut p_max) = (1.0_f64, 0.0_f64);
     if let Some(blocks) = payload["pages"][0]["blocks"].as_array() {
@@ -158,6 +168,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("    homework.plotter.json    开放轨迹 JSON（左上原点 mm + 横线参考 + 压感）");
     println!("    homework-p1-z.gcode      GRBL 1.1 Z 轴弹簧笔 G-code（含起收笔渐入渐出）");
     println!("    homework-p1-servo.gcode  GRBL 1.1 SG90 舵机 PWM G-code（M3 S.. + G4 P..）");
+    println!("    homework-p1.hpgl         经典 HP-GL（40 整数单位/mm，VS18，SP1..SP8）");
     println!("  integration tips:");
     println!(
         "    - CoreXY / Cartesian: 直接使用 homework-p1-z.gcode 或 homework-p1-servo.gcode；正式落笔前先抬笔空程核对原点与行程。"

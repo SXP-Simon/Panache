@@ -16,6 +16,7 @@ pub enum PlotterFormat {
     Svg,
     Json,
     Gcode,
+    Hpgl,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -161,6 +162,10 @@ pub struct GcodeConfig {
     pub two_point_align: Option<TwoPointAlign>,
     #[serde(default)]
     pub bed_mm: Option<[f64; 2]>,
+    /// Optional extra dwell in milliseconds (`0..=2000`) after pen-down on short
+    /// strokes (`<= 0.45 mm`) so gel/fountain pens leave crisp punctuation dots.
+    #[serde(default)]
+    pub dot_dwell_ms: u16,
 }
 
 impl Default for GcodeConfig {
@@ -178,12 +183,16 @@ impl Default for GcodeConfig {
             angle_deg: 0.0,
             two_point_align: None,
             bed_mm: None,
+            dot_dwell_ms: 0,
         }
     }
 }
 
 impl GcodeConfig {
     pub fn validate(&self) -> Result<()> {
+        if self.dot_dwell_ms > 2000 {
+            return Err(invalid("短点驻留时间 dot_dwell_ms 不能超过 2000 ms"));
+        }
         if !self.draw_feed_mm_min.is_finite() || !(10.0..=30_000.0).contains(&self.draw_feed_mm_min)
         {
             return Err(invalid("落笔进给速度须在 10 到 30000 mm/min 之间"));
@@ -501,7 +510,9 @@ fn framing_seconds(project: &Project, config: &GcodeConfig) -> f64 {
     )
 }
 
-fn stroke_order(strokes: &[Stroke], multi_pen: MultiPenMode) -> Vec<usize> {
+pub(super) const DOT_LEN_THRESHOLD_MM: f64 = 0.45;
+
+pub(super) fn stroke_order(strokes: &[Stroke], multi_pen: MultiPenMode) -> Vec<usize> {
     if multi_pen == MultiPenMode::SinglePen {
         return (0..strokes.len()).collect();
     }
@@ -561,6 +572,9 @@ pub(super) fn estimate_duration_seconds(project: &Project, config: &GcodeConfig)
             .windows(2)
             .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
             .sum();
+        if config.dot_dwell_ms > 0 && len <= DOT_LEN_THRESHOLD_MM {
+            total_s += f64::from(config.dot_dwell_ms) / 1000.0;
+        }
         for i in 1..pts.len() {
             let d = (pts[i][0] - pts[i - 1][0]).hypot(pts[i][1] - pts[i - 1][1]);
             let feed = corner_feed(
@@ -909,6 +923,13 @@ pub(super) fn write_gcode(
         write_travel(&mut out, pts[0], config.travel_feed_mm_min, &mut last_feed)?;
         let entry_ramp = taper_ramp(0.0, total, taper_mm);
         write_pen_down(&mut out, config.lift, press[0], entry_ramp)?;
+        if config.dot_dwell_ms > 0 && total <= DOT_LEN_THRESHOLD_MM {
+            let dwell_dialect = match config.lift {
+                PenLift::Servo { dialect, .. } => dialect,
+                PenLift::ZAxis { .. } => ServoDialect::GrblM3,
+            };
+            write_dwell(&mut out, config.dot_dwell_ms, dwell_dialect)?;
+        }
         if matches!(config.lift, PenLift::ZAxis { .. }) {
             last_feed = None; // Next XY move re-emits draw feed after Z feed.
         }

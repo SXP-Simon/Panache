@@ -64,6 +64,8 @@ pub struct Parameters {
     #[serde(skip)]
     pub plotter_gcode: crate::writerstudio::GcodeConfig,
     #[serde(skip)]
+    pub plotter_hpgl: crate::writerstudio::HpglConfig,
+    #[serde(skip)]
     pub plotter_svg_grouping: crate::writerstudio::SvgGrouping,
     #[serde(skip)]
     pub plotter_max_segment_mm: Option<f64>,
@@ -168,6 +170,7 @@ impl Default for Parameters {
             writerstudio: None,
             plotter_format: Default::default(),
             plotter_gcode: Default::default(),
+            plotter_hpgl: Default::default(),
             plotter_svg_grouping: Default::default(),
             plotter_max_segment_mm: None,
             camera: Default::default(),
@@ -428,10 +431,11 @@ impl Parameters {
                 Some("svg") => crate::writerstudio::PlotterFormat::Svg,
                 Some("json") => crate::writerstudio::PlotterFormat::Json,
                 Some("gcode") => crate::writerstudio::PlotterFormat::Gcode,
+                Some("hpgl") => crate::writerstudio::PlotterFormat::Hpgl,
                 Some(_) => {
                     return Err(Error::new(
                         "invalid_parameter",
-                        "写字机导出格式无效，仅支持 wsproj、svg、json 或 gcode",
+                        "写字机导出格式无效，仅支持 wsproj、svg、json、gcode 或 hpgl",
                     ));
                 }
             };
@@ -448,6 +452,20 @@ impl Parameters {
                     .map_err(|_| Error::new("invalid_parameter", "G-code 参数格式无效"))?;
                 cfg.validate()?;
                 p.plotter_gcode = cfg;
+            }
+            if let Some(raw_hpgl) = f.get("plotter_hpgl") {
+                if p.plotter_format != crate::writerstudio::PlotterFormat::Hpgl
+                    || raw_hpgl.len() > 1024
+                {
+                    return Err(Error::new(
+                        "invalid_parameter",
+                        "plotter_hpgl 仅在 plotter_format 为 hpgl 时可用，且长度不超过 1024 字节",
+                    ));
+                }
+                let cfg: crate::writerstudio::HpglConfig = serde_json::from_str(raw_hpgl)
+                    .map_err(|_| Error::new("invalid_parameter", "HP-GL 参数格式无效"))?;
+                cfg.validate()?;
+                p.plotter_hpgl = cfg;
             }
             if let Some(raw_grouping) = f.get("plotter_svg_grouping") {
                 if p.plotter_format != crate::writerstudio::PlotterFormat::Svg {
@@ -488,17 +506,20 @@ impl Parameters {
             }
             if matches!(
                 p.plotter_format,
-                crate::writerstudio::PlotterFormat::Svg | crate::writerstudio::PlotterFormat::Gcode
+                crate::writerstudio::PlotterFormat::Svg
+                    | crate::writerstudio::PlotterFormat::Gcode
+                    | crate::writerstudio::PlotterFormat::Hpgl
             ) && options.page.is_none()
             {
                 return Err(Error::new(
                     "invalid_parameter",
-                    "SVG 与 G-code 每次导出一页，请在 writerstudio 中指定 page 页码",
+                    "SVG、G-code 与 HP-GL 每次导出一页，请在 writerstudio 中指定 page 页码",
                 ));
             }
             p.writerstudio = Some(options);
         } else if f.contains_key("plotter_format")
             || f.contains_key("plotter_gcode")
+            || f.contains_key("plotter_hpgl")
             || f.contains_key("plotter_svg_grouping")
             || f.contains_key("plotter_max_segment_mm")
         {
@@ -595,6 +616,7 @@ impl Parameters {
         if let Some(options) = self.writerstudio {
             options.validate()?;
             self.plotter_gcode.validate()?;
+            self.plotter_hpgl.validate()?;
             if let Some(step) = self.plotter_max_segment_mm
                 && (!step.is_finite() || !(0.1..=50.0).contains(&step))
             {
@@ -605,12 +627,14 @@ impl Parameters {
             }
             if matches!(
                 self.plotter_format,
-                crate::writerstudio::PlotterFormat::Svg | crate::writerstudio::PlotterFormat::Gcode
+                crate::writerstudio::PlotterFormat::Svg
+                    | crate::writerstudio::PlotterFormat::Gcode
+                    | crate::writerstudio::PlotterFormat::Hpgl
             ) && options.page.is_none()
             {
                 return Err(Error::new(
                     "invalid_parameter",
-                    "SVG 与 G-code 每次导出一页，请在 writerstudio 中指定 page 页码",
+                    "SVG、G-code 与 HP-GL 每次导出一页，请在 writerstudio 中指定 page 页码",
                 ));
             }
             if options.page.is_some_and(|page| page > limits.max_pages) {

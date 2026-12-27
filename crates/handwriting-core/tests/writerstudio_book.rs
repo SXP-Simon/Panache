@@ -819,3 +819,127 @@ fn single_line_svg_font_emits_native_strokes_and_falls_back_for_cjk() {
         "expected hybrid SVG native + CJK centerline strokes, got {mixed_native}/{mixed_strokes}"
     );
 }
+
+#[test]
+fn hpgl_and_dot_dwell_export_clean_offline_commands() {
+    use handwriting_core::writerstudio::{GcodeConfig, HpglConfig, PenLift, ServoDialect};
+    let cancel = Cancellation::default();
+    let opts = json!({"width_mm":148.0,"pen_mm":0.35,"compensation":"off","mode":"hybrid"});
+    let base_p = Parameters::from_form(&form(opts)).unwrap();
+    let r = RenderRequest {
+        text: "i . : !".into(),
+        params: Parameters {
+            width: Some(740),
+            height: Some(1050),
+            left_margin: 80.,
+            right_margin: 60.,
+            top_margin: 80.,
+            bottom_margin: 60.,
+            line_spacing: 78.,
+            font_size: 48.,
+            strikethrough_probability: 0.,
+            seed: 11,
+            ..base_p
+        },
+        fonts: FontBook::new(include_bytes!("../assets/latin/Handlee-Regular.ttf"), &[]).unwrap(),
+        limits: Limits::default(),
+        background: None,
+        extra_backgrounds: vec![],
+    };
+    let book = handwriting_core::writerstudio::generate(
+        &r,
+        r.params.writerstudio.unwrap(),
+        &cancel,
+        |_| Ok(()),
+    )
+    .unwrap();
+
+    let hpgl_cfg = HpglConfig {
+        velocity_cm_s: Some(15),
+        bed_mm: Some([160.0, 220.0]),
+        ..HpglConfig::default()
+    };
+    let mut hpgl_bytes = Vec::new();
+    book.write_hpgl(0, &hpgl_cfg, &mut hpgl_bytes, &cancel)
+        .unwrap();
+    let hpgl = std::str::from_utf8(&hpgl_bytes).unwrap();
+    assert!(hpgl.starts_with("IN;\nVS15;\nSP1;\n"));
+    assert!(hpgl.ends_with("PU0,0;\nSP0;\n"));
+    assert!(hpgl.is_ascii() && !hpgl.contains("-0"));
+    assert!(hpgl.lines().all(|l| l.len() < 72 && l.ends_with(';')));
+
+    let mut rejected = Vec::new();
+    let err = book
+        .write_hpgl(
+            0,
+            &HpglConfig {
+                bed_mm: Some([20.0, 20.0]),
+                ..HpglConfig::default()
+            },
+            &mut rejected,
+            &cancel,
+        )
+        .unwrap_err();
+    assert_eq!(err.code, "writerstudio_size");
+    assert!(
+        rejected.is_empty(),
+        "bed check must write zero bytes on error"
+    );
+
+    let base_gcode = GcodeConfig::default();
+    let mut base_out = Vec::new();
+    book.write_gcode(0, &base_gcode, &mut base_out, &cancel)
+        .unwrap();
+    let base_text = std::str::from_utf8(&base_out).unwrap();
+    assert!(!base_text.contains("G4 P"));
+
+    let dwell_gcode = GcodeConfig {
+        dot_dwell_ms: 80,
+        ..GcodeConfig::default()
+    };
+    let mut dwell_out = Vec::new();
+    book.write_gcode(0, &dwell_gcode, &mut dwell_out, &cancel)
+        .unwrap();
+    let dwell_text = std::str::from_utf8(&dwell_out).unwrap();
+    assert!(dwell_text.contains("G4 P0.08\n"));
+    assert!(
+        book.pages()[0].estimate_duration_seconds(&dwell_gcode)
+            > book.pages()[0].estimate_duration_seconds(&base_gcode)
+    );
+
+    let marlin_dwell = GcodeConfig {
+        lift: PenLift::Servo {
+            pen_up_pwm: 20,
+            pen_down_pwm: 85,
+            dwell_ms: 0,
+            dialect: ServoDialect::MarlinM280,
+            servo_pin: 0,
+        },
+        dot_dwell_ms: 80,
+        ..GcodeConfig::default()
+    };
+    let mut marlin_out = Vec::new();
+    book.write_gcode(0, &marlin_dwell, &mut marlin_out, &cancel)
+        .unwrap();
+    assert!(
+        std::str::from_utf8(&marlin_out)
+            .unwrap()
+            .contains("G4 P80\n")
+    );
+
+    let mut invalid_dwell = GcodeConfig {
+        dot_dwell_ms: 2001,
+        ..GcodeConfig::default()
+    };
+    assert!(invalid_dwell.validate().is_err());
+    invalid_dwell.dot_dwell_ms = 0;
+    assert_eq!(
+        {
+            let mut b = Vec::new();
+            book.write_gcode(0, &invalid_dwell, &mut b, &cancel)
+                .unwrap();
+            b
+        },
+        base_out
+    );
+}
