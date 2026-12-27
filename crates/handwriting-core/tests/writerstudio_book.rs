@@ -313,3 +313,133 @@ fn only_complete_sections_with_matching_pen_settings_can_be_joined() {
         assert_eq!(stats[i]["page"], i + 1);
     }
 }
+
+#[test]
+fn open_plotter_json_preserves_top_left_coords_rulings_bboxes_and_pressure() {
+    let mut r = request(Some(1));
+    r.text = "Title One\n\n\n⟦ 甲 | 乙 ; ── ; 1 | 2 ⟧".into();
+    r.params.hand_drawn_tables = true;
+    r.params.underlined = true;
+    let cancel = Cancellation::default();
+    let opts = r.params.writerstudio.unwrap();
+    let book = writerstudio::generate(&r, opts, &cancel, |_| Ok(())).unwrap();
+    let mut json_bytes = Vec::new();
+    book.write_plotter_json(&mut json_bytes, &cancel).unwrap();
+    let doc: Value = serde_json::from_slice(&json_bytes).unwrap();
+    assert_eq!(doc["format"], "panache-plotter");
+    assert_eq!(doc["version"], 1);
+    assert_eq!(doc["units"], "mm");
+    assert_eq!(doc["origin"], "top_left");
+    let page = &doc["pages"][0];
+    assert_eq!(page["width_mm"], 148.0);
+    assert_eq!(page["height_mm"], 210.0);
+    assert_eq!(page["guide"]["style"], "lines");
+    assert_eq!(page["guide"]["reference_only"], true);
+    let rulings = page["guide"]["ruling_y_mm"].as_array().unwrap();
+    assert_eq!(rulings.len(), 11);
+    assert!(page["stats"]["air_travel_mm"].as_f64().unwrap() > 0.0);
+    let blocks = page["blocks"].as_array().unwrap();
+    assert!(!blocks.is_empty());
+    for blk in blocks {
+        let bbox = blk["bbox_mm"].as_array().unwrap();
+        assert!(bbox[0].as_f64().unwrap() <= bbox[2].as_f64().unwrap());
+        assert!(bbox[1].as_f64().unwrap() <= bbox[3].as_f64().unwrap());
+        for s in blk["strokes"].as_array().unwrap() {
+            let pts = s["pts"].as_array().unwrap();
+            let press = s["pressure"].as_array().unwrap();
+            assert_eq!(pts.len(), press.len());
+            assert!(
+                press
+                    .iter()
+                    .all(|v| (0.25..=1.0).contains(&v.as_f64().unwrap()))
+            );
+        }
+    }
+    // Also confirm .wsproj output never leaks internal `pressure` fields.
+    let mut wsproj_bytes = Vec::new();
+    book.write(&mut wsproj_bytes, &cancel).unwrap();
+    assert!(
+        !std::str::from_utf8(&wsproj_bytes)
+            .unwrap()
+            .contains("pressure")
+    );
+}
+
+#[test]
+fn offline_grbl_gcode_supports_z_axis_pressure_taper_and_servo_pwm() {
+    use writerstudio::{GcodeConfig, GcodeOrigin, PenLift};
+    let r = request(Some(1));
+    let cancel = Cancellation::default();
+    let opts = r.params.writerstudio.unwrap();
+    let book = writerstudio::generate(&r, opts, &cancel, |_| Ok(())).unwrap();
+
+    // 1. Z-axis with spring-pen pressure and taper.
+    let z_cfg = GcodeConfig {
+        lift: PenLift::ZAxis {
+            pen_up_mm: 3.0,
+            pen_down_mm: 0.0,
+            z_feed_mm_min: 600.0,
+            z_pressure_mm: 0.3,
+            taper_mm: 1.0,
+        },
+        origin: GcodeOrigin::BottomLeft,
+        draw_feed_mm_min: 1800.0,
+        travel_feed_mm_min: None,
+        corner_slowdown: true,
+    };
+    let mut z_out = Vec::new();
+    book.write_gcode(0, &z_cfg, &mut z_out, &cancel).unwrap();
+    let z_text = std::str::from_utf8(&z_out).unwrap();
+    assert!(z_text.contains("\nG21\nG90\nG0 Z3\n"));
+    assert!(z_text.contains("Z-0.")); // dynamic spring-pen depth
+    assert!(z_text.ends_with("G0 X0 Y0\nM2\n"));
+    for line in z_text.lines() {
+        assert!(line.len() < 72, "line too long for GRBL buffer: {line}");
+        assert!(line.is_ascii(), "non-ASCII in gcode: {line}");
+        assert!(!line.contains("-0 ") && !line.contains("-0\n"));
+    }
+
+    // 2. SG90 Servo PWM lift with top-left origin.
+    let s_cfg = GcodeConfig {
+        lift: PenLift::Servo {
+            pen_up_pwm: 30,
+            pen_down_pwm: 90,
+            dwell_ms: 120,
+        },
+        origin: GcodeOrigin::TopLeft,
+        draw_feed_mm_min: 1600.0,
+        travel_feed_mm_min: Some(3000.0),
+        corner_slowdown: true,
+    };
+    let mut s_out = Vec::new();
+    book.write_gcode(0, &s_cfg, &mut s_out, &cancel).unwrap();
+    let s_text = std::str::from_utf8(&s_out).unwrap();
+    assert!(s_text.contains("\nM3 S30\nG4 P0.12\n"));
+    assert!(s_text.contains("\nM3 S90\nG4 P0.12\n"));
+    assert!(s_text.ends_with("G0 X0 Y0\nM5\nM2\n"));
+    for line in s_text.lines() {
+        assert!(line.len() < 72, "line too long for GRBL buffer: {line}");
+    }
+
+    // 3. Invalid configs rejected cleanly.
+    let bad_z = GcodeConfig {
+        lift: PenLift::ZAxis {
+            pen_up_mm: 0.0,
+            pen_down_mm: 0.5,
+            z_feed_mm_min: 600.0,
+            z_pressure_mm: 0.0,
+            taper_mm: 0.0,
+        },
+        ..GcodeConfig::default()
+    };
+    assert!(bad_z.validate().is_err());
+    let bad_servo = GcodeConfig {
+        lift: PenLift::Servo {
+            pen_up_pwm: 90,
+            pen_down_pwm: 90,
+            dwell_ms: 120,
+        },
+        ..GcodeConfig::default()
+    };
+    assert!(bad_servo.validate().is_err());
+}

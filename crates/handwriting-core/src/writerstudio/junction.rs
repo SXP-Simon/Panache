@@ -49,6 +49,7 @@ pub(super) fn fill(
         pts,
         closed: false,
         kind: Kind::Native,
+        pressure: Vec::new(),
     })
 }
 

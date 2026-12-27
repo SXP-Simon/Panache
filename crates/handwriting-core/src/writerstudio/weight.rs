@@ -196,6 +196,7 @@ impl Project {
                                 pts,
                                 closed: false,
                                 kind: super::Kind::Extra,
+                                pressure: Vec::new(),
                             });
                         }
                         span.clear();

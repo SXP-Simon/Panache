@@ -7,8 +7,11 @@ use std::io::Write;
 
 mod document;
 pub use document::{Book, Mode, Options, generate};
+mod gcode;
+pub use gcode::{GcodeConfig, GcodeOrigin, PenLift, PlotterFormat};
 mod junction;
 mod page;
+mod plotter_json;
 mod route;
 mod svg;
 mod weight;
@@ -48,6 +51,8 @@ impl Kind {
 struct Stroke {
     #[serde(skip)]
     kind: Kind,
+    #[serde(skip)]
+    pressure: Vec<u8>,
     pts: Vec<[f64; 2]>,
     closed: bool,
 }
@@ -92,6 +97,18 @@ impl Project {
             .sum()
     }
 
+    /// Pen-up travel distance between consecutive strokes, before optimizer reordering.
+    pub fn air_travel_mm(&self) -> f64 {
+        self.strokes
+            .windows(2)
+            .filter_map(|pair| {
+                let a = pair[0].pts.last()?;
+                let b = pair[1].pts.first()?;
+                Some((b[0] - a[0]).hypot(b[1] - a[1]))
+            })
+            .sum()
+    }
+
     /// Write geometry only. No local file references, serial settings or device commands.
     pub fn write(&self, writer: impl Write) -> serde_json::Result<()> {
         document::single(self, writer)
@@ -105,6 +122,28 @@ impl Project {
         }
         .validate()?;
         svg::write_svg(self, pen_mm, writer)
+            .map_err(|e| Error::new("storage_failed", e.to_string()))
+    }
+
+    /// Export open `panache-plotter` v1 trajectory JSON with top-left mm coordinates and sampled pressure.
+    pub fn write_plotter_json(&self, pen_mm: f64, writer: impl Write) -> Result<()> {
+        Pen {
+            diameter_mm: pen_mm,
+            ..Pen::default()
+        }
+        .validate()?;
+        plotter_json::write_single(self, pen_mm, writer)
+    }
+
+    /// Export offline deterministic GRBL 1.1 G-code for Z-axis or SG90 servo lift.
+    pub fn write_gcode(&self, pen_mm: f64, config: &GcodeConfig, writer: impl Write) -> Result<()> {
+        Pen {
+            diameter_mm: pen_mm,
+            ..Pen::default()
+        }
+        .validate()?;
+        config.validate()?;
+        gcode::write_gcode(self, pen_mm, config, writer)
             .map_err(|e| Error::new("storage_failed", e.to_string()))
     }
 }
@@ -221,6 +260,7 @@ fn trace_page(
             pts,
             closed: false,
             kind: Kind::Native,
+            pressure: Vec::new(),
         });
     }
     for dot in native.dots {
@@ -233,7 +273,93 @@ fn trace_page(
         project.strokes.push(stroke);
     }
     project.arrange_with_blocks(block_gap_mm, cancel)?;
+    sample_pressures(ink, scale, &mut project, pen.diameter_mm);
     Ok(project)
+}
+
+fn sample_pressures(ink: &RgbaImage, scale: f64, project: &mut Project, pen_mm: f64) {
+    let peak = ink.pixels().map(|p| p[3]).max().unwrap_or(255).max(1) as f64;
+    let pen_mm = pen_mm.max(0.1);
+    let height = project.height_mm;
+    let mask_alpha = |x_mm: f64, y_mm: f64| -> f64 {
+        let px = x_mm / scale - 0.5;
+        let py = (height - y_mm) / scale - 0.5;
+        let (ix, iy) = (px.round() as i32, py.round() as i32);
+        if ix >= 0 && iy >= 0 && ix < ink.width() as i32 && iy < ink.height() as i32 {
+            f64::from(ink[(ix as u32, iy as u32)][3]) / peak
+        } else {
+            0.0
+        }
+    };
+    let step_mm = (scale * 0.5).max(0.05);
+    for stroke in &mut project.strokes {
+        let n = stroke.pts.len();
+        if n == 0 {
+            continue;
+        }
+        if stroke.kind == Kind::Native {
+            let is_closed = stroke.pts.first() == stroke.pts.last() && n >= 4;
+            let total: f64 = stroke
+                .pts
+                .windows(2)
+                .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                .sum();
+            let mut raw = Vec::with_capacity(n);
+            for i in 0..n {
+                let p: f64 = if is_closed || total < 1.5 {
+                    0.90
+                } else if i == 0 {
+                    0.78
+                } else if i + 1 == n {
+                    0.62
+                } else {
+                    0.95
+                };
+                raw.push((p * 255.0).round().clamp(64.0, 255.0) as u8);
+            }
+            stroke.pressure = raw;
+            continue;
+        }
+        let mut raw = Vec::with_capacity(n);
+        for i in 0..n {
+            let cur = stroke.pts[i];
+            let prev = stroke.pts[i.saturating_sub(1)];
+            let next = stroke.pts[(i + 1).min(n - 1)];
+            let (tx, ty) = (next[0] - prev[0], next[1] - prev[1]);
+            let tlen = tx.hypot(ty);
+            let a_here = mask_alpha(cur[0], cur[1]);
+            let width_mm = if tlen > 1e-6 {
+                let (nx, ny) = (-ty / tlen, tx / tlen);
+                let mut span = a_here * step_mm;
+                for sign in [-1.0_f64, 1.0] {
+                    for k in 1..=24 {
+                        let d = k as f64 * step_mm;
+                        let a = mask_alpha(cur[0] + nx * d * sign, cur[1] + ny * d * sign);
+                        if a < 0.15 {
+                            break;
+                        }
+                        span += a * step_mm;
+                    }
+                }
+                span
+            } else {
+                pen_mm * 0.85
+            };
+            let width_ratio = (width_mm / pen_mm).clamp(0.35, 1.45);
+            let p = (0.35 + 0.30 * a_here + 0.35 * (width_ratio / 1.45)).clamp(0.25, 1.0);
+            raw.push(p);
+        }
+        let mut smooth = Vec::with_capacity(n);
+        for i in 0..n {
+            let v = if i == 0 || i + 1 == n {
+                raw[i]
+            } else {
+                0.25 * raw[i - 1] + 0.50 * raw[i] + 0.25 * raw[i + 1]
+            };
+            smooth.push((v * 255.0).round().clamp(64.0, 255.0) as u8);
+        }
+        stroke.pressure = smooth;
+    }
 }
 
 // One transparent pixel around the sheet makes all eight neighbours addressable.
@@ -600,6 +726,7 @@ impl Grid {
                     pts,
                     closed: false,
                     kind: Kind::Centerline,
+                    pressure: Vec::new(),
                 });
             }
         }

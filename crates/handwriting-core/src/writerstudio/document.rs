@@ -7,7 +7,7 @@ use serde_json::json;
 use std::borrow::Cow;
 use std::io::{self, Write};
 
-const MAX_FILE: usize = 24 * 1024 * 1024;
+pub(super) const MAX_FILE: usize = 24 * 1024 * 1024;
 const MAX_PAGES: usize = 200;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -61,8 +61,8 @@ impl Options {
 }
 
 pub struct Book {
-    options: Options,
-    pages: Vec<Project>,
+    pub(super) options: Options,
+    pub(super) pages: Vec<Project>,
     budget: Budget,
 }
 
@@ -357,12 +357,45 @@ impl Book {
             _ => Error::new("storage_failed", e.to_string()),
         })
     }
+
+    /// Export all pages in this book as open `panache-plotter` v1 trajectory JSON.
+    pub fn write_plotter_json(&self, writer: impl Write, cancel: &Cancellation) -> Result<()> {
+        super::plotter_json::write_book(self, writer, cancel)
+    }
+
+    /// Export one page as offline deterministic GRBL 1.1 G-code.
+    pub fn write_gcode(
+        &self,
+        page_index: usize,
+        config: &super::GcodeConfig,
+        writer: impl Write,
+        cancel: &Cancellation,
+    ) -> Result<()> {
+        cancel.check()?;
+        config.validate()?;
+        let page = self
+            .pages
+            .get(page_index)
+            .ok_or_else(|| Error::new("writerstudio_page", "指定的页面不存在，请核对预览页码"))?;
+        let mut output = io::BufWriter::new(Bounded {
+            writer,
+            remaining: MAX_FILE,
+            cancel,
+        });
+        let result = super::gcode::write_gcode(page, self.options.pen_mm, config, &mut output)
+            .and_then(|_| output.flush());
+        cancel.check()?;
+        result.map_err(|e| match e.kind() {
+            io::ErrorKind::FileTooLarge => super::over_limit(&e.to_string()),
+            _ => Error::new("storage_failed", e.to_string()),
+        })
+    }
 }
 
-struct Bounded<'a, W> {
-    writer: W,
-    remaining: usize,
-    cancel: &'a Cancellation,
+pub(super) struct Bounded<'a, W> {
+    pub(super) writer: W,
+    pub(super) remaining: usize,
+    pub(super) cancel: &'a Cancellation,
 }
 impl<W: Write> Write for Bounded<'_, W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
