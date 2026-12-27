@@ -634,13 +634,7 @@ fn default_pen_mm() -> f64 {
     handwriting_core::writerstudio::Pen::default().diameter_mm
 }
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum PlotterFormat {
-    #[default]
-    Wsproj,
-    Svg,
-}
+pub use handwriting_core::writerstudio::PlotterFormat;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -656,9 +650,12 @@ pub struct WriterStudio {
     pub page: Option<usize>,
     #[serde(default)]
     pub all_pages: bool,
-    /// Project file (.wsproj, default) or 1:1 physical-millimetre single-line vector page (.svg, one page per call) for inserting into an existing WriterStudio document or other pen plotters.
+    /// Project file (.wsproj, default), 1:1 physical-millimetre single-line SVG (.svg, one page per call), vendor-neutral trajectory JSON (.json, panache-plotter v1 with top-left mm, guides, blocks, and sampled 0..1 ink pressure), or offline GRBL 1.1 G-code (.gcode, one page per call, Z-axis or SG90 servo).
     #[serde(default)]
     pub format: PlotterFormat,
+    /// Optional GRBL 1.1 parameters when format is "gcode" (Z-axis spring pressure/taper or SG90 servo PWM). Rejected for other formats.
+    #[serde(default)]
+    pub gcode: Option<handwriting_core::writerstudio::GcodeConfig>,
     /// Full sheet width including margins. Height scales to match.
     #[schemars(range(min = 10, max = 1000))]
     pub width_mm: f64,

@@ -111,6 +111,9 @@ async def check_draft(client, home):
     for invalid in ({"width_mm": 0}, {"width_mm": 1000}, {"page": 0}, {"page": 2},
                     {"section": 0}, {"section": 2, "all_pages": True}, {"revision": 3},
                     {"all_pages": True, "page": 1}, {"all_pages": True, "format": "svg"},
+                    {"all_pages": True, "format": "gcode"}, {"format": "svg", "gcode": {}},
+                    {"format": "gcode", "gcode": {"draw_feed_mm_min": 5}},
+                    {"format": "gcode", "gcode": {"lift": {"kind": "servo", "pen_up_pwm": 50, "pen_down_pwm": 50}}},
                     {"format": "dxf"}, {"pen_mm": 0.09}, {"pen_mm": 2.1},
                     {"mode": "outline"}, {"compensation": "on"}, {"rsi_task_id": "unused"},
                     {"machine": {}}):
@@ -163,6 +166,44 @@ async def check_draft(client, home):
     svg_plan = (await call(client, "plan_cleanup", **key)).structuredContent
     assert any(e["id"] == svg_meta["export_id"] and e["format"] == "svg"
                and e["class"] == "delivered_report_only" for e in svg_plan["entries"])
+
+    json_res = await call(client, TOOL, **key, width_mm=148, all_pages=True, format="json", include_file=True)
+    json_meta = json_res.structuredContent
+    assert json_meta["format"] == "json" and json_meta["pages"] == len(sources)
+    assert json_meta["air_travel_mm"] > 0 and json_meta["path"].endswith(".json")
+    json_raw = Path(json_meta["path"]).read_bytes()
+    json_data = json.loads(json_raw)
+    assert json_data["format"] == "panache-plotter" and json_data["origin"] == "top_left"
+    assert len(json_data["pages"]) == len(sources)
+    sample_stroke = json_data["pages"][0]["blocks"][0]["strokes"][0]
+    assert len(sample_stroke["pressure"]) == len(sample_stroke["pts"])
+    json_plan = (await call(client, "plan_cleanup", **key)).structuredContent
+    assert any(e["id"] == json_meta["export_id"] and e["format"] == "json"
+               and e["class"] == "delivered_report_only" for e in json_plan["entries"])
+
+    z_res = await call(client, TOOL, **key, width_mm=148, **selected, format="gcode", include_file=True)
+    z_meta = z_res.structuredContent
+    assert z_meta["format"] == "gcode" and z_meta["pages"] == 1 and z_meta["path"].endswith(".gcode")
+    z_raw = Path(z_meta["path"]).read_bytes()
+    z_text = z_raw.decode("utf-8")
+    assert "G0 Z3" in z_text and "G1 Z0" in z_text and "M2" in z_text
+    assert all(len(line) < 72 for line in z_text.splitlines())
+    z_resources = [item.resource for item in z_res.content if item.type == "resource"]
+    assert len(z_resources) == 1 and z_resources[0].mimeType == "text/plain; charset=utf-8"
+    assert base64.b64decode(z_resources[0].blob, validate=True) == z_raw
+
+    servo_res = await call(
+        client, TOOL, **key, width_mm=148, **selected, format="gcode",
+        gcode={"lift": {"kind": "servo", "pen_up_pwm": 35, "pen_down_pwm": 95, "dwell_ms": 120}},
+    )
+    servo_meta = servo_res.structuredContent
+    servo_text = Path(servo_meta["path"]).read_text(encoding="utf-8")
+    assert "M3 S35" in servo_text and "M3 S95" in servo_text and "G4 P0.12" in servo_text
+    assert all(len(line) < 72 for line in servo_text.splitlines())
+    gcode_plan = (await call(client, "plan_cleanup", **key)).structuredContent
+    assert any(e["id"] == z_meta["export_id"] and e["format"] == "gcode"
+               and e["class"] == "delivered_report_only" for e in gcode_plan["entries"])
+
     plain, [traced] = await export(client, key, [(2, 2)], **selected, mode="centerline",
                                    include_file=False)
     assert plain["native_strokes"] == 0 and traced != hybrid

@@ -224,6 +224,8 @@ impl Storage {
             Artifact::Print(Format::Zip) => "zip",
             Artifact::WriterStudio => "wsproj",
             Artifact::WriterStudioSvg => "svg",
+            Artifact::PlotterJson => "json",
+            Artifact::PlotterGcode => "gcode",
         };
         let mut temp = Builder::new()
             .prefix(".panache-")
@@ -391,6 +393,8 @@ pub enum Artifact {
     Print(Format),
     WriterStudio,
     WriterStudioSvg,
+    PlotterJson,
+    PlotterGcode,
 }
 impl From<Format> for Artifact {
     fn from(value: Format) -> Self {

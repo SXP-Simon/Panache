@@ -34,8 +34,9 @@ pub(super) fn include_file(
             let mime = match format.into() {
                 Artifact::Print(Format::Pdf) => "application/pdf",
                 Artifact::Print(Format::Zip) => "application/zip",
-                Artifact::WriterStudio => "application/json",
+                Artifact::WriterStudio | Artifact::PlotterJson => "application/json",
                 Artifact::WriterStudioSvg => "image/svg+xml",
+                Artifact::PlotterGcode => "text/plain; charset=utf-8",
             };
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let resource =

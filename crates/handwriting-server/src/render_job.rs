@@ -167,7 +167,7 @@ impl Server {
 
 #[derive(Clone, Copy)]
 enum ResultFormat {
-    WriterStudio,
+    WriterStudio(handwriting_core::writerstudio::PlotterFormat),
     Pdf,
     Zip,
     Png,
@@ -178,7 +178,7 @@ enum ResultFormat {
 impl ResultFormat {
     fn for_params(params: &Parameters) -> Self {
         if params.writerstudio.is_some() {
-            Self::WriterStudio
+            Self::WriterStudio(params.plotter_format)
         } else if params.pdf_save {
             Self::Pdf
         } else if !params.preview {
@@ -193,8 +193,12 @@ impl ResultFormat {
     }
 
     fn file_type(self) -> (&'static str, &'static str) {
+        use handwriting_core::writerstudio::PlotterFormat;
         match self {
-            Self::WriterStudio => ("wsproj", "application/octet-stream"),
+            Self::WriterStudio(PlotterFormat::Wsproj) => ("wsproj", "application/octet-stream"),
+            Self::WriterStudio(PlotterFormat::Svg) => ("svg", "image/svg+xml"),
+            Self::WriterStudio(PlotterFormat::Json) => ("json", "application/json"),
+            Self::WriterStudio(PlotterFormat::Gcode) => ("gcode", "text/plain; charset=utf-8"),
             Self::Pdf => ("pdf", "application/pdf"),
             Self::Zip => ("zip", "application/zip"),
             Self::Png => ("png", "image/png"),
@@ -203,8 +207,12 @@ impl ResultFormat {
     }
 
     fn attachment(self) -> Option<&'static str> {
+        use handwriting_core::writerstudio::PlotterFormat;
         match self {
-            Self::WriterStudio => Some("panache.wsproj"),
+            Self::WriterStudio(PlotterFormat::Wsproj) => Some("panache.wsproj"),
+            Self::WriterStudio(PlotterFormat::Svg) => Some("panache.svg"),
+            Self::WriterStudio(PlotterFormat::Json) => Some("panache.plotter.json"),
+            Self::WriterStudio(PlotterFormat::Gcode) => Some("panache.gcode"),
             Self::Pdf => Some("images.pdf"),
             Self::Zip => Some("images.zip"),
             _ => None,
@@ -219,7 +227,7 @@ impl ResultFormat {
         progress: impl FnMut(Event) -> Result<()>,
     ) -> Result<()> {
         match self {
-            Self::WriterStudio => {
+            Self::WriterStudio(_) => {
                 generation::generate(request, token, Output::WriterStudio(output), progress)
             }
             Self::Pdf => generation::generate(request, token, Output::Pdf(output), progress),

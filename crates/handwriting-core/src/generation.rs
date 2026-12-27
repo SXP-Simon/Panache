@@ -55,7 +55,14 @@ pub fn generate(
             progress(Event::PageReady(n))
         })?;
         progress(Event::Exporting)?;
-        book.write(writer, cancel)?;
+        match request.params.plotter_format {
+            crate::writerstudio::PlotterFormat::Wsproj => book.write(writer, cancel)?,
+            crate::writerstudio::PlotterFormat::Svg => book.write_svg(0, writer, cancel)?,
+            crate::writerstudio::PlotterFormat::Json => book.write_plotter_json(writer, cancel)?,
+            crate::writerstudio::PlotterFormat::Gcode => {
+                book.write_gcode(0, &request.params.plotter_gcode, writer, cancel)?
+            }
+        }
         return cancel.check();
     }
     let mut cameras = Vec::with_capacity(1 + request.extra_backgrounds.len());

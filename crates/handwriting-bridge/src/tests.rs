@@ -205,6 +205,7 @@ fn local_engine_lifecycle_and_abi() {
         "pdf",
         "zip",
         "writerstudio",
+        "writerstudio_gcode",
         "writerstudio_invalid",
         "writerstudio_cancel",
         "cancel",
@@ -212,7 +213,10 @@ fn local_engine_lifecycle_and_abi() {
     ] {
         let fields = fields_for(mode);
         // 2026-10-15：公式经移动端同一 C ABI 进入真实 worker，不只测试直接 Rust 函数。
-        let submitted = if matches!(mode, "math" | "image" | "writerstudio") {
+        let submitted = if matches!(
+            mode,
+            "math" | "image" | "writerstudio" | "writerstudio_gcode"
+        ) {
             let input = CString::new(
                 json!({
                     "command":"submit", "data_dir":root.path(), "font_dir":font_dir,
@@ -249,6 +253,15 @@ fn local_engine_lifecycle_and_abi() {
                 assert!(stats["native_strokes"].as_u64().unwrap() > 0);
                 assert!(project.get("machine").is_none());
                 assert!(!path.with_file_name("export.partial").exists());
+            }
+            "writerstudio_gcode" => {
+                let result = simple("result", id).unwrap();
+                assert_eq!(state["task_status"], "completed", "{state}");
+                assert_eq!(result["content_type"], "text/plain; charset=utf-8");
+                let path = PathBuf::from(result["result"].as_str().unwrap());
+                assert!(path.ends_with("panache.gcode"));
+                let gcode = std::fs::read_to_string(&path).unwrap();
+                assert!(gcode.contains("G21") && gcode.contains("G0 Z3") && gcode.contains("M2"));
             }
             "writerstudio_invalid" => {
                 assert_eq!(state["task_status"], "failed", "{state}");
@@ -344,7 +357,7 @@ fn fields_for(mode: &str) -> HashMap<String, String> {
             fields.insert("preview".into(), "false".into());
             fields.insert("pdf_save".into(), (mode == "pdf").to_string());
         }
-        "writerstudio" | "writerstudio_invalid" | "writerstudio_cancel" => {
+        "writerstudio" | "writerstudio_gcode" | "writerstudio_invalid" | "writerstudio_cancel" => {
             fields.insert("preview".into(), "false".into());
             fields.insert(
                 "text".into(),
@@ -361,7 +374,16 @@ fn fields_for(mode: &str) -> HashMap<String, String> {
                 })
                 .to_string(),
             );
-            if mode == "writerstudio_invalid" {
+            if mode == "writerstudio_gcode" {
+                fields.insert(
+                    "writerstudio".into(),
+                    json!({
+                        "width_mm": 148, "pen_mm":0.35, "mode":"hybrid", "compensation":"light", "page": 1
+                    })
+                    .to_string(),
+                );
+                fields.insert("plotter_format".into(), "gcode".into());
+            } else if mode == "writerstudio_invalid" {
                 fields.insert("writerstudio".into(), r#"{"page":0,"width_mm":148}"#.into());
             } else if mode == "writerstudio_cancel" {
                 fields.insert("text".into(), "取消\n".repeat(1000));

@@ -244,12 +244,17 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 {"draft_id":"稿件 ID","revision":4,"width_mm":148,"all_pages":true,"mode":"hybrid","pen_mm":0.35,"compensation":"light","include_file":true}
 ```
 
-- `format` 默认 `wsproj`。传入 `"svg"` 可将单页导出为 `1:1` 物理毫米单线 SVG（`width`/`height` 标为 `mm`，不接受 `all_pages=true`），便于在 WriterStudio 用「插入 → SVG 矢量图」放入现有页面而不覆盖当前工程，也可直接交给 Inkscape/AxiDraw、`vpype` 等工具。
+- `format` 默认 `wsproj`。支持四类导出：
+  - `"wsproj"`：WriterStudio v1 多页/单页静态工程；
+  - `"svg"`：单页 `1:1` 物理毫米单线 SVG（`width`/`height` 标为 `mm`，不接受 `all_pages=true`），便于在 WriterStudio 用「插入 → SVG 矢量图」放入现有页面而不覆盖当前工程，也可直接交给 Inkscape/AxiDraw、`vpype` 等工具；
+  - `"json"`：开放 `panache-plotter` v1 轨迹 JSON（左上原点毫米坐标、预计算横线参考 `ruling_y_mm`、分块包围盒及逐点 `0..1` 墨迹压感采样），支持单页或整稿，便于自制 CoreXY/SCARA 写字机脚本二次开发；
+  - `"gcode"`：离线确定性 GRBL 1.1 单页 G-code（不接受 `all_pages=true`），支持默认 Z 轴（可选弹簧笔压感 `z_pressure_mm` 与起收笔渐入渐出 `taper_mm`）与 SG90 舵机（`M3 S..` + `G4 P..`），可选传入 `gcode` 参数对象。
+- `gcode` 仅在 `format="gcode"` 时可用，例如 `{"lift":{"kind":"servo","pen_up_pwm":35,"pen_down_pwm":95,"dwell_ms":120},"origin":"bottom_left","draw_feed_mm_min":1800}`。
 - `mode` 默认 `hybrid`，沿用手绘格线、导线等已有笔路，其余墨迹估算中心线。选择 `centerline` 可全部按墨迹提取中心线。
 - `pen_mm` 是实测落纸线宽，默认 0.35 毫米，范围 0.1–2 毫米。`compensation` 可选 `off`（默认）、`light` 或 `full`，只在较宽的中心线笔画旁补线。
-- 回执的 `pages` 是实际页数，`source_pages` 按工程页序列出原稿的 `section` 和 `page`。`requested_mode` 记录所选模式，没有原生笔路时 `mode` 沿用 `estimated_centerlines`。总笔路数 `strokes` 包含原生笔路 `native_strokes` 和补线 `extra_strokes`。`pen_down_mm` 为 WriterStudio 优化前的落笔总长，不含空程。
+- 回执的 `pages` 是实际页数，`source_pages` 按工程页序列出原稿的 `section` 和 `page`。`requested_mode` 记录所选模式，没有原生笔路时 `mode` 沿用 `estimated_centerlines`。总笔路数 `strokes` 包含原生笔路 `native_strokes` 和补线 `extra_strokes`。`pen_down_mm` 为 WriterStudio 优化前的落笔总长，`air_travel_mm` 为抬笔空程总长。
 
-整稿最多 200 页、60,000 条笔路、800,000 个点和 24 MiB。遇到空白页、超限或取消时不会交付残稿。可改选单页或关闭补偿后重试。导出不改稿、不登记 RSI 交付，也不连接设备。请在 WriterStudio 逐页核对纸张、标点、交点和行程，先在废纸上试写。详见[排版与实物笔宽](../../docs/writerstudio.md)。
+整稿最多 200 页、60,000 条笔路、800,000 个点和 24 MiB。遇到空白页、超限或取消时不会交付残稿。可改选单页或关闭补偿后重试。导出不改稿、不登记 RSI 交付，也不连接设备。请在 WriterStudio 或上位机逐页核对纸张、原点、行程、标点与抬落笔方向，先抬笔空程检查再在废纸上试写。详见[排版与实物笔宽](../../docs/writerstudio.md)。
 
 ### 用两个 MCP 服务验证工程交接
 

@@ -176,11 +176,14 @@ fn export(
     let partial = directory.join("export.partial");
     let mut file = fs::File::create(&partial).map_err(io_error)?;
     let (name, mime, output) = if request.params.writerstudio.is_some() {
-        (
-            "panache.wsproj",
-            "application/octet-stream",
-            Output::WriterStudio(&mut file),
-        )
+        use handwriting_core::writerstudio::PlotterFormat;
+        let (name, mime) = match request.params.plotter_format {
+            PlotterFormat::Wsproj => ("panache.wsproj", "application/octet-stream"),
+            PlotterFormat::Svg => ("panache.svg", "image/svg+xml"),
+            PlotterFormat::Json => ("panache.plotter.json", "application/json"),
+            PlotterFormat::Gcode => ("panache.gcode", "text/plain; charset=utf-8"),
+        };
+        (name, mime, Output::WriterStudio(&mut file))
     } else if request.params.pdf_save {
         ("export.pdf", "application/pdf", Output::Pdf(&mut file))
     } else {

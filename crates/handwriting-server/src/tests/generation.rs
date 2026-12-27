@@ -189,6 +189,147 @@ async fn writerstudio_negotiates_validates_and_publishes_a_repeatable_attachment
 }
 
 #[tokio::test]
+async fn plotter_formats_deliver_open_json_svg_and_offline_gcode() {
+    let (_dir, s) = setup();
+    let (status, _) = send(
+        &s,
+        "/api/generate_handwriting",
+        &[
+            ("text", "test"),
+            ("preview", "false"),
+            ("writerstudio", r#"{"width_mm":148}"#),
+            ("plotter_format", "gcode"),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let base_text = "⟦ 甲 | 乙 ; ── ; 1 | 2 ⟧\n---\n第二页 √((a)/(b))";
+    let json_id = generate(
+        &s,
+        &[
+            ("preview", "false"),
+            ("pdf_save", "false"),
+            ("text", base_text),
+            ("width", "420"),
+            ("height", "315"),
+            ("seed", "0"),
+            ("hand_drawn_tables", "true"),
+            (
+                "writerstudio",
+                r#"{"width_mm":148,"pen_mm":0.35,"mode":"hybrid"}"#,
+            ),
+            ("plotter_format", "json"),
+        ],
+    )
+    .await;
+    let resp = s
+        .router()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/generate_handwriting/task/{json_id}/result"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()["content-type"], "application/json");
+    assert_eq!(
+        header(resp.headers(), "content-disposition"),
+        Some("attachment; filename=panache.plotter.json")
+    );
+    let body = axum::body::to_bytes(resp.into_body(), 24 * 1024 * 1024)
+        .await
+        .unwrap();
+    let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["format"], "panache-plotter");
+    assert_eq!(payload["origin"], "top_left");
+    assert_eq!(payload["pages"].as_array().unwrap().len(), 2);
+    let stroke = &payload["pages"][0]["blocks"][0]["strokes"][0];
+    assert_eq!(
+        stroke["pressure"].as_array().unwrap().len(),
+        stroke["pts"].as_array().unwrap().len()
+    );
+
+    let svg_id = generate(
+        &s,
+        &[
+            ("preview", "false"),
+            ("pdf_save", "false"),
+            ("text", base_text),
+            ("width", "420"),
+            ("height", "315"),
+            ("seed", "0"),
+            ("writerstudio", r#"{"width_mm":148,"page":2}"#),
+            ("plotter_format", "svg"),
+        ],
+    )
+    .await;
+    let resp = s
+        .router()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/generate_handwriting/task/{svg_id}/result"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()["content-type"], "image/svg+xml");
+    assert_eq!(
+        header(resp.headers(), "content-disposition"),
+        Some("attachment; filename=panache.svg")
+    );
+
+    for (extra, marker) in [
+        (None, "G0 Z3"),
+        (
+            Some(r#"{"lift":{"kind":"servo","pen_up_pwm":35,"pen_down_pwm":95,"dwell_ms":120}}"#),
+            "M3 S95",
+        ),
+    ] {
+        let mut fields = vec![
+            ("preview", "false"),
+            ("pdf_save", "false"),
+            ("text", base_text),
+            ("width", "420"),
+            ("height", "315"),
+            ("seed", "0"),
+            ("writerstudio", r#"{"width_mm":148,"page":2}"#),
+            ("plotter_format", "gcode"),
+        ];
+        if let Some(cfg) = extra {
+            fields.push(("plotter_gcode", cfg));
+        }
+        let id = generate(&s, &fields).await;
+        let resp = s
+            .router()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/generate_handwriting/task/{id}/result"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()["content-type"], "text/plain; charset=utf-8");
+        assert_eq!(
+            header(resp.headers(), "content-disposition"),
+            Some("attachment; filename=panache.gcode")
+        );
+        let bytes = axum::body::to_bytes(resp.into_body(), 24 * 1024 * 1024)
+            .await
+            .unwrap();
+        let text = std::str::from_utf8(&bytes).unwrap();
+        assert!(text.contains("G21") && text.contains(marker) && text.contains("M2"));
+    }
+}
+
+#[tokio::test]
 async fn imports_selected_pdf_page() {
     let (_dir, s) = setup();
     let mut pdf = export::PdfExport::new();

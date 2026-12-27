@@ -14,9 +14,14 @@ pub(super) fn export(
     progress: impl Fn(usize),
 ) -> Result<CallToolResult> {
     ensure!(input.section != Some(0), "节号从 1 开始。");
-    if input.format == PlotterFormat::Svg && input.all_pages {
-        bail!("SVG 每次导出一页，请省略 all_pages 或改用 wsproj。");
+    if matches!(input.format, PlotterFormat::Svg | PlotterFormat::Gcode) && input.all_pages {
+        bail!("SVG 与 G-code 每次导出一页，请省略 all_pages 或改用 wsproj / json。");
     }
+    if input.gcode.is_some() && input.format != PlotterFormat::Gcode {
+        bail!("gcode 参数仅在 format=\"gcode\" 时可用。");
+    }
+    let gcode = input.gcode.unwrap_or_default();
+    gcode.validate()?;
     let (section, page) = match (input.all_pages, input.page) {
         (true, Some(_)) => bail!("all_pages=true 时请省略 page。"),
         (true, None) => (input.section, None),
@@ -43,6 +48,8 @@ pub(super) fn export(
     let (artifact, format_name) = match input.format {
         PlotterFormat::Wsproj => (Artifact::WriterStudio, "wsproj"),
         PlotterFormat::Svg => (Artifact::WriterStudioSvg, "svg"),
+        PlotterFormat::Json => (Artifact::PlotterJson, "json"),
+        PlotterFormat::Gcode => (Artifact::PlotterGcode, "gcode"),
     };
     let file = state.storage.export(
         &state.drafts,
@@ -54,6 +61,8 @@ pub(super) fn export(
             match input.format {
                 PlotterFormat::Wsproj => book.write(out, cancel)?,
                 PlotterFormat::Svg => book.write_svg(0, out, cancel)?,
+                PlotterFormat::Json => book.write_plotter_json(out, cancel)?,
+                PlotterFormat::Gcode => book.write_gcode(0, &gcode, out, cancel)?,
             }
             Ok((pages.len(), None))
         },
@@ -66,6 +75,12 @@ pub(super) fn export(
         PlotterFormat::Svg => {
             "1:1 物理毫米单线 SVG（不含底纸、字体或设备命令）。未连接设备。可在 WriterStudio 通过「插入 → SVG 矢量图」放入现有页面而不覆盖原工程，也可用于其他写字机工具；导入后请核对尺寸、起点与笔宽。"
         }
+        PlotterFormat::Json => {
+            "开放 panache-plotter v1 轨迹 JSON（左上原点毫米坐标、预计算横线参考、分块包围盒及 0..1 墨迹压感采样，不含底纸与设备命令）。未连接设备。上机前请在自制脚本或上位机中核对坐标变换、行程、笔宽与抬落笔高度。"
+        }
+        PlotterFormat::Gcode => {
+            "离线确定性 GRBL 1.1 G-code（单页，Z 轴抬笔或 SG90 舵机 PWM，不含串口操作）。未连接设备。正式落笔前请先抬笔空程核对原点、可达行程、进给速度及抬落笔方向/PWM 脉宽。"
+        }
     };
     let info = json!({
         "draft_id": draft.id, "revision": draft.revision, "section": section, "page": page,
@@ -74,6 +89,7 @@ pub(super) fn export(
         "width_mm": first.width_mm, "height_mm": first.height_mm,
         "strokes": pages.iter().map(Project::stroke_count).sum::<usize>(),
         "pen_down_mm": pages.iter().map(Project::travel_mm).sum::<f64>(),
+        "air_travel_mm": pages.iter().map(Project::air_travel_mm).sum::<f64>(),
         "native_strokes": native, "extra_strokes": pages.iter().map(Project::extra_strokes).sum::<usize>(),
         "requested_mode": options.mode,
         "mode": if native == 0 { "estimated_centerlines" } else { "hybrid" },
