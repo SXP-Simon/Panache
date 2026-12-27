@@ -83,6 +83,35 @@ async def call(client, name, **args):
     return result
 
 
+def attachment(result, home, suffix, mime):
+    path = Path(result.structuredContent["path"]).resolve(strict=True)
+    require(path.is_relative_to(home) and path.suffix == suffix and path.stat().st_size <= 524288,
+            "只可读取当前临时目录内的样稿")
+    raw = path.read_bytes()
+    resources = [item.resource for item in result.content if item.type == "resource"]
+    require(len(resources) == 1 and resources[0].mimeType == mime
+            and base64.b64decode(resources[0].blob, validate=True) == raw,
+            f"内嵌附件与本地 {suffix} 不一致")
+    return path, raw
+
+
+def check_svg(path, sheet):
+    from writerstudio.content.svg_import import import_svg
+
+    # WriterStudio moves the lower-left ink bound to (0, 0) on insertion.
+    # Permit that translation only, using the file's own physical dimensions.
+    expected = [s["pts"] for obj in sheet["objects"] for s in obj["strokes"]]
+    left = min(x for pts in expected for x, _ in pts)
+    bottom = min(y for pts in expected for _, y in pts)
+    imported = import_svg(path)
+    require(not imported.warnings and len(imported.strokes) == len(expected), "SVG 导入丢失笔路")
+    for i, (stroke, pts) in enumerate(zip(imported.strokes, expected), 1):
+        require(not stroke.closed and len(stroke.points) == len(pts) and all(
+            abs(x + left - u) < 0.001 and abs(y + bottom - v) < 0.001
+            for (x, y), (u, v) in zip(stroke.points, pts)
+        ), f"SVG 第 {i} 条笔路导入后的坐标与工程不符")
+
+
 def check_project(raw):
     # Validate with the same static-file contract as the offline replay test.
     checker = runpy.run_path(str(Path(__file__).resolve().parents[1] / "check-writerstudio.py"))
@@ -140,28 +169,25 @@ async def panache(args, work):
                                    section=section, page=1, ids=blocks, scale=scale)).structuredContent
             revision += 1
             require(adjusted["revision"] == revision, "微调版本不符")
-        result = await call(client, "export_writerstudio", **key, revision=revision, width_mm=148,
-                            all_pages=True, include_file=True, mode="hybrid", pen_mm=0.35,
-                            compensation="light")
+        options = dict(**key, revision=revision, width_mm=148, include_file=True,
+                       mode="hybrid", pen_mm=0.35, compensation="light")
+        result = await call(client, "export_writerstudio", **options, all_pages=True)
+        single = await call(client, "export_writerstudio", **options, section=2, page=1, format="svg")
     info = result.structuredContent
     require(info["draft_id"] == first["draft_id"] and info["revision"] == 5
             and info["format"] == "wsproj" and info["pages"] == 2
             and info["file_transfer"]["status"] == "included"
             and info["source_pages"] == [{"section": 1, "page": 1}, {"section": 2, "page": 1}],
             "稿件版本、分页或附件状态不符")
-    path = Path(info["path"]).resolve(strict=True)
-    require(path.is_relative_to(home) and path.suffix == ".wsproj" and path.stat().st_size <= 524288,
-            "只可读取当前临时目录内的样稿")
-    raw = path.read_bytes()
-    attachments = [item.resource for item in result.content if item.type == "resource"]
-    require(len(attachments) == 1 and attachments[0].mimeType == "application/json"
-            and base64.b64decode(attachments[0].blob, validate=True) == raw,
-            "内嵌附件与本地工程不一致")
+    path, raw = attachment(result, home, ".wsproj", "application/json")
+    svg_path, svg = attachment(single, home, ".svg", "image/svg+xml")
     sheets, rows = check_project(raw)
+    require(single.structuredContent["source_pages"] == info["source_pages"][1:], "SVG 选页有误")
+    check_svg(svg_path, sheets[1])
     require(info["mode"] == "hybrid"
             and all(sum(r[k] for r in rows) == info[k]
                     for k in ("strokes", "native_strokes", "extra_strokes")), "混合笔路统计不符")
-    return path, raw, sheets, rows
+    return path, raw, svg, sheets, rows
 
 
 def no_devices(event, args):
@@ -290,19 +316,20 @@ async def writerstudio(args, work, path, sheets, rows):
 
 
 async def run(args, work):
-    path, raw, sheets, rows = await panache(args, work)
+    path, raw, svg, sheets, rows = await panache(args, work)
     previews, pages = await writerstudio(args, work, path, sheets, rows)
     require(path.read_bytes() == raw, "原始工程发生变更")
     report = {"writerstudio": "0.4.5", "panache_transport": "stdio",
               "writerstudio_transport": "stdio + loopback", "attachment_matches_file": True,
               "static_points_match": True, "project_unchanged": True, "listener_closed": True,
-              "device_connected": False, "pages": pages}
+              "svg_points_match": True, "device_connected": False, "pages": pages}
     args.out.mkdir()
     (args.out / "sample.wsproj").write_bytes(raw)
+    (args.out / "page-2.svg").write_bytes(svg)
     for i, image in enumerate(previews, 1):
         (args.out / f"page-{i}.png").write_bytes(image)
     (args.out / "result.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print("两端 MCP 交接通过，逐点核对、版面检查和两张预览均完成，临时监听已关闭。")
+    print("两端 MCP 交接通过，工程与 SVG 已逐点核对，版面检查和两张预览均完成，临时监听已关闭。")
 
 
 if __name__ == "__main__":

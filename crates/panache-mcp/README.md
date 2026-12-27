@@ -262,7 +262,9 @@ python3 -sB scripts/tests/verify-writerstudio-mcp.py . /path/to/WriterStudio \
   target/release/panache-mcp target/writerstudio-check
 ```
 
-脚本通过标准输入输出（stdio）创建两节稿件，从版面中找出表格和坐标图，按版本微调后导出整稿。核对静态工程与附件一致，再由上游官方 MCP 桥把它交给临时 Qt 窗口。每页核对全部坐标、版面和预览。成功时写出 `sample.wsproj`、`page-1.png`、`page-2.png` 和 `result.json`。
+脚本通过标准输入输出（stdio）创建两节稿件，从版面中找出表格和坐标图，按版本微调后导出整稿和第二页 SVG。它核对两份附件与本地文件，再用 WriterStudio 的 SVG 导入器按原尺寸读回第二页。扣除插入时的原点平移后，每个点与工程坐标的偏差须小于 0.001 mm。上游官方 MCP 桥将整稿交给临时 Qt 窗口，逐页核对坐标、版面和预览。
+
+验证通过后，输出目录里有 `sample.wsproj`、`page-2.svg`、`page-1.png`、`page-2.png` 和 `result.json`。
 
 测试只监听系统分配的临时本机回环端口，使用独立配置、内存设置和离屏窗口。上游工具只允许本次样稿的打开、列页、切页、版面检查与回图。结束时关闭监听。测试不需要运行中的 WriterStudio，也不连接串口或发送设备指令。
 
