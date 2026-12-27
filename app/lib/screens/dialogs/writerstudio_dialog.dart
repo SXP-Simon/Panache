@@ -104,6 +104,9 @@ void showWriterStudioSaveNotice(
   String location, {
   bool web = kIsWeb,
   bool svg = false,
+  String? customSavedNotice,
+  String? customWebNotice,
+  bool replaceSnackBar = false,
 }) {
   final l = AppLocalizations.of(context)!;
   final messenger = ScaffoldMessenger.of(context);
@@ -111,9 +114,10 @@ void showWriterStudioSaveNotice(
       ? null
       : writerStudioDesktopPath(location, defaultTargetPlatform);
   final notice = web
-      ? (svg ? l.plotSvgDownloadRequested : l.plotDownloadRequested)
-      : (svg ? l.plotSvgSaved : l.plotSaved);
-  if (svg) messenger.removeCurrentSnackBar();
+      ? (customWebNotice ??
+            (svg ? l.plotSvgDownloadRequested : l.plotDownloadRequested))
+      : (customSavedNotice ?? (svg ? l.plotSvgSaved : l.plotSaved));
+  if (svg || replaceSnackBar) messenger.removeCurrentSnackBar();
   messenger.showSnackBar(
     SnackBar(
       content: Text(notice),
@@ -152,11 +156,18 @@ class WriterStudioDialog extends StatefulWidget {
     required this.workspace,
     required this.save,
     this.saveSvg,
+    this.saveExtra,
   });
 
   final Workspace workspace;
   final Future<String?> Function(Uint8List bytes) save;
   final Future<String?> Function(Uint8List bytes, int page)? saveSvg;
+  final Future<String?> Function(
+    Uint8List bytes,
+    String extension,
+    String fileName,
+  )?
+  saveExtra;
 
   @override
   State<WriterStudioDialog> createState() => _WriterStudioDialogState();
@@ -408,6 +419,64 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
       final drawing = preview.key.currentContext;
       if (drawing != null && drawing.mounted && location != null) {
         showWriterStudioSaveNotice(drawing, location, svg: true);
+      }
+    } catch (_) {
+      if (mounted) _error = _Notice(_l.plotSaveFailed);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _saveExtraFormat(String kind) async {
+    final saveExtra = widget.saveExtra;
+    if (_working || _saving || !_current || saveExtra == null) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final preview = _preview!;
+      final page =
+          preview.key.currentState?.currentPage ?? preview.project.pages.first;
+      final (bytes, ext, name, savedNotice, webNotice) = switch (kind) {
+        'gcode-z' => (
+          utf8.encode(page.toGcode(penMm: preview.request.penMm)),
+          'gcode',
+          'Panache-p${page.number}',
+          _l.plotGcodeSaved,
+          _l.plotGcodeDownloadRequested,
+        ),
+        'gcode-servo' => (
+          utf8.encode(page.toGcode(penMm: preview.request.penMm, servo: true)),
+          'gcode',
+          'Panache-p${page.number}-servo',
+          _l.plotGcodeSaved,
+          _l.plotGcodeDownloadRequested,
+        ),
+        _ => (
+          utf8.encode(
+            preview.project.toPlotterJson(
+              penMm: preview.request.penMm,
+              mode: preview.request.mode,
+              compensation: preview.request.compensation,
+            ),
+          ),
+          'json',
+          'Panache.plotter',
+          _l.plotJsonSaved,
+          _l.plotJsonDownloadRequested,
+        ),
+      };
+      final location = await saveExtra(bytes, ext, name);
+      final drawing = preview.key.currentContext;
+      if (drawing != null && drawing.mounted && location != null) {
+        showWriterStudioSaveNotice(
+          drawing,
+          location,
+          customSavedNotice: savedNotice,
+          customWebNotice: webNotice,
+          replaceSnackBar: true,
+        );
       }
     } catch (_) {
       if (mounted) _error = _Notice(_l.plotSaveFailed);
@@ -901,6 +970,58 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
                             : null,
                         icon: const Icon(Icons.polyline_outlined),
                         label: Text(_l.plotSaveSvg),
+                      ),
+                    ),
+                  if (_current && !settings && widget.saveExtra != null)
+                    MenuAnchor(
+                      menuChildren: [
+                        MenuItemButton(
+                          key: const ValueKey('plot-save-gcode-z'),
+                          leadingIcon: const Icon(Icons.vertical_align_center),
+                          onPressed:
+                              !_working && !_saving && _w.supportsWriterStudio
+                              ? () => unawaited(_saveExtraFormat('gcode-z'))
+                              : null,
+                          child: Text(_l.plotSaveGcodeZ),
+                        ),
+                        MenuItemButton(
+                          key: const ValueKey('plot-save-gcode-servo'),
+                          leadingIcon: const Icon(Icons.settings_input_svideo),
+                          onPressed:
+                              !_working && !_saving && _w.supportsWriterStudio
+                              ? () => unawaited(_saveExtraFormat('gcode-servo'))
+                              : null,
+                          child: Text(_l.plotSaveGcodeServo),
+                        ),
+                        MenuItemButton(
+                          key: const ValueKey('plot-save-json'),
+                          leadingIcon: const Icon(Icons.data_object_outlined),
+                          onPressed:
+                              !_working && !_saving && _w.supportsWriterStudio
+                              ? () => unawaited(_saveExtraFormat('json'))
+                              : null,
+                          child: Text(_l.plotSavePlotterJson),
+                        ),
+                      ],
+                      builder: (context, controller, _) => Tooltip(
+                        message: _l.plotMoreFormatsHint,
+                        child: OutlinedButton.icon(
+                          key: const ValueKey('plot-more-formats'),
+                          onPressed:
+                              !_working && !_saving && _w.supportsWriterStudio
+                              ? () {
+                                  if (controller.isOpen) {
+                                    controller.close();
+                                  } else {
+                                    controller.open();
+                                  }
+                                }
+                              : null,
+                          icon: const Icon(
+                            Icons.integration_instructions_outlined,
+                          ),
+                          label: Text(_l.plotMoreFormats),
+                        ),
                       ),
                     ),
                   _primary(settings),

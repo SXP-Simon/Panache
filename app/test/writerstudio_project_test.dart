@@ -278,4 +278,52 @@ void main() {
       expect(() => page.toSvg(penMm: 0), throwsArgumentError);
     },
   );
+
+  test('exports offline GRBL G-code for Z-axis and SG90 servo lift', () async {
+    final file = await WriterStudioProject.read(projectBytes(testPlot), testPlot);
+    final page = file.pages.single;
+    final zGcode = page.toGcode(penMm: 0.35);
+    expect(zGcode, contains('G21\nG90\nG0 Z3\n'));
+    expect(zGcode, contains('G0 X10 Y277\nG1 Z0 F600\n'));
+    expect(zGcode, contains('G1 X13 Y273 F1800\n'));
+    expect(zGcode, endsWith('G0 Z3\nG0 X0 Y0\nM2\n'));
+    expect(zGcode, isNot(contains('-0')));
+    expect(zGcode.split('\n').every((line) => line.length < 72), isTrue);
+
+    final servoGcode = page.toGcode(penMm: 0.35, servo: true);
+    expect(servoGcode, contains('M3 S30\nG4 P0.12\n'));
+    expect(servoGcode, contains('M3 S90\nG4 P0.12\n'));
+    expect(servoGcode, endsWith('M3 S30\nG4 P0.12\nG0 X0 Y0\nM5\nM2\n'));
+    expect(servoGcode.split('\n').every((line) => line.length < 72), isTrue);
+    expect(() => page.toGcode(penMm: 2.5), throwsArgumentError);
+  });
+
+  test('exports vendor-neutral panache-plotter v1 JSON in top-left mm', () async {
+    const spec = (
+      widthMm: 148.0,
+      penMm: 0.35,
+      mode: 'hybrid',
+      compensation: 'light',
+      page: null,
+    );
+    final file = await WriterStudioProject.read(projectBytes(spec), spec);
+    final decoded = jsonDecode(
+      file.toPlotterJson(penMm: 0.35, mode: 'hybrid', compensation: 'light'),
+    ) as Map<String, dynamic>;
+    expect(decoded['format'], 'panache-plotter');
+    expect(decoded['version'], 1);
+    expect(decoded['units'], 'mm');
+    expect(decoded['origin'], 'top_left');
+    final pages = decoded['pages'] as List;
+    expect(pages, hasLength(2));
+    final first = pages.first as Map<String, dynamic>;
+    expect(first['stats']['strokes'], 2);
+    expect(first['stats']['air_travel_mm'], 3);
+    expect(first['guide']['reference_only'], isTrue);
+    final block = (first['blocks'] as List).single as Map<String, dynamic>;
+    expect(block['bbox_mm'], [10, 20, 20, 27]);
+    final stroke = (block['strokes'] as List).first as Map<String, dynamic>;
+    expect(stroke['pts'].first, [10, 20]);
+    expect(stroke['pressure'], [0.9, 0.9]);
+  });
 }

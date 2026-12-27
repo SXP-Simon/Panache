@@ -380,6 +380,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       'json' => MimeType.json,
       'wsproj' => MimeType.other,
       'svg' => MimeType.svg,
+      'gcode' => MimeType.text,
       _ => MimeType.zip,
     },
   );
@@ -691,6 +692,8 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
           save: (bytes) => _saveLocation(bytes, 'wsproj'),
           saveSvg: (bytes, page) =>
               _saveLocation(bytes, 'svg', name: 'Panache-p$page'),
+          saveExtra: (bytes, ext, name) =>
+              _saveLocation(bytes, ext, name: name),
         ),
       );
       if (mounted && location != null) {

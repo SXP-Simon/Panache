@@ -29,6 +29,7 @@ class _PlotWorkspace extends Workspace {
   Uint8List Function(WriterStudioRequest) buildFile = projectBytes;
   Uint8List? received, saved, savedSvg;
   int? savedSvgPage;
+  final savedExtra = <(String ext, String name, Uint8List bytes)>[];
   Completer<void>? gate;
   String? failure;
   @override
@@ -152,6 +153,10 @@ Future<_PlotWorkspace> _open(
                         w.savedSvg = bytes;
                         w.savedSvgPage = page;
                         return 'Panache-p$page.svg';
+                      },
+                      saveExtra: (bytes, ext, name) async {
+                        w.savedExtra.add((ext, name, bytes));
+                        return '/tmp/$name.$ext';
                       },
                     ),
                   ),
@@ -809,6 +814,52 @@ void main() {
       await _tap(t, 'plot-refresh');
       expect(t.takeException(), isNull);
     });
+  }
+
+  for (final (size, scale) in [
+    (const Size(1270, 860), 1.0),
+    (const Size(320, 640), 1.4),
+  ]) {
+    testWidgets(
+      'more formats menu exports Z-axis G-code, servo G-code, and plotter JSON at $size / $scale',
+      (t) async {
+        final copied = _captureClipboard(t);
+        final w = await _open(t, size: size, textScale: scale);
+        final l = AppLocalizations.of(t.element(_key('plot-more-formats')))!;
+
+        await _tap(t, 'plot-more-formats');
+        await _tap(t, 'plot-save-gcode-z');
+        expect(w.savedExtra.last.$1, 'gcode');
+        expect(w.savedExtra.last.$2, 'Panache-p1');
+        expect(utf8.decode(w.savedExtra.last.$3), contains('G0 Z3'));
+        expect(find.byType(WriterStudioDialog), findsOneWidget);
+        expect(find.text(l.plotGcodeSaved), findsOneWidget);
+
+        await _tap(t, 'plot-more-formats');
+        await _tap(t, 'plot-save-gcode-servo');
+        expect(w.savedExtra.last.$1, 'gcode');
+        expect(w.savedExtra.last.$2, 'Panache-p1-servo');
+        expect(utf8.decode(w.savedExtra.last.$3), contains('M3 S90'));
+
+        await _tap(t, 'plot-more-formats');
+        await _tap(t, 'plot-save-json');
+        expect(w.savedExtra.last.$1, 'json');
+        expect(w.savedExtra.last.$2, 'Panache.plotter');
+        final decoded =
+            jsonDecode(utf8.decode(w.savedExtra.last.$3))
+                as Map<String, dynamic>;
+        expect(decoded['format'], 'panache-plotter');
+        expect(decoded['origin'], 'top_left');
+        expect(find.text(l.plotJsonSaved), findsOneWidget);
+        if (size.width >= 900) {
+          await t.tap(find.text(l.plotCopyPath));
+          await t.pumpAndSettle();
+          expect(copied, ['/tmp/Panache.plotter.json']);
+        }
+        expect(t.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    );
   }
 
   // Optional visual regression run against a real, generated .wsproj.

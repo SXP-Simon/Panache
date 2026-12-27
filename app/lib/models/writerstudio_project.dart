@@ -21,6 +21,28 @@ class WriterStudioProject {
 
   final List<WriterStudioPage> pages;
 
+  /// Export the full project as open `panache-plotter` v1 JSON with top-left
+  /// millimetre coordinates, precomputed ruling guides, and block bounds.
+  String toPlotterJson({
+    required double penMm,
+    required String mode,
+    required String compensation,
+  }) {
+    if (!penMm.isFinite || penMm < 0.1 || penMm > 2.0) {
+      throw ArgumentError.value(penMm, 'penMm', 'must be between 0.1 and 2.0');
+    }
+    return jsonEncode({
+      'format': 'panache-plotter',
+      'version': 1,
+      'units': 'mm',
+      'origin': 'top_left',
+      'pen_mm': _roundMm(penMm),
+      'mode': mode,
+      'compensation': compensation,
+      'pages': [for (final page in pages) page._toPlotterJson()],
+    });
+  }
+
   /// Decode large projects off the UI thread where isolates are available.
   static Future<WriterStudioProject> read(
     Uint8List bytes,
@@ -315,11 +337,200 @@ class WriterStudioPage {
       ..writeln('</svg>');
     return out.toString();
   }
+
+  /// Export this sheet as offline deterministic GRBL 1.1 G-code (bottom-left
+  /// origin, Z-axis lift or SG90/MG90S servo PWM, corner slowdown, < 72 chars/line).
+  String toGcode({required double penMm, bool servo = false}) {
+    if (!penMm.isFinite || penMm < 0.1 || penMm > 2.0) {
+      throw ArgumentError.value(penMm, 'penMm', 'must be between 0.1 and 2.0');
+    }
+    const drawFeed = 1800.0;
+    final out = StringBuffer()
+      ..writeln('; Panache Offline GRBL G-code')
+      ..writeln(
+        '; Page $number: ${_gcodeMm(widthMm)} x ${_gcodeMm(heightMm)} mm, pen=${_gcodeMm(penMm)} mm, origin=bottom_left',
+      )
+      ..writeln(
+        '; Lift: ${servo ? 'servo_pwm' : 'z_axis'}, strokes=${strokes.length}, pen_down=${_gcodeMm(penDownMm)} mm',
+      )
+      ..writeln('; Offline only: verify origin, pen height & travel.')
+      ..writeln('G21')
+      ..writeln('G90');
+    void writePenUp() {
+      if (servo) {
+        out
+          ..writeln('M3 S30')
+          ..writeln('G4 P0.12');
+      } else {
+        out.writeln('G0 Z3');
+      }
+    }
+
+    void writePenDown() {
+      if (servo) {
+        out
+          ..writeln('M3 S90')
+          ..writeln('G4 P0.12');
+      } else {
+        out.writeln('G1 Z0 F600');
+      }
+    }
+
+    writePenUp();
+    double? lastFeed;
+    for (final line in strokes) {
+      if (line.length < 4) continue;
+      final count = line.length ~/ 2;
+      double xAt(int i) => line[i * 2].clamp(0.0, widthMm);
+      double yAt(int i) => (heightMm - line[i * 2 + 1]).clamp(0.0, heightMm);
+      var total = 0.0;
+      for (var i = 1; i < count; i++) {
+        final dx = xAt(i) - xAt(i - 1);
+        final dy = yAt(i) - yAt(i - 1);
+        total += math.sqrt(dx * dx + dy * dy);
+      }
+      out.writeln('G0 X${_gcodeMm(xAt(0))} Y${_gcodeMm(yAt(0))}');
+      writePenDown();
+      if (!servo) lastFeed = null;
+      for (var i = 1; i < count; i++) {
+        var feed = drawFeed;
+        if (total < 1.0) {
+          feed *= 0.65;
+        } else if (i + 1 < count) {
+          final ax = xAt(i) - xAt(i - 1);
+          final ay = yAt(i) - yAt(i - 1);
+          final bx = xAt(i + 1) - xAt(i);
+          final by = yAt(i + 1) - yAt(i);
+          final la = math.sqrt(ax * ax + ay * ay);
+          final lb = math.sqrt(bx * bx + by * by);
+          if (la > 1e-5 && lb > 1e-5) {
+            final cos = ((ax * bx + ay * by) / (la * lb)).clamp(-1.0, 1.0);
+            if (cos < 0.2588) {
+              final factor = (0.45 + 0.55 * ((cos + 1.0) / 1.2588)).clamp(
+                0.45,
+                1.0,
+              );
+              feed *= factor;
+            }
+          }
+        }
+        final x = _gcodeMm(xAt(i));
+        final y = _gcodeMm(yAt(i));
+        if (lastFeed == null || (lastFeed - feed).abs() >= 1.0) {
+          out.writeln('G1 X$x Y$y F${_gcodeMm(feed)}');
+          lastFeed = feed;
+        } else {
+          out.writeln('G1 X$x Y$y');
+        }
+      }
+      writePenUp();
+    }
+    out.writeln('G0 X0 Y0');
+    if (servo) out.writeln('M5');
+    out.writeln('M2');
+    return out.toString();
+  }
+
+  Map<String, dynamic> _toPlotterJson() {
+    final groups = objectStrokeCounts.isEmpty
+        ? [strokes.length]
+        : objectStrokeCounts;
+    final single = groups.length == 1;
+    final blocks = <Map<String, dynamic>>[];
+    var offset = 0;
+    for (var k = 0; k < groups.length; k++) {
+      final count = groups[k];
+      var minX = double.infinity;
+      var minY = double.infinity;
+      var maxX = double.negativeInfinity;
+      var maxY = double.negativeInfinity;
+      final blockStrokes = <Map<String, dynamic>>[];
+      for (var i = offset; i < offset + count; i++) {
+        final line = strokes[i];
+        final pts = <List<double>>[];
+        for (var j = 0; j < line.length; j += 2) {
+          final x = _roundMm(line[j]);
+          final y = _roundMm(line[j + 1]);
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+          pts.add([x, y]);
+        }
+        final kind = switch (strokeKinds?[i]) {
+          WriterStudioStrokeKind.native => 'native',
+          WriterStudioStrokeKind.extra => 'extra',
+          _ => 'centerline',
+        };
+        blockStrokes.add({
+          'kind': kind,
+          'pts': pts,
+          'pressure': List<double>.filled(pts.length, 0.9),
+        });
+      }
+      offset += count;
+      blocks.add({
+        'id': single ? 'panache' : 'panache-${k + 1}',
+        'name': single ? 'Panache' : 'Panache ${k + 1}',
+        'bbox_mm': minX.isFinite ? [minX, minY, maxX, maxY] : [0, 0, 0, 0],
+        'strokes': blockStrokes,
+      });
+    }
+    final g = guide;
+    final rulingY = <double>[];
+    if (g != null && g.style == 'lines' && g.lineSpacing > 0) {
+      final maxY = heightMm - g.bottomMargin + 1e-6;
+      for (var y = g.topMargin; y <= maxY && rulingY.length < 2000; y += g.lineSpacing) {
+        rulingY.add(_roundMm(y));
+      }
+    }
+    final native = nativeStrokes ?? 0;
+    final extra = extraStrokes ?? 0;
+    final centerline = math.max(0, strokes.length - native - extra);
+    return {
+      'page': number,
+      'width_mm': _roundMm(widthMm),
+      'height_mm': _roundMm(heightMm),
+      if (presetName != null) 'preset_name': presetName,
+      'guide': {
+        'style': g?.style ?? 'none',
+        'line_spacing_mm': _roundMm(g?.lineSpacing ?? 0),
+        'top_margin_mm': _roundMm(g?.topMargin ?? 0),
+        'bottom_margin_mm': _roundMm(g?.bottomMargin ?? 0),
+        'left_margin_mm': _roundMm(g?.leftMargin ?? 0),
+        'right_margin_mm': _roundMm(g?.rightMargin ?? 0),
+        'ruling_y_mm': rulingY,
+        'reference_only': true,
+      },
+      'stats': {
+        'strokes': strokes.length,
+        'native_strokes': native,
+        'centerline_strokes': centerline,
+        'extra_strokes': extra,
+        'pen_down_mm': _roundMm(penDownMm),
+        'air_travel_mm': _roundMm(penUpMm),
+      },
+      'blocks': blocks,
+    };
+  }
+}
+
+double _roundMm(double value) {
+  final rounded = (value * 10000).roundToDouble() / 10000;
+  return rounded == 0 ? 0.0 : rounded;
+}
+
+String _gcodeMm(double value) {
+  final rounded = (value * 1000).roundToDouble() / 1000;
+  final clean = rounded == 0 ? 0.0 : rounded;
+  if ((clean - clean.roundToDouble()).abs() < 1e-9) {
+    return '${clean.round()}';
+  }
+  return clean.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
 }
 
 String _svgMm(double value) {
-  final rounded = (value * 10000).roundToDouble() / 10000;
-  final clean = rounded == 0 ? 0.0 : rounded;
+  final clean = _roundMm(value);
   if ((clean - clean.roundToDouble()).abs() < 1e-9) {
     return '${clean.round()}';
   }
