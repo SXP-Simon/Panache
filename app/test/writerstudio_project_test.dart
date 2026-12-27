@@ -348,4 +348,108 @@ void main() {
     expect(stroke['pts'].first, [10, 20]);
     expect(stroke['pressure'], [0.9, 0.9]);
   });
+
+  test('builds 4-block calibrationBytes matching Rust invariants across sizes', () async {
+    for (final (w, h, preset) in [
+      (148.0, 210.0, 'A5'),
+      (80.0, 80.0, null),
+      (100.0, 148.0, '明信片 100×148'),
+    ]) {
+      final bytes = WriterStudioProject.calibrationBytes(
+        widthMm: w,
+        heightMm: h,
+        penMm: 0.35,
+      );
+      final req = (
+        widthMm: w,
+        penMm: 0.35,
+        mode: 'hybrid',
+        compensation: 'off',
+        page: 1,
+      );
+      final proj = await WriterStudioProject.read(bytes, req);
+      final page = proj.pages.single;
+      expect(page.objectStrokeCounts, hasLength(4));
+      expect(page.nativeStrokes, page.strokes.length);
+      expect(page.presetName, preset);
+      expect(page.guide?.style, 'none');
+
+      var offset = 0;
+      final bands = <(double, double)>[];
+      for (final count in page.objectStrokeCounts) {
+        var minY = double.infinity;
+        var maxY = double.negativeInfinity;
+        for (final line in page.strokes.sublist(offset, offset + count)) {
+          for (var i = 0; i + 1 < line.length; i += 2) {
+            expect(line[i], inInclusiveRange(0.0, w));
+            expect(line[i + 1], inInclusiveRange(0.0, h));
+            if (line[i + 1] < minY) minY = line[i + 1];
+            if (line[i + 1] > maxY) maxY = line[i + 1];
+          }
+        }
+        bands.add((minY, maxY));
+        offset += count;
+      }
+      // Top-left Y increases downward across the 4 strictly disjoint bands.
+      for (var i = 1; i < bands.length; i++) {
+        expect(bands[i - 1].$2, lessThan(bands[i].$1));
+      }
+    }
+    expect(
+      () => WriterStudioProject.calibrationBytes(widthMm: 50, heightMm: 100, penMm: 0.35),
+      throwsArgumentError,
+    );
+  });
+
+  test('mergeGapMm chains micro-gaps in Dart G-code and HP-GL while keeping 0 byte-identical', () async {
+    final bytes = projectBytes(
+      testPlot,
+      change: (root) {
+        final obj = (root['doc']['objects'] as List).single as Map<String, dynamic>;
+        obj['strokes'] = [
+          {
+            'closed': false,
+            'pts': [
+              [10, 20],
+              [20, 20],
+            ],
+          },
+          {
+            'closed': false,
+            'pts': [
+              [20.15, 20],
+              [20.15, 10],
+            ],
+          },
+        ];
+        root['metadata']['panache']['pages'] = [
+          <String, dynamic>{
+            'page': 1,
+            'strokes': 2,
+            'native_strokes': 0,
+            'extra_strokes': 0,
+            'pen_down_mm': 20.0,
+            'stroke_kinds': 'CC',
+          },
+        ];
+      },
+    );
+    final page = (await WriterStudioProject.read(bytes, testPlot)).pages.single;
+    final baseG = page.toGcode(penMm: 0.35);
+    expect(page.toGcode(penMm: 0.35, mergeGapMm: 0), baseG);
+    final mergedG = page.toGcode(penMm: 0.35, mergeGapMm: 0.2);
+    expect('G0 Z3\n'.allMatches(mergedG).length, lessThan('G0 Z3\n'.allMatches(baseG).length));
+    expect(page.estimatedSeconds(mergeGapMm: 0.2), lessThan(page.estimatedSeconds()));
+    expect(mergedG.split('\n').every((l) => l.length < 72), isTrue);
+
+    final baseH = page.toHpgl(penMm: 0.35);
+    final mergedH = page.toHpgl(penMm: 0.35, mergeGapMm: 0.2);
+    expect('PU'.allMatches(mergedH).length, lessThan('PU'.allMatches(baseH).length));
+    expect(
+      mergedH.split('\n').where((l) => l.isNotEmpty).every((l) => l.length < 72 && l.endsWith(';')),
+      isTrue,
+    );
+    expect(() => page.toGcode(penMm: 0.35, mergeGapMm: 1.5), throwsArgumentError);
+    expect(() => page.toHpgl(penMm: 0.35, mergeGapMm: -0.1), throwsArgumentError);
+  });
 }

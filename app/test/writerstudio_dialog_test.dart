@@ -880,6 +880,42 @@ void main() {
     );
   }
 
+  for (final (size, scale) in [
+    (const Size(1270, 860), 1.0),
+    (const Size(320, 640), 1.4),
+  ]) {
+    testWidgets(
+      'loads 4-block calibration sheet, exports offline G-code/HP-GL, and returns to manuscript at $size / $scale',
+      (t) async {
+        final w = await _open(t, size: size, textScale: scale);
+        final narrow = size.width < 900 || scale * 16 > 22;
+        if (narrow) await _tap(t, 'plot-open-settings');
+        await t.ensureVisible(_key('plot-load-calibration'));
+        await _tap(t, 'plot-load-calibration');
+        await t.pumpAndSettle();
+        expect(_key('plot-canvas'), findsOneWidget);
+
+        await _tap(t, 'plot-more-formats');
+        await _tap(t, 'plot-save-hpgl');
+        expect(w.savedExtra.last.$1, 'hpgl');
+        expect(utf8.decode(w.savedExtra.last.$3), startsWith('IN;\nSP1;\n'));
+
+        await _tap(t, 'plot-more-formats');
+        await _tap(t, 'plot-save-gcode-z');
+        expect(w.savedExtra.last.$1, 'gcode');
+        expect(utf8.decode(w.savedExtra.last.$3), contains('G0 Z3'));
+
+        if (narrow) await _tap(t, 'plot-open-settings');
+        await t.ensureVisible(_key('plot-back-to-manuscript'));
+        await _tap(t, 'plot-back-to-manuscript');
+        await t.pumpAndSettle();
+        expect(_key('plot-canvas'), findsOneWidget);
+        expect(t.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    );
+  }
+
   // Optional visual regression run against a real, generated .wsproj.
   final input = Platform.environment['PANACHE_WRITERSTUDIO_PROJECT'];
   final gallery = Platform.environment['PANACHE_WRITERSTUDIO_GALLERY'];

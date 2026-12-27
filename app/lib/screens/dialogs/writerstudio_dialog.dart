@@ -196,6 +196,7 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
     WriterStudioProject project,
     GlobalKey<WriterStudioPreviewState> key,
     WriterStudioInspection? inspection,
+    bool calibration,
   })?
   _preview;
 
@@ -374,10 +375,99 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
           project: project,
           key: GlobalKey<WriterStudioPreviewState>(),
           inspection: inspection,
+          calibration: false,
         );
       }
     } on FormatException {
       if (mounted) _error = _Notice(_l.plotInvalid, help: _l.plotInvalidHelp);
+    } catch (_) {
+      if (mounted) _error = _Notice(_l.plotFailed, help: _l.plotFailedHelp);
+    } finally {
+      if (mounted) setState(() => _generating = false);
+    }
+  }
+
+  Future<void> _loadCalibration() async {
+    if (_working || _saving || !_w.supportsWriterStudio) return;
+    final width = _millimetres(_width, 10, 1000);
+    final pen = _millimetres(_pen, .1, 2);
+    if (width == null || pen == null) {
+      setState(
+        () => _error = _Notice(
+          _l.plotCalibrationSizeError,
+          help: _l.plotSizeFix,
+          icon: Icons.straighten,
+          correction: _Correction.width,
+        ),
+      );
+      return;
+    }
+    final previousPage = _preview?.project.pages.firstOrNull;
+    final aspect = previousPage != null && previousPage.widthMm > 0
+        ? previousPage.heightMm / previousPage.widthMm
+        : 297.0 / 210.0;
+    final height = (width * aspect * 10000).roundToDouble() / 10000;
+    if (width < 80 || height < 80 || height > 1000) {
+      setState(
+        () => _error = _Notice(
+          _l.plotCalibrationSizeError,
+          help: _l.plotSizeFix,
+          icon: Icons.straighten,
+          correction: _Correction.width,
+        ),
+      );
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    final pageNumber = _pageNumber ?? (_w.page + 1).clamp(1, _maxPage);
+    final request = (
+      widthMm: width,
+      penMm: pen,
+      page: pageNumber,
+      mode: _mode,
+      compensation: _compensation,
+    );
+    setState(() {
+      _all = false;
+      _page.text = '$pageNumber';
+      _generating = true;
+      _settingsOpen = false;
+      _error = null;
+    });
+    try {
+      final bytes = WriterStudioProject.calibrationBytes(
+        widthMm: width,
+        heightMm: height,
+        penMm: pen,
+        mode: _mode,
+        compensation: _compensation,
+        page: pageNumber,
+      );
+      final project = await WriterStudioProject.read(
+        bytes,
+        request,
+        maxPages: _maxPage,
+      );
+      if (!mounted) return;
+      _preview = (
+        request: request,
+        revision: _w.writerStudioRevision,
+        text: _w.text,
+        bytes: bytes,
+        project: project,
+        key: GlobalKey<WriterStudioPreviewState>(),
+        inspection: null,
+        calibration: true,
+      );
+    } on ArgumentError {
+      if (mounted) {
+        _error = _Notice(
+          _l.plotCalibrationSizeError,
+          help: _l.plotSizeFix,
+          icon: Icons.straighten,
+          correction: _Correction.width,
+        );
+      }
     } catch (_) {
       if (mounted) _error = _Notice(_l.plotFailed, help: _l.plotFailedHelp);
     } finally {
@@ -665,6 +755,29 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
             'full' => _l.plotFullHelp,
             _ => _l.plotOffHelp,
           }),
+          const SizedBox(height: 16),
+          heading(Icons.straighten_outlined, _l.plotCalibration),
+          SizedBox(
+            width: double.infinity,
+            child: _preview?.calibration == true && _current
+                ? OutlinedButton.icon(
+                    key: const ValueKey('plot-back-to-manuscript'),
+                    onPressed: !_working && !_saving && _w.generation.available
+                        ? () => unawaited(_generate())
+                        : null,
+                    icon: const Icon(Icons.article_outlined),
+                    label: Text(_l.plotBackToManuscript),
+                  )
+                : OutlinedButton.icon(
+                    key: const ValueKey('plot-load-calibration'),
+                    onPressed: !_working && !_saving && _w.supportsWriterStudio
+                        ? () => unawaited(_loadCalibration())
+                        : null,
+                    icon: const Icon(Icons.straighten_outlined),
+                    label: Text(_l.plotLoadCalibration),
+                  ),
+          ),
+          help(_l.plotCalibrationHelp),
         ],
       ),
     );

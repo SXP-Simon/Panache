@@ -7,7 +7,7 @@
 - 单线 SVG 导出支持按需选择 AxiDraw / `vpype` 兼容的 Inkscape 分层（按笔色 `by_color` 或按笔路来源 `by_kind`），默认仍保持 `Blocks` 分块。
 - 写字机支持加载 SVG 1.1 单线字体（Hershey / EMS `<font>`），在核心、HTTP 服务、移动端桥接与 MCP 直出 100% 原生单线笔路，跳过骨架化，并与内置中文字库及手写数学符号自动混排。
 - 写字机笔路新增追踪后几何去毛刺、T 型与锐角缩颈交点直行保护、小圆环自适应抽稀、轴对齐「口/囗」类方框三笔拆解、倾斜竖画/交点捺画/横折/竖折/竖钩逆向矫正，矫正右→左的扛肩横、提画与顺时针闭环方向（保留单调收锋的平撇与提画），在混合模式将错字划消线保留为原生单线，将粗细补偿副笔紧随主笔成组并保持单色稿 `ink_depth_sigma` 墨色归并，并用自适应行带、字元部首层级与「先横后竖」交叉惩罚取代固定 9 mm 分行，减少跨字往返空程。
-- 新增 `handwriting-core` 的 `diy_plotter_kit`、`scara_multipen_demo` 与 `plotter_calibration_sheet` 示例，便于自制写字机与 SCARA 开发者一次导出整套离线样张与四分区硬件标定页。
+- 新增 `handwriting-core` 的 `diy_plotter_kit`、`scara_multipen_demo` 与 `plotter_calibration_sheet` 示例，并在渲染引擎（`plotter_calibration=true`）、MCP `export_writerstudio(calibration=true)` 与 Flutter 工作台「硬件标定 → 载入标定样张」打通四分区纯矢量硬件标定页五格式离线导出；工作台 `toGcode` / `toHpgl` 同步支持 `mergeGapMm` 微间隙接笔。
 - 试写前可以按实际纸宽和笔宽预览，放大检查小字、交点和抬笔路线。中文、英文或数字单独调细后，导出时更不容易漏笔。
 - 表格、分数线和电路图优先沿原来的线条走笔。在 WriterStudio 中可以分块移动或隐藏内容，纸张辅助线不会被画出来。
 - 使用 MCP 的 AI 客户端也能按指定版本导出一页、一节或整份手稿。

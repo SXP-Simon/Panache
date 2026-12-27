@@ -32,7 +32,7 @@
 cargo run --locked -p handwriting-core --example diy_plotter_kit -- target/diy-demo
 ```
 
-运行下面的命令可生成纯矢量四分区离线硬件标定样张（`calibration.wsproj`、`calibration.svg`、`calibration.plotter.json`、`calibration-z.gcode`、`calibration.hpgl`），涵盖对角基准点 `A/B` 与正交毫米标尺、笔宽重叠量规（`0.15–0.50 mm`）、抬落笔与 `dot_dwell_ms` 短点阶梯（`4.0–0.05 mm`）以及 11 点逆时针圆/尖角/三笔「口」回差检测块，并保证四块纵向包围盒互不重叠：
+运行下面的命令可生成纯矢量四分区离线硬件标定样张（`calibration.wsproj`、`calibration.svg`、`calibration.plotter.json`、`calibration-z.gcode`、`calibration.hpgl`），涵盖对角基准点 `A/B` 与正交毫米标尺、笔宽重叠量规（`0.15–0.50 mm`）、抬落笔与 `dot_dwell_ms` 短点阶梯（`4.0–0.05 mm`）以及 11 点逆时针圆/尖角/三笔「口」回差检测块，并保证四块纵向包围盒互不重叠；同一标定页也已通过引擎参数 `plotter_calibration=true`、MCP `export_writerstudio(calibration=true, calibration_height_mm=...)` 及 Flutter 工作台「硬件标定 → 载入标定样张」打通五格式直出（工作台 `toGcode`/`toHpgl` 同步支持 `mergeGapMm`）：
 
 ```sh
 cargo run --locked -p handwriting-core --example plotter_calibration_sheet -- target/cal-demo 148 210 0.35

@@ -43,6 +43,315 @@ class WriterStudioProject {
     });
   }
 
+  /// Build a deterministic 4-block pure-vector hardware calibration sheet as
+  /// WriterStudio v1 `.wsproj` UTF-8 bytes matching Rust `calibration.rs`.
+  static Uint8List calibrationBytes({
+    required double widthMm,
+    required double heightMm,
+    required double penMm,
+    String mode = 'hybrid',
+    String compensation = 'off',
+    int page = 1,
+  }) {
+    if (!widthMm.isFinite || widthMm < 80 || widthMm > 1000) {
+      throw ArgumentError.value(widthMm, 'widthMm', 'must be between 80 and 1000');
+    }
+    if (!heightMm.isFinite || heightMm < 80 || heightMm > 1000) {
+      throw ArgumentError.value(heightMm, 'heightMm', 'must be between 80 and 1000');
+    }
+    if (!penMm.isFinite || penMm < 0.1 || penMm > 2.0) {
+      throw ArgumentError.value(penMm, 'penMm', 'must be between 0.1 and 2.0');
+    }
+    final w = _roundMm(widthMm);
+    final h = _roundMm(heightMm);
+    final margin = (math.min(w, h) * 0.08).clamp(8.0, 15.0);
+    final usableW = w - 2.0 * margin;
+    final usableH = h - 2.0 * margin;
+    final top = h - margin;
+    final bot = margin;
+    final arm = (usableH * 0.025).clamp(2.2, 3.8);
+    var totalStrokes = 0;
+    var penDownMm = 0.0;
+
+    List<Map<String, dynamic>> makeBlock(void Function(void Function(List<List<double>>) add) build) {
+      final list = <Map<String, dynamic>>[];
+      void add(List<List<double>> raw) {
+        if (raw.length < 2) return;
+        final pts = [
+          for (final p in raw) [_roundMm(p[0]), _roundMm(p[1])],
+        ];
+        for (var i = 1; i < pts.length; i++) {
+          final dx = pts[i][0] - pts[i - 1][0];
+          final dy = pts[i][1] - pts[i - 1][1];
+          penDownMm += math.sqrt(dx * dx + dy * dy);
+        }
+        totalStrokes++;
+        list.add({'pts': pts, 'closed': false});
+      }
+      build(add);
+      return list;
+    }
+
+    void crosshair(void Function(List<List<double>>) add, double cx, double cy) {
+      add([
+        [cx - arm, cy],
+        [cx + arm, cy],
+      ]);
+      add([
+        [cx, cy - arm],
+        [cx, cy + arm],
+      ]);
+    }
+
+    final blocks = <List<Map<String, dynamic>>>[
+      // Block 1: fiducial A + orthogonal 5 / 10 mm scale ruler.
+      makeBlock((add) {
+        final ax = margin;
+        final ay = top;
+        crosshair(add, ax, ay);
+        final ruleX0 = math.min(ax + arm + 3.0, w - margin - 10.0);
+        final ruleX1 = w - margin;
+        final ruleY = top - arm * 0.2;
+        add([
+          [ruleX0, ruleY],
+          [ruleX1, ruleY],
+        ]);
+        final spanX = math.max(0.0, ruleX1 - ruleX0);
+        var step = 0.0;
+        var tick = 0;
+        while (step <= spanX + 1e-6) {
+          final tx = ruleX0 + math.min(step, spanX);
+          final len = tick.isEven
+              ? (usableH * 0.032).clamp(2.5, 5.5)
+              : (usableH * 0.018).clamp(1.4, 3.2);
+          add([
+            [tx, ruleY],
+            [tx, ruleY - len],
+          ]);
+          step += 5.0;
+          tick++;
+        }
+        final vruleY0 = top - arm - 3.0;
+        final vruleY1 = math.max(top - usableH * 0.17, vruleY0 - 20.0);
+        add([
+          [ax, vruleY0],
+          [ax, vruleY1],
+        ]);
+        final spanY = math.max(0.0, vruleY0 - vruleY1);
+        var ystep = 0.0;
+        var vtick = 0;
+        while (ystep <= spanY + 1e-6) {
+          final ty = vruleY0 - math.min(ystep, spanY);
+          final len = vtick.isEven ? 4.5 : 2.5;
+          add([
+            [ax, ty],
+            [ax + len, ty],
+          ]);
+          ystep += 5.0;
+          vtick++;
+        }
+      }),
+      // Block 2: nib overlap gauge (0.15..0.50 mm parallel H & V pairs).
+      makeBlock((add) {
+        const gaps = [0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.50];
+        final b2Top = top - usableH * 0.25;
+        final b2Bot = top - usableH * 0.44;
+        final b2H = b2Top - b2Bot;
+        final hLen = (usableW * 0.40).clamp(14.0, 26.0);
+        final hX0 = margin + 4.0;
+        for (var i = 0; i < gaps.length; i++) {
+          final yc = b2Top - (i / (gaps.length - 1)) * b2H;
+          final g = gaps[i] * 0.5;
+          add([
+            [hX0, yc + g],
+            [hX0 + hLen, yc + g],
+          ]);
+          add([
+            [hX0, yc - g],
+            [hX0 + hLen, yc - g],
+          ]);
+        }
+        final vX0 = margin + usableW * 0.56;
+        final vSpan = usableW * 0.40;
+        for (var i = 0; i < gaps.length; i++) {
+          final xc = vX0 + (i / (gaps.length - 1)) * vSpan;
+          final g = gaps[i] * 0.5;
+          add([
+            [xc - g, b2Top],
+            [xc - g, b2Bot],
+          ]);
+          add([
+            [xc + g, b2Top],
+            [xc + g, b2Bot],
+          ]);
+        }
+      }),
+      // Block 3: lift timing & dot_dwell_ms ladder (4.0..0.05 mm marks).
+      makeBlock((add) {
+        const marks = [4.0, 2.0, 1.0, 0.45, 0.20, 0.05];
+        const cols = 5;
+        final b3Top = top - usableH * 0.51;
+        final b3Bot = top - usableH * 0.70;
+        final b3H = b3Top - b3Bot;
+        final colStep = usableW / cols;
+        for (var row = 0; row < marks.length; row++) {
+          final y = b3Top - (row / (marks.length - 1)) * b3H;
+          final half = marks[row] * 0.5;
+          for (var col = 0; col < cols; col++) {
+            final xc = margin + (col + 0.5) * colStep;
+            add([
+              [xc - half, y],
+              [xc + half, y],
+            ]);
+          }
+        }
+      }),
+      // Block 4: CCW 11-o'clock circles, chevrons, 3-stroke `口`, and fiducial B.
+      makeBlock((add) {
+        final b4Top = top - usableH * 0.78;
+        final b4Bot = bot;
+        final b4H = b4Top - b4Bot;
+        final b4Mid = 0.5 * (b4Top + b4Bot);
+        final maxR = math.min(b4H * 0.34, usableW * 0.055).clamp(1.2, 4.0);
+        final radii = [
+          math.min(1.0, maxR * 0.25),
+          math.min(2.0, maxR * 0.55),
+          maxR,
+        ];
+        final circleGap = usableW * 0.025;
+        var cx = margin + usableW * 0.02;
+        const start = 2.0 * math.pi / 3.0;
+        const segs = 24;
+        for (final r in radii) {
+          cx += r;
+          add([
+            for (var i = 0; i <= segs; i++)
+              [
+                cx + r * math.cos(start + 2.0 * math.pi * i / segs),
+                b4Mid + r * math.sin(start + 2.0 * math.pi * i / segs),
+              ],
+          ]);
+          cx += r + circleGap;
+        }
+        final leg = math.min(b4H * 0.62, usableW * 0.075).clamp(3.6, 11.0);
+        const angles = [90.0, 60.0, 30.0];
+        for (var k = 0; k < angles.length; k++) {
+          final apexX = margin + usableW * (0.42 + k * 0.12);
+          final apexY = b4Mid - leg * 0.42;
+          final half = (angles[k] * 0.5) * math.pi / 180.0;
+          add([
+            [apexX - leg * math.sin(half), apexY + leg * math.cos(half)],
+            [apexX, apexY],
+            [apexX + leg * math.sin(half), apexY + leg * math.cos(half)],
+          ]);
+        }
+        final sq = math.min(b4H * 0.45, usableW * 0.09).clamp(3.2, 5.5);
+        final sx = margin + usableW * 0.74;
+        final sy = b4Mid - sq * 0.5;
+        add([
+          [sx, sy + sq],
+          [sx, sy],
+        ]);
+        add([
+          [sx, sy + sq],
+          [sx + sq, sy + sq],
+          [sx + sq, sy],
+        ]);
+        add([
+          [sx, sy],
+          [sx + sq, sy],
+        ]);
+        crosshair(add, w - margin, bot);
+      }),
+    ];
+
+    final pageMap = <String, dynamic>{
+      'width': w,
+      'height': h,
+      'margin': 0,
+      'guide': {
+        'style': 'none',
+        'grid_x': 10.0,
+        'grid_y': 10.0,
+        'line_spacing': 8.0,
+        'double_gap': 2.0,
+        'top_margin': 20.0,
+        'bottom_margin': 15.0,
+        'left_margin': 10.0,
+        'right_margin': 10.0,
+        'baseline_offset': 0.0,
+        'line_width': 1.2,
+        'color': '',
+        'rotation': 0,
+      },
+    };
+    const presets = [
+      ('A0', 841.0, 1189.0),
+      ('A1', 594.0, 841.0),
+      ('A2', 420.0, 594.0),
+      ('A3', 297.0, 420.0),
+      ('A4', 210.0, 297.0),
+      ('A5', 148.0, 210.0),
+      ('A6', 105.0, 148.0),
+      ('B0', 1000.0, 1414.0),
+      ('B1', 707.0, 1000.0),
+      ('B2', 500.0, 707.0),
+      ('B3', 353.0, 500.0),
+      ('B4', 250.0, 353.0),
+      ('B5', 176.0, 250.0),
+      ('Letter', 215.9, 279.4),
+      ('Legal', 215.9, 355.6),
+      ('Tabloid', 279.4, 431.8),
+      ('照片 4×6 英寸', 101.6, 152.4),
+      ('明信片 100×148', 100.0, 148.0),
+      ('正方形 200', 200.0, 200.0),
+    ];
+    for (final (name, pw, ph) in presets) {
+      if (((w - pw).abs() <= 0.15 && (h - ph).abs() <= 0.15) ||
+          ((w - ph).abs() <= 0.15 && (h - pw).abs() <= 0.15)) {
+        pageMap['preset_name'] = name;
+        break;
+      }
+    }
+
+    final doc = {
+      'format': 'writerstudio-project',
+      'version': 1,
+      'doc': {
+        'page': pageMap,
+        'objects': [
+          for (var i = 0; i < blocks.length; i++)
+            {
+              'name': 'Panache ${i + 1}',
+              'source': {'kind': 'static', 'data': <String, dynamic>{}},
+              'strokes': blocks[i],
+              'transform': [1, 0, 0, 1, 0, 0],
+              'visible': true,
+              'locked': false,
+            },
+        ],
+      },
+      'metadata': {
+        'panache': {
+          'pen_mm': _roundMm(penMm),
+          'mode': mode,
+          'compensation': compensation,
+          'pages': [
+            {
+              'page': page,
+              'strokes': totalStrokes,
+              'native_strokes': totalStrokes,
+              'extra_strokes': 0,
+              'pen_down_mm': _roundMm(penDownMm),
+              'stroke_kinds': 'N' * totalStrokes,
+            },
+          ],
+        },
+      },
+    };
+    return Uint8List.fromList(utf8.encode(jsonEncode(doc)));
+  }
+
   /// Decode large projects off the UI thread where isolates are available.
   static Future<WriterStudioProject> read(
     Uint8List bytes,
@@ -360,7 +669,10 @@ class WriterStudioPage {
 
   /// Estimate total plotting duration in seconds under a trapezoidal velocity
   /// profile matching Rust `Project::estimate_duration_seconds`.
-  double estimatedSeconds({bool servo = false}) {
+  double estimatedSeconds({bool servo = false, double mergeGapMm = 0}) {
+    if (!mergeGapMm.isFinite || mergeGapMm < 0 || mergeGapMm > 1.0) {
+      throw ArgumentError.value(mergeGapMm, 'mergeGapMm', 'must be between 0 and 1.0');
+    }
     const drawFeed = 1800.0;
     const travelFeed = 3000.0;
     const accel = 500.0;
@@ -368,6 +680,7 @@ class WriterStudioPage {
     var totalS = 0.0;
     var cx = 0.0;
     var cy = 0.0;
+    var hasPrev = false;
     for (final line in strokes) {
       if (line.length < 4) continue;
       final count = line.length ~/ 2;
@@ -375,11 +688,13 @@ class WriterStudioPage {
       double yAt(int i) => (heightMm - line[i * 2 + 1]).clamp(0.0, heightMm);
       final sx = xAt(0);
       final sy = yAt(0);
-      totalS += _segDuration(
-        math.sqrt((sx - cx) * (sx - cx) + (sy - cy) * (sy - cy)),
-        travelFeed,
-        accel,
-      ) + liftS;
+      final gap = math.sqrt((sx - cx) * (sx - cx) + (sy - cy) * (sy - cy));
+      final chained = mergeGapMm > 0 && hasPrev && gap <= mergeGapMm;
+      if (chained) {
+        totalS += _segDuration(gap, drawFeed, accel);
+      } else {
+        totalS += _segDuration(gap, travelFeed, accel) + liftS;
+      }
       var len = 0.0;
       for (var i = 1; i < count; i++) {
         final dx = xAt(i) - xAt(i - 1);
@@ -409,6 +724,7 @@ class WriterStudioPage {
       }
       cx = xAt(count - 1);
       cy = yAt(count - 1);
+      hasPrev = true;
     }
     return totalS + _segDuration(math.sqrt(cx * cx + cy * cy), travelFeed, accel);
   }
@@ -458,9 +774,16 @@ class WriterStudioPage {
 
   /// Export this sheet as offline deterministic GRBL 1.1 G-code (bottom-left
   /// origin, Z-axis lift or SG90/MG90S servo PWM, corner slowdown, < 72 chars/line).
-  String toGcode({required double penMm, bool servo = false}) {
+  String toGcode({
+    required double penMm,
+    bool servo = false,
+    double mergeGapMm = 0,
+  }) {
     if (!penMm.isFinite || penMm < 0.1 || penMm > 2.0) {
       throw ArgumentError.value(penMm, 'penMm', 'must be between 0.1 and 2.0');
+    }
+    if (!mergeGapMm.isFinite || mergeGapMm < 0 || mergeGapMm > 1.0) {
+      throw ArgumentError.value(mergeGapMm, 'mergeGapMm', 'must be between 0 and 1.0');
     }
     const drawFeed = 1800.0;
     final top = inkBboxMm ?? const [0.0, 0.0, 0.0, 0.0];
@@ -468,7 +791,7 @@ class WriterStudioPage {
     final bx1 = top[2].clamp(0.0, widthMm);
     final by0 = (heightMm - top[3]).clamp(0.0, heightMm);
     final by1 = (heightMm - top[1]).clamp(0.0, heightMm);
-    final estSecs = estimatedSeconds(servo: servo);
+    final estSecs = estimatedSeconds(servo: servo, mergeGapMm: mergeGapMm);
     final out = StringBuffer()
       ..writeln('; Panache Offline GRBL G-code')
       ..writeln(
@@ -507,22 +830,56 @@ class WriterStudioPage {
       }
     }
 
+    final active = [for (final line in strokes) if (line.length >= 4) line];
+    double xOf(Float64List line, int i) => line[i * 2].clamp(0.0, widthMm);
+    double yOf(Float64List line, int i) => (heightMm - line[i * 2 + 1]).clamp(0.0, heightMm);
+    final chainedPrev = List<bool>.generate(active.length, (k) {
+      if (mergeGapMm <= 0 || k == 0) return false;
+      final prev = active[k - 1];
+      final cur = active[k];
+      final pi = (prev.length ~/ 2) - 1;
+      final dx = xOf(cur, 0) - xOf(prev, pi);
+      final dy = yOf(cur, 0) - yOf(prev, pi);
+      return math.sqrt(dx * dx + dy * dy) <= mergeGapMm;
+    });
+
     writePenUp();
     double? lastFeed;
-    for (final line in strokes) {
-      if (line.length < 4) continue;
+    double? prevEndX;
+    double? prevEndY;
+    for (var k = 0; k < active.length; k++) {
+      final line = active[k];
       final count = line.length ~/ 2;
-      double xAt(int i) => line[i * 2].clamp(0.0, widthMm);
-      double yAt(int i) => (heightMm - line[i * 2 + 1]).clamp(0.0, heightMm);
+      final fromPrev = chainedPrev[k];
+      final toNext = k + 1 < active.length && chainedPrev[k + 1];
+      double xAt(int i) => xOf(line, i);
+      double yAt(int i) => yOf(line, i);
       var total = 0.0;
       for (var i = 1; i < count; i++) {
         final dx = xAt(i) - xAt(i - 1);
         final dy = yAt(i) - yAt(i - 1);
         total += math.sqrt(dx * dx + dy * dy);
       }
-      out.writeln('G0 X${_gcodeMm(xAt(0))} Y${_gcodeMm(yAt(0))}');
-      writePenDown();
-      if (!servo) lastFeed = null;
+      if (fromPrev && prevEndX != null && prevEndY != null) {
+        final gap = math.sqrt(
+          (xAt(0) - prevEndX) * (xAt(0) - prevEndX) +
+              (yAt(0) - prevEndY) * (yAt(0) - prevEndY),
+        );
+        final x = _gcodeMm(xAt(0));
+        final y = _gcodeMm(yAt(0));
+        if (gap > 1e-6 && (x != _gcodeMm(prevEndX) || y != _gcodeMm(prevEndY))) {
+          if (lastFeed == null || (lastFeed - drawFeed).abs() >= 1.0) {
+            out.writeln('G1 X$x Y$y F${_gcodeMm(drawFeed)}');
+            lastFeed = drawFeed;
+          } else {
+            out.writeln('G1 X$x Y$y');
+          }
+        }
+      } else {
+        out.writeln('G0 X${_gcodeMm(xAt(0))} Y${_gcodeMm(yAt(0))}');
+        writePenDown();
+        if (!servo) lastFeed = null;
+      }
       for (var i = 1; i < count; i++) {
         var feed = drawFeed;
         if (total < 1.0) {
@@ -554,7 +911,9 @@ class WriterStudioPage {
           out.writeln('G1 X$x Y$y');
         }
       }
-      writePenUp();
+      prevEndX = xAt(count - 1);
+      prevEndY = yAt(count - 1);
+      if (!toNext) writePenUp();
     }
     out.writeln('G0 X0 Y0');
     if (servo) out.writeln('M5');
@@ -566,9 +925,16 @@ class WriterStudioPage {
   /// units/mm, pure ASCII, `< 72` chars/line, zero `-0`).
   /// Because `.wsproj` v1 omits per-stroke ink color, the preview dialog emits
   /// single-pen `SP1;`; Rust/HTTP/bridge/MCP exports map colors to `SP1..SP8`.
-  String toHpgl({required double penMm, bool topLeft = false}) {
+  String toHpgl({
+    required double penMm,
+    bool topLeft = false,
+    double mergeGapMm = 0,
+  }) {
     if (!penMm.isFinite || penMm < 0.1 || penMm > 2.0) {
       throw ArgumentError.value(penMm, 'penMm', 'must be between 0.1 and 2.0');
+    }
+    if (!mergeGapMm.isFinite || mergeGapMm < 0 || mergeGapMm > 1.0) {
+      throw ArgumentError.value(mergeGapMm, 'mergeGapMm', 'must be between 0 and 1.0');
     }
     const unitsPerMm = 40.0;
     const maxLineLen = 71;
@@ -577,34 +943,68 @@ class WriterStudioPage {
       return u == 0 ? 0 : u;
     }
 
-    String pairAt(Float64List line, int i) {
+    (double, double) ptAt(Float64List line, int i) {
       final x = line[i * 2].clamp(0.0, widthMm);
       final rawY = line[i * 2 + 1];
       final y = (topLeft ? rawY : heightMm - rawY).clamp(0.0, heightMm);
-      return '${toUnits(x)},${toUnits(y)}';
+      return (x, y);
     }
+
+    String pairOf((double, double) p) => '${toUnits(p.$1)},${toUnits(p.$2)}';
 
     final out = StringBuffer()
       ..writeln('IN;')
       ..writeln('SP1;');
+    var buf = '';
+    void pushPair(String pair) {
+      if (buf.isEmpty) {
+        buf = 'PD$pair';
+      } else if (buf.length + 1 + pair.length + 1 <= maxLineLen) {
+        buf = '$buf,$pair';
+      } else {
+        out.writeln('$buf;');
+        buf = 'PD$pair';
+      }
+    }
+
+    void flushBuf() {
+      if (buf.isNotEmpty) {
+        out.writeln('$buf;');
+        buf = '';
+      }
+    }
+
+    (double, double)? prevEnd;
+    String? prevEndPair;
     for (final line in strokes) {
       if (line.length < 4) continue;
       final count = line.length ~/ 2;
-      out.writeln('PU${pairAt(line, 0)};');
-      var buf = '';
-      for (var i = 1; i < count; i++) {
-        final pair = pairAt(line, i);
-        if (buf.isEmpty) {
-          buf = 'PD$pair';
-        } else if (buf.length + 1 + pair.length + 1 <= maxLineLen) {
-          buf = '$buf,$pair';
-        } else {
-          out.writeln('$buf;');
-          buf = 'PD$pair';
-        }
+      final start = ptAt(line, 0);
+      final startPair = pairOf(start);
+      final chained = mergeGapMm > 0 &&
+          prevEnd != null &&
+          math.sqrt(
+                (start.$1 - prevEnd.$1) * (start.$1 - prevEnd.$1) +
+                    (start.$2 - prevEnd.$2) * (start.$2 - prevEnd.$2),
+              ) <=
+              mergeGapMm;
+      if (chained) {
+        if (prevEndPair != startPair) pushPair(startPair);
+      } else {
+        flushBuf();
+        out.writeln('PU$startPair;');
       }
-      if (buf.isNotEmpty) out.writeln('$buf;');
+      var lastPt = start;
+      var lastPair = startPair;
+      for (var i = 1; i < count; i++) {
+        lastPt = ptAt(line, i);
+        lastPair = pairOf(lastPt);
+        pushPair(lastPair);
+      }
+      prevEnd = lastPt;
+      prevEndPair = lastPair;
     }
+    flushBuf();
     out
       ..writeln('PU0,0;')
       ..writeln('SP0;');
