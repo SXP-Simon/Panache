@@ -5,10 +5,13 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { execFileSync, spawnSync } = require("node:child_process");
+const { createHash } = require("node:crypto");
+const { gzipSync, gunzipSync } = require("node:zlib");
 const { test } = require("node:test");
 const { formatReleaseNotes, planRelease } = require("../release-plan.cjs");
-const { REQUIRED_WORKFLOWS, androidVersionCode, verifyAndroidPackage } = require("../flutter-release.cjs");
+const { REQUIRED_WORKFLOWS, androidVersionCode, verifyAndroidPackage, packageName, stagePackage, verifyPackages } = require("../flutter-release.cjs");
 
+const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 const repository = "SXP-Simon/Panache";
 const oldSha = "a".repeat(40);
 const sha = "b".repeat(40);
@@ -75,12 +78,12 @@ test("a release pins exact successful main checks and preserves Android upgrade 
 });
 
 test("release notes link each package directly and omit Android when unsigned", async () => {
-  const desktop = ["windows-x64.zip", "macos-arm64.zip", "linux-x64.tar.gz"];
+  const common = ["windows-x64.zip", "macos-arm64.zip", "linux-x64.tar.gz", "ios-unsigned.ipa"];
   const mobile = ["android-arm64-v8a.apk", "android-x86_64.apk"];
   for (const signing of [true, false]) {
     const { manifest, notes } = await planRelease({ ...input, signing }, fixture());
     const body = formatReleaseNotes(manifest, notes);
-    const suffixes = signing ? [...desktop, ...mobile] : desktop;
+    const suffixes = signing ? [...common, ...mobile] : common;
     const urls = suffixes.map((suffix) =>
       `https://github.com/SXP-Simon/Panache/releases/download/v1.16.0/Flutter-Panache-1.16.0-${suffix}`);
     assert.deepEqual([...body.matchAll(/\[下载\]\(([^)]+)\)/gu)].map((match) => match[1]), urls);
@@ -93,8 +96,80 @@ test("release notes link each package directly and omit Android when unsigned", 
     assert.ok(body.includes("| 你的设备 | GitHub | 国内备用下载 |"));
     assert.ok(body.endsWith("\n## 更新内容\n\n" + notes + "\n"));
     assert.doesNotMatch(body, /Flutter \/ Rust|Windows x64 ·|Source:/u);
-    assert.equal(body.includes("安卓下载后打开 APK 安装"), signing);
+    assert.ok(install.includes("不能直接安装未签名包"));
+    assert.ok(install.includes("/blob/v1.16.0/docs/ios.zh-CN.md"));
+    assert.ok(install.includes("/blob/v1.16.0/docs/ios.md"));
+    assert.equal(install.includes(".apk.gz"), signing);
+    assert.equal(install.includes("手动安装请下载表中的"), signing);
   }
+});
+
+async function stagedRelease(t, android) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "panache-artifacts-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { manifest } = await planRelease({ ...input, signing: android }, fixture());
+  const output = path.join(root, "out");
+  const platforms = ["windows-x64", "linux-x64", "macos-arm64", "ios-unsigned"];
+  if (android) platforms.push("android-arm64-v8a", "android-x86_64");
+  for (const platform of platforms) {
+    const file = path.join(root, packageName(manifest, platform));
+    fs.writeFileSync(file, platform.repeat(1024));
+    stagePackage(file, output, platform, manifest);
+  }
+  return { output, manifest };
+}
+
+test("the IPA is required even without Android signing and extra files cannot ship", async (t) => {
+  const { output, manifest } = await stagedRelease(t, false);
+  const verify = () => verifyPackages(output, manifest, false);
+  assert.equal(verify().length, 8);
+  const ipa = path.join(output, "Flutter-Panache-1.16.0-ios-unsigned.ipa");
+  const stray = ipa + ".symbols";
+  fs.writeFileSync(stray, "debug");
+  assert.throws(verify, /complete expected/);
+  fs.unlinkSync(stray);
+  fs.unlinkSync(ipa);
+  fs.unlinkSync(ipa + ".json");
+  assert.throws(verify, /complete expected/);
+});
+
+test("each signed APK has an independently verified gzip transfer and a legacy-compatible manifest", async (t) => {
+  const { output, manifest } = await stagedRelease(t, true);
+  const listed = verifyPackages(output, manifest, true);
+  assert.equal(listed.length, 14);
+  assert.deepEqual(listed.sort(), fs.readdirSync(output).sort());
+  for (const abi of ["arm64-v8a", "x86_64"]) {
+    const name = `Flutter-Panache-1.16.0-android-${abi}.apk`;
+    const apk = path.join(output, name);
+    const info = JSON.parse(fs.readFileSync(apk + ".json", "utf8"));
+    const compressed = fs.readFileSync(apk + ".gz");
+    const original = fs.readFileSync(apk);
+    assert.equal(info.schema_version, 1);
+    assert.equal(info.file, name);
+    assert.equal(info.sha256, sha256(original));
+    assert.deepEqual(info.gzip, { file: name + ".gz", size: compressed.length, sha256: sha256(compressed) });
+    assert.deepEqual(gunzipSync(compressed), original);
+    assert.equal(compressed.readUInt32LE(4), 0); // No release timestamp in the gzip header.
+  }
+  assert.throws(() => verifyPackages(output, manifest, false), /complete expected/);
+});
+
+test("reject inconsistent metadata, a swapped gzip payload, or a missing transfer", async (t) => {
+  const { output, manifest } = await stagedRelease(t, true);
+  const verify = () => verifyPackages(output, manifest, true);
+  const apk = path.join(output, packageName(manifest, "android-arm64-v8a"));
+  const info = JSON.parse(fs.readFileSync(apk + ".json", "utf8"));
+  const write = (gzip) => fs.writeFileSync(apk + ".json", JSON.stringify({ ...info, gzip }));
+  for (const bad of [undefined, { file: "../other.apk.gz" }, { size: 42 }, { sha256: "0".repeat(64) }]) {
+    write(bad && { ...info.gzip, ...bad });
+    assert.throws(verify, /Gzip transfer file/);
+  }
+  const other = gzipSync("not the signed application");
+  fs.writeFileSync(apk + ".gz", other);
+  write({ ...info.gzip, size: other.length, sha256: sha256(other) });
+  assert.throws(verify, /restore the signed APK/);
+  fs.unlinkSync(apk + ".gz");
+  assert.throws(verify, /ENOENT/);
 });
 
 test("missing, fork, old branch, PR, wrong SHA and unsuccessful checks cannot publish", async () => {

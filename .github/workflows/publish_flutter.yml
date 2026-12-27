@@ -130,7 +130,17 @@ jobs:
         with:
           name: flutter-package-${{ matrix.platform }}
           path: release-assets/
+          compression-level: 0
           if-no-files-found: error
+
+  ios:
+    needs: resolve
+    if: needs.resolve.outputs.tag != ''
+    uses: ./.github/workflows/build_ios.yml
+    with:
+      source_sha: ${{ needs.resolve.outputs.flutter_sha }}
+      version: ${{ needs.resolve.outputs.version }}
+      build_number: ${{ needs.resolve.outputs.build_number }}
 
   android:
     needs: resolve
@@ -233,6 +243,7 @@ jobs:
         with:
           name: flutter-package-android-split
           path: release-assets/
+          compression-level: 0
           if-no-files-found: error
       - name: Remove signing key
         if: always()
@@ -240,10 +251,10 @@ jobs:
         run: rm -f -- "$RUNNER_TEMP/handwriting-release.jks"
 
   publish:
-    needs: [resolve, desktop, android]
+    needs: [resolve, desktop, ios, android]
     if: >-
       always() && needs.resolve.outputs.tag != '' && needs.resolve.result == 'success'
-      && needs.desktop.result == 'success'
+      && needs.desktop.result == 'success' && needs.ios.result == 'success'
       && (needs.android.result == 'success' || (needs.resolve.outputs.android == 'false' && needs.android.result == 'skipped'))
     runs-on: ubuntu-latest
     permissions:
@@ -265,14 +276,20 @@ jobs:
           pattern: flutter-package-*
           path: release-assets
           merge-multiple: true
-      - name: Verify and publish all packages
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-unsigned
+          path: ios-package
+      - name: Stage the unsigned IPA and verify the complete release
+        env:
+          ANDROID: ${{ needs.resolve.outputs.android }}
+        run: |
+          set -euo pipefail
+          node scripts/flutter-release.cjs stage release-plan/Flutter-source.json release-assets ios-unsigned ios-package/Panache-unsigned.ipa
+          node scripts/flutter-release.cjs verify release-plan/Flutter-source.json release-assets "$ANDROID"
+      - name: Publish verified packages
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.resolve.outputs.tag }}
           SOURCE_SHA: ${{ needs.resolve.outputs.flutter_sha }}
-          ANDROID: ${{ needs.resolve.outputs.android }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          node scripts/flutter-release.cjs verify release-plan/Flutter-source.json release-assets "$ANDROID"
-          bash scripts/publish-flutter-release.sh
+        run: bash scripts/publish-flutter-release.sh
