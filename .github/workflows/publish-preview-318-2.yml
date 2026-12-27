@@ -1,0 +1,145 @@
+name: Publish verified Panache 1.30.2-preview.2 (PR 318)
+
+on:
+  push:
+    branches: [build/preview-318]
+    paths: [.github/workflows/publish-preview-318-2.yml]
+
+permissions: {}
+
+concurrency:
+  group: panache-flutter-release
+  cancel-in-progress: false
+
+jobs:
+  prerelease:
+    if: >-
+      github.repository == 'SXP-Simon/Panache' && !github.event.forced &&
+      github.event.before == '1d8db4b49523b3068ff5e08effe148d00d76f7f5'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: write
+    env:
+      LC_ALL: C
+      TAG: 1.30.2-preview.2
+      SOURCE_SHA: 9206eb97206bf000d572aa983b164bfee92a6277
+      RUN_ID: "52047054332"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check the source tag, build identity, reference stable release and reviewed hashes
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/commits/refs%2Ftags%2F$TAG" --jq .sha)" = "$SOURCE_SHA"
+          test "$(gh api "$repo/releases/latest" --jq .tag_name)" = 'v1.30.1'
+          gh api "$repo/actions/runs/$RUN_ID" | jq -e '
+            .status == "completed" and .conclusion == "success" and .event == "push" and
+            .head_sha == "1d8db4b49523b3068ff5e08effe148d00d76f7f5" and .head_branch == "build/preview-318" and
+            .path == ".github/workflows/preview-318-2.yml" and .head_repository.full_name == "SXP-Simon/Panache"'
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n verified-preview-assets -D release-assets
+          cd release-assets
+          echo "484f80e18db93e7cc59167987e4617bf3c8d56bb7fac5101870d6023e2bb2568  SHA256SUMS.txt" | sha256sum --check -
+          sha256sum --strict --check SHA256SUMS.txt
+          test "$(find . -mindepth 1 -maxdepth 1 | wc -l)" -eq 16
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 16
+          sha256sum Flutter-* | diff -u SHA256SUMS.txt -
+          jq -e --arg tag "$TAG" --arg sha "$SOURCE_SHA" --argjson rid "$RUN_ID" '
+            .prerelease and .version == $tag and .release_tag == $tag and
+            .flutter_sha == $sha and .preview_build.id == $rid and .source_pr == 318' Flutter-source.json
+          for abi in arm64-v8a x86_64; do
+            apk="Flutter-Panache-$TAG-android-$abi.apk"
+            gzip -dc "$apk.gz" | cmp "$apk" -
+          done
+          test -s "Flutter-Panache-$TAG-ios-unsigned.ipa"
+      - name: Create or resume only the matching prerelease draft
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<'MARKDOWN'
+          ## 按设备下载安装
+
+          这是 [#318](https://github.com/SXP-Simon/Panache/pull/318) 的第二版精简预览，需手动下载安装。稳定版仍为 [v1.30.1](https://github.com/SXP-Simon/Panache/releases/tag/v1.30.1)，应用内检查更新不会主动推送这次预览。**试用前请先备份正文和重要预设。**
+
+          | 设备 | 下载 | 相比 v1.30.1 |
+          | --- | --- | ---: |
+          | iPhone、iPad，系统 15 及以上 | [未签名 IPA · 54.24 MiB](https://github.com/SXP-Simon/Panache/releases/download/1.30.2-preview.2/Flutter-Panache-1.30.2-preview.2-ios-unsigned.ipa) | 首次提供 |
+          | Android 手机和平板，arm64-v8a | [APK · 56.03 MiB](https://github.com/SXP-Simon/Panache/releases/download/1.30.2-preview.2/Flutter-Panache-1.30.2-preview.2-android-arm64-v8a.apk) | 减少 26.2% |
+          | Android 模拟器等，x86_64 | [APK · 56.86 MiB](https://github.com/SXP-Simon/Panache/releases/download/1.30.2-preview.2/Flutter-Panache-1.30.2-preview.2-android-x86_64.apk) | 减少 28.5% |
+          | Windows x64 | [ZIP · 75.70 MiB](https://github.com/SXP-Simon/Panache/releases/download/1.30.2-preview.2/Flutter-Panache-1.30.2-preview.2-windows-x64.zip) | 减少 33.5% |
+          | Apple 芯片 Mac | [ZIP · 68.86 MiB](https://github.com/SXP-Simon/Panache/releases/download/1.30.2-preview.2/Flutter-Panache-1.30.2-preview.2-macos-arm64.zip) | 减少 42.9% |
+          | Linux x64 | [TAR.GZ · 71.25 MiB](https://github.com/SXP-Simon/Panache/releases/download/1.30.2-preview.2/Flutter-Panache-1.30.2-preview.2-linux-x64.tar.gz) | 减少 35.8% |
+
+          **iPhone 和 iPad** 先下载 IPA，再使用自己的 Apple 账户签名安装。未签名包无法直接安装。免费账户通常需每 7 天续签。查看[签名、安装与续签指南](https://github.com/SXP-Simon/Panache/blob/1.30.2-preview.2/docs/ios.zh-CN.md) · [English](https://github.com/SXP-Simon/Panache/blob/1.30.2-preview.2/docs/ios.md)。
+
+          **Android** 手动安装请选择上表对应架构的 `.apk`。这次使用与正式版相同的包名、证书和分架构版本码，给下个正式补丁保留升级空间。若系统拒绝同版本覆盖，请保留原应用，避免卸载导致草稿丢失。安装后可在「关于与反馈」核对版本 `1.30.2-preview.2`。
+
+          **桌面** 请退出应用并完整解压到新目录。Windows 运行顶层的 `handwriting_app.exe`。Mac 仅支持 Apple 芯片，使用 ad-hoc 签名，未经 Apple 公证。Linux x64 使用 Ubuntu 24.04 构建。新旧版本可能共用本机数据。
+
+          ## 这次可以试什么
+
+          - 新增 iOS 真机 IPA。原生程序仅包含 arm64，完整保留离线手写引擎和内置字体。iOS 和 macOS 的应用内版本保留预发布后缀，可以识别后续同号正式更新。
+          - Android 更新支持更小的 `.apk.gz`。客户端边下载边解压，分别核对传输文件和还原后 APK 的长度与 SHA-256。只有网络失败才重试原 APK，校验失败会停止。
+          - 在「笔迹」中可单独调整中文粗细。默认值为 0，补偿随主字体保存。工作台改为九个平级配置组，字体和排版可分别进入。
+          - 顶栏的粉红爱心打开「支持作者」，齿轮打开设置。窄屏只显示图标，桌面保留「支持作者」文字。
+
+          ## 体积与试用说明
+
+          已有五个安装包合计由 500.92 MiB 降至 **328.70 MiB**，减少 34.4%。加上首次提供的 IPA、两份 Android 压缩传输文件及校验清单后，全部 16 个发布附件合计 495.24 MiB，比 v1.30.1 的全部附件少 5.68 MiB。按附件实际字节统计，不含 GitHub 自动生成的源码归档。
+
+          - **压缩文件仅供应用内更新**　[arm64-v8a .apk.gz](https://github.com/SXP-Simon/Panache/releases/download/1.30.2-preview.2/Flutter-Panache-1.30.2-preview.2-android-arm64-v8a.apk.gz) 和 [x86_64 .apk.gz](https://github.com/SXP-Simon/Panache/releases/download/1.30.2-preview.2/Flutter-Panache-1.30.2-preview.2-android-x86_64.apk.gz) 分别比签名 APK 少传 314 KiB 和 303 KiB。APK 本身已压缩原生库，安装时会解压。和 v1.30.1 相比，安装占用预计分别增加 15.33 MiB 和 16.33 MiB，以设备实际情况为准。旧客户端可直接下载原 APK。
+          - **测试范围**　Android 15 x86_64 模拟器分别从 v1.30.1 和上版预览覆盖安装，保留应用 UID 和草稿并进入工作台。iPhone 模拟器测试了离线导入、分页预览、PDF / ZIP 导出和取消。iOS 真机包通过架构、接口和资源检查。iOS 个人签名安装和 Android arm64 真机覆盖仍待设备试用。
+          - **渲染与诊断**　Linux 在固定输入和随机种子下对照正式版，9 款中文字体可用，14 份 PNG、双页 PDF 和 ZIP 通过回归检查。精简了部分原生符号，崩溃堆栈能显示的内部函数名可能减少。
+
+          试用反馈请发到 [#318 讨论区](https://github.com/SXP-Simon/Panache/pull/318)，附上系统版本、设备架构、原版本和复现步骤。截图请遮盖私人内容。
+
+          [源码](https://github.com/SXP-Simon/Panache/commit/9206eb97206bf000d572aa983b164bfee92a6277) · [GitHub Actions 构建](https://github.com/SXP-Simon/Panache/actions/runs/52047054332) · [来源清单](https://github.com/SXP-Simon/Panache/releases/download/1.30.2-preview.2/Flutter-source.json) · [SHA-256 校验表](https://github.com/SXP-Simon/Panache/releases/download/1.30.2-preview.2/SHA256SUMS.txt)
+          MARKDOWN
+          repo="repos/$GITHUB_REPOSITORY"
+          gh api "$repo/releases?per_page=100" > "$RUNNER_TEMP/before.json"
+          count=$(jq --arg tag "$TAG" '[.[] | select(.tag_name == $tag)] | length' "$RUNNER_TEMP/before.json")
+          if [[ "$count" == 0 ]]; then
+            gh api "$repo/releases" --method POST -f tag_name="$TAG" -f target_commitish="$SOURCE_SHA" \
+              -F draft=true -F prerelease=true -f make_latest=false -f name="Panache $TAG · iOS 试用与 Android 压缩更新" \
+              -F body="@$RUNNER_TEMP/notes.md" > "$RUNNER_TEMP/draft.json"
+          else
+            test "$count" == 1
+            jq --arg tag "$TAG" '.[] | select(.tag_name == $tag)' "$RUNNER_TEMP/before.json" > "$RUNNER_TEMP/draft.json"
+          fi
+          jq -e --arg tag "$TAG" --arg sha "$SOURCE_SHA" --rawfile body "$RUNNER_TEMP/notes.md" '
+            .draft and .prerelease and .tag_name == $tag and .target_commitish == $sha and
+            .author.login == "github-actions[bot]" and
+            (.body | gsub("\\r";"") | rtrimstr("\n")) == ($body | rtrimstr("\n"))' "$RUNNER_TEMP/draft.json"
+          echo "RELEASE_ID=$(jq -er .id "$RUNNER_TEMP/draft.json")" >> "$GITHUB_ENV"
+      - name: Upload only the reviewed file set and check the remote SHA-256 table
+        working-directory: release-assets
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          for file in Flutter-* SHA256SUMS.txt; do
+            sum="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            if jq -e --arg file "$file" --arg sum "$sum" '
+              any(.assets[]; .name == $file and .state == "uploaded" and .digest == $sum)' "$RUNNER_TEMP/draft.json" > /dev/null; then continue; fi
+            for attempt in 1 2 3; do
+              test "$(gh api "$repo/releases/$RELEASE_ID" --jq .draft)" = true
+              if gh release upload "$TAG" "$file" --repo "$GITHUB_REPOSITORY" --clobber; then break; fi
+              if [[ "$attempt" == 3 ]]; then exit 1; fi
+              sleep "$((attempt * 15))"
+            done
+          done
+          gh api "$repo/releases/$RELEASE_ID" > "$RUNNER_TEMP/upload.json"
+          jq -e --arg sha "$SOURCE_SHA" --arg tag "$TAG" '
+            .draft and .prerelease and .target_commitish == $sha and .tag_name == $tag and (.assets | length) == 16' "$RUNNER_TEMP/upload.json"
+          jq -r '.assets[] | select(.state == "uploaded") | .digest[7:] + "  " + .name' "$RUNNER_TEMP/upload.json" | sort > "$RUNNER_TEMP/remote"
+          sha256sum Flutter-* SHA256SUMS.txt | sort | diff -u - "$RUNNER_TEMP/remote"
+      - name: Publish as prerelease and verify the stable channel did not move
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/commits/refs%2Ftags%2F$TAG" --jq .sha)" = "$SOURCE_SHA"
+          test "$(gh api "$repo/releases/latest" --jq .tag_name)" = 'v1.30.1'
+          gh api "$repo/releases/$RELEASE_ID" --method PATCH -F draft=false -F prerelease=true -f make_latest=false > "$RUNNER_TEMP/published.json"
+          jq -e --arg sha "$SOURCE_SHA" --arg tag "$TAG" '
+            (.draft|not) and .prerelease and .target_commitish == $sha and .tag_name == $tag and (.assets|length) == 16' "$RUNNER_TEMP/published.json"
+          jq -r '.html_url' "$RUNNER_TEMP/published.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$(gh api "$repo/releases/latest" --jq .tag_name)" = 'v1.30.1'
