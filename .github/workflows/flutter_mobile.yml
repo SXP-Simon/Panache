@@ -17,12 +17,22 @@ on:
       - "assets/pubspec.yaml"
       - "LICENSE"
       - "scripts/build-mobile-engine.py"
+      - "scripts/build-ios-ipa.py"
+      - "scripts/tests/test_*ios*.py"
+      - "scripts/bundled_fonts.py"
+      - ".github/workflows/build_ios.yml"
       - ".github/workflows/flutter_mobile.yml"
       - "!**/*.md"
       - "assets/licenses/**"
       - "assets/font_assets/**"
       - "crates/*/licenses/**"
 jobs:
+  ios:
+    if: github.event_name == 'workflow_dispatch' || (github.event.label.name == 'run-ci' && github.event.sender.type == 'User')
+    uses: ./.github/workflows/build_ios.yml
+    with:
+      source_sha: ${{ github.sha }}
+
   android:
     if: github.event_name == 'workflow_dispatch' || (github.event.label.name == 'run-ci' && github.event.sender.type == 'User')
     runs-on: ubuntu-latest
