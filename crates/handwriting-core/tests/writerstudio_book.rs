@@ -1019,3 +1019,94 @@ fn calibration_sheet_exports_all_five_plotter_formats() {
     assert!(h_text.is_ascii() && !h_text.contains("-0"));
     assert!(h_text.lines().all(|l| l.len() < 72 && l.ends_with(';')));
 }
+
+#[test]
+fn merge_gap_reduces_lifts_and_preserves_default_bytes() {
+    use handwriting_core::writerstudio::{GcodeConfig, HpglConfig};
+    let cancel = Cancellation::default();
+    let opts = json!({"width_mm":148.0,"pen_mm":0.35,"compensation":"off","mode":"hybrid"});
+    let base_p = Parameters::from_form(&form(opts)).unwrap();
+    let cjk_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let cjk_bytes = std::fs::read(&cjk_path).expect("bundled CJK font");
+    let r = RenderRequest {
+        text: "实验记录：伏安法\n口目日田\n⟦ ── ; | U | I | ; ── ; | 1 | 2 | ; ── ⟧".into(),
+        params: Parameters {
+            width: Some(740),
+            height: Some(1050),
+            left_margin: 80.,
+            right_margin: 60.,
+            top_margin: 80.,
+            bottom_margin: 60.,
+            line_spacing: 78.,
+            font_size: 48.,
+            strikethrough_probability: 0.,
+            hand_drawn_tables: true,
+            seed: 19,
+            ..base_p
+        },
+        fonts: FontBook::new(&cjk_bytes, &[]).unwrap(),
+        limits: Limits::default(),
+        background: None,
+        extra_backgrounds: vec![],
+    };
+    let book = handwriting_core::writerstudio::generate(
+        &r,
+        r.params.writerstudio.unwrap(),
+        &cancel,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let page = &book.pages()[0];
+
+    let base_g = GcodeConfig::default();
+    let zero_g = GcodeConfig {
+        merge_gap_mm: 0.0,
+        ..base_g
+    };
+    let merged_g = GcodeConfig {
+        merge_gap_mm: 0.25,
+        ..base_g
+    };
+    let mut base_g_buf = Vec::new();
+    let mut zero_g_buf = Vec::new();
+    let mut merged_g_buf = Vec::new();
+    book.write_gcode(0, &base_g, &mut base_g_buf, &cancel)
+        .unwrap();
+    book.write_gcode(0, &zero_g, &mut zero_g_buf, &cancel)
+        .unwrap();
+    book.write_gcode(0, &merged_g, &mut merged_g_buf, &cancel)
+        .unwrap();
+    assert_eq!(base_g_buf, zero_g_buf);
+    let base_g_txt = std::str::from_utf8(&base_g_buf).unwrap();
+    let merged_g_txt = std::str::from_utf8(&merged_g_buf).unwrap();
+    assert!(
+        merged_g_txt.matches("G0 Z3\n").count() < base_g_txt.matches("G0 Z3\n").count(),
+        "expected merge_gap_mm to eliminate lifts on real CJK/table page"
+    );
+    assert!(page.estimate_duration_seconds(&merged_g) < page.estimate_duration_seconds(&base_g));
+    assert!(merged_g_txt.lines().all(|l| l.len() < 72));
+
+    let base_h = HpglConfig::default();
+    let merged_h = HpglConfig {
+        merge_gap_mm: 0.25,
+        ..base_h
+    };
+    let mut base_h_buf = Vec::new();
+    let mut merged_h_buf = Vec::new();
+    book.write_hpgl(0, &base_h, &mut base_h_buf, &cancel)
+        .unwrap();
+    book.write_hpgl(0, &merged_h, &mut merged_h_buf, &cancel)
+        .unwrap();
+    let base_h_txt = std::str::from_utf8(&base_h_buf).unwrap();
+    let merged_h_txt = std::str::from_utf8(&merged_h_buf).unwrap();
+    assert!(
+        merged_h_txt.matches("PU").count() < base_h_txt.matches("PU").count(),
+        "expected merge_gap_mm to reduce HP-GL PU commands"
+    );
+    assert!(
+        merged_h_txt
+            .lines()
+            .all(|l| l.len() < 72 && l.ends_with(';'))
+    );
+}

@@ -89,6 +89,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         draw_feed_mm_min: 1800.0,
         travel_feed_mm_min: None,
         corner_slowdown: true,
+        merge_gap_mm: 0.18,
         ..GcodeConfig::default()
     };
     book.write_gcode(
@@ -110,6 +111,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         draw_feed_mm_min: 1800.0,
         travel_feed_mm_min: None,
         corner_slowdown: true,
+        merge_gap_mm: 0.18,
         ..GcodeConfig::default()
     };
     book.write_gcode(
@@ -123,6 +125,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         0,
         &writerstudio::HpglConfig {
             velocity_cm_s: Some(18),
+            merge_gap_mm: 0.18,
             ..Default::default()
         },
         fs::File::create(dir.join("homework-p1.hpgl"))?,

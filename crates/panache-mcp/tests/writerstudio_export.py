@@ -239,6 +239,12 @@ async def check_draft(client, home):
     assert (await client.call_tool(
         TOOL, {**key, "width_mm": 148, **selected, "format": "gcode", "gcode": {"dot_dwell_ms": 2001}},
     )).isError
+    assert (await client.call_tool(
+        TOOL, {**key, "width_mm": 148, **selected, "format": "gcode", "gcode": {"merge_gap_mm": 1.5}},
+    )).isError
+    assert (await client.call_tool(
+        TOOL, {**key, "width_mm": 148, **selected, "format": "hpgl", "hpgl": {"merge_gap_mm": 1.5}},
+    )).isError
 
     hpgl_res = await call(
         client, TOOL, **key, width_mm=148, **selected, format="hpgl",
@@ -254,9 +260,17 @@ async def check_draft(client, home):
     assert len(hpgl_resources) == 1 and hpgl_resources[0].mimeType == "application/vnd.hp-hpgl; charset=utf-8"
     assert base64.b64decode(hpgl_resources[0].blob, validate=True) == hpgl_raw
 
+    hpgl_merged = await call(
+        client, TOOL, **key, width_mm=148, **selected, format="hpgl",
+        hpgl={"velocity_cm_s": 14, "bed_mm": [160, 220], "merge_gap_mm": 0.25},
+    )
+    hpgl_merged_text = Path(hpgl_merged.structuredContent["path"]).read_text(encoding="ascii")
+    assert hpgl_merged_text.count("PU") <= hpgl_text.count("PU")
+    assert all(len(line) < 72 and line.endswith(";") for line in hpgl_merged_text.splitlines())
+
     servo_res = await call(
         client, TOOL, **key, width_mm=148, **selected, format="gcode",
-        gcode={"lift": {"kind": "servo", "pen_up_pwm": 35, "pen_down_pwm": 95, "dwell_ms": 120}, "dot_dwell_ms": 80},
+        gcode={"lift": {"kind": "servo", "pen_up_pwm": 35, "pen_down_pwm": 95, "dwell_ms": 120}, "dot_dwell_ms": 80, "merge_gap_mm": 0.2},
     )
     servo_meta = servo_res.structuredContent
     servo_text = Path(servo_meta["path"]).read_text(encoding="utf-8")

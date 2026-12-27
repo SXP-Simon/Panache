@@ -653,10 +653,10 @@ pub struct WriterStudio {
     /// Project file (.wsproj, default), 1:1 physical-millimetre single-line SVG (.svg, one page per call), vendor-neutral trajectory JSON (.json, panache-plotter v1 with top-left mm, guides, blocks, and sampled 0..1 ink pressure), offline GRBL/Marlin G-code (.gcode, one page per call), or classic HP-GL (.hpgl, one page per call, 40 integer units/mm).
     #[serde(default)]
     pub format: PlotterFormat,
-    /// Optional GRBL/Marlin parameters when format is "gcode" (Z-axis spring pressure/taper, servo dialect, dry-run framing, two-point alignment, multi-pen M0 pause, bed bounds, dot_dwell_ms for gel/fountain-pen dots). Rejected for other formats.
+    /// Optional GRBL/Marlin parameters when format is "gcode" (Z-axis spring pressure/taper, servo dialect, dry-run framing, two-point alignment, multi-pen M0 pause, bed bounds, dot_dwell_ms for gel/fountain-pen dots, merge_gap_mm to keep micro-gaps pen-down). Rejected for other formats.
     #[serde(default)]
     pub gcode: Option<handwriting_core::writerstudio::GcodeConfig>,
-    /// Optional classic HP-GL parameters when format is "hpgl" (origin, velocity_cm_s, 8-slot pen_carousel mapping, bed_mm bounds). Rejected for other formats.
+    /// Optional classic HP-GL parameters when format is "hpgl" (origin, velocity_cm_s, 8-slot pen_carousel mapping, bed_mm bounds, merge_gap_mm to chain micro-gaps with PD). Rejected for other formats.
     #[serde(default)]
     pub hpgl: Option<handwriting_core::writerstudio::HpglConfig>,
     /// SVG grouping when format is "svg": blocks (default, WriterStudio compatible), by_color (AxiDraw/vpype Inkscape layers), or by_kind.

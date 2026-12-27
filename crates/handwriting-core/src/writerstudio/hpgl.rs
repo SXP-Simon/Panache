@@ -33,6 +33,10 @@ pub struct HpglConfig {
     /// Optional machine bed limits `[width_mm, height_mm]` checked before writing any bytes.
     #[serde(default)]
     pub bed_mm: Option<[f64; 2]>,
+    /// Maximum endpoint gap in millimetres (`0.0..=1.0`, default `0.0` disabled)
+    /// below which consecutive strokes on the same carousel slot continue with `PD`.
+    #[serde(default)]
+    pub merge_gap_mm: f64,
 }
 
 impl Default for HpglConfig {
@@ -42,6 +46,7 @@ impl Default for HpglConfig {
             velocity_cm_s: None,
             pen_carousel: true,
             bed_mm: None,
+            merge_gap_mm: 0.0,
         }
     }
 }
@@ -60,6 +65,9 @@ impl HpglConfig {
                 || !(10.0..=2000.0).contains(&bh))
         {
             return Err(invalid("机床行程 bed_mm 须在 10 到 2000 mm 之间"));
+        }
+        if !self.merge_gap_mm.is_finite() || !(0.0..=1.0).contains(&self.merge_gap_mm) {
+            return Err(invalid("微间隙接笔阈值 merge_gap_mm 须在 0 到 1 mm 之间"));
         }
         Ok(())
     }
@@ -127,6 +135,32 @@ fn format_pair(pt: [f64; 2]) -> String {
     format!("{},{}", to_units(pt[0]), to_units(pt[1]))
 }
 
+fn push_pd_pair(out: &mut impl Write, line: &mut String, pair: &str) -> io::Result<()> {
+    if line.is_empty() {
+        line.push_str("PD");
+        line.push_str(pair);
+    } else if line.len() + 1 + pair.len() < MAX_LINE_LEN {
+        line.push(',');
+        line.push_str(pair);
+    } else {
+        line.push(';');
+        writeln!(out, "{line}")?;
+        line.clear();
+        line.push_str("PD");
+        line.push_str(pair);
+    }
+    Ok(())
+}
+
+fn flush_pd_line(out: &mut impl Write, line: &mut String) -> io::Result<()> {
+    if !line.is_empty() {
+        line.push(';');
+        writeln!(out, "{line}")?;
+        line.clear();
+    }
+    Ok(())
+}
+
 pub(super) fn write_hpgl(
     project: &Project,
     config: &HpglConfig,
@@ -148,11 +182,16 @@ pub(super) fn write_hpgl(
         active_slot = Some(1);
     }
 
+    let mut line = String::new();
+    let mut prev_end: Option<[f64; 2]> = None;
+    let mut prev_end_pair: Option<String> = None;
+
     for idx in stroke_order(&project.strokes, multi_pen) {
         let stroke = &project.strokes[idx];
         if stroke.pts.len() < 2 {
             continue;
         }
+        let mut slot_changed = false;
         if config.pen_carousel {
             let color_idx = palette
                 .iter()
@@ -164,36 +203,40 @@ pub(super) fn write_hpgl(
                 });
             let slot = (color_idx % MAX_CAROUSEL_PENS) + 1;
             if active_slot != Some(slot) {
+                flush_pd_line(&mut out, &mut line)?;
                 writeln!(out, "SP{slot};")?;
                 active_slot = Some(slot);
+                slot_changed = true;
             }
         }
         let start = transform_point(project, stroke.pts[0], config.origin);
-        writeln!(out, "PU{};", format_pair(start))?;
-
-        let mut line = String::new();
-        for &raw in &stroke.pts[1..] {
-            let pair = format_pair(transform_point(project, raw, config.origin));
-            if line.is_empty() {
-                line.push_str("PD");
-                line.push_str(&pair);
-            } else if line.len() + 1 + pair.len() < MAX_LINE_LEN {
-                line.push(',');
-                line.push_str(&pair);
-            } else {
-                line.push(';');
-                writeln!(out, "{line}")?;
-                line.clear();
-                line.push_str("PD");
-                line.push_str(&pair);
+        let start_pair = format_pair(start);
+        let chained = config.merge_gap_mm > 0.0
+            && !slot_changed
+            && prev_end.is_some_and(|pe| {
+                (start[0] - pe[0]).hypot(start[1] - pe[1]) <= config.merge_gap_mm
+            });
+        if chained {
+            if prev_end_pair.as_deref() != Some(start_pair.as_str()) {
+                push_pd_pair(&mut out, &mut line, &start_pair)?;
             }
+        } else {
+            flush_pd_line(&mut out, &mut line)?;
+            writeln!(out, "PU{start_pair};")?;
         }
-        if !line.is_empty() {
-            line.push(';');
-            writeln!(out, "{line}")?;
+
+        let mut last_pt = start;
+        let mut last_pair = start_pair;
+        for &raw in &stroke.pts[1..] {
+            last_pt = transform_point(project, raw, config.origin);
+            last_pair = format_pair(last_pt);
+            push_pd_pair(&mut out, &mut line, &last_pair)?;
         }
+        prev_end = Some(last_pt);
+        prev_end_pair = Some(last_pair);
     }
 
+    flush_pd_line(&mut out, &mut line)?;
     writeln!(out, "PU0,0;")?;
     writeln!(out, "SP0;")
 }
@@ -333,5 +376,75 @@ mod tests {
             .validate()
             .is_err()
         );
+        assert!(
+            HpglConfig {
+                merge_gap_mm: -0.1,
+                ..HpglConfig::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            HpglConfig {
+                merge_gap_mm: 1.1,
+                ..HpglConfig::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            HpglConfig {
+                merge_gap_mm: f64::NAN,
+                ..HpglConfig::default()
+            }
+            .validate()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn merge_gap_chains_same_slot_strokes_without_crossing_carousel_slots() {
+        let make = |pts: Vec<[f64; 2]>, color: [u8; 3]| Stroke {
+            pts,
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            color,
+        };
+        let proj = Project {
+            width_mm: 100.0,
+            height_mm: 100.0,
+            strokes: vec![
+                // Exact shared corner (gap 0.0 mm)
+                make(vec![[10.0, 20.0], [20.0, 20.0]], [0, 0, 0]),
+                make(vec![[20.0, 20.0], [20.0, 10.0]], [0, 0, 0]),
+                // Small micro-gap (0.15 mm)
+                make(vec![[20.15, 10.0], [10.0, 10.0]], [0, 0, 0]),
+                // Different color starting right at the previous end must NOT chain.
+                make(vec![[10.0, 10.0], [10.0, 20.0]], [200, 0, 0]),
+            ],
+            blocks: Vec::new(),
+            page_meta: None,
+        };
+        let mut base = Vec::new();
+        write_hpgl(&proj, &HpglConfig::default(), &mut base).unwrap();
+        let base_text = String::from_utf8(base).unwrap();
+        assert_eq!(base_text.matches("PU").count(), 5); // 4 strokes + final PU0,0;
+
+        let cfg = HpglConfig {
+            merge_gap_mm: 0.20,
+            ..HpglConfig::default()
+        };
+        let mut merged = Vec::new();
+        write_hpgl(&proj, &cfg, &mut merged).unwrap();
+        let merged_text = String::from_utf8(merged).unwrap();
+        assert_eq!(merged_text.matches("PU").count(), 3); // SP1 start + SP2 start + final PU0,0;
+        assert!(merged_text.contains("PD800,800,800,400,806,400,400,400;\nSP2;\nPU400,400;\n"));
+        assert!(
+            merged_text
+                .lines()
+                .all(|l| l.len() < 72 && l.ends_with(';'))
+        );
+        assert!(merged_text.is_ascii() && !merged_text.contains("-0"));
     }
 }

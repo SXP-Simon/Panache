@@ -166,6 +166,10 @@ pub struct GcodeConfig {
     /// strokes (`<= 0.45 mm`) so gel/fountain pens leave crisp punctuation dots.
     #[serde(default)]
     pub dot_dwell_ms: u16,
+    /// Maximum endpoint gap in millimetres (`0.0..=1.0`, default `0.0` disabled)
+    /// below which consecutive same-pen strokes stay pen-down without lifting.
+    #[serde(default)]
+    pub merge_gap_mm: f64,
 }
 
 impl Default for GcodeConfig {
@@ -184,6 +188,7 @@ impl Default for GcodeConfig {
             two_point_align: None,
             bed_mm: None,
             dot_dwell_ms: 0,
+            merge_gap_mm: 0.0,
         }
     }
 }
@@ -192,6 +197,9 @@ impl GcodeConfig {
     pub fn validate(&self) -> Result<()> {
         if self.dot_dwell_ms > 2000 {
             return Err(invalid("短点驻留时间 dot_dwell_ms 不能超过 2000 ms"));
+        }
+        if !self.merge_gap_mm.is_finite() || !(0.0..=1.0).contains(&self.merge_gap_mm) {
+            return Err(invalid("微间隙接笔阈值 merge_gap_mm 须在 0 到 1 mm 之间"));
         }
         if !self.draw_feed_mm_min.is_finite() || !(10.0..=30_000.0).contains(&self.draw_feed_mm_min)
         {
@@ -535,6 +543,35 @@ pub(super) fn stroke_order(strokes: &[Stroke], multi_pen: MultiPenMode) -> Vec<u
     groups.into_iter().flatten().collect()
 }
 
+fn stroke_total_len(pts: &[[f64; 2]]) -> f64 {
+    pts.windows(2)
+        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+        .sum()
+}
+
+fn should_chain(
+    config: &GcodeConfig,
+    prev_color: [u8; 3],
+    prev_end: [f64; 2],
+    prev_len: f64,
+    cur_color: [u8; 3],
+    cur_start: [f64; 2],
+    cur_len: f64,
+) -> bool {
+    if config.merge_gap_mm <= 0.0 {
+        return false;
+    }
+    if config.multi_pen == MultiPenMode::PauseOnColor && prev_color != cur_color {
+        return false;
+    }
+    if config.dot_dwell_ms > 0
+        && (prev_len <= DOT_LEN_THRESHOLD_MM || cur_len <= DOT_LEN_THRESHOLD_MM)
+    {
+        return false;
+    }
+    (cur_start[0] - prev_end[0]).hypot(cur_start[1] - prev_end[1]) <= config.merge_gap_mm
+}
+
 pub(super) fn estimate_duration_seconds(project: &Project, config: &GcodeConfig) -> f64 {
     if config.mode == GcodeMode::Frame {
         return framing_seconds(project, config);
@@ -549,11 +586,21 @@ pub(super) fn estimate_duration_seconds(project: &Project, config: &GcodeConfig)
     };
     let mut cursor = [0.0_f64, 0.0];
     let mut active_color: Option<[u8; 3]> = None;
+    let mut prev_meta: Option<([u8; 3], [f64; 2], f64)> = None;
     for idx in stroke_order(&project.strokes, config.multi_pen) {
         let stroke = &project.strokes[idx];
         if stroke.pts.len() < 2 {
             continue;
         }
+        let pts: Vec<[f64; 2]> = stroke
+            .pts
+            .iter()
+            .map(|&p| tf.apply(p, project.height_mm, config.origin))
+            .collect();
+        let len = stroke_total_len(&pts);
+        let chained = prev_meta.is_some_and(|(pc, pe, pl)| {
+            should_chain(config, pc, pe, pl, stroke.color, pts[0], len)
+        });
         if config.multi_pen == MultiPenMode::PauseOnColor {
             if active_color.is_some_and(|c| c != stroke.color) {
                 total_s += seg_duration(cursor[0].hypot(cursor[1]), travel_f, config.accel_mm_s2);
@@ -561,19 +608,14 @@ pub(super) fn estimate_duration_seconds(project: &Project, config: &GcodeConfig)
             }
             active_color = Some(stroke.color);
         }
-        let pts: Vec<[f64; 2]> = stroke
-            .pts
-            .iter()
-            .map(|&p| tf.apply(p, project.height_mm, config.origin))
-            .collect();
         let air = (pts[0][0] - cursor[0]).hypot(pts[0][1] - cursor[1]);
-        total_s += seg_duration(air, travel_f, config.accel_mm_s2) + lift_s;
-        let len: f64 = pts
-            .windows(2)
-            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
-            .sum();
-        if config.dot_dwell_ms > 0 && len <= DOT_LEN_THRESHOLD_MM {
-            total_s += f64::from(config.dot_dwell_ms) / 1000.0;
+        if chained {
+            total_s += seg_duration(air, config.draw_feed_mm_min, config.accel_mm_s2);
+        } else {
+            total_s += seg_duration(air, travel_f, config.accel_mm_s2) + lift_s;
+            if config.dot_dwell_ms > 0 && len <= DOT_LEN_THRESHOLD_MM {
+                total_s += f64::from(config.dot_dwell_ms) / 1000.0;
+            }
         }
         for i in 1..pts.len() {
             let d = (pts[i][0] - pts[i - 1][0]).hypot(pts[i][1] - pts[i - 1][1]);
@@ -587,6 +629,7 @@ pub(super) fn estimate_duration_seconds(project: &Project, config: &GcodeConfig)
             total_s += seg_duration(d, feed, config.accel_mm_s2);
         }
         cursor = *pts.last().unwrap();
+        prev_meta = Some((stroke.color, cursor, len));
     }
     total_s + seg_duration(cursor[0].hypot(cursor[1]), travel_f, config.accel_mm_s2)
 }
@@ -626,6 +669,8 @@ fn subdivide_for_taper(
     pts: &[[f64; 2]],
     press: &[f64],
     taper_mm: f64,
+    taper_entry: bool,
+    taper_exit: bool,
 ) -> (Vec<[f64; 2]>, Vec<f64>, Vec<f64>) {
     let mut cum = vec![0.0; pts.len()];
     for i in 1..pts.len() {
@@ -633,7 +678,7 @@ fn subdivide_for_taper(
         cum[i] = cum[i - 1] + d;
     }
     let total = *cum.last().unwrap_or(&0.0);
-    if taper_mm <= 0.0 || total < 1e-6 {
+    if taper_mm <= 0.0 || total < 1e-6 || (!taper_entry && !taper_exit) {
         return (pts.to_vec(), press.to_vec(), cum);
     }
     let entry_end = taper_mm.min(total * 0.45);
@@ -649,8 +694,8 @@ fn subdivide_for_taper(
         let s1 = cum[i + 1];
         let seg = s1 - s0;
         if seg > 1e-6 {
-            for target in [entry_end, exit_start] {
-                if target > s0 + 1e-4 && target < s1 - 1e-4 {
+            for (enabled, target) in [(taper_entry, entry_end), (taper_exit, exit_start)] {
+                if enabled && target > s0 + 1e-4 && target < s1 - 1e-4 {
                     let t = (target - s0) / seg;
                     out_pts.push([
                         pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t,
@@ -668,12 +713,27 @@ fn subdivide_for_taper(
     (out_pts, out_p, out_s)
 }
 
-fn taper_ramp(s: f64, total: f64, taper_mm: f64) -> f64 {
-    if taper_mm <= 0.0 || total < 1e-6 {
+fn taper_ramp_chained(
+    s: f64,
+    total: f64,
+    taper_mm: f64,
+    taper_entry: bool,
+    taper_exit: bool,
+) -> f64 {
+    if taper_mm <= 0.0 || total < 1e-6 || (!taper_entry && !taper_exit) {
         return 1.0;
     }
-    let entry = (s / taper_mm.min(total * 0.45).max(1e-6)).clamp(0.0, 1.0);
-    let exit = ((total - s) / taper_mm.min(total * 0.45).max(1e-6)).clamp(0.0, 1.0);
+    let span = taper_mm.min(total * 0.45).max(1e-6);
+    let entry = if taper_entry {
+        (s / span).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let exit = if taper_exit {
+        ((total - s) / span).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
     0.25 + 0.75 * entry.min(exit)
 }
 
@@ -881,13 +941,64 @@ pub(super) fn write_gcode(
         PenLift::ZAxis { z_pressure_mm, .. } if z_pressure_mm > 0.0
     );
 
+    let taper_mm = match config.lift {
+        PenLift::ZAxis {
+            z_pressure_mm,
+            taper_mm,
+            ..
+        } if z_pressure_mm > 0.0 => taper_mm,
+        _ => 0.0,
+    };
+    struct Ordered<'a> {
+        stroke: &'a Stroke,
+        raw_pts: Vec<[f64; 2]>,
+        total: f64,
+    }
+    let ordered: Vec<Ordered<'_>> = stroke_order(&project.strokes, config.multi_pen)
+        .into_iter()
+        .filter_map(|idx| {
+            let stroke = &project.strokes[idx];
+            if stroke.pts.len() < 2 {
+                return None;
+            }
+            let raw_pts: Vec<[f64; 2]> = stroke
+                .pts
+                .iter()
+                .map(|&pt| tf.apply(pt, project.height_mm, config.origin))
+                .collect();
+            let total = stroke_total_len(&raw_pts);
+            Some(Ordered {
+                stroke,
+                raw_pts,
+                total,
+            })
+        })
+        .collect();
+    let chained_prev: Vec<bool> = (0..ordered.len())
+        .map(|k| {
+            k > 0 && {
+                let p = &ordered[k - 1];
+                let c = &ordered[k];
+                should_chain(
+                    config,
+                    p.stroke.color,
+                    *p.raw_pts.last().unwrap(),
+                    p.total,
+                    c.stroke.color,
+                    c.raw_pts[0],
+                    c.total,
+                )
+            }
+        })
+        .collect();
+
     let mut active_color: Option<[u8; 3]> = None;
     let mut pen_changes = 0usize;
-    for idx in stroke_order(&project.strokes, config.multi_pen) {
-        let stroke = &project.strokes[idx];
-        if stroke.pts.len() < 2 {
-            continue;
-        }
+    let mut prev_end: Option<[f64; 2]> = None;
+    for (k, item) in ordered.iter().enumerate() {
+        let stroke = item.stroke;
+        let from_prev = chained_prev[k];
+        let to_next = k + 1 < ordered.len() && chained_prev[k + 1];
         if config.multi_pen == MultiPenMode::PauseOnColor && active_color != Some(stroke.color) {
             pen_changes += 1;
             let [r, g, b] = stroke.color;
@@ -901,37 +1012,74 @@ pub(super) fn write_gcode(
             }
             active_color = Some(stroke.color);
         }
-        let raw_pts: Vec<[f64; 2]> = stroke
-            .pts
-            .iter()
-            .map(|&pt| tf.apply(pt, project.height_mm, config.origin))
-            .collect();
         let raw_press: Vec<f64> = (0..stroke.pts.len())
             .map(|i| stroke_pressure(stroke, i))
             .collect();
-        let taper_mm = match config.lift {
-            PenLift::ZAxis {
-                z_pressure_mm,
-                taper_mm,
-                ..
-            } if z_pressure_mm > 0.0 => taper_mm,
-            _ => 0.0,
-        };
-        let (pts, press, cum) = subdivide_for_taper(&raw_pts, &raw_press, taper_mm);
+        let taper_entry = !from_prev;
+        let taper_exit = !to_next;
+        let (pts, press, cum) =
+            subdivide_for_taper(&item.raw_pts, &raw_press, taper_mm, taper_entry, taper_exit);
         let total = *cum.last().unwrap_or(&0.0);
 
-        write_travel(&mut out, pts[0], config.travel_feed_mm_min, &mut last_feed)?;
-        let entry_ramp = taper_ramp(0.0, total, taper_mm);
-        write_pen_down(&mut out, config.lift, press[0], entry_ramp)?;
-        if config.dot_dwell_ms > 0 && total <= DOT_LEN_THRESHOLD_MM {
-            let dwell_dialect = match config.lift {
-                PenLift::Servo { dialect, .. } => dialect,
-                PenLift::ZAxis { .. } => ServoDialect::GrblM3,
-            };
-            write_dwell(&mut out, config.dot_dwell_ms, dwell_dialect)?;
-        }
-        if matches!(config.lift, PenLift::ZAxis { .. }) {
-            last_feed = None; // Next XY move re-emits draw feed after Z feed.
+        if from_prev {
+            let gap = prev_end.map_or(0.0, |pe| (pts[0][0] - pe[0]).hypot(pts[0][1] - pe[1]));
+            if gap > 1e-6 {
+                let feed = config.draw_feed_mm_min;
+                let emit_f = last_feed.is_none_or(|prev| (prev - feed).abs() >= 1.0);
+                if dynamic_z
+                    && let PenLift::ZAxis {
+                        pen_down_mm,
+                        z_pressure_mm,
+                        ..
+                    } = config.lift
+                {
+                    let z = pen_down_mm - z_pressure_mm * press[0];
+                    if emit_f {
+                        writeln!(
+                            out,
+                            "G1 X{} Y{} Z{} F{}",
+                            fmt_num(pts[0][0]),
+                            fmt_num(pts[0][1]),
+                            fmt_num(z),
+                            fmt_num(feed)
+                        )?;
+                        last_feed = Some(feed);
+                    } else {
+                        writeln!(
+                            out,
+                            "G1 X{} Y{} Z{}",
+                            fmt_num(pts[0][0]),
+                            fmt_num(pts[0][1]),
+                            fmt_num(z)
+                        )?;
+                    }
+                } else if emit_f {
+                    writeln!(
+                        out,
+                        "G1 X{} Y{} F{}",
+                        fmt_num(pts[0][0]),
+                        fmt_num(pts[0][1]),
+                        fmt_num(feed)
+                    )?;
+                    last_feed = Some(feed);
+                } else {
+                    writeln!(out, "G1 X{} Y{}", fmt_num(pts[0][0]), fmt_num(pts[0][1]))?;
+                }
+            }
+        } else {
+            write_travel(&mut out, pts[0], config.travel_feed_mm_min, &mut last_feed)?;
+            let entry_ramp = taper_ramp_chained(0.0, total, taper_mm, taper_entry, taper_exit);
+            write_pen_down(&mut out, config.lift, press[0], entry_ramp)?;
+            if config.dot_dwell_ms > 0 && total <= DOT_LEN_THRESHOLD_MM {
+                let dwell_dialect = match config.lift {
+                    PenLift::Servo { dialect, .. } => dialect,
+                    PenLift::ZAxis { .. } => ServoDialect::GrblM3,
+                };
+                write_dwell(&mut out, config.dot_dwell_ms, dwell_dialect)?;
+            }
+            if matches!(config.lift, PenLift::ZAxis { .. }) {
+                last_feed = None; // Next XY move re-emits draw feed after Z feed.
+            }
         }
 
         for i in 1..pts.len() {
@@ -951,7 +1099,7 @@ pub(super) fn write_gcode(
                     ..
                 } = config.lift
             {
-                let ramp = taper_ramp(cum[i], total, taper_mm);
+                let ramp = taper_ramp_chained(cum[i], total, taper_mm, taper_entry, taper_exit);
                 let z = pen_down_mm - z_pressure_mm * press[i] * ramp;
                 if emit_f {
                     writeln!(
@@ -985,7 +1133,10 @@ pub(super) fn write_gcode(
                 writeln!(out, "G1 X{} Y{}", fmt_num(pts[i][0]), fmt_num(pts[i][1]))?;
             }
         }
-        write_pen_up(&mut out, config.lift)?;
+        prev_end = Some(*pts.last().unwrap());
+        if !to_next {
+            write_pen_up(&mut out, config.lift)?;
+        }
     }
 
     writeln!(out, "G0 X0 Y0")?;
@@ -999,4 +1150,116 @@ pub(super) fn write_gcode(
         writeln!(out, "M5")?;
     }
     writeln!(out, "M2")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::writerstudio::Kind;
+
+    fn mk(pts: Vec<[f64; 2]>, color: [u8; 3]) -> Stroke {
+        Stroke {
+            pts,
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            color,
+        }
+    }
+
+    #[test]
+    fn merge_gap_chains_micro_gaps_and_respects_color_and_dot_dwell() {
+        let proj = Project {
+            width_mm: 100.0,
+            height_mm: 100.0,
+            strokes: vec![
+                // Exact shared corner + 0.15 mm gap (same black pen)
+                mk(vec![[10.0, 20.0], [20.0, 20.0]], [0, 0, 0]),
+                mk(vec![[20.0, 20.0], [20.0, 10.0]], [0, 0, 0]),
+                mk(vec![[20.15, 10.0], [10.0, 10.0]], [0, 0, 0]),
+                // Short dot (0.20 mm) touching end of previous stroke
+                mk(vec![[10.0, 10.0], [10.2, 10.0]], [0, 0, 0]),
+                // Different color touching previous end
+                mk(vec![[10.2, 10.0], [10.2, 20.0]], [200, 0, 0]),
+            ],
+            blocks: Vec::new(),
+            page_meta: None,
+        };
+        let base_cfg = GcodeConfig {
+            multi_pen: MultiPenMode::PauseOnColor,
+            dot_dwell_ms: 80,
+            ..GcodeConfig::default()
+        };
+        let mut base = Vec::new();
+        write_gcode(&proj, 0.35, &base_cfg, &mut base).unwrap();
+        let base_text = String::from_utf8(base).unwrap();
+        let base_lifts = base_text.matches("G0 Z3\n").count();
+        assert_eq!(base_lifts, 6); // header + 5 strokes
+
+        let merged_cfg = GcodeConfig {
+            merge_gap_mm: 0.25,
+            ..base_cfg
+        };
+        let mut merged = Vec::new();
+        write_gcode(&proj, 0.35, &merged_cfg, &mut merged).unwrap();
+        let merged_text = String::from_utf8(merged).unwrap();
+        let merged_lifts = merged_text.matches("G0 Z3\n").count();
+        // First 3 strokes merge into 1 lift; short dot & red stroke remain separate.
+        assert_eq!(merged_lifts, 4, "unexpected merged gcode:\n{merged_text}");
+        assert!(merged_text.contains("G4 P0.08\n"));
+        assert!(merged_text.contains("M0\n"));
+        assert!(merged_text.contains("G1 X20.15 Y10\n"));
+        assert!(
+            estimate_duration_seconds(&proj, &merged_cfg)
+                < estimate_duration_seconds(&proj, &base_cfg)
+        );
+        assert!(merged_text.is_ascii() && !merged_text.contains("-0"));
+        assert!(merged_text.lines().all(|l| l.len() < 72));
+        assert!(
+            GcodeConfig {
+                merge_gap_mm: -0.05,
+                ..GcodeConfig::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            GcodeConfig {
+                merge_gap_mm: 1.01,
+                ..GcodeConfig::default()
+            }
+            .validate()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn merge_gap_zero_keeps_dynamic_z_taper_unchanged() {
+        let proj = Project {
+            width_mm: 80.0,
+            height_mm: 80.0,
+            strokes: vec![
+                mk(vec![[10.0, 10.0], [20.0, 10.0]], [0, 0, 0]),
+                mk(vec![[20.0, 10.0], [20.0, 20.0]], [0, 0, 0]),
+            ],
+            blocks: Vec::new(),
+            page_meta: None,
+        };
+        let cfg = GcodeConfig {
+            lift: PenLift::ZAxis {
+                pen_up_mm: 3.0,
+                pen_down_mm: 0.0,
+                z_feed_mm_min: 600.0,
+                z_pressure_mm: 0.4,
+                taper_mm: 1.0,
+            },
+            merge_gap_mm: 0.2,
+            ..GcodeConfig::default()
+        };
+        let mut out = Vec::new();
+        write_gcode(&proj, 0.35, &cfg, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(text.matches("G0 Z3\n").count(), 2); // header + final lift
+        assert_eq!(text.matches("G1 Z").count(), 1);
+    }
 }
