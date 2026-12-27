@@ -944,7 +944,7 @@ fn render_planes(
                             glyph: child_glyph,
                             rigid: circled
                                 || !c.is_ascii_alphanumeric()
-                                || glyphs.book.has_single_line(c)
+                                || glyphs.book.uses_single_line(c)
                                 || (fine_layout >= fine_edit::LayoutVersion::Fine19
                                     && p.math_writing_style == crate::MathWritingStyle::Loose
                                     && matches!(c, 'ξ' | 'ζ' | 'ν')),
@@ -980,7 +980,7 @@ fn render_planes(
                         // At small sizes the coverage mask may split that stroke
                         // into separate cores. Move the whole letter like a script.
                         rigid: compound || cell.is_some()
-                            || matches!(unit, [Node::Char(c)] if glyphs.book.has_single_line(*c))
+                            || matches!(unit, [Node::Char(c)] if glyphs.book.uses_single_line(*c))
                             || (fine_layout >= fine_edit::LayoutVersion::Fine19
                                 && p.math_writing_style == crate::MathWritingStyle::Loose
                                 && matches!(unit, [Node::Char('ξ' | 'ζ' | 'ν')])),

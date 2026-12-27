@@ -63,7 +63,7 @@ impl Glyphs<'_> {
             return Ok(None);
         };
         let font = self.book.primary();
-        if font.lookup_glyph_index(c) != 0 {
+        if !self.book.is_single_line() && font.lookup_glyph_index(c) != 0 {
             let (m, data) = font.rasterize(c, size);
             // 2026-10-24：原生圈号优先；只有空字形或与缺字占位相同的墨迹才补绘。
             let (_, missing) = font.rasterize_indexed(0, size);

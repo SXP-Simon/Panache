@@ -416,8 +416,16 @@ impl FontBook {
     pub(crate) fn single_line_glyph(&self, c: char) -> Option<&crate::svg_font::SvgGlyph> {
         self.single_line.as_ref()?.glyph(c)
     }
+    pub(crate) fn is_single_line(&self) -> bool {
+        self.single_line.is_some()
+    }
     pub(crate) fn has_single_line(&self, c: char) -> bool {
         self.single_line_glyph(c).is_some()
+    }
+    pub(crate) fn uses_single_line(&self, c: char) -> bool {
+        self.has_single_line(c)
+            || (c == '℃' && self.has_single_line('C'))
+            || (c == '℉' && self.has_single_line('F'))
     }
     pub(crate) fn for_char(&self, c: char) -> &Font {
         if let Some(index) = self.coverage.get(&c) {

@@ -40,6 +40,7 @@ impl Glyphs<'_> {
         size: f32,
         uses_latin: bool,
         gesture: Option<PenGesture>,
+        stroke_offset: i8,
     ) -> Result<Glyph> {
         if let Some(svg_glyph) = self.book.single_line_glyph(c) {
             let advance = svg_glyph.advance_em * size;
@@ -62,7 +63,8 @@ impl Glyphs<'_> {
             if !min_px.is_finite() || !min_py.is_finite() {
                 return Ok(Glyph::empty(advance));
             }
-            let diameter = self.pen.thickness(size).max(1.1);
+            let diameter =
+                (self.pen.thickness(size) + f32::from(stroke_offset) * 0.2).clamp(1.0, 16.0);
             let pad = (diameter * 0.5 + 1.5).ceil();
             let min_x = (min_px - pad).floor() as i32;
             let min_y = (min_py - pad).floor() as i32;
@@ -129,11 +131,16 @@ impl Glyphs<'_> {
                         .primes_and_operators(self.book.primary(), '°', size, gesture)?
             {
                 let letter = if c == '℃' { 'C' } else { 'F' };
-                let base_font = match self.latin_font {
-                    Some(font) if crate::fonts::visible_glyph(font, letter) => font,
-                    _ => self.book.for_char(letter),
+                let body = if self.book.has_single_line(letter) {
+                    let letter_offset = (self.latin_thickness * 10.).round() as i8;
+                    self.draw_character(letter, size, true, None, letter_offset)?
+                } else {
+                    let base_font = match self.latin_font {
+                        Some(font) if crate::fonts::visible_glyph(font, letter) => font,
+                        _ => self.book.for_char(letter),
+                    };
+                    Self::rasterize_font_glyph(base_font, letter, size)?
                 };
-                let body = Self::rasterize_font_glyph(base_font, letter, size)?;
                 let gap = (size * 0.02).round() as i32;
                 let offset_x = deg.advance.round() as i32 + gap;
                 let advance = offset_x as f32 + body.advance;

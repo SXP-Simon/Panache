@@ -766,8 +766,8 @@ mod tests {
         let mut neat_off = Glyphs::with_parameters(&b, &neat).unwrap();
         neat_off.written_fine30 = false;
         let mut neat_on = Glyphs::with_parameters(&b, &neat).unwrap();
-        let corner_off = neat_off.draw_character('⌜', 36., false, None).unwrap();
-        let corner_on = neat_on.draw_character('⌜', 36., false, None).unwrap();
+        let corner_off = neat_off.draw_character('⌜', 36., false, None, 0).unwrap();
+        let corner_on = neat_on.draw_character('⌜', 36., false, None, 0).unwrap();
         assert!(!corner_off.ink, "云烟体 lacks native ⌜ when flag is false");
         assert!(
             corner_on.ink,

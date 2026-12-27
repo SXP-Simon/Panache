@@ -1190,3 +1190,95 @@ fn calibration_mode_exports_via_generate_without_rendering_text() {
         assert!(Parameters::from_form(&bad_map).is_err());
     }
 }
+
+#[test]
+fn single_line_svg_font_preserves_native_strokes_under_thickness_flow_and_celsius() {
+    use handwriting_core::{LayoutStyle, fonts::LatinFont, render};
+    let svg_font = br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="MiniEMSFull" horiz-adv-x="600">
+      <font-face font-family="MiniEMSFull" units-per-em="1000" ascent="800" descent="-200"/>
+      <glyph unicode=" " horiz-adv-x="280"/>
+      <glyph unicode="A" horiz-adv-x="600" d="M 50 0 L 300 700 L 550 0 M 140 260 H 460"/>
+      <glyph unicode="H" horiz-adv-x="600" d="M 100 0 V 700 M 500 0 V 700 M 100 350 H 500"/>
+      <glyph unicode="C" horiz-adv-x="580" d="M 500 600 C 120 740 80 -20 500 100"/>
+      <glyph unicode="F" horiz-adv-x="560" d="M 120 0 V 700 H 480 M 120 360 H 420"/>
+      <glyph unicode="0" horiz-adv-x="580" d="M 290 700 C 70 700 70 0 290 0 S 510 700 290 700 Z"/>
+      <glyph unicode="1" horiz-adv-x="460" d="M 220 0 V 700 L 120 580"/>
+      <glyph unicode="2" horiz-adv-x="560" d="M 100 560 C 180 760 500 700 460 440 L 100 0 H 500"/>
+      <glyph unicode="5" horiz-adv-x="560" d="M 480 700 H 160 L 120 400 C 480 480 540 0 120 40"/>
+      <glyph unicode="8" horiz-adv-x="580" d="M 290 360 C 80 520 140 720 290 700 C 440 720 500 520 290 360 C 50 180 120 0 290 0 C 460 0 530 180 290 360"/>
+      <glyph unicode="9" horiz-adv-x="580" d="M 460 400 C 100 260 100 720 440 640 V 220 C 440 0 200 -20 140 80"/>
+      <glyph unicode="&#x4e2d;" horiz-adv-x="900" d="M 180 540 V 200 H 720 V 540 Z M 450 740 V -60"/>
+    </font>
+  </defs>
+</svg>"#;
+    let opts = json!({"width_mm":148.0,"pen_mm":0.35,"compensation":"off","mode":"hybrid"});
+    let base_p = Parameters::from_form(&form(opts)).unwrap();
+    let fonts = FontBook::new(svg_font, &[]).unwrap();
+    let cancel = Cancellation::default();
+
+    for (layout, fine_edit, latin_flow) in [
+        (LayoutStyle::Standard, false, 65),
+        (LayoutStyle::Homework, false, 65),
+        (LayoutStyle::Homework, false, 0),
+        (LayoutStyle::Homework, true, 65),
+    ] {
+        let r = RenderRequest {
+            text: "AH 01 25℃ 98℉ ① 中".into(),
+            params: Parameters {
+                width: Some(740),
+                height: Some(1050),
+                left_margin: 80.,
+                right_margin: 60.,
+                top_margin: 80.,
+                bottom_margin: 60.,
+                line_spacing: 64.,
+                font_size: 28.,
+                layout_style: layout,
+                latin_font: Some(LatinFont::Kalam),
+                latin_thickness: -2.0,
+                digit_thickness: -2.0,
+                han_thickness: -1.5,
+                latin_flow,
+                han_variation: 60,
+                fine_edit,
+                strikethrough_probability: 0.,
+                seed: 29,
+                ..base_p.clone()
+            },
+            fonts: fonts.clone(),
+            limits: Limits::default(),
+            background: None,
+            extra_backgrounds: vec![],
+        };
+        let (doc, _) = export(&r);
+        let page = &doc["metadata"]["panache"]["pages"][0];
+        let strokes = page["strokes"].as_u64().unwrap();
+        let native = page["native_strokes"].as_u64().unwrap();
+        assert!(
+            strokes >= 18,
+            "layout={layout:?} fine_edit={fine_edit} latin_flow={latin_flow}: expected >=18 strokes, got {strokes}"
+        );
+        assert_eq!(
+            native, strokes,
+            "layout={layout:?} fine_edit={fine_edit} latin_flow={latin_flow}: expected 100% native strokes under thickness presets and ℃/℉/①, got {native}/{strokes}"
+        );
+
+        let mut ink_pixels = 0usize;
+        let pages = render::render(&r, &cancel, |_, img| {
+            ink_pixels += img
+                .pixels()
+                .filter(|px| px[3] > 0 && (px[0] < 240 || px[1] < 240 || px[2] < 240))
+                .count();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(pages, 1);
+        assert!(
+            ink_pixels > 200,
+            "layout={layout:?} fine_edit={fine_edit} latin_flow={latin_flow}: expected visible preview ink, got {ink_pixels} pixels"
+        );
+    }
+}

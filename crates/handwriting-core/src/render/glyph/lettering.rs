@@ -15,10 +15,13 @@ impl Glyphs<'_> {
         // Apply the paper-space offset once, after resampling the 3x outline.
         let offset = self.stroke_offset(c);
         let (size, uses_latin) = self.glyph_size(c, size);
+        if self.book.has_single_line(c) {
+            return self.glyph_at_size(c, size, uses_latin, offset);
+        }
         let mut g = self.glyph_at_size(c, size, uses_latin, 0)?;
         let slot = (index as u64) << 32;
         let (w, h) = g.mask.dimensions();
-        if !g.ink || h < 11 || w < 3 || size > 256. || self.book.has_single_line(c) {
+        if !g.ink || h < 11 || w < 3 || size > 256. {
             return Self::adjust_strokes(g, offset);
         }
         let gain = f64::from(strength) / 100. * ((f64::from(h) - 10.) / 12.).min(1.);
