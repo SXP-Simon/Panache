@@ -157,11 +157,13 @@ impl Project {
         }
         let mut budget = 2_000_000usize;
         let mut points: usize = self.strokes.iter().map(|s| s.pts.len()).sum();
-        let mut extra = Vec::new();
+        let mut stroke_total = self.strokes.len();
+        let mut rebuilt = Vec::with_capacity(stroke_total.saturating_mul(2));
         let step = (pen.diameter_mm * 0.32).max(brush.scale * 0.5);
-        for stroke in &self.strokes {
+        for stroke in std::mem::take(&mut self.strokes) {
             cancel.check()?;
-            let samples = resample(stroke, step, &mut budget, cancel)?;
+            let samples = resample(&stroke, step, &mut budget, cancel)?;
+            let mut paired = Vec::new();
             for sign in [-1., 1.] {
                 let mut span = Vec::new();
                 let mut length = 0.;
@@ -187,12 +189,11 @@ impl Project {
                         if length >= pen.diameter_mm * min_run && span.len() >= 3 {
                             let pts = smooth_pass(&mut span, pen.diameter_mm);
                             points += pts.len();
-                            if points > MAX_POINTS
-                                || self.strokes.len() + extra.len() >= MAX_STROKES
-                            {
+                            if points > MAX_POINTS || stroke_total >= MAX_STROKES {
                                 return Err(over_limit("补偿后笔路过多，请关闭粗细补偿"));
                             }
-                            extra.push(Stroke {
+                            stroke_total += 1;
+                            paired.push(Stroke {
                                 pts,
                                 closed: false,
                                 kind: super::Kind::Extra,
@@ -210,8 +211,10 @@ impl Project {
                     }
                 }
             }
+            rebuilt.push(stroke);
+            rebuilt.extend(paired);
         }
-        self.strokes.extend(extra);
+        self.strokes = rebuilt;
         Ok(())
     }
 }

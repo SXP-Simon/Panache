@@ -532,3 +532,88 @@ fn small_punctuation_rings_keep_round_loop_geometry() {
         pts.len()
     );
 }
+
+#[test]
+fn paired_width_compensation_keeps_extra_passes_next_to_parent_in_radical_order() {
+    use handwriting_core::writerstudio::{Compensation::Full, Pen};
+    // Thick horizontal bars across a 2-character canopy + left/right + base line
+    // (width 28 mm, height 12 mm at 10 px/mm) where Compensation::Full with pen=0.35 mm
+    // emits offset passes > 0.21 mm away from their parent stroke.
+    let mut ink = RgbaImage::new(280, 120);
+    let draw_bar = |img: &mut RgbaImage, x0: u32, x1: u32, yc: u32, half_t: u32| {
+        for y in yc.saturating_sub(half_t)..=(yc + half_t).min(img.height() - 1) {
+            for x in x0..=x1.min(img.width() - 1) {
+                img.put_pixel(x, y, PEN);
+            }
+        }
+    };
+    for ox in [18u32, 160u32] {
+        // Canopy
+        draw_bar(&mut ink, ox, ox + 96, 18, 4);
+        // Left radical bars
+        draw_bar(&mut ink, ox + 4, ox + 40, 42, 4);
+        draw_bar(&mut ink, ox + 4, ox + 40, 62, 4);
+        draw_bar(&mut ink, ox + 4, ox + 40, 82, 4);
+        // Right radical bars
+        draw_bar(&mut ink, ox + 56, ox + 92, 42, 4);
+        draw_bar(&mut ink, ox + 56, ox + 92, 62, 4);
+        draw_bar(&mut ink, ox + 56, ox + 92, 82, 4);
+        // Base
+        draw_bar(&mut ink, ox, ox + 96, 102, 4);
+    }
+    let project = handwriting_core::writerstudio::trace_with_pen(
+        &ink,
+        28.,
+        Pen {
+            diameter_mm: 0.35,
+            compensation: Full,
+        },
+        &Cancellation::default(),
+    )
+    .unwrap();
+    assert!(
+        project.extra_strokes() > 0,
+        "expected extra compensation strokes"
+    );
+    let mut bytes = Vec::new();
+    project.write_plotter_json(0.35, &mut bytes).unwrap();
+    let doc: Value = serde_json::from_slice(&bytes).unwrap();
+    let strokes = doc["pages"][0]["blocks"][0]["strokes"].as_array().unwrap();
+    let mut prev_center_y = 0.0_f64;
+    let mut prev_x0 = 0.0_f64;
+    let mut primary_tags = Vec::new();
+    for (i, s) in strokes.iter().enumerate() {
+        let kind = s["kind"].as_str().unwrap();
+        let pts = s["pts"].as_array().unwrap();
+        let x0 = pts.first().unwrap()[0].as_f64().unwrap();
+        let x1 = pts.last().unwrap()[0].as_f64().unwrap();
+        let y = pts.first().unwrap()[1].as_f64().unwrap();
+        assert!(x1 > x0, "stroke {i} ({kind}) reversed: {x0} -> {x1}");
+        if kind == "centerline" {
+            prev_center_y = y;
+            prev_x0 = x0;
+            let local_x = if x0 < 14.0 { x0 - 1.8 } else { x0 - 16.0 };
+            let tag = if y < 2.8 {
+                "T"
+            } else if y > 9.2 {
+                "B"
+            } else if local_x < 4.8 {
+                "L"
+            } else {
+                "R"
+            };
+            primary_tags.push(tag);
+        } else if kind == "extra" {
+            assert!(
+                (y - prev_center_y).abs() < 0.8 && (x0 - prev_x0).abs() < 1.2,
+                "extra stroke {i} separated from parent bar: parent=({prev_x0:.2},{prev_center_y:.2}) extra=({x0:.2},{y:.2})"
+            );
+        }
+    }
+    assert_eq!(
+        primary_tags,
+        [
+            "T", "L", "L", "L", "R", "R", "R", "B", "T", "L", "L", "L", "R", "R", "R", "B"
+        ]
+    );
+}

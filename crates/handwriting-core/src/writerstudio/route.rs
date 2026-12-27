@@ -24,9 +24,21 @@ fn groups(strokes: &[Stroke], cancel: &Cancellation) -> Result<Vec<Vec<usize>>> 
     const CELL: f64 = 0.21;
     let mut parents: Vec<_> = (0..strokes.len()).collect();
     let mut cells = HashMap::new();
+    let mut last_primary: Option<usize> = None;
     for (i, s) in strokes.iter().enumerate() {
         if i % 512 == 0 {
             cancel.check()?;
+        }
+        if s.kind == super::Kind::Extra {
+            if let Some(parent_idx) = last_primary
+                && strokes[parent_idx].color == s.color
+            {
+                let p = root(&mut parents, parent_idx);
+                let q = root(&mut parents, i);
+                parents[p.max(q)] = p.min(q);
+            }
+        } else {
+            last_primary = Some(i);
         }
         for [x, y] in [s.pts[0], *s.pts.last().unwrap()] {
             let (u, v) = ((x / CELL).floor() as i32, (y / CELL).floor() as i32);
