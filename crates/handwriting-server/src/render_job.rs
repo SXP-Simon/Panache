@@ -79,19 +79,21 @@ impl Server {
             p.seed = u64::from_le_bytes(uuid::Uuid::new_v4().as_bytes()[..8].try_into().unwrap());
         }
         let primary = if let Some(file) = files.get("font_file") {
-            FontBook::load(&file.bytes)?
+            FontBook::load_primary(&file.bytes)?
         } else {
-            self.font(
-                fields
-                    .get("font_option")
-                    .map(String::as_str)
-                    .unwrap_or_else(|| self.0.fonts.keys().next().unwrap()),
-            )?
+            handwriting_core::fonts::PrimaryFont::Outline(
+                self.font(
+                    fields
+                        .get("font_option")
+                        .map(String::as_str)
+                        .unwrap_or_else(|| self.0.fonts.keys().next().unwrap()),
+                )?,
+            )
         };
         let text = fields
             .remove("text")
             .ok_or_else(|| Error::new("invalid_parameter", "缺少 text"))?;
-        let fonts = FontBook::with_request_fallbacks(primary, &text, &p, |name| {
+        let fonts = FontBook::with_primary_request_fallbacks(primary, &text, &p, |name| {
             if self.0.fonts.contains_key(name) {
                 self.font(name).map(Some)
             } else {

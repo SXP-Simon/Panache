@@ -4,7 +4,8 @@ pub(crate) mod font_samples;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use handwriting_core::{
-    Cancellation, FontBook, Limits, RenderRequest, export, local_fonts::FontDirectory, writerstudio,
+    Cancellation, FontBook, Limits, RenderRequest, export, fonts::PrimaryFont,
+    local_fonts::FontDirectory, writerstudio,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -112,6 +113,7 @@ type PageSink<'a> = dyn FnMut(usize, &image::RgbaImage) -> handwriting_core::Res
 pub struct Engine {
     pub font_files: BTreeMap<String, PathBuf>,
     fonts: HashMap<String, Arc<fontdue::Font>>,
+    primary_fonts: HashMap<String, PrimaryFont>,
     // The key identifies immutable text AND the draft's immutable style.
     cache: std::collections::VecDeque<CachedPage>,
 }
@@ -133,12 +135,14 @@ impl Engine {
         Ok(Self {
             font_files,
             fonts: HashMap::new(),
+            primary_fonts: HashMap::new(),
             cache: Default::default(),
         })
     }
     /// Keep parsed outlines across sections of one export, and only PNGs between calls.
     pub fn release_fonts(&mut self) {
         self.fonts.clear();
+        self.primary_fonts.clear();
     }
     fn font(&mut self, name: &str) -> handwriting_core::Result<Arc<fontdue::Font>> {
         if let Some(font) = self.fonts.get(name) {
@@ -166,7 +170,7 @@ impl Engine {
         let primary = self.draft_font(draft, draft.font_name())?;
         self.request_with_font(draft, section, background, edits, primary)
     }
-    fn draft_font(&mut self, draft: &Snapshot<'_>, font_name: &str) -> Result<Arc<fontdue::Font>> {
+    fn draft_font(&mut self, draft: &Snapshot<'_>, font_name: &str) -> Result<PrimaryFont> {
         ensure!(
             font_name.starts_with("upload:") || self.font_files.contains_key(font_name),
             "Font no longer available: {}",
@@ -174,15 +178,18 @@ impl Engine {
         );
         Ok(if font_name.starts_with("upload:") {
             let key = format!("{}:{}", draft.id, font_name);
-            if let Some(font) = self.fonts.get(&key) {
+            if let Some(font) = self.primary_fonts.get(&key) {
                 font.clone()
             } else {
-                let font = FontBook::load(&draft.font_bytes(font_name)?)?;
-                self.fonts.insert(key, font.clone());
+                let font = FontBook::load_primary(&draft.font_bytes(font_name)?)?;
+                if self.primary_fonts.len() >= 4 {
+                    self.primary_fonts.clear();
+                }
+                self.primary_fonts.insert(key, font.clone());
                 font
             }
         } else {
-            self.font(font_name)?
+            PrimaryFont::Outline(self.font(font_name)?)
         })
     }
     fn request_with_font(
@@ -191,7 +198,7 @@ impl Engine {
         section: Section,
         background: Option<Vec<u8>>,
         edits: Option<Adjustments>,
-        primary: Arc<fontdue::Font>,
+        primary: PrimaryFont,
     ) -> Result<RenderRequest> {
         let mut params = crate::controls::parameters(draft, section.number, &draft.controls)?;
         params.fine_edit = edits.is_some() || section.text.contains("![");
@@ -203,13 +210,14 @@ impl Engine {
             params.fine_edit = true;
         }
         params.fine_edits = edits;
-        let fonts = FontBook::with_request_fallbacks(primary, &section.text, &params, |name| {
-            if self.font_files.contains_key(name) {
-                self.font(name).map(Some)
-            } else {
-                Ok(None)
-            }
-        })?;
+        let fonts =
+            FontBook::with_primary_request_fallbacks(primary, &section.text, &params, |name| {
+                if self.font_files.contains_key(name) {
+                    self.font(name).map(Some)
+                } else {
+                    Ok(None)
+                }
+            })?;
         Ok(RenderRequest {
             text: section.text,
             params,

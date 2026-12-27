@@ -86,7 +86,7 @@ pub(crate) fn compare(
             (id.to_owned(), engine.draft_font(&draft, id)?)
         } else {
             let (entry, bytes) = state.local_fonts.read(id)?;
-            (entry.name, FontBook::load(&bytes)?)
+            (entry.name, FontBook::load_primary(&bytes)?)
         };
         // Font changes reset local glyph placements in tune_handwriting.
         let local_edits = if id == current { edits.clone() } else { None };

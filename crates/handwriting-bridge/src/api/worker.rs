@@ -56,15 +56,17 @@ fn prepare(request: &Request, cancel: &Cancellation) -> Result<RenderRequest> {
     handwriting_core::validate_document(&text, &limits())?;
     let names = fonts(&request.font_dir)?;
     let primary = if let Some(upload) = request.files.get("font_file") {
-        FontBook::load(&read(&upload.path)?)?
+        FontBook::load_primary(&read(&upload.path)?)?
     } else {
         let name = request.fields.get("font_option").unwrap_or(&names[0]);
         if !names.contains(name) {
             return Err(Error::new("invalid_font", "字体不存在"));
         }
-        FontBook::load(&fs::read(request.font_dir.join(name)).map_err(io_error)?)?
+        handwriting_core::fonts::PrimaryFont::Outline(FontBook::load(
+            &fs::read(request.font_dir.join(name)).map_err(io_error)?,
+        )?)
     };
-    let fonts = FontBook::with_request_fallbacks(primary, &text, &params, |name| {
+    let fonts = FontBook::with_primary_request_fallbacks(primary, &text, &params, |name| {
         if names.iter().any(|available| available == name) {
             FontBook::load(&fs::read(request.font_dir.join(name)).map_err(io_error)?).map(Some)
         } else {

@@ -285,6 +285,36 @@ async def check_limits(client):
     assert [entry["id"] for entry in plan["entries"]] == [meta["export_id"]]
 
 
+async def check_svg_font(client, home):
+    svg_font_path = home / "mini_hershey.svg"
+    svg_font_path.write_text(
+        """<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="MiniEMS" horiz-adv-x="500">
+      <font-face font-family="MiniEMS" units-per-em="1000" ascent="800" descent="-200"/>
+      <glyph unicode=" " horiz-adv-x="280"/>
+      <glyph unicode="A" horiz-adv-x="600" d="M 50 0 L 300 700 L 550 0 M 140 260 H 460"/>
+      <glyph unicode="H" horiz-adv-x="600" d="M 100 0 V 700 M 500 0 V 700 M 100 350 H 500"/>
+      <glyph unicode="O" horiz-adv-x="600" d="M 300 700 C 50 700 50 0 300 0 S 550 700 300 700 Z"/>
+    </font>
+  </defs>
+</svg>
+""",
+        encoding="utf-8",
+    )
+    saved = (await call(client, "save_section", markdown="AHO",
+                        style={"seed": 19, "font": "李国夫手写体.ttf", "font_size": 24})).structuredContent
+    key = {"draft_id": saved["draft_id"]}
+    await call(client, "tune_handwriting", **key, expected_revision=1,
+               font_path=str(svg_font_path),
+               changes={"width": 740, "height": 1050, "left_margin": 80,
+                        "top_margin": 80, "line_spacing": 50,
+                        "strikethrough_probability": 0})
+    meta = (await call(client, TOOL, **key, width_mm=148, mode="hybrid")).structuredContent
+    assert meta["strokes"] >= 6 and meta["native_strokes"] == meta["strokes"], meta
+
+
 async def run(binary):
     root = Path(__file__).resolve().parents[3]
     os.environ["PANACHE_MARKDOWN_WORKER"] = str(root / "app/web/prepare-text-worker.js")
@@ -292,6 +322,7 @@ async def run(binary):
     with TemporaryDirectory() as home:
         async with isolated_session(binary, Path(home)) as (client, _):
             await check_draft(client, Path(home))
+            await check_svg_font(client, Path(home))
             await check_limits(client)
             photo = await call(client, "save_section", markdown="纸面透视",
                                paper_path=str(Path(__file__).resolve().parent / "fixtures/ruled.png"),
