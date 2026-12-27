@@ -15,13 +15,13 @@ env:
   PYTHONIOENCODING: utf-8
   HANDWRITING_BUILD_VERSION: 1.30.2-preview.2
   HANDWRITING_BUILD_NUMBER: "1030001"
-  SOURCE_SHA: 253f1f6cde9575f4ad06032b147ca01dde05d65c
+  SOURCE_SHA: 9ba1558fed82cb9b5de2ecf6ca00b54544b23aad
 
 jobs:
   source:
     if: >-
       github.repository == 'SXP-Simon/Panache' && !github.event.forced &&
-      github.event.before == 'ed9617c4cbb0fe2377a8123936aba1e40b60cefa'
+      github.event.before == '2e158f4e207254e3a14354f566bb43030bc98790'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -42,32 +42,32 @@ jobs:
             "version": "1.30.2-preview.2",
             "build_number": 1030001,
             "prerelease": true,
-            "flutter_sha": "253f1f6cde9575f4ad06032b147ca01dde05d65c",
+            "flutter_sha": "9ba1558fed82cb9b5de2ecf6ca00b54544b23aad",
             "source_pr": 318,
             "quality_runs": {
               "flutter.yml": {
                 "event": "pull_request",
-                "head_sha": "253f1f6cde9575f4ad06032b147ca01dde05d65c",
-                "id": 52042988867,
-                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52042988867"
+                "head_sha": "9ba1558fed82cb9b5de2ecf6ca00b54544b23aad",
+                "id": 52044938698,
+                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52044938698"
               },
               "flutter_desktop.yml": {
                 "event": "pull_request",
-                "head_sha": "253f1f6cde9575f4ad06032b147ca01dde05d65c",
-                "id": 52042988863,
-                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52042988863"
+                "head_sha": "9ba1558fed82cb9b5de2ecf6ca00b54544b23aad",
+                "id": 52044938736,
+                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52044938736"
               },
               "flutter_mobile.yml": {
                 "event": "pull_request",
-                "head_sha": "253f1f6cde9575f4ad06032b147ca01dde05d65c",
-                "id": 52042988862,
-                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52042988862"
+                "head_sha": "9ba1558fed82cb9b5de2ecf6ca00b54544b23aad",
+                "id": 52044938803,
+                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52044938803"
               },
               "rust.yml": {
                 "event": "pull_request",
-                "head_sha": "253f1f6cde9575f4ad06032b147ca01dde05d65c",
-                "id": 52042988894,
-                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52042988894"
+                "head_sha": "9ba1558fed82cb9b5de2ecf6ca00b54544b23aad",
+                "id": 52044938712,
+                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52044938712"
               }
             },
             "android_application_id": "io.github.sxpsimon.handwriting",
@@ -97,9 +97,9 @@ jobs:
 
   ios:
     needs: source
-    uses: SXP-Simon/Panache/.github/workflows/build_ios.yml@253f1f6cde9575f4ad06032b147ca01dde05d65c
+    uses: SXP-Simon/Panache/.github/workflows/build_ios.yml@9ba1558fed82cb9b5de2ecf6ca00b54544b23aad
     with:
-      source_sha: 253f1f6cde9575f4ad06032b147ca01dde05d65c
+      source_sha: 9ba1558fed82cb9b5de2ecf6ca00b54544b23aad
       version: 1.30.2-preview.2
       build_number: "1030001"
 
@@ -110,7 +110,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 253f1f6cde9575f4ad06032b147ca01dde05d65c
+          ref: 9ba1558fed82cb9b5de2ecf6ca00b54544b23aad
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -152,7 +152,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 253f1f6cde9575f4ad06032b147ca01dde05d65c
+          ref: 9ba1558fed82cb9b5de2ecf6ca00b54544b23aad
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -168,7 +168,15 @@ jobs:
           flutter-version: "3.47.5"
           cache: true
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev
+        name: Ensure the Linux desktop toolchain is available
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          if ! (command -v clang && command -v cmake && command -v ninja && pkg-config --exists gtk+-3.0); then
+            options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=25 -o Acquire::https::Timeout=25 -o Acquire::ForceIPv4=true)
+            sudo apt-get "${options[@]}" update
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get "${options[@]}" install -y clang cmake ninja-build pkg-config libgtk-3-dev
+          fi
       - name: Build pinned Flutter desktop source with the release version
         shell: bash
         run: |
@@ -204,7 +212,7 @@ jobs:
           if-no-files-found: error
 
   checks:
-    needs: [source, build]
+    needs: [source, build, ios-engine, ios, desktop]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -243,7 +251,7 @@ jobs:
           df -h /
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 253f1f6cde9575f4ad06032b147ca01dde05d65c
+          ref: 9ba1558fed82cb9b5de2ecf6ca00b54544b23aad
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -378,7 +386,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 253f1f6cde9575f4ad06032b147ca01dde05d65c
+          ref: 9ba1558fed82cb9b5de2ecf6ca00b54544b23aad
           persist-credentials: false
           sparse-checkout: scripts/flutter-release.cjs
           sparse-checkout-cone-mode: false
