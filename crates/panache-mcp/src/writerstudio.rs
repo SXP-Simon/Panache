@@ -14,11 +14,18 @@ pub(super) fn export(
     progress: impl Fn(usize),
 ) -> Result<CallToolResult> {
     ensure!(input.section != Some(0), "节号从 1 开始。");
-    if matches!(input.format, PlotterFormat::Svg | PlotterFormat::Gcode) && input.all_pages {
-        bail!("SVG 与 G-code 每次导出一页，请省略 all_pages 或改用 wsproj / json。");
+    if matches!(
+        input.format,
+        PlotterFormat::Svg | PlotterFormat::Gcode | PlotterFormat::Hpgl
+    ) && input.all_pages
+    {
+        bail!("SVG、G-code 与 HP-GL 每次导出一页，请省略 all_pages 或改用 wsproj / json。");
     }
     if input.gcode.is_some() && input.format != PlotterFormat::Gcode {
         bail!("gcode 参数仅在 format=\"gcode\" 时可用。");
+    }
+    if input.hpgl.is_some() && input.format != PlotterFormat::Hpgl {
+        bail!("hpgl 参数仅在 format=\"hpgl\" 时可用。");
     }
     if input.svg_grouping != handwriting_core::writerstudio::SvgGrouping::Blocks
         && input.format != PlotterFormat::Svg
@@ -36,6 +43,8 @@ pub(super) fn export(
     }
     let gcode = input.gcode.unwrap_or_default();
     gcode.validate()?;
+    let hpgl = input.hpgl.unwrap_or_default();
+    hpgl.validate()?;
     let (section, page) = match (input.all_pages, input.page) {
         (true, Some(_)) => bail!("all_pages=true 时请省略 page。"),
         (true, None) => (input.section, None),
@@ -64,6 +73,7 @@ pub(super) fn export(
         PlotterFormat::Svg => (Artifact::WriterStudioSvg, "svg"),
         PlotterFormat::Json => (Artifact::PlotterJson, "json"),
         PlotterFormat::Gcode => (Artifact::PlotterGcode, "gcode"),
+        PlotterFormat::Hpgl => (Artifact::PlotterHpgl, "hpgl"),
     };
     let file = state.storage.export(
         &state.drafts,
@@ -81,6 +91,7 @@ pub(super) fn export(
                     book.write_plotter_json_with_max_segment(input.max_segment_mm, out, cancel)?
                 }
                 PlotterFormat::Gcode => book.write_gcode(0, &gcode, out, cancel)?,
+                PlotterFormat::Hpgl => book.write_hpgl(0, &hpgl, out, cancel)?,
             }
             Ok((pages.len(), None))
         },
@@ -97,7 +108,10 @@ pub(super) fn export(
             "开放 panache-plotter v1 轨迹 JSON（左上原点毫米坐标、预计算横线参考、分块包围盒及 0..1 墨迹压感采样，不含底纸与设备命令）。未连接设备。上机前请在自制脚本或上位机中核对坐标变换、行程、笔宽与抬落笔高度。"
         }
         PlotterFormat::Gcode => {
-            "离线确定性 GRBL 1.1 G-code（单页，Z 轴抬笔或 SG90 舵机 PWM，不含串口操作）。未连接设备。正式落笔前请先抬笔空程核对原点、可达行程、进给速度及抬落笔方向/PWM 脉宽。"
+            "离线确定性 GRBL/Marlin G-code（单页，Z 轴抬笔或舵机 PWM，支持短点驻留 dot_dwell_ms，不含串口操作）。未连接设备。正式落笔前请先抬笔空程核对原点、可达行程、进给速度及抬落笔方向/PWM 脉宽。"
+        }
+        PlotterFormat::Hpgl => {
+            "离线确定性 HP-GL（单页，40 整数绘图单位/mm，支持 SP1..SP8 笔轮映射与床尺寸预检，不含串口操作）。未连接设备。上机前请在 Inkcut/Chiplotle 或绘图仪面板核对原点、笔槽颜色、笔速与有效画幅。"
         }
     };
     let est_seconds = pages

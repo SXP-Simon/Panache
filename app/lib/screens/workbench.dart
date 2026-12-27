@@ -381,6 +381,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       'wsproj' => MimeType.other,
       'svg' => MimeType.svg,
       'gcode' => MimeType.text,
+      'hpgl' => MimeType.text,
       _ => MimeType.zip,
     },
   );

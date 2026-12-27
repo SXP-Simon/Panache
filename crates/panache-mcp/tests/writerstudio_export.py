@@ -227,10 +227,36 @@ async def check_draft(client, home):
         TOOL, {**key, "width_mm": 148, **selected, "format": "gcode",
                "gcode": {"offset_mm": [180, 0], "bed_mm": [160, 220]}},
     )).isError
+    assert (await client.call_tool(
+        TOOL, {**key, "width_mm": 148, "all_pages": True, "format": "hpgl"},
+    )).isError
+    assert (await client.call_tool(
+        TOOL, {**key, "width_mm": 148, **selected, "format": "svg", "hpgl": {}},
+    )).isError
+    assert (await client.call_tool(
+        TOOL, {**key, "width_mm": 148, **selected, "format": "hpgl", "hpgl": {"velocity_cm_s": 0}},
+    )).isError
+    assert (await client.call_tool(
+        TOOL, {**key, "width_mm": 148, **selected, "format": "gcode", "gcode": {"dot_dwell_ms": 2001}},
+    )).isError
+
+    hpgl_res = await call(
+        client, TOOL, **key, width_mm=148, **selected, format="hpgl",
+        hpgl={"velocity_cm_s": 14, "bed_mm": [160, 220]}, include_file=True,
+    )
+    hpgl_meta = hpgl_res.structuredContent
+    assert hpgl_meta["format"] == "hpgl" and hpgl_meta["pages"] == 1 and hpgl_meta["path"].endswith(".hpgl")
+    hpgl_raw = Path(hpgl_meta["path"]).read_bytes()
+    hpgl_text = hpgl_raw.decode("ascii")
+    assert hpgl_text.startswith("IN;\nVS14;\nSP1;\n") and hpgl_text.endswith("PU0,0;\nSP0;\n")
+    assert "-0" not in hpgl_text and all(len(line) < 72 and line.endswith(";") for line in hpgl_text.splitlines())
+    hpgl_resources = [item.resource for item in hpgl_res.content if item.type == "resource"]
+    assert len(hpgl_resources) == 1 and hpgl_resources[0].mimeType == "application/vnd.hp-hpgl; charset=utf-8"
+    assert base64.b64decode(hpgl_resources[0].blob, validate=True) == hpgl_raw
 
     servo_res = await call(
         client, TOOL, **key, width_mm=148, **selected, format="gcode",
-        gcode={"lift": {"kind": "servo", "pen_up_pwm": 35, "pen_down_pwm": 95, "dwell_ms": 120}},
+        gcode={"lift": {"kind": "servo", "pen_up_pwm": 35, "pen_down_pwm": 95, "dwell_ms": 120}, "dot_dwell_ms": 80},
     )
     servo_meta = servo_res.structuredContent
     servo_text = Path(servo_meta["path"]).read_text(encoding="utf-8")
@@ -238,6 +264,8 @@ async def check_draft(client, home):
     assert all(len(line) < 72 for line in servo_text.splitlines())
     gcode_plan = (await call(client, "plan_cleanup", **key)).structuredContent
     assert any(e["id"] == z_meta["export_id"] and e["format"] == "gcode"
+               and e["class"] == "delivered_report_only" for e in gcode_plan["entries"])
+    assert any(e["id"] == hpgl_meta["export_id"] and e["format"] == "hpgl"
                and e["class"] == "delivered_report_only" for e in gcode_plan["entries"])
 
     plain, [traced] = await export(client, key, [(2, 2)], **selected, mode="centerline",

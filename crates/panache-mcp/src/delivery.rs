@@ -37,6 +37,7 @@ pub(super) fn include_file(
                 Artifact::WriterStudio | Artifact::PlotterJson => "application/json",
                 Artifact::WriterStudioSvg => "image/svg+xml",
                 Artifact::PlotterGcode => "text/plain; charset=utf-8",
+                Artifact::PlotterHpgl => "application/vnd.hp-hpgl; charset=utf-8",
             };
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let resource =

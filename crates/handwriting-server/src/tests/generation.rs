@@ -369,6 +369,49 @@ async fn plotter_formats_deliver_open_json_svg_and_offline_gcode() {
         let text = std::str::from_utf8(&bytes).unwrap();
         assert!(text.contains("G21") && text.contains(marker) && text.contains("M2"));
     }
+
+    let hpgl_id = generate(
+        &s,
+        &[
+            ("preview", "false"),
+            ("pdf_save", "false"),
+            ("text", base_text),
+            ("width", "420"),
+            ("height", "315"),
+            ("seed", "0"),
+            ("writerstudio", r#"{"width_mm":148,"page":2}"#),
+            ("plotter_format", "hpgl"),
+            (
+                "plotter_hpgl",
+                r#"{"velocity_cm_s":16,"pen_carousel":true}"#,
+            ),
+        ],
+    )
+    .await;
+    let resp = s
+        .router()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/generate_handwriting/task/{hpgl_id}/result"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers()["content-type"],
+        "application/vnd.hp-hpgl; charset=utf-8"
+    );
+    assert_eq!(
+        header(resp.headers(), "content-disposition"),
+        Some("attachment; filename=panache.hpgl")
+    );
+    let hpgl_bytes = axum::body::to_bytes(resp.into_body(), 24 * 1024 * 1024)
+        .await
+        .unwrap();
+    let hpgl = std::str::from_utf8(&hpgl_bytes).unwrap();
+    assert!(hpgl.starts_with("IN;\nVS16;\nSP1;\n") && hpgl.ends_with("PU0,0;\nSP0;\n"));
 }
 
 #[tokio::test]

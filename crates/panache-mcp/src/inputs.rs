@@ -650,12 +650,15 @@ pub struct WriterStudio {
     pub page: Option<usize>,
     #[serde(default)]
     pub all_pages: bool,
-    /// Project file (.wsproj, default), 1:1 physical-millimetre single-line SVG (.svg, one page per call), vendor-neutral trajectory JSON (.json, panache-plotter v1 with top-left mm, guides, blocks, and sampled 0..1 ink pressure), or offline GRBL 1.1 G-code (.gcode, one page per call, Z-axis or SG90 servo).
+    /// Project file (.wsproj, default), 1:1 physical-millimetre single-line SVG (.svg, one page per call), vendor-neutral trajectory JSON (.json, panache-plotter v1 with top-left mm, guides, blocks, and sampled 0..1 ink pressure), offline GRBL/Marlin G-code (.gcode, one page per call), or classic HP-GL (.hpgl, one page per call, 40 integer units/mm).
     #[serde(default)]
     pub format: PlotterFormat,
-    /// Optional GRBL/Marlin parameters when format is "gcode" (Z-axis spring pressure/taper, servo dialect, dry-run framing, two-point alignment, multi-pen M0 pause, bed bounds). Rejected for other formats.
+    /// Optional GRBL/Marlin parameters when format is "gcode" (Z-axis spring pressure/taper, servo dialect, dry-run framing, two-point alignment, multi-pen M0 pause, bed bounds, dot_dwell_ms for gel/fountain-pen dots). Rejected for other formats.
     #[serde(default)]
     pub gcode: Option<handwriting_core::writerstudio::GcodeConfig>,
+    /// Optional classic HP-GL parameters when format is "hpgl" (origin, velocity_cm_s, 8-slot pen_carousel mapping, bed_mm bounds). Rejected for other formats.
+    #[serde(default)]
+    pub hpgl: Option<handwriting_core::writerstudio::HpglConfig>,
     /// SVG grouping when format is "svg": blocks (default, WriterStudio compatible), by_color (AxiDraw/vpype Inkscape layers), or by_kind.
     #[serde(default)]
     pub svg_grouping: handwriting_core::writerstudio::SvgGrouping,

@@ -49,7 +49,7 @@ impl Entry {
             Uuid::parse_str(&self.id).is_ok()
                 && matches!(
                     self.format.as_str(),
-                    "pdf" | "zip" | "wsproj" | "svg" | "json" | "gcode"
+                    "pdf" | "zip" | "wsproj" | "svg" | "json" | "gcode" | "hpgl"
                 ),
             "Invalid export registration"
         );

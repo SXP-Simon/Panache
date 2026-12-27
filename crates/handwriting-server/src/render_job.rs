@@ -201,6 +201,9 @@ impl ResultFormat {
             Self::WriterStudio(PlotterFormat::Svg) => ("svg", "image/svg+xml"),
             Self::WriterStudio(PlotterFormat::Json) => ("json", "application/json"),
             Self::WriterStudio(PlotterFormat::Gcode) => ("gcode", "text/plain; charset=utf-8"),
+            Self::WriterStudio(PlotterFormat::Hpgl) => {
+                ("hpgl", "application/vnd.hp-hpgl; charset=utf-8")
+            }
             Self::Pdf => ("pdf", "application/pdf"),
             Self::Zip => ("zip", "application/zip"),
             Self::Png => ("png", "image/png"),
@@ -215,6 +218,7 @@ impl ResultFormat {
             Self::WriterStudio(PlotterFormat::Svg) => Some("panache.svg"),
             Self::WriterStudio(PlotterFormat::Json) => Some("panache.plotter.json"),
             Self::WriterStudio(PlotterFormat::Gcode) => Some("panache.gcode"),
+            Self::WriterStudio(PlotterFormat::Hpgl) => Some("panache.hpgl"),
             Self::Pdf => Some("images.pdf"),
             Self::Zip => Some("images.zip"),
             _ => None,

@@ -184,6 +184,7 @@ fn export(
             PlotterFormat::Svg => ("panache.svg", "image/svg+xml"),
             PlotterFormat::Json => ("panache.plotter.json", "application/json"),
             PlotterFormat::Gcode => ("panache.gcode", "text/plain; charset=utf-8"),
+            PlotterFormat::Hpgl => ("panache.hpgl", "application/vnd.hp-hpgl; charset=utf-8"),
         };
         (name, mime, Output::WriterStudio(&mut file))
     } else if request.params.pdf_save {

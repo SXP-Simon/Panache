@@ -562,6 +562,55 @@ class WriterStudioPage {
     return out.toString();
   }
 
+  /// Export this sheet as offline deterministic classic HP-GL (40 integer
+  /// units/mm, pure ASCII, `< 72` chars/line, zero `-0`).
+  /// Because `.wsproj` v1 omits per-stroke ink color, the preview dialog emits
+  /// single-pen `SP1;`; Rust/HTTP/bridge/MCP exports map colors to `SP1..SP8`.
+  String toHpgl({required double penMm, bool topLeft = false}) {
+    if (!penMm.isFinite || penMm < 0.1 || penMm > 2.0) {
+      throw ArgumentError.value(penMm, 'penMm', 'must be between 0.1 and 2.0');
+    }
+    const unitsPerMm = 40.0;
+    const maxLineLen = 71;
+    int toUnits(double mm) {
+      final u = (mm * unitsPerMm).round();
+      return u == 0 ? 0 : u;
+    }
+
+    String pairAt(Float64List line, int i) {
+      final x = line[i * 2].clamp(0.0, widthMm);
+      final rawY = line[i * 2 + 1];
+      final y = (topLeft ? rawY : heightMm - rawY).clamp(0.0, heightMm);
+      return '${toUnits(x)},${toUnits(y)}';
+    }
+
+    final out = StringBuffer()
+      ..writeln('IN;')
+      ..writeln('SP1;');
+    for (final line in strokes) {
+      if (line.length < 4) continue;
+      final count = line.length ~/ 2;
+      out.writeln('PU${pairAt(line, 0)};');
+      var buf = '';
+      for (var i = 1; i < count; i++) {
+        final pair = pairAt(line, i);
+        if (buf.isEmpty) {
+          buf = 'PD$pair';
+        } else if (buf.length + 1 + pair.length + 1 <= maxLineLen) {
+          buf = '$buf,$pair';
+        } else {
+          out.writeln('$buf;');
+          buf = 'PD$pair';
+        }
+      }
+      if (buf.isNotEmpty) out.writeln('$buf;');
+    }
+    out
+      ..writeln('PU0,0;')
+      ..writeln('SP0;');
+    return out.toString();
+  }
+
   Map<String, dynamic> _toPlotterJson() {
     final groups = objectStrokeCounts.isEmpty
         ? [strokes.length]

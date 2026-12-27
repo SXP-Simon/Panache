@@ -305,6 +305,17 @@ void main() {
     expect(servoGcode, endsWith('M3 S30\nG4 P0.12\nG0 X0 Y0\nM5\nM2\n'));
     expect(servoGcode.split('\n').every((line) => line.length < 72), isTrue);
     expect(() => page.toGcode(penMm: 2.5), throwsArgumentError);
+
+    final hpgl = page.toHpgl(penMm: 0.35);
+    expect(hpgl, startsWith('IN;\nSP1;\n'));
+    expect(hpgl, endsWith('PU0,0;\nSP0;\n'));
+    expect(hpgl, contains('PU400,11080;\nPD520,10920;\n'));
+    expect(hpgl, isNot(contains('-0')));
+    expect(
+      hpgl.split('\n').where((l) => l.isNotEmpty).every((l) => l.length < 72 && l.endsWith(';')),
+      isTrue,
+    );
+    expect(() => page.toHpgl(penMm: 0.05), throwsArgumentError);
   });
 
   test('exports vendor-neutral panache-plotter v1 JSON in top-left mm', () async {

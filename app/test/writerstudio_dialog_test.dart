@@ -851,6 +851,15 @@ void main() {
         expect(utf8.decode(w.savedExtra.last.$3), contains('M3 S90'));
 
         await _tap(t, 'plot-more-formats');
+        await _tap(t, 'plot-save-hpgl');
+        expect(w.savedExtra.last.$1, 'hpgl');
+        expect(w.savedExtra.last.$2, 'Panache-p1');
+        final hpglText = utf8.decode(w.savedExtra.last.$3);
+        expect(hpglText, startsWith('IN;\nSP1;\n'));
+        expect(hpglText, endsWith('PU0,0;\nSP0;\n'));
+        expect(find.text(l.plotHpglSaved), findsOneWidget);
+
+        await _tap(t, 'plot-more-formats');
         await _tap(t, 'plot-save-json');
         expect(w.savedExtra.last.$1, 'json');
         expect(w.savedExtra.last.$2, 'Panache.plotter');

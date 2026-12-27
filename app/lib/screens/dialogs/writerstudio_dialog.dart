@@ -460,6 +460,13 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
           _l.plotGcodeSaved,
           _l.plotGcodeDownloadRequested,
         ),
+        'hpgl' => (
+          utf8.encode(page.toHpgl(penMm: preview.request.penMm)),
+          'hpgl',
+          'Panache-p${page.number}',
+          _l.plotHpglSaved,
+          _l.plotHpglDownloadRequested,
+        ),
         _ => (
           utf8.encode(
             preview.project.toPlotterJson(
@@ -1008,6 +1015,15 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
                               ? () => unawaited(_saveExtraFormat('gcode-servo'))
                               : null,
                           child: Text(_l.plotSaveGcodeServo),
+                        ),
+                        MenuItemButton(
+                          key: const ValueKey('plot-save-hpgl'),
+                          leadingIcon: const Icon(Icons.draw_outlined),
+                          onPressed:
+                              !_working && !_saving && _w.supportsWriterStudio
+                              ? () => unawaited(_saveExtraFormat('hpgl'))
+                              : null,
+                          child: Text(_l.plotSaveHpgl),
                         ),
                         MenuItemButton(
                           key: const ValueKey('plot-save-json'),
