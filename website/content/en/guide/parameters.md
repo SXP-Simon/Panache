@@ -1,11 +1,17 @@
 # Type, ink and paper
 
-**Set the page first.** Choose dimensions and margins before the type size and line spacing. If a line wraps too early, check the usable width and character spacing.
+Choose a group from the desktop sidebar. On a phone, tap **Settings** at the bottom and select a group at the top. Your changes stay in place when you switch groups.
 
-**Choose the hand.** The **Live specimen** in font selection shows the same sample text in each font side by side; choose **Edit sample text** to compare your own words. Chinese and Latin fonts can be selected separately, and digits can use the Latin font. Keep size, position and rotation variation small for poems or equations. Use the ink controls to adjust opacity, thickness and softness.
+**Paper and Layout.** Set the background, page size and margins under **Paper**. Set type size, line spacing and character spacing under **Layout**. Try **Optical spacing** if gaps between characters look uneven. **Homework notes** indents continuation lines and prefers relation symbols when breaking long equations.
 
-**Use your own fonts.** Besides the bundled fonts, choose **Import font from file**. Desktop apps also have a **Local font library**: search installed fonts under **System fonts**, or add TTF or OTF files to the **My fonts** folder and refresh the list.
+**Fonts.** Use the **Live specimen** to compare handwriting and choose **Edit sample text** to try your own sentence. Choose a separate font and size for English. Digits can follow either font. Choose **Import font from file** to use your own fonts. The desktop **Local font library** also lets you search system fonts or refresh **My fonts** after adding TTF or OTF files.
 
-**Start from a layout preset.** Under **Layout preset**, **Homework notes** indents continuation lines and prefers relation symbols when breaking long equations. Use **Letter formatting** for letters.
+**Ink.** Choose the ink colour, opacity, overall thickness and edge softness. If Chinese characters look too thin, raise **Chinese stroke offset**. You can adjust Chinese characters, English letters and digits independently from −2 to 2 px in 0.1 px steps. Zero follows the overall thickness. The Chinese offset stays with the main font when you switch English fonts.
 
-**Save the combination.** Store a parameter preset or export its JSON to another device. The two colours in app preferences style the interface. Paper and ink have their own workbench settings.
+**Variation.** Adjust writing rhythm and shape variation. Keep size, position and rotation variation small for poems or equations. To add crossed-out words, open **Strikethrough** and set the probability and stroke width.
+
+**Math & tables.** Pick a neat or loose hand for mathematical symbols, simulate pen pressure or turn on hand-drawn grid lines.
+
+**Export settings.** Set PNG transparency and blur, or add missing camera details to an uploaded background. See [Preview, refine and export](site:guide/preview-export).
+
+**Presets.** Save the combination or export its JSON to another device. Colours in app preferences style the interface.

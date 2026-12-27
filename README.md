@@ -8,7 +8,7 @@
 | --- | --- |
 | [![The Iris, Celadon and Coral Rose workbenches in light mode](docs/assets/images/panache-themes-light-d13d5ad454b9.webp)](docs/assets/images/panache-themes-light-d13d5ad454b9.webp) | [![The same three themes and manuscript in dark mode](docs/assets/images/panache-themes-dark-138a044cb61a.webp)](docs/assets/images/panache-themes-dark-138a044cb61a.webp) |
 
-The Art Nouveau workbench comes in Iris, Celadon, and Coral Rose, each in light and dark. Text, typography, paper, strokes, and presets sit on the left; the page preview stays on the right.
+The Art Nouveau workbench comes in Iris, Celadon, and Coral Rose, each in light and dark. On desktop, choose fonts, layout, paper and ink from the left sidebar while previewing the page on the right. On a phone, open **Settings** for the same groups.
 
 ## Downloads and platforms
 
@@ -16,8 +16,8 @@ The Art Nouveau workbench comes in Iris, Celadon, and Coral Rose, each in light 
 | --- | --- |
 | Windows x64, macOS on Apple silicon, Linux x64 | [Download the desktop app](https://github.com/SXP-Simon/Panache/releases/latest). Works offline and includes the local MCP server |
 | Arch Linux x86_64 | Install and update the community package [`panache-app`](https://aur.archlinux.org/packages/panache-app) via the AUR. With yay, run `yay -S panache-app`, then launch Panache from the applications menu. |
-| Android (arm64-v8a, x86_64) | [Download the APK](https://github.com/SXP-Simon/Panache/releases/latest). Works offline |
-| iOS | Build from source; see the [client notes](app/README.md) |
+| Android (arm64-v8a, x86_64) | [Download the `.apk`](https://github.com/SXP-Simon/Panache/releases/latest) for offline use. The `.apk.gz` file is for in-app updates only |
+| iPhone or iPad (iOS or iPadOS 15+) | [Download the unsigned IPA](https://github.com/SXP-Simon/Panache/releases/latest) and sign it with your Apple Account. [How to install, renew and update](docs/ios.md) |
 | Web | [Self-host with Docker](https://heliannuits.me/Panache/en/self-hosting/docker/) |
 
 ## Writing on your own paper

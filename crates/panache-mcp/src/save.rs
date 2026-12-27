@@ -69,6 +69,7 @@ fn validate_options(input: &Save, bundled: &[String]) -> Result<Option<Style>> {
         }
         for (name, value) in [
             ("ink_thickness", style.ink_thickness),
+            ("han_thickness", style.han_thickness),
             ("latin_thickness", style.latin_thickness),
             ("digit_thickness", style.digit_thickness),
         ] {

@@ -8,76 +8,76 @@ import '../font_specimen_preview.dart';
 import '../ink_parameter_controls.dart';
 import 'settings_fields.dart';
 
-List<Widget> inkSettings(
+Widget inkSettings(
   AppLocalizations l,
   SettingsFields fields,
-  ValueChanged<InkLook>? onInkChanged, {
+  ValueChanged<InkLook> onInkChanged, {
   Upload? fontFile,
 }) {
   final settings = fields.settings;
-  Widget mutedHint(String text, Key key) => Builder(
-    builder: (context) {
-      final theme = Theme.of(context);
-      return Text(
-        text,
-        key: key,
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-      );
-    },
+  Widget strokeOffset(
+    String id,
+    String label,
+    double value,
+    ValueChanged<double> apply,
+  ) => NumericSlider(
+    label: label,
+    id: id,
+    value: value,
+    parameter: inkThicknessParameter,
+    unit: 'px',
+    onChanged: fields.edited(apply),
   );
+
+  return settingsGroup('ink', l.inkEffects, Icons.tune, [
+    Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: _mutedHint(l.inkEffectsHint, const ValueKey('ink-effects-hint')),
+    ),
+    InkParameterControls(
+      look: settings.inkLook,
+      colorKey: const ValueKey('settings-ink-color'),
+      onChanged: fields.locked ? null : onInkChanged,
+      thicknessAdjustments: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          strokeOffset(
+            'han-thickness',
+            l.hanThickness,
+            settings.hanThickness,
+            (value) => settings.hanThickness = value,
+          ),
+          strokeOffset(
+            'latin-thickness',
+            l.latinThickness,
+            settings.latinThickness,
+            (value) => settings.latinThickness = value,
+          ),
+          strokeOffset(
+            'digit-thickness',
+            l.digitThickness,
+            settings.digitThickness,
+            (value) => settings.digitThickness = value,
+          ),
+          _mutedHint(
+            l.scriptThicknessHint,
+            const ValueKey('script-thickness-hint'),
+          ),
+          FontSpecimenPreview.fromSettings(
+            key: const ValueKey('ink-specimen-preview'),
+            settings: settings,
+            fontFile: fontFile,
+          ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    ),
+  ], collapsible: false);
+}
+
+List<Widget> variationSettings(AppLocalizations l, SettingsFields fields) {
+  final settings = fields.settings;
   return [
-    if (onInkChanged != null)
-      settingsGroup('ink', l.inkEffects, Icons.tune, [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 6),
-          child: mutedHint(
-            l.inkEffectsHint,
-            const ValueKey('ink-effects-hint'),
-          ),
-        ),
-        InkParameterControls(
-          look: settings.inkLook,
-          colorKey: const ValueKey('settings-ink-color'),
-          onChanged: fields.locked ? null : onInkChanged,
-          thicknessAdjustments: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              NumericSlider(
-                label: l.latinThickness,
-                id: 'latin-thickness',
-                value: settings.latinThickness,
-                parameter: inkThicknessParameter,
-                unit: 'px',
-                onChanged: fields.edited(
-                  (value) => settings.latinThickness = value,
-                ),
-              ),
-              NumericSlider(
-                label: l.digitThickness,
-                id: 'digit-thickness',
-                value: settings.digitThickness,
-                parameter: inkThicknessParameter,
-                unit: 'px',
-                onChanged: fields.edited(
-                  (value) => settings.digitThickness = value,
-                ),
-              ),
-              mutedHint(
-                l.scriptThicknessHint,
-                const ValueKey('script-thickness-hint'),
-              ),
-              FontSpecimenPreview.fromSettings(
-                key: const ValueKey('ink-specimen-preview'),
-                settings: settings,
-                fontFile: fontFile,
-              ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        ),
-      ], collapsible: false),
     settingsGroup('writing_rhythm', l.writingRhythm, Icons.draw_outlined, [
       Text(l.writingRhythmHint),
       NumericSlider(
@@ -110,29 +110,10 @@ List<Widget> inkSettings(
         ),
       ),
     ], collapsible: false),
-    settingsGroup('optical_spacing', l.opticalSpacing, Icons.format_size, [
-      Text(l.opticalSpacingHint),
-      NumericSlider(
-        label: l.opticalSpacingStrength,
-        id: 'optical_spacing',
-        unit: '%',
-        value: settings.opticalSpacing.toDouble(),
-        parameter: const Parameter(
-          'optical_spacing',
-          '光学字距',
-          'Optical spacing',
-          0,
-          maximum: 100,
-        ),
-        onChanged: fields.edited<double>(
-          (value) => settings.opticalSpacing = value.round(),
-        ),
-      ),
-    ], collapsible: false),
     settingsGroup('variation', l.variation, Icons.gesture, [
       Padding(
         padding: const EdgeInsets.only(bottom: 10),
-        child: mutedHint(l.variationHint, const ValueKey('variation-hint')),
+        child: _mutedHint(l.variationHint, const ValueKey('variation-hint')),
       ),
       fields.parameterGrid(
         parameters.where(
@@ -143,32 +124,37 @@ List<Widget> inkSettings(
       ),
       const SizedBox(height: 10),
       Text(l.hanVariationHint),
-    ], expanded: false),
-    settingsGroup('strike', l.strike, Icons.strikethrough_s, [
-      SwitchListTile(
-        key: const ValueKey('enable-strikethrough'),
-        contentPadding: EdgeInsets.zero,
-        title: Text(l.enableStrikethrough),
-        value: settings.strikethroughEnabled,
-        onChanged: fields.edited(
-          (enabled) => settings.setStrikethroughEnabled(enabled),
-        ),
-      ),
-      fields.parameterGrid(
-        parameters.where((p) => p.key.startsWith('strikethrough_')),
-      ),
-    ], expanded: false),
-    settingsGroup('tables', l.markdownTables, Icons.table_chart_outlined, [
-      SwitchListTile(
-        key: const ValueKey('hand-drawn-tables'),
-        contentPadding: EdgeInsets.zero,
-        title: Text(l.handDrawnTables),
-        subtitle: Text(l.handDrawnTablesHint),
-        value: settings.handDrawnTables,
-        onChanged: fields.edited(
-          (enabled) => settings.handDrawnTables = enabled,
-        ),
-      ),
     ], collapsible: false),
   ];
 }
+
+Widget strikeSettings(AppLocalizations l, SettingsFields fields) {
+  final settings = fields.settings;
+  return settingsGroup('strike', l.strike, Icons.strikethrough_s, [
+    SwitchListTile(
+      key: const ValueKey('enable-strikethrough'),
+      contentPadding: EdgeInsets.zero,
+      title: Text(l.enableStrikethrough),
+      value: settings.strikethroughEnabled,
+      onChanged: fields.edited(
+        (enabled) => settings.setStrikethroughEnabled(enabled),
+      ),
+    ),
+    fields.parameterGrid(
+      parameters.where((p) => p.key.startsWith('strikethrough_')),
+    ),
+  ], collapsible: false);
+}
+
+Widget _mutedHint(String text, Key key) => Builder(
+  builder: (context) {
+    final theme = Theme.of(context);
+    return Text(
+      text,
+      key: key,
+      style: theme.textTheme.bodySmall?.copyWith(
+        color: theme.colorScheme.onSurfaceVariant,
+      ),
+    );
+  },
+);

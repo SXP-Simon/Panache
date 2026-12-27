@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/l10n/app_localizations.dart';
 import 'package:handwriting_app/models/settings.dart';
-import 'package:handwriting_app/widgets/settings/ink_settings.dart';
+import 'package:handwriting_app/widgets/settings/notation_settings.dart';
 import 'package:handwriting_app/widgets/settings/settings_fields.dart';
 
 void main() {
@@ -31,7 +31,9 @@ void main() {
     ('zh', '手绘格线'),
     ('en', 'Hand-drawn grid lines'),
   ]) {
-    testWidgets('table switch edits ink settings in $locale', (tester) async {
+    testWidgets('table switch edits notation settings in $locale', (
+      tester,
+    ) async {
       final settings = Settings();
       var edits = 0;
       await tester.pumpWidget(
@@ -49,10 +51,9 @@ void main() {
                   () => setState(() => edits++),
                 );
                 return ListView(
-                  children: inkSettings(
+                  children: notationSettings(
                     AppLocalizations.of(context)!,
                     fields,
-                    null,
                   ),
                 );
               },

@@ -7,9 +7,11 @@ void main() {
       ..font = '华阳手写体.ttf'
       ..latinFont = 'kalam'
       ..latinDigits = true
+      ..hanThickness = 0.6
       ..latinThickness = -0.5
       ..digitThickness = 0.3;
     s.latinFont = 'handlee';
+    expect(s.hanThickness, 0.6);
     expect((s.latinThickness, s.digitThickness), (0, 0));
     s.latinThickness = 0.4;
     s.digitThickness = 0.2;
@@ -19,13 +21,17 @@ void main() {
     expect(s.digitThickness, 0);
     s.digitThickness = -0.1;
     s.latinFont = 'handlee';
+    expect(s.hanThickness, 0.6);
     expect((s.latinThickness, s.digitThickness), (0.4, -0.1));
     s.font = '云烟体.ttf';
+    expect(s.hanThickness, 0);
     expect((s.latinThickness, s.digitThickness), (0, 0));
     final portable = Settings()..restore(s.toJson());
     portable.font = '华阳手写体.ttf';
+    expect(portable.hanThickness, 0);
     expect(portable.latinThickness, 0);
     portable.restoreStrokeMemory(s.strokeMemory);
+    expect(portable.hanThickness, 0.6);
     expect((portable.latinThickness, portable.digitThickness), (0.4, -0.1));
     portable.latinDigits = true;
     expect(portable.digitThickness, 0.2);

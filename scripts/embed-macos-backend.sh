@@ -13,11 +13,12 @@ fi
 # 即使 Flutter 为 Debug，也使用 release 引擎；Cargo 自身负责增量构建。
 "$CARGO_BIN" build --manifest-path "$REPO_ROOT/Cargo.toml" --target-dir "$REPO_ROOT/target" --locked --release -p handwriting-server
 BACKEND_DIR="${TARGET_BUILD_DIR:?}/${UNLOCALIZED_RESOURCES_FOLDER_PATH:?}/backend"
-mkdir -p "$BACKEND_DIR/font_assets" "$BACKEND_DIR/licenses"
+mkdir -p "$BACKEND_DIR/licenses"
+# Remove the legacy copy left by incremental Xcode builds. Flutter owns the shared files.
+rm -rf "$BACKEND_DIR/font_assets"
 # 不覆写已签名的 Mach-O inode，避免 macOS 命中旧签名缓存。
 rm -f "$BACKEND_DIR/handwriting-server"
 cp "$REPO_ROOT/target/release/handwriting-server" "$BACKEND_DIR/"
-rsync -a --delete "$REPO_ROOT/assets/font_assets/" "$BACKEND_DIR/font_assets/"
 rsync -a --delete "$REPO_ROOT/crates/handwriting-core/licenses/" "$BACKEND_DIR/licenses/"
 rsync -a "$REPO_ROOT/assets/licenses/" "$BACKEND_DIR/licenses/"
 printf '%s\n' "${HANDWRITING_BUILD_VERSION:-$(cat "$REPO_ROOT/VERSION")}" > "$BACKEND_DIR/VERSION"

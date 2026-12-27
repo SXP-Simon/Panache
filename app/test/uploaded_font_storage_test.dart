@@ -156,9 +156,12 @@ void main() {
         fontStorage: fonts,
       );
       await first.initialize();
+      first.settings.hanThickness = -0.2;
       first.settings.latinThickness = 0.3;
       first.fontFile = original;
+      expect(first.settings.hanThickness, 0);
       expect(first.settings.latinThickness, 0);
+      first.settings.hanThickness = 0.7;
       first.settings.latinThickness = -0.5;
       first.settings.digitThickness = 0.2;
       first.edit();
@@ -182,14 +185,18 @@ void main() {
       await second.initialize();
       expect(second.fontFile?.name, original.name);
       expect(second.fontFile?.bytes, original.bytes);
+      expect(second.settings.hanThickness, 0.7);
       expect(second.settings.latinThickness, -0.5);
       expect(second.settings.digitThickness, 0.2);
       second.fontFile = Upload(original.name, Uint8List.fromList([4]));
+      expect(second.settings.hanThickness, 0);
       expect(second.settings.latinThickness, 0);
       second.fontFile = Upload('renamed.ttf', original.bytes);
+      expect(second.settings.hanThickness, 0.7);
       expect(second.settings.latinThickness, -0.5);
       expect(second.settings.font, 'test.ttf');
       second.fontFile = null;
+      expect(second.settings.hanThickness, -0.2);
       expect(second.settings.latinThickness, 0.3);
       expect(second.settings.digitThickness, 0);
       second.edit();

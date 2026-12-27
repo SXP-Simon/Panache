@@ -6,6 +6,12 @@ import '../models/upload.dart';
 import '../services/font_preview_loader.dart';
 
 final _runs = RegExp(r'([A-Za-z]+)|([0-9]+)|[^A-Za-z0-9]+');
+// Match the engine's alphabetic Han characters, keeping variation selectors
+// with their base glyph even when the sample also contains punctuation.
+final _hanRuns = RegExp(
+  r'(?:(?=\p{Alphabetic})\p{Script=Han}\p{Variation_Selector}*)+',
+  unicode: true,
+);
 
 TextSpan buildMixedFontSpan({
   required String text,
@@ -121,6 +127,7 @@ class SpecimenSlip extends StatelessWidget {
     required this.latinFamily,
     required this.latinScale,
     this.overallThickness = 0,
+    this.hanThickness = 0,
     this.latinThickness = 0,
     this.digitThickness = 0,
     this.paperFontSize = 70,
@@ -131,7 +138,11 @@ class SpecimenSlip extends StatelessWidget {
   });
   final String text;
   final String? primaryFamily, latinFamily;
-  final double overallThickness, latinThickness, digitThickness, paperFontSize;
+  final double overallThickness,
+      hanThickness,
+      latinThickness,
+      digitThickness,
+      paperFontSize;
   final int latinScale;
   final double baseFontSize;
   final Color inkColor;
@@ -149,7 +160,10 @@ class SpecimenSlip extends StatelessWidget {
     );
     Widget line(TextSpan value) =>
         Text.rich(value, maxLines: 2, overflow: TextOverflow.ellipsis);
-    if (overallThickness == 0 && latinThickness == 0 && digitThickness == 0) {
+    if (overallThickness == 0 &&
+        hanThickness == 0 &&
+        latinThickness == 0 &&
+        digitThickness == 0) {
       return line(span);
     }
 
@@ -158,13 +172,7 @@ class SpecimenSlip extends StatelessWidget {
     final scale = paperFontSize.isFinite && paperFontSize > 0
         ? baseFontSize / paperFontSize
         : 1.0;
-    TextSpan edge(TextSpan run) {
-      final code = run.text!.codeUnitAt(0);
-      final adjustment = code >= 48 && code <= 57
-          ? digitThickness
-          : (code >= 65 && code <= 90 || code >= 97 && code <= 122)
-          ? latinThickness
-          : 0.0;
+    TextSpan edge(String text, TextStyle style, double adjustment) {
       final offset = overallThickness + adjustment;
       final stroke = Paint()
         ..style = PaintingStyle.stroke
@@ -175,11 +183,34 @@ class SpecimenSlip extends StatelessWidget {
             ? Colors.transparent
             : offset < 0
             ? const Color(0xb3000000)
-            : run.style!.color!;
+            : style.color!;
       return TextSpan(
-        text: run.text,
-        style: run.style!.copyWith(foreground: stroke),
+        text: text,
+        style: style.copyWith(foreground: stroke),
       );
+    }
+
+    Iterable<TextSpan> edges(TextSpan run) sync* {
+      final text = run.text!;
+      final style = run.style!;
+      final code = text.codeUnitAt(0);
+      if (code >= 48 && code <= 57) {
+        yield edge(text, style, digitThickness);
+      } else if (code >= 65 && code <= 90 || code >= 97 && code <= 122) {
+        yield edge(text, style, latinThickness);
+      } else {
+        var start = 0;
+        if (hanThickness != 0) {
+          for (final match in _hanRuns.allMatches(text)) {
+            if (match.start > start) {
+              yield edge(text.substring(start, match.start), style, 0);
+            }
+            yield edge(match[0]!, style, hanThickness);
+            start = match.end;
+          }
+        }
+        if (start < text.length) yield edge(text.substring(start), style, 0);
+      }
     }
 
     return ClipRect(
@@ -191,7 +222,10 @@ class SpecimenSlip extends StatelessWidget {
             child: line(
               TextSpan(
                 style: span.style,
-                children: span.children!.cast<TextSpan>().map(edge).toList(),
+                children: span.children!
+                    .cast<TextSpan>()
+                    .expand(edges)
+                    .toList(),
               ),
             ),
           ),
@@ -277,6 +311,7 @@ class FontSpecimenPreview extends StatefulWidget {
     latinScale: settings.latinScale,
     latinDigits: settings.latinDigits,
     overallThickness: settings.inkLook.thickness,
+    hanThickness: settings.hanThickness,
     latinThickness: settings.latinThickness,
     digitThickness: settings.digitThickness,
     paperFontSize: double.tryParse(settings.values['font_size'] ?? '') ?? 70,
@@ -290,6 +325,7 @@ class FontSpecimenPreview extends StatefulWidget {
     required this.latinFont,
     required this.latinScale,
     this.overallThickness = 0,
+    this.hanThickness = 0,
     this.latinThickness = 0,
     this.digitThickness = 0,
     this.paperFontSize = 70,
@@ -298,7 +334,11 @@ class FontSpecimenPreview extends StatefulWidget {
   });
   final String? fontName, latinFont;
   final Upload? fontFile;
-  final double overallThickness, latinThickness, digitThickness, paperFontSize;
+  final double overallThickness,
+      hanThickness,
+      latinThickness,
+      digitThickness,
+      paperFontSize;
   final int latinScale;
   final bool latinDigits;
   final Color inkColor;
@@ -371,6 +411,7 @@ class _FontSpecimenPreviewState extends State<FontSpecimenPreview> {
             latinDigits: widget.latinDigits,
             baseFontSize: 24,
             overallThickness: widget.overallThickness,
+            hanThickness: widget.hanThickness,
             latinThickness: widget.latinThickness,
             digitThickness: widget.digitThickness,
             paperFontSize: widget.paperFontSize,

@@ -115,6 +115,7 @@ pub(super) struct Glyphs<'a> {
     latin_font: Option<&'static fontdue::Font>,
     latin_digits: bool,
     latin_scale: f32,
+    han_thickness: f64,
     latin_thickness: f64,
     digit_thickness: f64,
     root_widths: [std::cell::OnceCell<f32>; 2],
@@ -161,6 +162,7 @@ impl<'a> Glyphs<'a> {
             latin_font: None,
             latin_digits: false,
             latin_scale: 1.,
+            han_thickness: 0.,
             latin_thickness: 0.,
             digit_thickness: 0.,
             root_widths: Default::default(),
@@ -224,6 +226,7 @@ impl<'a> Glyphs<'a> {
             .map(crate::fonts::LatinFont::load)
             .transpose()?;
         glyphs.latin_digits = p.latin_digits;
+        glyphs.han_thickness = p.han_thickness;
         glyphs.latin_thickness = p.latin_thickness;
         glyphs.digit_thickness = p.digit_thickness;
         glyphs.latin_scale = f32::from(p.latin_font_scale) / 100.;
@@ -255,6 +258,8 @@ impl<'a> Glyphs<'a> {
             self.latin_thickness
         } else if c.is_ascii_digit() {
             self.digit_thickness
+        } else if self.han_thickness != 0. && han::is_han_letter(c) {
+            self.han_thickness
         } else {
             return 0;
         };
@@ -278,7 +283,7 @@ impl<'a> Glyphs<'a> {
         self.cache.insert(key, glyph.clone());
         Ok(glyph)
     }
-    fn adjust_strokes(mut glyph: Glyph, offset: i8) -> Result<Glyph> {
+    pub(super) fn adjust_strokes(mut glyph: Glyph, offset: i8) -> Result<Glyph> {
         if offset == 0 || !glyph.ink {
             return Ok(glyph);
         }
@@ -447,16 +452,38 @@ impl<'a> Glyphs<'a> {
     }
 
     pub fn unit(&mut self, nodes: &[Node], size: f32, index: usize) -> Result<Glyph> {
+        // Right alignment and hanging indents measure the unadjusted unit.
+        let (glyph, _) = self.layout_unit(nodes, size, index)?;
+        Ok(glyph)
+    }
+
+    // Keep the original geometry for line fitting, optical spacing and the
+    // page's stroke segmentation. Nested math retains its own glyph composition.
+    pub(super) fn layout_unit(
+        &mut self,
+        nodes: &[Node],
+        size: f32,
+        index: usize,
+    ) -> Result<(Glyph, i8)> {
         self.begin_unit(index);
-        if nodes.len() == 1 {
-            let mut glyph = self.node(&nodes[0], size)?;
-            if matches!(nodes[0], Node::Char(_)) && !super::units::keeps_grid_cell(nodes) {
-                glyph = glyph.compact(size);
-            }
-            Ok(glyph)
+        let [node] = nodes else {
+            return Ok((self.sequence(nodes, size)?, 0));
+        };
+        let mut offset = 0;
+        let mut glyph = if let Node::Char(c) = node
+            && self.han_thickness != 0.
+            && han::is_han_letter(*c)
+        {
+            offset = (self.han_thickness * 10.).round() as i8;
+            let (pixels, latin) = self.glyph_size(*c, size);
+            self.glyph_at_size(*c, pixels, latin, 0)?
         } else {
-            self.sequence(nodes, size)
+            self.node(node, size)?
+        };
+        if matches!(node, Node::Char(_)) && !super::units::keeps_grid_cell(nodes) {
+            glyph = glyph.compact(size);
         }
+        Ok((glyph, offset))
     }
     pub fn node(&mut self, n: &Node, size: f32) -> Result<Glyph> {
         self.node_at(n, size, 0)

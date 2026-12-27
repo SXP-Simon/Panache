@@ -1,6 +1,8 @@
 # 独立 Rust 服务
 
-服务包目录包含 `handwriting-server`（Windows 为 `.exe`）、`web/`、`font_assets/`、`VERSION`、项目 `LICENSE` 和 `licenses/`（算法与字体许可及授权记录）。启动程序后打开 <http://127.0.0.1:5006>，无需安装 Python、Rust 或 Flutter；目录整体移动时请保留资源与许可文件。macOS 程序当前未经签名或公证，分发需遵循项目现有 Gatekeeper 说明。
+服务包目录包含 `handwriting-server`（Windows 为 `.exe`）、`web/`、`VERSION`、项目 `LICENSE` 和 `licenses/`（算法与字体许可及授权记录）。启动程序后打开 <http://127.0.0.1:5006>，无需安装 Python、Rust 或 Flutter。目录整体移动时请保留资源与许可文件。macOS 程序当前未经签名或公证，分发需遵循项目现有 Gatekeeper 说明。
+
+服务与 Web 客户端共用 `web/assets/packages/handwriting_assets/font_assets/`。手动升级时请解压到新目录，旧版遗留的 `font_assets/` 会被优先读取。仅提供 API 或另设 Web 根目录时，仍需保留程序旁这套内置字体及 `VERSION`，或通过 `HANDWRITING_FONT_DIR` 指定使用原始文件名的字体目录。
 
 ## 开发与打包
 
@@ -35,7 +37,7 @@ Compose 将端口绑定在主机 `127.0.0.1:5006`。浏览器访问时使用 Bas
 | `HANDWRITING_ACCESS_TOKEN` | 本地默认无令牌，配置后 HTTP、静态资源和 WebSocket 均需认证 |
 | `HANDWRITING_ALLOWED_ORIGINS` | 实际监听地址和 localhost 的 HTTP origin，以逗号分隔 |
 | `HANDWRITING_DATA_DIR` | 平台用户可写目录中的 HandwritingWebRust / handwriting-rust |
-| `HANDWRITING_FONT_DIR` | 程序旁 `font_assets/`，开发时 `assets/font_assets/`；兼容 `FONT_ASSETS_DIR` |
+| `HANDWRITING_FONT_DIR` | 优先兼容程序旁的 `font_assets/`，随包默认使用 Web 内置字体，开发时使用 `assets/font_assets/`。兼容 `FONT_ASSETS_DIR` |
 | `HANDWRITING_WEB_DIR` | 程序旁 `web/` 或 `app/build/web`；显式设置需包含 index.html |
 | `HANDWRITING_APP_VERSION` | 程序旁 VERSION，开发时使用根目录 VERSION |
 | `HANDWRITING_CONCURRENCY` | 2；文档/图片处理共享同一执行配额 |

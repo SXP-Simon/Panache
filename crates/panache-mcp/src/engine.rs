@@ -3,8 +3,16 @@ pub(crate) use handwriting_core::export_blur;
 pub(crate) mod font_samples;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use handwriting_core::{Cancellation, FontBook, Limits, RenderRequest, export};
-use std::{collections::HashMap, fs, io::Write, path::PathBuf, sync::Arc};
+use handwriting_core::{
+    Cancellation, FontBook, Limits, RenderRequest, export, local_fonts::FontDirectory,
+};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use crate::{
     Format,
@@ -102,34 +110,28 @@ struct CachedPage {
 type PageSink<'a> = dyn FnMut(usize, &image::RgbaImage) -> handwriting_core::Result<()> + 'a;
 
 pub struct Engine {
-    font_dir: PathBuf,
-    pub names: Vec<String>,
+    pub font_files: BTreeMap<String, PathBuf>,
     fonts: HashMap<String, Arc<fontdue::Font>>,
     // The key identifies immutable text AND the draft's immutable style.
     cache: std::collections::VecDeque<CachedPage>,
 }
 
 impl Engine {
-    pub fn new(font_dir: PathBuf) -> Result<Self> {
-        let mut names = Vec::new();
-        for entry in
-            fs::read_dir(&font_dir).context("Set PANACHE_FONT_DIR to your font_assets directory")?
-        {
-            let entry = entry?;
-            let path = entry.path();
-            if entry.file_type()?.is_file()
-                && path
+    pub fn new(font_dir: FontDirectory) -> Result<Self> {
+        let font_files = font_dir
+            .files(|name| {
+                Path::new(name)
                     .extension()
                     .is_some_and(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf"))
-            {
-                names.push(entry.file_name().to_string_lossy().into_owned());
-            }
-        }
-        names.sort();
-        ensure!(!names.is_empty(), "No fonts in {}", font_dir.display());
+            })
+            .context("Set PANACHE_FONT_DIR to your font_assets directory")?;
+        ensure!(
+            !font_files.is_empty(),
+            "No fonts in {}",
+            font_dir.path().display()
+        );
         Ok(Self {
-            font_dir,
-            names,
+            font_files,
             fonts: HashMap::new(),
             cache: Default::default(),
         })
@@ -142,7 +144,10 @@ impl Engine {
         if let Some(font) = self.fonts.get(name) {
             return Ok(font.clone());
         }
-        let bytes = fs::read(self.font_dir.join(name))
+        let path = self.font_files.get(name).ok_or_else(|| {
+            handwriting_core::Error::new("invalid_font", "Font no longer available")
+        })?;
+        let bytes = fs::read(path)
             .map_err(|e| handwriting_core::Error::new("invalid_font", e.to_string()))?;
         let font = FontBook::load(&bytes)?;
         if self.fonts.len() >= 4 {
@@ -163,7 +168,7 @@ impl Engine {
     }
     fn draft_font(&mut self, draft: &Snapshot<'_>, font_name: &str) -> Result<Arc<fontdue::Font>> {
         ensure!(
-            font_name.starts_with("upload:") || self.names.iter().any(|f| f == font_name),
+            font_name.starts_with("upload:") || self.font_files.contains_key(font_name),
             "Font no longer available: {}",
             font_name
         );
@@ -199,7 +204,7 @@ impl Engine {
         }
         params.fine_edits = edits;
         let fonts = FontBook::with_request_fallbacks(primary, &section.text, &params, |name| {
-            if self.names.iter().any(|n| n == name) {
+            if self.font_files.contains_key(name) {
                 self.font(name).map(Some)
             } else {
                 Ok(None)

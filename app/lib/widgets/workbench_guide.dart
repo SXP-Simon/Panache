@@ -6,7 +6,7 @@ import '../l10n/app_localizations.dart';
 import '../theme/nouveau_ornament.dart';
 import 'workbench_chapter_heading.dart';
 
-enum GuideTarget { editor, layout, paper, ink, preview }
+enum GuideTarget { editor, fonts, layout, paper, ink, output, preview }
 
 class GuideUnreadBadge extends StatelessWidget {
   const GuideUnreadBadge({
@@ -34,6 +34,7 @@ class WorkbenchGuide extends StatelessWidget {
     super.key,
     required this.onOpen,
     this.hasPaperBackground = false,
+    this.supportsPngBlur = false,
     this.onAdjustPaperArea,
     this.onApplyPhotoHomework,
     this.activeTexPackageCount = 0,
@@ -43,7 +44,7 @@ class WorkbenchGuide extends StatelessWidget {
   });
 
   final ValueChanged<GuideTarget> onOpen;
-  final bool hasPaperBackground;
+  final bool hasPaperBackground, supportsPngBlur;
   final VoidCallback? onAdjustPaperArea, onApplyPhotoHomework;
   final int activeTexPackageCount;
   final VoidCallback? onOpenTexPackages, onOpenTexPlayground, onOpenTexGuide;
@@ -72,11 +73,18 @@ class WorkbenchGuide extends StatelessWidget {
         l.guidePhotoStep4Hint,
         () => onOpen(GuideTarget.ink),
       ),
-      (
-        l.guidePhotoStep5Title,
-        l.guidePhotoStep5Hint,
-        () => onOpen(GuideTarget.preview),
-      ),
+      if (supportsPngBlur)
+        (
+          l.guidePhotoStep5Title,
+          l.guidePhotoStep5Hint,
+          () => onOpen(GuideTarget.output),
+        )
+      else
+        (
+          l.guideExportTitle,
+          l.guideExportHint,
+          () => onOpen(GuideTarget.preview),
+        ),
     ];
 
     return WorkbenchCard(
@@ -231,7 +239,7 @@ class WorkbenchGuide extends StatelessWidget {
     final theme = Theme.of(context);
     final steps = [
       (l.guideWriteTitle, l.guideWriteHint, GuideTarget.editor),
-      (l.guideFontTitle, l.guideFontHint, GuideTarget.layout),
+      (l.guideFontTitle, l.guideFontHint, GuideTarget.fonts),
       (l.guidePreviewTitle, l.guidePreviewHint, GuideTarget.preview),
       (l.guideExportTitle, l.guideExportHint, GuideTarget.preview),
     ];

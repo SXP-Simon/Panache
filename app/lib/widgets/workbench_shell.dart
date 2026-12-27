@@ -6,6 +6,7 @@ import '../services/mcp_connection_stub.dart'
 import '../theme/handwriting_theme.dart';
 import '../theme/nouveau_ornament.dart';
 import 'project_source_link.dart';
+import 'support_author.dart';
 import 'theme_color_editor.dart';
 import 'workbench_guide.dart';
 import 'workbench_masthead.dart';
@@ -94,6 +95,7 @@ class WorkbenchShell extends StatelessWidget {
                 foreground: foreground,
                 unreadColor: palette?.secondary ?? NouveauColors.gold,
                 onDestinationSelected: onDestinationSelected,
+                onSupportAuthor: () => showSupportAuthorDialog(context),
                 onPreferences: () => preferencesSheet(context),
                 onToggleLocale: onToggleLocale,
                 onToggleTheme: onToggleTheme,

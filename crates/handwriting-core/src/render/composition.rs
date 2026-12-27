@@ -7,6 +7,7 @@ use rand_chacha::ChaCha8Rng;
 pub(super) struct PreparedGlyph {
     pub(super) glyph: Glyph,
     pub(super) compound: bool,
+    pub(super) han_offset: i8,
     pub(super) fine_parts: Option<fine::Parts>,
     pub(super) flow_parts: Option<Vec<glyph::PositionedGlyph>>,
 }
@@ -48,6 +49,7 @@ impl<'a> UnitComposer<'a> {
     ) -> Result<PreparedGlyph> {
         let p = self.p;
         let size = (p.font_size + normal(rng, p.font_size_sigma)).clamp(1., 2048.);
+        let mut han_offset = 0;
         let (mut glyph, fine_parts, flow_parts) = if glyph::flow::enabled(p)
             && let [Node::Char(c)] = unit
             && c.is_ascii_alphanumeric()
@@ -80,7 +82,9 @@ impl<'a> UnitComposer<'a> {
             let parts = fine::Parts::new(&glyph, children, node_index, self.source);
             (glyph, Some(parts), None)
         } else {
-            (glyphs.unit(unit, size, index)?, None, None)
+            let (glyph, offset) = glyphs.layout_unit(unit, size, index)?;
+            han_offset = offset;
+            (glyph, None, None)
         };
         let node = &unit[0];
         if p.han_variation != 0
@@ -95,9 +99,11 @@ impl<'a> UnitComposer<'a> {
             && let Some(c) = self.wrong_character(rng)
         {
             let wrong = glyphs.glyph(c, size)?;
+            let glyph = Glyphs::adjust_strokes(glyph, han_offset)?;
             return Ok(PreparedGlyph {
                 glyph: cross_out(wrong, glyph, p, self.page_size, rng, glyphs.legacy_mask())?,
                 compound: true,
+                han_offset: 0,
                 fine_parts: None,
                 flow_parts: None,
             });
@@ -108,6 +114,7 @@ impl<'a> UnitComposer<'a> {
         Ok(PreparedGlyph {
             glyph,
             compound,
+            han_offset,
             fine_parts,
             flow_parts,
         })

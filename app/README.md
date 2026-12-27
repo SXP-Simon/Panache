@@ -13,7 +13,7 @@ UI 采用新艺术运动风格的 Material Design 3 主题，浅色使用暖白�
 - 导入 PDF 时可提取纯文本继续排版，也可在原页上操作。「按原页排手写」把可替换的文字写回原来的位置，保留分栏与表格线；「在原页上填字」允许在表格或扫描件上框选答题区。两种原页模式都按原尺寸导出图片 PDF，关闭前请先导出。
 - Word 的表格、列表、修订、脚注和公式，以及 PDF 文字层的适配范围见[文档导入说明](../docs/document-import.md)。
 - Markdown 预览与清洗（四种表格格式）、LaTeX 公式预览与 Unicode 转换、常见 CircuiTikZ 电路与 [TikZ 交换图](../docs/math-support.md#交换图)手写绘制、中文书信排版。
-- 工作台可选择内置字体，也可从文件导入 TTF / OTF。使用随桌面应用启动的本机引擎时，在「字体排版 → 本机字体库」可搜索系统字体。「我的字体 → 打开字体文件夹」适合一次添加多款字体，复制文件后点击刷新即可。该目录位于用户数据目录，升级应用时可保留。
+- 工作台可选择内置字体，也可从文件导入 TTF / OTF。使用随桌面应用启动的本机引擎时，在「字体 → 本机字体库」可搜索系统字体。「我的字体 → 打开字体文件夹」适合一次添加多款字体，复制文件后点击刷新即可。该目录位于用户数据目录，升级应用时可保留。
 - 背景上传、多张实拍底纸按页轮换、背景边距识别、全部现有排版/扰动/墨色/删除线参数。
 - 拍照作业本、数理推导作业、英文作文手稿和方格工整笔记四种可撤销的场景预设，自定义预设保存/加载、JSON 导入/导出、设备草稿自动保存。
 - 「纸张 → 页面排版 → 排版预设」可切换标准排版与作业笔记；作业笔记增加正文留白和条目续行缩进，长公式优先在关系符处换行，保留原文、字体、背景及横线对齐。选择随草稿和参数预设保存，旧草稿默认使用标准排版。
@@ -38,7 +38,7 @@ python3 scripts/build-flutter-desktop.py --flutter /path/to/flutter
 
 脚本构建当前平台的原生 UI、Rust 服务和独立原生更新助手，随包复制默认字体、VERSION 和许可。产物在 `target/desktop-package/<platform>/`：macOS 为 `.app` 和 ZIP，Windows 为完整应用目录和 ZIP，Linux 为应用目录和 tar.gz。Windows 可用 `python` 执行脚本。必须分发完整目录，不能只复制 UI 可执行文件；Windows 根目录的 `handwriting_app.exe` 是稳定启动器，实际应用位于 `versions/`。版本读取根目录的 `VERSION`，正式发布由构建参数覆盖。
 
-重新打包 Linux 桌面版时，请保留两处字体的原始路径。Flutter 在 `data/flutter_assets/packages/handwriting_assets/font_assets/` 下用百分号编码保存中文文件名，预览时按中文名自动查找对应资源。Rust 引擎直接读取 `backend/font_assets/` 下的中文文件名。手动改名或合并目录可能导致预览或生成时找不到字体。
+桌面客户端、随包 Rust 引擎和 MCP 共用 Flutter 的 `packages/handwriting_assets/font_assets/`。重新打包时请保留百分号编码的文件名、相对路径和 `backend/VERSION`。Linux 和 Windows 的字体位于 `data/flutter_assets/` 下，macOS 位于 `Contents/Frameworks/App.framework/Resources/flutter_assets/` 下。手动升级时请解压到新目录，旧版遗留的 `backend/font_assets/` 会被优先读取。
 
 启动 `.app`、Windows 目录中的 `.exe` 或 Linux 目录中的 `handwriting_app` 即可。客户端自动拉起内置服务，等待握手和健康检查，再恢复草稿并连接工作台。服务只绑定 `127.0.0.1` 的随机端口，访问令牌每次随机生成；桌面模式忽略保存的远程地址并禁用地址切换。生成、文档导入、背景识别与导出不需要网络；项目链接和 GitHub 问题反馈需要网络。
 
@@ -82,10 +82,16 @@ flutter build apk --release --target-platform android-arm64,android-x64
 flutter build appbundle --release --target-platform android-arm64,android-x64
 # iOS 15+：本地检查编译，生成未签名 .app
 flutter build ios --release --no-codesign
-# 发布 IPA 需配置 Apple 签名后使用 flutter build ipa
 ```
 
-本地 Android release 构建在缺少密钥时会回退到 debug 签名。CI 使用发布密钥为正式 APK 签名，见[发布说明](../docs/release.md)。iOS 的未签名 `.app` 不能直接安装到真机。Android 不支持 armv7；iOS 真机为 arm64，模拟器支持 arm64/x86_64。
+本地 Android release 构建在缺少密钥时会回退到 debug 签名。CI 使用发布密钥为正式 APK 签名，见[发布说明](../docs/release.md)。手动安装请选择对应架构的 `.apk`，`.apk.gz` 仅供[应用内更新](../docs/app-updates.md)使用。Android 不支持 armv7。
+
+iOS 真机为 arm64，模拟器支持 arm64/x86_64。在装有 Xcode、CocoaPods 和上述工具链的 Mac 上，从仓库根目录运行以下命令可生成真机用的未签名 IPA。安装前请先[用个人 Apple 账户签名](../docs/ios.zh-CN.md)。
+
+```bash
+(cd app/updater && dart pub get)
+python3 scripts/build-ios-ipa.py --version "$(cat VERSION)" --build-number 1 --output target/Panache-ios-unsigned.ipa
+```
 
 阻塞 FFI 调用运行在 Dart background isolate，生成运行在 Rust worker thread；参数、状态和私有目录路径通过 JSON 传递，PNG/PDF/ZIP 从文件读取。字体由本地 `handwriting_assets` package 复用 `assets/font_assets/`，避免重复维护；首次启动将内置字体提取到应用缓存目录，草稿继续保存在 preferences；生成结果是可清理的缓存，需主动保存导出。单次只执行一个生成任务，最多保留 8 个任务结果。热重启会先取消原生任务并清理旧缓存；应用进入 paused 状态请求协作取消，恢复后可重新生成。
 
@@ -102,7 +108,7 @@ flutter drive --driver=test_driver/workflow.dart --target=integration_test/edito
 flutter test test/mobile_api_test.dart --dart-define=MOBILE_ENGINE_LIBRARY=<仓库绝对路径>/target/release/libhandwriting_bridge.dylib
 ```
 
-移动构建与模拟器集成测试 CI 见 `.github/workflows/flutter_mobile.yml`，在相关路径的 `main` 推送和 pull request 时执行，也可手动触发。Android 在 x86_64 模拟器运行随包引擎测试，iOS 在 macOS runner 的 iPhone 模拟器运行同一集成测试。系统文件选择和保存使用现有 Flutter 插件；需要真机检查系统授权、分享/保存目标和后台切换。
+移动端 CI 见 `.github/workflows/flutter_mobile.yml`，Android 在 x86_64 模拟器运行随包引擎测试。移动端 CI 和发布工作流共用 `.github/workflows/build_ios.yml`，在 macOS 上构建并校验 iOS 真机 IPA。系统文件选择和保存使用现有 Flutter 插件，需要真机检查系统授权、分享/保存目标和后台切换。
 
 ## 验证
 

@@ -9,7 +9,9 @@ fn setup() -> (tempfile::TempDir, Server) {
     let dir = tempfile::tempdir().unwrap();
     let server = Server::new(Config {
         data_dir: dir.path().into(),
-        font_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets"),
+        font_dir: FontDirectory::Plain(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets"),
+        ),
         ..Config::default()
     })
     .unwrap();
@@ -98,6 +100,8 @@ async fn generate(s: &Server, extra: &[(&str, &str)]) -> String {
     let path = format!("/api/generate_handwriting/task/{id}");
     // 2026-11-17：共享 Windows CI 运行器并行加载字体和渲染时可能超过 10 秒。
     tokio::time::timeout(Duration::from_secs(60), async {
+        // 连续验证多种导出格式时，避免慢机器上的状态轮询触发查询限流。
+        let mut interval = Duration::from_millis(50);
         loop {
             let (_, data) = call(s, &path).await;
             let state: serde_json::Value = serde_json::from_slice(&data).unwrap();
@@ -106,7 +110,8 @@ async fn generate(s: &Server, extra: &[(&str, &str)]) -> String {
                 Some("pending" | "processing") => {}
                 _ => panic!("任务 {id} 意外结束：{state}"),
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::sleep(interval).await;
+            interval = (interval * 2).min(Duration::from_secs(1));
         }
     })
     .await

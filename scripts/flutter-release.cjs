@@ -3,9 +3,10 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { gzipSync, gunzipSync } = require("node:zlib");
 const MANIFEST = "Flutter-source.json";
 const REQUIRED_WORKFLOWS = ["flutter.yml", "rust.yml", "flutter_mobile.yml"];
-const PLATFORMS = ["windows-x64", "linux-x64", "macos-arm64", "android-arm64-v8a", "android-x86_64"];
+const PLATFORMS = ["windows-x64", "linux-x64", "macos-arm64", "ios-unsigned", "android-arm64-v8a", "android-x86_64"];
 
 function releaseVersion(tag) {
   const match = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u.exec(tag ?? "");
@@ -108,11 +109,35 @@ function digest(file) {
 
 function packageExtension(platform) {
   if (!PLATFORMS.includes(platform)) throw new Error("Unsupported Flutter release platform.");
+  if (platform === "ios-unsigned") return ".ipa";
   return platform.startsWith("android") ? ".apk" : platform.startsWith("linux") ? ".tar.gz" : ".zip";
 }
 
 function packageName(manifest, platform) {
   return `Flutter-${productName(manifest)}-${manifest.version}-${platform}${packageExtension(platform)}`;
+}
+
+// Compress the final signed bytes. Old updaters continue to use file and sha256.
+function stageGzip(apk) {
+  const compressed = gzipSync(fs.readFileSync(apk), { level: 9 });
+  fs.writeFileSync(apk + ".gz", compressed);
+  return {
+    file: path.basename(apk) + ".gz",
+    size: compressed.length,
+    sha256: crypto.createHash("sha256").update(compressed).digest("hex"),
+  };
+}
+
+function verifyGzip(apk, gzip) {
+  const file = path.basename(apk) + ".gz";
+  if (gzip?.file !== file || gzip.size !== fs.statSync(apk + ".gz").size || gzip.sha256 !== digest(apk + ".gz")) {
+    throw new Error("Gzip transfer file does not match APK metadata.");
+  }
+  const original = fs.readFileSync(apk);
+  if (!gunzipSync(fs.readFileSync(apk + ".gz"), { maxOutputLength: original.length }).equals(original)) {
+    throw new Error("Gzip transfer does not restore the signed APK.");
+  }
+  return file;
 }
 
 function stagePackage(input, output, platform, manifest) {
@@ -125,7 +150,10 @@ function stagePackage(input, output, platform, manifest) {
     schema_version: 1, product_name: productName(manifest), repository: manifest.repository, release_tag: manifest.release_tag,
     version: manifest.version, build_number: manifest.build_number,
     flutter_sha: manifest.flutter_sha, platform, file: name, sha256: digest(destination),
-    ...(platform.startsWith("android") ? { android_version_code: androidVersionCode(manifest.build_number, platform) } : {}),
+    ...(platform.startsWith("android") ? {
+      android_version_code: androidVersionCode(manifest.build_number, platform),
+      gzip: stageGzip(destination),
+    } : {}),
   }, null, 2)}\n`);
   return destination;
 }
@@ -139,11 +167,16 @@ function verifyPackages(directory, manifest, android) {
     if (productName(info) !== productName(manifest) || info.schema_version !== 1 || info.repository !== manifest.repository || info.release_tag !== manifest.release_tag || info.version !== manifest.version || info.build_number !== manifest.build_number || info.flutter_sha !== manifest.flutter_sha || !PLATFORMS.includes(info.platform) || platforms.has(info.platform)) throw new Error("Package provenance does not match pinned release source.");
     const expected = packageName(manifest, info.platform);
     if (info.file !== expected || file !== `${expected}.json` || digest(path.join(directory, expected)) !== info.sha256) throw new Error("Package name or checksum does not match provenance.");
-    if (info.platform.startsWith("android") && info.android_version_code !== undefined && info.android_version_code !== androidVersionCode(manifest.build_number, info.platform)) throw new Error("APK version code does not match the update contract.");
+    if (info.platform.startsWith("android")) {
+      if (info.android_version_code !== androidVersionCode(manifest.build_number, info.platform)) throw new Error("APK version code does not match the update contract.");
+      packages.push(verifyGzip(path.join(directory, expected), info.gzip));
+    } else if (info.gzip !== undefined) {
+      throw new Error("Only Android packages can have a gzip transfer.");
+    }
     platforms.add(info.platform);
     packages.push(expected, file);
   }
-  const required = android ? PLATFORMS : PLATFORMS.slice(0, 3);
+  const required = PLATFORMS.filter((platform) => android || !platform.startsWith("android"));
   if (required.some((platform) => !platforms.has(platform)) || platforms.size !== required.length || files.length !== packages.length) throw new Error("The complete expected Flutter platform set is required before publishing.");
   return packages;
 }

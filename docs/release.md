@@ -29,15 +29,19 @@ git push origin refs/tags/v1.18.1
 
 发布工作流检查标签指向的提交在 `main` 历史上、版本递增、提交标题与 `VERSION` 和更新记录匹配，并等待该 SHA 的三项验证通过。从对应的更新记录生成 Release 说明；安装包校验与上传完成后公开 Release。实际公开时间见 [GitHub Releases](https://github.com/SXP-Simon/Panache/releases)。发布中断时可以在 Actions 重跑同一次标签运行，继续同一提交的草稿。
 
-安装包包括 Windows x64、Linux x64、macOS arm64 和已配置正式签名时的 Android arm64-v8a / x86_64。发布页开头的下载表自动列出本版安装包的 GitHub 直链与第三方 GH-Proxy 备用下载。表下另列 Arch Linux 的社区包 [`panache-app`](https://aur.archlinux.org/packages/panache-app)，其版本由 AUR 维护者更新。`CHANGELOG.md` 只需填写本版更新内容。
+安装包包括 Windows x64、Linux x64、macOS arm64、iOS arm64 未签名 IPA 和已配置正式签名时的 Android arm64-v8a / x86_64。发布页开头的下载表自动列出本版安装包的 GitHub 直链与第三方 GH-Proxy 备用下载。表下另列 Arch Linux 的社区包 [`panache-app`](https://aur.archlinux.org/packages/panache-app)，其版本由 AUR 维护者更新。`CHANGELOG.md` 只需填写本版更新内容。
 
 历史 Release 和已有下载链接继续保留。旧 Web/Electron 源码可以在 `backup` 查看。
+
+`SHA256SUMS.txt` 列出本次发布的安装包、更新传输包和 JSON 清单的 SHA-256。
+在 Linux 上把校验表与所需的附件存到同一目录，运行 `sha256sum --check --ignore-missing SHA256SUMS.txt` 即可核对已下载的文件。发布作业会先对照 GitHub 草稿中每份附件的摘要，全部匹配后才公开。
 
 Linux x64 桌面 CI 与标签发布固定使用 Ubuntu 24.04（glibc 2.39）构建，避免随 runner 默认镜像升级而抬高系统要求。标签发布会解开待分发的 tar.gz，用随包 MCP 运行预览和导出测试。
 
 桌面构建可通过 `scripts/build-flutter-desktop.py --version <版本> --build-number <构建号>`
 注入版本；普通开发不需要这些参数。`HANDWRITING_BUILD_VERSION` 同时决定 Rust
 后端/FFI 的构建版本，打包的后台 `VERSION` 文件与 Flutter 应用版本保持一致。
+iOS 和 macOS 的系统版本字段使用纯数字，应用内检查更新时通过 `PANACHE_APP_VERSION` 读取完整版本，保留预发布后缀。
 构建不会提交或改写源码中的版本文件。
 
 Android 正式发布需要以下 GitHub Actions Secrets：
@@ -53,9 +57,29 @@ Android 正式发布需要以下 GitHub Actions Secrets：
 传给 Gradle，构建结束清理。没有完整签名配置时省略 Android 发布；普通本地
 release-mode 调试仍可使用调试签名，调试签名包不能作为正式发布产物上传。
 
-macOS 桌面包使用 ad-hoc 签名，未配置 Apple Developer ID 或公证；首次使用时
-可能需要在系统隐私与安全性设置中允许打开。iOS 需要分发证书与 provisioning，
-未配置时不发布不可安装的 IPA。
+直接分发的 Android release APK 按 ABI 拆分并压缩原生库。系统安装时会解压对应架构的
+`.so`，下载量减少，安装后会额外占用存储空间。Debug 和通过 App Bundle 生成的 APK
+沿用默认打包方式。比较下载体积时应使用同版本、同 ABI 和相同签名配置的 APK。
+
+每个架构的 APK 完成签名和校验后，`scripts/flutter-release.cjs` 将其原始字节压缩成同名 `.apk.gz`。
+`.apk.json` 保留原始 APK 的文件名、SHA-256 和版本码，新增 `gzip` 对象记录压缩包的
+`file`、`size`（字节）与 `sha256`。发布前逐一解压，要求结果与已签名的 APK 完全相同。
+手动安装和旧版更新继续使用原 APK，压缩传输与回退条件见[应用更新](app-updates.md)。
+
+macOS 桌面包使用 ad-hoc 签名，未配置 Apple Developer ID 或公证。首次使用时
+可能需要在系统隐私与安全性设置中允许打开。
+
+## iOS 真机包
+
+[移动端检查](../.github/workflows/flutter_mobile.yml)和正式发布共用
+[Build unsigned iOS IPA](../.github/workflows/build_ios.yml)。工作流在 macOS 上使用
+Xcode、Flutter 和 Rust 的 `aarch64-apple-ios` 目标构建 Release，核对原生接口、资源、
+版本和 arm64 架构，将 `Payload/Runner.app` 压缩成 IPA。调试符号单独保存在
+Actions 构建产物中，不随 Release 分发。没有 Android 签名配置时仍会构建和验证 IPA。
+
+`Flutter-Panache-<版本>-ios-unsigned.ipa` 适用于 iOS / iPadOS 15 及以上的真机。
+校验下载的 SHA-256 后再签名。构建命令见[客户端说明](../app/README.md#移动端独立客户端)，
+安装与续签见[个人签名指南](ios.zh-CN.md)。
 
 ## 在本地检查 Linux 包的 glibc 版本需求
 

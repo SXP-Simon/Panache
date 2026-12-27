@@ -43,10 +43,9 @@ void main() {
           home: Scaffold(
             body: Builder(
               builder: (context) => ListView(
-                children: inkSettings(
+                children: variationSettings(
                   AppLocalizations.of(context)!,
                   SettingsFields(settings, 0, false, () => edits++),
-                  null,
                 ),
               ),
             ),

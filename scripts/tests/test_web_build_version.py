@@ -66,6 +66,57 @@ class WebBuildTest(unittest.TestCase):
                 run.assert_not_called()
 
 
+class WebAssetsTest(unittest.TestCase):
+    canvas = {'compileTarget': 'dart2js', 'renderer': 'canvaskit'}
+
+    def bundle(self, builds, loader=''):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        web = Path(tmp.name)
+        config = json.dumps({'builds': builds})
+        (web / 'flutter_bootstrap.js').write_text(
+            f'// loader supports preferWebParagraph\n_flutter.buildConfig = {config};\n{loader}')
+        for name in ('canvaskit', 'chromium/canvaskit', 'webparagraph/canvaskit',
+                     'skwasm', 'skwasm_heavy', 'wimp', 'future_engine'):
+            for suffix in ('.js', '.js.symbols', '.wasm'):
+                file = web / 'canvaskit' / (name + suffix)
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.touch()
+        for name in ('prepare-text-worker.js', 'prepare-text-worker.js.deps', 'canvaskit/LICENSE'):
+            (web / name).touch()
+        return web
+
+    def test_release_keeps_both_offline_runtimes_and_worker(self):
+        web = self.bundle([self.canvas, {}])
+        MODULE.trim_web_assets(web)
+        MODULE.trim_web_assets(web)
+        files = {f.relative_to(web).as_posix() for f in web.rglob('*') if f.is_file()}
+        self.assertEqual(files, {
+            'flutter_bootstrap.js', 'prepare-text-worker.js', 'canvaskit/LICENSE',
+            'canvaskit/canvaskit.js', 'canvaskit/canvaskit.wasm',
+            'canvaskit/chromium/canvaskit.js', 'canvaskit/chromium/canvaskit.wasm',
+            'canvaskit/future_engine.js', 'canvaskit/future_engine.wasm', 'canvaskit/future_engine.js.symbols',
+        })
+
+    def test_opt_in_web_paragraph_is_preserved(self):
+        web = self.bundle([self.canvas], '_flutter.loader.load({config: {preferWebParagraph: true}});')
+        MODULE.trim_web_assets(web)
+        self.assertTrue((web / 'canvaskit/webparagraph/canvaskit.wasm').is_file())
+
+    def test_uncertain_renderer_or_precache_keeps_all_files(self):
+        for builds in ([self.canvas, {'renderer': 'skwasm'}], [self.canvas, {'new': True}],
+                       [{}], None, [42]):
+            with self.subTest(builds=builds):
+                web = self.bundle(builds)
+                before = set(web.rglob('*'))
+                MODULE.trim_web_assets(web)
+                self.assertEqual(set(web.rglob('*')), before)
+        web = self.bundle([self.canvas])
+        (web / 'flutter_service_worker.js').write_text('const resources = ["canvaskit/wimp.js"];')
+        MODULE.trim_web_assets(web)
+        self.assertTrue((web / 'canvaskit/wimp.js').exists())
+
+
 class TextWorkerBuildTest(unittest.TestCase):
     def test_worker_uses_same_sdk_platform_without_flutter_engine_bootstrap(self):
         worker_spec = importlib.util.spec_from_file_location('text_worker_build', SOURCE.with_name('build-text-worker.py'))

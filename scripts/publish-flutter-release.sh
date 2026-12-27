@@ -19,5 +19,24 @@ else
     --title "$TAG" --notes-file release-plan/notes.md
 fi
 
-bash scripts/upload-release-assets.sh "$TAG" 'release-assets/*' 'release-plan/Flutter-source.json'
+# Keep the same portable checksum list as the preview. All names are relative
+# to the directory a user downloads the release into.
+export LC_ALL=C
+(
+  cd release-assets
+  sha256sum Flutter-*
+  cd ../release-plan
+  sha256sum Flutter-source.json
+) > release-plan/SHA256SUMS.txt
+bash scripts/upload-release-assets.sh "$TAG" 'release-assets/*' 'release-plan/Flutter-source.json' 'release-plan/SHA256SUMS.txt'
+
+# A resumed draft can contain stale or incomplete uploads. Require an exact
+# match, including the checksum list itself, before changing the stable channel.
+draft_api="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json apiUrl --jq .apiUrl)"
+gh api "$draft_api" | jq -er --arg tag "$TAG" --arg sha "$SOURCE_SHA" '
+  select(.draft and (.prerelease | not) and .tag_name == $tag and .target_commitish == $sha) |
+  select(all(.assets[]; .state == "uploaded" and (.digest | startswith("sha256:")))) |
+  .assets[] | .digest[7:] + "  " + .name
+' | sort > release-plan/remote-checksums.txt
+(cd release-plan && { cat SHA256SUMS.txt; sha256sum SHA256SUMS.txt; }) | sort | diff -u - release-plan/remote-checksums.txt
 gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest

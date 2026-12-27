@@ -1,34 +1,25 @@
 mod camera;
 use crate::{Error, Result};
 pub use camera::{CameraInput, CameraMetadata};
-use image::{DynamicImage, ImageEncoder, ImageFormat, RgbaImage};
+use image::{DynamicImage, ImageEncoder, RgbaImage};
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref};
-use std::io::{Cursor, Seek, Write};
+use std::io::{Seek, Write};
 pub const PDF_JPEG_QUALITY: u8 = 75;
 pub fn png(image: &RgbaImage) -> Result<Vec<u8>> {
-    let mut out = Cursor::new(Vec::new());
-    image
-        .write_to(&mut out, ImageFormat::Png)
-        .map_err(|e| Error::new("encode_failed", e.to_string()))?;
-    Ok(out.into_inner())
+    CameraMetadata::default().png(image)
 }
 impl CameraMetadata {
     pub fn png(&self, image: &RgbaImage) -> Result<Vec<u8>> {
-        if self.exif.is_empty() {
-            return png(image);
-        }
+        // Use the PNG encoder directly so imported formats don't pull in their writers.
         let mut out = Vec::new();
         let mut encoder = image::codecs::png::PngEncoder::new(&mut out);
-        encoder
-            .set_exif_metadata(self.exif.clone())
-            .map_err(|e| Error::new("encode_failed", e.to_string()))?;
-        encoder
-            .write_image(
-                image,
-                image.width(),
-                image.height(),
-                image::ExtendedColorType::Rgba8,
-            )
+        if !self.exif.is_empty() {
+            encoder
+                .set_exif_metadata(self.exif.clone())
+                .map_err(|e| Error::new("encode_failed", e.to_string()))?;
+        }
+        image
+            .write_with_encoder(encoder)
             .map_err(|e| Error::new("encode_failed", e.to_string()))?;
         Ok(out)
     }

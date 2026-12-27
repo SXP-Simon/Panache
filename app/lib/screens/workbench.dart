@@ -725,16 +725,24 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       destination = 0;
       mobileTab = switch (target) {
         GuideTarget.editor => 0,
-        GuideTarget.layout || GuideTarget.paper || GuideTarget.ink => 1,
+        GuideTarget.fonts ||
+        GuideTarget.layout ||
+        GuideTarget.paper ||
+        GuideTarget.ink ||
+        GuideTarget.output => 1,
         GuideTarget.preview => 2,
       };
       switch (target) {
+        case GuideTarget.fonts:
+          settingsSection = SettingsSection.fonts;
         case GuideTarget.layout:
           settingsSection = SettingsSection.layout;
         case GuideTarget.paper:
           settingsSection = SettingsSection.paper;
         case GuideTarget.ink:
           settingsSection = SettingsSection.ink;
+        case GuideTarget.output:
+          settingsSection = SettingsSection.output;
         case GuideTarget.editor || GuideTarget.preview:
           break;
       }
@@ -1144,7 +1152,8 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     layoutPreview:
         !wide &&
             mobileTab == 1 &&
-            settingsSection == SettingsSection.layout &&
+            (settingsSection == SettingsSection.fonts ||
+                settingsSection == SettingsSection.layout) &&
             livePreview.enabled &&
             !keyboardVisible &&
             w.text.trim().isNotEmpty
@@ -1154,15 +1163,6 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       w.settings.font = value;
       w.fontFile = null;
       w.edit();
-    },
-    onColorSelected: (value) {
-      final ink = w.settings.inkLook;
-      w.editInk((
-        opacity: ink.opacity,
-        thickness: ink.thickness,
-        softness: ink.softness,
-        color: value.toARGB32(),
-      ));
     },
     onBrowseLocalFonts: w.managedBackend && w.api.supportsLocalFonts
         ? () => action(() async {
@@ -1431,6 +1431,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   Widget information() => destination == 1
       ? WorkbenchGuide(
           onOpen: openGuideTarget,
+          supportsPngBlur: w.api.supportsPngBlur,
           hasPaperBackground: w.background != null,
           onAdjustPaperArea: openPaperAreaFromGuide,
           onApplyPhotoHomework: editingLocked

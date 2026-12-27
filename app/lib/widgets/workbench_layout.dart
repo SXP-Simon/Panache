@@ -240,37 +240,14 @@ class WorkbenchLayout extends StatelessWidget {
                 color: Theme.of(context).colorScheme.outlineVariant,
               ),
             ),
-            child: LayoutBuilder(
-              builder: (context, bounds) => Stack(
-                children: [
-                  if (bounds.maxHeight > 570 &&
-                      _expanded &&
-                      MediaQuery.textScalerOf(context).scale(16) < 24)
-                    Positioned(
-                      bottom: 16,
-                      left: 12,
-                      right: 12,
-                      child: ExcludeSemantics(
-                        child: Center(
-                          child: CustomPaint(
-                            size: const Size(94, 157),
-                            painter: AtelierBud(
-                              Theme.of(context).colorScheme.onSurfaceVariant
-                                  .withValues(alpha: .7),
-                              Theme.of(context).colorScheme.secondary
-                                  .withValues(alpha: .14),
-                              Theme.of(context).colorScheme.primary
-                                  .withValues(alpha: .34),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ListView(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 12,
-                    ),
+            child: CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 12,
+                  ),
+                  sliver: SliverList.list(
                     children: [
                       tool(
                         context,
@@ -299,8 +276,38 @@ class WorkbenchLayout extends StatelessWidget {
                         ),
                     ],
                   ),
-                ],
-              ),
+                ),
+                // Let the actual button heights (including wrapped labels)
+                // determine whether there is room for the ornament.
+                if (_expanded)
+                  SliverLayoutBuilder(
+                    builder: (context, bounds) {
+                      final space =
+                          bounds.viewportMainAxisExtent -
+                          bounds.precedingScrollExtent;
+                      if (space < 157 + 16) return const SliverToBoxAdapter();
+                      return SliverToBoxAdapter(
+                        child: SizedBox(
+                          height: space,
+                          child: Align(
+                            alignment: Alignment.bottomCenter,
+                            child: Padding(
+                              padding: const EdgeInsets.only(bottom: 16),
+                              child: CustomPaint(
+                                size: const Size(94, 157),
+                                painter: AtelierBud(
+                                  colors.onSurfaceVariant.withValues(alpha: .7),
+                                  colors.secondary.withValues(alpha: .14),
+                                  colors.primary.withValues(alpha: .34),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+              ],
             ),
           ),
         ),
