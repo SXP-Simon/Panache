@@ -378,7 +378,8 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       'pdf' => MimeType.pdf,
       'png' => MimeType.png,
       'json' => MimeType.json,
-      'wsproj' || 'svg' => MimeType.other,
+      'wsproj' => MimeType.other,
+      'svg' => MimeType.svg,
       _ => MimeType.zip,
     },
   );

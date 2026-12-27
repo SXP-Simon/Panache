@@ -80,6 +80,26 @@ Uint8List _taggedBytes(WriterStudioRequest request) {
   return utf8.encode(jsonEncode(file));
 }
 
+// A one-to-one byte mapping preserves both the save arguments and UTF-8 payload.
+String _packetText(ByteData packet) => latin1.decode(
+  packet.buffer.asUint8List(packet.offsetInBytes, packet.lengthInBytes),
+);
+
+List<String> _captureClipboard(WidgetTester t) {
+  final messenger = t.binding.defaultBinaryMessenger;
+  final copied = <String>[];
+  messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      copied.add(call.arguments['text']);
+    }
+    return null;
+  });
+  addTearDown(
+    () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+  );
+  return copied;
+}
+
 Finder _key(String key) => find.byKey(ValueKey(key));
 Future<void> _tap(WidgetTester t, String key) async {
   await t.ensureVisible(_key(key));
@@ -325,33 +345,72 @@ void main() {
     expect(find.text(l.plotPathCopyFailed), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  testWidgets('SVG feedback stays visible in a full-screen phone preview', (
+    t,
+  ) async {
+    await _open(t, size: const Size(390, 850), language: 'en');
+    final l = AppLocalizations.of(t.element(find.byType(WriterStudioDialog)))!;
+    await _tap(t, 'plot-save-svg');
+    expect(find.text(l.plotSvgSaved).hitTestable(), findsOneWidget);
+    expect(_key('plot-save').hitTestable(), findsOneWidget);
+    expect(find.byType(SnackBarAction), findsNothing);
+    await _tap(t, 'plot-open-settings');
+    expect(find.byIcon(Icons.settings_outlined), findsNothing);
+    await _tap(t, 'plot-return');
+    expect(find.byIcon(Icons.settings_outlined), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets(
+    'the system picker receives the selected page as SVG, without a new render',
+    (t) async {
+      const channel = 'dev.flutter.pigeon.file_saver.FileSaverHostApi.saveAs';
+      final messenger = t.binding.defaultBinaryMessenger;
+      final copied = _captureClipboard(t);
+      final requests = <String>[];
+      messenger.setMockMessageHandler(channel, (packet) async {
+        requests.add(_packetText(packet!));
+        return const StandardMessageCodec().encodeMessage([
+          requests.length == 1 ? null : '/tmp/Panache-p2.svg',
+        ]);
+      });
+      addTearDown(() => messenger.setMockMessageHandler(channel, null));
+      final w = await _open(t, workbench: true);
+      await _tap(t, 'export-writerstudio');
+      await _tap(t, 'plot-range-true');
+      await _tap(t, 'plot-refresh');
+      await _tap(t, 'plot-next');
+      await _tap(t, 'plot-save-svg');
+      expect(requests.single, contains('Panache-p2'));
+      expect(requests.single, contains('.svg'));
+      expect(requests.single, contains('image/svg+xml'));
+      expect(requests.single, contains('<path id="panache"'));
+      expect(w.requests, hasLength(2));
+      expect(find.byType(WriterStudioDialog), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      await _tap(t, 'plot-save-svg');
+      final l = AppLocalizations.of(t.element(find.byType(Workbench)))!;
+      expect(find.text(l.plotSvgSaved).hitTestable(), findsOneWidget);
+      await t.tap(find.text(l.plotCopyPath));
+      await t.pumpAndSettle();
+      expect(copied, ['/tmp/Panache-p2.svg']);
+      expect(find.text(l.plotSvgPathCopied).hitTestable(), findsOneWidget);
+      expect(requests.last, requests.first);
+      expect(w.requests, hasLength(2));
+      expect(_key('plot-save').hitTestable(), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
   testWidgets(
     'the native save dialog can cancel, fail and retry without rendering again',
     (t) async {
       const channel = 'dev.flutter.pigeon.file_saver.FileSaverHostApi.saveAs';
       final messenger = t.binding.defaultBinaryMessenger;
-      final copied = <String>[];
-      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-        if (call.method == 'Clipboard.setData') {
-          copied.add(call.arguments['text']);
-        }
-        return null;
-      });
-      addTearDown(
-        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
-      );
+      final copied = _captureClipboard(t);
       const destination = '/tmp/我的 实验笔记.wsproj';
       final requests = <String>[];
       messenger.setMockMessageHandler(channel, (packet) async {
-        // A one-to-one byte mapping also preserves the full UTF-8 payload.
-        requests.add(
-          latin1.decode(
-            packet!.buffer.asUint8List(
-              packet.offsetInBytes,
-              packet.lengthInBytes,
-            ),
-          ),
-        );
+        requests.add(_packetText(packet!));
         return const StandardMessageCodec().encodeMessage(
           switch (requests.length) {
             1 => [null],

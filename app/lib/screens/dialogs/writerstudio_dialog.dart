@@ -113,6 +113,7 @@ void showWriterStudioSaveNotice(
   final notice = web
       ? (svg ? l.plotSvgDownloadRequested : l.plotDownloadRequested)
       : (svg ? l.plotSvgSaved : l.plotSaved);
+  if (svg) messenger.removeCurrentSnackBar();
   messenger.showSnackBar(
     SnackBar(
       content: Text(notice),
@@ -126,7 +127,7 @@ void showWriterStudioSaveNotice(
                 String message;
                 try {
                   await Clipboard.setData(ClipboardData(text: path));
-                  message = l.plotPathCopied;
+                  message = svg ? l.plotSvgPathCopied : l.plotPathCopied;
                 } catch (_) {
                   message = l.plotPathCopyFailed;
                 }
@@ -402,12 +403,11 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
       final preview = _preview!;
       final page =
           preview.key.currentState?.currentPage ?? preview.project.pages.first;
-      final bytes = Uint8List.fromList(
-        utf8.encode(page.toSvg(penMm: preview.request.penMm)),
-      );
+      final bytes = utf8.encode(page.toSvg(penMm: preview.request.penMm));
       final location = await saveSvg(bytes, page.number);
-      if (mounted && location != null) {
-        showWriterStudioSaveNotice(context, location, svg: true);
+      final drawing = preview.key.currentContext;
+      if (drawing != null && drawing.mounted && location != null) {
+        showWriterStudioSaveNotice(drawing, location, svg: true);
       }
     } catch (_) {
       if (mounted) _error = _Notice(_l.plotSaveFailed);
@@ -714,14 +714,21 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
       final notice = error ?? (_w.phase == 'cancelled' ? _failure() : null);
       return notice == null ? const SizedBox.shrink() : _notice(notice, narrow);
     }
-    return WriterStudioPreview(
-      // The same sheet moves between the desktop Row and the phone's
-      // IndexedStack. Reuse the key only for this one validated project.
-      key: preview.key,
-      inspection: preview.inspection,
-      project: preview.project,
-      penMm: preview.request.penMm,
-      initialPage: _w.page.clamp(0, preview.project.pages.length - 1),
+    // SVG export leaves the dialog open. Show its result over the drawing
+    // so that the fullscreen phone dialog cannot hide it or the copy action.
+    return ScaffoldMessenger(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        resizeToAvoidBottomInset: false,
+        body: WriterStudioPreview(
+          // Preserve the inspection point when the pane changes parents.
+          key: preview.key,
+          inspection: preview.inspection,
+          project: preview.project,
+          penMm: preview.request.penMm,
+          initialPage: _w.page.clamp(0, preview.project.pages.length - 1),
+        ),
+      ),
     );
   }
 
@@ -880,7 +887,7 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
                       onPressed: _working || _saving
                           ? null
                           : () => setState(() => _settingsOpen = true),
-                      icon: const Icon(Icons.tune),
+                      icon: const Icon(Icons.settings_outlined),
                       label: Text(_l.plotSettings),
                     ),
                   if (_current && !settings && widget.saveSvg != null)
@@ -888,7 +895,8 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
                       message: _l.plotSaveSvgHint,
                       child: OutlinedButton.icon(
                         key: const ValueKey('plot-save-svg'),
-                        onPressed: !_working && !_saving && _w.supportsWriterStudio
+                        onPressed:
+                            !_working && !_saving && _w.supportsWriterStudio
                             ? _saveSvg
                             : null,
                         icon: const Icon(Icons.polyline_outlined),
