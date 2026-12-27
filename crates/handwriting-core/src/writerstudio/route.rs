@@ -125,6 +125,88 @@ fn emit_cell_order(
     cursor: &mut Point,
     order: &mut Vec<usize>,
 ) {
+    emit_cell_recursive(cell, strokes, cursor, order, 0);
+}
+
+fn emit_cell_recursive(
+    mut cell: Vec<BatchBox>,
+    strokes: &[Stroke],
+    cursor: &mut Point,
+    order: &mut Vec<usize>,
+    depth: usize,
+) {
+    if depth < 4 && cell.len() >= 3 {
+        let mut c_left = f64::INFINITY;
+        let mut c_top = f64::INFINITY;
+        let mut c_right = f64::NEG_INFINITY;
+        let mut c_bottom = f64::NEG_INFINITY;
+        for b in &cell {
+            c_left = c_left.min(b.left);
+            c_top = c_top.min(b.top);
+            c_right = c_right.max(b.right);
+            c_bottom = c_bottom.max(b.bottom);
+        }
+        let cw = (c_right - c_left).max(0.0);
+        let ch = (c_bottom - c_top).max(0.0);
+
+        // 1. Left-Right radical split (左右结构): finish left component completely first.
+        cell.sort_by(|a, b| {
+            a.left
+                .total_cmp(&b.left)
+                .then_with(|| a.top.total_cmp(&b.top))
+        });
+        let gap_tol = 0.08 * cw.max(1.0);
+        let mut prefix_max_right = cell[0].right;
+        let mut split_at = None;
+        for (k, b) in cell.iter().enumerate().skip(1) {
+            if prefix_max_right <= b.left + gap_tol {
+                split_at = Some(k);
+                break;
+            }
+            prefix_max_right = prefix_max_right.max(b.right);
+        }
+        if let Some(k) = split_at {
+            let right = cell.split_off(k);
+            emit_cell_recursive(cell, strokes, cursor, order, depth + 1);
+            emit_cell_recursive(right, strokes, cursor, order, depth + 1);
+            return;
+        }
+
+        // 2. Top-canopy / bottom-base wrap around an inner core (上下包左右).
+        if cw >= 2.0 && ch >= 2.0 {
+            let mut top_canopy = Vec::new();
+            let mut bottom_base = Vec::new();
+            let mut middle = Vec::new();
+            for b in cell {
+                if b.w() >= 0.62 * cw && b.bottom <= c_top + 0.36 * ch {
+                    top_canopy.push(b);
+                } else if b.w() >= 0.62 * cw && b.top >= c_top + 0.66 * ch {
+                    bottom_base.push(b);
+                } else {
+                    middle.push(b);
+                }
+            }
+            if (!top_canopy.is_empty() || !bottom_base.is_empty()) && !middle.is_empty() {
+                emit_cell_flat(top_canopy, strokes, cursor, order);
+                emit_cell_recursive(middle, strokes, cursor, order, depth + 1);
+                emit_cell_flat(bottom_base, strokes, cursor, order);
+                return;
+            }
+            // Restore cell when partition didn't isolate a core.
+            top_canopy.extend(middle);
+            top_canopy.extend(bottom_base);
+            cell = top_canopy;
+        }
+    }
+    emit_cell_flat(cell, strokes, cursor, order);
+}
+
+fn emit_cell_flat(
+    cell: Vec<BatchBox>,
+    strokes: &[Stroke],
+    cursor: &mut Point,
+    order: &mut Vec<usize>,
+) {
     let mut remaining = cell;
     while !remaining.is_empty() {
         let min_top = remaining
@@ -279,7 +361,7 @@ fn arrange_slice(
     for row in rows {
         cancel.check()?;
         let rh = row.height().clamp(2.5, 35.0);
-        let rule_thresh = (rh * 1.85).max(15.0);
+        let rule_thresh = (width_mm * 0.38).max(rh * 4.2).max(36.0);
         let mut upper_rules = Vec::new();
         let mut lower_rules = Vec::new();
         let mut local = Vec::with_capacity(row.batches.len());
@@ -637,5 +719,119 @@ mod tests {
             "expected horizontal bar before crossing vertical, got {:?}",
             page.strokes[0].pts
         );
+    }
+
+    #[test]
+    fn left_right_radicals_finish_left_component_before_right() {
+        // Two vertically overlapping radicals inside one 6.7 x 6.0 mm character cell (like `明`/`林`):
+        // Left component spans x = 10.0..13.2, right component spans x = 13.5..16.7 (0.3 mm gap <= 0.06*rh).
+        // Without left-right splitting, top-down sorting interleaves left and right strokes.
+        let h = 40.0;
+        let mk = |x0: f64, y0: f64, x1: f64, y1: f64| Stroke {
+            pts: vec![[x0, h - y0], [x1, h - y1]],
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+        };
+        let strokes = vec![
+            mk(13.5, 10.2, 16.7, 10.2), // R1
+            mk(10.0, 10.8, 13.2, 10.8), // L1
+            mk(13.5, 12.6, 16.7, 12.6), // R2
+            mk(10.0, 13.2, 13.2, 13.2), // L2
+            mk(13.5, 15.0, 16.7, 15.0), // R3
+            mk(10.0, 15.6, 13.2, 15.6), // L3
+            mk(10.0, 10.8, 10.0, 16.2), // L vertical stem
+            mk(13.5, 10.2, 13.5, 16.2), // R vertical stem
+        ];
+        let mut page = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes,
+            blocks: vec![],
+            page_meta: None,
+        };
+        page.arrange(&Cancellation::default()).unwrap();
+        let sides: Vec<char> = page
+            .strokes
+            .iter()
+            .map(|s| if s.pts[0][0] < 13.35 { 'L' } else { 'R' })
+            .collect();
+        assert_eq!(sides, ['L', 'L', 'L', 'L', 'R', 'R', 'R', 'R']);
+    }
+
+    #[test]
+    fn canopy_and_base_radicals_wrap_left_right_core_in_human_order() {
+        // Character cell (10..18, 10..18) with top canopy, left-right inner core, and bottom base.
+        let h = 40.0;
+        let mk = |x0: f64, y0: f64, x1: f64, y1: f64| Stroke {
+            pts: vec![[x0, h - y0], [x1, h - y1]],
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+        };
+        let strokes = vec![
+            mk(10.0, 17.8, 18.0, 17.8), // base
+            mk(15.0, 13.2, 17.0, 13.2), // core R1
+            mk(11.0, 13.6, 13.0, 13.6), // core L1
+            mk(15.0, 15.0, 17.0, 15.0), // core R2
+            mk(11.0, 15.4, 13.0, 15.4), // core L2
+            mk(10.0, 10.2, 18.0, 10.2), // canopy
+        ];
+        let mut page = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes,
+            blocks: vec![],
+            page_meta: None,
+        };
+        page.arrange(&Cancellation::default()).unwrap();
+        let tags: Vec<&str> = page
+            .strokes
+            .iter()
+            .map(|s| {
+                let y = h - s.pts[0][1];
+                if y < 11.0 {
+                    "T"
+                } else if y > 17.0 {
+                    "B"
+                } else if s.pts[0][0] < 14.0 {
+                    "L"
+                } else {
+                    "R"
+                }
+            })
+            .collect();
+        assert_eq!(tags, ["T", "L", "L", "R", "R", "B"]);
+    }
+
+    #[test]
+    fn inline_fraction_bar_stays_in_reading_order_within_row() {
+        // A 20 mm inline fraction bar between left text (x=10) and right text (x=60)
+        // on a 148 mm A5 sheet must NOT be hoisted before the left text as an upper_rule.
+        let h = 60.0;
+        let mk = |x0: f64, y0: f64, x1: f64, y1: f64| Stroke {
+            pts: vec![[x0, h - y0], [x1, h - y1]],
+            closed: false,
+            kind: Kind::Native,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+        };
+        let strokes = vec![
+            mk(60.0, 20.0, 62.0, 22.0), // right glyph
+            mk(25.0, 20.0, 45.0, 20.0), // 20 mm inline fraction bar
+            mk(10.0, 20.0, 12.0, 22.0), // left glyph
+        ];
+        let mut page = Project {
+            width_mm: 148.0,
+            height_mm: h,
+            strokes,
+            blocks: vec![],
+            page_meta: None,
+        };
+        page.arrange(&Cancellation::default()).unwrap();
+        let xs: Vec<f64> = page.strokes.iter().map(|s| s.pts[0][0]).collect();
+        assert_eq!(xs, [10.0, 25.0, 60.0]);
     }
 }
