@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 
 /// An engraved iris, composed of recurved standards, drooping falls and leaves.
 class AtelierIris extends CustomPainter {
-  const AtelierIris({this.palette});
+  const AtelierIris({this.palette, this.bloomOnly = false});
+  final bool bloomOnly;
   final ColorScheme? palette;
 
   @override
@@ -34,47 +35,49 @@ class AtelierIris extends CustomPainter {
       canvas.drawPath(path, line);
     }
 
-    final halo = Rect.fromLTRB(20, 5, 90, 79);
-    canvas.drawOval(halo, line);
-    canvas.drawArc(halo.inflate(3), -2.94, 4.47, false, line);
-    shape(
-      Path()
-        ..moveTo(20, 101)
-        ..cubicTo(49, 84, 58, 57, 57, 36)
-        ..cubicTo(62, 59, 54, 85, 25, 101)
-        ..close(),
-      0xff678051,
-      petal: false,
-      depth: .40,
-    );
-    shape(
-      Path()
-        ..moveTo(24, 100)
-        ..cubicTo(12, 79, 25, 60, 12, 39)
-        ..cubicTo(33, 52, 36, 78, 24, 100)
-        ..close(),
-      0xff73885a,
-      petal: false,
-      depth: .54,
-    );
-    shape(
-      Path()
-        ..moveTo(32, 95)
-        ..cubicTo(61, 89, 67, 61, 91, 55)
-        ..cubicTo(75, 72, 71, 96, 32, 95)
-        ..close(),
-      0xff516f45,
-      petal: false,
-      depth: .28,
-    );
-    canvas.drawPath(
-      Path()
-        ..moveTo(23, 96)
-        ..quadraticBezierTo(28, 64, 17, 48)
-        ..moveTo(36, 93)
-        ..quadraticBezierTo(57, 90, 82, 63),
-      line,
-    );
+    if (!bloomOnly) {
+      const halo = Rect.fromLTRB(20, 5, 90, 79);
+      canvas.drawOval(halo, line);
+      canvas.drawArc(halo.inflate(3), -2.94, 4.47, false, line);
+      shape(
+        Path()
+          ..moveTo(20, 101)
+          ..cubicTo(49, 84, 58, 57, 57, 36)
+          ..cubicTo(62, 59, 54, 85, 25, 101)
+          ..close(),
+        0xff678051,
+        petal: false,
+        depth: .40,
+      );
+      shape(
+        Path()
+          ..moveTo(24, 100)
+          ..cubicTo(12, 79, 25, 60, 12, 39)
+          ..cubicTo(33, 52, 36, 78, 24, 100)
+          ..close(),
+        0xff73885a,
+        petal: false,
+        depth: .54,
+      );
+      shape(
+        Path()
+          ..moveTo(32, 95)
+          ..cubicTo(61, 89, 67, 61, 91, 55)
+          ..cubicTo(75, 72, 71, 96, 32, 95)
+          ..close(),
+        0xff516f45,
+        petal: false,
+        depth: .28,
+      );
+      canvas.drawPath(
+        Path()
+          ..moveTo(23, 96)
+          ..quadraticBezierTo(28, 64, 17, 48)
+          ..moveTo(36, 93)
+          ..quadraticBezierTo(57, 90, 82, 63),
+        line,
+      );
+    }
     // The upright petals and their darker, folded reverses.
     shape(
       Path()
@@ -162,7 +165,8 @@ class AtelierIris extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(AtelierIris oldDelegate) => palette != oldDelegate.palette;
+  bool shouldRepaint(AtelierIris oldDelegate) =>
+      palette != oldDelegate.palette || bloomOnly != oldDelegate.bloomOnly;
 }
 
 /// A pair of whiplash stems filling the negative space in the wide masthead.
