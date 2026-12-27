@@ -248,6 +248,7 @@ pub fn trace_with_pen(
         255,
         255,
         None,
+        &[],
         cancel,
     )
 }
@@ -275,6 +276,7 @@ fn trace_page(
     trace_peak: u8,
     faint_peak: u8,
     block_gap_mm: Option<f64>,
+    known_pens: &[[u8; 3]],
     cancel: &Cancellation,
 ) -> Result<Project> {
     cancel.check()?;
@@ -362,6 +364,7 @@ fn trace_page(
         points += stroke.pts.len();
         project.strokes.push(stroke);
     }
+    coalesce_pen_colors(&mut project.strokes, known_pens);
     project.arrange_with_blocks(block_gap_mm, cancel)?;
     sample_pressures(ink, scale, &mut project, pen.diameter_mm);
     Ok(project)
@@ -1117,6 +1120,74 @@ fn sample_stroke_color(ink: &RgbaImage, pts: &[[f64; 2]], scale: f64, height_mm:
     best_rgb
 }
 
+fn pen_jitter_distance(pen: [u8; 3], sample: [u8; 3]) -> Option<u32> {
+    let [pr, pg, pb] = pen.map(i32::from);
+    let [r, g, b] = sample.map(i32::from);
+    let (dr, dg, db) = (r - pr, g - pg, b - pb);
+    let candidates = [
+        dr,
+        dg,
+        db,
+        (dr + dg + db) / 3,
+        (dr.min(dg).min(db) + dr.max(dg).max(db)) / 2,
+    ];
+    candidates
+        .into_iter()
+        .map(|d| d.clamp(-96, 96))
+        .filter_map(|delta| {
+            let pred = [
+                (pr + delta).clamp(0, 255),
+                (pg + delta).clamp(0, 255),
+                (pb + delta).clamp(0, 255),
+            ];
+            let err = (r - pred[0])
+                .abs()
+                .max((g - pred[1]).abs())
+                .max((b - pred[2]).abs());
+            (err <= 10).then_some((err as u32) * 256 + delta.unsigned_abs())
+        })
+        .min()
+}
+
+fn coalesce_pen_colors(strokes: &mut [Stroke], known_pens: &[[u8; 3]]) {
+    let mut palette: Vec<[u8; 3]> = Vec::new();
+    for &c in known_pens {
+        if !palette.contains(&c) {
+            palette.push(c);
+        }
+    }
+    for stroke in strokes.iter() {
+        if stroke.kind == Kind::Native && !palette.contains(&stroke.color) {
+            palette.push(stroke.color);
+        }
+    }
+    let mut freq: std::collections::HashMap<[u8; 3], usize> = std::collections::HashMap::new();
+    for stroke in strokes.iter().filter(|s| s.kind != Kind::Native) {
+        *freq.entry(stroke.color).or_default() += 1;
+    }
+    let mut ranked: Vec<([u8; 3], usize)> = freq.into_iter().collect();
+    ranked.sort_by_key(|&(rgb, count)| (std::cmp::Reverse(count), rgb));
+    for (rgb, _) in ranked {
+        if !palette
+            .iter()
+            .any(|&pen| pen_jitter_distance(pen, rgb).is_some())
+        {
+            palette.push(rgb);
+        }
+    }
+    for stroke in strokes.iter_mut().filter(|s| s.kind != Kind::Native) {
+        if let Some(best) = palette
+            .iter()
+            .copied()
+            .filter_map(|pen| pen_jitter_distance(pen, stroke.color).map(|score| (score, pen)))
+            .min_by_key(|&(score, pen)| (score, pen))
+            .map(|(_, pen)| pen)
+        {
+            stroke.color = best;
+        }
+    }
+}
+
 fn avg_ink_width(ink: &RgbaImage, stride: usize, line: &[usize], start: usize, end: usize) -> f64 {
     let n = line.len();
     if n < 2 || start >= end || end > n {
@@ -1249,6 +1320,7 @@ mod contrast_tests {
             255,
             255,
             None,
+            &[],
             &Cancellation::default(),
         )
         .unwrap();

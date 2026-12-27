@@ -111,6 +111,20 @@ pub fn generate(
                 render::plotter::trace_peaks(&request.params, paths.thinnest_script);
             let scale = options.width_mm / f64::from(ink.width().max(1));
             let block_gap_mm = (0.35 * f64::from(request.params.font_size) * scale).max(2.4);
+            let mut known_pens = vec![[
+                request.params.fill[0],
+                request.params.fill[1],
+                request.params.fill[2],
+            ]];
+            if let Some(edits) = &request.params.fine_edits {
+                for edit in &edits.glyphs {
+                    if let Some(c) = edit.color
+                        && !known_pens.contains(&c)
+                    {
+                        known_pens.push(c);
+                    }
+                }
+            }
             let mut project = super::trace_page(
                 &ink,
                 options.width_mm,
@@ -119,6 +133,7 @@ pub fn generate(
                 trace_peak,
                 faint_peak,
                 Some(block_gap_mm),
+                &known_pens,
                 cancel,
             )
             .map_err(|e| Error::new(e.code, format!("第 {number} 页：{}", e.message)))?;

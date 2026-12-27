@@ -98,6 +98,7 @@ mod tests {
             255,
             255,
             None,
+            &[],
             &Cancellation::default(),
         )
         .unwrap();

@@ -864,9 +864,23 @@ fn hpgl_and_dot_dwell_export_clean_offline_commands() {
         .unwrap();
     let hpgl = std::str::from_utf8(&hpgl_bytes).unwrap();
     assert!(hpgl.starts_with("IN;\nVS15;\nSP1;\n"));
+    assert!(
+        !hpgl.contains("SP2;"),
+        "monochrome page must not switch pens:\n{hpgl}"
+    );
     assert!(hpgl.ends_with("PU0,0;\nSP0;\n"));
     assert!(hpgl.is_ascii() && !hpgl.contains("-0"));
     assert!(hpgl.lines().all(|l| l.len() < 72 && l.ends_with(';')));
+
+    let mut json_bytes = Vec::new();
+    book.write_plotter_json(&mut json_bytes, &cancel).unwrap();
+    let json_doc: Value = serde_json::from_slice(&json_bytes).unwrap();
+    assert_eq!(
+        json_doc["pages"][0]["pens"].as_array().unwrap().len(),
+        1,
+        "expected ink_depth_sigma jitter to coalesce to 1 pen: {}",
+        json_doc["pages"][0]["pens"]
+    );
 
     let mut rejected = Vec::new();
     let err = book
