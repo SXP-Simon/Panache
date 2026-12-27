@@ -8,7 +8,9 @@ use std::io::Write;
 mod document;
 pub use document::{Book, Mode, Options, generate};
 mod gcode;
-pub use gcode::{GcodeConfig, GcodeOrigin, PenLift, PlotterFormat};
+pub use gcode::{
+    GcodeConfig, GcodeMode, GcodeOrigin, PenLift, PlotterFormat, ServoDialect, TwoPointAlign,
+};
 mod junction;
 mod page;
 mod plotter_json;
@@ -109,6 +111,44 @@ impl Project {
             .sum()
     }
 
+    /// Tight ink bounding box `[min_x, min_y, max_x, max_y]` in bottom-left mm coordinates.
+    pub fn ink_bbox_bottom_left_mm(&self) -> Option<[f64; 4]> {
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for &[x, y] in self.strokes.iter().flat_map(|s| &s.pts) {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+        min_x.is_finite().then_some([
+            round_mm(min_x),
+            round_mm(min_y),
+            round_mm(max_x),
+            round_mm(max_y),
+        ])
+    }
+
+    /// Tight ink bounding box `[min_x, min_y, max_x, max_y]` in top-left mm coordinates.
+    pub fn ink_bbox_top_left_mm(&self) -> Option<[f64; 4]> {
+        let [min_x, min_y_bl, max_x, max_y_bl] = self.ink_bbox_bottom_left_mm()?;
+        Some([
+            min_x,
+            round_mm(self.height_mm - max_y_bl),
+            max_x,
+            round_mm(self.height_mm - min_y_bl),
+        ])
+    }
+
+    /// Estimate total plotting duration in seconds under a trapezoidal velocity profile.
+    pub fn estimate_duration_seconds(&self, config: &GcodeConfig) -> f64 {
+        gcode::estimate_duration_seconds(self, config)
+    }
+
     /// Write geometry only. No local file references, serial settings or device commands.
     pub fn write(&self, writer: impl Write) -> serde_json::Result<()> {
         document::single(self, writer)
@@ -135,7 +175,7 @@ impl Project {
         plotter_json::write_single(self, pen_mm, writer)
     }
 
-    /// Export offline deterministic GRBL 1.1 G-code for Z-axis or SG90 servo lift.
+    /// Export offline deterministic GRBL/Marlin G-code for Z-axis or servo lift.
     pub fn write_gcode(&self, pen_mm: f64, config: &GcodeConfig, writer: impl Write) -> Result<()> {
         Pen {
             diameter_mm: pen_mm,
@@ -143,6 +183,7 @@ impl Project {
         }
         .validate()?;
         config.validate()?;
+        gcode::check_bounds(self, config)?;
         gcode::write_gcode(self, pen_mm, config, writer)
             .map_err(|e| Error::new("storage_failed", e.to_string()))
     }

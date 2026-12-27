@@ -89,6 +89,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         draw_feed_mm_min: 1800.0,
         travel_feed_mm_min: None,
         corner_slowdown: true,
+        ..GcodeConfig::default()
     };
     book.write_gcode(
         0,
@@ -102,11 +103,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             pen_up_pwm: 35,
             pen_down_pwm: 95,
             dwell_ms: 120,
+            dialect: writerstudio::ServoDialect::GrblM3,
+            servo_pin: 0,
         },
         origin: GcodeOrigin::BottomLeft,
         draw_feed_mm_min: 1800.0,
         travel_feed_mm_min: None,
         corner_slowdown: true,
+        ..GcodeConfig::default()
     };
     book.write_gcode(
         0,

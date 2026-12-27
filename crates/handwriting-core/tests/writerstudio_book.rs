@@ -386,10 +386,13 @@ fn offline_grbl_gcode_supports_z_axis_pressure_taper_and_servo_pwm() {
         draw_feed_mm_min: 1800.0,
         travel_feed_mm_min: None,
         corner_slowdown: true,
+        ..GcodeConfig::default()
     };
     let mut z_out = Vec::new();
     book.write_gcode(0, &z_cfg, &mut z_out, &cancel).unwrap();
     let z_text = std::str::from_utf8(&z_out).unwrap();
+    assert!(z_text.contains("\n; Bounds: "));
+    assert!(z_text.contains("\n; Est. time: "));
     assert!(z_text.contains("\nG21\nG90\nG0 Z3\n"));
     assert!(z_text.contains("Z-0.")); // dynamic spring-pen depth
     assert!(z_text.ends_with("G0 X0 Y0\nM2\n"));
@@ -405,11 +408,14 @@ fn offline_grbl_gcode_supports_z_axis_pressure_taper_and_servo_pwm() {
             pen_up_pwm: 30,
             pen_down_pwm: 90,
             dwell_ms: 120,
+            dialect: writerstudio::ServoDialect::GrblM3,
+            servo_pin: 0,
         },
         origin: GcodeOrigin::TopLeft,
         draw_feed_mm_min: 1600.0,
         travel_feed_mm_min: Some(3000.0),
         corner_slowdown: true,
+        ..GcodeConfig::default()
     };
     let mut s_out = Vec::new();
     book.write_gcode(0, &s_cfg, &mut s_out, &cancel).unwrap();
@@ -438,8 +444,161 @@ fn offline_grbl_gcode_supports_z_axis_pressure_taper_and_servo_pwm() {
             pen_up_pwm: 90,
             pen_down_pwm: 90,
             dwell_ms: 120,
+            dialect: writerstudio::ServoDialect::GrblM3,
+            servo_pin: 0,
         },
         ..GcodeConfig::default()
     };
     assert!(bad_servo.validate().is_err());
+}
+
+#[test]
+fn framing_alignment_dialects_and_bed_bounds_work_offline() {
+    use writerstudio::{GcodeConfig, GcodeMode, PenLift, ServoDialect, TwoPointAlign};
+    let r = request(Some(1));
+    let cancel = Cancellation::default();
+    let opts = r.params.writerstudio.unwrap();
+    let book = writerstudio::generate(&r, opts, &cancel, |_| Ok(())).unwrap();
+    let page = &book.pages()[0];
+    let bbox = page.ink_bbox_top_left_mm().unwrap();
+    assert!(bbox[0] < bbox[2] && bbox[1] < bbox[3]);
+
+    // 1. Plotter JSON reports ink_bbox_mm & estimated_seconds.
+    let mut json_out = Vec::new();
+    book.write_plotter_json(&mut json_out, &cancel).unwrap();
+    let json_doc: Value = serde_json::from_slice(&json_out).unwrap();
+    let stats = &json_doc["pages"][0]["stats"];
+    assert_eq!(stats["ink_bbox_mm"], json!(bbox));
+    assert!(stats["estimated_seconds"].as_f64().unwrap() > 0.0);
+
+    // 2. Dry-run framing has zero pen-down Z moves.
+    let frame_cfg = GcodeConfig {
+        mode: GcodeMode::Frame,
+        ..GcodeConfig::default()
+    };
+    let mut frame_out = Vec::new();
+    book.write_gcode(0, &frame_cfg, &mut frame_out, &cancel)
+        .unwrap();
+    let frame_text = std::str::from_utf8(&frame_out).unwrap();
+    assert!(frame_text.contains("; Pen-up dry-run framing rectangle"));
+    assert!(!frame_text.contains("G1 Z"));
+    assert!(
+        page.estimate_duration_seconds(&frame_cfg)
+            < page.estimate_duration_seconds(&GcodeConfig::default())
+    );
+    for line in frame_text.lines() {
+        assert!(line.len() < 72, "line too long: {line}");
+        assert!(line.is_ascii(), "non-ASCII: {line}");
+    }
+
+    // 3. FrameThenPause emits M0 between framing and plot.
+    let fp_cfg = GcodeConfig {
+        mode: GcodeMode::FrameThenPause,
+        ..GcodeConfig::default()
+    };
+    let mut fp_out = Vec::new();
+    book.write_gcode(0, &fp_cfg, &mut fp_out, &cancel).unwrap();
+    let fp_text = std::str::from_utf8(&fp_out).unwrap();
+    assert!(fp_text.contains("\nM0\n"));
+    assert!(fp_text.contains("G1 Z0"));
+
+    // 4. Marlin M280 and Laser M3/M5 dialects.
+    let marlin_cfg = GcodeConfig {
+        lift: PenLift::Servo {
+            pen_up_pwm: 30,
+            pen_down_pwm: 110,
+            dwell_ms: 150,
+            dialect: ServoDialect::MarlinM280,
+            servo_pin: 2,
+        },
+        ..GcodeConfig::default()
+    };
+    let mut marlin_out = Vec::new();
+    book.write_gcode(0, &marlin_cfg, &mut marlin_out, &cancel)
+        .unwrap();
+    let marlin_text = std::str::from_utf8(&marlin_out).unwrap();
+    assert!(marlin_text.contains("; Panache Offline Marlin G-code"));
+    assert!(marlin_text.contains("M280 P2 S30\nG4 P150\n"));
+    assert!(marlin_text.contains("M280 P2 S110\nG4 P150\n"));
+    assert!(!marlin_text.contains("\nM5\n"));
+
+    let laser_cfg = GcodeConfig {
+        lift: PenLift::Servo {
+            pen_up_pwm: 0,
+            pen_down_pwm: 255,
+            dwell_ms: 80,
+            dialect: ServoDialect::LaserM3M5,
+            servo_pin: 0,
+        },
+        ..GcodeConfig::default()
+    };
+    let mut laser_out = Vec::new();
+    book.write_gcode(0, &laser_cfg, &mut laser_out, &cancel)
+        .unwrap();
+    let laser_text = std::str::from_utf8(&laser_out).unwrap();
+    assert!(laser_text.contains("\nM5\nG4 P0.08\n"));
+    assert!(laser_text.contains("\nM3 S255\nG4 P0.08\n"));
+
+    // 5. Two-point rigid alignment rotates by +90 deg around (50, 50) -> (100, 100) and
+    //    rejects excessive scale drift (>3%) or conflict with offset_mm/angle_deg.
+    let align_cfg = GcodeConfig {
+        two_point_align: Some(TwoPointAlign {
+            paper_a: [0.0, 0.0],
+            paper_b: [100.0, 0.0],
+            machine_a: [200.0, 10.0],
+            machine_b: [200.0, 110.0],
+        }),
+        bed_mm: Some([300.0, 300.0]),
+        ..GcodeConfig::default()
+    };
+    assert!(align_cfg.validate().is_ok());
+    let mut align_out = Vec::new();
+    book.write_gcode(0, &align_cfg, &mut align_out, &cancel)
+        .unwrap();
+    let align_text = std::str::from_utf8(&align_out).unwrap();
+    for line in align_text.lines() {
+        assert!(line.len() < 72, "line too long: {line}");
+    }
+
+    let bad_bed = GcodeConfig {
+        offset_mm: [200.0, 0.0],
+        bed_mm: Some([150.0, 220.0]),
+        ..GcodeConfig::default()
+    };
+    let mut rejected = Vec::new();
+    let err = book
+        .write_gcode(0, &bad_bed, &mut rejected, &cancel)
+        .unwrap_err();
+    assert_eq!(err.code, "writerstudio_size");
+    assert!(rejected.is_empty());
+
+    let bad_scale = GcodeConfig {
+        two_point_align: Some(TwoPointAlign {
+            paper_a: [0.0, 0.0],
+            paper_b: [100.0, 0.0],
+            machine_a: [0.0, 0.0],
+            machine_b: [110.0, 0.0],
+        }),
+        ..GcodeConfig::default()
+    };
+    assert!(bad_scale.validate().is_err());
+
+    let bad_conflict = GcodeConfig {
+        offset_mm: [1.0, 0.0],
+        two_point_align: align_cfg.two_point_align,
+        ..GcodeConfig::default()
+    };
+    assert!(bad_conflict.validate().is_err());
+
+    let bad_marlin = GcodeConfig {
+        lift: PenLift::Servo {
+            pen_up_pwm: 20,
+            pen_down_pwm: 200,
+            dwell_ms: 100,
+            dialect: ServoDialect::MarlinM280,
+            servo_pin: 0,
+        },
+        ..GcodeConfig::default()
+    };
+    assert!(bad_marlin.validate().is_err());
 }

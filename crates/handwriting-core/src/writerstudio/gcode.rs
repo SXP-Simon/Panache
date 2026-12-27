@@ -1,8 +1,9 @@
-//! Offline deterministic GRBL 1.1 / Grbl_Esp32 G-code generator supporting
-//! both Z-axis lift (with optional spring-pen pressure & entry/exit taper)
-//! and SG90/MG90S servo spindle PWM lift (`M3 S..` + `G4 P..`).
-use super::{Project, Stroke, invalid};
-use crate::Result;
+//! Offline deterministic GRBL 1.1 / Grbl_Esp32 / Marlin G-code generator
+//! supporting Z-axis lift (with optional spring-pen pressure & entry/exit taper),
+//! SG90/MG90S servo PWM lift (`M3 S..` / `M5` / `M280 P.. S..`), dry-run framing,
+//! rigid 2-point skewed sheet alignment, bed bounds checks, and duration estimation.
+use super::{Project, Stroke, invalid, round_mm};
+use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
 
@@ -24,6 +25,36 @@ pub enum GcodeOrigin {
     #[default]
     BottomLeft,
     TopLeft,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "local-fonts", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GcodeMode {
+    #[default]
+    Plot,
+    Frame,
+    FrameThenPause,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "local-fonts", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ServoDialect {
+    #[default]
+    GrblM3,
+    LaserM3M5,
+    MarlinM280,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "local-fonts", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct TwoPointAlign {
+    pub paper_a: [f64; 2],
+    pub paper_b: [f64; 2],
+    pub machine_a: [f64; 2],
+    pub machine_b: [f64; 2],
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
@@ -49,6 +80,10 @@ pub enum PenLift {
         pen_down_pwm: u16,
         #[serde(default = "default_servo_dwell")]
         dwell_ms: u16,
+        #[serde(default)]
+        dialect: ServoDialect,
+        #[serde(default)]
+        servo_pin: u8,
     },
 }
 
@@ -69,6 +104,9 @@ fn default_servo_dwell() -> u16 {
 }
 fn default_draw_feed() -> f64 {
     1800.0
+}
+fn default_accel() -> f64 {
+    500.0
 }
 fn default_true() -> bool {
     true
@@ -94,12 +132,24 @@ pub struct GcodeConfig {
     pub lift: PenLift,
     #[serde(default)]
     pub origin: GcodeOrigin,
+    #[serde(default)]
+    pub mode: GcodeMode,
     #[serde(default = "default_draw_feed")]
     pub draw_feed_mm_min: f64,
     #[serde(default)]
     pub travel_feed_mm_min: Option<f64>,
+    #[serde(default = "default_accel")]
+    pub accel_mm_s2: f64,
     #[serde(default = "default_true")]
     pub corner_slowdown: bool,
+    #[serde(default)]
+    pub offset_mm: [f64; 2],
+    #[serde(default)]
+    pub angle_deg: f64,
+    #[serde(default)]
+    pub two_point_align: Option<TwoPointAlign>,
+    #[serde(default)]
+    pub bed_mm: Option<[f64; 2]>,
 }
 
 impl Default for GcodeConfig {
@@ -107,9 +157,15 @@ impl Default for GcodeConfig {
         Self {
             lift: PenLift::default(),
             origin: GcodeOrigin::default(),
+            mode: GcodeMode::default(),
             draw_feed_mm_min: default_draw_feed(),
             travel_feed_mm_min: None,
+            accel_mm_s2: default_accel(),
             corner_slowdown: true,
+            offset_mm: [0.0, 0.0],
+            angle_deg: 0.0,
+            two_point_align: None,
+            bed_mm: None,
         }
     }
 }
@@ -124,6 +180,54 @@ impl GcodeConfig {
             && (!travel.is_finite() || !(10.0..=60_000.0).contains(&travel))
         {
             return Err(invalid("空程进给速度须在 10 到 60000 mm/min 之间"));
+        }
+        if !self.accel_mm_s2.is_finite() || !(10.0..=50_000.0).contains(&self.accel_mm_s2) {
+            return Err(invalid("加速度须在 10 到 50000 mm/s^2 之间"));
+        }
+        if !self.offset_mm[0].is_finite()
+            || !self.offset_mm[1].is_finite()
+            || !(-1000.0..=1000.0).contains(&self.offset_mm[0])
+            || !(-1000.0..=1000.0).contains(&self.offset_mm[1])
+        {
+            return Err(invalid("坐标平移偏移须在 -1000 到 1000 mm 之间"));
+        }
+        if !self.angle_deg.is_finite() || !(-180.0..=180.0).contains(&self.angle_deg) {
+            return Err(invalid("纸张旋转角度须在 -180 到 180 度之间"));
+        }
+        if let Some(align) = self.two_point_align {
+            if self.offset_mm != [0.0, 0.0] || self.angle_deg != 0.0 {
+                return Err(invalid(
+                    "两点斜纸对齐不能与 offset_mm 或 angle_deg 同时设置",
+                ));
+            }
+            for pt in [
+                align.paper_a,
+                align.paper_b,
+                align.machine_a,
+                align.machine_b,
+            ] {
+                if !pt[0].is_finite() || !pt[1].is_finite() {
+                    return Err(invalid("两点对齐坐标必须是有限数值"));
+                }
+            }
+            let dp =
+                (align.paper_b[0] - align.paper_a[0]).hypot(align.paper_b[1] - align.paper_a[1]);
+            let dm = (align.machine_b[0] - align.machine_a[0])
+                .hypot(align.machine_b[1] - align.machine_a[1]);
+            if dp < 5.0 || dm < 5.0 {
+                return Err(invalid("两点对齐基准点间距须不小于 5 mm"));
+            }
+            if ((dm / dp) - 1.0).abs() > 0.03 {
+                return Err(invalid("两点对齐实测间距与纸面间距偏差超过 3%，请重新测量"));
+            }
+        }
+        if let Some([bw, bh]) = self.bed_mm
+            && (!bw.is_finite()
+                || !bh.is_finite()
+                || !(10.0..=2000.0).contains(&bw)
+                || !(10.0..=2000.0).contains(&bh))
+        {
+            return Err(invalid("机床行程 bed_mm 须在 10 到 2000 mm 之间"));
         }
         match self.lift {
             PenLift::ZAxis {
@@ -160,11 +264,23 @@ impl GcodeConfig {
                 pen_up_pwm,
                 pen_down_pwm,
                 dwell_ms,
+                dialect,
+                servo_pin,
             } => {
-                if pen_up_pwm > 1000 || pen_down_pwm > 1000 || pen_up_pwm == pen_down_pwm {
-                    return Err(invalid(
-                        "舵机 PWM 须在 0 到 1000 之间且抬笔与落笔值不能相同",
-                    ));
+                let limit = match dialect {
+                    ServoDialect::MarlinM280 => 180,
+                    ServoDialect::GrblM3 | ServoDialect::LaserM3M5 => 1000,
+                };
+                if pen_up_pwm > limit || pen_down_pwm > limit || pen_up_pwm == pen_down_pwm {
+                    return Err(invalid(match dialect {
+                        ServoDialect::MarlinM280 => {
+                            "Marlin 舵机角度须在 0 到 180 之间且抬笔与落笔值不能相同"
+                        }
+                        _ => "舵机 PWM 须在 0 到 1000 之间且抬笔与落笔值不能相同",
+                    }));
+                }
+                if dialect == ServoDialect::MarlinM280 && servo_pin > 15 {
+                    return Err(invalid("Marlin 舵机引脚编号 servo_pin 须在 0 到 15 之间"));
                 }
                 if dwell_ms > 5000 {
                     return Err(invalid("舵机延时不能超过 5000 ms"));
@@ -173,6 +289,248 @@ impl GcodeConfig {
         }
         Ok(())
     }
+}
+
+#[derive(Clone, Copy)]
+struct Transform {
+    cos: f64,
+    sin: f64,
+    pivot: [f64; 2],
+    tx: f64,
+    ty: f64,
+    clamp_sheet: Option<[f64; 2]>,
+}
+
+impl Transform {
+    fn from_config(width_mm: f64, height_mm: f64, config: &GcodeConfig) -> Self {
+        if let Some(align) = config.two_point_align {
+            let pv = [
+                align.paper_b[0] - align.paper_a[0],
+                align.paper_b[1] - align.paper_a[1],
+            ];
+            let mv = [
+                align.machine_b[0] - align.machine_a[0],
+                align.machine_b[1] - align.machine_a[1],
+            ];
+            let ap = pv[1].atan2(pv[0]);
+            let am = mv[1].atan2(mv[0]);
+            let (sin, cos) = (am - ap).sin_cos();
+            let pm = [
+                0.5 * (align.paper_a[0] + align.paper_b[0]),
+                0.5 * (align.paper_a[1] + align.paper_b[1]),
+            ];
+            let mm = [
+                0.5 * (align.machine_a[0] + align.machine_b[0]),
+                0.5 * (align.machine_a[1] + align.machine_b[1]),
+            ];
+            return Self {
+                cos,
+                sin,
+                pivot: pm,
+                tx: mm[0],
+                ty: mm[1],
+                clamp_sheet: None,
+            };
+        }
+        let identity = config.offset_mm == [0.0, 0.0] && config.angle_deg == 0.0;
+        let (sin, cos) = config.angle_deg.to_radians().sin_cos();
+        Self {
+            cos,
+            sin,
+            pivot: [0.0, 0.0],
+            tx: config.offset_mm[0],
+            ty: config.offset_mm[1],
+            clamp_sheet: identity.then_some([width_mm, height_mm]),
+        }
+    }
+
+    fn apply(&self, [x, y]: [f64; 2], height_mm: f64, origin: GcodeOrigin) -> [f64; 2] {
+        let base = match origin {
+            GcodeOrigin::BottomLeft => [x, y],
+            GcodeOrigin::TopLeft => [x, height_mm - y],
+        };
+        if let Some([w, h]) = self.clamp_sheet {
+            return [base[0].clamp(0.0, w), base[1].clamp(0.0, h)];
+        }
+        let dx = base[0] - self.pivot[0];
+        let dy = base[1] - self.pivot[1];
+        [
+            self.tx + self.cos * dx - self.sin * dy,
+            self.ty + self.sin * dx + self.cos * dy,
+        ]
+    }
+}
+
+fn transformed_bounds(project: &Project, config: &GcodeConfig) -> Option<[f64; 4]> {
+    let tf = Transform::from_config(project.width_mm, project.height_mm, config);
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for s in &project.strokes {
+        for &pt in &s.pts {
+            let [x, y] = tf.apply(pt, project.height_mm, config.origin);
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+    }
+    min_x.is_finite().then_some([
+        round_mm(min_x),
+        round_mm(min_y),
+        round_mm(max_x),
+        round_mm(max_y),
+    ])
+}
+
+pub(super) fn check_bounds(project: &Project, config: &GcodeConfig) -> Result<()> {
+    let Some([bw, bh]) = config.bed_mm else {
+        return Ok(());
+    };
+    let Some([min_x, min_y, max_x, max_y]) = transformed_bounds(project, config) else {
+        return Ok(());
+    };
+    const EPS: f64 = 1e-4;
+    if min_x < -EPS || min_y < -EPS || max_x > bw + EPS || max_y > bh + EPS {
+        return Err(Error::new(
+            "writerstudio_size",
+            format!(
+                "变换后墨迹包围盒 ({:.2}..{:.2}, {:.2}..{:.2}) mm 超出机床行程 {} x {} mm",
+                min_x, max_x, min_y, max_y, bw, bh
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn seg_duration(dist_mm: f64, feed_mm_min: f64, accel_mm_s2: f64) -> f64 {
+    if dist_mm <= 1e-6 {
+        return 0.0;
+    }
+    let v = (feed_mm_min / 60.0).max(0.1);
+    let a = accel_mm_s2.max(1.0);
+    let ramp_dist = (v * v) / a;
+    if dist_mm < ramp_dist {
+        2.0 * (dist_mm / a).sqrt()
+    } else {
+        (dist_mm / v) + (v / a)
+    }
+}
+
+fn lift_cycle_seconds(lift: PenLift) -> f64 {
+    match lift {
+        PenLift::ZAxis {
+            pen_up_mm,
+            pen_down_mm,
+            z_feed_mm_min,
+            z_pressure_mm,
+            ..
+        } => {
+            let dz = (pen_up_mm - (pen_down_mm - z_pressure_mm * 0.5)).abs();
+            2.0 * dz / (z_feed_mm_min / 60.0).max(0.1)
+        }
+        PenLift::Servo { dwell_ms, .. } => 2.0 * (f64::from(dwell_ms) / 1000.0 + 0.02),
+    }
+}
+
+fn corner_feed(
+    pts: &[[f64; 2]],
+    i: usize,
+    total: f64,
+    base_feed: f64,
+    corner_slowdown: bool,
+) -> f64 {
+    let mut feed = base_feed;
+    if corner_slowdown {
+        if total < 1.0 {
+            feed *= 0.65;
+        } else if i + 1 < pts.len() {
+            let (ax, ay) = (pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+            let (bx, by) = (pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+            let la = ax.hypot(ay);
+            let lb = bx.hypot(by);
+            if la > 1e-5 && lb > 1e-5 {
+                let cos = ((ax * bx + ay * by) / (la * lb)).clamp(-1.0, 1.0);
+                if cos < 0.2588 {
+                    let factor = (0.45 + 0.55 * ((cos + 1.0) / 1.2588)).clamp(0.45, 1.0);
+                    feed *= factor;
+                }
+            }
+        }
+    }
+    feed
+}
+
+fn framing_seconds(project: &Project, config: &GcodeConfig) -> f64 {
+    let Some([x0, y0, x1, y1]) = transformed_bounds(project, config) else {
+        return 0.0;
+    };
+    let travel_f = config.travel_feed_mm_min.unwrap_or(3000.0);
+    let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
+    let mut secs = seg_duration(
+        corners[0][0].hypot(corners[0][1]),
+        travel_f,
+        config.accel_mm_s2,
+    );
+    for w in corners.windows(2) {
+        secs += seg_duration(
+            (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]),
+            travel_f,
+            config.accel_mm_s2,
+        );
+    }
+    secs + seg_duration(
+        corners[4][0].hypot(corners[4][1]),
+        travel_f,
+        config.accel_mm_s2,
+    )
+}
+
+pub(super) fn estimate_duration_seconds(project: &Project, config: &GcodeConfig) -> f64 {
+    if config.mode == GcodeMode::Frame {
+        return framing_seconds(project, config);
+    }
+    let tf = Transform::from_config(project.width_mm, project.height_mm, config);
+    let travel_f = config.travel_feed_mm_min.unwrap_or(3000.0);
+    let lift_s = lift_cycle_seconds(config.lift);
+    let mut total_s = if config.mode == GcodeMode::FrameThenPause {
+        framing_seconds(project, config)
+    } else {
+        0.0
+    };
+    let mut cursor = [0.0, 0.0];
+    for stroke in &project.strokes {
+        if stroke.pts.len() < 2 {
+            continue;
+        }
+        let pts: Vec<[f64; 2]> = stroke
+            .pts
+            .iter()
+            .map(|&p| tf.apply(p, project.height_mm, config.origin))
+            .collect();
+        let air = (pts[0][0] - cursor[0]).hypot(pts[0][1] - cursor[1]);
+        total_s += seg_duration(air, travel_f, config.accel_mm_s2) + lift_s;
+        let len: f64 = pts
+            .windows(2)
+            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+            .sum();
+        for i in 1..pts.len() {
+            let d = (pts[i][0] - pts[i - 1][0]).hypot(pts[i][1] - pts[i - 1][1]);
+            let feed = corner_feed(
+                &pts,
+                i,
+                len,
+                config.draw_feed_mm_min,
+                config.corner_slowdown,
+            );
+            total_s += seg_duration(d, feed, config.accel_mm_s2);
+        }
+        cursor = *pts.last().unwrap();
+    }
+    total_s + seg_duration(cursor[0].hypot(cursor[1]), travel_f, config.accel_mm_s2)
 }
 
 fn fmt_num(value: f64) -> String {
@@ -188,10 +546,14 @@ fn fmt_num(value: f64) -> String {
     }
 }
 
-fn map_point([x, y]: [f64; 2], height_mm: f64, origin: GcodeOrigin) -> [f64; 2] {
-    match origin {
-        GcodeOrigin::BottomLeft => [x, y],
-        GcodeOrigin::TopLeft => [x, height_mm - y],
+fn fmt_duration(seconds: f64) -> String {
+    let rounded = seconds.max(0.0).round() as u64;
+    let mins = rounded / 60;
+    let secs = rounded % 60;
+    if mins > 0 {
+        format!("{mins}m {secs:02}s ({rounded}s)")
+    } else {
+        format!("{secs}s")
     }
 }
 
@@ -257,19 +619,34 @@ fn taper_ramp(s: f64, total: f64, taper_mm: f64) -> f64 {
     0.25 + 0.75 * entry.min(exit)
 }
 
+fn write_dwell(out: &mut impl Write, dwell_ms: u16, dialect: ServoDialect) -> io::Result<()> {
+    if dwell_ms == 0 {
+        return Ok(());
+    }
+    match dialect {
+        ServoDialect::MarlinM280 => writeln!(out, "G4 P{dwell_ms}"),
+        ServoDialect::GrblM3 | ServoDialect::LaserM3M5 => {
+            writeln!(out, "G4 P{}", fmt_num(f64::from(dwell_ms) / 1000.0))
+        }
+    }
+}
+
 fn write_pen_up(out: &mut impl Write, lift: PenLift) -> io::Result<()> {
     match lift {
         PenLift::ZAxis { pen_up_mm, .. } => writeln!(out, "G0 Z{}", fmt_num(pen_up_mm)),
         PenLift::Servo {
             pen_up_pwm,
             dwell_ms,
+            dialect,
+            servo_pin,
             ..
         } => {
-            writeln!(out, "M3 S{pen_up_pwm}")?;
-            if dwell_ms > 0 {
-                writeln!(out, "G4 P{}", fmt_num(f64::from(dwell_ms) / 1000.0))?;
+            match dialect {
+                ServoDialect::GrblM3 => writeln!(out, "M3 S{pen_up_pwm}")?,
+                ServoDialect::LaserM3M5 => writeln!(out, "M5")?,
+                ServoDialect::MarlinM280 => writeln!(out, "M280 P{servo_pin} S{pen_up_pwm}")?,
             }
-            Ok(())
+            write_dwell(out, dwell_ms, dialect)
         }
     }
 }
@@ -293,15 +670,54 @@ fn write_pen_down(
         PenLift::Servo {
             pen_down_pwm,
             dwell_ms,
+            dialect,
+            servo_pin,
             ..
         } => {
-            writeln!(out, "M3 S{pen_down_pwm}")?;
-            if dwell_ms > 0 {
-                writeln!(out, "G4 P{}", fmt_num(f64::from(dwell_ms) / 1000.0))?;
+            match dialect {
+                ServoDialect::GrblM3 | ServoDialect::LaserM3M5 => {
+                    writeln!(out, "M3 S{pen_down_pwm}")?
+                }
+                ServoDialect::MarlinM280 => writeln!(out, "M280 P{servo_pin} S{pen_down_pwm}")?,
             }
-            Ok(())
+            write_dwell(out, dwell_ms, dialect)
         }
     }
+}
+
+fn write_travel(
+    out: &mut impl Write,
+    pt: [f64; 2],
+    travel_feed: Option<f64>,
+    last_feed: &mut Option<f64>,
+) -> io::Result<()> {
+    if let Some(travel_f) = travel_feed {
+        writeln!(
+            out,
+            "G1 X{} Y{} F{}",
+            fmt_num(pt[0]),
+            fmt_num(pt[1]),
+            fmt_num(travel_f)
+        )?;
+        *last_feed = Some(travel_f);
+    } else {
+        writeln!(out, "G0 X{} Y{}", fmt_num(pt[0]), fmt_num(pt[1]))?;
+    }
+    Ok(())
+}
+
+fn write_framing_rect(
+    out: &mut impl Write,
+    bounds: [f64; 4],
+    travel_feed: Option<f64>,
+    last_feed: &mut Option<f64>,
+) -> io::Result<()> {
+    let [x0, y0, x1, y1] = bounds;
+    writeln!(out, "; Pen-up dry-run framing rectangle")?;
+    for pt in [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]] {
+        write_travel(out, pt, travel_feed, last_feed)?;
+    }
+    Ok(())
 }
 
 pub(super) fn write_gcode(
@@ -314,11 +730,41 @@ pub(super) fn write_gcode(
         GcodeOrigin::BottomLeft => "bottom_left",
         GcodeOrigin::TopLeft => "top_left",
     };
+    let mode_tag = match config.mode {
+        GcodeMode::Plot => "plot",
+        GcodeMode::Frame => "frame",
+        GcodeMode::FrameThenPause => "frame_then_pause",
+    };
+    let is_marlin = matches!(
+        config.lift,
+        PenLift::Servo {
+            dialect: ServoDialect::MarlinM280,
+            ..
+        }
+    );
     let lift_tag = match config.lift {
         PenLift::ZAxis { .. } => "z_axis",
-        PenLift::Servo { .. } => "servo_pwm",
+        PenLift::Servo {
+            dialect: ServoDialect::GrblM3,
+            ..
+        } => "servo_pwm",
+        PenLift::Servo {
+            dialect: ServoDialect::LaserM3M5,
+            ..
+        } => "laser_m3_m5",
+        PenLift::Servo {
+            dialect: ServoDialect::MarlinM280,
+            ..
+        } => "marlin_m280",
     };
-    writeln!(out, "; Panache Offline GRBL G-code")?;
+    let bounds = transformed_bounds(project, config).unwrap_or([0.0, 0.0, 0.0, 0.0]);
+    let est_secs = estimate_duration_seconds(project, config);
+
+    writeln!(
+        out,
+        "; Panache Offline {} G-code",
+        if is_marlin { "Marlin" } else { "GRBL" }
+    )?;
     writeln!(
         out,
         "; Sheet: {} x {} mm, pen={} mm, origin={origin_tag}",
@@ -328,8 +774,16 @@ pub(super) fn write_gcode(
     )?;
     writeln!(
         out,
-        "; Lift: {lift_tag}, strokes={}",
+        "; Lift: {lift_tag}, mode={mode_tag}, strokes={}",
         project.stroke_count()
+    )?;
+    writeln!(
+        out,
+        "; Bounds: {}..{}, {}..{} mm",
+        fmt_num(bounds[0]),
+        fmt_num(bounds[2]),
+        fmt_num(bounds[1]),
+        fmt_num(bounds[3])
     )?;
     writeln!(
         out,
@@ -337,17 +791,38 @@ pub(super) fn write_gcode(
         fmt_num(project.travel_mm()),
         fmt_num(project.air_travel_mm())
     )?;
+    writeln!(out, "; Est. time: {}", fmt_duration(est_secs))?;
     writeln!(out, "; Offline only: verify origin, pen height & travel.")?;
     writeln!(out, "G21")?;
     writeln!(out, "G90")?;
     write_pen_up(&mut out, config.lift)?;
 
+    let mut last_feed: Option<f64> = None;
+    if matches!(config.mode, GcodeMode::Frame | GcodeMode::FrameThenPause) {
+        write_framing_rect(&mut out, bounds, config.travel_feed_mm_min, &mut last_feed)?;
+        if config.mode == GcodeMode::Frame {
+            writeln!(out, "G0 X0 Y0")?;
+            if matches!(
+                config.lift,
+                PenLift::Servo {
+                    dialect: ServoDialect::GrblM3 | ServoDialect::LaserM3M5,
+                    ..
+                }
+            ) {
+                writeln!(out, "M5")?;
+            }
+            return writeln!(out, "M2");
+        }
+        writeln!(out, "; Verify paper alignment, then resume")?;
+        writeln!(out, "M0")?;
+    }
+
+    let tf = Transform::from_config(project.width_mm, project.height_mm, config);
     let dynamic_z = matches!(
         config.lift,
         PenLift::ZAxis { z_pressure_mm, .. } if z_pressure_mm > 0.0
     );
 
-    let mut last_feed: Option<f64> = None;
     for stroke in &project.strokes {
         if stroke.pts.len() < 2 {
             continue;
@@ -355,7 +830,7 @@ pub(super) fn write_gcode(
         let raw_pts: Vec<[f64; 2]> = stroke
             .pts
             .iter()
-            .map(|&pt| map_point(pt, project.height_mm, config.origin))
+            .map(|&pt| tf.apply(pt, project.height_mm, config.origin))
             .collect();
         let raw_press: Vec<f64> = (0..stroke.pts.len())
             .map(|i| stroke_pressure(stroke, i))
@@ -371,18 +846,7 @@ pub(super) fn write_gcode(
         let (pts, press, cum) = subdivide_for_taper(&raw_pts, &raw_press, taper_mm);
         let total = *cum.last().unwrap_or(&0.0);
 
-        if let Some(travel_f) = config.travel_feed_mm_min {
-            writeln!(
-                out,
-                "G1 X{} Y{} F{}",
-                fmt_num(pts[0][0]),
-                fmt_num(pts[0][1]),
-                fmt_num(travel_f)
-            )?;
-            last_feed = Some(travel_f);
-        } else {
-            writeln!(out, "G0 X{} Y{}", fmt_num(pts[0][0]), fmt_num(pts[0][1]))?;
-        }
+        write_travel(&mut out, pts[0], config.travel_feed_mm_min, &mut last_feed)?;
         let entry_ramp = taper_ramp(0.0, total, taper_mm);
         write_pen_down(&mut out, config.lift, press[0], entry_ramp)?;
         if matches!(config.lift, PenLift::ZAxis { .. }) {
@@ -390,24 +854,13 @@ pub(super) fn write_gcode(
         }
 
         for i in 1..pts.len() {
-            let mut feed = config.draw_feed_mm_min;
-            if config.corner_slowdown {
-                if total < 1.0 {
-                    feed *= 0.65;
-                } else if i + 1 < pts.len() {
-                    let (ax, ay) = (pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-                    let (bx, by) = (pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
-                    let la = ax.hypot(ay);
-                    let lb = bx.hypot(by);
-                    if la > 1e-5 && lb > 1e-5 {
-                        let cos = ((ax * bx + ay * by) / (la * lb)).clamp(-1.0, 1.0);
-                        if cos < 0.2588 {
-                            let factor = (0.45 + 0.55 * ((cos + 1.0) / 1.2588)).clamp(0.45, 1.0);
-                            feed *= factor;
-                        }
-                    }
-                }
-            }
+            let feed = corner_feed(
+                &pts,
+                i,
+                total,
+                config.draw_feed_mm_min,
+                config.corner_slowdown,
+            );
             let emit_f = last_feed.is_none_or(|prev| (prev - feed).abs() >= 1.0);
             if dynamic_z
                 && let PenLift::ZAxis {
@@ -455,7 +908,13 @@ pub(super) fn write_gcode(
     }
 
     writeln!(out, "G0 X0 Y0")?;
-    if matches!(config.lift, PenLift::Servo { .. }) {
+    if matches!(
+        config.lift,
+        PenLift::Servo {
+            dialect: ServoDialect::GrblM3 | ServoDialect::LaserM3M5,
+            ..
+        }
+    ) {
         writeln!(out, "M5")?;
     }
     writeln!(out, "M2")

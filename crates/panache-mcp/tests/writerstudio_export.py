@@ -177,6 +177,9 @@ async def check_draft(client, home):
     assert len(json_data["pages"]) == len(sources)
     sample_stroke = json_data["pages"][0]["blocks"][0]["strokes"][0]
     assert len(sample_stroke["pressure"]) == len(sample_stroke["pts"])
+    assert len(json_data["pages"][0]["stats"]["ink_bbox_mm"]) == 4
+    assert json_data["pages"][0]["stats"]["estimated_seconds"] > 0
+    assert len(json_meta["ink_bbox_mm"]) == 4 and json_meta["estimated_seconds"] > 0
     json_plan = (await call(client, "plan_cleanup", **key)).structuredContent
     assert any(e["id"] == json_meta["export_id"] and e["format"] == "json"
                and e["class"] == "delivered_report_only" for e in json_plan["entries"])
@@ -184,13 +187,26 @@ async def check_draft(client, home):
     z_res = await call(client, TOOL, **key, width_mm=148, **selected, format="gcode", include_file=True)
     z_meta = z_res.structuredContent
     assert z_meta["format"] == "gcode" and z_meta["pages"] == 1 and z_meta["path"].endswith(".gcode")
+    assert len(z_meta["ink_bbox_mm"]) == 4 and z_meta["estimated_seconds"] > 0
     z_raw = Path(z_meta["path"]).read_bytes()
     z_text = z_raw.decode("utf-8")
     assert "G0 Z3" in z_text and "G1 Z0" in z_text and "M2" in z_text
+    assert "; Bounds: " in z_text and "; Est. time: " in z_text
     assert all(len(line) < 72 for line in z_text.splitlines())
     z_resources = [item.resource for item in z_res.content if item.type == "resource"]
     assert len(z_resources) == 1 and z_resources[0].mimeType == "text/plain; charset=utf-8"
     assert base64.b64decode(z_resources[0].blob, validate=True) == z_raw
+
+    frame_res = await call(
+        client, TOOL, **key, width_mm=148, **selected, format="gcode",
+        gcode={"mode": "frame", "bed_mm": [160, 220]},
+    )
+    frame_text = Path(frame_res.structuredContent["path"]).read_text(encoding="utf-8")
+    assert "; Pen-up dry-run framing rectangle" in frame_text and "G1 Z" not in frame_text
+    assert (await client.call_tool(
+        TOOL, {**key, "width_mm": 148, **selected, "format": "gcode",
+               "gcode": {"offset_mm": [180, 0], "bed_mm": [160, 220]}},
+    )).isError
 
     servo_res = await call(
         client, TOOL, **key, width_mm=148, **selected, format="gcode",

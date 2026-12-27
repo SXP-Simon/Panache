@@ -56,6 +56,8 @@ struct PlotterStats {
     extra_strokes: usize,
     pen_down_mm: f64,
     air_travel_mm: f64,
+    ink_bbox_mm: [f64; 4],
+    estimated_seconds: f64,
 }
 
 #[derive(Serialize)]
@@ -197,10 +199,15 @@ fn build_page(project: &Project, page_number: usize) -> PlotterPage<'_> {
     let extra_strokes = project.extra_strokes();
     let total = project.stroke_count();
     let centerline_strokes = total.saturating_sub(native_strokes + extra_strokes);
+    let ink_bbox_mm = project
+        .ink_bbox_top_left_mm()
+        .unwrap_or([0.0, 0.0, 0.0, 0.0]);
+    let est_secs =
+        (project.estimate_duration_seconds(&super::GcodeConfig::default()) * 10.0).round() / 10.0;
     PlotterPage {
         page: page_number,
-        width_mm: project.width_mm,
-        height_mm: project.height_mm,
+        width_mm: round_mm(project.width_mm),
+        height_mm: round_mm(project.height_mm),
         preset_name: project.page_meta.as_ref().and_then(|m| m.preset_name),
         guide: build_guide(project),
         stats: PlotterStats {
@@ -210,6 +217,8 @@ fn build_page(project: &Project, page_number: usize) -> PlotterPage<'_> {
             extra_strokes,
             pen_down_mm: round_mm(project.travel_mm()),
             air_travel_mm: round_mm(project.air_travel_mm()),
+            ink_bbox_mm,
+            estimated_seconds: est_secs,
         },
         blocks,
     }

@@ -82,11 +82,17 @@ pub(super) fn export(
             "离线确定性 GRBL 1.1 G-code（单页，Z 轴抬笔或 SG90 舵机 PWM，不含串口操作）。未连接设备。正式落笔前请先抬笔空程核对原点、可达行程、进给速度及抬落笔方向/PWM 脉宽。"
         }
     };
+    let est_seconds = pages
+        .iter()
+        .map(|p| p.estimate_duration_seconds(&gcode))
+        .sum::<f64>();
     let info = json!({
         "draft_id": draft.id, "revision": draft.revision, "section": section, "page": page,
         "path": file.path, "export_id": file.id, "format": format_name,
         "pages": file.pages, "source_pages": sources,
         "width_mm": first.width_mm, "height_mm": first.height_mm,
+        "ink_bbox_mm": first.ink_bbox_top_left_mm().unwrap_or([0.0, 0.0, 0.0, 0.0]),
+        "estimated_seconds": (est_seconds * 10.0).round() / 10.0,
         "strokes": pages.iter().map(Project::stroke_count).sum::<usize>(),
         "pen_down_mm": pages.iter().map(Project::travel_mm).sum::<f64>(),
         "air_travel_mm": pages.iter().map(Project::air_travel_mm).sum::<f64>(),

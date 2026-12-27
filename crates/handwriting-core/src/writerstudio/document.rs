@@ -377,6 +377,7 @@ impl Book {
             .pages
             .get(page_index)
             .ok_or_else(|| Error::new("writerstudio_page", "指定的页面不存在，请核对预览页码"))?;
+        super::gcode::check_bounds(page, config)?;
         let mut output = io::BufWriter::new(Bounded {
             writer,
             remaining: MAX_FILE,
