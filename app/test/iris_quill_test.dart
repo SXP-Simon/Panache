@@ -42,7 +42,7 @@ void main() {
               vase: pixel(49, 163),
               leaf: pixel(37, 92),
               paper: pixel(115, 180),
-              quill: pixel(156, 98),
+              quill: pixel(151, 98),
             );
           } finally {
             image.dispose();
@@ -67,9 +67,10 @@ void main() {
       expect(swapped.leaf, isNot(monochrome.leaf));
       expect(swapped.paper, isNot(monochrome.paper));
 
-      // The pale quill blends both inks into the paper tone.
-      expect(monochrome.quill, isNot(initial.quill));
-      expect(swapped.quill, isNot(monochrome.quill));
+      // Only the outline takes the theme inks, even in dark mode.
+      expect(initial.quill, 0xffffffff);
+      expect(monochrome.quill, initial.quill);
+      expect(swapped.quill, initial.quill);
     });
   }
 }

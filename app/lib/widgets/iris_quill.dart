@@ -163,35 +163,60 @@ class _QuillPainter extends CustomPainter {
 
     // The quill rests at the end of the first line.
     final featherInk = Color.lerp(colors.secondary, colors.primary, .32)!;
-    final vane = Path()
-      ..moveTo(136, 129)
-      ..cubicTo(133, 112, 139, 98, 154, 87)
-      ..quadraticBezierTo(150, 94, 150, 97)
-      ..cubicTo(162, 72, 188, 70, 204, 42)
-      ..cubicTo(205, 62, 196, 79, 179, 92)
-      ..quadraticBezierTo(186, 91, 193, 86)
-      ..cubicTo(180, 106, 159, 105, 139, 130)
-      ..close();
-    shape(vane, Color.lerp(paper, featherInk, .23)!, featherInk);
-    line(
-      Path()
-        ..moveTo(142, 115)
-        ..quadraticBezierTo(142, 110, 146, 103)
-        ..moveTo(162, 93)
-        ..quadraticBezierTo(165, 87, 173, 81)
-        ..moveTo(155, 110)
-        ..quadraticBezierTo(163, 107, 174, 101),
-      featherInk.withValues(alpha: .62),
-    );
     shape(
       Path()
         ..moveTo(tip.dx, tip.dy)
-        ..lineTo(122, 151)
-        ..cubicTo(145, 106, 186, 84, 204, 42)
-        ..cubicTo(188, 85, 149, 109, 125, 153)
+        ..lineTo(121, 151)
+        ..quadraticBezierTo(126, 134, 136, 120)
+        ..cubicTo(135, 109, 141, 98, 151, 90)
+        ..quadraticBezierTo(148, 95, 148, 99)
+        ..cubicTo(153, 78, 189, 70, 200, 30)
+        ..cubicTo(202, 50, 196, 65, 176, 81)
+        ..quadraticBezierTo(182, 79, 188, 74)
+        ..cubicTo(180, 90, 159, 97, 147, 111)
+        ..quadraticBezierTo(151, 109, 155, 105)
+        ..quadraticBezierTo(151, 113, 139, 122)
+        ..quadraticBezierTo(129, 136, 124, 152)
         ..close(),
-      paper,
+      Colors.white,
       featherInk,
+    );
+
+    // Fixed pearl shadows leave the vane white in every palette.
+    canvas.drawPath(
+      Path()
+        ..moveTo(137, 122)
+        ..cubicTo(155, 90, 192, 73, 199, 40)
+        ..cubicTo(197, 59, 188, 70, 169, 85)
+        ..quadraticBezierTo(175, 84, 183, 79)
+        ..cubicTo(174, 90, 149, 100, 137, 122)
+        ..moveTo(141, 113)
+        ..quadraticBezierTo(140, 108, 145, 101)
+        ..quadraticBezierTo(142, 109, 141, 113)
+        ..moveTo(154, 94)
+        ..quadraticBezierTo(156, 86, 172, 76)
+        ..quadraticBezierTo(160, 86, 154, 94)
+        ..close(),
+      brush..color = const Color(0xffd4dce7),
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(129, 137)
+        ..cubicTo(145, 94, 187, 77, 199, 40)
+        ..cubicTo(189, 78, 146, 97, 129, 137)
+        ..close(),
+      brush..color = const Color(0xffa4afbe),
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(153, 100)
+        ..quadraticBezierTo(169, 88, 180, 83)
+        ..quadraticBezierTo(171, 90, 153, 100)
+        ..moveTo(170, 83)
+        ..quadraticBezierTo(191, 65, 198, 47)
+        ..quadraticBezierTo(194, 65, 170, 83)
+        ..close(),
+      brush..color = Colors.white,
     );
     canvas.restore();
   }
