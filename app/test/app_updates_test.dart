@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/l10n/app_localizations.dart';
 import 'package:handwriting_app/services/updates/update_controller.dart';
+import 'package:handwriting_app/services/updates/update_host_native.dart';
 import 'package:handwriting_app/services/updates/update_model.dart';
 import 'package:handwriting_app/services/updates/update_repository.dart';
 import 'package:handwriting_app/services/updates/update_deployment.dart';
@@ -229,6 +230,51 @@ void main() {
       for (final invalid in ['', 'unknown', '1.2', '1.2.3.4']) {
         expect(parseAppVersion(invalid), isNull);
       }
+    },
+  );
+  test('iOS and macOS keep the full prerelease version over the numeric plist value', () {
+    const preview = '1.30.2-preview.2';
+    expect(
+      installedAppVersion('1.30.2', '1', apple: true, releaseVersion: preview),
+      preview,
+    );
+    expect(
+      installedAppVersion('1.30.2', '1', apple: true, releaseVersion: ''),
+      '1.30.2',
+    );
+    expect(
+      installedAppVersion('1.30.1', '1', apple: false, releaseVersion: preview),
+      '1.30.1',
+    );
+    expect(
+      installedAppVersion('0.1.0', '1', apple: true, releaseVersion: ''),
+      '',
+    );
+    expect(parseAppVersion(preview), parseAppVersion('v$preview'));
+    expect(
+      parseAppVersion('1.30.2-preview.2.1')?.toString(),
+      '1.30.2-preview.2.1',
+    );
+    expect(
+      parseAppVersion(preview)!.compareTo(parseAppVersion('1.30.2')!),
+      lessThan(0),
+    );
+  });
+  test(
+    'Apple preview sees a stable update with the same numeric version',
+    () async {
+      final version = installedAppVersion(
+        '1.7.0',
+        '1',
+        apple: true,
+        releaseVersion: '1.7.0-preview.2',
+      );
+      final host = FakeHost()
+        ..app = InstalledApp(version, const UpdateTarget('macos', 'arm64'));
+      final controller = UpdateController(host: host, repository: repository());
+      await controller.check();
+      expect(controller.phase, UpdatePhase.available);
+      controller.dispose();
     },
   );
   test(

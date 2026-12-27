@@ -19,6 +19,17 @@ import 'update_http_native.dart';
 
 UpdateHost createUpdateHost() => NativeUpdateHost();
 
+String installedAppVersion(
+  String version,
+  String buildNumber, {
+  required bool apple,
+  String releaseVersion = const String.fromEnvironment('PANACHE_APP_VERSION'),
+}) {
+  // CFBundleShortVersionString cannot include the prerelease suffix.
+  if (apple && releaseVersion.isNotEmpty) return releaseVersion;
+  return version == '0.1.0' && buildNumber == '1' ? '' : version;
+}
+
 class NativeUpdateHost implements UpdateHost, DesktopUpdateHost {
   static const channel = MethodChannel('io.github.sxpsimon.panache/updates');
   final Map<String, String> _verifiedHashes = {};
@@ -37,7 +48,11 @@ class NativeUpdateHost implements UpdateHost, DesktopUpdateHost {
       arch = androidUpdateTarget(abis).arch;
     }
     return InstalledApp(
-      info.version == '0.1.0' && info.buildNumber == '1' ? '' : info.version,
+      installedAppVersion(
+        info.version,
+        info.buildNumber,
+        apple: Platform.isIOS || Platform.isMacOS,
+      ),
       UpdateTarget(os, arch),
       canRestartDesktop:
           usesDesktopBackend && updater.supportsAutomaticDesktopUpdate(),

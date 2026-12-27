@@ -146,10 +146,15 @@ def main():
     build = int(args.build_number or 1)
     # Scope Flutter's architecture selection to packaging, leaving local builds alone.
     build_env = os.environ.copy()
+    build_name = version
+    defines = []
     if target == 'macos':
         build_env['FLUTTER_MACOS_ARM64_ONLY'] = 'true'
-    run(flutter, 'build', target, '--release', f'--build-name={version}', f'--build-number={build}',
-        cwd=ROOT / 'app', env=build_env)
+        # Apple bundle versions omit the prerelease suffix. Keep it for update checks.
+        build_name = version.split('-')[0]
+        defines.append(f'--dart-define=PANACHE_APP_VERSION={version}')
+    run(flutter, 'build', target, '--release', f'--build-name={build_name}', f'--build-number={build}',
+        *defines, cwd=ROOT / 'app', env=build_env)
     output = ROOT / 'target/desktop-package' / target
     if output.exists():
         shutil.rmtree(output)

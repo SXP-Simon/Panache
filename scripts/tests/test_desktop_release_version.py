@@ -172,14 +172,16 @@ class DesktopReleaseVersionTest(unittest.TestCase):
                  patch.object(MODULE.platform, "machine", return_value="arm64"), \
                  patch.object(MODULE.subprocess, "check_output", return_value="arm64\n") as lipo, \
                  patch.object(MODULE, "run", side_effect=fake_run) as run, \
-                 patch("sys.argv", [str(SOURCE), "--version", "2.3.4"]):
+                 patch("sys.argv", [str(SOURCE), "--version", "2.3.4-preview.2"]):
                 MODULE.main()
             output = root / "target/desktop-package/macos"
             self.assertTrue((output / "Panache.app/Contents/MacOS/Panache").is_file())
             self.assertEqual((output / "Panache.app/Contents/Resources/backend/panache-mcp").read_text(), "mcp")
             self.assertFalse((output / "HandwritingWeb.app").exists())
-            self.assertIn(str(output / "Panache-2.3.4-arm64.zip"), run.call_args.args)
+            self.assertIn(str(output / "Panache-2.3.4-preview.2-arm64.zip"), run.call_args.args)
             build = next(c for c in run.call_args_list if c.args[1:3] == ('build', 'macos'))
+            self.assertIn('--build-name=2.3.4', build.args)
+            self.assertIn('--dart-define=PANACHE_APP_VERSION=2.3.4-preview.2', build.args)
             self.assertEqual(build.kwargs['env']['FLUTTER_MACOS_ARM64_ONLY'], 'true')
             self.assertEqual(
                 [Path(c.args[0][-1]).name for c in lipo.call_args_list],
