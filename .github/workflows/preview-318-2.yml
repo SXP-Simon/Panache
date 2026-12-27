@@ -1,0 +1,540 @@
+name: Build and test Panache 1.30.2-preview.2 (PR 318)
+
+on:
+  push:
+    branches: [build/preview-318]
+    paths: [.github/workflows/preview-318-2.yml]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+  HANDWRITING_BUILD_VERSION: 1.30.2-preview.2
+  HANDWRITING_BUILD_NUMBER: "1030001"
+  SOURCE_SHA: 253f1f6cde9575f4ad06032b147ca01dde05d65c
+
+jobs:
+  source:
+    if: >-
+      github.repository == 'SXP-Simon/Panache' && !github.event.forced &&
+      github.event.before == 'ed9617c4cbb0fe2377a8123936aba1e40b60cefa'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Pin exact PR head and matching test runs before building
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/pulls/318" | jq -e --arg sha "$SOURCE_SHA" '
+            .state == "open" and .head.sha == $sha and .head.ref == "perf/reduce-release-size" and
+            .head.repo.full_name == "SXP-Simon/Panache" and .base.ref == "main"'
+          cat > Flutter-source.json <<'JSON'
+          {
+            "schema_version": 1,
+            "repository": "SXP-Simon/Panache",
+            "product_name": "Panache",
+            "release_tag": "1.30.2-preview.2",
+            "version": "1.30.2-preview.2",
+            "build_number": 1030001,
+            "prerelease": true,
+            "flutter_sha": "253f1f6cde9575f4ad06032b147ca01dde05d65c",
+            "source_pr": 318,
+            "quality_runs": {
+              "flutter.yml": {
+                "event": "pull_request",
+                "head_sha": "253f1f6cde9575f4ad06032b147ca01dde05d65c",
+                "id": 52042988867,
+                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52042988867"
+              },
+              "flutter_desktop.yml": {
+                "event": "pull_request",
+                "head_sha": "253f1f6cde9575f4ad06032b147ca01dde05d65c",
+                "id": 52042988863,
+                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52042988863"
+              },
+              "flutter_mobile.yml": {
+                "event": "pull_request",
+                "head_sha": "253f1f6cde9575f4ad06032b147ca01dde05d65c",
+                "id": 52042988862,
+                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52042988862"
+              },
+              "rust.yml": {
+                "event": "pull_request",
+                "head_sha": "253f1f6cde9575f4ad06032b147ca01dde05d65c",
+                "id": 52042988894,
+                "url": "https://github.com/SXP-Simon/Panache/actions/runs/52042988894"
+              }
+            },
+            "android_application_id": "io.github.sxpsimon.handwriting",
+            "android_label": "Panache",
+            "android_signer_sha256": "78db3be0235416f0ec2dd14149ab57086800ffaad4bc24a96229f105f004f996",
+            "android_policy": "Same signing certificate and per-ABI versionCode as v1.30.1 for manual in-place testing.",
+            "ios_policy": "Unsigned arm64 IPA. Requires personal signing before installation.",
+            "android_transfer": "The gzip entry in each apk.json identifies an exact, compressed copy of the signed APK."
+          }
+          JSON
+          jq --argjson id "$GITHUB_RUN_ID" --arg head "$GITHUB_SHA" --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" '
+            .preview_build = { id: $id, head_sha: $head, event: "push", url: $url,
+              workflow: ".github/workflows/preview-318-2.yml", source_ref: .flutter_sha }' Flutter-source.json > pin.json
+          mv pin.json Flutter-source.json
+          for workflow in flutter.yml flutter_mobile.yml flutter_desktop.yml rust.yml; do
+            run=$(jq -er --arg w "$workflow" '.quality_runs[$w].id' Flutter-source.json)
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$SOURCE_SHA" --arg w "$workflow" '
+              .event == "pull_request" and (.conclusion == null or .conclusion == "success") and .head_sha == $sha and
+              .head_repository.full_name == "SXP-Simon/Panache" and .head_branch == "perf/reduce-release-size" and
+              .path == (".github/workflows/" + $w)'
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: preview-source
+          path: Flutter-source.json
+          if-no-files-found: error
+
+  ios:
+    needs: source
+    uses: SXP-Simon/Panache/.github/workflows/build_ios.yml@253f1f6cde9575f4ad06032b147ca01dde05d65c
+    with:
+      source_sha: 253f1f6cde9575f4ad06032b147ca01dde05d65c
+      version: 1.30.2-preview.2
+      build_number: "1030001"
+
+  ios-engine:
+    needs: source
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 253f1f6cde9575f4ad06032b147ca01dde05d65c
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.94.1"
+          targets: aarch64-apple-ios-sim,x86_64-apple-ios
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.5"
+          cache: true
+      - name: Exercise the offline Rust bridge in an iPhone simulator
+        working-directory: app
+        env:
+          FLUTTER_XCODE_HANDWRITING_BUILD_VERSION: 1.30.2-preview.2
+        run: |
+          set -euo pipefail
+          (cd updater && dart pub get)
+          flutter pub get
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
+          device=$(jq -er '[.devices | to_entries[] | select(.key | contains("iOS-")) |
+            .value[] | select(.isAvailable and (.name | startswith("iPhone"))) | .udid] | last' "$RUNNER_TEMP/devices.json")
+          xcrun simctl bootstatus "$device" -b
+          flutter test integration_test/mobile_engine_test.dart -d "$device" \
+            --dart-define="EXPECTED_APP_VERSION=$HANDWRITING_BUILD_VERSION" --reporter expanded
+
+  desktop:
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+          - os: ubuntu-24.04
+            platform: linux-x64
+          - os: macos-15
+            platform: macos-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 253f1f6cde9575f4ad06032b147ca01dde05d65c
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.94.1"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.os }}
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.5"
+          cache: true
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev
+      - name: Build pinned Flutter desktop source with the release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          FLUTTER_BIN="$(python -c 'import shutil; print(shutil.which("flutter") or "flutter")')"
+          python scripts/build-flutter-desktop.py --flutter "$FLUTTER_BIN" --version "$HANDWRITING_BUILD_VERSION" --build-number "$HANDWRITING_BUILD_NUMBER"
+      - name: Validate the packaged backend and displayed release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          BINARY="$(find target/desktop-package -type f \( -name handwriting-server -o -name handwriting-server.exe \) -print -quit)"
+          BINARY="$(python -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).resolve())' "$BINARY")"
+          cd app
+          flutter test test/desktop_backend_test.dart --dart-define="DESKTOP_BACKEND_EXECUTABLE=$BINARY" --dart-define="EXPECTED_APP_VERSION=$HANDWRITING_BUILD_VERSION"
+      - name: Smoke-test the Linux archive on the build baseline
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          unpacked="$(mktemp -d)"
+          tar -xzf target/desktop-package/linux/*.tar.gz -C "$unpacked"
+          python scripts/check-linux-glibc.py "$unpacked/Panache" --max-glibc 2.39
+          python -m pip install "mcp>=1.12,<2" Pillow
+          python crates/panache-mcp/tests/smoke.py "$unpacked/Panache/backend/panache-mcp"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: preview-${{ matrix.platform }}
+          path: |
+            target/desktop-package/**/*.zip
+            target/desktop-package/**/*.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+
+  checks:
+    needs: [source, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: preview-source
+      - name: Require all four successful PR runs for this exact source before signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for workflow in flutter.yml flutter_mobile.yml flutter_desktop.yml rust.yml; do
+            run=$(jq -er --arg w "$workflow" '.quality_runs[$w].id' Flutter-source.json)
+            while true; do
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" > "$RUNNER_TEMP/check.json"
+              jq -e --arg sha "$SOURCE_SHA" --arg w "$workflow" '
+                .event == "pull_request" and .head_sha == $sha and .head_repository.full_name == "SXP-Simon/Panache" and
+                .head_branch == "perf/reduce-release-size" and .path == (".github/workflows/" + $w)' "$RUNNER_TEMP/check.json"
+              if jq -e '.status == "completed"' "$RUNNER_TEMP/check.json" > /dev/null; then break; fi
+              sleep 30
+            done
+            jq -e '.conclusion == "success"' "$RUNNER_TEMP/check.json"
+          done
+          gh api "repos/$GITHUB_REPOSITORY/pulls/318" | jq -e --arg sha "$SOURCE_SHA" '
+            .state == "open" and .head.sha == $sha and .base.ref == "main"'
+
+  build:
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Free space for Android and Rust release builds
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 253f1f6cde9575f4ad06032b147ca01dde05d65c
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.94.1"
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.5"
+          cache: true
+      - name: Build release-mode inputs without the distribution key
+        working-directory: app
+        run: |
+          set -euo pipefail
+          INIT_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$INIT_DIR" ../inputs
+          cp ../scripts/android-release-compat.gradle "$INIT_DIR/handwriting-release.gradle"
+          flutter pub get
+          for ABI in arm64-v8a x86_64; do
+            case "$ABI" in
+              arm64-v8a) PLATFORM=android-arm64 ;;
+              x86_64) PLATFORM=android-x64 ;;
+            esac
+            flutter build apk --release --split-per-abi --target-platform "$PLATFORM" \
+              --build-name "$HANDWRITING_BUILD_VERSION" --build-number "$HANDWRITING_BUILD_NUMBER"
+            APK="../inputs/app-$ABI-release.apk"
+            cp "build/app/outputs/flutter-apk/app-$ABI-release.apk" "$APK"
+            python3 ../scripts/check-android-release.py "$APK" "$ABI"
+            "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$APK" > "$RUNNER_TEMP/badging"
+            node - "$ABI" "$RUNNER_TEMP/badging" <<'JS'
+          const { verifyAndroidPackage } = require('../scripts/flutter-release.cjs');
+          verifyAndroidPackage(require('node:fs').readFileSync(process.argv[3], 'utf8'), 'android-' + process.argv[2], {
+            version: process.env.HANDWRITING_BUILD_VERSION, build_number: Number(process.env.HANDWRITING_BUILD_NUMBER)
+          });
+          JS
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: intermediate-apks-for-signing
+          path: inputs/*.apk
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  sign:
+    needs: checks
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # 独立 runner 不检出源代码，不运行 Gradle、Rust 或 APK。
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: intermediate-apks-for-signing
+          path: inputs
+      - name: Check exact installation identity and alignment
+        run: |
+          set -euo pipefail
+          TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$TOOLS/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+          fi
+          for ABI in arm64-v8a x86_64; do
+            APK="inputs/app-$ABI-release.apk"
+            [[ -f "$APK" && ! -L "$APK" ]]
+            if [[ "$ABI" = arm64-v8a ]]; then CODE=1032001; else CODE=1034001; fi
+            "$TOOLS/zipalign" -c -P 16 4 "$APK"
+            "$TOOLS/aapt2" dump badging "$APK" > "$RUNNER_TEMP/badging"
+            grep -F "package: name='io.github.sxpsimon.handwriting' versionCode='$CODE' versionName='1.30.2-preview.2'" "$RUNNER_TEMP/badging"
+            grep -Fx "native-code: '$ABI'" "$RUNNER_TEMP/badging"
+            if grep -q '^application-debuggable' "$RUNNER_TEMP/badging"; then exit 1; fi
+          done
+      - name: Replace the staging signature using the existing release key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.HANDWRITING_ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.HANDWRITING_ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.HANDWRITING_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.HANDWRITING_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          KEYSTORE="$(mktemp "$RUNNER_TEMP/panache-XXXXXX")"
+          trap 'rm -f -- "$KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          unset KEYSTORE_BASE64
+          mkdir signed
+          for ABI in arm64-v8a x86_64; do
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign \
+              --ks "$KEYSTORE" --ks-pass env:STORE_PASSWORD --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASSWORD \
+              --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled false --v4-signing-enabled false \
+              --out "signed/app-$ABI-release.apk" "inputs/app-$ABI-release.apk"
+          done
+      - name: Require the single v1.30.1 signer and identical application contents
+        run: |
+          set -euo pipefail
+          TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          for APK in signed/*.apk; do
+            "$TOOLS/zipalign" -c -P 16 4 "$APK"
+            "$TOOLS/apksigner" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/cert"
+            grep -Fx 'Number of signers: 1' "$RUNNER_TEMP/cert"
+            grep -Fx 'Signer #1 certificate SHA-256 digest: 78db3be0235416f0ec2dd14149ab57086800ffaad4bc24a96229f105f004f996' "$RUNNER_TEMP/cert"
+          done
+          python3 - <<'PY'
+          import hashlib, pathlib, zipfile
+          def contents(path):
+              with zipfile.ZipFile(path) as z:
+                  assert len(z.namelist()) == len(set(z.namelist()))
+                  return {e.filename: (e.compress_type, hashlib.sha256(z.read(e)).digest()) for e in z.infolist()}
+          for name in ('app-arm64-v8a-release.apk', 'app-x86_64-release.apk'):
+              assert contents(pathlib.Path('inputs', name)) == contents(pathlib.Path('signed', name))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-android-preview
+          path: signed/*.apk
+          compression-level: 0
+          if-no-files-found: error
+
+  stage:
+    needs: [desktop, sign, ios]
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 253f1f6cde9575f4ad06032b147ca01dde05d65c
+          persist-credentials: false
+          sparse-checkout: scripts/flutter-release.cjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: preview-*
+          path: input
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ios-unsigned
+          path: input/ios
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: signed-android-preview
+          path: input/android
+      - name: Verify desktop, mobile and both compressed transfers using the pinned release code
+        run: |
+          set -euo pipefail
+          node - <<'JS'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const assert = require("node:assert/strict");
+          const pin = require("./input/preview-source/Flutter-source.json");
+          assert.equal(pin.repository, "SXP-Simon/Panache");
+          assert.equal(pin.flutter_sha, process.env.SOURCE_SHA);
+          assert.equal(pin.version, process.env.HANDWRITING_BUILD_VERSION);
+          assert.equal(pin.release_tag, pin.version);
+          assert.equal(pin.build_number, 1030001);
+          assert.equal(pin.prerelease, true);
+          const { stagePackage, verifyPackages } = require("./scripts/flutter-release.cjs");
+          const before = {
+            "windows-x64": 119417427, "macos-arm64": 126381757, "linux-x64": 116402522,
+            "android-arm64-v8a": 79620869, "android-x86_64": 83430056,
+          };
+          function stage(platform, file) {
+            const name = stagePackage(file, "release-assets", platform, pin);
+            const size = fs.statSync(name).size;
+            const meta = JSON.parse(fs.readFileSync(name + ".json"));
+            assert.ok(size > 10000000);
+            if (before[platform]) assert.ok(size < before[platform], platform + " grew compared with v1.30.1");
+            if (platform.startsWith("android")) assert.ok(meta.gzip.size < size);
+            console.log(platform, size, meta.gzip?.size, meta.sha256);
+          }
+          for (const platform of ["windows-x64", "linux-x64", "macos-arm64"]) {
+            const dir = "input/preview-" + platform;
+            const names = fs.readdirSync(dir, {recursive:true}).filter(name => /\.(zip|tar\.gz)$/.test(name));
+            assert.equal(names.length, 1);
+            stage(platform, path.join(dir, names[0]));
+          }
+          stage("ios-unsigned", "input/ios/Panache-unsigned.ipa");
+          for (const abi of ["arm64-v8a", "x86_64"]) stage("android-" + abi, "input/android/app-" + abi + "-release.apk");
+          assert.equal(verifyPackages("release-assets", pin, true).length, 14);
+          JS
+          cp input/preview-source/Flutter-source.json release-assets/
+          cd release-assets
+          LC_ALL=C sha256sum Flutter-* > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          sha256sum SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verified-preview-assets
+          path: release-assets/
+          compression-level: 0
+          if-no-files-found: error
+
+  upgrade:
+    needs: stage
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: verified-preview-assets
+          path: checked
+      - name: Pin the previous stable APK and prepare the installation test
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 -o stable.apk https://github.com/SXP-Simon/Panache/releases/download/v1.30.1/Flutter-Panache-1.30.1-android-x86_64.apk
+          echo "656edd53b0ad881459d931d795c8d2c3f2d2517a346f4a4525a2d75d8c9d997a  stable.apk" | sha256sum -c -
+          curl --fail --location --retry 3 -o previous.apk https://github.com/SXP-Simon/Panache/releases/download/1.30.2-preview/Flutter-Panache-1.30.2-preview-android-x86_64.apk
+          echo "ce322ed3e34ddc9458d2bfd90099338a15bb2fe9c4d239484c2bc5de807c5cc0  previous.apk" | sha256sum -c -
+          (cd checked && sha256sum --check SHA256SUMS.txt)
+          apk="checked/Flutter-Panache-1.30.2-preview.2-android-x86_64.apk"
+          gzip -dc "$apk.gz" > restored.apk
+          cmp "$apk" restored.apk
+          sudo chmod 666 /dev/kvm
+          cat > upgrade.py <<'PY'
+          import re
+          import subprocess
+          import time
+          import xml.etree.ElementTree as ET
+
+          package = 'io.github.sxpsimon.handwriting'
+          marker = 'panache318draft'
+
+
+          def adb(*args):
+              return subprocess.check_output(['adb', *map(str, args)], text=True, timeout=90).strip()
+
+
+          def start(version):
+              info = adb('shell', 'dumpsys', 'package', package)
+              assert f'versionName={version}' in info and 'versionCode=1034001 ' in info
+              identity = adb('shell', 'pm', 'list', 'packages', '-U', package)
+              assert f'package:{package} uid:' in identity
+              print(version, identity, flush=True)
+              adb('shell', 'am', 'start', '-W', '-n', package + '/.MainActivity')
+              return identity
+
+
+          def workbench(*, draft=False):
+              end = time.monotonic() + 105
+              ids = []
+              while time.monotonic() < end:
+                  try:
+                      adb('shell', 'uiautomator', 'dump', '/sdcard/workbench.xml')
+                      xml = adb('exec-out', 'cat', '/sdcard/workbench.xml')
+                      nodes = list(ET.fromstring(xml).iter('node'))
+                  except (subprocess.CalledProcessError, ET.ParseError):
+                      continue
+                  ids = [n.get('resource-id') for n in nodes if n.get('package') == package]
+                  if 'preview-btn' not in ids or (draft and marker not in xml.lower()):
+                      continue
+                  for n in nodes:
+                      if n.get('resource-id') == 'text-input' or n.get('class') == 'android.widget.EditText':
+                          x, y, r, b = map(int, re.findall(r'\d+', n.get('bounds')))
+                          if r > x and b > y:
+                              return (x + r) // 2, (y + b) // 2
+              raise RuntimeError(f'Workspace or draft missing, identifiers: {ids[:40]}')
+
+
+          for previous, version in [('stable.apk', '1.30.1'), ('previous.apk', '1.30.2-preview')]:
+              print(adb('install', previous))
+              uid = start(version)
+              x, y = workbench()
+              adb('shell', 'input', 'tap', x, y)
+              time.sleep(1)
+              adb('shell', 'input', 'text', marker)
+              time.sleep(2)
+              adb('shell', 'am', 'force-stop', package)
+              assert start(version) == uid
+              workbench(draft=True)
+              print('Restored previous draft', version, flush=True)
+              print(adb('install', '-r', 'restored.apk'))
+              assert start('1.30.2-preview.2') == uid
+              workbench(draft=True)
+              print('PASS: compressed update from', version, 'kept UID, draft and workspace', flush=True)
+              print(adb('uninstall', package))
+          PY
+      - name: Test a real draft across an in-place update
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: python3 upgrade.py
