@@ -817,19 +817,35 @@ fn semi_enclosed_radicals_follow_human_order_on_real_cjk_glyphs() {
         })
         .map(|(i, _)| i)
         .unwrap_or_else(|| panic!("expected bottom sweep stroke in 远, got {yuan_far}"));
+    let outer_min_idx = far_arr
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| {
+            let (l, t, r, b) = bbox(s);
+            let is_sweep = (r - l) >= 0.58 * far_w
+                && b >= all_t + 0.78 * far_h
+                && l <= all_l + 0.34 * far_w
+                && t >= all_t + 0.58 * far_h;
+            let is_wing =
+                r <= all_l + 0.38 * far_w && b <= all_t + 0.92 * far_h && (b - t) <= 0.65 * far_h;
+            is_sweep || is_wing
+        })
+        .map(|(i, _)| i)
+        .min()
+        .unwrap_or_else(|| panic!("expected outer 辶 strokes in 远, got {yuan_far}"));
     let core_max_idx = far_arr
         .iter()
         .enumerate()
-        .filter(|(i, s)| {
+        .filter(|(_, s)| {
             let (l, _t, _r, b) = bbox(s);
-            *i != sweep_idx && l >= all_l + 0.25 * far_w && b <= all_t + 0.80 * far_h
+            l >= all_l + 0.25 * far_w && b <= all_t + 0.85 * far_h
         })
         .map(|(i, _)| i)
         .max()
         .unwrap_or_else(|| panic!("expected inner 元 strokes in 远, got {yuan_far}"));
     assert!(
-        sweep_idx > core_max_idx,
-        "远: bottom sweep idx {sweep_idx} must come after inner core max idx {core_max_idx}; all={yuan_far}"
+        outer_min_idx > core_max_idx && sweep_idx > core_max_idx,
+        "远: all outer 辶 strokes (min {outer_min_idx}, sweep {sweep_idx}) must come after inner 元 core (max {core_max_idx}); all={yuan_far}"
     );
 
     // 原: outer `厂` frame strokes must precede the enclosed `白`/`小` core.

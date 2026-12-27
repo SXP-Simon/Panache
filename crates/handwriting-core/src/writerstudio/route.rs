@@ -218,8 +218,11 @@ fn emit_cell_recursive(
                     && b.w() >= 0.58 * cw
                     && b.top >= c_top + 0.58 * ch
                     && b.bottom >= c_top + 0.78 * ch;
-                // Keep tall vertical stems (e.g. `亻` in `但`) from matching `辶` wings.
-                let is_left_wing = b.right <= c_left + 0.38 * cw && b.bottom <= c_top + 0.85 * ch;
+                // Keep tall vertical stems (e.g. `亻` in `但`) from matching `辶` wings,
+                // while allowing real Kai `横折折撇` segments ending near the sweep (~0.89 h).
+                let is_left_wing = b.right <= c_left + 0.38 * cw
+                    && b.bottom <= c_top + 0.92 * ch
+                    && b.h() <= 0.65 * ch;
                 if is_l_cradle {
                     has_l_cradle = true;
                     outer_ll.push(b);
