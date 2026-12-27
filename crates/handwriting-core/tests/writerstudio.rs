@@ -469,3 +469,66 @@ fn internal_vertical_stem_traced_upward_reverses_top_to_bottom() {
         );
     }
 }
+
+#[test]
+fn t_junctions_preserve_unbroken_through_bars() {
+    // Inverted T (`⊥`) on 120x120 px (12x12 mm): row-major scan hits the top endpoint
+    // (50, 20) first and walks south into the horizontal through-bar at (50, 70).
+    let mut ink = RgbaImage::new(120, 120);
+    for x in 20..=80 {
+        ink.put_pixel(x, 70, PEN);
+    }
+    for y in 20..=70 {
+        ink.put_pixel(50, y, PEN);
+    }
+    let (_, paths) = with_pen(
+        &ink,
+        0.35,
+        handwriting_core::writerstudio::Compensation::Off,
+    );
+    let paths = paths.as_array().unwrap();
+    assert_eq!(
+        paths.len(),
+        2,
+        "expected exactly 2 strokes (stem + unbroken base bar), got {paths:?}"
+    );
+    let has_full_base = paths.iter().any(|s| {
+        let pts = s["pts"].as_array().unwrap();
+        let x0 = pts.first().unwrap()[0].as_f64().unwrap();
+        let x1 = pts.last().unwrap()[0].as_f64().unwrap();
+        let y0 = pts.first().unwrap()[1].as_f64().unwrap();
+        let y1 = pts.last().unwrap()[1].as_f64().unwrap();
+        (x1 - x0).abs() > 5.5 && (y1 - y0).abs() < 0.2
+    });
+    assert!(
+        has_full_base,
+        "horizontal base bar was hijacked at T-junction: {paths:?}"
+    );
+}
+
+#[test]
+fn small_punctuation_rings_keep_round_loop_geometry() {
+    // Small ring (`。` / `°` scale, radius ~2.6 px) on 120x120 px (12x12 mm).
+    let ink = RgbaImage::from_fn(120, 120, |x, y| {
+        let r = (x as f32 - 60.).hypot(y as f32 - 60.);
+        if (2.1..=3.1).contains(&r) {
+            PEN
+        } else {
+            Rgba([0; 4])
+        }
+    });
+    let (_, paths) = with_pen(
+        &ink,
+        0.35,
+        handwriting_core::writerstudio::Compensation::Off,
+    );
+    let paths = paths.as_array().unwrap();
+    assert_eq!(paths.len(), 1, "expected 1 closed ring, got {paths:?}");
+    let pts = paths[0]["pts"].as_array().unwrap();
+    assert_eq!(pts.first(), pts.last(), "ring must stay closed: {pts:?}");
+    assert!(
+        pts.len() >= 8,
+        "small ring collapsed under excessive DP tolerance ({} pts): {pts:?}",
+        pts.len()
+    );
+}

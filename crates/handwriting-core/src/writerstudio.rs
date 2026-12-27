@@ -676,12 +676,42 @@ impl Grid {
                 let mut i = start;
                 let mut direction: usize = 0;
                 while edges[i] != 0 {
-                    // Continue as straight as possible through a crossing.
-                    let d = [0, 1, 7, 2, 6, 3, 5, 4]
-                        .into_iter()
-                        .map(|k| (direction + k) % 8)
-                        .find(|d| edges[i] & (1 << d) != 0)
-                        .unwrap();
+                    // Continue as straight as possible through a crossing. At a T-junction
+                    // with no forward (±45°) continuation, stop rather than hijacking one
+                    // half of an untraced through-bar at a >= 90° bend.
+                    let d = if line.len() >= 4 && junction[i] {
+                        let forward = [0, 1, 7]
+                            .into_iter()
+                            .map(|k| (direction + k) % 8)
+                            .find(|&d| edges[i] & (1 << d) != 0);
+                        if let Some(d) = forward {
+                            d
+                        } else {
+                            let has_through_pair = (0..8usize).any(|d1| {
+                                edges[i] & (1 << d1) != 0
+                                    && ((d1 + 1)..8usize).any(|d2| {
+                                        edges[i] & (1 << d2) != 0
+                                            && (3..=5).contains(&(d2 - d1))
+                                            && branch_reaches(&edges, &self.steps, i, d1, 3)
+                                            && branch_reaches(&edges, &self.steps, i, d2, 3)
+                                    })
+                            });
+                            if has_through_pair {
+                                break;
+                            }
+                            [2, 6, 3, 5, 4]
+                                .into_iter()
+                                .map(|k| (direction + k) % 8)
+                                .find(|&d| edges[i] & (1 << d) != 0)
+                                .unwrap()
+                        }
+                    } else {
+                        [0, 1, 7, 2, 6, 3, 5, 4]
+                            .into_iter()
+                            .map(|k| (direction + k) % 8)
+                            .find(|d| edges[i] & (1 << d) != 0)
+                            .unwrap()
+                    };
                     edges[i] &= !(1 << d);
                     i = i.wrapping_add_signed(self.steps[d]);
                     edges[i] &= !(1 << ((d + 4) % 8));
@@ -739,6 +769,12 @@ impl Grid {
                         .collect();
                     let cx = smoothed.iter().map(|p| p[0]).sum::<f64>() / m as f64;
                     let cy = smoothed.iter().map(|p| p[1]).sum::<f64>() / m as f64;
+                    let radius_px = smoothed
+                        .iter()
+                        .map(|p| (p[0] - cx).hypot(p[1] - cy))
+                        .sum::<f64>()
+                        / m as f64;
+                    let loop_tol = (0.12 * radius_px).clamp(0.06, 0.45);
                     let entry = (0..m)
                         .min_by(|&a, &b| {
                             let sa = (smoothed[a][1] - cy) + 0.45 * (smoothed[a][0] - cx);
@@ -751,7 +787,7 @@ impl Grid {
                         span.push(smoothed[(entry + offset) % m]);
                     }
                     span.push(span[0]);
-                    simplify(&span, &mut pts);
+                    simplify_at(&span, &mut pts, loop_tol);
                     pts.push(span[0]);
                     pts.iter_mut().for_each(|p| *p = paper(*p));
                 } else {
@@ -843,6 +879,32 @@ impl Grid {
         }
         Ok(())
     }
+}
+
+fn branch_reaches(
+    edges: &[u8],
+    steps: &[isize; 8],
+    mut cur: usize,
+    mut dir: usize,
+    depth: usize,
+) -> bool {
+    for step in 0..depth {
+        if edges[cur] & (1 << dir) == 0 {
+            return false;
+        }
+        cur = cur.wrapping_add_signed(steps[dir]);
+        if step + 1 < depth {
+            let Some(next_dir) = [0, 1, 7, 2, 6]
+                .into_iter()
+                .map(|k| (dir + k) % 8)
+                .find(|&nd| nd != (dir + 4) % 8 && edges[cur] & (1 << nd) != 0)
+            else {
+                return false;
+            };
+            dir = next_dir;
+        }
+    }
+    true
 }
 
 impl Project {
