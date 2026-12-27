@@ -212,7 +212,13 @@ fn a_dark_illustration_does_not_hide_the_text_or_change_with_the_pen() {
             };
             assert!(!chart(&original).is_empty());
             assert_eq!(chart(&faint), chart(&original));
-            assert!(strokes(&faint).len() > chart(&original).len() + native(&faint) + 20);
+            assert!(strokes(&faint).len() >= chart(&original).len() + native(&faint) + 14);
+            let pen_down = |doc: &Value| {
+                doc["metadata"]["panache"]["pages"][0]["pen_down_mm"]
+                    .as_f64()
+                    .unwrap()
+            };
+            assert!(pen_down(&faint) > pen_down(&original) * 0.9);
             r.params.fill[3] = 0;
             let hidden = project(&r, opts(mode));
             assert_eq!(strokes(&hidden), chart(&original));

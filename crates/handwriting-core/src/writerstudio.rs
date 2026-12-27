@@ -311,6 +311,7 @@ fn trace_page(
             .max(1.05 * scale)
             .min(0.45_f64.max(1.05 * scale));
         project.prune_spurs(max_spur_mm);
+        project.reconnect_collinear_crossings(scale, pen.diameter_mm);
         project.compensate(ink, pen, cancel)?;
     }
     let mut points: usize = project.strokes.iter().map(|s| s.pts.len()).sum();
@@ -674,146 +675,135 @@ impl Grid {
             });
             Ok(())
         };
-        // Start with endpoints, then remaining junctions and closed loops.
-        for ends in [true, false] {
-            for (index, &start) in self.active.iter().enumerate() {
-                if index % 8192 == 0 {
-                    cancel.check()?;
-                }
-                if ends && edges[start].count_ones() > 1 {
-                    continue;
-                }
-                let dot = ends && edges[start] == 0 && !self.neighbors(start).contains(&true);
-                if !dot && edges[start] == 0 {
-                    continue;
-                }
-                let mut line = vec![start];
-                let mut i = start;
-                let mut direction: usize = 0;
-                while edges[i] != 0 {
+        let mut trace_one = |start: usize, dot: bool, edges: &mut [u8]| -> Result<Vec<usize>> {
+            let mut line = vec![start];
+            let mut i = start;
+            let mut direction: usize = 0;
+            while edges[i] != 0 {
+                // Choose a natural forward/downward heading on the very first step
+                // instead of biasing every remaining loop wall upward (direction = 0).
+                let d = if line.len() == 1 {
+                    [2, 3, 4, 1, 5, 6, 7, 0]
+                        .into_iter()
+                        .find(|&d| edges[i] & (1 << d) != 0)
+                        .unwrap()
+                } else if line.len() >= 2 && junction[i] {
                     // Continue as straight as possible through a crossing. At a T-junction
                     // with no forward (±45°) continuation, stop rather than hijacking one
                     // half of an untraced through-bar at a >= 90° bend.
-                    let d = if line.len() >= 4 && junction[i] {
-                        let orig_forward = [0, 1, 7]
-                            .into_iter()
-                            .map(|k| (direction + k) % 8)
-                            .find(|&d| edges[i] & (1 << d) != 0);
-                        let forward = if let Some(d0) = orig_forward {
-                            if direction % 2 == 1 {
-                                let anchor = line[line.len().saturating_sub(6)];
-                                let [ax, ay] = xy(anchor);
-                                let [ix, iy] = xy(i);
-                                let in_vec = [ix - ax, iy - ay];
-                                let in_len = in_vec[0].hypot(in_vec[1]);
-                                let branch_cos = |cand: usize| -> f64 {
-                                    let ov = branch_vector(
-                                        &edges,
-                                        &self.steps,
-                                        &junction,
-                                        self.stride,
-                                        i,
-                                        cand,
-                                        4,
-                                    );
-                                    let out_len = ov[0].hypot(ov[1]);
-                                    if in_len <= 1e-6 || out_len <= 1e-6 {
-                                        -1.0
-                                    } else {
-                                        (in_vec[0] * ov[0] + in_vec[1] * ov[1]) / (in_len * out_len)
-                                    }
-                                };
-                                let orig_cos = branch_cos(d0);
-                                if orig_cos < 0.75 {
-                                    (0..8usize)
-                                        .filter(|&cand| {
-                                            cand != d0
-                                                && edges[i] & (1 << cand) != 0
-                                                && branch_reaches(&edges, &self.steps, i, cand, 3)
-                                        })
-                                        .map(|cand| (cand, branch_cos(cand)))
-                                        .filter(|&(_, cos)| cos >= 0.80 && cos >= orig_cos + 0.12)
-                                        .max_by(|a, b| a.1.total_cmp(&b.1))
-                                        .map_or(Some(d0), |(best, _)| Some(best))
-                                } else {
-                                    Some(d0)
-                                }
+                    let orig_forward = [0, 1, 7]
+                        .into_iter()
+                        .map(|k| (direction + k) % 8)
+                        .find(|&d| edges[i] & (1 << d) != 0);
+                    let forward = if let Some(d0) = orig_forward {
+                        let anchor = line[line.len().saturating_sub(6)];
+                        let [ax, ay] = xy(anchor);
+                        let [ix, iy] = xy(i);
+                        let in_vec = [ix - ax, iy - ay];
+                        let in_len = in_vec[0].hypot(in_vec[1]);
+                        let branch_cos = |cand: usize| -> f64 {
+                            let ov = branch_vector(
+                                edges,
+                                &self.steps,
+                                &junction,
+                                self.stride,
+                                i,
+                                cand,
+                                4,
+                            );
+                            let out_len = ov[0].hypot(ov[1]);
+                            if in_len <= 1e-6 || out_len <= 1e-6 {
+                                -1.0
                             } else {
-                                Some(d0)
+                                (in_vec[0] * ov[0] + in_vec[1] * ov[1]) / (in_len * out_len)
                             }
-                        } else {
-                            None
                         };
-                        if let Some(d) = forward {
-                            d
+                        let orig_cos = branch_cos(d0);
+                        if orig_cos < 0.75 {
+                            (0..8usize)
+                                .filter(|&cand| {
+                                    cand != d0
+                                        && edges[i] & (1 << cand) != 0
+                                        && branch_reaches(edges, &self.steps, i, cand, 3)
+                                })
+                                .map(|cand| (cand, branch_cos(cand)))
+                                .filter(|&(_, cos)| cos >= 0.80 && cos >= orig_cos + 0.12)
+                                .max_by(|a, b| a.1.total_cmp(&b.1))
+                                .map_or(Some(d0), |(best, _)| Some(best))
                         } else {
-                            let has_through_pair = (0..8usize).any(|d1| {
-                                edges[i] & (1 << d1) != 0
-                                    && ((d1 + 1)..8usize).any(|d2| {
-                                        edges[i] & (1 << d2) != 0
-                                            && (3..=5).contains(&(d2 - d1))
-                                            && branch_reaches(&edges, &self.steps, i, d1, 3)
-                                            && branch_reaches(&edges, &self.steps, i, d2, 3)
-                                    })
-                            });
-                            if has_through_pair {
-                                break;
-                            }
-                            [2, 6, 3, 5, 4]
-                                .into_iter()
-                                .map(|k| (direction + k) % 8)
-                                .find(|&d| edges[i] & (1 << d) != 0)
-                                .unwrap()
+                            Some(d0)
                         }
                     } else {
-                        [0, 1, 7, 2, 6, 3, 5, 4]
+                        None
+                    };
+                    if let Some(d) = forward {
+                        d
+                    } else {
+                        let has_through_pair = (0..8usize).any(|d1| {
+                            edges[i] & (1 << d1) != 0
+                                && ((d1 + 1)..8usize).any(|d2| {
+                                    edges[i] & (1 << d2) != 0
+                                        && (3..=5).contains(&(d2 - d1))
+                                        && branch_reaches(edges, &self.steps, i, d1, 3)
+                                        && branch_reaches(edges, &self.steps, i, d2, 3)
+                                })
+                        });
+                        if line.len() >= 4 && has_through_pair {
+                            break;
+                        }
+                        [2, 6, 3, 5, 4]
                             .into_iter()
                             .map(|k| (direction + k) % 8)
-                            .find(|d| edges[i] & (1 << d) != 0)
+                            .find(|&d| edges[i] & (1 << d) != 0)
                             .unwrap()
-                    };
-                    edges[i] &= !(1 << d);
-                    i = i.wrapping_add_signed(self.steps[d]);
-                    edges[i] &= !(1 << ((d + 4) % 8));
-                    line.push(i);
-                    direction = d;
-                    if line.len() > 500_000 {
-                        return Err(over_limit("单笔路径过长"));
                     }
+                } else {
+                    [0, 1, 7, 2, 6, 3, 5, 4]
+                        .into_iter()
+                        .map(|k| (direction + k) % 8)
+                        .find(|d| edges[i] & (1 << d) != 0)
+                        .unwrap()
+                };
+                edges[i] &= !(1 << d);
+                i = i.wrapping_add_signed(self.steps[d]);
+                edges[i] &= !(1 << ((d + 4) % 8));
+                line.push(i);
+                direction = d;
+                if line.len() > 500_000 {
+                    return Err(over_limit("单笔路径过长"));
                 }
-                let mut pts = Vec::new();
-                if dot {
-                    // WriterStudio ignores singletons. Keep each dot inside its pixel.
-                    let [x, y] = xy(start);
-                    pts.extend([paper([x - 0.25, y]), paper([x + 0.25, y])]);
-                } else if line.len() >= 5
-                    && line.first() == line.last()
-                    && !line.iter().any(|&idx| junction[idx])
-                {
-                    let mut ring: Vec<[f64; 2]> =
-                        line[..line.len() - 1].iter().map(|&idx| xy(idx)).collect();
-                    let m = ring.len();
-                    let area2: f64 = (0..m)
-                        .map(|k| {
-                            let a = ring[k];
-                            let b = ring[(k + 1) % m];
-                            a[0] * b[1] - b[0] * a[1]
-                        })
-                        .sum();
-                    if let Some([s1, s2, s3]) = decompose_rect_box(&ring, area2, scale) {
-                        for mut span in [s1, s2, s3] {
-                            if span.len() < 2 {
-                                continue;
-                            }
-                            let mut simplified = Vec::new();
-                            simplify(&span, &mut simplified);
-                            simplified.push(*span.last().unwrap());
-                            span = simplified;
-                            span.iter_mut().for_each(|p| *p = paper(*p));
-                            push_stroke(span)?;
+            }
+            let mut pts = Vec::new();
+            if dot {
+                // WriterStudio ignores singletons. Keep each dot inside its pixel.
+                let [x, y] = xy(start);
+                pts.extend([paper([x - 0.25, y]), paper([x + 0.25, y])]);
+            } else if line.len() >= 5 && line.first() == line.last() {
+                let mut ring: Vec<[f64; 2]> =
+                    line[..line.len() - 1].iter().map(|&idx| xy(idx)).collect();
+                let m = ring.len();
+                let area2: f64 = (0..m)
+                    .map(|k| {
+                        let a = ring[k];
+                        let b = ring[(k + 1) % m];
+                        a[0] * b[1] - b[0] * a[1]
+                    })
+                    .sum();
+                if let Some([s1, s2, s3]) = decompose_rect_box(&ring, area2, scale) {
+                    for mut span in [s1, s2, s3] {
+                        if span.len() < 2 {
+                            continue;
                         }
-                        continue;
+                        let mut simplified = Vec::new();
+                        simplify(&span, &mut simplified);
+                        simplified.push(*span.last().unwrap());
+                        span = simplified;
+                        span.iter_mut().for_each(|p| *p = paper(*p));
+                        push_stroke(span)?;
                     }
+                    return Ok(line);
+                }
+                if !line.iter().any(|&idx| junction[idx]) {
                     // Pure round/oval closed loop: smooth cyclically, sweep CCW,
                     // and begin near the 11-o'clock human entry point.
                     if area2 > 0.0 {
@@ -851,10 +841,10 @@ impl Grid {
                     pts.push(span[0]);
                     pts.iter_mut().for_each(|p| *p = paper(*p));
                 } else {
+                    // Closed loop touching a serif foot junction: keep junction vertices pinned.
                     let mut span = vec![xy(start)];
                     for triple in line.windows(3) {
                         let [a, b, c] = [xy(triple[0]), xy(triple[1]), xy(triple[2])];
-                        // Smooth the pixel staircase without pulling a branch off a junction.
                         if junction[triple[1]] {
                             span.push(b);
                             simplify(&span, &mut pts);
@@ -868,84 +858,155 @@ impl Grid {
                     simplify(&span, &mut pts);
                     pts.push(xy(i));
                     pts.iter_mut().for_each(|p| *p = paper(*p));
-                    // Row-major scanning hits the right tip of upward-slanting bars
-                    // (扛肩横) and rising flicks (提画) first, traces nearly-closed
-                    // rings clockwise, and can walk internal vertical stems upward.
-                    if line.first() != line.last()
-                        && let (Some(&[x0, y0]), Some(&[x1, y1])) = (pts.first(), pts.last())
+                }
+            } else {
+                let mut span = vec![xy(start)];
+                for triple in line.windows(3) {
+                    let [a, b, c] = [xy(triple[0]), xy(triple[1]), xy(triple[2])];
+                    // Smooth the pixel staircase without pulling a branch off a junction.
+                    if junction[triple[1]] {
+                        span.push(b);
+                        simplify(&span, &mut pts);
+                        span.clear();
+                        span.push(b);
+                    } else {
+                        span.push(std::array::from_fn(|j| (a[j] + 2. * b[j] + c[j]) * 0.25));
+                    }
+                }
+                span.push(xy(i));
+                simplify(&span, &mut pts);
+                pts.push(xy(i));
+                pts.iter_mut().for_each(|p| *p = paper(*p));
+                // Row-major scanning hits the right tip of upward-slanting bars
+                // (扛肩横) and rising flicks (提画) first, traces nearly-closed
+                // rings clockwise, and can walk internal vertical stems upward.
+                if line.first() != line.last()
+                    && let (Some(&[x0, y0]), Some(&[x1, y1])) = (pts.first(), pts.last())
+                {
+                    let start_junc = junction[line[0]];
+                    let end_junc = junction[*line.last().unwrap()];
+                    let arc_len: f64 = pts
+                        .windows(2)
+                        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                        .sum();
+                    let chord = (x1 - x0).hypot(y1 - y0);
+                    if !start_junc
+                        && !end_junc
+                        && pts.len() >= 6
+                        && arc_len >= 4.0 * scale
+                        && chord <= 0.18 * arc_len
                     {
-                        let start_junc = junction[line[0]];
-                        let end_junc = junction[*line.last().unwrap()];
-                        let arc_len: f64 = pts
+                        let cx = pts.iter().map(|p| p[0]).sum::<f64>() / pts.len() as f64;
+                        let cy = pts.iter().map(|p| p[1]).sum::<f64>() / pts.len() as f64;
+                        let area2: f64 = pts
                             .windows(2)
-                            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                            .map(|w| {
+                                (w[0][0] - cx) * (w[1][1] - cy) - (w[1][0] - cx) * (w[0][1] - cy)
+                            })
                             .sum();
-                        let chord = (x1 - x0).hypot(y1 - y0);
-                        if !start_junc
-                            && !end_junc
-                            && pts.len() >= 6
-                            && arc_len >= 4.0 * scale
-                            && chord <= 0.18 * arc_len
-                        {
-                            let cx = pts.iter().map(|p| p[0]).sum::<f64>() / pts.len() as f64;
-                            let cy = pts.iter().map(|p| p[1]).sum::<f64>() / pts.len() as f64;
-                            let area2: f64 = pts
-                                .windows(2)
-                                .map(|w| {
-                                    (w[0][0] - cx) * (w[1][1] - cy)
-                                        - (w[1][0] - cx) * (w[0][1] - cy)
-                                })
-                                .sum();
-                            if area2 < 0.0 {
+                        if area2 < 0.0 {
+                            pts.reverse();
+                        }
+                    } else if y1 > y0
+                        && (y1 - y0) >= 0.45_f64.max(3.0 * scale)
+                        && (x1 - x0).abs() <= (y1 - y0) * 0.35
+                        && chord >= 0.65 * arc_len
+                    {
+                        // Vertical stem traced bottom-to-top in Y-up paper space
+                        // (including stems tilted slightly left).
+                        pts.reverse();
+                    } else if x0 - x1 >= 0.45_f64.max(2.5 * scale)
+                        && y1 - y0 >= 0.45_f64.max(2.5 * scale)
+                        && chord >= 0.50 * arc_len
+                    {
+                        // No human non-loop stroke travels bottom-right -> top-left
+                        // (covers junction-anchored `捺` `\`, `横折` `┐`, `竖折` `└`, and `乚`).
+                        pts.reverse();
+                    } else if is_reversed_hooked_stem(&pts, start_junc, end_junc, scale) {
+                        // Hooked vertical stem (`亅`) traced from free hook tip down
+                        // through the bottom valley and up into an upper bar junction.
+                        pts.reverse();
+                    } else if x1 < x0 {
+                        let adx = x0 - x1;
+                        let ady = (y0 - y1).abs();
+                        if adx.hypot(ady) >= 1.5 * scale {
+                            let q = (line.len() / 4).clamp(1, 12);
+                            let start_mass = endpoint_ink_width(ink, self.stride, &line, q, false);
+                            let end_mass = endpoint_ink_width(ink, self.stride, &line, q, true);
+                            let mid_mass = mid_ink_width(ink, self.stride, &line);
+                            let is_tapered_pie = !start_junc
+                                && line.len() >= 6
+                                && start_mass > mid_mass * 1.12
+                                && end_mass < mid_mass * 0.72
+                                && start_mass > end_mass * 1.55;
+                            let tilted_bar = ady <= adx * 0.45 && !is_tapered_pie;
+                            let rising_flick = ady > adx * 0.45
+                                && ady <= adx * 0.80
+                                && !end_junc
+                                && line.len() >= 6
+                                && end_mass > start_mass * 1.30;
+                            if tilted_bar || rising_flick {
                                 pts.reverse();
-                            }
-                        } else if y1 > y0
-                            && (y1 - y0) >= 0.45_f64.max(3.0 * scale)
-                            && (x1 - x0).abs() <= (y1 - y0) * 0.35
-                            && chord >= 0.65 * arc_len
-                        {
-                            // Vertical stem traced bottom-to-top in Y-up paper space
-                            // (including stems tilted slightly left).
-                            pts.reverse();
-                        } else if x0 - x1 >= 0.45_f64.max(2.5 * scale)
-                            && y1 - y0 >= 0.45_f64.max(2.5 * scale)
-                            && chord >= 0.50 * arc_len
-                        {
-                            // No human non-loop stroke travels bottom-right -> top-left
-                            // (covers junction-anchored `捺` `\`, `横折` `┐`, `竖折` `└`, and `乚`).
-                            pts.reverse();
-                        } else if is_reversed_hooked_stem(&pts, start_junc, end_junc, scale) {
-                            // Hooked vertical stem (`亅`) traced from free hook tip down
-                            // through the bottom valley and up into an upper bar junction.
-                            pts.reverse();
-                        } else if x1 < x0 {
-                            let adx = x0 - x1;
-                            let ady = (y0 - y1).abs();
-                            if adx.hypot(ady) >= 1.5 * scale {
-                                let q = (line.len() / 4).clamp(1, 12);
-                                let start_mass =
-                                    endpoint_ink_width(ink, self.stride, &line, q, false);
-                                let end_mass = endpoint_ink_width(ink, self.stride, &line, q, true);
-                                let mid_mass = mid_ink_width(ink, self.stride, &line);
-                                let is_tapered_pie = !start_junc
-                                    && line.len() >= 6
-                                    && start_mass > mid_mass * 1.12
-                                    && end_mass < mid_mass * 0.72
-                                    && start_mass > end_mass * 1.55;
-                                let tilted_bar = ady <= adx * 0.45 && !is_tapered_pie;
-                                let rising_flick = ady > adx * 0.45
-                                    && ady <= adx * 0.80
-                                    && !end_junc
-                                    && line.len() >= 6
-                                    && end_mass > start_mass * 1.30;
-                                if tilted_bar || rising_flick {
-                                    pts.reverse();
-                                }
                             }
                         }
                     }
                 }
-                push_stroke(pts)?;
+            }
+            push_stroke(pts)?;
+            Ok(line)
+        };
+        // Pass 1: isolated dots and degree-1 endpoints.
+        for (index, &start) in self.active.iter().enumerate() {
+            if index % 8192 == 0 {
+                cancel.check()?;
+            }
+            if edges[start].count_ones() > 1 {
+                continue;
+            }
+            let dot = edges[start] == 0 && !self.neighbors(start).contains(&true);
+            if !dot && edges[start] == 0 {
+                continue;
+            }
+            trace_one(start, dot, &mut edges)?;
+        }
+        // Pass 2: remaining junctions and closed loops. Immediately drain any
+        // newly exposed degree-1 endpoints in row-major order so inner box walls
+        // are traced cleanly from a corner instead of shattered mid-wall.
+        let mut pending_ends = std::collections::BinaryHeap::new();
+        for &v in &self.active {
+            if edges[v].count_ones() == 1 {
+                pending_ends.push(std::cmp::Reverse(v));
+            }
+        }
+        let enqueue_ends =
+            |line: &[usize],
+             edges: &[u8],
+             heap: &mut std::collections::BinaryHeap<std::cmp::Reverse<usize>>| {
+                for &v in line {
+                    if edges[v].count_ones() == 1 {
+                        heap.push(std::cmp::Reverse(v));
+                    }
+                }
+            };
+        for (index, &start) in self.active.iter().enumerate() {
+            if index % 8192 == 0 {
+                cancel.check()?;
+            }
+            while let Some(std::cmp::Reverse(ep)) = pending_ends.pop() {
+                if edges[ep].count_ones() == 1 {
+                    let line = trace_one(ep, false, &mut edges)?;
+                    enqueue_ends(&line, &edges, &mut pending_ends);
+                }
+            }
+            while edges[start] != 0 {
+                let line = trace_one(start, false, &mut edges)?;
+                enqueue_ends(&line, &edges, &mut pending_ends);
+                while let Some(std::cmp::Reverse(ep)) = pending_ends.pop() {
+                    if edges[ep].count_ones() == 1 {
+                        let line = trace_one(ep, false, &mut edges)?;
+                        enqueue_ends(&line, &edges, &mut pending_ends);
+                    }
+                }
             }
         }
         Ok(())
@@ -1110,6 +1171,294 @@ impl Project {
             }
         }
         if drop.iter().any(|&d| d) {
+            let mut idx = 0;
+            self.strokes.retain(|_| {
+                let keep = !drop[idx];
+                idx += 1;
+                keep
+            });
+        }
+    }
+
+    // Reconnect collinear stroke halves severed across a transverse crossing
+    // (`十`, `王`, `丰`, `井`, `表`). Strictly requires a transverse witness stroke
+    // near the midpoint so parallel bars (`=`), dashed lines, and `口` corners
+    // are never merged.
+    fn reconnect_collinear_crossings(&mut self, scale: f64, pen_mm: f64) {
+        if self.strokes.len() < 3 {
+            return;
+        }
+        let max_gap = (4.5 * scale).max(pen_mm * 1.35);
+        let witness_tol = (1.6 * scale).max(0.04);
+        let witness_tol2 = witness_tol * witness_tol;
+        let window_mm = (3.5 * scale).max(0.25);
+        let min_half_len = 1.5 * scale;
+        let min_merged_len = 4.0 * scale;
+        let cell_size = max_gap.max(witness_tol).max(0.5);
+
+        let arc_len = |pts: &[[f64; 2]]| -> f64 {
+            pts.windows(2)
+                .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                .sum()
+        };
+        let point_to_seg_dist2 = |p: [f64; 2], a: [f64; 2], b: [f64; 2]| -> (f64, [f64; 2]) {
+            let abx = b[0] - a[0];
+            let aby = b[1] - a[1];
+            let len2 = abx * abx + aby * aby;
+            if len2 < 1e-12 {
+                let dx = p[0] - a[0];
+                let dy = p[1] - a[1];
+                return (dx * dx + dy * dy, [0.0, 0.0]);
+            }
+            let t = (((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / len2).clamp(0.0, 1.0);
+            let dx = p[0] - (a[0] + abx * t);
+            let dy = p[1] - (a[1] + aby * t);
+            let len = len2.sqrt();
+            (dx * dx + dy * dy, [abx / len, aby / len])
+        };
+        // Returns unit tangent pointing outward from endpoint (`is_end == true` -> last pt,
+        // `false` -> first pt) only when the local window is straight (chord/arc >= 0.88).
+        let outward_tangent = |pts: &[[f64; 2]], is_end: bool| -> Option<[f64; 2]> {
+            if pts.len() < 2 {
+                return None;
+            }
+            let p0 = if is_end { *pts.last()? } else { pts[0] };
+            let mut walked = 0.0_f64;
+            let mut q = p0;
+            if is_end {
+                for w in pts.windows(2).rev() {
+                    let seg = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+                    walked += seg;
+                    q = w[0];
+                    if walked >= window_mm {
+                        break;
+                    }
+                }
+            } else {
+                for w in pts.windows(2) {
+                    let seg = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+                    walked += seg;
+                    q = w[1];
+                    if walked >= window_mm {
+                        break;
+                    }
+                }
+            }
+            let vx = p0[0] - q[0];
+            let vy = p0[1] - q[1];
+            let chord = vx.hypot(vy);
+            if chord < 1e-6 || walked < 1e-6 || chord / walked < 0.88 {
+                return None;
+            }
+            Some([vx / chord, vy / chord])
+        };
+        let color_close = |a: [u8; 3], b: [u8; 3]| -> bool {
+            a[0].abs_diff(b[0]) <= 32 && a[1].abs_diff(b[1]) <= 32 && a[2].abs_diff(b[2]) <= 32
+        };
+
+        for _round in 0..4 {
+            let n = self.strokes.len();
+            if n < 3 {
+                break;
+            }
+            // Spatial grid over all stroke segments for transverse witness lookup.
+            let mut seg_grid: std::collections::HashMap<(i32, i32), Vec<usize>> =
+                std::collections::HashMap::new();
+            for (i, s) in self.strokes.iter().enumerate() {
+                if s.pts.len() < 2 {
+                    continue;
+                }
+                for w in s.pts.windows(2) {
+                    let x0 = ((w[0][0].min(w[1][0]) - witness_tol) / cell_size).floor() as i32;
+                    let x1 = ((w[0][0].max(w[1][0]) + witness_tol) / cell_size).floor() as i32;
+                    let y0 = ((w[0][1].min(w[1][1]) - witness_tol) / cell_size).floor() as i32;
+                    let y1 = ((w[0][1].max(w[1][1]) + witness_tol) / cell_size).floor() as i32;
+                    for gx in x0..=x1 {
+                        for gy in y0..=y1 {
+                            let bucket = seg_grid.entry((gx, gy)).or_default();
+                            if bucket.last() != Some(&i) {
+                                bucket.push(i);
+                            }
+                        }
+                    }
+                }
+            }
+            // Endpoint grid over eligible Centerline open strokes.
+            let lens: Vec<f64> = self.strokes.iter().map(|s| arc_len(&s.pts)).collect();
+            let eligible: Vec<bool> = self
+                .strokes
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    s.kind == Kind::Centerline
+                        && !s.closed
+                        && s.pts.len() >= 2
+                        && lens[i] >= min_half_len
+                })
+                .collect();
+            let mut end_grid: std::collections::HashMap<(i32, i32), Vec<(usize, bool)>> =
+                std::collections::HashMap::new();
+            for (i, s) in self.strokes.iter().enumerate() {
+                if !eligible[i] {
+                    continue;
+                }
+                for (is_end, pt) in [(false, s.pts[0]), (true, *s.pts.last().unwrap())] {
+                    let cx = (pt[0] / cell_size).floor() as i32;
+                    let cy = (pt[1] / cell_size).floor() as i32;
+                    end_grid.entry((cx, cy)).or_default().push((i, is_end));
+                }
+            }
+
+            let has_transverse_witness =
+                |idx_a: usize, idx_b: usize, mid: [f64; 2], axis: [f64; 2]| -> bool {
+                    let cx = (mid[0] / cell_size).floor() as i32;
+                    let cy = (mid[1] / cell_size).floor() as i32;
+                    let Some(cands) = seg_grid.get(&(cx, cy)) else {
+                        return false;
+                    };
+                    for &c in cands {
+                        if c == idx_a || c == idx_b {
+                            continue;
+                        }
+                        let cs = &self.strokes[c];
+                        if cs.pts.len() < 2 {
+                            continue;
+                        }
+                        for w in cs.pts.windows(2) {
+                            let (d2, u_c) = point_to_seg_dist2(mid, w[0], w[1]);
+                            if d2 <= witness_tol2 && u_c != [0.0, 0.0] {
+                                let dot = (axis[0] * u_c[0] + axis[1] * u_c[1]).abs();
+                                if dot <= 0.80 {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                    false
+                };
+
+            let mut candidates: Vec<(f64, usize, bool, usize, bool, f64)> = Vec::new();
+            for (i, si) in self.strokes.iter().enumerate() {
+                if !eligible[i] {
+                    continue;
+                }
+                for is_end_a in [true, false] {
+                    let pa = if is_end_a {
+                        *si.pts.last().unwrap()
+                    } else {
+                        si.pts[0]
+                    };
+                    let Some(ta) = outward_tangent(&si.pts, is_end_a) else {
+                        continue;
+                    };
+                    let gx0 = ((pa[0] - max_gap) / cell_size).floor() as i32;
+                    let gx1 = ((pa[0] + max_gap) / cell_size).floor() as i32;
+                    let gy0 = ((pa[1] - max_gap) / cell_size).floor() as i32;
+                    let gy1 = ((pa[1] + max_gap) / cell_size).floor() as i32;
+                    for gx in gx0..=gx1 {
+                        for gy in gy0..=gy1 {
+                            let Some(bucket) = end_grid.get(&(gx, gy)) else {
+                                continue;
+                            };
+                            for &(j, is_end_b) in bucket {
+                                if j <= i || !eligible[j] {
+                                    continue;
+                                }
+                                let sj = &self.strokes[j];
+                                if !color_close(si.color, sj.color) {
+                                    continue;
+                                }
+                                let pb = if is_end_b {
+                                    *sj.pts.last().unwrap()
+                                } else {
+                                    sj.pts[0]
+                                };
+                                let dx = pb[0] - pa[0];
+                                let dy = pb[1] - pa[1];
+                                let gap = dx.hypot(dy);
+                                if gap > max_gap {
+                                    continue;
+                                }
+                                if lens[i] + lens[j] + gap < min_merged_len {
+                                    continue;
+                                }
+                                // `outward_tangent` points out from B toward the gap, so negate
+                                // it to get `t_b` pointing away from the gap into B.
+                                let Some(tb_out) = outward_tangent(&sj.pts, is_end_b) else {
+                                    continue;
+                                };
+                                let tb = [-tb_out[0], -tb_out[1]];
+                                let dot_tt = ta[0] * tb[0] + ta[1] * tb[1];
+                                if dot_tt < 0.88 {
+                                    continue;
+                                }
+                                if gap > 0.5 * scale {
+                                    let along = ta[0] * dx + ta[1] * dy;
+                                    let lateral = (ta[0] * dy - ta[1] * dx).abs();
+                                    if along < -1.2 * scale
+                                        || lateral > (1.6 * scale).max(0.30 * gap)
+                                    {
+                                        continue;
+                                    }
+                                }
+                                let ax = ta[0] + tb[0];
+                                let ay = ta[1] + tb[1];
+                                let al = ax.hypot(ay);
+                                let axis = if al < 1e-6 { ta } else { [ax / al, ay / al] };
+                                let mid = [0.5 * (pa[0] + pb[0]), 0.5 * (pa[1] + pb[1])];
+                                if !has_transverse_witness(i, j, mid, axis) {
+                                    continue;
+                                }
+                                let score = gap + 4.0 * scale * (1.0 - dot_tt);
+                                candidates.push((score, i, is_end_a, j, is_end_b, gap));
+                            }
+                        }
+                    }
+                }
+            }
+            if candidates.is_empty() {
+                break;
+            }
+            candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut used = vec![false; n];
+            let mut drop = vec![false; n];
+            let mut merged_any = false;
+            for (_, i, is_end_a, j, is_end_b, gap) in candidates {
+                if used[i] || used[j] {
+                    continue;
+                }
+                used[i] = true;
+                used[j] = true;
+                let mut a_pts = std::mem::take(&mut self.strokes[i].pts);
+                let mut b_pts = std::mem::take(&mut self.strokes[j].pts);
+                if !is_end_a {
+                    a_pts.reverse();
+                }
+                if is_end_b {
+                    b_pts.reverse();
+                }
+                if gap <= 1e-4 && !b_pts.is_empty() {
+                    a_pts.extend_from_slice(&b_pts[1..]);
+                } else {
+                    a_pts.extend(b_pts);
+                }
+                if let (Some(&[x0, y0]), Some(&[x1, y1])) = (a_pts.first(), a_pts.last()) {
+                    let adx = (x0 - x1).abs();
+                    let ady = (y0 - y1).abs();
+                    let flip_h = ady <= adx * 0.45 && x1 < x0;
+                    let flip_v = (x1 - x0).abs() <= (y1 - y0) * 0.35 && y1 > y0;
+                    let flip_br_tl = x0 - x1 >= 2.5 * scale && y1 - y0 >= 2.5 * scale;
+                    if flip_h || flip_v || flip_br_tl {
+                        a_pts.reverse();
+                    }
+                }
+                self.strokes[i].pts = a_pts;
+                drop[j] = true;
+                merged_any = true;
+            }
+            if !merged_any {
+                break;
+            }
             let mut idx = 0;
             self.strokes.retain(|_| {
                 let keep = !drop[idx];

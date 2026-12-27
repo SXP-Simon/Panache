@@ -888,3 +888,189 @@ fn semi_enclosed_radicals_follow_human_order_on_real_cjk_glyphs() {
         "原: outer 厂 max idx {outer_max_idx} must precede inner core min idx {inner_min_idx}; all={yuan_orig}"
     );
 }
+
+#[test]
+fn loop_walls_and_crossing_strokes_stay_unbroken_on_real_cjk_glyphs() {
+    use handwriting_core::writerstudio::Compensation::Off;
+    let cjk_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let cjk_bytes = std::fs::read(&cjk_path).expect("bundled CJK font");
+    let font = fontdue::Font::from_bytes(cjk_bytes, fontdue::FontSettings::default()).unwrap();
+
+    let render_char = |ch: char, px: f32, side: u32| -> RgbaImage {
+        let (metrics, bitmap) = font.rasterize(ch, px);
+        let mut img = RgbaImage::new(side, side);
+        let ox = ((side as i32 - metrics.width as i32) / 2).max(0);
+        let oy = ((side as i32 - metrics.height as i32) / 2).max(0);
+        for y in 0..metrics.height {
+            for x in 0..metrics.width {
+                let a = bitmap[y * metrics.width + x];
+                if a >= 96 {
+                    let ix = (ox + x as i32) as u32;
+                    let iy = (oy + y as i32) as u32;
+                    if ix < side && iy < side {
+                        img.put_pixel(ix, iy, Rgba([28, 40, 68, a]));
+                    }
+                }
+            }
+        }
+        img
+    };
+
+    let render_with_scale = |img: &RgbaImage, width_mm: f64| -> Vec<Value> {
+        let pen = handwriting_core::writerstudio::Pen {
+            diameter_mm: 0.35,
+            compensation: Off,
+        };
+        let mut out = Vec::new();
+        handwriting_core::writerstudio::trace_with_pen(
+            img,
+            width_mm,
+            pen,
+            &Cancellation::default(),
+        )
+        .unwrap()
+        .write(&mut out)
+        .unwrap();
+        let doc: Value = serde_json::from_slice(&out).unwrap();
+        doc["doc"]["objects"][0]["strokes"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+
+    let pts_of = |s: &Value| -> Vec<[f64; 2]> {
+        s["pts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+            .collect()
+    };
+    let stroke_len = |pts: &[[f64; 2]]| -> f64 {
+        pts.windows(2)
+            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+            .sum()
+    };
+
+    // Real CJK glyphs at both 34 px (~0.148 mm/px) and 64 px (~0.148 mm/px):
+    // zero 2-point upward micro-stubs (bottom-left +Y up => pts[1][1] > pts[0][1]).
+    for (px, side) in [(34.0_f32, 72_u32), (64.0_f32, 96_u32)] {
+        let width_mm = side as f64 * 0.148;
+        for ch in ['回', '画', '木', '王', '丰', '十', '井'] {
+            let img = render_char(ch, px, side);
+            let st = render_with_scale(&img, width_mm);
+            let up_stubs = st
+                .iter()
+                .filter(|s| {
+                    let pts = pts_of(s);
+                    pts.len() == 2 && stroke_len(&pts) <= 0.30 && pts[1][1] > pts[0][1]
+                })
+                .count();
+            assert_eq!(
+                up_stubs, 0,
+                "{ch} ({px}px) still has upward 1px stubs: {st:?}"
+            );
+        }
+    }
+
+    // `十` at 64 px: 2 unbroken strokes, horizontal left->right before vertical top->bottom.
+    let shi = render_with_scale(&render_char('十', 64.0, 96), 96.0 * 0.148);
+    assert_eq!(shi.len(), 2, "十 expected 2 unbroken strokes, got {shi:?}");
+    let h_pts = pts_of(&shi[0]);
+    let v_pts = pts_of(&shi[1]);
+    assert!(
+        h_pts.last().unwrap()[0] > h_pts[0][0],
+        "十 horizontal reversed"
+    );
+    assert!(
+        v_pts[0][1] > v_pts.last().unwrap()[1],
+        "十 vertical reversed"
+    );
+
+    // `井` at 64 px: unbroken horizontal and vertical bars (<= 5 strokes).
+    let jing = render_with_scale(&render_char('井', 64.0, 96), 96.0 * 0.148);
+    assert!(
+        jing.len() <= 5,
+        "井 expected <= 5 strokes, got {}: {jing:?}",
+        jing.len()
+    );
+
+    // `丰` at 64 px: vertical stem spans across all 3 horizontals, each bar left->right.
+    let feng = render_with_scale(&render_char('丰', 64.0, 96), 96.0 * 0.148);
+    let bars: Vec<_> = feng
+        .iter()
+        .map(pts_of)
+        .filter(|pts| {
+            let dx = (pts.last().unwrap()[0] - pts[0][0]).abs();
+            let dy = (pts.last().unwrap()[1] - pts[0][1]).abs();
+            dx >= 2.0 && dx > dy * 1.8
+        })
+        .collect();
+    assert!(
+        bars.len() >= 3,
+        "丰 expected 3 full horizontal bars, got {feng:?}"
+    );
+    for b in &bars {
+        assert!(b.last().unwrap()[0] > b[0][0], "丰 bar reversed: {b:?}");
+    }
+    let stem_spans = feng.iter().map(pts_of).any(|pts| {
+        let h = (pts[0][1] - pts.last().unwrap()[1]).abs();
+        let w = (pts[0][0] - pts.last().unwrap()[0]).abs();
+        h >= 4.0 && h > w * 2.0
+    });
+    assert!(stem_spans, "丰 missing unbroken vertical stem: {feng:?}");
+
+    // Negative guards: `=` stays 2 strokes, dashed `- - -` stays 3 strokes, `口` stays 3 strokes, `0` stays 1 loop.
+    let mut eq_img = RgbaImage::new(80, 80);
+    for x in 18..=62 {
+        eq_img.put_pixel(x, 30, PEN);
+        eq_img.put_pixel(x, 48, PEN);
+    }
+    assert_eq!(
+        render_with_scale(&eq_img, 12.0).len(),
+        2,
+        "`=` must stay 2 bars"
+    );
+
+    let mut dash_img = RgbaImage::new(100, 72);
+    for (x0, x1) in [(8, 28), (38, 58), (68, 88)] {
+        for x in x0..=x1 {
+            dash_img.put_pixel(x, 36, PEN);
+        }
+    }
+    assert_eq!(
+        render_with_scale(&dash_img, 14.8).len(),
+        3,
+        "dashed line without crossing witness must stay 3 segments"
+    );
+
+    let mut box_img = RgbaImage::new(80, 80);
+    for x in 20..=60 {
+        box_img.put_pixel(x, 20, PEN);
+        box_img.put_pixel(x, 60, PEN);
+    }
+    for y in 20..=60 {
+        box_img.put_pixel(20, y, PEN);
+        box_img.put_pixel(60, y, PEN);
+    }
+    assert_eq!(
+        render_with_scale(&box_img, 12.0).len(),
+        3,
+        "`口` box must stay 3 decomposed strokes"
+    );
+
+    let ring_img = RgbaImage::from_fn(80, 80, |x, y| {
+        let r = (x as f32 - 40.0).hypot(y as f32 - 40.0);
+        if (18.0..=21.0).contains(&r) {
+            PEN
+        } else {
+            Rgba([0; 4])
+        }
+    });
+    assert_eq!(
+        render_with_scale(&ring_img, 12.0).len(),
+        1,
+        "round ring `0` must stay 1 closed loop"
+    );
+}
