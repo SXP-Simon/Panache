@@ -67,7 +67,10 @@ Future<_Projects> _exercise(HandwritingApi api) async {
     ..fullPreview = true
     ..handDrawnTables = true
     ..latinFont = 'kalam'
-    ..latinDigits = true;
+    ..latinDigits = true
+    ..hanThickness = -0.6
+    ..latinThickness = -0.3
+    ..digitThickness = 0.4;
   w.settings.values.addAll({
     'width': '740',
     'height': '1050',
@@ -122,7 +125,13 @@ Future<_Projects> _exercise(HandwritingApi api) async {
   expect(stats['mode'], 'hybrid');
   // Six grid lines and the fraction bar originate in Panache.
   expect(stats['pages'][1]['native_strokes'], greaterThanOrEqualTo(7));
-  final strokes = pages[1]['objects'][0]['strokes'] as List;
+  Iterable<dynamic> strokesOf(Map page) sync* {
+    for (final object in page['objects'] as List) {
+      yield* object['strokes'] as List;
+    }
+  }
+
+  final strokes = strokesOf(pages[1]).toList();
   expect(strokes.map(jsonEncode).toSet(), hasLength(strokes.length));
   final page2 = await export(2);
   final second = jsonDecode(utf8.decode(page2));
@@ -146,7 +155,7 @@ Future<_Projects> _exercise(HandwritingApi api) async {
   final movedBytes = await export(1);
   final moved = jsonDecode(utf8.decode(movedBytes));
   List<List<num>> points(Map page) => [
-    for (final line in page['objects'][0]['strokes'] as List)
+    for (final line in strokesOf(page))
       for (final point in line['pts'] as List) (point as List).cast<num>(),
   ];
 

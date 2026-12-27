@@ -3,18 +3,20 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:handwriting_app/models/writerstudio_project.dart';
 import 'package:handwriting_app/services/api.dart';
 import 'package:handwriting_app/services/mobile_api.dart';
 import 'package:handwriting_app/utils/latex.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  testWidgets('随包引擎离线导入、分页预览、PDF/ZIP 和取消', (tester) async {
+  testWidgets('随包引擎离线导入、分页预览、PDF/ZIP、写字机导出和取消', (tester) async {
     final api = await MobileHandwritingApi.bundled();
     addTearDown(api.close);
     const expectedVersion = String.fromEnvironment('EXPECTED_APP_VERSION');
+    final version = await api.getJson('/api/version') as Map;
+    expect(version['capabilities']['writerstudio'], isTrue);
     if (expectedVersion.isNotEmpty) {
-      final version = await api.getJson('/api/version') as Map;
       expect(version['version'], expectedVersion);
     }
     final fonts = await api.getJson('/api/fonts_info') as List;
@@ -73,6 +75,28 @@ void main() {
         pdf ? '%PDF-' : 'PK',
       );
     }
+    id = await api.submit({
+      ...fields,
+      'preview': 'false',
+      'han_thickness': '-0.6',
+      'writerstudio': jsonEncode({'width_mm': 210, 'page': 2}),
+    }, {});
+    final plotStatus = await wait(id);
+    expect(plotStatus['task_status'], 'completed', reason: '$plotStatus');
+    final project = await WriterStudioProject.read(
+      (await api.result(id)).bodyBytes,
+      (
+        widthMm: 210.0,
+        penMm: 0.35,
+        mode: 'hybrid',
+        compensation: 'off',
+        page: 2,
+      ),
+    );
+    final page = project.pages.single;
+    expect(page.number, 2);
+    expect(page.penDownMm, greaterThan(0));
+    expect(page.toSvg(penMm: 0.35), contains('viewBox="0 0 210 160"'));
     final math = convertLatex(
       r'公式 $x=\frac{-b\pm\sqrt{b^2-4ac}}{2a}$'
       '\n'

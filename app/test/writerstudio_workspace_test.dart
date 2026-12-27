@@ -127,6 +127,7 @@ void main() {
       ..handDrawnTables = true
       ..latinFont = 'kalam'
       ..latinDigits = true
+      ..hanThickness = -0.6
       ..latinThickness = 2
       ..digitThickness = -1;
     w.settings.pngBlur
@@ -157,6 +158,7 @@ void main() {
     expect(request['hand_drawn_tables'], 'true');
     expect(request['latin_font_option'], 'kalam');
     expect(request['digit_font'], 'latin');
+    expect(double.parse(request['han_thickness']!), -0.6);
     expect(double.parse(request['digit_thickness']!), -1);
     expect(double.parse(request['latin_thickness']!), 2);
     expect(request.containsKey('export_blur_gradient'), isFalse);
