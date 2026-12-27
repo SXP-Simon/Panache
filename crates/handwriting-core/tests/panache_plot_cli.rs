@@ -313,7 +313,8 @@ fn invalid_cli_arguments_return_exit_code_2_and_empty_stdout() {
             "--height-mm",
             "100",
         ],
-        vec!["--font", "dummy.ttf", "--input", "notes.docx", "--raw"],
+        vec!["--calibration", "--raw"],
+        vec!["--calibration", "--hand-drawn-tables"],
     ] {
         let out = Command::new(BIN).args(&args).output().unwrap();
         assert_eq!(
@@ -498,26 +499,33 @@ fn markdown_latex_preprocessing_and_builtin_math_subsets() {
 }
 
 #[test]
-fn docx_input_exports_clean_svg() {
+fn docx_raw_and_pdf_inputs_export_clean_svg() {
     let docx = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/documents/stem/stem-homework.docx");
+    let pdf = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/documents/stem/stem-lab-notes.pdf");
     let cjk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
-    let out = Command::new(BIN)
-        .args([
-            "-i",
-            docx.to_str().unwrap(),
-            "--font",
-            cjk.to_str().unwrap(),
-            "--format",
-            "svg",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "stderr={}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let svg = String::from_utf8(out.stdout).unwrap();
-    assert!(svg.contains("<svg") && svg.contains("<path"));
+    for extra in [
+        vec!["-i", docx.to_str().unwrap()],
+        vec!["-i", docx.to_str().unwrap(), "--raw"],
+        vec!["-i", pdf.to_str().unwrap()],
+    ] {
+        let out = Command::new(BIN)
+            .args(&extra)
+            .args(["--font", cjk.to_str().unwrap(), "--format", "svg"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "extra={extra:?} stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let svg = String::from_utf8(out.stdout).unwrap();
+        assert!(svg.contains("<svg") && svg.contains("<path"));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.is_empty() || stderr.lines().all(|l| l.starts_with("document_warning=")),
+            "unexpected stderr={stderr}"
+        );
+    }
 }

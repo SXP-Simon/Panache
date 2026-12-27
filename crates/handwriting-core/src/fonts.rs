@@ -210,6 +210,30 @@ fn rendered_characters(source: &str) -> Vec<char> {
     chars.dedup();
     chars
 }
+fn cached_math_font(
+    slot: &OnceLock<std::result::Result<Arc<Font>, String>>,
+    bytes: &[u8],
+) -> Result<Arc<Font>> {
+    slot.get_or_init(|| FontBook::load(bytes).map_err(|error| error.to_string()))
+        .as_ref()
+        .map(Arc::clone)
+        .map_err(|message| Error::new("invalid_font", message.clone()))
+}
+fn cached_math_script() -> Result<Arc<Font>> {
+    static SCRIPT: OnceLock<std::result::Result<Arc<Font>, String>> = OnceLock::new();
+    cached_math_font(&SCRIPT, include_bytes!("../assets/PanacheMathScript.ttf"))
+}
+fn cached_math_blackboard() -> Result<Arc<Font>> {
+    static MATH: OnceLock<std::result::Result<Arc<Font>, String>> = OnceLock::new();
+    cached_math_font(
+        &MATH,
+        include_bytes!("../assets/HandwritingMathSymbols.ttf"),
+    )
+}
+fn cached_math_fraktur() -> Result<Arc<Font>> {
+    static FRAKTUR: OnceLock<std::result::Result<Arc<Font>, String>> = OnceLock::new();
+    cached_math_font(&FRAKTUR, include_bytes!("../assets/PanacheMathFraktur.ttf"))
+}
 impl FontBook {
     pub fn new(primary: &[u8], fallbacks: &[Vec<u8>]) -> Result<Self> {
         let primary = Self::load_primary(primary)?;
@@ -250,25 +274,19 @@ impl FontBook {
             .iter()
             .any(|&c| CALLIGRAPHIC_CAPITALS.contains(c) && uncovered(c, &book))
         {
-            book.fonts.push(Self::load(include_bytes!(
-                "../assets/PanacheMathScript.ttf"
-            ))?);
+            book.fonts.push(cached_math_script()?);
         }
         if needed.iter().any(|&c| {
             (BLACKBOARD_CAPITALS.contains(c) || ('\u{1d538}'..='\u{1d551}').contains(&c))
                 && uncovered(c, &book)
         }) {
-            book.fonts.push(Self::load(include_bytes!(
-                "../assets/HandwritingMathSymbols.ttf"
-            ))?);
+            book.fonts.push(cached_math_blackboard()?);
         }
         if needed
             .iter()
             .any(|&c| FRAKTUR_LETTERS.contains(c) && uncovered(c, &book))
         {
-            book.fonts.push(Self::load(include_bytes!(
-                "../assets/PanacheMathFraktur.ttf"
-            ))?);
+            book.fonts.push(cached_math_fraktur()?);
         }
         if book.is_single_line() && !fallbacks.is_empty() {
             book.fonts
@@ -355,15 +373,7 @@ impl FontBook {
         let mut fallbacks = Vec::new();
         if missing.iter().any(|c| CALLIGRAPHIC_CAPITALS.contains(*c)) {
             // 2026-10-22：随包字库只覆盖八个花体字母；内部 OFL 子集补全而不依赖系统字体。
-            static SCRIPT: OnceLock<std::result::Result<Arc<Font>, String>> = OnceLock::new();
-            let font = SCRIPT
-                .get_or_init(|| {
-                    Self::load(include_bytes!("../assets/PanacheMathScript.ttf"))
-                        .map_err(|error| error.to_string())
-                })
-                .as_ref()
-                .map(Arc::clone)
-                .map_err(|message| Error::new("invalid_font", message.clone()))?;
+            let font = cached_math_script()?;
             missing.retain(|c| {
                 if CALLIGRAPHIC_CAPITALS.contains(*c) && visible_glyph(&font, *c) {
                     coverage.insert(*c, fallbacks.len() + 1);
@@ -385,15 +395,7 @@ impl FontBook {
             // 2026-10-15：7 个 BMP 字母样符号（ℂℍℕℙℚℝℤ）与 19 个增补区黑板大写
             // （U+1D538–U+1D550，跳过 6 个未分配空洞）共 26 个均由内部 AMS 子集补字，
             // 避免绕过子集冷加载多个大字体；< Fine29 旧精调稿保留原有回退行为。
-            static MATH: OnceLock<std::result::Result<Arc<Font>, String>> = OnceLock::new();
-            let font = MATH
-                .get_or_init(|| {
-                    Self::load(include_bytes!("../assets/HandwritingMathSymbols.ttf"))
-                        .map_err(|error| error.to_string())
-                })
-                .as_ref()
-                .map(Arc::clone)
-                .map_err(|message| Error::new("invalid_font", message.clone()))?;
+            let font = cached_math_blackboard()?;
             missing.retain(|c| {
                 if is_blackboard(*c) && visible_glyph(&font, *c) {
                     coverage.insert(*c, fallbacks.len() + 1);
@@ -406,15 +408,7 @@ impl FontBook {
         }
         if missing.iter().any(|c| FRAKTUR_LETTERS.contains(*c)) {
             // 2026-12-23：随包字库缺少绝大多数哥特体字母；内部 OFL 子集补全大小写而不冷加载大字体。
-            static FRAKTUR: OnceLock<std::result::Result<Arc<Font>, String>> = OnceLock::new();
-            let font = FRAKTUR
-                .get_or_init(|| {
-                    Self::load(include_bytes!("../assets/PanacheMathFraktur.ttf"))
-                        .map_err(|error| error.to_string())
-                })
-                .as_ref()
-                .map(Arc::clone)
-                .map_err(|message| Error::new("invalid_font", message.clone()))?;
+            let font = cached_math_fraktur()?;
             missing.retain(|c| {
                 if FRAKTUR_LETTERS.contains(*c) && visible_glyph(&font, *c) {
                     coverage.insert(*c, fallbacks.len() + 1);

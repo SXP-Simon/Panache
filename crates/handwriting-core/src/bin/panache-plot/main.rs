@@ -122,7 +122,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   -o, --output <path|->              输出路径（默认 -，写入 stdout，无杂讯日志）
   --font <path>                      主字库路径（.ttf/.otf/.svg 单线字体；非标定模式必填）
   --fallback-font <path>             回退字库路径，可重复指定（如为 .svg 单线字挂载中文字库）
-  --raw                              跳过 Markdown/LaTeX 预处理，按引擎内部标记直传（不支持 .docx/.pdf）
+  --raw                              跳过 Markdown/LaTeX 预处理，按引擎内部标记或文档提取原文直传
   --calibration                      生成纯矢量四分区硬件标定样张（无需 --font）
   --stats                            将笔画数与预估耗时等摘要输出至 stderr
 
@@ -465,6 +465,9 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
         if cli.font.is_some() || !cli.fallback_fonts.is_empty() || cli.input.is_some() {
             return Err("标定样张模式不需要且不接受 --font / --fallback-font / --input".to_owned());
         }
+        if cli.raw || cli.hand_drawn_tables {
+            return Err("标定样张模式不接受 --raw 或 --hand-drawn-tables".to_owned());
+        }
         if cli.all_pages || cli.page.is_some_and(|p| p != 1) {
             return Err("标定样张仅有一页，不能使用 --all-pages 或 --page > 1".to_owned());
         }
@@ -480,9 +483,6 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
             "稿件模式必须通过 --font <path> 指定主字库（或传入 --calibration 生成标定页）"
                 .to_owned(),
         );
-    }
-    if cli.raw && cli.input.as_deref().is_some_and(is_document_path) {
-        return Err("--raw 不能与 .docx / .pdf 文档输入同时使用".to_owned());
     }
     Ok(())
 }
@@ -542,10 +542,19 @@ fn load_manuscript_text(cli: &Cli, limits: &Limits) -> Result<String, (u8, Strin
         let label = format!("文档文件 {}", path.display());
         let bytes = read_regular_file_bounded(path, limits.max_file_bytes as u64, &label)
             .map_err(|e| (1, e))?;
+        let fallback_name = if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+        {
+            "document.pdf"
+        } else {
+            "document.docx"
+        };
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("document.docx");
+            .unwrap_or(fallback_name);
         let mut extracted =
             document::extract_with_warnings(name, &bytes, limits).map_err(map_core_error)?;
         extracted.text.retain(|c| c != '\0');
@@ -555,7 +564,11 @@ fn load_manuscript_text(cli: &Cli, limits: &Limits) -> Result<String, (u8, Strin
         for warn in extracted.warnings {
             let _ = writeln!(io::stderr(), "document_warning={warn}");
         }
-        return Ok(prep::prepare(&extracted.text));
+        return Ok(if cli.raw {
+            extracted.text
+        } else {
+            prep::prepare(&extracted.text)
+        });
     }
     let raw = read_text(cli.input.as_deref()).map_err(|e| (1, e))?;
     Ok(if cli.raw { raw } else { prep::prepare(&raw) })

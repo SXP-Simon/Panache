@@ -176,16 +176,39 @@ fn strip_atx_heading(line: &str) -> &str {
     line
 }
 
+fn trailing_backslashes(s: &str) -> usize {
+    s.bytes().rev().take_while(|&b| b == b'\\').count()
+}
+
 fn has_top_level_pipe(line: &str) -> bool {
     let chars: Vec<char> = line.chars().collect();
+    let struct_pairs = pair_delims(&chars, '⟦', '⟧', true);
     let mut i = 0;
     let mut in_bt: usize = 0;
-    let mut brace_depth: usize = 0;
     while i < chars.len() {
         let c = chars[i];
-        if c == '\\' && in_bt == 0 {
-            i += 2;
-            continue;
+        if in_bt == 0 {
+            if c == '\\' {
+                i += 2;
+                continue;
+            }
+            if c == '⟦'
+                && let Some(end) = struct_pairs[i]
+            {
+                i = end + 1;
+                continue;
+            }
+            if c == '$'
+                && chars.get(i + 1) == Some(&'$')
+                && let Some(end) = find_str_end(&chars, i + 2, &['$', '$'])
+            {
+                i = end + 2;
+                continue;
+            }
+            if let Some(end) = match_inline_dollar(&chars, i) {
+                i = end + 1;
+                continue;
+            }
         }
         if c == '`' {
             let cnt = chars[i..].iter().take_while(|&&x| x == '`').count();
@@ -197,13 +220,8 @@ fn has_top_level_pipe(line: &str) -> bool {
             i += cnt;
             continue;
         }
-        if in_bt == 0 {
-            match c {
-                '⟦' => brace_depth += 1,
-                '⟧' => brace_depth = brace_depth.saturating_sub(1),
-                '|' if brace_depth == 0 => return true,
-                _ => {}
-            }
+        if in_bt == 0 && c == '|' {
+            return true;
         }
         i += 1;
     }
@@ -227,22 +245,31 @@ fn split_pipe_row(line: &str) -> Vec<String> {
         s = rest;
     }
     if let Some(rest) = s.strip_suffix('|')
-        && !rest.ends_with('\\')
+        && trailing_backslashes(rest).is_multiple_of(2)
     {
         s = rest;
     }
     let chars: Vec<char> = s.chars().collect();
+    let struct_pairs = pair_delims(&chars, '⟦', '⟧', true);
     let mut cells = Vec::new();
     let mut cur = String::new();
     let mut i = 0;
     let mut in_bt = 0usize;
-    let mut in_math = false;
-    let mut in_struct = 0usize;
     while i < chars.len() {
         let c = chars[i];
-        if c == '\\' && i + 1 < chars.len() && chars[i + 1] == '|' && in_bt == 0 {
-            cur.push('|');
-            i += 2;
+        if in_bt == 0 && c == '\\' {
+            if let Some(&next) = chars.get(i + 1) {
+                if next == '|' {
+                    cur.push('|');
+                } else {
+                    cur.push('\\');
+                    cur.push(next);
+                }
+                i += 2;
+                continue;
+            }
+            cur.push('\\');
+            i += 1;
             continue;
         }
         if c == '`' {
@@ -259,13 +286,33 @@ fn split_pipe_row(line: &str) -> Vec<String> {
             continue;
         }
         if in_bt == 0 {
-            if c == '⟦' {
-                in_struct += 1;
-            } else if c == '⟧' {
-                in_struct = in_struct.saturating_sub(1);
-            } else if c == '$' && (i == 0 || chars[i - 1] != '\\') {
-                in_math = !in_math;
-            } else if c == '|' && !in_math && in_struct == 0 {
+            if c == '⟦'
+                && let Some(end) = struct_pairs[i]
+            {
+                for &ch in &chars[i..=end] {
+                    cur.push(ch);
+                }
+                i = end + 1;
+                continue;
+            }
+            if c == '$'
+                && chars.get(i + 1) == Some(&'$')
+                && let Some(end) = find_str_end(&chars, i + 2, &['$', '$'])
+            {
+                for &ch in &chars[i..end + 2] {
+                    cur.push(ch);
+                }
+                i = end + 2;
+                continue;
+            }
+            if let Some(end) = match_inline_dollar(&chars, i) {
+                for &ch in &chars[i..=end] {
+                    cur.push(ch);
+                }
+                i = end + 1;
+                continue;
+            }
+            if c == '|' {
                 cells.push(cur.trim().to_owned());
                 cur.clear();
                 i += 1;
@@ -280,8 +327,7 @@ fn split_pipe_row(line: &str) -> Vec<String> {
 }
 
 fn needs_table_quote(cell: &str) -> bool {
-    let trimmed = cell.trim();
-    if trimmed.starts_with('"') || trimmed.ends_with('"') {
+    if cell.contains('"') || cell.chars().any(char::is_control) {
         return true;
     }
     let mut stack = Vec::new();
@@ -292,15 +338,15 @@ fn needs_table_quote(cell: &str) -> bool {
             '{' => stack.push('}'),
             '⟦' => stack.push('⟧'),
             ')' | ']' | '}' | '⟧' => {
-                if stack.last() == Some(&c) {
-                    stack.pop();
+                if stack.pop() != Some(c) {
+                    return true;
                 }
             }
             ';' | '|' if stack.is_empty() => return true,
             _ => {}
         }
     }
-    false
+    !stack.is_empty()
 }
 
 fn escape_table_cell(cell: &str) -> String {
@@ -324,7 +370,7 @@ fn format_gfm_table(rows: &[Vec<String>]) -> String {
             if c_idx > 0 {
                 rendered_row.push_str(" | ");
             }
-            let converted = prepare_inline(cell.trim());
+            let converted = prepare_inline(cell.trim()).replace('\n', " ");
             if needs_table_quote(&converted) {
                 rendered_row.push_str(&escape_table_cell(&converted));
             } else {
@@ -343,6 +389,8 @@ fn format_gfm_table(rows: &[Vec<String>]) -> String {
 
 fn prepare_inline(line: &str) -> String {
     let chars: Vec<char> = line.chars().collect();
+    let struct_pairs = pair_delims(&chars, '⟦', '⟧', true);
+    let paren_pairs = pair_delims(&chars, '(', ')', false);
     let mut out = String::with_capacity(line.len());
     let mut i = 0;
 
@@ -366,7 +414,7 @@ fn prepare_inline(line: &str) -> String {
 
         // Balanced `⟦ ... ⟧` Panache markup stays verbatim.
         if chars[i] == '⟦'
-            && let Some(end) = find_matching(&chars, i, '⟦', '⟧')
+            && let Some(end) = struct_pairs[i]
         {
             for &c in &chars[i..=end] {
                 out.push(c);
@@ -382,7 +430,7 @@ fn prepare_inline(line: &str) -> String {
         {
             let after_sq = i + 2 + sq_end + 1;
             if chars.get(after_sq) == Some(&'(')
-                && let Some(paren_end) = find_matching(&chars, after_sq, '(', ')')
+                && let Some(paren_end) = paren_pairs[after_sq]
             {
                 for &c in &chars[i..=paren_end] {
                     out.push(c);
@@ -432,18 +480,12 @@ fn prepare_inline(line: &str) -> String {
             continue;
         }
 
-        // Inline `$...$` math (skip currency pairs like `$5 and $10`).
-        if chars[i] == '$'
-            && chars.get(i + 1).is_some_and(|&c| c != '$')
-            && let Some(end) = find_single_dollar_end(&chars, i + 1)
-        {
+        // Inline `$...$` math (skip currency pairs like `$5 and $10` or `$5,$10`).
+        if let Some(end) = match_inline_dollar(&chars, i) {
             let inner: String = chars[i + 1..end].iter().collect();
-            if !inner.is_empty() && !inner.starts_with([' ', '\t']) && !inner.ends_with([' ', '\t'])
-            {
-                out.push_str(&convert_math(&inner, 0));
-                i = end + 1;
-                continue;
-            }
+            out.push_str(&convert_math(&inner, 0));
+            i = end + 1;
+            continue;
         }
 
         // Strip `**bold**` on same line.
@@ -460,12 +502,16 @@ fn prepare_inline(line: &str) -> String {
             continue;
         }
 
-        // Strip symmetric `*italic*` (skip `2 * 3 * 4`).
+        // Strip symmetric `*italic*` (skip `2 * 3 * 4` and `a*b + c*d`).
         if chars[i] == '*'
+            && (i == 0 || !chars[i - 1].is_ascii_alphanumeric())
             && chars
                 .get(i + 1)
                 .is_some_and(|&c| c != '*' && c != ' ' && c != '\t')
             && let Some(end) = find_emphasis_end(&chars, i + 1, 1)
+            && chars
+                .get(end + 1)
+                .is_none_or(|&c| !c.is_ascii_alphanumeric())
         {
             let inner: String = chars[i + 1..end].iter().collect();
             out.push_str(&prepare_inline(&inner));
@@ -495,14 +541,13 @@ fn find_closing_ticks(chars: &[char], mut i: usize, count: usize) -> Option<usiz
     None
 }
 
-fn find_matching(chars: &[char], start: usize, open: char, close: char) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut i = start;
+fn pair_delims(chars: &[char], open: char, close: char, honor_quotes: bool) -> Vec<Option<usize>> {
+    let mut pairs = vec![None; chars.len()];
+    let mut stack = Vec::new();
     let mut quoted = false;
     let mut escaped = false;
-    while i < chars.len() {
-        let c = chars[i];
-        if open == '⟦' && depth > 0 {
+    for (i, &c) in chars.iter().enumerate() {
+        if honor_quotes && !stack.is_empty() {
             if quoted {
                 if escaped {
                     escaped = false;
@@ -511,33 +556,55 @@ fn find_matching(chars: &[char], start: usize, open: char, close: char) -> Optio
                 } else if c == '"' {
                     quoted = false;
                 }
-                i += 1;
                 continue;
             }
             if c == '"' {
                 quoted = true;
-                i += 1;
                 continue;
             }
         }
         if c == open {
-            depth += 1;
-        } else if c == close {
-            depth -= 1;
-            if depth == 0 {
-                return Some(i);
-            }
+            stack.push(i);
+        } else if c == close
+            && let Some(start) = stack.pop()
+        {
+            pairs[start] = Some(i);
+        }
+    }
+    pairs
+}
+
+fn pair_braces(chars: &[char]) -> Vec<Option<usize>> {
+    let mut pairs = vec![None; chars.len()];
+    let mut stack = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\\' {
+            i += 2;
+            continue;
+        }
+        if chars[i] == '{' {
+            stack.push(i);
+        } else if chars[i] == '}'
+            && let Some(start) = stack.pop()
+        {
+            pairs[start] = Some(i);
         }
         i += 1;
     }
-    None
+    pairs
 }
 
 fn find_str_end(chars: &[char], start: usize, needle: &[char]) -> Option<usize> {
+    let skip_backslash = needle.first() == Some(&'\\');
     let mut i = start;
     while i + needle.len() <= chars.len() {
         if &chars[i..i + needle.len()] == needle {
             return Some(i);
+        }
+        if skip_backslash && chars[i] == '\\' {
+            i += 2;
+            continue;
         }
         i += 1;
     }
@@ -559,6 +626,26 @@ fn find_single_dollar_end(chars: &[char], start: usize) -> Option<usize> {
     None
 }
 
+fn match_inline_dollar(chars: &[char], dollar_idx: usize) -> Option<usize> {
+    if chars.get(dollar_idx) != Some(&'$') || chars.get(dollar_idx + 1) == Some(&'$') {
+        return None;
+    }
+    let end = find_single_dollar_end(chars, dollar_idx + 1)?;
+    if end <= dollar_idx + 1 {
+        return None;
+    }
+    let first = chars[dollar_idx + 1];
+    let last = chars[end - 1];
+    if first.is_whitespace() || last.is_whitespace() {
+        return None;
+    }
+    // Skip prose currency lists like `Save $5,$10` or `$5;$10`.
+    if first.is_ascii_digit() && matches!(last, ',' | ';') {
+        return None;
+    }
+    Some(end)
+}
+
 fn find_emphasis_end(chars: &[char], start: usize, width: usize) -> Option<usize> {
     let mut i = start;
     while i + width <= chars.len() {
@@ -566,10 +653,12 @@ fn find_emphasis_end(chars: &[char], start: usize, width: usize) -> Option<usize
             i += 2;
             continue;
         }
-        if chars[i] == '$'
-            && let Some(end) = find_single_dollar_end(chars, i + 1)
-        {
+        if let Some(end) = match_inline_dollar(chars, i) {
             i = end + 1;
+            continue;
+        }
+        if width == 1 && chars[i] == '*' && chars.get(i + 1) == Some(&'*') {
+            i += 2;
             continue;
         }
         if chars[i..i + width].iter().all(|&c| c == '*')
@@ -589,6 +678,8 @@ fn convert_math(tex: &str, depth: usize) -> String {
         return tex.to_owned();
     }
     let chars: Vec<char> = tex.chars().collect();
+    let brace_pairs = pair_braces(&chars);
+    let square_pairs = pair_delims(&chars, '[', ']', false);
     let mut out = String::with_capacity(tex.len());
     let mut i = 0;
 
@@ -597,7 +688,7 @@ fn convert_math(tex: &str, depth: usize) -> String {
 
         // Unwrap bare `{...}` groups.
         if c == '{' {
-            if let Some(end) = find_balanced_braces(&chars, i) {
+            if let Some(end) = brace_pairs[i] {
                 let inner: String = chars[i + 1..end].iter().collect();
                 out.push_str(&convert_math(&inner, depth + 1));
                 i = end + 1;
@@ -610,7 +701,15 @@ fn convert_math(tex: &str, depth: usize) -> String {
 
         // Superscript / subscript (`^2` -> `^{2}`, `_{ij}` -> `_{ij}`).
         if c == '^' || c == '_' {
-            let (arg, next) = take_math_arg(&chars, i + 1);
+            let Some((arg_slice, next)) =
+                take_math_arg_range(&chars, &brace_pairs, &square_pairs, i + 1, depth + 1)
+            else {
+                // Dangling `^` or `_` at EOF stays literal.
+                out.push(c);
+                i += 1;
+                continue;
+            };
+            let arg: String = arg_slice.iter().collect();
             let inner = convert_math(&arg, depth + 1);
             out.push(c);
             out.push('{');
@@ -651,9 +750,12 @@ fn convert_math(tex: &str, depth: usize) -> String {
             i = cmd_end;
 
             // Environments: `\begin{...}...\end{...}`
-            if cmd == "begin" {
-                let (env_raw, after_begin) = take_math_arg(&chars, skip_spaces(&chars, i));
-                let env = env_raw.trim();
+            if cmd == "begin"
+                && let Some((env_slice, after_begin)) =
+                    take_math_arg_range(&chars, &brace_pairs, &square_pairs, i, depth + 1)
+            {
+                let env: String = env_slice.iter().collect();
+                let env = env.trim();
                 let end_marker: Vec<char> = format!("\\end{{{env}}}").chars().collect();
                 if let Some(end_pos) = find_str_end(&chars, after_begin, &end_marker) {
                     let body: String = chars[after_begin..end_pos].iter().collect();
@@ -661,12 +763,20 @@ fn convert_math(tex: &str, depth: usize) -> String {
                     i = end_pos + end_marker.len();
                     continue;
                 }
+                out.push_str("\\begin");
+                for &ch in &chars[i..after_begin] {
+                    out.push(ch);
+                }
+                i = after_begin;
+                continue;
             }
 
             // Fractions.
             if matches!(cmd.as_str(), "frac" | "dfrac" | "tfrac" | "cfrac") {
-                let (num_raw, after_num) = take_math_arg(&chars, skip_spaces(&chars, i));
-                let (den_raw, after_den) = take_math_arg(&chars, skip_spaces(&chars, after_num));
+                let (num_raw, after_num) =
+                    take_math_arg(&chars, &brace_pairs, &square_pairs, i, depth + 1);
+                let (den_raw, after_den) =
+                    take_math_arg(&chars, &brace_pairs, &square_pairs, after_num, depth + 1);
                 let num = convert_math(num_raw.trim(), depth + 1);
                 let den = convert_math(den_raw.trim(), depth + 1);
                 if out
@@ -697,13 +807,14 @@ fn convert_math(tex: &str, depth: usize) -> String {
                 let mut pos = skip_spaces(&chars, i);
                 let mut index = None;
                 if chars.get(pos) == Some(&'[')
-                    && let Some(close) = find_matching(&chars, pos, '[', ']')
+                    && let Some(close) = square_pairs[pos]
                 {
                     let idx_raw: String = chars[pos + 1..close].iter().collect();
                     index = Some(convert_math(idx_raw.trim(), depth + 1));
                     pos = skip_spaces(&chars, close + 1);
                 }
-                let (body_raw, after_body) = take_math_arg(&chars, pos);
+                let (body_raw, after_body) =
+                    take_math_arg(&chars, &brace_pairs, &square_pairs, pos, depth + 1);
                 let body = convert_math(body_raw.trim(), depth + 1);
                 out.push_str("\\sqrt");
                 if let Some(idx) = index {
@@ -720,8 +831,10 @@ fn convert_math(tex: &str, depth: usize) -> String {
 
             // Binomials.
             if matches!(cmd.as_str(), "binom" | "tbinom" | "dbinom") {
-                let (n_raw, after_n) = take_math_arg(&chars, skip_spaces(&chars, i));
-                let (k_raw, after_k) = take_math_arg(&chars, skip_spaces(&chars, after_n));
+                let (n_raw, after_n) =
+                    take_math_arg(&chars, &brace_pairs, &square_pairs, i, depth + 1);
+                let (k_raw, after_k) =
+                    take_math_arg(&chars, &brace_pairs, &square_pairs, after_n, depth + 1);
                 let n = convert_math(n_raw.trim(), depth + 1);
                 let k = convert_math(k_raw.trim(), depth + 1);
                 out.push_str(&format!("⟦ binom: {n} ; {k} ⟧"));
@@ -731,7 +844,8 @@ fn convert_math(tex: &str, depth: usize) -> String {
 
             // Box & Cancel.
             if cmd == "boxed" {
-                let (body_raw, after) = take_math_arg(&chars, skip_spaces(&chars, i));
+                let (body_raw, after) =
+                    take_math_arg(&chars, &brace_pairs, &square_pairs, i, depth + 1);
                 out.push_str(&format!(
                     "⟦ box: {} ⟧",
                     convert_math(body_raw.trim(), depth + 1)
@@ -745,7 +859,8 @@ fn convert_math(tex: &str, depth: usize) -> String {
                     "xcancel" => "cancel[cross]",
                     _ => "cancel",
                 };
-                let (body_raw, after) = take_math_arg(&chars, skip_spaces(&chars, i));
+                let (body_raw, after) =
+                    take_math_arg(&chars, &brace_pairs, &square_pairs, i, depth + 1);
                 out.push_str(&format!(
                     "⟦ {head}: {} ⟧",
                     convert_math(body_raw.trim(), depth + 1)
@@ -756,8 +871,14 @@ fn convert_math(tex: &str, depth: usize) -> String {
 
             // Math alphabets.
             if matches!(cmd.as_str(), "mathbb" | "mathcal" | "mathscr" | "mathfrak") {
-                let (body_raw, after) = take_math_arg(&chars, skip_spaces(&chars, i));
-                for ch in body_raw.chars() {
+                let (body_raw, after) =
+                    take_math_arg(&chars, &brace_pairs, &square_pairs, i, depth + 1);
+                let resolved = if body_raw.contains('\\') {
+                    convert_math(body_raw.trim(), depth + 1)
+                } else {
+                    body_raw
+                };
+                for ch in resolved.chars() {
                     out.push(map_math_alphabet(&cmd, ch));
                 }
                 i = after;
@@ -769,7 +890,8 @@ fn convert_math(tex: &str, depth: usize) -> String {
                 cmd.as_str(),
                 "text" | "mathrm" | "mathbf" | "mathit" | "operatorname" | "mathsf" | "mathtt"
             ) {
-                let (body_raw, after) = take_math_arg(&chars, skip_spaces(&chars, i));
+                let (body_raw, after) =
+                    take_math_arg(&chars, &brace_pairs, &square_pairs, i, depth + 1);
                 if cmd == "text" {
                     out.push_str(&body_raw);
                 } else {
@@ -781,7 +903,8 @@ fn convert_math(tex: &str, depth: usize) -> String {
 
             // Combining accents.
             if let Some(mark) = accent_mark(&cmd) {
-                let (body_raw, after) = take_math_arg(&chars, skip_spaces(&chars, i));
+                let (body_raw, after) =
+                    take_math_arg(&chars, &brace_pairs, &square_pairs, i, depth + 1);
                 let inner = convert_math(body_raw.trim(), depth + 1);
                 let mut inner_chars = inner.chars();
                 if let (Some(only), None) = (inner_chars.next(), inner_chars.next())
@@ -900,16 +1023,22 @@ fn convert_env(env: &str, body: &str, depth: usize) -> String {
         "rcases" => Some("rcases:"),
         _ => None,
     };
+    let is_cases = matches!(env, "cases" | "dcases" | "rcases");
     let rows = split_env_rows(body);
     if let Some(head) = header {
         let mut rendered_rows = Vec::with_capacity(rows.len());
         for row in rows {
-            let cells = split_env_cells(&row);
+            let mut cells = split_env_cells(&row);
+            if is_cases && cells.len() == 1 {
+                cells.push(String::new());
+            }
             let converted: Vec<String> = cells
                 .into_iter()
                 .map(|c| {
-                    let v = convert_math(c.trim(), depth + 1);
-                    if needs_table_quote(&v) || v.contains("  ") {
+                    let v = convert_math(c.trim(), depth + 1).replace('\n', " ");
+                    if v.is_empty() && is_cases {
+                        "\"\"".to_owned()
+                    } else if needs_table_quote(&v) || v.contains("  ") {
                         escape_table_cell(&v)
                     } else {
                         v
@@ -997,36 +1126,59 @@ fn skip_spaces(chars: &[char], mut i: usize) -> usize {
     i
 }
 
-fn find_balanced_braces(chars: &[char], start: usize) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut i = start;
-    while i < chars.len() {
-        if chars[i] == '\\' {
-            i += 2;
-            continue;
-        }
-        if chars[i] == '{' {
-            depth += 1;
-        } else if chars[i] == '}' {
-            depth -= 1;
-            if depth == 0 {
-                return Some(i);
-            }
-        }
-        i += 1;
-    }
-    None
+fn is_unary_math_cmd(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "mathbb"
+            | "mathcal"
+            | "mathscr"
+            | "mathfrak"
+            | "text"
+            | "mathrm"
+            | "mathbf"
+            | "mathit"
+            | "operatorname"
+            | "mathsf"
+            | "mathtt"
+            | "hat"
+            | "widehat"
+            | "bar"
+            | "overline"
+            | "vec"
+            | "overrightarrow"
+            | "overleftarrow"
+            | "dot"
+            | "ddot"
+            | "tilde"
+            | "widetilde"
+            | "sqrt"
+            | "boxed"
+            | "cancel"
+            | "bcancel"
+            | "xcancel"
+    )
 }
 
-fn take_math_arg(chars: &[char], start: usize) -> (String, usize) {
+fn is_binary_math_cmd(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "frac" | "dfrac" | "tfrac" | "cfrac" | "binom" | "tbinom" | "dbinom"
+    )
+}
+
+fn take_math_arg_range<'a>(
+    chars: &'a [char],
+    brace_pairs: &[Option<usize>],
+    square_pairs: &[Option<usize>],
+    start: usize,
+    depth: usize,
+) -> Option<(&'a [char], usize)> {
     let i = skip_spaces(chars, start);
-    let Some(&ch) = chars.get(i) else {
-        return (String::new(), i);
-    };
+    let &ch = chars.get(i)?;
     if ch == '{'
-        && let Some(end) = find_balanced_braces(chars, i)
+        && let Some(end) = brace_pairs[i]
     {
-        return (chars[i + 1..end].iter().collect(), end + 1);
+        return Some((&chars[i + 1..end], end + 1));
     }
     if ch == '\\' {
         let mut end = i + 1;
@@ -1035,42 +1187,49 @@ fn take_math_arg(chars: &[char], start: usize) -> (String, usize) {
         }
         if end == i + 1 {
             end = (i + 2).min(chars.len());
-            return (chars[i..end].iter().collect(), end);
+            return Some((&chars[i..end], end));
+        }
+        if depth >= MAX_DEPTH {
+            return Some((&chars[i..end], end));
         }
         let cmd: String = chars[i + 1..end].iter().collect();
-        if matches!(
-            cmd.as_str(),
-            "mathbb"
-                | "mathcal"
-                | "mathscr"
-                | "mathfrak"
-                | "text"
-                | "mathrm"
-                | "mathbf"
-                | "mathit"
-                | "hat"
-                | "widehat"
-                | "bar"
-                | "overline"
-                | "vec"
-                | "dot"
-                | "ddot"
-                | "tilde"
-                | "sqrt"
-                | "boxed"
-                | "cancel"
-        ) {
-            let (inner, after) = take_math_arg(chars, end);
-            return (format!("\\{cmd}{{{inner}}}"), after);
+        if is_unary_math_cmd(&cmd) {
+            let mut arg_start = end;
+            if cmd == "sqrt" {
+                let pos = skip_spaces(chars, arg_start);
+                if chars.get(pos) == Some(&'[')
+                    && let Some(close) = square_pairs[pos]
+                {
+                    arg_start = close + 1;
+                }
+            }
+            let after = take_math_arg_range(chars, brace_pairs, square_pairs, arg_start, depth + 1)
+                .map_or(arg_start, |(_, next)| next);
+            return Some((&chars[i..after], after));
         }
-        if matches!(cmd.as_str(), "frac" | "dfrac" | "tfrac" | "binom") {
-            let (a, after_a) = take_math_arg(chars, end);
-            let (b, after_b) = take_math_arg(chars, after_a);
-            return (format!("\\{cmd}{{{a}}}{{{b}}}"), after_b);
+        if is_binary_math_cmd(&cmd) {
+            let after_a = take_math_arg_range(chars, brace_pairs, square_pairs, end, depth + 1)
+                .map_or(end, |(_, next)| next);
+            let after_b = take_math_arg_range(chars, brace_pairs, square_pairs, after_a, depth + 1)
+                .map_or(after_a, |(_, next)| next);
+            return Some((&chars[i..after_b], after_b));
         }
-        return (chars[i..end].iter().collect(), end);
+        return Some((&chars[i..end], end));
     }
-    (ch.to_string(), i + 1)
+    Some((&chars[i..i + 1], i + 1))
+}
+
+fn take_math_arg(
+    chars: &[char],
+    brace_pairs: &[Option<usize>],
+    square_pairs: &[Option<usize>],
+    start: usize,
+    depth: usize,
+) -> (String, usize) {
+    match take_math_arg_range(chars, brace_pairs, square_pairs, start, depth) {
+        Some((slice, next)) => (slice.iter().collect(), next),
+        None => (String::new(), skip_spaces(chars, start)),
+    }
 }
 
 fn map_math_alphabet(style: &str, ch: char) -> char {
@@ -1331,5 +1490,63 @@ $E = mc^2$
 
         let mat = prepare(r"$$\begin{pmatrix} a & b \\ c & d \end{pmatrix}$$");
         assert_eq!(mat, "⟦ pmatrix: a  b ; c  d ⟧");
+    }
+
+    #[test]
+    fn audit_regression_cases_and_linear_unclosed_delims() {
+        use std::time::Instant;
+
+        // High #1: Deep unbraced command chains must not overflow the stack.
+        let deep_hat = format!("${}$", "^".to_owned() + &"\\hat".repeat(200) + "x");
+        let _ = prepare(&deep_hat);
+        let deep_frac = format!("${} a b$", "\\frac".repeat(120));
+        let _ = prepare(&deep_frac);
+
+        // Medium #5: 20k unclosed delimiters finish quickly (O(N)).
+        let t0 = Instant::now();
+        let unclosed_struct = "⟦".repeat(20_000);
+        assert_eq!(prepare(&unclosed_struct).len(), unclosed_struct.len());
+        let unclosed_braces = format!("${}$", "{".repeat(20_000));
+        assert_eq!(prepare(&unclosed_braces).len(), 20_000);
+        assert!(
+            t0.elapsed().as_millis() < 500,
+            "unclosed scan too slow: {:?}",
+            t0.elapsed()
+        );
+
+        // Medium #2: GFM currency columns and trailing `\\|` vs `\|`.
+        let cur_tbl = "| Item | Cost |\n|---|---|\n| $5 | $10 |\n";
+        assert_eq!(
+            prepare(cur_tbl),
+            "⟦ ── ; | Item | Cost | ; ── ; | $5 | $10 | ; ── ⟧\n"
+        );
+        let bs_tbl = "| A | B |\n|---|---|\n| x\\\\| y |\n";
+        assert!(prepare(bs_tbl).contains("| x\\\\ | y |"));
+        let esc_tbl = "| A | B |\n|---|---|\n| a\\|b | c |\n";
+        assert!(prepare(esc_tbl).contains(r#"| "a|b" | c |"#));
+
+        // Medium #3: Interior `"` and mismatched closing bracket get quoted.
+        let q_tbl = "| A | B |\n|---|---|\n| say \"hi\" | [0, 1) |\n";
+        let q_out = prepare(q_tbl);
+        assert!(q_out.contains(r#""say \"hi\"""#), "q_out={q_out}");
+        assert!(q_out.contains(r#""[0, 1)""#), "q_out={q_out}");
+
+        // Low #6 & #7: edge cases.
+        assert_eq!(prepare("Save $5,$10 or $5;$10"), "Save $5,$10 or $5;$10");
+        assert_eq!(prepare("a*b + c*d"), "a*b + c*d");
+        assert_eq!(prepare("*a **b** c*"), "a b c");
+        assert_eq!(prepare("$x^$"), "x^");
+        assert_eq!(prepare("$y_$"), "y_");
+        assert_eq!(prepare(r"$\begin{matrix} a$"), r"\begin{matrix} a");
+        assert_eq!(
+            prepare(r"$\begin{cases} a \\ b \end{cases}$"),
+            r#"⟦ cases: a  "" ; b  "" ⟧"#
+        );
+        assert_eq!(prepare(r"$\mathbb{\text{R}}$"), "ℝ");
+        assert_eq!(
+            prepare(r"$\bcancel{x} + \xcancel{y}$"),
+            "⟦ cancel[back]: x ⟧ + ⟦ cancel[cross]: y ⟧"
+        );
+        assert_eq!(prepare(r"$x^\bcancel y$"), "x^{⟦ cancel[back]: y ⟧}");
     }
 }
