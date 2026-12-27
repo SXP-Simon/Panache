@@ -299,7 +299,7 @@ impl<'a> Glyphs<'a> {
             return Ok(g.clone());
         }
         let mut glyph = self.draw_character(c, size, uses_latin, gesture, offset)?;
-        if offset != 0 && !self.book.has_single_line(c) {
+        if offset != 0 && !self.book.uses_single_line(c) {
             glyph = Self::adjust_strokes(glyph, offset)?;
         }
         let bytes = glyph.mask.len() + glyph.native.as_ref().map_or(0, |n| n.memory());
@@ -541,7 +541,7 @@ impl<'a> Glyphs<'a> {
         let mut glyph = if let Node::Char(c) = node
             && self.han_thickness != 0.
             && han::is_han_letter(*c)
-            && !self.book.has_single_line(*c)
+            && !self.book.uses_single_line(*c)
         {
             // Shape the mask after line fitting, but account for faint strokes
             // on the page that receives this unit, including cached glyphs.

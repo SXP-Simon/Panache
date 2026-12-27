@@ -1282,3 +1282,161 @@ fn single_line_svg_font_preserves_native_strokes_under_thickness_flow_and_celsiu
         );
     }
 }
+
+#[test]
+fn single_line_svg_font_keeps_mathpen_accents_flow_and_smooth_pressure_native() {
+    use handwriting_core::LayoutStyle;
+    let svg_font = br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="MiniEMSMath" horiz-adv-x="560">
+      <font-face font-family="MiniEMSMath" units-per-em="1000" ascent="800" descent="-200"/>
+      <glyph unicode=" " horiz-adv-x="280"/>
+      <glyph unicode="A" horiz-adv-x="600" d="M 50 0 L 300 700 L 550 0 M 140 260 H 460"/>
+      <glyph unicode="C" horiz-adv-x="560" d="M 500 600 C 120 740 80 -20 500 100"/>
+      <glyph unicode="H" horiz-adv-x="600" d="M 100 0 V 700 M 500 0 V 700 M 100 350 H 500"/>
+      <glyph unicode="a" horiz-adv-x="520" d="M 420 420 C 120 500 80 0 420 80 M 420 420 V 0"/>
+      <glyph unicode="b" horiz-adv-x="520" d="M 100 700 V 0 M 100 360 C 460 520 480 -40 100 60"/>
+      <glyph unicode="e" horiz-adv-x="500" d="M 80 240 H 440 C 440 540 80 540 80 240 C 80 -20 380 -40 440 80"/>
+      <glyph unicode="f" horiz-adv-x="360" d="M 320 680 C 200 760 150 640 150 0 M 60 440 H 280"/>
+      <glyph unicode="i" horiz-adv-x="260" d="M 130 420 V 0 M 130 580 L 130 620"/>
+      <glyph unicode="n" horiz-adv-x="520" d="M 100 420 V 0 M 100 320 C 200 500 420 460 420 260 V 0"/>
+      <glyph unicode="o" horiz-adv-x="520" d="M 260 440 C 60 440 60 0 260 0 S 460 440 260 440 Z"/>
+      <glyph unicode="r" horiz-adv-x="380" d="M 100 420 V 0 M 100 280 C 180 460 320 440 340 360"/>
+      <glyph unicode="s" horiz-adv-x="460" d="M 400 380 C 100 500 60 260 260 220 C 460 180 420 -40 80 60"/>
+      <glyph unicode="u" horiz-adv-x="520" d="M 100 420 V 140 C 100 -20 420 -20 420 140 V 420"/>
+      <glyph unicode="v" horiz-adv-x="480" d="M 60 420 L 240 0 L 420 420"/>
+      <glyph unicode="x" horiz-adv-x="480" d="M 80 420 L 400 0 M 400 420 L 80 0"/>
+      <glyph unicode="1" horiz-adv-x="440" d="M 220 0 V 700 L 120 580"/>
+      <glyph unicode="2" horiz-adv-x="540" d="M 100 560 C 180 760 480 700 440 440 L 100 0 H 480"/>
+    </font>
+  </defs>
+</svg>"#;
+    let opts = json!({"width_mm":148.0,"pen_mm":0.35,"compensation":"off","mode":"hybrid"});
+    let base_p = Parameters::from_form(&form(opts)).unwrap();
+    let fonts = FontBook::new(svg_font, &[]).unwrap();
+    let cancel = Cancellation::default();
+
+    let make_req = |text: &str, latin_flow: u8| RenderRequest {
+        text: text.into(),
+        params: Parameters {
+            width: Some(740),
+            height: Some(1050),
+            left_margin: 60.,
+            right_margin: 60.,
+            top_margin: 60.,
+            bottom_margin: 60.,
+            line_spacing: 56.,
+            font_size: 32.,
+            layout_style: LayoutStyle::Standard,
+            latin_flow,
+            strikethrough_probability: 0.,
+            seed: 42,
+            ..base_p.clone()
+        },
+        fonts: fonts.clone(),
+        limits: Limits::default(),
+        background: None,
+        extra_backgrounds: vec![],
+    };
+
+    let text = "A + 1 = 2, α ∈ ℝ, ∑ x ≤ ∞\nCafé naïve über señor nǚ: ; ! ?\nHAHA 1122";
+    let r_flow = make_req(text, 70);
+    let r_flat = make_req(text, 0);
+
+    let book_flow =
+        writerstudio::generate(&r_flow, base_p.writerstudio.unwrap(), &cancel, |_| Ok(())).unwrap();
+    let book_flat =
+        writerstudio::generate(&r_flat, base_p.writerstudio.unwrap(), &cancel, |_| Ok(())).unwrap();
+
+    let mut json_flow_bytes = Vec::new();
+    let mut json_flat_bytes = Vec::new();
+    book_flow
+        .write_plotter_json(&mut json_flow_bytes, &cancel)
+        .unwrap();
+    book_flat
+        .write_plotter_json(&mut json_flat_bytes, &cancel)
+        .unwrap();
+
+    let j_flow: Value = serde_json::from_slice(&json_flow_bytes).unwrap();
+    let j_flat: Value = serde_json::from_slice(&json_flat_bytes).unwrap();
+
+    let stats = &j_flow["pages"][0]["stats"];
+    let strokes_count = stats["strokes"].as_u64().unwrap();
+    let native_count = stats["native_strokes"].as_u64().unwrap();
+    let centerline_count = stats["centerline_strokes"].as_u64().unwrap();
+    assert!(
+        strokes_count >= 50,
+        "expected rich stroke output, got {strokes_count}"
+    );
+    assert_eq!(
+        native_count, strokes_count,
+        "minimal SVG font + MathPen + NFC accents + punctuation must emit 100% Native strokes, got {native_count}/{strokes_count} (centerline={centerline_count})"
+    );
+    assert_eq!(centerline_count, 0);
+
+    // Vector `latin_flow = 70` must deterministically vary geometry relative to `latin_flow = 0`.
+    let collect_pts = |doc: &Value| -> Vec<Vec<[f64; 2]>> {
+        doc["pages"][0]["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|b| b["strokes"].as_array().unwrap())
+            .map(|s| {
+                s["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                    .collect()
+            })
+            .collect()
+    };
+    assert_ne!(
+        collect_pts(&j_flow),
+        collect_pts(&j_flat),
+        "single-line latin_flow=70 must vary vector stroke geometry versus latin_flow=0"
+    );
+
+    // Check smooth C1 arc-length biomechanical pressure ramp on open multi-point Native strokes.
+    let mut checked_smooth = 0usize;
+    for blk in j_flow["pages"][0]["blocks"].as_array().unwrap() {
+        for s in blk["strokes"].as_array().unwrap() {
+            let pts: Vec<[f64; 2]> = s["pts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                .collect();
+            let press: Vec<f64> = s["pressure"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_f64().unwrap())
+                .collect();
+            assert_eq!(pts.len(), press.len());
+            let closed = pts.len() >= 4 && pts.first() == pts.last();
+            let len_mm: f64 = pts
+                .windows(2)
+                .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                .sum();
+            if !closed && pts.len() >= 8 && len_mm >= 3.0 {
+                let peak = press.iter().copied().fold(0.0_f64, f64::max);
+                assert!(
+                    press[0] < peak - 0.15 && *press.last().unwrap() < peak - 0.20,
+                    "expected tapered entry/exit below peak={peak:.3}, got {press:?}"
+                );
+                let has_intermediate = press
+                    .iter()
+                    .any(|&v| v > 0.70 && v < 0.93 && (v - 0.78).abs() > 0.01);
+                if has_intermediate {
+                    checked_smooth += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        checked_smooth >= 3,
+        "expected >=3 densely sampled open Native strokes with smooth intermediate pressure samples, got {checked_smooth}"
+    );
+}

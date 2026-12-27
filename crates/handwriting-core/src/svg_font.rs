@@ -242,6 +242,18 @@ impl SingleLineSvgFont {
         self.glyphs.get(&c)
     }
 
+    /// Synthesize a 100% single-line fallback glyph for NFC accented Latin letters
+    /// (when the base ASCII letter exists in this font) or minimal monoline punctuation.
+    pub(crate) fn synthesize_glyph(&self, c: char) -> Option<SvgGlyph> {
+        if let Some((base, mark)) = decompose_accented_latin(c)
+            && let Some(base_glyph) = self.glyphs.get(&base)
+            && !base_glyph.polylines.is_empty()
+        {
+            return Some(attach_diacritic(base, base_glyph, mark));
+        }
+        fallback_punctuation(c)
+    }
+
     pub fn glyph_count(&self) -> usize {
         self.glyphs.len()
     }
@@ -257,6 +269,291 @@ impl SingleLineSvgFont {
     pub fn default_adv_em(&self) -> f32 {
         self.default_adv_em
     }
+}
+
+#[derive(Clone, Copy)]
+enum Diacritic {
+    Acute,
+    Grave,
+    Circumflex,
+    Diaeresis,
+    Tilde,
+    Macron,
+    Caron,
+    Ring,
+    Cedilla,
+    DiaeresisAcute,
+    DiaeresisCaron,
+    DiaeresisGrave,
+}
+
+fn decompose_accented_latin(c: char) -> Option<(char, Diacritic)> {
+    use Diacritic::*;
+    Some(match c {
+        'À' => ('A', Grave),
+        'Á' => ('A', Acute),
+        'Â' => ('A', Circumflex),
+        'Ã' => ('A', Tilde),
+        'Ä' => ('A', Diaeresis),
+        'Å' => ('A', Ring),
+        'Ā' => ('A', Macron),
+        'à' => ('a', Grave),
+        'á' => ('a', Acute),
+        'â' => ('a', Circumflex),
+        'ã' => ('a', Tilde),
+        'ä' => ('a', Diaeresis),
+        'å' => ('a', Ring),
+        'ā' => ('a', Macron),
+        'Ç' => ('C', Cedilla),
+        'Č' => ('C', Caron),
+        'ç' => ('c', Cedilla),
+        'č' => ('c', Caron),
+        'È' => ('E', Grave),
+        'É' => ('E', Acute),
+        'Ê' => ('E', Circumflex),
+        'Ë' => ('E', Diaeresis),
+        'Ē' => ('E', Macron),
+        'è' => ('e', Grave),
+        'é' => ('e', Acute),
+        'ê' => ('e', Circumflex),
+        'ë' => ('e', Diaeresis),
+        'ē' => ('e', Macron),
+        'Ì' => ('I', Grave),
+        'Í' => ('I', Acute),
+        'Î' => ('I', Circumflex),
+        'Ï' => ('I', Diaeresis),
+        'Ī' => ('I', Macron),
+        'ì' => ('i', Grave),
+        'í' => ('i', Acute),
+        'î' => ('i', Circumflex),
+        'ï' => ('i', Diaeresis),
+        'ī' => ('i', Macron),
+        'Ñ' => ('N', Tilde),
+        'ñ' => ('n', Tilde),
+        'Ò' => ('O', Grave),
+        'Ó' => ('O', Acute),
+        'Ô' => ('O', Circumflex),
+        'Õ' => ('O', Tilde),
+        'Ö' => ('O', Diaeresis),
+        'Ō' => ('O', Macron),
+        'ò' => ('o', Grave),
+        'ó' => ('o', Acute),
+        'ô' => ('o', Circumflex),
+        'õ' => ('o', Tilde),
+        'ö' => ('o', Diaeresis),
+        'ō' => ('o', Macron),
+        'Š' => ('S', Caron),
+        'š' => ('s', Caron),
+        'Ù' => ('U', Grave),
+        'Ú' => ('U', Acute),
+        'Û' => ('U', Circumflex),
+        'Ü' => ('U', Diaeresis),
+        'Ū' => ('U', Macron),
+        'ù' => ('u', Grave),
+        'ú' => ('u', Acute),
+        'û' => ('u', Circumflex),
+        'ü' => ('u', Diaeresis),
+        'ū' => ('u', Macron),
+        'Ǘ' => ('U', DiaeresisAcute),
+        'Ǚ' => ('U', DiaeresisCaron),
+        'Ǜ' => ('U', DiaeresisGrave),
+        'ǘ' => ('u', DiaeresisAcute),
+        'ǚ' => ('u', DiaeresisCaron),
+        'ǜ' => ('u', DiaeresisGrave),
+        'Ý' => ('Y', Acute),
+        'ý' => ('y', Acute),
+        'ÿ' => ('y', Diaeresis),
+        'Ž' => ('Z', Caron),
+        'ž' => ('z', Caron),
+        _ => return None,
+    })
+}
+
+fn push_upper_mark(out: &mut Vec<Vec<(f32, f32)>>, cx: f32, bot_y: f32, mark: Diacritic) {
+    match mark {
+        Diacritic::Acute => out.push(vec![(cx + 0.065, bot_y - 0.115), (cx - 0.060, bot_y)]),
+        Diacritic::Grave => out.push(vec![(cx - 0.065, bot_y - 0.115), (cx + 0.060, bot_y)]),
+        Diacritic::Circumflex => out.push(vec![
+            (cx - 0.10, bot_y),
+            (cx, bot_y - 0.115),
+            (cx + 0.10, bot_y),
+        ]),
+        Diacritic::Diaeresis => {
+            out.push(vec![(cx - 0.075, bot_y - 0.065), (cx - 0.075, bot_y)]);
+            out.push(vec![(cx + 0.075, bot_y - 0.065), (cx + 0.075, bot_y)]);
+        }
+        Diacritic::Tilde => out.push(vec![
+            (cx - 0.11, bot_y - 0.03),
+            (cx - 0.055, bot_y - 0.09),
+            (cx, bot_y - 0.055),
+            (cx + 0.055, bot_y - 0.02),
+            (cx + 0.11, bot_y - 0.08),
+        ]),
+        Diacritic::Macron => out.push(vec![(cx - 0.10, bot_y - 0.045), (cx + 0.10, bot_y - 0.045)]),
+        Diacritic::Caron => out.push(vec![
+            (cx - 0.10, bot_y - 0.105),
+            (cx, bot_y),
+            (cx + 0.10, bot_y - 0.105),
+        ]),
+        Diacritic::Ring => {
+            let cy = bot_y - 0.06;
+            let r = 0.052_f32;
+            let mut ring = Vec::with_capacity(9);
+            for i in 0..=8 {
+                let th = -std::f32::consts::FRAC_PI_2 - i as f32 * std::f32::consts::TAU / 8.0;
+                ring.push((cx + r * th.cos(), cy + r * th.sin()));
+            }
+            out.push(ring);
+        }
+        Diacritic::DiaeresisAcute => {
+            push_upper_mark(out, cx, bot_y, Diacritic::Diaeresis);
+            push_upper_mark(out, cx, bot_y - 0.105, Diacritic::Acute);
+        }
+        Diacritic::DiaeresisCaron => {
+            push_upper_mark(out, cx, bot_y, Diacritic::Diaeresis);
+            push_upper_mark(out, cx, bot_y - 0.105, Diacritic::Caron);
+        }
+        Diacritic::DiaeresisGrave => {
+            push_upper_mark(out, cx, bot_y, Diacritic::Diaeresis);
+            push_upper_mark(out, cx, bot_y - 0.105, Diacritic::Grave);
+        }
+        Diacritic::Cedilla => {}
+    }
+}
+
+fn attach_diacritic(base_char: char, base: &SvgGlyph, mark: Diacritic) -> SvgGlyph {
+    let mut polylines = base.polylines.clone();
+    if base_char == 'i' && polylines.len() >= 2 {
+        let stem_min_y = polylines
+            .iter()
+            .filter_map(|poly| {
+                let (mut l, mut t, mut r, mut b) = (
+                    f32::INFINITY,
+                    f32::INFINITY,
+                    f32::NEG_INFINITY,
+                    f32::NEG_INFINITY,
+                );
+                for &(x, y) in poly {
+                    l = l.min(x);
+                    t = t.min(y);
+                    r = r.max(x);
+                    b = b.max(y);
+                }
+                (b - t > 0.12 || r - l > 0.12).then_some(t)
+            })
+            .fold(f32::INFINITY, f32::min);
+        if stem_min_y.is_finite() {
+            polylines.retain(|poly| {
+                let (mut l, mut t, mut r, mut b) = (
+                    f32::INFINITY,
+                    f32::INFINITY,
+                    f32::NEG_INFINITY,
+                    f32::NEG_INFINITY,
+                );
+                for &(x, y) in poly {
+                    l = l.min(x);
+                    t = t.min(y);
+                    r = r.max(x);
+                    b = b.max(y);
+                }
+                let is_dot = b < stem_min_y - 0.05 && (r - l) <= 0.12 && (b - t) <= 0.12;
+                !is_dot
+            });
+        }
+    }
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    );
+    for &(x, y) in polylines.iter().flatten() {
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    if min_x.is_finite() && min_y.is_finite() {
+        let cx = 0.5 * (min_x + max_x);
+        if matches!(mark, Diacritic::Cedilla) {
+            let top = max_y + 0.01;
+            polylines.push(vec![
+                (cx + 0.01, top),
+                (cx + 0.04, top + 0.055),
+                (cx + 0.015, top + 0.12),
+                (cx - 0.055, top + 0.155),
+            ]);
+        } else {
+            push_upper_mark(&mut polylines, cx, min_y - 0.075, mark);
+        }
+    }
+    SvgGlyph {
+        advance_em: base.advance_em,
+        polylines,
+    }
+}
+
+fn fallback_punctuation(c: char) -> Option<SvgGlyph> {
+    let (advance_em, polylines) = match c {
+        '.' => (0.26, vec![vec![(0.12, -0.055), (0.12, 0.0)]]),
+        ',' => (
+            0.26,
+            vec![vec![(0.145, -0.045), (0.135, 0.035), (0.085, 0.135)]],
+        ),
+        ':' => (
+            0.26,
+            vec![
+                vec![(0.13, -0.43), (0.13, -0.375)],
+                vec![(0.13, -0.055), (0.13, 0.0)],
+            ],
+        ),
+        ';' => (
+            0.28,
+            vec![
+                vec![(0.145, -0.43), (0.145, -0.375)],
+                vec![(0.145, -0.045), (0.135, 0.035), (0.085, 0.135)],
+            ],
+        ),
+        '-' => (0.46, vec![vec![(0.08, -0.28), (0.38, -0.28)]]),
+        '_' => (0.52, vec![vec![(0.04, 0.09), (0.48, 0.09)]]),
+        '/' => (0.44, vec![vec![(0.38, -0.72), (0.08, 0.06)]]),
+        '\'' => (0.24, vec![vec![(0.13, -0.70), (0.11, -0.48)]]),
+        '"' => (
+            0.32,
+            vec![
+                vec![(0.105, -0.70), (0.09, -0.50)],
+                vec![(0.23, -0.70), (0.215, -0.50)],
+            ],
+        ),
+        '!' => (
+            0.28,
+            vec![
+                vec![(0.14, -0.70), (0.14, -0.19)],
+                vec![(0.14, -0.055), (0.14, 0.0)],
+            ],
+        ),
+        '?' => (
+            0.44,
+            vec![
+                vec![
+                    (0.08, -0.56),
+                    (0.12, -0.66),
+                    (0.22, -0.70),
+                    (0.33, -0.66),
+                    (0.37, -0.55),
+                    (0.33, -0.43),
+                    (0.22, -0.34),
+                    (0.20, -0.21),
+                ],
+                vec![(0.20, -0.055), (0.20, 0.0)],
+            ],
+        ),
+        _ => return None,
+    };
+    Some(SvgGlyph {
+        advance_em,
+        polylines,
+    })
 }
 
 struct PathScanner<'a> {

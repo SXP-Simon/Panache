@@ -92,6 +92,7 @@ where
     // Layer placement temporarily paints black. Retain the actual pen opacity.
     original_ink: &'a Parameters,
     join_scripts: bool,
+    is_single_line: bool,
     p: &'a Parameters,
     rng: ChaCha8Rng,
     cancel: &'a Cancellation,
@@ -203,7 +204,7 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>> Pages<'_,
             rhythm::apply(&mut units, self.p);
         }
         if glyph::flow::enabled(self.p) {
-            glyph::flow::place(&mut units, self.p);
+            glyph::flow::place_with_single_line(&mut units, self.p, self.is_single_line);
         }
         if self.p.optical_spacing != 0 {
             optical::apply(&mut units, self.p, self.canvas.width());
@@ -747,6 +748,7 @@ fn render_planes(
         paths: Lines::default(),
         original_ink: &r.params,
         join_scripts: fine_edit::join_scripts(&r.text, &r.params, edition),
+        is_single_line: r.fonts.is_single_line(),
         p,
         rng: ChaCha8Rng::seed_from_u64(p.seed),
         cancel,
@@ -941,13 +943,14 @@ fn render_planes(
                             is_grid_table: false,
                             is_native_diagram: false,
                             is_text: true,
-                            glyph: child_glyph,
                             rigid: circled
                                 || !c.is_ascii_alphanumeric()
                                 || glyphs.book.uses_single_line(c)
+                                || (glyphs.book.is_single_line() && child_glyph.native.is_some())
                                 || (fine_layout >= fine_edit::LayoutVersion::Fine19
                                     && p.math_writing_style == crate::MathWritingStyle::Loose
                                     && matches!(c, 'ξ' | 'ζ' | 'ν')),
+                            glyph: child_glyph,
                             align_to_rulings: false,
                             x: base_x + child_x,
                             dy,
@@ -975,15 +978,16 @@ fn render_planes(
                         is_grid_table: matches!(node, Node::Table(table) if table.kind == text::TableKind::Grid),
                         is_native_diagram: matches!(node, Node::Circuit(_) | Node::Diagram(_)),
                         is_text: unit.iter().all(|node| matches!(node, Node::Char(_))),
-                        glyph: g,
                         // The loose forms of these letters are drawn in one stroke.
                         // At small sizes the coverage mask may split that stroke
                         // into separate cores. Move the whole letter like a script.
                         rigid: compound || cell.is_some()
                             || matches!(unit, [Node::Char(c)] if glyphs.book.uses_single_line(*c))
+                            || (glyphs.book.is_single_line() && g.native.is_some())
                             || (fine_layout >= fine_edit::LayoutVersion::Fine19
                                 && p.math_writing_style == crate::MathWritingStyle::Loose
                                 && matches!(unit, [Node::Char('ξ' | 'ζ' | 'ν')])),
+                        glyph: g,
                         align_to_rulings: matches!(node, Node::Circuit(_) | Node::Diagram(_) | Node::Table(_))
                             && (p.background_ruled || p.underlined || p.paper_pattern.is_some()),
                         x: x.round() as i32,
@@ -1102,6 +1106,7 @@ mod ruled_tests {
                 paths: Lines::default(),
                 original_ink: &p,
                 join_scripts: false,
+                is_single_line: false,
                 p: &p,
                 rng: ChaCha8Rng::seed_from_u64(42),
                 cancel: &cancel,

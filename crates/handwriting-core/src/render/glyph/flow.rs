@@ -80,11 +80,20 @@ pub(in crate::render) fn movement(p: &Parameters) -> f64 {
     (f64::from(p.latin_flow) / 76.).min(1.)
 }
 
+#[cfg(test)]
 pub(in crate::render) fn place(line: &mut [LineUnit], p: &Parameters) {
+    place_with_single_line(line, p, false);
+}
+
+pub(in crate::render) fn place_with_single_line(
+    line: &mut [LineUnit],
+    p: &Parameters,
+    single_line_font: bool,
+) {
     let gain = f64::from(p.font_size.min(90.)) * movement(p);
     let kind = |n: &LineUnit| {
         n.letter
-            .filter(|c| !n.rigid && n.glyph.ink && c.is_ascii_alphanumeric())
+            .filter(|c| (!n.rigid || single_line_font) && n.glyph.ink && c.is_ascii_alphanumeric())
             .map(|c| c.is_ascii_digit())
     };
     let mut start = 0;
@@ -107,7 +116,10 @@ pub(in crate::render) fn place(line: &mut [LineUnit], p: &Parameters) {
                     position: i as u32,
                     ..first
                 };
-                if p.perturb_x_sigma != 0. || p.perturb_y_sigma != 0. || p.perturb_theta_sigma != 0.
+                if !word[i].rigid
+                    && (p.perturb_x_sigma != 0.
+                        || p.perturb_y_sigma != 0.
+                        || p.perturb_theta_sigma != 0.)
                 {
                     word[i].motion = Some(Gesture {
                         shared: None,

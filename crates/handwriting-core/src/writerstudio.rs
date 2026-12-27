@@ -395,26 +395,7 @@ fn sample_pressures(ink: &RgbaImage, scale: f64, project: &mut Project, pen_mm: 
             continue;
         }
         if stroke.kind == Kind::Native {
-            let is_closed = stroke.pts.first() == stroke.pts.last() && n >= 4;
-            let total: f64 = stroke
-                .pts
-                .windows(2)
-                .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
-                .sum();
-            let mut raw = Vec::with_capacity(n);
-            for i in 0..n {
-                let p: f64 = if is_closed || total < 1.5 {
-                    0.90
-                } else if i == 0 {
-                    0.78
-                } else if i + 1 == n {
-                    0.62
-                } else {
-                    0.95
-                };
-                raw.push((p * 255.0).round().clamp(64.0, 255.0) as u8);
-            }
-            stroke.pressure = raw;
+            stroke.pressure = native_stroke_pressure(&stroke.pts, stroke.closed);
             continue;
         }
         let mut raw = Vec::with_capacity(n);
@@ -1939,6 +1920,57 @@ impl Project {
         self.strokes = out;
         Ok(())
     }
+}
+
+fn native_stroke_pressure(pts: &[[f64; 2]], closed: bool) -> Vec<u8> {
+    let n = pts.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let to_u8 = |p: f64| (p * 255.0).round().clamp(64.0, 255.0) as u8;
+    if closed || (pts.first() == pts.last() && n >= 4) {
+        return vec![to_u8(0.90); n];
+    }
+    let mut cum = Vec::with_capacity(n);
+    cum.push(0.0_f64);
+    for w in pts.windows(2) {
+        let seg = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        cum.push(cum.last().copied().unwrap_or(0.0) + seg);
+    }
+    let total = *cum.last().unwrap_or(&0.0);
+    if n == 1 || total < 0.35 {
+        return vec![to_u8(0.86); n];
+    }
+    if n == 2 {
+        return if total < 1.5 {
+            vec![to_u8(0.90), to_u8(0.88)]
+        } else {
+            vec![to_u8(0.88), to_u8(0.82)]
+        };
+    }
+    let entry_mm = 1.2_f64.min(0.28 * total);
+    let exit_mm = 1.6_f64.min(0.34 * total);
+    let p_mid = if total < 1.5 {
+        0.88 + 0.07 * (total / 1.5)
+    } else {
+        0.95
+    };
+    let smooth = |t: f64| {
+        let u = t.clamp(0.0, 1.0);
+        u * u * (3.0 - 2.0 * u)
+    };
+    let mut raw = Vec::with_capacity(n);
+    for &s in &cum {
+        let p = if s < entry_mm && entry_mm > 1e-6 {
+            0.68 + (p_mid - 0.68) * smooth(s / entry_mm)
+        } else if total - s < exit_mm && exit_mm > 1e-6 {
+            0.58 + (p_mid - 0.58) * smooth((total - s) / exit_mm)
+        } else {
+            p_mid
+        };
+        raw.push(to_u8(p));
+    }
+    raw
 }
 
 // Recognize an axis-aligned rectangular closed loop (e.g. 汉字 `口` / `囗`)
