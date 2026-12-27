@@ -738,3 +738,137 @@ fn junction_anchored_na_folds_and_hooked_stems_follow_human_order() {
         "提画 reversed: {a:?} -> {b:?}; all={ti_paths}"
     );
 }
+
+#[test]
+fn semi_enclosed_radicals_follow_human_order_on_real_cjk_glyphs() {
+    use handwriting_core::writerstudio::Compensation::Off;
+    let cjk_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let cjk_bytes = std::fs::read(&cjk_path).expect("bundled CJK font");
+    let font = fontdue::Font::from_bytes(cjk_bytes, fontdue::FontSettings::default()).unwrap();
+
+    let render_char = |ch: char| -> RgbaImage {
+        let (metrics, bitmap) = font.rasterize(ch, 96.0);
+        let mut img = RgbaImage::new(140, 140);
+        let ox = ((140 - metrics.width as i32) / 2).max(0);
+        let oy = ((140 - metrics.height as i32) / 2).max(0);
+        for y in 0..metrics.height {
+            for x in 0..metrics.width {
+                let a = bitmap[y * metrics.width + x];
+                if a >= 96 {
+                    let px = (ox + x as i32) as u32;
+                    let py = (oy + y as i32) as u32;
+                    if px < 140 && py < 140 {
+                        img.put_pixel(px, py, Rgba([28, 40, 68, a]));
+                    }
+                }
+            }
+        }
+        img
+    };
+
+    let bbox = |s: &Value| -> (f64, f64, f64, f64) {
+        let pts = s["pts"].as_array().unwrap();
+        let (mut l, mut r, mut t, mut b) = (
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for p in pts {
+            let x = p[0].as_f64().unwrap();
+            let y_down = 14.0 - p[1].as_f64().unwrap();
+            l = l.min(x);
+            r = r.max(x);
+            t = t.min(y_down);
+            b = b.max(y_down);
+        }
+        (l, t, r, b)
+    };
+
+    // 远: enclosed `元` core must finish before the bottom sweeping `平捺` of `辶`.
+    let (_, yuan_far) = with_pen(&render_char('远'), 0.35, Off);
+    let far_arr = yuan_far.as_array().unwrap();
+    let (all_l, all_t, all_r, all_b) = far_arr.iter().map(bbox).fold(
+        (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ),
+        |a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)),
+    );
+    let far_w = all_r - all_l;
+    let far_h = all_b - all_t;
+    let sweep_idx = far_arr
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| {
+            let (l, t, r, b) = bbox(s);
+            (r - l) >= 0.58 * far_w
+                && b >= all_t + 0.78 * far_h
+                && l <= all_l + 0.34 * far_w
+                && t >= all_t + 0.58 * far_h
+        })
+        .max_by(|a, b| {
+            let ba = bbox(a.1);
+            let bb = bbox(b.1);
+            (ba.2 - ba.0).total_cmp(&(bb.2 - bb.0))
+        })
+        .map(|(i, _)| i)
+        .unwrap_or_else(|| panic!("expected bottom sweep stroke in 远, got {yuan_far}"));
+    let core_max_idx = far_arr
+        .iter()
+        .enumerate()
+        .filter(|(i, s)| {
+            let (l, _t, _r, b) = bbox(s);
+            *i != sweep_idx && l >= all_l + 0.25 * far_w && b <= all_t + 0.80 * far_h
+        })
+        .map(|(i, _)| i)
+        .max()
+        .unwrap_or_else(|| panic!("expected inner 元 strokes in 远, got {yuan_far}"));
+    assert!(
+        sweep_idx > core_max_idx,
+        "远: bottom sweep idx {sweep_idx} must come after inner core max idx {core_max_idx}; all={yuan_far}"
+    );
+
+    // 原: outer `厂` frame strokes must precede the enclosed `白`/`小` core.
+    let (_, yuan_orig) = with_pen(&render_char('原'), 0.35, Off);
+    let orig_arr = yuan_orig.as_array().unwrap();
+    let (ol, ot, or, ob) = orig_arr.iter().map(bbox).fold(
+        (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ),
+        |a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)),
+    );
+    let orig_w = or - ol;
+    let orig_h = ob - ot;
+    let outer_max_idx = orig_arr
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| {
+            let (l, _t, r, b) = bbox(s);
+            ((r - l) >= 0.55 * orig_w && b <= ot + 0.36 * orig_h)
+                || (l <= ol + 0.24 * orig_w && r <= ol + 0.38 * orig_w && (b - _t) >= 0.48 * orig_h)
+        })
+        .map(|(i, _)| i)
+        .max()
+        .unwrap_or_else(|| panic!("expected outer 厂 strokes in 原, got {yuan_orig}"));
+    let inner_min_idx = orig_arr
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| {
+            let (l, t, _r, _b) = bbox(s);
+            l >= ol + 0.28 * orig_w && t >= ot + 0.22 * orig_h
+        })
+        .map(|(i, _)| i)
+        .min()
+        .unwrap_or_else(|| panic!("expected inner core strokes in 原, got {yuan_orig}"));
+    assert!(
+        outer_max_idx < inner_min_idx,
+        "原: outer 厂 max idx {outer_max_idx} must precede inner core min idx {inner_min_idx}; all={yuan_orig}"
+    );
+}
