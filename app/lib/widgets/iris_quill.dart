@@ -31,6 +31,7 @@ class _QuillPainter extends CustomPainter {
     final ink = colors.tertiary;
     final paper = Color.lerp(const Color(0xfff3ead6), colors.secondary, .09)!;
     final fold = Color.lerp(paper, ink, .38)!;
+    final brush = Paint();
     final pen = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.15
@@ -39,118 +40,183 @@ class _QuillPainter extends CustomPainter {
     void line(Path path, Color color) =>
         canvas.drawPath(path, pen..color = color);
     void shape(Path path, Color fill, Color edge) {
-      canvas.drawPath(path, Paint()..color = fill);
+      canvas.drawPath(path, brush..color = fill);
       line(path, edge);
     }
 
     canvas.save();
     canvas.scale(size.width / 224, size.height / 208);
-    // The stems meet the inkwell; the flower uses the same engraved petals
-    // as the masthead, with the primary ink on the bloom.
-    line(
-      Path()
-        ..moveTo(65, 153)
-        ..cubicTo(65, 122, 43, 118, 42, 98),
-      colors.secondary,
-    );
-    canvas.save();
-    canvas.translate(17, 5);
-    AtelierIris(palette: colors).paint(canvas, const Size(114, 114));
-    canvas.restore();
 
-    // A folded right edge gives the sheet a silhouette even on a pale surface.
+    // A loose sheet with one curled edge.
     shape(
       Path()
-        ..moveTo(53, 154)
-        ..cubicTo(90, 144, 134, 158, 170, 141)
-        ..quadraticBezierTo(183, 136, 193, 143)
-        ..quadraticBezierTo(201, 152, 192, 158)
-        ..lineTo(174, 161)
-        ..cubicTo(164, 177, 168, 191, 142, 195)
-        ..cubicTo(114, 200, 92, 180, 55, 185)
+        ..moveTo(81, 144)
+        ..cubicTo(111, 138, 134, 151, 170, 137)
+        ..quadraticBezierTo(185, 132, 193, 141)
+        ..quadraticBezierTo(201, 151, 192, 157)
+        ..lineTo(175, 160)
+        ..cubicTo(168, 176, 168, 189, 142, 194)
+        ..cubicTo(117, 199, 92, 182, 65, 185)
+        ..quadraticBezierTo(76, 163, 81, 144)
         ..close(),
       paper,
       ink,
     );
     shape(
       Path()
-        ..moveTo(174, 161)
-        ..quadraticBezierTo(182, 138, 193, 143)
-        ..quadraticBezierTo(181, 147, 192, 158)
+        ..moveTo(175, 160)
+        ..quadraticBezierTo(183, 135, 193, 141)
+        ..quadraticBezierTo(181, 146, 192, 157)
         ..close(),
       fold,
       ink,
     );
-    for (int i = 0; i < 3; i++) {
-      final y = 163.0 + i * 6;
+    const tip = Offset(119, 159);
+    const ends = [tip, Offset(154, 166), Offset(140, 173)];
+    for (var i = 0; i < ends.length; i++) {
+      final end = ends[i];
+      final y = end.dy - 3;
       line(
         Path()
-          ..moveTo(87, y)
-          ..cubicTo(103, y - 2, 116, y + 5, 139 - i * 6, y + 1),
+          ..moveTo(92 - i * 2, y)
+          ..cubicTo(104, y - 1, end.dx - 12, y + 5, end.dx, end.dy),
         ink.withValues(alpha: .52),
       );
     }
 
-    // Long asymmetrical vanes and two notches form the feather. Their shared
-    // curved shaft continues beyond the vane into the ink bottle.
-    final featherInk = Color.lerp(colors.secondary, colors.primary, .32)!;
-    final vane = Path()
-      ..moveTo(78, 125)
-      ..cubicTo(84, 102, 98, 84, 120, 73)
-      ..lineTo(115, 81)
-      ..cubicTo(140, 60, 169, 59, 199, 34)
-      ..cubicTo(193, 55, 178, 73, 155, 87)
-      ..lineTo(162, 85)
-      ..cubicTo(139, 105, 108, 104, 78, 125)
-      ..close();
-    shape(vane, Color.lerp(paper, featherInk, .23)!, featherInk);
-    line(
-      Path()
-        ..moveTo(61, 153)
-        ..cubicTo(82, 115, 106, 99, 140, 83)
-        ..quadraticBezierTo(174, 66, 197, 37),
-      featherInk,
-    );
-    final barbs = Path()
-      ..moveTo(94, 111)
-      ..quadraticBezierTo(97, 100, 104, 90)
-      ..moveTo(111, 99)
-      ..quadraticBezierTo(120, 87, 130, 78)
-      ..moveTo(132, 87)
-      ..quadraticBezierTo(145, 75, 155, 70)
-      ..moveTo(103, 105)
-      ..quadraticBezierTo(120, 105, 135, 97)
-      ..moveTo(126, 90)
-      ..quadraticBezierTo(143, 89, 156, 81);
-    line(barbs, featherInk.withValues(alpha: .62));
-
-    final bottle = Path()
-      ..moveTo(50, 148)
-      ..lineTo(68, 148)
-      ..lineTo(68, 155)
-      ..cubicTo(68, 160, 81, 162, 80, 169)
-      ..lineTo(77, 179)
-      ..quadraticBezierTo(61, 186, 41, 179)
-      ..lineTo(39, 169)
-      ..cubicTo(38, 162, 50, 161, 50, 155)
-      ..close();
+    // A round vase with the near rim drawn over the stems.
     shape(
-      bottle,
+      Path()
+        ..moveTo(34, 123)
+        ..cubicTo(39, 137, 12, 149, 25, 171)
+        ..cubicTo(30, 182, 59, 182, 64, 171)
+        ..cubicTo(77, 149, 50, 137, 55, 123)
+        ..close(),
       Color.lerp(colors.surfaceContainerLow, colors.primary, .55)!,
       ink,
     );
-    canvas.drawOval(const Rect.fromLTWH(49, 145, 20, 6), Paint()..color = ink);
+    line(
+      Path()
+        ..moveTo(28, 157)
+        ..quadraticBezierTo(28, 151, 34, 145)
+        ..moveTo(34, 172)
+        ..quadraticBezierTo(42, 176, 51, 173),
+      paper.withValues(alpha: .7),
+    );
+    canvas.drawOval(const Rect.fromLTWH(32.5, 120, 24, 6), brush..color = ink);
     canvas.drawOval(
-      const Rect.fromLTWH(52, 146.5, 14, 2.4),
-      Paint()..color = colors.surfaceContainerLow,
+      const Rect.fromLTWH(35, 121.5, 19, 3),
+      brush..color = colors.surfaceContainerLow,
+    );
+
+    // Reuse the masthead petals with a stem and leaves that fit the vase.
+    Color leaf(double amount) =>
+        Color.lerp(colors.surfaceContainerLow, colors.secondary, amount)!;
+    shape(
+      Path()
+        ..moveTo(43, 124)
+        ..cubicTo(45, 97, 69, 84, 68, 52)
+        ..cubicTo(75, 83, 49, 102, 46, 124)
+        ..close(),
+      leaf(.4),
+      ink,
+    );
+    shape(
+      Path()
+        ..moveTo(44, 124)
+        ..cubicTo(23, 110, 34, 82, 17, 59)
+        ..cubicTo(42, 76, 41, 99, 44, 124)
+        ..close(),
+      leaf(.54),
+      ink,
+    );
+    shape(
+      Path()
+        ..moveTo(46, 124)
+        ..cubicTo(71, 106, 78, 84, 113, 77)
+        ..cubicTo(89, 90, 88, 114, 46, 124)
+        ..close(),
+      leaf(.28),
+      ink,
     );
     line(
       Path()
-        ..moveTo(46, 167)
-        ..quadraticBezierTo(51, 165, 54, 161)
-        ..moveTo(46, 176)
-        ..quadraticBezierTo(56, 180, 67, 178),
-      paper.withValues(alpha: .7),
+        ..moveTo(44, 122)
+        ..quadraticBezierTo(33, 95, 31, 84)
+        ..moveTo(50, 122)
+        ..quadraticBezierTo(75, 110, 91, 93),
+      ink,
+    );
+    canvas.save();
+    canvas.translate(13, 7);
+    AtelierIris(
+      palette: colors,
+      bloomOnly: true,
+    ).paint(canvas, const Size(106, 106));
+    canvas.restore();
+    line(
+      Path()
+        ..moveTo(33, 123)
+        ..cubicTo(34, 127, 55, 127, 56, 123),
+      ink,
+    );
+
+    // The quill rests at the end of the first line.
+    final featherInk = Color.lerp(colors.secondary, colors.primary, .32)!;
+    shape(
+      Path()
+        ..moveTo(tip.dx, tip.dy)
+        ..lineTo(121, 151)
+        ..quadraticBezierTo(126, 134, 136, 120)
+        ..cubicTo(135, 109, 141, 98, 151, 90)
+        ..quadraticBezierTo(148, 95, 148, 99)
+        ..cubicTo(153, 78, 189, 70, 200, 30)
+        ..cubicTo(202, 50, 196, 65, 176, 81)
+        ..quadraticBezierTo(182, 79, 188, 74)
+        ..cubicTo(180, 90, 159, 97, 147, 111)
+        ..quadraticBezierTo(151, 109, 155, 105)
+        ..quadraticBezierTo(151, 113, 139, 122)
+        ..quadraticBezierTo(129, 136, 124, 152)
+        ..close(),
+      Colors.white,
+      featherInk,
+    );
+
+    // Fixed pearl shadows leave the vane white in every palette.
+    canvas.drawPath(
+      Path()
+        ..moveTo(137, 122)
+        ..cubicTo(155, 90, 192, 73, 199, 40)
+        ..cubicTo(197, 59, 188, 70, 169, 85)
+        ..quadraticBezierTo(175, 84, 183, 79)
+        ..cubicTo(174, 90, 149, 100, 137, 122)
+        ..moveTo(141, 113)
+        ..quadraticBezierTo(140, 108, 145, 101)
+        ..quadraticBezierTo(142, 109, 141, 113)
+        ..moveTo(154, 94)
+        ..quadraticBezierTo(156, 86, 172, 76)
+        ..quadraticBezierTo(160, 86, 154, 94)
+        ..close(),
+      brush..color = const Color(0xffd4dce7),
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(129, 137)
+        ..cubicTo(145, 94, 187, 77, 199, 40)
+        ..cubicTo(189, 78, 146, 97, 129, 137)
+        ..close(),
+      brush..color = const Color(0xffa4afbe),
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(153, 100)
+        ..quadraticBezierTo(169, 88, 180, 83)
+        ..quadraticBezierTo(171, 90, 153, 100)
+        ..moveTo(170, 83)
+        ..quadraticBezierTo(191, 65, 198, 47)
+        ..quadraticBezierTo(194, 65, 170, 83)
+        ..close(),
+      brush..color = Colors.white,
     );
     canvas.restore();
   }
