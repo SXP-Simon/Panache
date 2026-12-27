@@ -671,6 +671,50 @@ fn open_ports_meet_every_lead_without_pixel_staircases() {
 }
 
 #[test]
+fn thinned_han_strokes_survive_next_to_dark_letters_digits_and_wires() {
+    let font = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/李国夫手写体.ttf");
+    let mut r = request(&format!("春风落纸\nLab 0123\n{WIRE}"), false);
+    r.fonts = FontBook::new(&std::fs::read(font).unwrap(), &[]).unwrap();
+    r.params.font_size = 36.;
+    r.params.latin_flow = 60;
+    r.params.line_spacing_sigma = 0.;
+    let lengths = |page: &Value| {
+        // Row one is on the 188 px baseline, row two on the 268 px baseline.
+        let mut rows = [0.; 2];
+        for stroke in strokes(page) {
+            let points = stroke["pts"].as_array().unwrap();
+            let row = usize::from(points[0][1].as_f64().unwrap() < 168.);
+            for pair in points.windows(2) {
+                let delta = |i: usize| pair[0][i].as_f64().unwrap() - pair[1][i].as_f64().unwrap();
+                rows[row] += delta(0).hypot(delta(1));
+            }
+        }
+        rows
+    };
+    for fine in [false, true] {
+        r.params.fine_edit = fine;
+        for mode in [Mode::Hybrid, Mode::Centerline] {
+            r.params.han_thickness = 0.;
+            let normal = project(&r, opts(mode));
+            r.params.han_thickness = -2.;
+            let thin = project(&r, opts(mode));
+            let [han, other] = lengths(&normal);
+            let [thin_han, unchanged] = lengths(&thin);
+            assert!(
+                han > 0. && thin_han > han * 0.85,
+                "{mode:?}, fine={fine}: Han stroke length changed from {han} to {thin_han} mm"
+            );
+            assert!(
+                (other - unchanged).abs() < 1e-6,
+                "{mode:?}, fine={fine}: unrelated strokes changed from {other} to {unchanged} mm"
+            );
+            assert_eq!(native(&thin), native(&normal));
+        }
+    }
+}
+
+#[test]
 fn independently_thinned_letters_and_digits_survive_beside_a_darker_row() {
     let length = |p: &Value| {
         p["metadata"]["panache"]["pages"][0]["pen_down_mm"]

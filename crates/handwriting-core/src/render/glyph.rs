@@ -285,6 +285,9 @@ impl<'a> Glyphs<'a> {
         } else {
             return 0;
         };
+        self.record_stroke_offset(offset)
+    }
+    fn record_stroke_offset(&mut self, offset: f64) -> i8 {
         let offset = (offset * 10.).round() as i8;
         self.thinnest_script = self.thinnest_script.min(offset);
         offset
@@ -525,7 +528,9 @@ impl<'a> Glyphs<'a> {
             && self.han_thickness != 0.
             && han::is_han_letter(*c)
         {
-            offset = (self.han_thickness * 10.).round() as i8;
+            // Shape the mask after line fitting, but account for faint strokes
+            // on the page that receives this unit, including cached glyphs.
+            offset = self.record_stroke_offset(self.han_thickness);
             let (pixels, latin) = self.glyph_size(*c, size);
             self.glyph_at_size(*c, pixels, latin, 0)?
         } else {

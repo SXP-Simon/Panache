@@ -320,9 +320,13 @@ mod tests {
     #[test]
     fn only_the_pages_that_use_thinned_glyphs_get_the_hint() {
         let r = crate::RenderRequest {
-            text: "9\n---\nA\n---\n9".into(),
+            text: "9\n---\n春春\n---\nA\n---\n9".into(),
             fonts: crate::FontBook::new(
-                include_bytes!("../../assets/latin/Handlee-Regular.ttf"),
+                &std::fs::read(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../assets/font_assets/李国夫手写体.ttf"),
+                )
+                .unwrap(),
                 &[],
             )
             .unwrap(),
@@ -330,6 +334,7 @@ mod tests {
                 width: Some(740),
                 height: Some(1050),
                 digit_thickness: -2.,
+                han_thickness: -0.6,
                 font_size_sigma: 0.,
                 strikethrough_probability: 0.,
                 preview: false,
@@ -339,12 +344,12 @@ mod tests {
             background: None,
             extra_backgrounds: vec![],
         };
-        for start in [0, 1] {
+        for start in [0, 1, 2] {
             let mut hints = Vec::new();
             crate::render::render_with_paths(
                 &r,
                 &crate::Cancellation::default(),
-                start..3,
+                start..4,
                 None,
                 true,
                 Some(crate::writerstudio::Mode::Centerline),
@@ -354,7 +359,7 @@ mod tests {
                 },
             )
             .unwrap();
-            assert_eq!(hints, [-20, 0, -20][start..]);
+            assert_eq!(hints, [-20, -6, 0, -20][start..]);
         }
     }
 
