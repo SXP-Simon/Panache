@@ -1,6 +1,6 @@
 //! WriterStudio's document exporter uses reading order. It merges nearby
 //! endpoints within one object, then visits the resulting chains in file order.
-use super::{Project, Stroke};
+use super::{Kind, Project, Stroke};
 use crate::{Cancellation, Result};
 use std::collections::HashMap;
 
@@ -131,14 +131,92 @@ struct CharCell {
     batches: Vec<BatchBox>,
 }
 
+fn mark_canonical(slices: &[&[BatchBox]], strokes: &[Stroke], flag: &mut bool) {
+    if !*flag
+        && slices
+            .iter()
+            .flat_map(|s| s.iter())
+            .flat_map(|b| &b.indices)
+            .any(|&i| strokes[i].kind == Kind::Centerline)
+    {
+        *flag = true;
+    }
+}
+
+fn find_symmetric_middle(
+    slice: &[BatchBox],
+    c_left: f64,
+    c_top: f64,
+    cw: f64,
+    ch: f64,
+) -> Option<(usize, Vec<usize>, Vec<usize>)> {
+    let mut m_candidates = slice.iter().enumerate().filter(|(_, m)| {
+        let mcx = 0.5 * (m.left + m.right);
+        m.h() >= 0.68 * ch
+            && m.w() <= 0.36 * cw
+            && m.top <= c_top + 0.22 * ch
+            && (c_left + 0.34 * cw..=c_left + 0.66 * cw).contains(&mcx)
+    });
+    let (Some((m_idx, _)), None) = (m_candidates.next(), m_candidates.next()) else {
+        return None;
+    };
+    let m_left = slice[m_idx].left;
+    let m_right = slice[m_idx].right;
+    let m_top = slice[m_idx].top;
+    let mut left_wing = Vec::new();
+    let mut right_wing = Vec::new();
+    for (i, b) in slice.iter().enumerate() {
+        if i == m_idx {
+            continue;
+        }
+        if b.top < m_top + 0.08 * ch || b.h() > 0.78 * ch {
+            return None;
+        }
+        if b.right <= m_left + 0.14 * cw {
+            left_wing.push(i);
+        } else if b.left >= m_right - 0.14 * cw {
+            right_wing.push(i);
+        } else {
+            return None;
+        }
+    }
+    if !left_wing.is_empty()
+        && !right_wing.is_empty()
+        && left_wing.len() <= 2
+        && right_wing.len() <= 2
+    {
+        Some((m_idx, left_wing, right_wing))
+    } else {
+        None
+    }
+}
+
 fn emit_cell_order(
     cell: Vec<BatchBox>,
     strokes: &[Stroke],
     height_mm: f64,
     cursor: &mut Point,
     order: &mut Vec<usize>,
+    cell_canonical: &mut bool,
 ) {
-    emit_cell_recursive(cell, strokes, height_mm, cursor, order, 0);
+    emit_cell_recursive(cell, strokes, height_mm, cursor, order, 0, cell_canonical);
+}
+
+fn stroke_box_down(s: &Stroke, height_mm: f64) -> (f64, f64, f64, f64) {
+    let (mut l, mut t, mut r, mut b) = (
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for &[x, y] in &s.pts {
+        let yd = height_mm - y;
+        l = l.min(x);
+        r = r.max(x);
+        t = t.min(yd);
+        b = b.max(yd);
+    }
+    (l, t, r, b)
 }
 
 fn emit_cell_recursive(
@@ -148,6 +226,7 @@ fn emit_cell_recursive(
     cursor: &mut Point,
     order: &mut Vec<usize>,
     depth: usize,
+    cell_canonical: &mut bool,
 ) {
     if depth < 4 && cell.len() >= 3 {
         let mut c_left = f64::INFINITY;
@@ -162,6 +241,438 @@ fn emit_cell_recursive(
         }
         let cw = (c_right - c_left).max(0.0);
         let ch = (c_bottom - c_top).max(0.0);
+        let is_tiny_foot = |b: &BatchBox| b.w() <= 0.16 * cw && b.h() <= 0.16 * ch;
+        let is_upper_foot = |b: &BatchBox| {
+            is_tiny_foot(b)
+                && b.bottom <= c_top + 0.20 * ch
+                && (b.right <= c_left + 0.20 * cw || b.left >= c_right - 0.20 * cw)
+        };
+        let is_lower_foot = |b: &BatchBox| {
+            is_tiny_foot(b)
+                && b.top >= c_bottom - 0.20 * ch
+                && (b.right <= c_left + 0.20 * cw || b.left >= c_right - 0.20 * cw)
+        };
+
+        // 0. Symmetric middle-first (`小`/`少`/`水`/`办`): center vertical/hooked stem
+        // precedes left and right wings (plus optional bottom-wide sweep in `少`).
+        // Must run before Left-Right radical splitting.
+        if cw >= 2.0 && ch >= 2.0 {
+            if let Some((m_idx, left_wing, right_wing)) =
+                find_symmetric_middle(&cell, c_left, c_top, cw, ch)
+            {
+                mark_canonical(&[&cell], strokes, cell_canonical);
+                let mut slots: Vec<Option<BatchBox>> = cell.into_iter().map(Some).collect();
+                let mid_box = slots[m_idx].take().unwrap();
+                let lw: Vec<BatchBox> = left_wing
+                    .into_iter()
+                    .map(|i| slots[i].take().unwrap())
+                    .collect();
+                let rw: Vec<BatchBox> = right_wing
+                    .into_iter()
+                    .map(|i| slots[i].take().unwrap())
+                    .collect();
+                emit_cell_flat(vec![mid_box], strokes, cursor, order);
+                emit_cell_recursive(
+                    lw,
+                    strokes,
+                    height_mm,
+                    cursor,
+                    order,
+                    depth + 1,
+                    cell_canonical,
+                );
+                emit_cell_recursive(
+                    rw,
+                    strokes,
+                    height_mm,
+                    cursor,
+                    order,
+                    depth + 1,
+                    cell_canonical,
+                );
+                return;
+            }
+            if cell.len() >= 4 {
+                let mut sweeps = cell.iter().enumerate().filter(|(_, b)| {
+                    b.w() >= 0.65 * cw
+                        && b.top >= c_top + 0.46 * ch
+                        && b.bottom >= c_top + 0.88 * ch
+                });
+                if let (Some((s_idx, _)), None) = (sweeps.next(), sweeps.next()) {
+                    let sweep_top = cell[s_idx].top;
+                    let upper_indices: Vec<usize> =
+                        (0..cell.len()).filter(|&i| i != s_idx).collect();
+                    let upper: Vec<BatchBox> = upper_indices
+                        .iter()
+                        .map(|&i| BatchBox {
+                            left: cell[i].left,
+                            top: cell[i].top,
+                            right: cell[i].right,
+                            bottom: cell[i].bottom,
+                            indices: cell[i].indices.clone(),
+                        })
+                        .collect();
+                    let (mut ul, mut ut, mut ur, mut ub) = (
+                        f64::INFINITY,
+                        f64::INFINITY,
+                        f64::NEG_INFINITY,
+                        f64::NEG_INFINITY,
+                    );
+                    for b in &upper {
+                        ul = ul.min(b.left);
+                        ut = ut.min(b.top);
+                        ur = ur.max(b.right);
+                        ub = ub.max(b.bottom);
+                    }
+                    let (uw, uh) = ((ur - ul).max(0.0), (ub - ut).max(0.0));
+                    if uw >= 1.5
+                        && uh >= 1.5
+                        && let Some((m_idx, left_wing, right_wing)) =
+                            find_symmetric_middle(&upper, ul, ut, uw, uh)
+                        && upper[m_idx].bottom <= sweep_top + 0.18 * ch
+                    {
+                        mark_canonical(&[&cell], strokes, cell_canonical);
+                        let mut slots: Vec<Option<BatchBox>> = cell.into_iter().map(Some).collect();
+                        let sweep_box = slots[s_idx].take().unwrap();
+                        let mid_box = slots[upper_indices[m_idx]].take().unwrap();
+                        let lw: Vec<BatchBox> = left_wing
+                            .into_iter()
+                            .map(|i| slots[upper_indices[i]].take().unwrap())
+                            .collect();
+                        let rw: Vec<BatchBox> = right_wing
+                            .into_iter()
+                            .map(|i| slots[upper_indices[i]].take().unwrap())
+                            .collect();
+                        emit_cell_flat(vec![mid_box], strokes, cursor, order);
+                        emit_cell_recursive(
+                            lw,
+                            strokes,
+                            height_mm,
+                            cursor,
+                            order,
+                            depth + 1,
+                            cell_canonical,
+                        );
+                        emit_cell_recursive(
+                            rw,
+                            strokes,
+                            height_mm,
+                            cursor,
+                            order,
+                            depth + 1,
+                            cell_canonical,
+                        );
+                        emit_cell_flat(vec![sweep_box], strokes, cursor, order);
+                        return;
+                    }
+                }
+            }
+        }
+
+        // 0b. Full enclosure `囗` (`回`/`国`/`围`/`圆`): outer open frame -> inner core -> bottom seal last.
+        if cw >= 2.0 && ch >= 2.0 {
+            let is_wei_inner = |b: &BatchBox| {
+                b.left >= c_left + 0.06 * cw
+                    && b.right <= c_right - 0.06 * cw
+                    && b.top >= c_top + 0.06 * ch
+                    && b.bottom <= c_bottom - 0.05 * ch
+                    && b.w() <= 0.82 * cw
+                    && b.h() <= 0.84 * ch
+            };
+            // Form A: outer frame containing the bottom seal merged with at least one wall
+            // (partitioning out the bottom seal and tiny lower corner feet even if Rule K2
+            // emitted `bottom_seal` ahead of `top_right`, or if `┐` sits in its own batch).
+            let form_a = cell.iter().enumerate().find_map(|(pos, fb)| {
+                if fb.w() < 0.72 * cw || fb.h() < 0.72 * ch || fb.indices.len() < 2 {
+                    return None;
+                }
+                let is_fb_seal = |idx: usize| {
+                    let (sl, st, sr, sb) = stroke_box_down(&strokes[idx], height_mm);
+                    sr - sl >= 0.55 * cw && sb - st <= 0.25 * ch && st >= c_top + 0.72 * ch
+                };
+                let is_fb_lower_foot = |idx: usize| {
+                    let (sl, st, sr, sb) = stroke_box_down(&strokes[idx], height_mm);
+                    sr - sl <= 0.16 * cw && sb - st <= 0.16 * ch && st >= c_bottom - 0.20 * ch
+                };
+                let mut open_idx = Vec::new();
+                let mut seal_idx = Vec::new();
+                let mut saw_seal = false;
+                for &idx in &fb.indices {
+                    if is_fb_seal(idx) {
+                        saw_seal = true;
+                        seal_idx.push(idx);
+                    } else if is_fb_lower_foot(idx) {
+                        seal_idx.push(idx);
+                    } else {
+                        open_idx.push(idx);
+                    }
+                }
+                (saw_seal && !open_idx.is_empty()).then_some((pos, open_idx, seal_idx))
+            });
+            if let Some((fb_pos, open_idx, seal_idx)) = form_a {
+                let is_outer_wall = |b: &BatchBox| {
+                    let is_left = b.left <= c_left + 0.18 * cw
+                        && b.right <= c_left + 0.30 * cw
+                        && b.h() >= 0.35 * ch;
+                    let is_tr = b.right >= c_right - 0.18 * cw
+                        && b.top <= c_top + 0.22 * ch
+                        && b.h() >= 0.45 * ch
+                        && b.w() >= 0.50 * cw;
+                    let is_top = b.w() >= 0.55 * cw && b.bottom <= c_top + 0.26 * ch;
+                    let is_right_wall =
+                        b.left >= c_right - 0.18 * cw && b.w() <= 0.20 * cw && b.h() >= 0.20 * ch;
+                    is_left || is_tr || is_top || is_right_wall
+                };
+                let mut open_extra = Vec::new();
+                let mut seal_feet = Vec::new();
+                let mut inner_a = Vec::new();
+                let mut inner_ok = true;
+                for (i, b) in cell.iter().enumerate() {
+                    if i == fb_pos {
+                        continue;
+                    }
+                    if is_upper_foot(b) || is_outer_wall(b) {
+                        open_extra.push(i);
+                    } else if is_lower_foot(b) {
+                        seal_feet.push(i);
+                    } else if is_wei_inner(b) {
+                        inner_a.push(i);
+                    } else {
+                        inner_ok = false;
+                        break;
+                    }
+                }
+                if inner_ok && !inner_a.is_empty() {
+                    let width_bound = c_right.max(1.0);
+                    let open_box = BatchBox::from_group(open_idx, strokes, width_bound, height_mm);
+                    let (mut ol, mut ot, mut or, mut ob) =
+                        (open_box.left, open_box.top, open_box.right, open_box.bottom);
+                    for &i in &open_extra {
+                        ol = ol.min(cell[i].left);
+                        ot = ot.min(cell[i].top);
+                        or = or.max(cell[i].right);
+                        ob = ob.max(cell[i].bottom);
+                    }
+                    if (or - ol) >= 0.65 * cw && (ob - ot) >= 0.65 * ch {
+                        mark_canonical(&[&cell], strokes, cell_canonical);
+                        let mut slots: Vec<Option<BatchBox>> = cell.into_iter().map(Some).collect();
+                        let _ = slots[fb_pos].take();
+                        let seal_box =
+                            BatchBox::from_group(seal_idx, strokes, width_bound, height_mm);
+                        let mut open_batch = vec![open_box];
+                        open_batch.extend(open_extra.into_iter().map(|i| slots[i].take().unwrap()));
+                        let inner_batch: Vec<BatchBox> = inner_a
+                            .into_iter()
+                            .map(|i| slots[i].take().unwrap())
+                            .collect();
+                        let mut seal_batch = vec![seal_box];
+                        seal_batch.extend(seal_feet.into_iter().map(|i| slots[i].take().unwrap()));
+                        // Emit the open frame (`left_vert -> top_right`) first without
+                        // reordering its internal human sequence.
+                        *cursor = *strokes[*open_batch[0].indices.last().unwrap()]
+                            .pts
+                            .last()
+                            .unwrap();
+                        order.extend(open_batch[0].indices.iter().copied());
+                        if open_batch.len() > 1 {
+                            let extra_walls = open_batch.split_off(1);
+                            emit_cell_flat(extra_walls, strokes, cursor, order);
+                        }
+                        emit_cell_recursive(
+                            inner_batch,
+                            strokes,
+                            height_mm,
+                            cursor,
+                            order,
+                            depth + 1,
+                            cell_canonical,
+                        );
+                        emit_cell_flat(seal_batch, strokes, cursor, order);
+                        return;
+                    }
+                }
+            }
+            // Form B: outer walls separated into distinct batches (e.g. Kai footed corners in `国`).
+            let mut outer_left = Vec::new();
+            let mut outer_tr = Vec::new();
+            let mut outer_seal = Vec::new();
+            let mut inner = Vec::new();
+            let mut has_left = false;
+            let mut has_tr = false;
+            let mut has_top = false;
+            let mut has_right_wall = false;
+            let mut has_seal = false;
+            for b in cell {
+                let is_seal =
+                    b.w() >= 0.58 * cw && b.top >= c_top + 0.72 * ch && b.h() <= 0.25 * ch;
+                let is_left = b.left <= c_left + 0.18 * cw
+                    && b.right <= c_left + 0.30 * cw
+                    && b.h() >= 0.35 * ch;
+                let is_tr = b.right >= c_right - 0.18 * cw
+                    && b.top <= c_top + 0.22 * ch
+                    && b.h() >= 0.45 * ch
+                    && b.w() >= 0.50 * cw;
+                let is_top = b.w() >= 0.55 * cw && b.bottom <= c_top + 0.26 * ch;
+                let is_right_wall =
+                    b.left >= c_right - 0.18 * cw && b.w() <= 0.20 * cw && b.h() >= 0.20 * ch;
+                if is_seal {
+                    has_seal = true;
+                    outer_seal.push(b);
+                } else if is_left {
+                    has_left = true;
+                    outer_left.push(b);
+                } else if is_tr {
+                    has_tr = true;
+                    outer_tr.push(b);
+                } else if is_top {
+                    has_top = true;
+                    outer_tr.push(b);
+                } else if is_right_wall {
+                    has_right_wall = true;
+                    outer_tr.push(b);
+                } else if is_upper_foot(&b) {
+                    if b.right <= c_left + 0.20 * cw {
+                        outer_left.push(b);
+                    } else {
+                        outer_tr.push(b);
+                    }
+                } else if is_lower_foot(&b) {
+                    outer_seal.push(b);
+                } else {
+                    inner.push(b);
+                }
+            }
+            if has_left
+                && (has_tr || (has_top && has_right_wall))
+                && has_seal
+                && !inner.is_empty()
+                && inner.iter().all(is_wei_inner)
+            {
+                mark_canonical(
+                    &[&outer_left, &outer_tr, &inner, &outer_seal],
+                    strokes,
+                    cell_canonical,
+                );
+                emit_cell_flat(outer_left, strokes, cursor, order);
+                emit_cell_flat(outer_tr, strokes, cursor, order);
+                emit_cell_recursive(
+                    inner,
+                    strokes,
+                    height_mm,
+                    cursor,
+                    order,
+                    depth + 1,
+                    cell_canonical,
+                );
+                emit_cell_flat(outer_seal, strokes, cursor, order);
+                return;
+            }
+            outer_left.extend(outer_tr);
+            outer_left.extend(inner);
+            outer_left.extend(outer_seal);
+            cell = outer_left;
+        }
+
+        // 0c. Lower three-sided enclosure `凵` (`凶`/`幽`/`画`): inner core before cradle.
+        // Runs before Left-Right splitting so a right vertical wall touching `└` at its
+        // corner (`凶`) is never cleaved off as a separate right radical.
+        if cw >= 2.0 && ch >= 2.0 {
+            let mut outer_u_fold = Vec::new();
+            let mut outer_u_right = Vec::new();
+            let mut inner_u = Vec::new();
+            let mut has_u_full = false;
+            let mut has_u_fold = false;
+            let mut has_u_right = false;
+            for b in cell {
+                let is_u_full = b.left <= c_left + 0.22 * cw
+                    && b.right >= c_right - 0.22 * cw
+                    && b.bottom >= c_top + 0.78 * ch
+                    && b.h() >= 0.35 * ch
+                    && {
+                        let mut saw_left = false;
+                        let mut saw_right = false;
+                        let clean = b
+                            .indices
+                            .iter()
+                            .flat_map(|&i| &strokes[i].pts)
+                            .filter(|p| height_mm - p[1] < c_top + 0.65 * ch)
+                            .all(|p| {
+                                if p[0] <= c_left + 0.34 * cw {
+                                    saw_left = true;
+                                    true
+                                } else if p[0] >= c_right - 0.34 * cw {
+                                    saw_right = true;
+                                    true
+                                } else {
+                                    false
+                                }
+                            });
+                        saw_left && saw_right && clean
+                    };
+                let is_u_fold = b.left <= c_left + 0.22 * cw
+                    && b.bottom >= c_top + 0.78 * ch
+                    && b.w() >= 0.65 * cw
+                    && b.right >= c_right - 0.24 * cw
+                    && b.h() >= 0.35 * ch
+                    && b.indices
+                        .iter()
+                        .flat_map(|&i| &strokes[i].pts)
+                        .filter(|p| height_mm - p[1] < c_top + 0.55 * ch)
+                        .all(|p| p[0] <= c_left + 0.34 * cw);
+                let is_u_right = b.left >= c_right - 0.28 * cw
+                    && b.bottom >= c_top + 0.75 * ch
+                    && b.h() >= 0.35 * ch
+                    && b.w() <= 0.28 * cw;
+                if is_u_full {
+                    has_u_full = true;
+                    outer_u_fold.push(b);
+                } else if is_u_fold {
+                    has_u_fold = true;
+                    outer_u_fold.push(b);
+                } else if is_u_right {
+                    has_u_right = true;
+                    outer_u_right.push(b);
+                } else if is_lower_foot(&b) {
+                    if b.right <= c_left + 0.20 * cw {
+                        outer_u_fold.push(b);
+                    } else {
+                        outer_u_right.push(b);
+                    }
+                } else {
+                    inner_u.push(b);
+                }
+            }
+            if (has_u_full || (has_u_fold && has_u_right))
+                && !inner_u.is_empty()
+                && inner_u.iter().all(|b| {
+                    b.bottom <= c_top + 0.24 * ch
+                        || (b.left >= c_left + 0.02 * cw
+                            && b.right <= c_right - 0.06 * cw
+                            && b.bottom <= c_bottom - 0.04 * ch)
+                })
+            {
+                mark_canonical(
+                    &[&inner_u, &outer_u_fold, &outer_u_right],
+                    strokes,
+                    cell_canonical,
+                );
+                emit_cell_recursive(
+                    inner_u,
+                    strokes,
+                    height_mm,
+                    cursor,
+                    order,
+                    depth + 1,
+                    cell_canonical,
+                );
+                emit_cell_flat(outer_u_fold, strokes, cursor, order);
+                emit_cell_flat(outer_u_right, strokes, cursor, order);
+                return;
+            }
+            outer_u_fold.extend(outer_u_right);
+            outer_u_fold.extend(inner_u);
+            cell = outer_u_fold;
+        }
 
         // 1. Left-Right radical split (左右结构): finish left component completely first.
         cell.sort_by(|a, b| {
@@ -181,8 +692,24 @@ fn emit_cell_recursive(
         }
         if let Some(k) = split_at {
             let right = cell.split_off(k);
-            emit_cell_recursive(cell, strokes, height_mm, cursor, order, depth + 1);
-            emit_cell_recursive(right, strokes, height_mm, cursor, order, depth + 1);
+            emit_cell_recursive(
+                cell,
+                strokes,
+                height_mm,
+                cursor,
+                order,
+                depth + 1,
+                cell_canonical,
+            );
+            emit_cell_recursive(
+                right,
+                strokes,
+                height_mm,
+                cursor,
+                order,
+                depth + 1,
+                cell_canonical,
+            );
             return;
         }
 
@@ -242,12 +769,125 @@ fn emit_cell_recursive(
                     .iter()
                     .all(|b| b.left >= c_left + 0.20 * cw && b.bottom <= c_top + 0.90 * ch)
             {
-                emit_cell_recursive(inner_ur, strokes, height_mm, cursor, order, depth + 1);
+                mark_canonical(&[&inner_ur, &outer_ll], strokes, cell_canonical);
+                emit_cell_recursive(
+                    inner_ur,
+                    strokes,
+                    height_mm,
+                    cursor,
+                    order,
+                    depth + 1,
+                    cell_canonical,
+                );
                 emit_cell_flat(outer_ll, strokes, cursor, order);
                 return;
             }
             outer_ll.extend(inner_ur);
             cell = outer_ll;
+
+            // 2a-fang. Left three-sided enclosure `匚` (`区`/`医`/`匠`/`匹`):
+            // top bar (or fused upper-left `┌`) -> inner core -> left stem -> bottom fold/seal bar last.
+            // Runs after `辶` so wide inner top bars (e.g. `运`/`达`) are not misclassified.
+            let mut fang_top = Vec::new();
+            let mut fang_left_stem = Vec::new();
+            let mut fang_bot_bar = Vec::new();
+            let mut fang_inner = Vec::new();
+            let mut has_fang_top = false;
+            let mut has_fang_ul = false;
+            let mut has_fang_left = false;
+            let mut has_fang_fold = false;
+            let mut has_fang_bot = false;
+            for b in cell {
+                let is_top_bar = b.left <= c_left + 0.25 * cw
+                    && b.w() >= 0.55 * cw
+                    && b.bottom <= c_top + 0.28 * ch;
+                let is_bot_fold = b.left <= c_left + 0.24 * cw
+                    && b.bottom >= c_top + 0.74 * ch
+                    && b.w() >= 0.58 * cw
+                    && b.h() >= 0.50 * ch
+                    && b.indices
+                        .iter()
+                        .flat_map(|&i| &strokes[i].pts)
+                        .filter(|p| height_mm - p[1] <= c_top + 0.45 * ch)
+                        .all(|p| p[0] <= c_left + 0.38 * cw);
+                let is_bot_bar = b.left <= c_left + 0.28 * cw
+                    && b.w() >= 0.58 * cw
+                    && b.top >= c_top + 0.74 * ch
+                    && b.h() <= 0.28 * ch;
+                let is_left_stem = b.left <= c_left + 0.24 * cw
+                    && b.right <= c_left + 0.38 * cw
+                    && b.h() >= 0.48 * ch;
+                let is_ul_fused = b.left <= c_left + 0.22 * cw
+                    && b.top <= c_top + 0.24 * ch
+                    && b.w() >= 0.55 * cw
+                    && b.h() >= 0.55 * ch
+                    && b.indices.iter().flat_map(|&i| &strokes[i].pts).all(|p| {
+                        height_mm - p[1] <= c_top + 0.26 * ch || p[0] <= c_left + 0.26 * cw
+                    });
+                let is_top_foot = is_tiny_foot(&b)
+                    && b.right <= c_left + 0.18 * cw
+                    && b.bottom <= c_top + 0.18 * ch;
+                let is_bot_foot = is_tiny_foot(&b)
+                    && b.right <= c_left + 0.18 * cw
+                    && b.top >= c_bottom - 0.18 * ch;
+                if is_top_bar {
+                    has_fang_top = true;
+                    fang_top.push(b);
+                } else if is_bot_fold {
+                    has_fang_fold = true;
+                    fang_bot_bar.push(b);
+                } else if is_bot_bar {
+                    has_fang_bot = true;
+                    fang_bot_bar.push(b);
+                } else if is_ul_fused {
+                    has_fang_ul = true;
+                    fang_top.push(b);
+                } else if is_left_stem {
+                    has_fang_left = true;
+                    fang_left_stem.push(b);
+                } else if is_top_foot {
+                    fang_top.push(b);
+                } else if is_bot_foot {
+                    fang_bot_bar.push(b);
+                } else {
+                    fang_inner.push(b);
+                }
+            }
+            let valid_sep_fang = has_fang_top && (has_fang_fold || (has_fang_left && has_fang_bot));
+            let valid_fused_fang = has_fang_ul && has_fang_bot;
+            if (valid_sep_fang || valid_fused_fang)
+                && !fang_inner.is_empty()
+                && fang_inner.iter().all(|b| {
+                    b.left >= c_left + 0.02 * cw
+                        && b.top >= c_top + 0.03 * ch
+                        && b.bottom <= c_bottom - 0.05 * ch
+                        && b.w() <= 0.86 * cw
+                        && b.h() <= 0.86 * ch
+                })
+            {
+                mark_canonical(
+                    &[&fang_top, &fang_inner, &fang_left_stem, &fang_bot_bar],
+                    strokes,
+                    cell_canonical,
+                );
+                emit_cell_flat(fang_top, strokes, cursor, order);
+                emit_cell_recursive(
+                    fang_inner,
+                    strokes,
+                    height_mm,
+                    cursor,
+                    order,
+                    depth + 1,
+                    cell_canonical,
+                );
+                emit_cell_flat(fang_left_stem, strokes, cursor, order);
+                emit_cell_flat(fang_bot_bar, strokes, cursor, order);
+                return;
+            }
+            fang_top.extend(fang_inner);
+            fang_top.extend(fang_left_stem);
+            fang_top.extend(fang_bot_bar);
+            cell = fang_top;
 
             // 2b. Upper-left enclosure (左上包围：广/厂/尸/户) — outer frame before inner core.
             let mut outer_ul = Vec::new();
@@ -292,8 +932,17 @@ fn emit_cell_recursive(
                     .iter()
                     .all(|b| b.left >= c_left + 0.20 * cw && b.top >= c_top + 0.16 * ch)
             {
+                mark_canonical(&[&outer_ul, &inner_lr], strokes, cell_canonical);
                 emit_cell_flat(outer_ul, strokes, cursor, order);
-                emit_cell_recursive(inner_lr, strokes, height_mm, cursor, order, depth + 1);
+                emit_cell_recursive(
+                    inner_lr,
+                    strokes,
+                    height_mm,
+                    cursor,
+                    order,
+                    depth + 1,
+                    cell_canonical,
+                );
                 return;
             }
             outer_ul.extend(inner_lr);
@@ -313,8 +962,21 @@ fn emit_cell_recursive(
                 }
             }
             if (!top_canopy.is_empty() || !bottom_base.is_empty()) && !middle.is_empty() {
+                mark_canonical(
+                    &[&top_canopy, &middle, &bottom_base],
+                    strokes,
+                    cell_canonical,
+                );
                 emit_cell_flat(top_canopy, strokes, cursor, order);
-                emit_cell_recursive(middle, strokes, height_mm, cursor, order, depth + 1);
+                emit_cell_recursive(
+                    middle,
+                    strokes,
+                    height_mm,
+                    cursor,
+                    order,
+                    depth + 1,
+                    cell_canonical,
+                );
                 emit_cell_flat(bottom_base, strokes, cursor, order);
                 return;
             }
@@ -426,7 +1088,7 @@ fn arrange_slice(
         sizes.push(6.0);
     }
     sizes.sort_by(f64::total_cmp);
-    let unit_h = sizes[(sizes.len() - 1) * 9 / 10];
+    let unit_h = sizes[((sizes.len() - 1) * 9).div_ceil(10)];
     let row_cap = (unit_h * 1.9).max(5.0);
 
     // Keep very tall vertical strokes (table borders, circuit leads) from
@@ -434,7 +1096,7 @@ fn arrange_slice(
     let mut normal = Vec::with_capacity(boxes.len());
     let mut tall = Vec::new();
     for b in boxes {
-        if b.h() > row_cap * 1.25 {
+        if b.h() > row_cap * 1.25 && (b.w() < b.h() * 0.45 || b.h() > row_cap * 2.0) {
             tall.push(b);
         } else {
             normal.push(b);
@@ -453,7 +1115,7 @@ fn arrange_slice(
         }
         let fits = rows.last().is_some_and(|row| {
             let new_h = row.bottom.max(b.bottom) - row.top.min(b.top);
-            if new_h > row_cap {
+            if new_h > row_cap && new_h > row.height() + 1e-6 {
                 return false;
             }
             let min_h = b.h().min(row.height()).max(0.4);
@@ -484,6 +1146,7 @@ fn arrange_slice(
 
     let mut order = Vec::with_capacity(strokes.len());
     let mut cursor = start_at;
+    let mut canonical_cells = 0usize;
     for row in rows {
         cancel.check()?;
         let rh = row.height().clamp(2.5, 35.0);
@@ -528,7 +1191,18 @@ fn arrange_slice(
             }
         }
         for cell in cells {
-            emit_cell_order(cell.batches, strokes, height_mm, &mut cursor, &mut order);
+            let mut cell_canonical = false;
+            emit_cell_order(
+                cell.batches,
+                strokes,
+                height_mm,
+                &mut cursor,
+                &mut order,
+                &mut cell_canonical,
+            );
+            if cell_canonical {
+                canonical_cells += 1;
+            }
         }
         emit_rules_nearest(lower_rules, strokes, &mut cursor, &mut order);
     }
@@ -536,7 +1210,8 @@ fn arrange_slice(
     emit_rules_nearest(tall, strokes, &mut cursor, &mut order);
 
     let original: Vec<_> = (0..strokes.len()).collect();
-    if travel(strokes, &order) < travel(strokes, &original) {
+    let allowance = canonical_cells as f64 * (unit_h * 2.5);
+    if travel(strokes, &order) < travel(strokes, &original) + allowance {
         let mut items: Vec<_> = strokes.drain(..).map(Some).collect();
         strokes.extend(order.into_iter().map(|i| items[i].take().unwrap()));
     }
@@ -1134,5 +1809,302 @@ mod tests {
                 .map(|s| s.pts[0])
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn symmetric_middle_first_writes_center_stem_before_wings() {
+        let h = 40.0;
+        let mk = |pts: Vec<[f64; 2]>| Stroke {
+            pts: pts.into_iter().map(|[x, y]| [x, h - y]).collect(),
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+        };
+        // `小`-like: left dot first in input, center vertical+hook, right dot (<= 0.40 mm gaps).
+        let xiao = vec![
+            mk(vec![[11.2, 13.0], [12.6, 15.6]]),               // L dot
+            mk(vec![[14.0, 10.0], [14.0, 17.8], [13.0, 17.0]]), // M stem
+            mk(vec![[14.4, 13.0], [15.8, 15.4]]),               // R dot
+        ];
+        let mut p_xiao = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: xiao,
+            blocks: vec![],
+            page_meta: None,
+        };
+        p_xiao.arrange(&Cancellation::default()).unwrap();
+        let tags_xiao: Vec<char> = p_xiao
+            .strokes
+            .iter()
+            .map(|s| {
+                let x = s.pts[0][0];
+                if x < 13.0 {
+                    'L'
+                } else if x > 14.2 {
+                    'R'
+                } else {
+                    'M'
+                }
+            })
+            .collect();
+        assert_eq!(tags_xiao, ['M', 'L', 'R']);
+
+        // `少`-like with wide bottom sweep (`撇`).
+        let shao = vec![
+            mk(vec![[11.8, 12.2], [13.6, 14.2]]), // L dot
+            mk(vec![[14.0, 10.0], [14.0, 14.6]]), // M stem
+            mk(vec![[14.4, 12.2], [16.2, 13.8]]), // R dot
+            mk(vec![[16.8, 14.8], [10.0, 18.2]]), // bottom sweep
+        ];
+        let mut p_shao = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: shao,
+            blocks: vec![],
+            page_meta: None,
+        };
+        p_shao.arrange(&Cancellation::default()).unwrap();
+        let tags_shao: Vec<char> = p_shao
+            .strokes
+            .iter()
+            .map(|s| {
+                let y = h - s.pts[0][1];
+                let x = s.pts[0][0];
+                if y > 14.5 {
+                    'S'
+                } else if x < 13.0 {
+                    'L'
+                } else if x > 14.2 {
+                    'R'
+                } else {
+                    'M'
+                }
+            })
+            .collect();
+        assert_eq!(tags_shao, ['M', 'L', 'R', 'S']);
+
+        // Negative guard: `川`-like (3 tall stems) must stay left-to-right, NOT middle-first.
+        let chuan = vec![
+            mk(vec![[14.0, 10.2], [14.0, 17.6]]), // M
+            mk(vec![[17.2, 10.0], [17.2, 18.0]]), // R
+            mk(vec![[10.8, 10.2], [10.8, 17.8]]), // L
+        ];
+        let mut p_chuan = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: chuan,
+            blocks: vec![],
+            page_meta: None,
+        };
+        p_chuan.arrange(&Cancellation::default()).unwrap();
+        let xs: Vec<f64> = p_chuan.strokes.iter().map(|s| s.pts[0][0]).collect();
+        assert_eq!(xs, [10.8, 14.0, 17.2]);
+
+        // Negative guard: `树`-like 3-radical left-to-right (tall left, middle, tall right).
+        let shu = vec![
+            mk(vec![[14.0, 10.0], [14.0, 17.8]]), // M
+            mk(vec![[17.0, 10.2], [17.0, 17.8]]), // R (too tall for wing)
+            mk(vec![[11.0, 10.2], [11.0, 17.8]]), // L (too tall for wing)
+        ];
+        let mut p_shu = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: shu,
+            blocks: vec![],
+            page_meta: None,
+        };
+        p_shu.arrange(&Cancellation::default()).unwrap();
+        let xs_shu: Vec<f64> = p_shu.strokes.iter().map(|s| s.pts[0][0]).collect();
+        assert_eq!(xs_shu, [11.0, 14.0, 17.0]);
+    }
+
+    #[test]
+    fn full_enclosure_wei_seals_bottom_bar_last() {
+        let h = 40.0;
+        let mk = |pts: Vec<[f64; 2]>| Stroke {
+            pts: pts.into_iter().map(|[x, y]| [x, h - y]).collect(),
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+        };
+        // Form A: 3-stroke outer box grouped into one BatchBox (consecutive touching corners)
+        // on a single-character page where original travel is shorter than canonical order.
+        let form_a = vec![
+            mk(vec![[10.0, 10.0], [10.0, 18.0]]),               // L wall
+            mk(vec![[10.0, 10.0], [18.0, 10.0], [18.0, 18.0]]), // TR fold
+            mk(vec![[10.0, 18.0], [18.0, 18.0]]),               // B seal
+            mk(vec![[12.6, 12.6], [15.4, 12.6]]),               // inner top
+            mk(vec![[12.6, 15.0], [15.4, 15.0]]),               // inner bot
+        ];
+        let mut p_a = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: form_a,
+            blocks: vec![],
+            page_meta: None,
+        };
+        p_a.arrange(&Cancellation::default()).unwrap();
+        let tags_a: Vec<char> = p_a
+            .strokes
+            .iter()
+            .map(|s| {
+                let (l, t, r, b) = stroke_box_down(s, h);
+                if r - l >= 6.0 && t >= 17.5 {
+                    'S'
+                } else if r - l <= 0.5 && b - t >= 6.0 {
+                    'L'
+                } else if r - l >= 6.0 && b - t >= 6.0 {
+                    'T'
+                } else {
+                    'I'
+                }
+            })
+            .collect();
+        assert_eq!(tags_a, ['L', 'T', 'I', 'I', 'S']);
+
+        // Form B: separated outer walls with a lower right-wall continuation (like real Kai `国`).
+        let form_b = vec![
+            mk(vec![[10.45, 10.0], [18.0, 10.0], [18.0, 14.5]]), // TR upper fold
+            mk(vec![[10.0, 10.6], [10.0, 17.5]]),                // L wall
+            mk(vec![[12.8, 12.4], [15.4, 12.4]]),                // inner top
+            mk(vec![[12.8, 14.8], [15.4, 14.8]]),                // inner bot
+            mk(vec![[18.0, 15.1], [18.0, 17.4]]),                // right wall continuation
+            mk(vec![[10.6, 18.0], [18.0, 18.0]]),                // B seal
+        ];
+        let mut p_b = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: form_b,
+            blocks: vec![],
+            page_meta: None,
+        };
+        p_b.arrange(&Cancellation::default()).unwrap();
+        let tags_b: Vec<char> = p_b
+            .strokes
+            .iter()
+            .map(|s| {
+                let (l, t, r, b) = stroke_box_down(s, h);
+                if r - l >= 6.0 && t >= 17.5 {
+                    'S'
+                } else if r <= 11.0 && b - t >= 6.0 {
+                    'L'
+                } else if r >= 17.5 && (b - t >= 2.0 || r - l >= 6.0) {
+                    'T'
+                } else {
+                    'I'
+                }
+            })
+            .collect();
+        assert_eq!(tags_b, ['L', 'T', 'T', 'I', 'I', 'S']);
+    }
+
+    #[test]
+    fn three_sided_fang_and_kan_enclosures_follow_human_order() {
+        let h = 40.0;
+        let mk = |pts: Vec<[f64; 2]>| Stroke {
+            pts: pts.into_iter().map(|[x, y]| [x, h - y]).collect(),
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+        };
+        // `凵` (`画`-like): wide top bar + inner `田` before `└` cradle + right stem.
+        let hua = vec![
+            mk(vec![[10.0, 10.2], [17.8, 10.2]]), // wide top bar
+            mk(vec![[10.6, 13.0], [10.6, 17.6], [17.6, 17.6]]), // `└` cradle (fed early!)
+            mk(vec![[17.6, 12.6], [17.6, 18.0]]), // right stem
+            mk(vec![[12.4, 12.6], [15.6, 12.6]]), // inner top
+            mk(vec![[12.4, 15.2], [15.6, 15.2]]), // inner mid
+        ];
+        let mut p_hua = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: hua,
+            blocks: vec![],
+            page_meta: None,
+        };
+        p_hua.arrange(&Cancellation::default()).unwrap();
+        let tags_hua: Vec<char> = p_hua
+            .strokes
+            .iter()
+            .map(|s| {
+                let (l, _t, r, b) = stroke_box_down(s, h);
+                if b <= 11.0 {
+                    'T'
+                } else if r - l >= 6.0 && b >= 17.0 {
+                    'U'
+                } else if l >= 17.0 {
+                    'R'
+                } else {
+                    'I'
+                }
+            })
+            .collect();
+        assert_eq!(tags_hua, ['T', 'I', 'I', 'U', 'R']);
+
+        // `匚` Form 1: separate `top_bar` + inner `×` + `竖折` (`└`).
+        let fang_sep = vec![
+            mk(vec![[10.0, 10.0], [17.4, 10.0]]),               // top bar
+            mk(vec![[10.2, 10.7], [10.2, 17.6], [18.0, 17.6]]), // `└` fold (fed before inner!)
+            mk(vec![[12.0, 11.6], [16.2, 16.0]]),               // inner `\`
+            mk(vec![[16.0, 11.6], [11.8, 16.0]]),               // inner `/`
+        ];
+        let mut p_f1 = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: fang_sep,
+            blocks: vec![],
+            page_meta: None,
+        };
+        p_f1.arrange(&Cancellation::default()).unwrap();
+        let tags_f1: Vec<char> = p_f1
+            .strokes
+            .iter()
+            .map(|s| {
+                let (l, _t, r, b) = stroke_box_down(s, h);
+                if b <= 11.0 {
+                    'T'
+                } else if r - l >= 6.0 && b >= 17.0 {
+                    'B'
+                } else {
+                    'I'
+                }
+            })
+            .collect();
+        assert_eq!(tags_f1, ['T', 'I', 'I', 'B']);
+
+        // `匚` Form 2: fused `┌` + inner + separate `bottom_bar`.
+        let fang_fused = vec![
+            mk(vec![[10.0, 17.6], [10.0, 10.2], [17.6, 10.2]]), // fused `┌`
+            mk(vec![[10.4, 17.6], [18.0, 17.6]]),               // bottom bar (fed before inner!)
+            mk(vec![[12.0, 12.2], [16.0, 15.8]]),               // inner `\`
+            mk(vec![[16.0, 12.2], [12.0, 15.8]]),               // inner `/`
+        ];
+        let mut p_f2 = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: fang_fused,
+            blocks: vec![],
+            page_meta: None,
+        };
+        p_f2.arrange(&Cancellation::default()).unwrap();
+        let tags_f2: Vec<char> = p_f2
+            .strokes
+            .iter()
+            .map(|s| {
+                let (l, t, r, _b) = stroke_box_down(s, h);
+                if r - l >= 6.0 && t >= 17.0 {
+                    'B'
+                } else if t <= 10.8 && r - l >= 6.0 {
+                    'U'
+                } else {
+                    'I'
+                }
+            })
+            .collect();
+        assert_eq!(tags_f2, ['U', 'I', 'I', 'B']);
     }
 }

@@ -312,6 +312,7 @@ fn trace_page(
             .min(0.45_f64.max(1.05 * scale));
         project.prune_spurs(max_spur_mm);
         project.reconnect_collinear_crossings(ink, scale, pen.diameter_mm, cancel)?;
+        project.canonicalize_kai_frames(cancel)?;
         project.compensate(ink, pen, cancel)?;
     }
     let mut points: usize = project.strokes.iter().map(|s| s.pts.len()).sum();
@@ -860,6 +861,49 @@ impl Grid {
                     pts.iter_mut().for_each(|p| *p = paper(*p));
                 }
             } else {
+                if line.len() >= 12 {
+                    let ring: Vec<[f64; 2]> = line.iter().map(|&idx| xy(idx)).collect();
+                    let (mut min_x, mut min_y, mut max_x, mut max_y) = (
+                        f64::INFINITY,
+                        f64::INFINITY,
+                        f64::NEG_INFINITY,
+                        f64::NEG_INFINITY,
+                    );
+                    for &[x, y] in &ring {
+                        min_x = min_x.min(x);
+                        min_y = min_y.min(y);
+                        max_x = max_x.max(x);
+                        max_y = max_y.max(y);
+                    }
+                    let w_px = max_x - min_x;
+                    let h_px = max_y - min_y;
+                    let min_side = w_px.min(h_px);
+                    let m = ring.len();
+                    let gap_px = (ring[0][0] - ring[m - 1][0]).hypot(ring[0][1] - ring[m - 1][1]);
+                    if min_side >= 4.0 && gap_px <= 0.22 * min_side {
+                        let area2: f64 = (0..m)
+                            .map(|k| {
+                                let a = ring[k];
+                                let b = ring[(k + 1) % m];
+                                a[0] * b[1] - b[0] * a[1]
+                            })
+                            .sum();
+                        if let Some([s1, s2, s3]) = decompose_rect_box(&ring, area2, scale) {
+                            for mut span in [s1, s2, s3] {
+                                if span.len() < 2 {
+                                    continue;
+                                }
+                                let mut simplified = Vec::new();
+                                simplify(&span, &mut simplified);
+                                simplified.push(*span.last().unwrap());
+                                span = simplified;
+                                span.iter_mut().for_each(|p| *p = paper(*p));
+                                push_stroke(span)?;
+                            }
+                            return Ok(line);
+                        }
+                    }
+                }
                 let mut span = vec![xy(start)];
                 for triple in line.windows(3) {
                     let [a, b, c] = [xy(triple[0]), xy(triple[1]), xy(triple[2])];
@@ -1527,6 +1571,356 @@ impl Project {
                 keep
             });
         }
+        Ok(())
+    }
+
+    // Split fused upper-left `┌` strokes (`区`/`医`/`匹`, never a single calligraphic
+    // stroke) into left-to-right `top_bar` + top-to-bottom `left_stem`, and split
+    // `└` strokes into `left_vert` + `bottom_seal` ONLY when paired with a matching
+    // `┐` stroke in the same 4-wall `口`/`囗` box (`回`/`圆`). Unpaired `竖折` strokes
+    // in `匚` (`区`/`匠`/`匹`) and `凵` (`凶`/`画`) remain intact.
+    fn canonicalize_kai_frames(&mut self, cancel: &Cancellation) -> Result<()> {
+        let height_mm = self.height_mm;
+        let bbox_down = |pts: &[[f64; 2]]| -> (f64, f64, f64, f64) {
+            let (mut l, mut t, mut r, mut b) = (
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            );
+            for &[x, y] in pts {
+                let yd = height_mm - y;
+                l = l.min(x);
+                t = t.min(yd);
+                r = r.max(x);
+                b = b.max(yd);
+            }
+            (l, t, r, b)
+        };
+        let eligible_box =
+            |w: f64, h: f64| -> bool { w >= 1.6 && h >= 1.6 && (0.45..=2.2).contains(&(w / h)) };
+        let nearest_interior = |pts: &[[f64; 2]], tx: f64, ty: f64| -> Option<(usize, f64)> {
+            if pts.len() < 3 {
+                return None;
+            }
+            pts[1..pts.len() - 1]
+                .iter()
+                .enumerate()
+                .map(|(off, &[x, y])| {
+                    let yd = height_mm - y;
+                    (off + 1, (x - tx).hypot(yd - ty))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+        };
+
+        // Pass A: split fused 3-wall rectangular polylines (`⊐`, `冂`, `⊏`, `凵`)
+        // into their canonical 2-stroke human forms before collecting `┐` boxes.
+        let total_a = self.strokes.len();
+        let old_a = std::mem::take(&mut self.strokes);
+        let mut mid = Vec::with_capacity(total_a);
+        for (idx, s) in old_a.into_iter().enumerate() {
+            if idx % 1024 == 0 {
+                cancel.check()?;
+            }
+            let remaining = total_a - idx;
+            let can_split = s.kind == Kind::Centerline
+                && !s.closed
+                && s.pts.len() >= 4
+                && mid.len() + remaining < MAX_STROKES;
+            if !can_split {
+                mid.push(s);
+                continue;
+            }
+            let (l, t, r, b) = bbox_down(&s.pts);
+            let (w, h) = (r - l, b - t);
+            if !eligible_box(w, h) {
+                mid.push(s);
+                continue;
+            }
+            let tol = 0.24 * w.min(h);
+            let ctol = 0.18 * w.min(h);
+            let p0 = [s.pts[0][0], height_mm - s.pts[0][1]];
+            let p1 = [
+                s.pts.last().unwrap()[0],
+                height_mm - s.pts.last().unwrap()[1],
+            ];
+            let near = |p: [f64; 2], tx: f64, ty: f64| (p[0] - tx).hypot(p[1] - ty) <= tol;
+            let on_top = |_x: f64, yd: f64| yd <= t + 0.26 * h;
+            let on_bot = |_x: f64, yd: f64| yd >= b - 0.26 * h;
+            let on_left = |x: f64, _yd: f64| x <= l + 0.26 * w;
+            let on_right = |x: f64, _yd: f64| x >= r - 0.26 * w;
+            type Polyline = Vec<[f64; 2]>;
+            let split_oriented = |pts: &[[f64; 2]],
+                                  start_target: [f64; 2],
+                                  corner: [f64; 2],
+                                  other_corner: [f64; 2]|
+             -> Option<(Polyline, Polyline)> {
+                let first_d = (p0[0] - start_target[0]).hypot(p0[1] - start_target[1]);
+                let last_d = (p1[0] - start_target[0]).hypot(p1[1] - start_target[1]);
+                let mut ordered = pts.to_vec();
+                if last_d < first_d {
+                    ordered.reverse();
+                }
+                let (k_c, d_c) = nearest_interior(&ordered, corner[0], corner[1])?;
+                let (k_o, d_o) = nearest_interior(&ordered, other_corner[0], other_corner[1])?;
+                if d_c > ctol || d_o > ctol || k_c == k_o || k_c == 0 || k_c + 1 >= ordered.len() {
+                    return None;
+                }
+                let first = ordered[..=k_c].to_vec();
+                let second = ordered[k_c..].to_vec();
+                Some((first, second))
+            };
+            let pts_all = |pts: &[[f64; 2]], pred: &dyn Fn(f64, f64) -> bool| -> bool {
+                pts.iter().all(|&[x, y]| pred(x, height_mm - y))
+            };
+            let emit_pair = |mid: &mut Vec<Stroke>,
+                             first: Vec<[f64; 2]>,
+                             second: Vec<[f64; 2]>,
+                             color: [u8; 3]| {
+                mid.push(Stroke {
+                    pts: first,
+                    closed: false,
+                    kind: Kind::Centerline,
+                    pressure: Vec::new(),
+                    color,
+                });
+                mid.push(Stroke {
+                    pts: second,
+                    closed: false,
+                    kind: Kind::Centerline,
+                    pressure: Vec::new(),
+                    color,
+                });
+            };
+
+            // `⊐` (endpoints TL & BL, interior TR & BR) -> `┐` (TL->TR->BR) + `一` (BL->BR).
+            if ((near(p0, l, t) && near(p1, l, b)) || (near(p0, l, b) && near(p1, l, t)))
+                && pts_all(&s.pts, &|x, yd| {
+                    on_top(x, yd) || on_right(x, yd) || on_bot(x, yd)
+                })
+                && let Some((tr_fold, mut bot)) = split_oriented(&s.pts, [l, t], [r, b], [r, t])
+            {
+                if bot.last().unwrap()[0] < bot[0][0] {
+                    bot.reverse();
+                }
+                emit_pair(&mut mid, tr_fold, bot, s.color);
+                continue;
+            }
+            // `冂` (endpoints BL & BR, interior TL & TR) -> `丨` (TL->BL) + `┐` (TL->TR->BR).
+            if ((near(p0, l, b) && near(p1, r, b)) || (near(p0, r, b) && near(p1, l, b)))
+                && pts_all(&s.pts, &|x, yd| {
+                    on_left(x, yd) || on_top(x, yd) || on_right(x, yd)
+                })
+                && let Some((mut left_v, tr_fold)) = split_oriented(&s.pts, [l, b], [l, t], [r, t])
+            {
+                if left_v.last().unwrap()[1] > left_v[0][1] {
+                    left_v.reverse();
+                }
+                emit_pair(&mut mid, left_v, tr_fold, s.color);
+                continue;
+            }
+            // `⊏` (endpoints TR & BR, interior TL & BL) -> `一` (TL->TR) + `∟` (TL->BL->BR).
+            if ((near(p0, r, t) && near(p1, r, b)) || (near(p0, r, b) && near(p1, r, t)))
+                && pts_all(&s.pts, &|x, yd| {
+                    on_top(x, yd) || on_left(x, yd) || on_bot(x, yd)
+                })
+                && let Some((mut top_b, bot_fold)) = split_oriented(&s.pts, [r, t], [l, t], [l, b])
+            {
+                if top_b.last().unwrap()[0] < top_b[0][0] {
+                    top_b.reverse();
+                }
+                emit_pair(&mut mid, top_b, bot_fold, s.color);
+                continue;
+            }
+            // `凵`-fused (endpoints TL & TR, interior BL & BR) -> `∟` (TL->BL->BR) + `丨` (TR->BR).
+            if ((near(p0, l, t) && near(p1, r, t)) || (near(p0, r, t) && near(p1, l, t)))
+                && pts_all(&s.pts, &|x, yd| {
+                    on_left(x, yd) || on_bot(x, yd) || on_right(x, yd)
+                })
+                && let Some((u_fold, mut right_v)) = split_oriented(&s.pts, [l, t], [r, b], [l, b])
+            {
+                if right_v.last().unwrap()[1] > right_v[0][1] {
+                    right_v.reverse();
+                }
+                emit_pair(&mut mid, u_fold, right_v, s.color);
+                continue;
+            }
+            mid.push(s);
+        }
+        self.strokes = mid;
+
+        let mut tr_boxes: Vec<[f64; 4]> = Vec::new();
+        for (idx, s) in self.strokes.iter().enumerate() {
+            if idx % 1024 == 0 {
+                cancel.check()?;
+            }
+            if s.kind != Kind::Centerline || s.closed || s.pts.len() < 3 {
+                continue;
+            }
+            let (l, t, r, b) = bbox_down(&s.pts);
+            let (w, h) = (r - l, b - t);
+            if !eligible_box(w, h) {
+                continue;
+            }
+            let on_tr = s.pts.iter().all(|&[x, y]| {
+                let yd = height_mm - y;
+                yd <= t + 0.26 * h || x >= r - 0.26 * w
+            });
+            if !on_tr {
+                continue;
+            }
+            let Some((_, corner_d)) = nearest_interior(&s.pts, r, t) else {
+                continue;
+            };
+            if corner_d > 0.24 * w.min(h) {
+                continue;
+            }
+            let p0 = [s.pts[0][0], height_mm - s.pts[0][1]];
+            let p1 = [
+                s.pts.last().unwrap()[0],
+                height_mm - s.pts.last().unwrap()[1],
+            ];
+            let near_tl = |p: [f64; 2]| p[0] <= l + 0.24 * w && p[1] <= t + 0.24 * h;
+            let near_br = |p: [f64; 2]| p[0] >= r - 0.24 * w && p[1] >= b - 0.24 * h;
+            if (near_tl(p0) && near_br(p1)) || (near_br(p0) && near_tl(p1)) {
+                tr_boxes.push([l, t, r, b]);
+            }
+        }
+
+        let total = self.strokes.len();
+        let old = std::mem::take(&mut self.strokes);
+        let mut out = Vec::with_capacity(total);
+        for (idx, s) in old.into_iter().enumerate() {
+            if idx % 1024 == 0 {
+                cancel.check()?;
+            }
+            let remaining = total - idx;
+            let can_split = s.kind == Kind::Centerline
+                && !s.closed
+                && s.pts.len() >= 3
+                && out.len() + remaining < MAX_STROKES;
+            if !can_split {
+                out.push(s);
+                continue;
+            }
+            let (l, t, r, b) = bbox_down(&s.pts);
+            let (w, h) = (r - l, b - t);
+            if !eligible_box(w, h) {
+                out.push(s);
+                continue;
+            }
+            let p0 = [s.pts[0][0], height_mm - s.pts[0][1]];
+            let p1 = [
+                s.pts.last().unwrap()[0],
+                height_mm - s.pts.last().unwrap()[1],
+            ];
+            let arm_span = |arm: &[[f64; 2]]| -> (f64, f64) {
+                let a = arm[0];
+                let z = *arm.last().unwrap();
+                ((z[0] - a[0]).abs(), (z[1] - a[1]).abs())
+            };
+
+            // Rule K1: upper-left `┌` -> `top_bar` (TL->TR) + `left_stem` (TL->BL).
+            let on_ul = s.pts.iter().all(|&[x, y]| {
+                let yd = height_mm - y;
+                yd <= t + 0.25 * h || x <= l + 0.25 * w
+            });
+            if on_ul
+                && let Some((k, corner_d)) = nearest_interior(&s.pts, l, t)
+                && corner_d <= 0.22 * w.min(h)
+            {
+                let near_tr = |p: [f64; 2]| p[0] >= r - 0.18 * w && p[1] <= t + 0.24 * h;
+                let near_bl = |p: [f64; 2]| p[0] <= l + 0.24 * w && p[1] >= b - 0.18 * h;
+                if (near_tr(p0) && near_bl(p1)) || (near_bl(p0) && near_tr(p1)) {
+                    let mut a = s.pts[..=k].to_vec();
+                    let mut z = s.pts[k..].to_vec();
+                    let (ax, ay) = arm_span(&a);
+                    let (zx, zy) = arm_span(&z);
+                    let (mut top_bar, mut left_stem) = if ax * zy >= ay * zx {
+                        (a, z)
+                    } else {
+                        std::mem::swap(&mut a, &mut z);
+                        (a, z)
+                    };
+                    if top_bar.last().unwrap()[0] < top_bar[0][0] {
+                        top_bar.reverse();
+                    }
+                    if left_stem.last().unwrap()[1] > left_stem[0][1] {
+                        left_stem.reverse();
+                    }
+                    out.push(Stroke {
+                        pts: top_bar,
+                        closed: false,
+                        kind: Kind::Centerline,
+                        pressure: Vec::new(),
+                        color: s.color,
+                    });
+                    out.push(Stroke {
+                        pts: left_stem,
+                        closed: false,
+                        kind: Kind::Centerline,
+                        pressure: Vec::new(),
+                        color: s.color,
+                    });
+                    continue;
+                }
+            }
+
+            // Rule K2: lower-left `└` paired with a matching `┐` -> `left_vert` (TL->BL) + `bottom_seal` (BL->BR).
+            let on_bl = s.pts.iter().all(|&[x, y]| {
+                let yd = height_mm - y;
+                x <= l + 0.26 * w || yd >= b - 0.26 * h
+            });
+            if on_bl
+                && let Some((k, corner_d)) = nearest_interior(&s.pts, l, b)
+                && corner_d <= 0.24 * w.min(h)
+            {
+                let near_tl = |p: [f64; 2]| p[0] <= l + 0.24 * w && p[1] <= t + 0.24 * h;
+                let near_br = |p: [f64; 2]| p[0] >= r - 0.24 * w && p[1] >= b - 0.24 * h;
+                let paired = tr_boxes.iter().any(|&[tx0, ty0, tx1, ty1]| {
+                    (tx0 - l).abs() <= 0.25 * w
+                        && (ty0 - t).abs() <= 0.25 * h
+                        && (tx1 - r).abs() <= 0.25 * w
+                        && (ty1 - b).abs() <= 0.25 * h
+                });
+                if paired && ((near_tl(p0) && near_br(p1)) || (near_br(p0) && near_tl(p1))) {
+                    let mut a = s.pts[..=k].to_vec();
+                    let mut z = s.pts[k..].to_vec();
+                    let (ax, ay) = arm_span(&a);
+                    let (zx, zy) = arm_span(&z);
+                    let (mut left_vert, mut bottom_seal) = if ay * zx >= ax * zy {
+                        (a, z)
+                    } else {
+                        std::mem::swap(&mut a, &mut z);
+                        (a, z)
+                    };
+                    if left_vert.last().unwrap()[1] > left_vert[0][1] {
+                        left_vert.reverse();
+                    }
+                    if bottom_seal.last().unwrap()[0] < bottom_seal[0][0] {
+                        bottom_seal.reverse();
+                    }
+                    out.push(Stroke {
+                        pts: left_vert,
+                        closed: false,
+                        kind: Kind::Centerline,
+                        pressure: Vec::new(),
+                        color: s.color,
+                    });
+                    out.push(Stroke {
+                        pts: bottom_seal,
+                        closed: false,
+                        kind: Kind::Centerline,
+                        pressure: Vec::new(),
+                        color: s.color,
+                    });
+                    continue;
+                }
+            }
+
+            out.push(s);
+        }
+        self.strokes = out;
         Ok(())
     }
 }

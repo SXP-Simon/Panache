@@ -1074,11 +1074,12 @@ fn loop_walls_and_crossing_strokes_stay_unbroken_on_real_cjk_glyphs() {
         "round ring `0` must stay 1 closed loop"
     );
 
-    // Real Kai-script `口` (64px, footed corner) decomposes into 3 strokes without losing walls.
+    // Real Kai-script `口` (64px, footed corners) decomposes into 3 main walls (+ up to 2 tiny serif feet).
     let kou = render_with_scale(&render_char('口', 64.0, 96), 96.0 * 0.148);
+    let kou_main = kou.iter().filter(|s| stroke_len(&pts_of(s)) >= 2.0).count();
     assert!(
-        (3..=4).contains(&kou.len()),
-        "real Kai `口` expected 3 strokes (+optional tiny serif foot), got {kou:?}"
+        (3..=5).contains(&kou.len()) && kou_main == 3,
+        "real Kai `口` expected 3 main walls (+optional tiny serif feet), got main={kou_main}, all={kou:?}"
     );
 
     // Real Kai-script `千` and `禾`: top flat `撇` must not be flipped bottom-left -> top-right.
@@ -1099,5 +1100,288 @@ fn loop_walls_and_crossing_strokes_stay_unbroken_on_real_cjk_glyphs() {
             !reversed_pie,
             "{ch} top flat `撇` was reversed bottom-left -> top-right: {p0:?} -> {p1:?}"
         );
+    }
+}
+
+#[test]
+fn full_three_sided_and_symmetric_glyphs_follow_human_order_on_real_cjk() {
+    use handwriting_core::writerstudio::{Compensation::Off, Pen, trace_with_pen};
+    let cjk_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let cjk_bytes = std::fs::read(&cjk_path).expect("bundled CJK font");
+    let font = fontdue::Font::from_bytes(cjk_bytes, fontdue::FontSettings::default()).unwrap();
+
+    let render_strokes = |ch: char, px: f32, side: u32| -> (f64, Vec<Vec<[f64; 2]>>) {
+        let (metrics, bitmap) = font.rasterize(ch, px);
+        let mut img = RgbaImage::new(side, side);
+        let ox = ((side as i32 - metrics.width as i32) / 2).max(0);
+        let oy = ((side as i32 - metrics.height as i32) / 2).max(0);
+        for y in 0..metrics.height {
+            for x in 0..metrics.width {
+                let a = bitmap[y * metrics.width + x];
+                if a >= 96 {
+                    let ix = (ox + x as i32) as u32;
+                    let iy = (oy + y as i32) as u32;
+                    if ix < side && iy < side {
+                        img.put_pixel(ix, iy, Rgba([28, 40, 68, a]));
+                    }
+                }
+            }
+        }
+        let width_mm = side as f64 * 0.148;
+        let pen = Pen {
+            diameter_mm: 0.35,
+            compensation: Off,
+        };
+        let mut out = Vec::new();
+        trace_with_pen(&img, width_mm, pen, &Cancellation::default())
+            .unwrap()
+            .write(&mut out)
+            .unwrap();
+        let doc: Value = serde_json::from_slice(&out).unwrap();
+        let strokes = doc["doc"]["objects"][0]["strokes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                s["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                    .collect()
+            })
+            .collect();
+        (width_mm, strokes)
+    };
+    let bbox_down = |pts: &[[f64; 2]], h: f64| -> (f64, f64, f64, f64) {
+        pts.iter().fold(
+            (
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ),
+            |a, &[x, y]| {
+                let yd = h - y;
+                (a.0.min(x), a.1.min(yd), a.2.max(x), a.3.max(yd))
+            },
+        )
+    };
+    let glyph_bounds = |st: &[Vec<[f64; 2]>], h: f64| -> (f64, f64, f64, f64) {
+        st.iter().fold(
+            (
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ),
+            |a, pts| {
+                let b = bbox_down(pts, h);
+                (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
+            },
+        )
+    };
+
+    for (px, side) in [(64.0_f32, 96_u32), (96.0_f32, 140_u32)] {
+        // 1. Full enclosure `囗`: `回` and `国`.
+        for ch in ['回', '国'] {
+            let (h, st) = render_strokes(ch, px, side);
+            let (cl, ct, cr, cb) = glyph_bounds(&st, h);
+            let (cw, ch_h) = (cr - cl, cb - ct);
+            let seal_idx = st
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| {
+                    let (l, t, r, b) = bbox_down(s, h);
+                    (r - l) >= 0.55 * cw && t >= ct + 0.72 * ch_h && (b - t) <= 0.25 * ch_h
+                })
+                .map(|(i, _)| i)
+                .next_back()
+                .unwrap_or_else(|| panic!("{ch} ({px}px) missing bottom seal bar: {st:?}"));
+            let inner_indices: Vec<usize> = st
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| {
+                    let (l, t, r, b) = bbox_down(s, h);
+                    l >= cl + 0.06 * cw
+                        && r <= cr - 0.06 * cw
+                        && t >= ct + 0.06 * ch_h
+                        && b <= cb - 0.05 * ch_h
+                        && (r - l) <= 0.82 * cw
+                        && (b - t) <= 0.84 * ch_h
+                })
+                .map(|(i, _)| i)
+                .collect();
+            assert!(
+                !inner_indices.is_empty(),
+                "{ch} ({px}px) missing inner core"
+            );
+            let outer_open_min = st
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| {
+                    let (l, t, r, b) = bbox_down(s, h);
+                    let is_left =
+                        l <= cl + 0.18 * cw && r <= cl + 0.30 * cw && (b - t) >= 0.35 * ch_h;
+                    let is_tr =
+                        r >= cr - 0.18 * cw && t <= ct + 0.22 * ch_h && (b - t) >= 0.45 * ch_h;
+                    is_left || is_tr
+                })
+                .map(|(i, _)| i)
+                .min()
+                .unwrap_or_else(|| panic!("{ch} ({px}px) missing outer frame: {st:?}"));
+            let inner_min = *inner_indices.iter().min().unwrap();
+            let inner_max = *inner_indices.iter().max().unwrap();
+            assert!(
+                outer_open_min < inner_min && inner_max < seal_idx,
+                "{ch} ({px}px): expected outer_open ({outer_open_min}) < inner ({inner_min}..={inner_max}) < seal ({seal_idx}); strokes={st:?}"
+            );
+        }
+
+        // 2. Left three-sided enclosure `匚`: `区`, `医`, `匠`.
+        for ch in ['区', '医', '匠'] {
+            let (h, st) = render_strokes(ch, px, side);
+            let (cl, ct, cr, cb) = glyph_bounds(&st, h);
+            let (cw, ch_h) = (cr - cl, cb - ct);
+            let top_idx = st
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| {
+                    let (l, _t, r, b) = bbox_down(s, h);
+                    (r - l) >= 0.55 * cw && b <= ct + 0.28 * ch_h
+                })
+                .map(|(i, _)| i)
+                .next()
+                .unwrap_or_else(|| panic!("{ch} ({px}px) missing top bar: {st:?}"));
+            assert!(
+                st[top_idx].last().unwrap()[0] > st[top_idx][0][0],
+                "{ch} ({px}px) top bar reversed: {:?}",
+                st[top_idx]
+            );
+            let bot_idx = st
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| {
+                    let (l, t, r, b) = bbox_down(s, h);
+                    let is_bot_bar =
+                        (r - l) >= 0.55 * cw && t >= ct + 0.72 * ch_h && (b - t) <= 0.28 * ch_h;
+                    let is_bot_fold = l <= cl + 0.24 * cw
+                        && b >= ct + 0.74 * ch_h
+                        && (r - l) >= 0.55 * cw
+                        && (b - t) >= 0.50 * ch_h;
+                    is_bot_bar || is_bot_fold
+                })
+                .map(|(i, _)| i)
+                .next_back()
+                .unwrap_or_else(|| panic!("{ch} ({px}px) missing bottom bar/fold: {st:?}"));
+            let inner_indices: Vec<usize> = st
+                .iter()
+                .enumerate()
+                .filter(|(i, s)| {
+                    if *i == top_idx || *i == bot_idx {
+                        return false;
+                    }
+                    let (l, t, r, b) = bbox_down(s, h);
+                    let is_left_stem =
+                        l <= cl + 0.24 * cw && r <= cl + 0.38 * cw && (b - t) >= 0.48 * ch_h;
+                    let is_tiny = (r - l) <= 0.16 * cw && (b - t) <= 0.16 * ch_h;
+                    !is_left_stem && !is_tiny && b <= cb - 0.05 * ch_h && t >= ct + 0.03 * ch_h
+                })
+                .map(|(i, _)| i)
+                .collect();
+            assert!(
+                !inner_indices.is_empty(),
+                "{ch} ({px}px) missing inner strokes"
+            );
+            let inner_min = *inner_indices.iter().min().unwrap();
+            let inner_max = *inner_indices.iter().max().unwrap();
+            assert!(
+                top_idx < inner_min && inner_max < bot_idx,
+                "{ch} ({px}px): expected top ({top_idx}) < inner ({inner_min}..={inner_max}) < bottom ({bot_idx}); strokes={st:?}"
+            );
+        }
+
+        // 3. Lower three-sided enclosure `凵`: `凶`, `画`.
+        for ch in ['凶', '画'] {
+            let (h, st) = render_strokes(ch, px, side);
+            let (cl, ct, cr, cb) = glyph_bounds(&st, h);
+            let (cw, ch_h) = (cr - cl, cb - ct);
+            let cradle_min = st
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| {
+                    let (l, t, r, b) = bbox_down(s, h);
+                    let is_u_full = l <= cl + 0.22 * cw
+                        && r >= cr - 0.22 * cw
+                        && b >= ct + 0.78 * ch_h
+                        && (b - t) >= 0.35 * ch_h
+                        && s.iter()
+                            .filter(|p| h - p[1] < ct + 0.45 * ch_h)
+                            .all(|p| p[0] <= cl + 0.34 * cw || p[0] >= cr - 0.34 * cw);
+                    let is_u_fold = l <= cl + 0.22 * cw
+                        && b >= ct + 0.78 * ch_h
+                        && (r - l) >= 0.58 * cw
+                        && (b - t) >= 0.35 * ch_h;
+                    let is_u_right = l >= cr - 0.28 * cw
+                        && b >= ct + 0.75 * ch_h
+                        && (b - t) >= 0.35 * ch_h
+                        && (r - l) <= 0.28 * cw;
+                    is_u_full || is_u_fold || is_u_right
+                })
+                .map(|(i, _)| i)
+                .min()
+                .unwrap_or_else(|| panic!("{ch} ({px}px) missing lower cradle: {st:?}"));
+            let inner_max = st
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| {
+                    let (l, t, r, b) = bbox_down(s, h);
+                    let is_tiny = (r - l) <= 0.16 * cw && (b - t) <= 0.16 * ch_h;
+                    !is_tiny && l >= cl + 0.06 * cw && r <= cr - 0.06 * cw && b <= cb - 0.06 * ch_h
+                })
+                .map(|(i, _)| i)
+                .max()
+                .unwrap_or_else(|| panic!("{ch} ({px}px) missing inner strokes: {st:?}"));
+            assert!(
+                inner_max < cradle_min,
+                "{ch} ({px}px): expected inner max ({inner_max}) < cradle min ({cradle_min}); strokes={st:?}"
+            );
+        }
+
+        // 4. Symmetric middle-first: `小` and `少`.
+        for ch in ['小', '少'] {
+            let (h, st) = render_strokes(ch, px, side);
+            let (cl, ct, cr, _cb) = glyph_bounds(&st, h);
+            let cw = cr - cl;
+            let (mid_idx, _) = st
+                .iter()
+                .enumerate()
+                .find(|(_, s)| {
+                    let (l, t, r, _b) = bbox_down(s, h);
+                    let mcx = 0.5 * (l + r);
+                    t <= ct + 0.15 * cw
+                        && (cl + 0.34 * cw..=cl + 0.66 * cw).contains(&mcx)
+                        && (r - l) <= 0.36 * cw
+                })
+                .unwrap_or_else(|| panic!("{ch} ({px}px) missing center stem: {st:?}"));
+            let wing_min = st
+                .iter()
+                .enumerate()
+                .filter(|(i, s)| {
+                    if *i == mid_idx {
+                        return false;
+                    }
+                    let (l, _t, r, _b) = bbox_down(s, h);
+                    (r - l) <= 0.42 * cw
+                })
+                .map(|(i, _)| i)
+                .min()
+                .unwrap_or_else(|| panic!("{ch} ({px}px) missing wings: {st:?}"));
+            assert!(
+                mid_idx < wing_min,
+                "{ch} ({px}px): expected center stem ({mid_idx}) before wings (min {wing_min}); strokes={st:?}"
+            );
+        }
     }
 }
