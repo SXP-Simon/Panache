@@ -40,6 +40,7 @@ class WriterStudioProject {
         'must be between 0.1 and 50.0',
       );
     }
+    final budget = [2000000];
     return jsonEncode({
       'format': 'panache-plotter',
       'version': 1,
@@ -50,7 +51,8 @@ class WriterStudioProject {
       'mode': mode,
       'compensation': compensation,
       'pages': [
-        for (final page in pages) page._toPlotterJson(maxSegmentMm: maxSegmentMm),
+        for (final page in pages)
+          page._toPlotterJson(maxSegmentMm: maxSegmentMm, remainingPts: budget),
       ],
     });
   }
@@ -1023,7 +1025,10 @@ class WriterStudioPage {
     return out.toString();
   }
 
-  Map<String, dynamic> _toPlotterJson({double? maxSegmentMm}) {
+  Map<String, dynamic> _toPlotterJson({
+    double? maxSegmentMm,
+    required List<int> remainingPts,
+  }) {
     final groups = objectStrokeCounts.isEmpty
         ? [strokes.length]
         : objectStrokeCounts;
@@ -1057,7 +1062,13 @@ class WriterStudioPage {
         final rawPress = _arcLengthPressure(rawPts, closed: closed);
         final (pts, pressure) = maxSegmentMm == null
             ? (rawPts, rawPress)
-            : _subdivideStroke(rawPts, rawPress, maxSegmentMm);
+            : _subdivideStroke(rawPts, rawPress, maxSegmentMm, remainingPts);
+        if (maxSegmentMm == null) {
+          if (pts.length > remainingPts[0]) {
+            throw StateError('笔路顶点数超过安全上限');
+          }
+          remainingPts[0] -= pts.length;
+        }
         final kind = switch (strokeKinds?[i]) {
           WriterStudioStrokeKind.native => 'native',
           WriterStudioStrokeKind.extra => 'extra',
@@ -1169,11 +1180,21 @@ List<double> _arcLengthPressure(List<List<double>> pts, {required bool closed}) 
   List<List<double>> rawPts,
   List<double> rawPress,
   double step,
+  List<int> remainingPts,
 ) {
-  if (rawPts.length < 2) return (rawPts, rawPress);
-  const maxPoints = 2000000;
+  if (rawPts.length < 2) {
+    if (rawPts.length > remainingPts[0]) {
+      throw StateError('笔路顶点数超过安全上限');
+    }
+    remainingPts[0] -= rawPts.length;
+    return (rawPts, rawPress);
+  }
+  if (remainingPts[0] < 1) {
+    throw StateError('细分后笔路顶点数超过安全上限，请增大 maxSegmentMm');
+  }
   final pts = <List<double>>[rawPts.first];
   final press = <double>[rawPress.first];
+  remainingPts[0] -= 1;
   for (var i = 0; i < rawPts.length - 1; i++) {
     final a = rawPts[i];
     final b = rawPts[i + 1];
@@ -1182,9 +1203,16 @@ List<double> _arcLengthPressure(List<List<double>> pts, {required bool closed}) 
     final dx = b[0] - a[0];
     final dy = b[1] - a[1];
     final dist = math.sqrt(dx * dx + dy * dy);
-    if (dist.isFinite && dist > step) {
-      final n = (dist / step).ceil();
-      if (pts.length + n > maxPoints) {
+    if (!dist.isFinite) {
+      throw StateError('笔路坐标包含非有限值，无法细分');
+    }
+    if (dist > step) {
+      final nF = dist / step;
+      if (!nF.isFinite || nF > remainingPts[0]) {
+        throw StateError('细分后笔路顶点数超过安全上限，请增大 maxSegmentMm');
+      }
+      final n = nF.ceil();
+      if (n > remainingPts[0]) {
         throw StateError('细分后笔路顶点数超过安全上限，请增大 maxSegmentMm');
       }
       for (var k = 1; k < n; k++) {
@@ -1192,9 +1220,14 @@ List<double> _arcLengthPressure(List<List<double>> pts, {required bool closed}) 
         pts.add([_roundMm(a[0] + dx * t), _roundMm(a[1] + dy * t)]);
         press.add(_roundPressure(pa + (pb - pa) * t));
       }
+      remainingPts[0] -= n - 1;
+    }
+    if (remainingPts[0] < 1) {
+      throw StateError('细分后笔路顶点数超过安全上限，请增大 maxSegmentMm');
     }
     pts.add(b);
     press.add(pb);
+    remainingPts[0] -= 1;
   }
   return (pts, press);
 }

@@ -152,6 +152,12 @@ impl Project {
         ])
     }
 
+    /// Compute effective `[pen_down_mm, air_travel_mm]` matching G-code emission
+    /// (zero pen-down for framing, merged travel for `merge_gap_mm`, etc.).
+    pub fn effective_travel_mm(&self, config: &GcodeConfig) -> [f64; 2] {
+        gcode::effective_travel_mm(self, config)
+    }
+
     /// Estimate total plotting duration in seconds under a trapezoidal velocity profile.
     pub fn estimate_duration_seconds(&self, config: &GcodeConfig) -> f64 {
         gcode::estimate_duration_seconds(self, config)

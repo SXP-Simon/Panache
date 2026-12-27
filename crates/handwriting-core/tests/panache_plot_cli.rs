@@ -887,6 +887,90 @@ fn out_dir_batch_exports_multipage_manifest_and_matches_single_page() {
             .contains("<svg ")
     );
 
+    // Frame mode reports effective pen_down_mm == 0 in manifest.json matching G-code header.
+    let frame_dir = dir.path().join("batch-frame");
+    let fout = Command::new(BIN)
+        .args([
+            "--font",
+            cjk.to_str().unwrap(),
+            "--format",
+            "frame-gcode",
+            "--out-dir",
+            frame_dir.to_str().unwrap(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+            child.wait_with_output()
+        })
+        .unwrap();
+    assert!(
+        fout.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&fout.stderr)
+    );
+    let fmanifest: Value =
+        serde_json::from_slice(&std::fs::read(frame_dir.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(fmanifest["files"][0]["pen_down_mm"], 0.0);
+    assert!(fmanifest["files"][0]["air_travel_mm"].as_f64().unwrap() > 0.0);
+
+    // Calibration --out-dir --stats includes fiducial coordinates on stderr.
+    let cal_dir = dir.path().join("batch-cal");
+    let cout = Command::new(BIN)
+        .args([
+            "--calibration",
+            "--format",
+            "gcode",
+            "--stats",
+            "--out-dir",
+            cal_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(cout.status.success());
+    let cerr = String::from_utf8_lossy(&cout.stderr);
+    assert!(cerr.contains("fiducial_a_mm="), "stderr={cerr}");
+    assert!(cerr.contains("fiducial_b_mm="), "stderr={cerr}");
+
+    // Atomic batch staging: if page 2 exceeds bed bounds, page 1 and manifest are not written.
+    let fail_dir = dir.path().join("batch-fail");
+    let fail_out = Command::new(BIN)
+        .args([
+            "--font",
+            cjk.to_str().unwrap(),
+            "--format",
+            "gcode",
+            "--bed-mm",
+            "10,10",
+            "--out-dir",
+            fail_dir.to_str().unwrap(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+            child.wait_with_output()
+        })
+        .unwrap();
+    assert_eq!(fail_out.status.code(), Some(1));
+    assert!(!fail_dir.join("page-001.gcode").exists());
+    assert!(!fail_dir.join("manifest.json").exists());
+
     // Invalid flag combinations fail with exit code 2.
     for args in [
         vec![
@@ -896,6 +980,14 @@ fn out_dir_batch_exports_multipage_manifest_and_matches_single_page() {
             "-o",
             "x.gcode",
         ],
+        vec![
+            "--calibration",
+            "--out-dir",
+            batch_dir.to_str().unwrap(),
+            "-o",
+            "-",
+        ],
+        vec!["--calibration", "--out-dir", ""],
         vec![
             "--calibration",
             "--out-dir",

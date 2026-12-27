@@ -591,7 +591,7 @@ fn framing_seconds(project: &Project, config: &GcodeConfig) -> f64 {
 
 // Match `Project::air_travel_mm()` and docs/writerstudio.md: excludes the initial
 // move from machine origin to the first point and the final return to origin.
-fn effective_travel_mm(project: &Project, config: &GcodeConfig) -> [f64; 2] {
+pub(super) fn effective_travel_mm(project: &Project, config: &GcodeConfig) -> [f64; 2] {
     if config.mode == GcodeMode::Frame {
         let Some(quad) = framing_quad(project, config) else {
             return [0.0, 0.0];

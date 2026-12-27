@@ -372,15 +372,82 @@ void main() {
     expect(subPress.first, closeTo(0.88, 1e-3));
     expect(subPress.last, closeTo(0.82, 1e-3));
     expect(subPress[1], lessThan(subPress.first));
-    expect(
-      () => file.toPlotterJson(
-        penMm: 0.35,
-        mode: 'hybrid',
-        compensation: 'light',
-        maxSegmentMm: 0.05,
-      ),
-      throwsArgumentError,
+    for (final bad in [0.05, 51.0, double.nan, double.infinity]) {
+      expect(
+        () => file.toPlotterJson(
+          penMm: 0.35,
+          mode: 'hybrid',
+          compensation: 'light',
+          maxSegmentMm: bad,
+        ),
+        throwsArgumentError,
+      );
+    }
+
+    const singleSpec = (
+      widthMm: 148.0,
+      penMm: 0.35,
+      mode: 'hybrid',
+      compensation: 'off',
+      page: 1,
     );
+    await expectLater(
+      WriterStudioProject.read(
+        projectBytes(
+          singleSpec,
+          change: (p) {
+            p['doc']['objects'] = <dynamic>[];
+            p.remove('metadata');
+          },
+        ),
+        singleSpec,
+      ),
+      throwsFormatException,
+    );
+
+    final curveFile = await WriterStudioProject.read(
+      projectBytes(
+        singleSpec,
+        change: (p) {
+          p['doc']['objects'][0]['strokes'] = [
+            {
+              'closed': false,
+              'pts': [
+                [10, 10],
+                [12, 10],
+                [14, 10],
+                [16, 10],
+                [18, 10],
+                [20, 10],
+              ],
+            },
+            {
+              'closed': false,
+              'pts': [
+                [30, 10],
+                [35, 10],
+                [35, 15],
+                [30, 15],
+                [30, 10],
+              ],
+            },
+          ];
+          p.remove('metadata');
+        },
+      ),
+      singleSpec,
+    );
+    final curveJson = jsonDecode(
+      curveFile.toPlotterJson(penMm: 0.35, mode: 'hybrid', compensation: 'off'),
+    ) as Map<String, dynamic>;
+    final curveStrokes =
+        (((curveJson['pages'] as List).first['blocks'] as List).single['strokes'] as List);
+    final openPress = (curveStrokes[0]['pressure'] as List).cast<num>();
+    expect(openPress.first, closeTo(0.68, 1e-3));
+    expect(openPress[2], greaterThan(0.9));
+    expect(openPress.last, closeTo(0.58, 1e-3));
+    final closedPress = (curveStrokes[1]['pressure'] as List).cast<num>();
+    expect(closedPress.every((v) => v == 0.9), isTrue);
   });
 
   test('builds 4-block calibrationBytes matching Rust invariants across sizes', () async {
