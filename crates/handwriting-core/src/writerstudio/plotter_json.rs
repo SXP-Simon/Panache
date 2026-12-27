@@ -148,29 +148,58 @@ fn build_guide(project: &Project) -> PlotterGuide {
     }
 }
 
+const MAX_SUBDIVIDED_POINTS: usize = 2_000_000;
+
 fn subdivide_stroke(
     raw_pts: Vec<[f64; 2]>,
     raw_press: Vec<f64>,
     max_segment_mm: Option<f64>,
-) -> (Vec<[f64; 2]>, Vec<f64>) {
+    remaining_pts: &mut usize,
+    cancel: &Cancellation,
+) -> Result<(Vec<[f64; 2]>, Vec<f64>)> {
     let Some(step) = max_segment_mm else {
-        return (raw_pts, raw_press);
+        if raw_pts.len() > *remaining_pts {
+            return Err(super::over_limit("笔路顶点数超过安全上限"));
+        }
+        *remaining_pts -= raw_pts.len();
+        return Ok((raw_pts, raw_press));
     };
     if raw_pts.len() < 2 {
-        return (raw_pts, raw_press);
+        if raw_pts.len() > *remaining_pts {
+            return Err(super::over_limit("笔路顶点数超过安全上限"));
+        }
+        *remaining_pts -= raw_pts.len();
+        return Ok((raw_pts, raw_press));
     }
+    if 1 > *remaining_pts {
+        return Err(super::over_limit("细分后笔路顶点数超过安全上限"));
+    }
+    *remaining_pts -= 1;
     let mut pts = Vec::with_capacity(raw_pts.len());
     let mut press = Vec::with_capacity(raw_press.len());
     pts.push(raw_pts[0]);
     press.push(raw_press[0]);
     for i in 0..raw_pts.len() - 1 {
+        if i.is_multiple_of(256) {
+            cancel.check()?;
+        }
         let a = raw_pts[i];
         let b = raw_pts[i + 1];
         let pa = raw_press[i];
         let pb = raw_press[i + 1];
         let dist = (b[0] - a[0]).hypot(b[1] - a[1]);
+        if !dist.is_finite() {
+            return Err(Error::new("writerstudio_limit", "轨迹坐标超出有效范围"));
+        }
         if dist > step {
-            let n = (dist / step).ceil() as usize;
+            let n_f = (dist / step).ceil();
+            if !n_f.is_finite() || n_f > *remaining_pts as f64 {
+                return Err(super::over_limit(
+                    "细分后笔路顶点数超过安全上限，请增大 max_segment_mm",
+                ));
+            }
+            let n = n_f as usize;
+            *remaining_pts -= n;
             for k in 1..n {
                 let t = k as f64 / n as f64;
                 pts.push([
@@ -179,18 +208,27 @@ fn subdivide_stroke(
                 ]);
                 press.push(((pa + (pb - pa) * t) * 1000.0).round() / 1000.0);
             }
+        } else if 1 > *remaining_pts {
+            return Err(super::over_limit(
+                "细分后笔路顶点数超过安全上限，请增大 max_segment_mm",
+            ));
+        } else {
+            *remaining_pts -= 1;
         }
         pts.push(b);
         press.push(pb);
     }
-    (pts, press)
+    Ok((pts, press))
 }
 
-fn build_page(
-    project: &Project,
+fn build_page<'a>(
+    project: &'a Project,
     page_number: usize,
     max_segment_mm: Option<f64>,
-) -> PlotterPage<'_> {
+    remaining_pts: &mut usize,
+    cancel: &Cancellation,
+) -> Result<PlotterPage<'a>> {
+    cancel.check()?;
     let slices: Vec<&[super::Stroke]> = if project.blocks.len() <= 1 {
         if project.strokes.is_empty() {
             vec![]
@@ -220,7 +258,10 @@ fn build_page(
             f64::NEG_INFINITY,
         );
         let mut strokes = Vec::with_capacity(slice.len());
-        for s in slice {
+        for (si, s) in slice.iter().enumerate() {
+            if si.is_multiple_of(256) {
+                cancel.check()?;
+            }
             let raw_pts: Vec<[f64; 2]> = s
                 .pts
                 .iter()
@@ -239,7 +280,8 @@ fn build_page(
             } else {
                 vec![0.9; raw_pts.len()]
             };
-            let (pts, pressure) = subdivide_stroke(raw_pts, raw_press, max_segment_mm);
+            let (pts, pressure) =
+                subdivide_stroke(raw_pts, raw_press, max_segment_mm, remaining_pts, cancel)?;
             let pen_pos = pens
                 .iter()
                 .position(|(c, _)| *c == s.color)
@@ -295,7 +337,7 @@ fn build_page(
         .unwrap_or([0.0, 0.0, 0.0, 0.0]);
     let est_secs =
         (project.estimate_duration_seconds(&super::GcodeConfig::default()) * 10.0).round() / 10.0;
-    PlotterPage {
+    Ok(PlotterPage {
         page: page_number,
         width_mm: round_mm(project.width_mm),
         height_mm: round_mm(project.height_mm),
@@ -313,7 +355,7 @@ fn build_page(
         },
         pens: pen_summaries,
         blocks,
-    }
+    })
 }
 
 pub(super) fn write_single(
@@ -322,6 +364,9 @@ pub(super) fn write_single(
     max_segment_mm: Option<f64>,
     writer: impl Write,
 ) -> Result<()> {
+    validate_max_segment(max_segment_mm)?;
+    let cancel = Cancellation::default();
+    let mut remaining_pts = MAX_SUBDIVIDED_POINTS;
     let payload = PlotterFile {
         format: "panache-plotter",
         version: 1,
@@ -331,7 +376,13 @@ pub(super) fn write_single(
         max_segment_mm: max_segment_mm.map(round_mm),
         mode: None,
         compensation: None,
-        pages: vec![build_page(project, 1, max_segment_mm)],
+        pages: vec![build_page(
+            project,
+            1,
+            max_segment_mm,
+            &mut remaining_pts,
+            &cancel,
+        )?],
     };
     serde_json::to_writer(writer, &payload).map_err(|e| Error::new("storage_failed", e.to_string()))
 }
@@ -345,12 +396,17 @@ pub(super) fn write_book(
     cancel.check()?;
     validate_max_segment(max_segment_mm)?;
     let options = book.options;
-    let pages = book
-        .pages
-        .iter()
-        .enumerate()
-        .map(|(i, p)| build_page(p, options.page.unwrap_or(i + 1), max_segment_mm))
-        .collect();
+    let mut remaining_pts = MAX_SUBDIVIDED_POINTS;
+    let mut pages = Vec::with_capacity(book.pages.len());
+    for (i, p) in book.pages.iter().enumerate() {
+        pages.push(build_page(
+            p,
+            options.page.unwrap_or(i + 1),
+            max_segment_mm,
+            &mut remaining_pts,
+            cancel,
+        )?);
+    }
     let payload = PlotterFile {
         format: "panache-plotter",
         version: 1,

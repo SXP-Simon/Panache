@@ -4,11 +4,16 @@
 //! single-line paths without Guo-Hall skeletonization.
 use crate::{Error, Result};
 use quick_xml::{Reader, events::Event};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_GLYPHS: usize = 20_000;
 const MAX_POINTS_PER_GLYPH: usize = 4_096;
+const MAX_TOTAL_POINTS: usize = 500_000;
+const MAX_EM_ABS: f64 = 100.0;
 
 #[derive(Clone, Debug)]
 pub(crate) struct SvgGlyph {
@@ -40,7 +45,8 @@ impl SingleLineSvgFont {
         let Ok(text) = std::str::from_utf8(trimmed) else {
             return false;
         };
-        text.contains("<font") && text.contains("<glyph")
+        (text.contains("<font") || text.contains("<svg:font"))
+            && (text.contains("<glyph") || text.contains("<svg:glyph"))
     }
 
     /// Parse an SVG 1.1 single-line `<font>` document into normalized em-space strokes.
@@ -63,6 +69,7 @@ impl SingleLineSvgFont {
         let mut ascent = 800.0_f64;
         let mut descent = -200.0_f64;
         let mut raw_glyphs: Vec<(char, Option<f64>, Option<String>)> = Vec::new();
+        let mut seen_unicode: HashSet<char> = HashSet::new();
         let mut seen_glyph_tags = 0usize;
 
         let mut buf = Vec::new();
@@ -146,9 +153,10 @@ impl SingleLineSvgFont {
                             }
                             if let Some(u) = unicode {
                                 let mut chars = u.chars();
-                                // Skip multi-codepoint ligatures such as "fi"/"fl".
+                                // Skip multi-codepoint ligatures such as "fi"/"fl" and duplicates.
                                 if let Some(ch) = chars.next()
                                     && chars.next().is_none()
+                                    && seen_unicode.insert(ch)
                                 {
                                     raw_glyphs.push((ch, adv, d));
                                 }
@@ -173,25 +181,38 @@ impl SingleLineSvgFont {
         if !saw_font {
             return Err(Error::new("invalid_font", "SVG 文件缺少 <font> 定义"));
         }
-        if !units_per_em.is_finite() || units_per_em <= 0.0 {
+        if !units_per_em.is_finite() || !(1.0..=100_000.0).contains(&units_per_em) {
             return Err(Error::new(
                 "invalid_font",
-                "SVG 字体 units-per-em 必须为正数",
+                "SVG 字体 units-per-em 须在 1 到 100000 之间",
             ));
         }
 
         let inv_em = 1.0 / units_per_em;
+        let mut total_font_pts = 0usize;
         let mut glyphs = HashMap::with_capacity(raw_glyphs.len());
         for (ch, adv, d_opt) in raw_glyphs {
             let polylines = match d_opt {
-                Some(ref d) if !d.trim().is_empty() => parse_path_d(d, inv_em)?,
+                Some(ref d) if !d.trim().is_empty() => {
+                    parse_path_d(d, inv_em, &mut total_font_pts)?
+                }
                 _ => Vec::new(),
             };
-            let advance_em = (adv.unwrap_or(default_adv) * inv_em) as f32;
-            glyphs.entry(ch).or_insert(SvgGlyph {
-                advance_em,
-                polylines,
-            });
+            // Drop empty non-whitespace glyphs so missing outlines fall back to TTF.
+            if !ch.is_whitespace() && polylines.is_empty() {
+                continue;
+            }
+            let advance_em_f64 = adv.unwrap_or(default_adv) * inv_em;
+            if !advance_em_f64.is_finite() || !(0.0..=MAX_EM_ABS).contains(&advance_em_f64) {
+                return Err(Error::new("invalid_font", "SVG 字体字宽超出有效范围"));
+            }
+            glyphs.insert(
+                ch,
+                SvgGlyph {
+                    advance_em: advance_em_f64 as f32,
+                    polylines,
+                },
+            );
         }
 
         if glyphs.is_empty() {
@@ -201,10 +222,18 @@ impl SingleLineSvgFont {
             ));
         }
 
+        let norm_metric = |v: f64, fallback: f32| {
+            let m = v * inv_em;
+            if m.is_finite() && m.abs() <= MAX_EM_ABS {
+                m as f32
+            } else {
+                fallback
+            }
+        };
         Ok(Arc::new(Self {
-            ascent_em: (ascent * inv_em) as f32,
-            descent_em: (descent * inv_em) as f32,
-            default_adv_em: (default_adv * inv_em) as f32,
+            ascent_em: norm_metric(ascent, 0.8),
+            descent_em: norm_metric(descent, -0.2),
+            default_adv_em: norm_metric(default_adv, 0.6),
             glyphs,
         }))
     }
@@ -323,6 +352,7 @@ impl<'a> PathScanner<'a> {
 fn push_pt(
     polylines: &mut [Vec<(f32, f32)>],
     total: &mut usize,
+    total_font: &mut usize,
     x: f64,
     y: f64,
     inv_em: f64,
@@ -334,7 +364,18 @@ fn push_pt(
             "单线 SVG 字体单个字形顶点数超过上限（4096）",
         ));
     }
-    let pt = ((x * inv_em) as f32, (-y * inv_em) as f32);
+    *total_font += 1;
+    if *total_font > MAX_TOTAL_POINTS {
+        return Err(Error::new(
+            "invalid_font",
+            "单线 SVG 字体总顶点数超过上限（500000）",
+        ));
+    }
+    let (nx, ny) = (x * inv_em, -y * inv_em);
+    if !nx.is_finite() || !ny.is_finite() || nx.abs() > MAX_EM_ABS || ny.abs() > MAX_EM_ABS {
+        return Err(Error::new("invalid_font", "SVG 字体路径坐标超出有效范围"));
+    }
+    let pt = (nx as f32, ny as f32);
     if let Some(cur) = polylines.last_mut()
         && cur
             .last()
@@ -345,7 +386,7 @@ fn push_pt(
     Ok(())
 }
 
-fn parse_path_d(d: &str, inv_em: f64) -> Result<Vec<Vec<(f32, f32)>>> {
+fn parse_path_d(d: &str, inv_em: f64, total_font_pts: &mut usize) -> Result<Vec<Vec<(f32, f32)>>> {
     let mut scan = PathScanner::new(d);
     let mut polylines: Vec<Vec<(f32, f32)>> = Vec::new();
     let mut total_pts = 0usize;
@@ -383,13 +424,28 @@ fn parse_path_d(d: &str, inv_em: f64) -> Result<Vec<Vec<(f32, f32)>>> {
                 sx = nx;
                 sy = ny;
                 polylines.push(Vec::new());
-                push_pt(&mut polylines, &mut total_pts, cx, cy, inv_em)?;
+                push_pt(
+                    &mut polylines,
+                    &mut total_pts,
+                    total_font_pts,
+                    cx,
+                    cy,
+                    inv_em,
+                )?;
                 last_ctrl_q = None;
                 last_ctrl_c = None;
             }
             b'L' | b'l' => {
                 if polylines.is_empty() {
-                    polylines.push(vec![((cx * inv_em) as f32, (-cy * inv_em) as f32)]);
+                    polylines.push(Vec::new());
+                    push_pt(
+                        &mut polylines,
+                        &mut total_pts,
+                        total_font_pts,
+                        cx,
+                        cy,
+                        inv_em,
+                    )?;
                 }
                 let x = scan.take_number()?;
                 let y = scan.take_number()?;
@@ -400,33 +456,78 @@ fn parse_path_d(d: &str, inv_em: f64) -> Result<Vec<Vec<(f32, f32)>>> {
                 };
                 cx = nx;
                 cy = ny;
-                push_pt(&mut polylines, &mut total_pts, cx, cy, inv_em)?;
+                push_pt(
+                    &mut polylines,
+                    &mut total_pts,
+                    total_font_pts,
+                    cx,
+                    cy,
+                    inv_em,
+                )?;
                 last_ctrl_q = None;
                 last_ctrl_c = None;
             }
             b'H' | b'h' => {
                 if polylines.is_empty() {
-                    polylines.push(vec![((cx * inv_em) as f32, (-cy * inv_em) as f32)]);
+                    polylines.push(Vec::new());
+                    push_pt(
+                        &mut polylines,
+                        &mut total_pts,
+                        total_font_pts,
+                        cx,
+                        cy,
+                        inv_em,
+                    )?;
                 }
                 let x = scan.take_number()?;
                 cx = if active == b'h' { cx + x } else { x };
-                push_pt(&mut polylines, &mut total_pts, cx, cy, inv_em)?;
+                push_pt(
+                    &mut polylines,
+                    &mut total_pts,
+                    total_font_pts,
+                    cx,
+                    cy,
+                    inv_em,
+                )?;
                 last_ctrl_q = None;
                 last_ctrl_c = None;
             }
             b'V' | b'v' => {
                 if polylines.is_empty() {
-                    polylines.push(vec![((cx * inv_em) as f32, (-cy * inv_em) as f32)]);
+                    polylines.push(Vec::new());
+                    push_pt(
+                        &mut polylines,
+                        &mut total_pts,
+                        total_font_pts,
+                        cx,
+                        cy,
+                        inv_em,
+                    )?;
                 }
                 let y = scan.take_number()?;
                 cy = if active == b'v' { cy + y } else { y };
-                push_pt(&mut polylines, &mut total_pts, cx, cy, inv_em)?;
+                push_pt(
+                    &mut polylines,
+                    &mut total_pts,
+                    total_font_pts,
+                    cx,
+                    cy,
+                    inv_em,
+                )?;
                 last_ctrl_q = None;
                 last_ctrl_c = None;
             }
             b'Q' | b'q' => {
                 if polylines.is_empty() {
-                    polylines.push(vec![((cx * inv_em) as f32, (-cy * inv_em) as f32)]);
+                    polylines.push(Vec::new());
+                    push_pt(
+                        &mut polylines,
+                        &mut total_pts,
+                        total_font_pts,
+                        cx,
+                        cy,
+                        inv_em,
+                    )?;
                 }
                 let (x1, y1) = (scan.take_number()?, scan.take_number()?);
                 let (x, y) = (scan.take_number()?, scan.take_number()?);
@@ -440,7 +541,14 @@ fn parse_path_d(d: &str, inv_em: f64) -> Result<Vec<Vec<(f32, f32)>>> {
                     let mt = 1.0 - t;
                     let px = mt * mt * cx + 2.0 * mt * t * qx + t * t * ex;
                     let py = mt * mt * cy + 2.0 * mt * t * qy + t * t * ey;
-                    push_pt(&mut polylines, &mut total_pts, px, py, inv_em)?;
+                    push_pt(
+                        &mut polylines,
+                        &mut total_pts,
+                        total_font_pts,
+                        px,
+                        py,
+                        inv_em,
+                    )?;
                 }
                 last_ctrl_q = Some((qx, qy));
                 last_ctrl_c = None;
@@ -449,7 +557,15 @@ fn parse_path_d(d: &str, inv_em: f64) -> Result<Vec<Vec<(f32, f32)>>> {
             }
             b'T' | b't' => {
                 if polylines.is_empty() {
-                    polylines.push(vec![((cx * inv_em) as f32, (-cy * inv_em) as f32)]);
+                    polylines.push(Vec::new());
+                    push_pt(
+                        &mut polylines,
+                        &mut total_pts,
+                        total_font_pts,
+                        cx,
+                        cy,
+                        inv_em,
+                    )?;
                 }
                 let (x, y) = (scan.take_number()?, scan.take_number()?);
                 let (ex, ey) = if active == b't' {
@@ -466,7 +582,14 @@ fn parse_path_d(d: &str, inv_em: f64) -> Result<Vec<Vec<(f32, f32)>>> {
                     let mt = 1.0 - t;
                     let px = mt * mt * cx + 2.0 * mt * t * qx + t * t * ex;
                     let py = mt * mt * cy + 2.0 * mt * t * qy + t * t * ey;
-                    push_pt(&mut polylines, &mut total_pts, px, py, inv_em)?;
+                    push_pt(
+                        &mut polylines,
+                        &mut total_pts,
+                        total_font_pts,
+                        px,
+                        py,
+                        inv_em,
+                    )?;
                 }
                 last_ctrl_q = Some((qx, qy));
                 last_ctrl_c = None;
@@ -475,7 +598,15 @@ fn parse_path_d(d: &str, inv_em: f64) -> Result<Vec<Vec<(f32, f32)>>> {
             }
             b'C' | b'c' => {
                 if polylines.is_empty() {
-                    polylines.push(vec![((cx * inv_em) as f32, (-cy * inv_em) as f32)]);
+                    polylines.push(Vec::new());
+                    push_pt(
+                        &mut polylines,
+                        &mut total_pts,
+                        total_font_pts,
+                        cx,
+                        cy,
+                        inv_em,
+                    )?;
                 }
                 let (x1, y1) = (scan.take_number()?, scan.take_number()?);
                 let (x2, y2) = (scan.take_number()?, scan.take_number()?);
@@ -496,7 +627,14 @@ fn parse_path_d(d: &str, inv_em: f64) -> Result<Vec<Vec<(f32, f32)>>> {
                         + 3.0 * mt * mt * t * c1y
                         + 3.0 * mt * t * t * c2y
                         + t * t * t * ey;
-                    push_pt(&mut polylines, &mut total_pts, px, py, inv_em)?;
+                    push_pt(
+                        &mut polylines,
+                        &mut total_pts,
+                        total_font_pts,
+                        px,
+                        py,
+                        inv_em,
+                    )?;
                 }
                 last_ctrl_c = Some((c2x, c2y));
                 last_ctrl_q = None;
@@ -505,7 +643,15 @@ fn parse_path_d(d: &str, inv_em: f64) -> Result<Vec<Vec<(f32, f32)>>> {
             }
             b'S' | b's' => {
                 if polylines.is_empty() {
-                    polylines.push(vec![((cx * inv_em) as f32, (-cy * inv_em) as f32)]);
+                    polylines.push(Vec::new());
+                    push_pt(
+                        &mut polylines,
+                        &mut total_pts,
+                        total_font_pts,
+                        cx,
+                        cy,
+                        inv_em,
+                    )?;
                 }
                 let (x2, y2) = (scan.take_number()?, scan.take_number()?);
                 let (x, y) = (scan.take_number()?, scan.take_number()?);
@@ -529,7 +675,14 @@ fn parse_path_d(d: &str, inv_em: f64) -> Result<Vec<Vec<(f32, f32)>>> {
                         + 3.0 * mt * mt * t * c1y
                         + 3.0 * mt * t * t * c2y
                         + t * t * t * ey;
-                    push_pt(&mut polylines, &mut total_pts, px, py, inv_em)?;
+                    push_pt(
+                        &mut polylines,
+                        &mut total_pts,
+                        total_font_pts,
+                        px,
+                        py,
+                        inv_em,
+                    )?;
                 }
                 last_ctrl_c = Some((c2x, c2y));
                 last_ctrl_q = None;
@@ -538,7 +691,14 @@ fn parse_path_d(d: &str, inv_em: f64) -> Result<Vec<Vec<(f32, f32)>>> {
             }
             b'Z' | b'z' => {
                 if !polylines.is_empty() {
-                    push_pt(&mut polylines, &mut total_pts, sx, sy, inv_em)?;
+                    push_pt(
+                        &mut polylines,
+                        &mut total_pts,
+                        total_font_pts,
+                        sx,
+                        sy,
+                        inv_em,
+                    )?;
                 }
                 cx = sx;
                 cy = sy;
@@ -627,5 +787,16 @@ mod tests {
                 .code,
             "invalid_font"
         );
+        let tiny_em = r#"<svg><font><font-face units-per-em="0.1"/><glyph unicode="A" d="M0 0L1 1"/></font></svg>"#;
+        assert!(SingleLineSvgFont::parse(tiny_em.as_bytes()).is_err());
+        let huge_coord = r#"<svg><font><font-face units-per-em="1000"/><glyph unicode="A" d="M0 0L1e300 0"/></font></svg>"#;
+        assert!(SingleLineSvgFont::parse(huge_coord.as_bytes()).is_err());
+        let empty_non_ws = r#"<svg:svg xmlns:svg="http://www.w3.org/2000/svg"><svg:font><svg:font-face units-per-em="1000"/><svg:glyph unicode="中"/><svg:glyph unicode="A" d="M0 0L100 500"/></svg:font></svg:svg>"#;
+        assert!(SingleLineSvgFont::looks_like_svg_font(
+            empty_non_ws.as_bytes()
+        ));
+        let parsed = SingleLineSvgFont::parse(empty_non_ws.as_bytes()).unwrap();
+        assert!(parsed.glyph('中').is_none());
+        assert!(parsed.glyph('A').is_some());
     }
 }

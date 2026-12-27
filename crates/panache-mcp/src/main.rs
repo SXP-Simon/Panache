@@ -903,7 +903,7 @@ impl Panache {
     }
 
     #[tool(
-        description = "Export a page or all_pages to a local WriterStudio .wsproj, or one page with format=\"svg\" to a 1:1 physical-millimetre single-line SVG for inserting into an existing WriterStudio page or other pen plotters. Hybrid retains native paths and estimates other centerlines. No paper, fonts or machine control. Check pen width, dots and travel before use. Pressure and stroke order are approximate."
+        description = "Export a page or all_pages to a local WriterStudio .wsproj, panache-plotter v1 .plotter.json (format=\"json\", optional max_segment_mm arc subdivision for SCARA), or one page to 1:1 mm SVG (format=\"svg\", optional svg_grouping=\"blocks\"|\"by_color\"|\"by_kind\") or offline GRBL/Marlin G-code (format=\"gcode\", optional gcode config with frame/alignment/bed_mm/M0 pen swaps). Hybrid retains native paths and estimates other centerlines. No paper, fonts or machine control. Check pen width, dots and travel before use. Pressure and stroke order are approximate."
     )]
     async fn export_writerstudio(
         &self,
