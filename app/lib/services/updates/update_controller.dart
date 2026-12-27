@@ -179,21 +179,41 @@ class UpdateController extends ChangeNotifier {
     notice = null;
     problem = null;
     received = total = 0;
+    _package = null;
     downloadedPath = null;
     final cancellation = DownloadCancellation();
     _cancellation = cancellation;
     _emit();
-    try {
-      _package = await repository.verifiedPackage(release!, installed!.target);
+
+    Future<String> transfer(VerifiedPackage package) {
       cancellation.check();
-      downloadedPath = await host.download(_package!, cancellation, (
-        done,
-        size,
-      ) {
+      _package = package;
+      received = 0;
+      total = package.transferAsset.size;
+      _emit();
+      return host.download(package, cancellation, (done, size) {
         received = done;
         total = size;
         _emit();
       });
+    }
+
+    try {
+      final package = await repository.verifiedPackage(
+        release!,
+        installed!.target,
+      );
+      try {
+        downloadedPath = await transfer(package);
+      } on UpdateException catch (error) {
+        // Some networks block .gz assets. Never retry a failed verification.
+        if (package.gzip == null || error.problem != UpdateProblem.network) {
+          rethrow;
+        }
+        downloadedPath = await transfer(
+          VerifiedPackage(package.asset, package.sha256, package.buildNumber),
+        );
+      }
       cancellation.check();
       phase = UpdatePhase.ready;
     } on UpdateException catch (error) {

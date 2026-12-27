@@ -95,15 +95,11 @@ class NativeUpdateHost implements UpdateHost, DesktopUpdateHost {
     DownloadCancellation cancellation,
     void Function(int, int) progress,
   ) async {
-    final asset = package.asset;
-    if (!isReleaseAssetUrl(asset.url) ||
-        !RegExp(r'^Flutter-Panache-[\w.\-]+$').hasMatch(asset.name) ||
-        asset.size <= 0 ||
-        asset.size > 2 * 1024 * 1024 * 1024) {
-      throw const UpdateException(UpdateProblem.verification);
-    }
+    package.checkDownload();
+    final asset = package.transferAsset;
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20);
+    if (package.gzip != null) client.autoUncompress = false;
     // Respect the operating system's configured proxy environment.
     client.findProxy = HttpClient.findProxyFromEnvironment;
     cancellation.abort = () => client.close(force: true);
@@ -120,6 +116,9 @@ class NativeUpdateHost implements UpdateHost, DesktopUpdateHost {
             .getUrl(uri)
             .timeout(const Duration(seconds: 20));
         request.followRedirects = false;
+        if (package.gzip != null) {
+          request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+        }
         response = await request.close().timeout(const Duration(seconds: 20));
         if ({301, 302, 303, 307, 308}.contains(response.statusCode)) {
           final location = response.headers.value('location');
@@ -146,6 +145,11 @@ class NativeUpdateHost implements UpdateHost, DesktopUpdateHost {
       }
       if (response == null || response.statusCode != 200) {
         throw const UpdateException(UpdateProblem.network);
+      }
+      if (package.gzip != null &&
+          response.contentLength >= 0 &&
+          response.contentLength != asset.size) {
+        throw const UpdateException(UpdateProblem.verification);
       }
       final path = await saveVerifiedUpdate(
         stream: response,

@@ -142,7 +142,7 @@ class UpdateRepository {
         data['flutter_sha'] is! String ||
         !RegExp(r'^[a-f0-9]{40}$').hasMatch(data['flutter_sha'] as String) ||
         hash is! String ||
-        !RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
+        !updateDigest.hasMatch(hash)) {
       throw const UpdateException(UpdateProblem.verification);
     }
     final base = data['build_number'] as int;
@@ -152,6 +152,33 @@ class UpdateRepository {
     final code = data['android_version_code'] ?? base + offset;
     if (code is! int || code != base + offset) {
       throw const UpdateException(UpdateProblem.verification);
+    }
+    if (target.os == 'android' && data.containsKey('gzip')) {
+      final name = '${asset.name}.gz';
+      final compressed = release.asset(name);
+      if (compressed == null && release.assets.any((a) => a.name == name)) {
+        throw const UpdateException(UpdateProblem.verification);
+      }
+      if (compressed != null) {
+        final gzip = data['gzip'];
+        if (gzip is! Map<String, dynamic> ||
+            gzip['file'] != name ||
+            gzip['size'] is! int ||
+            gzip['size'] != compressed.size ||
+            gzip['sha256'] is! String ||
+            !updateDigest.hasMatch(gzip['sha256'] as String) ||
+            !asset.matchesGzip(compressed)) {
+          throw const UpdateException(UpdateProblem.verification);
+        }
+        if (compressed.size < asset.size) {
+          return VerifiedPackage(
+            asset,
+            hash,
+            code,
+            gzip: (asset: compressed, sha256: gzip['sha256'] as String),
+          );
+        }
+      }
     }
     return VerifiedPackage(asset, hash, code);
   }
