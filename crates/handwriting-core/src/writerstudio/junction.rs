@@ -52,6 +52,7 @@ pub(super) fn fill(
         kind: Kind::Native,
         pressure: Vec::new(),
         color,
+        is_dot_dab: false,
     })
 }
 

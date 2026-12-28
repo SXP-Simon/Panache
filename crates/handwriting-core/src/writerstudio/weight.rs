@@ -199,6 +199,7 @@ impl Project {
                                 kind: super::Kind::Extra,
                                 pressure: Vec::new(),
                                 color: stroke.color,
+                                is_dot_dab: false,
                             });
                         }
                         span.clear();

@@ -2148,3 +2148,36 @@ fn dot_dab_expands_pinpoint_dots_across_formats_and_keeps_default_exact() {
     assert!(String::from_utf8(gc).unwrap().contains("G1 "));
     assert!(String::from_utf8(hp).unwrap().contains("PD"));
 }
+
+#[test]
+fn parameters_reject_dot_dab_with_plotter_calibration() {
+    let mut f = form(json!({
+        "width_mm": 148.0,
+        "pen_mm": 0.35,
+        "compensation": "off",
+        "mode": "centerline",
+        "dot_dab": true,
+        "page": 1
+    }));
+    f.insert("plotter_calibration".into(), "true".into());
+    f.insert("plotter_format".into(), "svg".into());
+    let err = Parameters::from_form(&f).unwrap_err();
+    assert_eq!(err.code, "invalid_parameter");
+    assert!(err.message.contains("dot_dab"), "got: {}", err.message);
+
+    // Programmatic construction bypassing from_form must still be rejected by validate().
+    let mut ok_form = form(json!({
+        "width_mm": 148.0,
+        "pen_mm": 0.35,
+        "compensation": "off",
+        "mode": "centerline",
+        "dot_dab": true,
+        "page": 1
+    }));
+    ok_form.insert("plotter_format".into(), "svg".into());
+    let mut params = Parameters::from_form(&ok_form).unwrap();
+    params.plotter_calibration = true;
+    let verr = params.validate(1480, 2100, &Limits::default()).unwrap_err();
+    assert_eq!(verr.code, "invalid_parameter");
+    assert!(verr.message.contains("dot_dab"), "got: {}", verr.message);
+}

@@ -86,6 +86,7 @@ fn push_stroke(strokes: &mut Vec<Stroke>, raw: &[[f64; 2]]) {
         kind: Kind::Native,
         pressure,
         color: INK_RGB,
+        is_dot_dab: false,
         pts,
         closed: false,
     });

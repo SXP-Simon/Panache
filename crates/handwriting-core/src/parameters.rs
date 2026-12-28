@@ -523,6 +523,12 @@ impl Parameters {
             if p.plotter_calibration && options.page.is_some_and(|page| page != 1) {
                 return Err(Error::new("invalid_parameter", "硬件标定样张仅包含第 1 页"));
             }
+            if p.plotter_calibration && options.dot_dab {
+                return Err(Error::new(
+                    "invalid_parameter",
+                    "硬件标定样张不接受 dot_dab，请保持标定几何原样",
+                ));
+            }
             p.writerstudio = Some(options);
         } else if f.contains_key("plotter_format")
             || f.contains_key("plotter_gcode")
@@ -651,6 +657,12 @@ impl Parameters {
             if self.plotter_calibration {
                 if options.page.is_some_and(|page| page != 1) {
                     return Err(Error::new("invalid_parameter", "硬件标定样张仅包含第 1 页"));
+                }
+                if options.dot_dab {
+                    return Err(Error::new(
+                        "invalid_parameter",
+                        "硬件标定样张不接受 dot_dab，请保持标定几何原样",
+                    ));
                 }
                 let height_mm = (options.width_mm * f64::from(height) / f64::from(width.max(1))
                     * 10_000.0)

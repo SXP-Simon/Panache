@@ -64,6 +64,8 @@ struct Stroke {
     pressure: Vec<u8>,
     #[serde(skip)]
     color: [u8; 3],
+    #[serde(skip)]
+    is_dot_dab: bool,
     pts: Vec<[f64; 2]>,
     closed: bool,
 }
@@ -139,10 +141,12 @@ impl Project {
         let sweep = 405.0_f64.to_radians();
         const STEPS: usize = 6;
 
-        let x_lo = (rx + 0.001).min(self.width_mm * 0.5);
-        let x_hi = (self.width_mm - rx - 0.001).max(x_lo);
-        let y_lo = (ry + 0.001).min(self.height_mm * 0.5);
-        let y_hi = (self.height_mm - ry - 0.001).max(y_lo);
+        let ext_x = (rx * cos_t).hypot(ry * sin_t);
+        let ext_y = (rx * sin_t).hypot(ry * cos_t);
+        let x_lo = (ext_x + 0.001).min(self.width_mm * 0.5);
+        let x_hi = (self.width_mm - ext_x - 0.001).max(x_lo);
+        let y_lo = (ext_y + 0.001).min(self.height_mm * 0.5);
+        let y_hi = (self.height_mm - ext_y - 0.001).max(y_lo);
         let mut total_points = 0usize;
 
         for stroke in &mut self.strokes {
@@ -178,6 +182,7 @@ impl Project {
                     pts.dedup();
                     stroke.pts = pts;
                     stroke.pressure = vec![228; stroke.pts.len()];
+                    stroke.is_dot_dab = true;
                 }
             }
             total_points = total_points.saturating_add(stroke.pts.len());
@@ -444,6 +449,7 @@ fn trace_page(
             closed: false,
             kind: Kind::Native,
             pressure: Vec::new(),
+            is_dot_dab: false,
             color,
         });
     }
@@ -748,6 +754,7 @@ impl Grid {
                 closed: false,
                 kind: Kind::Centerline,
                 pressure: Vec::new(),
+                is_dot_dab: false,
                 color,
             });
             Ok(())
@@ -1762,6 +1769,7 @@ impl Project {
                     closed: false,
                     kind: Kind::Centerline,
                     pressure: Vec::new(),
+                    is_dot_dab: false,
                     color,
                 });
                 mid.push(Stroke {
@@ -1769,6 +1777,7 @@ impl Project {
                     closed: false,
                     kind: Kind::Centerline,
                     pressure: Vec::new(),
+                    is_dot_dab: false,
                     color,
                 });
             };
@@ -1942,6 +1951,7 @@ impl Project {
                         closed: false,
                         kind: Kind::Centerline,
                         pressure: Vec::new(),
+                        is_dot_dab: false,
                         color: s.color,
                     });
                     out.push(Stroke {
@@ -1949,6 +1959,7 @@ impl Project {
                         closed: false,
                         kind: Kind::Centerline,
                         pressure: Vec::new(),
+                        is_dot_dab: false,
                         color: s.color,
                     });
                     total_points += 1;
@@ -1996,6 +2007,7 @@ impl Project {
                         closed: false,
                         kind: Kind::Centerline,
                         pressure: Vec::new(),
+                        is_dot_dab: false,
                         color: s.color,
                     });
                     out.push(Stroke {
@@ -2003,6 +2015,7 @@ impl Project {
                         closed: false,
                         kind: Kind::Centerline,
                         pressure: Vec::new(),
+                        is_dot_dab: false,
                         color: s.color,
                     });
                     total_points += 1;

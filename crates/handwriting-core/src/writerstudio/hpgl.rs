@@ -270,6 +270,7 @@ mod tests {
             closed: false,
             kind: Kind::Centerline,
             pressure: Vec::new(),
+            is_dot_dab: false,
             color,
         };
         Project {
@@ -315,6 +316,7 @@ mod tests {
                 closed: false,
                 kind: Kind::Centerline,
                 pressure: Vec::new(),
+                is_dot_dab: false,
                 color: [i * 20, 10, 30],
             })
             .collect();
@@ -361,6 +363,7 @@ mod tests {
                 closed: false,
                 kind: Kind::Centerline,
                 pressure: Vec::new(),
+                is_dot_dab: false,
                 color: [0, 0, 0],
             }],
             blocks: Vec::new(),
@@ -427,6 +430,7 @@ mod tests {
             closed: false,
             kind: Kind::Centerline,
             pressure: Vec::new(),
+            is_dot_dab: false,
             color,
         };
         let proj = Project {
@@ -473,6 +477,7 @@ mod tests {
             closed: false,
             kind: Kind::Native,
             pressure: Vec::new(),
+            is_dot_dab: false,
             color: [0, 0, 0],
         };
         let proj = Project {

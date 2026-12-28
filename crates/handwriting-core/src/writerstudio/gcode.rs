@@ -606,7 +606,7 @@ pub(super) fn effective_travel_mm(project: &Project, config: &GcodeConfig) -> [f
     let mut pen_down = 0.0_f64;
     let mut air = 0.0_f64;
     let mut first_start: Option<[f64; 2]> = None;
-    let mut prev_meta: Option<([u8; 3], [f64; 2], f64)> = None;
+    let mut prev_meta: Option<([u8; 3], [f64; 2], f64, bool)> = None;
     for idx in stroke_order(&project.strokes, config.multi_pen) {
         let stroke = &project.strokes[idx];
         if stroke.pts.len() < 2 {
@@ -621,8 +621,18 @@ pub(super) fn effective_travel_mm(project: &Project, config: &GcodeConfig) -> [f
         if first_start.is_none() {
             first_start = Some(pts[0]);
         }
-        if let Some((pc, pe, pl)) = prev_meta {
-            if should_chain(config, pc, pe, pl, stroke.color, pts[0], len) {
+        if let Some((pc, pe, pl, pd)) = prev_meta {
+            if should_chain(
+                config,
+                pc,
+                pe,
+                pl,
+                pd,
+                stroke.color,
+                pts[0],
+                len,
+                stroke.is_dot_dab,
+            ) {
                 pen_down += (pts[0][0] - pe[0]).hypot(pts[0][1] - pe[1]);
             } else if config.multi_pen == MultiPenMode::PauseOnColor && pc != stroke.color {
                 air += pe[0].hypot(pe[1]) + pts[0][0].hypot(pts[0][1]);
@@ -631,7 +641,7 @@ pub(super) fn effective_travel_mm(project: &Project, config: &GcodeConfig) -> [f
             }
         }
         pen_down += len;
-        prev_meta = Some((stroke.color, *pts.last().unwrap(), len));
+        prev_meta = Some((stroke.color, *pts.last().unwrap(), len, stroke.is_dot_dab));
     }
     if config.mode == GcodeMode::FrameThenPause
         && let Some(quad) = framing_quad(project, config)
@@ -677,14 +687,17 @@ fn stroke_total_len(pts: &[[f64; 2]]) -> f64 {
         .sum()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn should_chain(
     config: &GcodeConfig,
     prev_color: [u8; 3],
     prev_end: [f64; 2],
     prev_len: f64,
+    prev_is_dot: bool,
     cur_color: [u8; 3],
     cur_start: [f64; 2],
     cur_len: f64,
+    cur_is_dot: bool,
 ) -> bool {
     if config.merge_gap_mm <= 0.0 {
         return false;
@@ -693,7 +706,10 @@ fn should_chain(
         return false;
     }
     if config.dot_dwell_ms > 0
-        && (prev_len <= DOT_LEN_THRESHOLD_MM || cur_len <= DOT_LEN_THRESHOLD_MM)
+        && (prev_is_dot
+            || cur_is_dot
+            || prev_len <= DOT_LEN_THRESHOLD_MM
+            || cur_len <= DOT_LEN_THRESHOLD_MM)
     {
         return false;
     }
@@ -718,7 +734,7 @@ pub(super) fn estimate_duration_seconds(project: &Project, config: &GcodeConfig)
         [0.0_f64, 0.0]
     };
     let mut active_color: Option<[u8; 3]> = None;
-    let mut prev_meta: Option<([u8; 3], [f64; 2], f64)> = None;
+    let mut prev_meta: Option<([u8; 3], [f64; 2], f64, bool)> = None;
     for idx in stroke_order(&project.strokes, config.multi_pen) {
         let stroke = &project.strokes[idx];
         if stroke.pts.len() < 2 {
@@ -730,8 +746,18 @@ pub(super) fn estimate_duration_seconds(project: &Project, config: &GcodeConfig)
             .map(|&p| tf.apply(p, project.height_mm, config.origin))
             .collect();
         let len = stroke_total_len(&pts);
-        let chained = prev_meta.is_some_and(|(pc, pe, pl)| {
-            should_chain(config, pc, pe, pl, stroke.color, pts[0], len)
+        let chained = prev_meta.is_some_and(|(pc, pe, pl, pd)| {
+            should_chain(
+                config,
+                pc,
+                pe,
+                pl,
+                pd,
+                stroke.color,
+                pts[0],
+                len,
+                stroke.is_dot_dab,
+            )
         });
         if config.multi_pen == MultiPenMode::PauseOnColor {
             if active_color.is_some_and(|c| c != stroke.color) {
@@ -745,7 +771,7 @@ pub(super) fn estimate_duration_seconds(project: &Project, config: &GcodeConfig)
             total_s += seg_duration(air, config.draw_feed_mm_min, config.accel_mm_s2);
         } else {
             total_s += seg_duration(air, travel_f, config.accel_mm_s2) + lift_s;
-            if config.dot_dwell_ms > 0 && len <= DOT_LEN_THRESHOLD_MM {
+            if config.dot_dwell_ms > 0 && (stroke.is_dot_dab || len <= DOT_LEN_THRESHOLD_MM) {
                 total_s += f64::from(config.dot_dwell_ms) / 1000.0;
             }
         }
@@ -761,7 +787,7 @@ pub(super) fn estimate_duration_seconds(project: &Project, config: &GcodeConfig)
             total_s += seg_duration(d, feed, config.accel_mm_s2);
         }
         cursor = *pts.last().unwrap();
-        prev_meta = Some((stroke.color, cursor, len));
+        prev_meta = Some((stroke.color, cursor, len, stroke.is_dot_dab));
     }
     total_s + seg_duration(cursor[0].hypot(cursor[1]), travel_f, config.accel_mm_s2)
 }
@@ -1118,9 +1144,11 @@ pub(super) fn write_gcode(
                     p.stroke.color,
                     *p.raw_pts.last().unwrap(),
                     p.total,
+                    p.stroke.is_dot_dab,
                     c.stroke.color,
                     c.raw_pts[0],
                     c.total,
+                    c.stroke.is_dot_dab,
                 )
             }
         })
@@ -1204,7 +1232,7 @@ pub(super) fn write_gcode(
             write_travel(&mut out, pts[0], config.travel_feed_mm_min, &mut last_feed)?;
             let entry_ramp = taper_ramp_chained(0.0, total, taper_mm, taper_entry, taper_exit);
             write_pen_down(&mut out, config.lift, press[0], entry_ramp)?;
-            if config.dot_dwell_ms > 0 && total <= DOT_LEN_THRESHOLD_MM {
+            if config.dot_dwell_ms > 0 && (stroke.is_dot_dab || total <= DOT_LEN_THRESHOLD_MM) {
                 let dwell_dialect = match config.lift {
                     PenLift::Servo { dialect, .. } => dialect,
                     PenLift::ZAxis { .. } => ServoDialect::GrblM3,
@@ -1297,6 +1325,7 @@ mod tests {
             closed: false,
             kind: Kind::Centerline,
             pressure: Vec::new(),
+            is_dot_dab: false,
             color,
         }
     }
@@ -1615,6 +1644,150 @@ mod tests {
         assert!(
             merged_text.contains("; Travel: pen_down=20.2 mm, air=0 mm"),
             "merged_text:\n{merged_text}"
+        );
+    }
+
+    #[test]
+    fn expanded_dot_dab_preserves_dwell_and_skips_closed_extra_and_edge_overflow() {
+        let closed_pts = vec![[10.0, 10.0], [10.05, 10.0], [10.05, 10.05], [10.0, 10.0]];
+        let extra_pts = vec![[12.0, 10.0], [12.05, 10.0]];
+        let mut proj = Project {
+            width_mm: 50.0,
+            height_mm: 50.0,
+            strokes: vec![
+                // Pinpoint dot at 0.50 mm gel pen expands past DOT_LEN_THRESHOLD_MM (0.45 mm).
+                mk(vec![[20.0, 20.0], [20.04, 20.0]], [0, 0, 0]),
+                // Adjacent stroke within merge_gap_mm = 0.5 mm must not chain onto the dot dab.
+                mk(vec![[20.20, 20.0], [30.0, 20.0]], [0, 0, 0]),
+                // Closed micro-loop stays untouched.
+                Stroke {
+                    pts: closed_pts.clone(),
+                    closed: true,
+                    kind: Kind::Centerline,
+                    pressure: Vec::new(),
+                    is_dot_dab: false,
+                    color: [0, 0, 0],
+                },
+                // Kind::Extra pinpoint stroke stays untouched.
+                Stroke {
+                    pts: extra_pts.clone(),
+                    closed: false,
+                    kind: Kind::Extra,
+                    pressure: Vec::new(),
+                    is_dot_dab: false,
+                    color: [0, 0, 0],
+                },
+                // Near-corner dot exercises rotated ellipse extent clamping.
+                mk(vec![[0.005, 0.005], [0.02, 0.005]], [0, 0, 0]),
+            ],
+            blocks: Vec::new(),
+            page_meta: None,
+        };
+        proj.expand_dot_dabs(0.50, 0.20).unwrap();
+
+        let expanded_len = stroke_total_len(&proj.strokes[0].pts);
+        assert!(
+            proj.strokes[0].is_dot_dab && expanded_len > DOT_LEN_THRESHOLD_MM,
+            "expected expanded dot dab > {DOT_LEN_THRESHOLD_MM} mm, got {expanded_len:.4} mm"
+        );
+        assert!(!proj.strokes[1].is_dot_dab);
+        assert!(!proj.strokes[2].is_dot_dab && proj.strokes[2].pts == closed_pts);
+        assert!(!proj.strokes[3].is_dot_dab && proj.strokes[3].pts == extra_pts);
+        assert!(proj.strokes[4].is_dot_dab);
+
+        // Rotated ellipse near (0,0) keeps distinct non-collapsed vertices inside page bounds.
+        let corner_min_x = proj.strokes[4]
+            .pts
+            .iter()
+            .map(|p| p[0])
+            .fold(f64::INFINITY, f64::min);
+        let corner_min_y = proj.strokes[4]
+            .pts
+            .iter()
+            .map(|p| p[1])
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            corner_min_x >= 0.001 && corner_min_y >= 0.001,
+            "corner pts clipped below 0.001: {:?}",
+            proj.strokes[4].pts
+        );
+        assert!(
+            proj.strokes[4].pts.iter().filter(|p| p[0] <= 0.002).count() <= 1
+                && proj.strokes[4].pts.iter().filter(|p| p[1] <= 0.002).count() <= 1,
+            "rotated ellipse flattened against page edge: {:?}",
+            proj.strokes[4].pts
+        );
+
+        let marlin_cfg = GcodeConfig {
+            lift: PenLift::Servo {
+                pen_up_pwm: 90,
+                pen_down_pwm: 45,
+                dwell_ms: 120,
+                dialect: ServoDialect::MarlinM280,
+                servo_pin: 0,
+            },
+            dot_dwell_ms: 80,
+            merge_gap_mm: 0.5,
+            ..GcodeConfig::default()
+        };
+        let mut marlin = Vec::new();
+        write_gcode(&proj, 0.50, &marlin_cfg, &mut marlin).unwrap();
+        let marlin_text = String::from_utf8(marlin).unwrap();
+        // 2 expanded dot dabs (> 0.45 mm via is_dot_dab) + 2 untouched <= 0.45 mm closed/Extra strokes emit G4 P80.
+        assert_eq!(marlin_text.matches("G4 P80\n").count(), 4, "{marlin_text}");
+        assert_eq!(
+            marlin_text.matches("M280 P0 S45\n").count(),
+            5,
+            "{marlin_text}"
+        );
+        let dot0_end = *proj.strokes[0].pts.last().unwrap();
+        let stroke1_start = proj.strokes[1].pts[0];
+        let gap = (stroke1_start[0] - dot0_end[0]).hypot(stroke1_start[1] - dot0_end[1]);
+        assert!(gap <= 0.5, "test setup gap must be <= merge_gap_mm: {gap}");
+        let [down_no_merge, air_no_merge] = effective_travel_mm(
+            &proj,
+            &GcodeConfig {
+                merge_gap_mm: 0.0,
+                ..marlin_cfg
+            },
+        );
+        let [down_merge, air_merge] = effective_travel_mm(&proj, &marlin_cfg);
+        assert!((down_merge - down_no_merge).abs() < 1e-6);
+        assert!((air_merge - air_no_merge).abs() < 1e-6);
+        let est_with_dwell = estimate_duration_seconds(&proj, &marlin_cfg);
+        let est_unmerged_dwell = estimate_duration_seconds(
+            &proj,
+            &GcodeConfig {
+                merge_gap_mm: 0.0,
+                ..marlin_cfg
+            },
+        );
+        let est_unmerged_no_dwell = estimate_duration_seconds(
+            &proj,
+            &GcodeConfig {
+                merge_gap_mm: 0.0,
+                dot_dwell_ms: 0,
+                ..marlin_cfg
+            },
+        );
+        let est_merged_no_dwell = estimate_duration_seconds(
+            &proj,
+            &GcodeConfig {
+                dot_dwell_ms: 0,
+                ..marlin_cfg
+            },
+        );
+        assert!(
+            (est_with_dwell - est_unmerged_dwell).abs() < 1e-6,
+            "est_with_dwell={est_with_dwell}, est_unmerged_dwell={est_unmerged_dwell}"
+        );
+        assert!(
+            ((est_with_dwell - est_unmerged_no_dwell) - 4.0 * 0.08).abs() < 1e-6,
+            "est_with_dwell={est_with_dwell}, est_unmerged_no_dwell={est_unmerged_no_dwell}"
+        );
+        assert!(
+            est_merged_no_dwell < est_unmerged_no_dwell - 0.2,
+            "est_merged_no_dwell={est_merged_no_dwell}, est_unmerged_no_dwell={est_unmerged_no_dwell}"
         );
     }
 }

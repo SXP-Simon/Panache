@@ -1345,6 +1345,7 @@ mod tests {
                 closed: false,
                 kind,
                 pressure: Vec::new(),
+                is_dot_dab: false,
                 color: [0, 0, 0],
             })
             .into(),
@@ -1370,6 +1371,7 @@ mod tests {
                 closed: false,
                 kind: Kind::Centerline,
                 pressure: Vec::new(),
+                is_dot_dab: false,
                 color: [0, 0, 0],
             });
         let sets = groups(&strokes, &Cancellation::default()).unwrap();
@@ -1391,6 +1393,7 @@ mod tests {
                 closed: false,
                 kind,
                 pressure: Vec::new(),
+                is_dot_dab: false,
                 color: [0, 0, 0],
             });
             strokes.push(Stroke {
@@ -1398,6 +1401,7 @@ mod tests {
                 closed: false,
                 kind,
                 pressure: Vec::new(),
+                is_dot_dab: false,
                 color: [0, 0, 0],
             });
         }
@@ -1456,6 +1460,7 @@ mod tests {
                     closed: false,
                     kind: Kind::Centerline,
                     pressure: Vec::new(),
+                    is_dot_dab: false,
                     color: [0, 0, 0],
                 });
             }
@@ -1501,6 +1506,7 @@ mod tests {
             closed: false,
             kind: Kind::Centerline,
             pressure: Vec::new(),
+            is_dot_dab: false,
             color: [0, 0, 0],
         };
         let horizontal = Stroke {
@@ -1508,6 +1514,7 @@ mod tests {
             closed: false,
             kind: Kind::Centerline,
             pressure: Vec::new(),
+            is_dot_dab: false,
             color: [0, 0, 0],
         };
         let mut page = Project {
@@ -1538,6 +1545,7 @@ mod tests {
             closed: false,
             kind: Kind::Centerline,
             pressure: Vec::new(),
+            is_dot_dab: false,
             color: [0, 0, 0],
         };
         let strokes = vec![
@@ -1575,6 +1583,7 @@ mod tests {
             closed: false,
             kind: Kind::Centerline,
             pressure: Vec::new(),
+            is_dot_dab: false,
             color: [0, 0, 0],
         };
         let strokes = vec![
@@ -1622,6 +1631,7 @@ mod tests {
             closed: false,
             kind: Kind::Native,
             pressure: Vec::new(),
+            is_dot_dab: false,
             color: [0, 0, 0],
         };
         let strokes = vec![
@@ -1649,6 +1659,7 @@ mod tests {
             closed: false,
             kind: Kind::Centerline,
             pressure: Vec::new(),
+            is_dot_dab: false,
             color: [0, 0, 0],
         };
         // Variant A: separated 3-stroke `辶` (dot, zhe, flat sweep) around `元`-like core.
@@ -1722,6 +1733,7 @@ mod tests {
             closed: false,
             kind: Kind::Centerline,
             pressure: Vec::new(),
+            is_dot_dab: false,
             color: [0, 0, 0],
         };
         // Feed inner core before outer `广` frame (dot + top bar + left stem) so scan order fails.
@@ -1761,6 +1773,7 @@ mod tests {
             closed: false,
             kind: Kind::Centerline,
             pressure: Vec::new(),
+            is_dot_dab: false,
             color: [0, 0, 0],
         };
         // `运`/`达`-like in top-to-bottom raster scan order: straight tall zhe + wide inner top bar + bottom sweep.
@@ -1824,6 +1837,7 @@ mod tests {
             closed: false,
             kind: Kind::Centerline,
             pressure: Vec::new(),
+            is_dot_dab: false,
             color: [0, 0, 0],
         };
         // `小`-like: left dot first in input, center vertical+hook, right dot (<= 0.40 mm gaps).
@@ -1933,6 +1947,7 @@ mod tests {
             closed: false,
             kind: Kind::Centerline,
             pressure: Vec::new(),
+            is_dot_dab: false,
             color: [0, 0, 0],
         };
         // Form A: 3-stroke outer box grouped into one BatchBox (consecutive touching corners)
@@ -2014,6 +2029,7 @@ mod tests {
             closed: false,
             kind: Kind::Centerline,
             pressure: Vec::new(),
+            is_dot_dab: false,
             color: [0, 0, 0],
         };
         // `凵` (`画`-like): wide top bar + inner `田` before `└` cradle + right stem.
@@ -2121,6 +2137,7 @@ mod tests {
             closed: false,
             kind: Kind::Native,
             pressure: Vec::new(),
+            is_dot_dab: false,
             color: [0, 0, 0],
         };
         // Feed a `囗`-like box in a tighter travel order (seal before inner core).
