@@ -1808,14 +1808,32 @@ fn real_wenkai_zou_jian_li_jiu_follow_human_stroke_order() {
             "{ch} (96px): unexpected degenerate strokes: {st:?}"
         );
     }
-    // Pre-existing note: Rule 1 (Left-Right) does not call mark_canonical, so single-char
-    // `明` can keep `月` first when raw trace travel is shorter. Still guard that none
-    // of these left-right glyphs lose strokes or degenerate under the new sweep guard.
-    for ch in ['明', '好', '打', '河'] {
-        let (_h, st) = render_text_strokes(&ch.to_string(), 96.0, 140);
+    // Rule 1 now calls mark_canonical, so left-right glyphs keep their left component first
+    // even when raw trace travel would favor starting from the right side (e.g., `明` 96px).
+    for (ch, px, side) in [
+        ('明', 64.0, 96),
+        ('好', 64.0, 96),
+        ('打', 64.0, 96),
+        ('河', 64.0, 96),
+        ('林', 64.0, 96),
+        ('明', 96.0, 140),
+        ('好', 96.0, 140),
+        ('打', 96.0, 140),
+        ('河', 96.0, 140),
+        ('林', 96.0, 140),
+    ] {
+        let (h, st) = render_text_strokes(&ch.to_string(), px, side);
         assert!(
             st.len() >= 4 && st.iter().all(|s| s.len() >= 2),
-            "{ch} (96px): unexpected degenerate strokes: {st:?}"
+            "{ch} ({px}px): unexpected degenerate strokes: {st:?}"
+        );
+        let (cl, _ct, cr, _cb) = glyph_bounds(&st, h);
+        let cw = cr - cl;
+        let first_cx = st[0].iter().map(|p| p[0]).sum::<f64>() / st[0].len() as f64;
+        assert!(
+            first_cx < cl + 0.48 * cw,
+            "{ch} ({px}px): expected first stroke in left radical (< {:.2}), got {first_cx:.2}",
+            cl + 0.48 * cw
         );
     }
 }
