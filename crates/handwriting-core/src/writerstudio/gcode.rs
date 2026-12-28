@@ -783,9 +783,13 @@ fn should_chain(
     (cur_start[0] - prev_end[0]).hypot(cur_start[1] - prev_end[1]) <= config.merge_gap_mm
 }
 
-pub(super) fn estimate_duration_seconds(project: &Project, config: &GcodeConfig) -> f64 {
+fn stroke_timing_schedule(
+    project: &Project,
+    config: &GcodeConfig,
+    record_starts: bool,
+) -> (Vec<f64>, f64) {
     if config.mode == GcodeMode::Frame {
-        return framing_seconds(project, config);
+        return (Vec::new(), framing_seconds(project, config));
     }
     let park = config.park_mm.unwrap_or([0.0, 0.0]);
     let tf = Transform::from_config(project.width_mm, project.height_mm, config);
@@ -803,6 +807,11 @@ pub(super) fn estimate_duration_seconds(project: &Project, config: &GcodeConfig)
     };
     let mut active_color: Option<[u8; 3]> = None;
     let mut prev_meta: Option<([u8; 3], [f64; 2], f64, bool)> = None;
+    let mut starts = if record_starts {
+        Vec::with_capacity(project.strokes.len())
+    } else {
+        Vec::new()
+    };
     for idx in stroke_order(&project.strokes, config.multi_pen) {
         let stroke = &project.strokes[idx];
         if stroke.pts.len() < 2 {
@@ -838,6 +847,9 @@ pub(super) fn estimate_duration_seconds(project: &Project, config: &GcodeConfig)
             }
             active_color = Some(stroke.color);
         }
+        if record_starts {
+            starts.push(total_s);
+        }
         let air = (pts[0][0] - cursor[0]).hypot(pts[0][1] - cursor[1]);
         if chained {
             total_s += seg_duration(air, config.draw_feed_mm_min, config.accel_mm_s2);
@@ -861,12 +873,16 @@ pub(super) fn estimate_duration_seconds(project: &Project, config: &GcodeConfig)
         cursor = *pts.last().unwrap();
         prev_meta = Some((stroke.color, cursor, len, stroke.is_dot_dab));
     }
-    total_s
-        + seg_duration(
-            (cursor[0] - park[0]).hypot(cursor[1] - park[1]),
-            travel_f,
-            config.accel_mm_s2,
-        )
+    total_s += seg_duration(
+        (cursor[0] - park[0]).hypot(cursor[1] - park[1]),
+        travel_f,
+        config.accel_mm_s2,
+    );
+    (starts, total_s)
+}
+
+pub(super) fn estimate_duration_seconds(project: &Project, config: &GcodeConfig) -> f64 {
+    stroke_timing_schedule(project, config, false).1
 }
 
 fn fmt_num(value: f64) -> String {
@@ -1080,6 +1096,21 @@ fn write_framing_rect(
     Ok(())
 }
 
+fn write_m117(
+    out: &mut impl Write,
+    primary: String,
+    fallback: impl FnOnce() -> String,
+) -> io::Result<()> {
+    let msg = if primary.len() <= 16 {
+        primary
+    } else {
+        let mut fb = fallback();
+        fb.truncate(16);
+        fb
+    };
+    writeln!(out, "M117 {msg}")
+}
+
 pub(super) fn write_gcode(
     project: &Project,
     pen_mm: f64,
@@ -1144,7 +1175,11 @@ pub(super) fn write_gcode(
     let pause_cmd = if is_klipper { "PAUSE" } else { "M0" };
     let bounds = transformed_bounds(project, config).unwrap_or([0.0, 0.0, 0.0, 0.0]);
     let [pen_travel_mm, air_travel_mm] = effective_travel_mm(project, config);
-    let est_secs = estimate_duration_seconds(project, config);
+    let (stroke_starts, est_secs) = stroke_timing_schedule(
+        project,
+        config,
+        matches!(config.progress, GcodeProgress::M73 | GcodeProgress::Lcd),
+    );
 
     writeln!(out, "; Panache Offline {firmware_tag} G-code")?;
     writeln!(
@@ -1286,71 +1321,6 @@ pub(super) fn write_gcode(
             }
         })
         .collect();
-    let (stroke_starts, total_job_secs) =
-        if matches!(config.progress, GcodeProgress::M73 | GcodeProgress::Lcd) {
-            let park = [park_x, park_y];
-            let travel_f = config.travel_feed_mm_min.unwrap_or(3000.0);
-            let lift_s = lift_cycle_seconds(config.lift);
-            let mut elapsed = if config.mode == GcodeMode::FrameThenPause {
-                framing_seconds(project, config)
-            } else {
-                0.0
-            };
-            let mut cursor = if config.mode == GcodeMode::FrameThenPause {
-                framing_quad(project, config).map_or([0.0, 0.0], |q| q[4])
-            } else {
-                [0.0_f64, 0.0]
-            };
-            let mut t_color: Option<[u8; 3]> = None;
-            let mut starts = Vec::with_capacity(ordered.len());
-            for (k, item) in ordered.iter().enumerate() {
-                if config.multi_pen == MultiPenMode::PauseOnColor {
-                    if t_color.is_some_and(|c| c != item.stroke.color) {
-                        elapsed += seg_duration(
-                            (cursor[0] - park[0]).hypot(cursor[1] - park[1]),
-                            travel_f,
-                            config.accel_mm_s2,
-                        );
-                        cursor = park;
-                    }
-                    t_color = Some(item.stroke.color);
-                }
-                starts.push(elapsed);
-                let air = (item.raw_pts[0][0] - cursor[0]).hypot(item.raw_pts[0][1] - cursor[1]);
-                if chained_prev[k] {
-                    elapsed += seg_duration(air, config.draw_feed_mm_min, config.accel_mm_s2);
-                } else {
-                    elapsed += seg_duration(air, travel_f, config.accel_mm_s2) + lift_s;
-                    if config.dot_dwell_ms > 0
-                        && (item.stroke.is_dot_dab || item.total <= DOT_LEN_THRESHOLD_MM)
-                    {
-                        elapsed += f64::from(config.dot_dwell_ms) / 1000.0;
-                    }
-                }
-                for i in 1..item.raw_pts.len() {
-                    let d = (item.raw_pts[i][0] - item.raw_pts[i - 1][0])
-                        .hypot(item.raw_pts[i][1] - item.raw_pts[i - 1][1]);
-                    let feed = corner_feed(
-                        &item.raw_pts,
-                        i,
-                        item.total,
-                        config.draw_feed_mm_min,
-                        config.corner_slowdown,
-                    );
-                    elapsed += seg_duration(d, feed, config.accel_mm_s2);
-                }
-                cursor = *item.raw_pts.last().unwrap();
-            }
-            let total_s = elapsed
-                + seg_duration(
-                    (cursor[0] - park[0]).hypot(cursor[1] - park[1]),
-                    travel_f,
-                    config.accel_mm_s2,
-                );
-            (starts, total_s)
-        } else {
-            (Vec::new(), 0.0)
-        };
     let global_total = if let Some(sr) = project.stroke_range() {
         sr.total_strokes
     } else if config.multi_pen == MultiPenMode::PauseOnColor {
@@ -1367,6 +1337,7 @@ pub(super) fn write_gcode(
         let stroke = item.stroke;
         let from_prev = chained_prev[k];
         let to_next = k + 1 < ordered.len() && chained_prev[k + 1];
+        let mut emitted_pen1_lcd = false;
         if config.multi_pen == MultiPenMode::PauseOnColor && active_color != Some(stroke.color) {
             pen_changes += 1;
             let [r, g, b] = stroke.color;
@@ -1374,14 +1345,21 @@ pub(super) fn write_gcode(
                 writeln!(out, "G0 X{} Y{}", fmt_num(park_x), fmt_num(park_y))?;
                 writeln!(out, "; Pen {pen_changes} -> #{r:02x}{g:02x}{b:02x}")?;
                 if config.progress == GcodeProgress::Lcd {
-                    writeln!(out, "M117 Pen{pen_changes} #{r:02x}{g:02x}{b:02x}")?;
+                    write_m117(
+                        &mut out,
+                        format!("Pen{pen_changes} #{r:02x}{g:02x}{b:02x}"),
+                        || format!("Pen{pen_changes}"),
+                    )?;
                 }
                 writeln!(out, "{pause_cmd}")?;
                 last_feed = None;
             } else {
                 writeln!(out, "; Pen 1: #{r:02x}{g:02x}{b:02x}")?;
                 if config.progress == GcodeProgress::Lcd {
-                    writeln!(out, "M117 Pen1 #{r:02x}{g:02x}{b:02x}")?;
+                    write_m117(&mut out, format!("Pen1 #{r:02x}{g:02x}{b:02x}"), || {
+                        "Pen1".to_owned()
+                    })?;
+                    emitted_pen1_lcd = true;
                 }
             }
             active_color = Some(stroke.color);
@@ -1401,25 +1379,29 @@ pub(super) fn write_gcode(
             }
             if matches!(config.progress, GcodeProgress::M73 | GcodeProgress::Lcd) {
                 let elapsed_k = stroke_starts[k];
-                let raw_pct = if total_job_secs <= 1e-6 {
+                let raw_pct = if est_secs <= 1e-6 {
                     0
                 } else {
-                    ((elapsed_k / total_job_secs) * 100.0)
-                        .floor()
-                        .clamp(0.0, 99.0) as u8
+                    ((elapsed_k / est_secs) * 100.0).floor().clamp(0.0, 99.0) as u8
                 };
-                let raw_rem = ((total_job_secs - elapsed_k).max(0.0) / 60.0).ceil() as u64;
+                let raw_rem = ((est_secs - elapsed_k).max(0.0) / 60.0).ceil() as u64;
                 let pct = raw_pct.max(last_m73.map_or(0, |(p, _)| p));
                 let rem_min = raw_rem.min(last_m73.map_or(u64::MAX, |(_, r)| r));
                 if last_m73 != Some((pct, rem_min)) {
                     writeln!(out, "M73 P{pct} R{rem_min}")?;
                     last_m73 = Some((pct, rem_min));
                 }
-                if config.progress == GcodeProgress::Lcd
-                    && (k == 0 || last_lcd_pct.is_none_or(|lp| pct >= lp + 5))
-                {
-                    writeln!(out, "M117 S{gid}/{global_total} {pct}%")?;
-                    last_lcd_pct = Some(pct);
+                if config.progress == GcodeProgress::Lcd {
+                    if emitted_pen1_lcd {
+                        // Keep initial Pen1 color visible until progress advances by >=5%.
+                        last_lcd_pct = Some(pct);
+                    } else if !from_prev && (k == 0 || last_lcd_pct.is_none_or(|lp| pct >= lp + 5))
+                    {
+                        write_m117(&mut out, format!("S{gid}/{global_total} {pct}%"), || {
+                            format!("S{gid} {pct}%")
+                        })?;
+                        last_lcd_pct = Some(pct);
+                    }
                 }
             }
         }
@@ -1553,7 +1535,11 @@ pub(super) fn write_gcode(
     if !ordered.is_empty() && matches!(config.progress, GcodeProgress::M73 | GcodeProgress::Lcd) {
         writeln!(out, "M73 P100 R0")?;
         if config.progress == GcodeProgress::Lcd {
-            writeln!(out, "M117 Done {}/{global_total}", ordered.len())?;
+            write_m117(
+                &mut out,
+                format!("Done {}/{global_total}", ordered.len()),
+                || format!("Done {}", ordered.len()),
+            )?;
         }
     }
     writeln!(out, "G0 X{} Y{}", fmt_num(park_x), fmt_num(park_y))?;
@@ -2618,5 +2604,140 @@ mod tests {
             let expected_done = format!("M117 Done {}/6\n", 6 - start_k + 1);
             assert!(res_txt.contains(&expected_done), "{res_txt}");
         }
+
+        // 7. Legacy GcodeConfig JSON without `progress` deserializes to GcodeProgress::Off.
+        let legacy: GcodeConfig = serde_json::from_str(r#"{"draw_feed_mm_min":1500}"#).unwrap();
+        assert_eq!(legacy.progress, GcodeProgress::Off);
+
+        // 8. Initial M73 R matches estimate_duration_seconds, Pen1 is not immediately overwritten,
+        //    and chained `(chain)` strokes defer M117 progress updates.
+        let lcd_chain_cfg = GcodeConfig {
+            merge_gap_mm: 0.3,
+            multi_pen: MultiPenMode::PauseOnColor,
+            progress: GcodeProgress::Lcd,
+            ..GcodeConfig::default()
+        };
+        let mut lc_buf = Vec::new();
+        write_gcode(proj, 0.35, &lcd_chain_cfg, &mut lc_buf).unwrap();
+        let lc_txt = String::from_utf8(lc_buf).unwrap();
+        let expected_r =
+            (estimate_duration_seconds(proj, &lcd_chain_cfg).max(0.0) / 60.0).ceil() as u64;
+        assert!(
+            lc_txt.contains(&format!("M73 P0 R{expected_r}\n")),
+            "expected M73 P0 R{expected_r}:\n{lc_txt}"
+        );
+        assert!(
+            !lc_txt.contains("M117 S1/6 "),
+            "Pen1 LCD message must not be overwritten at k=0:\n{lc_txt}"
+        );
+        let mut prev_was_chain = false;
+        for line in lc_txt.lines() {
+            if line.starts_with("; Stroke ") {
+                prev_was_chain = line.ends_with("(chain)");
+            } else if prev_was_chain {
+                assert!(
+                    !line.starts_with("M117 S"),
+                    "must not emit mid-chain M117 S...: {line}"
+                );
+                if line.starts_with("G1 X") {
+                    prev_was_chain = false;
+                }
+            }
+        }
+
+        // 9. Degenerate <2-pt strokes in SinglePen, PauseOnColor, and FrameThenPause.
+        let mixed_strokes = vec![
+            mk(vec![[5.0, 5.0]], black, false),
+            mk(vec![[10.0, 20.0], [30.0, 20.0]], black, false),
+            mk(vec![[12.0, 22.0]], red, false),
+            mk(vec![[10.0, 40.0], [30.0, 40.0]], red, false),
+        ];
+        let mixed_book = || {
+            Book::from_test_project(
+                Project {
+                    width_mm: 100.0,
+                    height_mm: 140.0,
+                    strokes: mixed_strokes.clone(),
+                    blocks: vec![4],
+                    page_meta: None,
+                },
+                Options {
+                    width_mm: 100.0,
+                    pen_mm: 0.35,
+                    compensation: Compensation::Off,
+                    mode: Mode::Hybrid,
+                    dot_dab: false,
+                    page: Some(1),
+                },
+            )
+        };
+        let mut sp_deg_buf = Vec::new();
+        let sp_deg_cfg = GcodeConfig {
+            progress: GcodeProgress::Comments,
+            ..GcodeConfig::default()
+        };
+        write_gcode(&mixed_book().pages[0], 0.35, &sp_deg_cfg, &mut sp_deg_buf).unwrap();
+        let sp_deg_txt = String::from_utf8(sp_deg_buf).unwrap();
+        assert!(sp_deg_txt.contains("; Stroke 2/4\n") && sp_deg_txt.contains("; Stroke 4/4\n"));
+        assert!(!sp_deg_txt.contains("; Stroke 1/4") && !sp_deg_txt.contains("; Stroke 3/4"));
+
+        let mut poc_deg_buf = Vec::new();
+        let poc_deg_cfg = GcodeConfig {
+            multi_pen: MultiPenMode::PauseOnColor,
+            progress: GcodeProgress::Comments,
+            ..GcodeConfig::default()
+        };
+        write_gcode(&mixed_book().pages[0], 0.35, &poc_deg_cfg, &mut poc_deg_buf).unwrap();
+        let poc_deg_txt = String::from_utf8(poc_deg_buf).unwrap();
+        assert!(poc_deg_txt.contains("; Stroke 1/2\n") && poc_deg_txt.contains("; Stroke 2/2\n"));
+
+        let deg_only = Project {
+            width_mm: 100.0,
+            height_mm: 140.0,
+            strokes: vec![mk(vec![[10.0, 10.0]], black, false)],
+            blocks: vec![1],
+            page_meta: None,
+        };
+        let mut do_buf = Vec::new();
+        write_gcode(&deg_only, 0.35, &klipper_lcd_cfg, &mut do_buf).unwrap();
+        let do_txt = String::from_utf8(do_buf).unwrap();
+        assert!(
+            !do_txt.contains("; Stroke ") && !do_txt.contains("M73 ") && !do_txt.contains("M117 ")
+        );
+
+        // 10. Unbounded caller with total_strokes = 120_000 stays strictly <= 16 chars via fallback.
+        let mut huge_meta = super::super::page::blank_meta(100.0, 140.0);
+        huge_meta.stroke_range = Some(super::super::StrokeRangeSummary {
+            start: 100_001,
+            end: 100_002,
+            selected_strokes: 2,
+            total_strokes: 120_000,
+            color_grouped: false,
+        });
+        let huge_proj = Project {
+            width_mm: 100.0,
+            height_mm: 140.0,
+            strokes: vec![
+                mk(vec![[10.0, 20.0], [30.0, 20.0]], black, false),
+                mk(vec![[10.0, 40.0], [30.0, 40.0]], black, false),
+            ],
+            blocks: vec![2],
+            page_meta: Some(huge_meta),
+        };
+        let mut huge_buf = Vec::new();
+        write_gcode(
+            &huge_proj,
+            0.35,
+            &GcodeConfig {
+                progress: GcodeProgress::Lcd,
+                ..GcodeConfig::default()
+            },
+            &mut huge_buf,
+        )
+        .unwrap();
+        let huge_txt = String::from_utf8(huge_buf).unwrap();
+        check_telemetry(&huge_txt, true);
+        assert!(huge_txt.contains("M117 S100001 0%\n"), "{huge_txt}");
+        assert!(huge_txt.contains("M117 Done 2/120000\n"), "{huge_txt}");
     }
 }

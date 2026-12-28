@@ -2977,6 +2977,24 @@ fn cli_gcode_progress_and_stroke_range_resume_closed_loop() {
         );
     }
 
+    // 4b. --gcode-progress m73 emits monotonic M73 lines without any M117 LCD messages.
+    let m73_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "gcode",
+            "--seed",
+            "42",
+            "--gcode-progress",
+            "m73",
+        ],
+        sample,
+    );
+    assert!(m73_out.status.success());
+    let m73_txt = String::from_utf8(m73_out.stdout).unwrap();
+    assert_m73_and_m117(&m73_txt, false);
+
     // 5. Invalid CLI combinations exit with code 2 and empty stdout.
     for bad_args in [
         vec![
@@ -3010,6 +3028,13 @@ fn cli_gcode_progress_and_stroke_range_resume_closed_loop() {
             "gcode",
             "--gcode-progress",
             "bogus",
+        ],
+        vec![
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "gcode",
+            "--gcode-progress=",
         ],
     ] {
         let bad = run_cli(&bad_args, sample);
