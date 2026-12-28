@@ -571,6 +571,10 @@ impl Book {
                 strokes: strokes.len(),
             };
             let [r, g, b] = color;
+            let layer_meta = page.page_meta.clone().map(|mut m| {
+                m.stroke_range = None;
+                m
+            });
             layers.push((
                 idx + 1,
                 format!("#{r:02x}{g:02x}{b:02x}"),
@@ -581,7 +585,7 @@ impl Book {
                         height_mm: page.height_mm,
                         strokes,
                         blocks,
-                        page_meta: page.page_meta.clone(),
+                        page_meta: layer_meta,
                     }],
                     budget,
                 },
@@ -991,6 +995,11 @@ mod tests {
             cb.pages[0].page_meta.as_ref().unwrap().pen_palette,
             vec![black, red]
         );
+        let layers = cb.split_page_by_pen(0).unwrap();
+        assert_eq!(layers.len(), 1);
+        let lm = layers[0].2.pages[0].page_meta.as_ref().unwrap();
+        assert!(lm.stroke_range.is_none());
+        assert_eq!(lm.pen_palette, vec![black, red]);
 
         // Out-of-range bounds fail with invalid_parameter.
         let mut ob = make_book(Some(1));

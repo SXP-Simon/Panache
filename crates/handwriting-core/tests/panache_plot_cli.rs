@@ -2487,6 +2487,136 @@ fn stroke_range_resumes_mid_page_preserving_partition_align_and_carousel() {
         "missing stroke_range in stderr: {insp_stderr}"
     );
 
+    // 4b. Additional modes: gcode --pause-on-color, hpgl --no-pen-carousel, frame-pause-gcode,
+    // sliced svg & wsproj (no leaked internal metadata), and --page 2 on a 2-page manuscript.
+    let gc_color_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "gcode",
+            "--pause-on-color",
+            "--seed",
+            "42",
+            "--stroke-range",
+            &red_range,
+        ],
+        sample,
+    );
+    assert!(gc_color_out.status.success());
+    let gc_color = String::from_utf8(gc_color_out.stdout).unwrap();
+    assert!(gc_color.contains("; Pen 1: #c8232d\n"), "{gc_color}");
+    assert!(gc_color.contains(&format!(
+        "; Stroke range: {}..{total} ({}/{total})\n",
+        first_pen_count + 1,
+        total - first_pen_count
+    )));
+
+    let hpgl_single_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "hpgl",
+            "--no-pen-carousel",
+            "--seed",
+            "42",
+            "--stroke-range",
+            &tail_arg,
+        ],
+        sample,
+    );
+    assert!(hpgl_single_out.status.success());
+    let hpgl_single = String::from_utf8(hpgl_single_out.stdout).unwrap();
+    assert!(hpgl_single.contains("SP1;\n") && !hpgl_single.contains("SP2;\n"));
+
+    let fp_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "frame-pause-gcode",
+            "--seed",
+            "42",
+            "--stroke-range",
+            &tail_arg,
+        ],
+        sample,
+    );
+    assert!(fp_out.status.success());
+    let fp_txt = String::from_utf8(fp_out.stdout).unwrap();
+    assert!(fp_txt.contains("; Stroke range:"));
+    assert!(fp_txt.contains("; Pen-up dry-run framing rectangle\n"));
+    assert!(fp_txt.contains("\nM0\n"));
+
+    let svg_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "svg",
+            "--seed",
+            "42",
+            "--stroke-range",
+            &single_arg,
+        ],
+        sample,
+    );
+    assert!(svg_out.status.success());
+    let svg_txt = String::from_utf8(svg_out.stdout).unwrap();
+    assert!(svg_txt.contains("<svg ") && svg_txt.contains("<path id=\"panache\""));
+
+    let ws_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "wsproj",
+            "--seed",
+            "42",
+            "--stroke-range",
+            &single_arg,
+        ],
+        sample,
+    );
+    assert!(ws_out.status.success());
+    let ws_txt = String::from_utf8(ws_out.stdout).unwrap();
+    assert!(!ws_txt.contains("stroke_range") && !ws_txt.contains("pen_palette"));
+    let ws_doc: Value = serde_json::from_str(&ws_txt).unwrap();
+    assert_eq!(ws_doc["format"], "writerstudio-project");
+    assert_eq!(ws_doc["metadata"]["panache"]["pages"][0]["strokes"], 1);
+
+    let two_page = format!("{}{}", "第一页\n".repeat(16), "第二页续写\n");
+    let p2_insp_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--paper",
+            "a6",
+            "--font-size",
+            "48",
+            "--page",
+            "2",
+            "--stroke-range",
+            "1..3",
+            "--inspect",
+            "--seed",
+            "42",
+        ],
+        &two_page,
+    );
+    assert!(
+        p2_insp_out.status.success(),
+        "page 2 inspect stderr={}",
+        String::from_utf8_lossy(&p2_insp_out.stderr)
+    );
+    let p2_insp: Value = serde_json::from_slice(&p2_insp_out.stdout).unwrap();
+    assert_eq!(p2_insp["selected_page"], 2);
+    assert_eq!(p2_insp["pages"][0]["page"], 2);
+    assert_eq!(p2_insp["stroke_range"]["start"], 1);
+    assert_eq!(p2_insp["stroke_range"]["end"], 3);
+    assert_eq!(p2_insp["stroke_range"]["selected_strokes"], 3);
+
     // 5. Invalid combinations exit with code 2 and empty stdout.
     let dir = tempfile::tempdir().unwrap();
     let out_dir = dir.path().join("batch");
