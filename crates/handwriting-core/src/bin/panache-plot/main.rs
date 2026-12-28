@@ -95,6 +95,7 @@ struct Cli {
     ink_color: Option<[u8; 3]>,
     merge_gap_mm: f64,
     dot_dwell_ms: u16,
+    dot_dab: bool,
     pause_on_color: bool,
     bed_mm: Option<[f64; 2]>,
     velocity_cm_s: Option<u8>,
@@ -160,6 +161,7 @@ impl Default for Cli {
             ink_color: None,
             merge_gap_mm: 0.0,
             dot_dwell_ms: 0,
+            dot_dab: false,
             pause_on_color: false,
             bed_mm: None,
             velocity_cm_s: None,
@@ -230,6 +232,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --no-corner-slowdown               关闭尖角减速
   --merge-gap-mm <f64>               微间隙接笔阈值 mm（0..=1，默认 0 关闭）
   --dot-dwell-ms <u16>               短点额外驻留 ms（0..=2000，默认 0）
+  --dot-dab                          开放极短点画展开为 7 顶点微旋滚珠润墨轨迹（五格式通用）
   --pause-on-color                   G-code 多色分组并插入 M0 换笔暂停
   --bed-mm <W,H>                     机床行程前检上限 mm（如 210,297）
   --velocity-cm-s <u8>               HP-GL 笔速 VS 参数（1..=120 cm/s）
@@ -337,6 +340,7 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
             "--ruled" => cli.ruled = true,
             "--hand-drawn-tables" => cli.hand_drawn_tables = true,
             "--all-pages" => cli.all_pages = true,
+            "--dot-dab" => cli.dot_dab = true,
             "--pause-on-color" => cli.pause_on_color = true,
             "--no-corner-slowdown" => cli.no_corner_slowdown = true,
             "--no-pen-carousel" => cli.no_pen_carousel = true,
@@ -664,6 +668,7 @@ fn build_options(cli: &Cli) -> Options {
         pen_mm: cli.pen_mm,
         compensation: cli.compensation,
         mode: cli.mode,
+        dot_dab: cli.dot_dab,
         page: selected_page,
     }
 }
@@ -765,8 +770,8 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
         if cli.font.is_some() || !cli.fallback_fonts.is_empty() || cli.input.is_some() {
             return Err("标定样张模式不需要且不接受 --font / --fallback-font / --input".to_owned());
         }
-        if cli.raw || cli.hand_drawn_tables {
-            return Err("标定样张模式不接受 --raw 或 --hand-drawn-tables".to_owned());
+        if cli.raw || cli.hand_drawn_tables || cli.dot_dab {
+            return Err("标定样张模式不接受 --raw、--hand-drawn-tables 或 --dot-dab".to_owned());
         }
         if cli.all_pages || cli.page.is_some_and(|p| p != 1) {
             return Err("标定样张仅有一页，不能使用 --all-pages 或 --page > 1".to_owned());

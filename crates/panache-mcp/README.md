@@ -253,6 +253,7 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 - `gcode` 仅在 `format="gcode"` 时可用，例如 `{"lift":{"kind":"servo","pen_up_pwm":35,"pen_down_pwm":95,"dwell_ms":120},"origin":"bottom_left","draw_feed_mm_min":1800,"dot_dwell_ms":80,"merge_gap_mm":0.18}`；`hpgl` 仅在 `format="hpgl"` 时可用，例如 `{"velocity_cm_s":15,"pen_carousel":true,"merge_gap_mm":0.18,"bed_mm":[210,297]}`。
 - 传入 `"calibration":true`（可选 `"calibration_height_mm": 210`，范围 `80–1000`；省略时按草稿底纸宽高比换算）时，跳过正文排版直接生成四分区纯矢量硬件标定样张并支持全部五种 `format` 输出（仅限 `page=1`，不接受 `all_pages=true`）。
 - `mode` 默认 `hybrid`，沿用手绘格线、导线等已有笔路，其余墨迹估算中心线。选择 `centerline` 可全部按墨迹提取中心线。
+- `dot_dab`（默认 `false`，标定样张不可用）：开启后将长度不超过 `clamp(max(0.45 × pen_mm, 1.45 × scale_mm), 0.06, 0.32)` mm 的开放极短点画（如 `i`/`j` 顶圆点、句点、冒号/分号点）替换为 `28°` 倾角、`11 点钟` 逆时针 `405°` 的 7 顶点微椭圆滚珠润墨轨迹，跨全部五类格式生效。
 - `pen_mm` 是实测落纸线宽，默认 0.35 毫米，范围 0.1–2 毫米。`compensation` 可选 `off`（默认）、`light` 或 `full`，只在较宽的中心线笔画旁补线。
 - 回执的 `pages` 是实际页数，`source_pages` 按工程页序列出原稿的 `section` 和 `page`。`requested_mode` 记录所选模式，没有原生笔路时 `mode` 沿用 `estimated_centerlines`。总笔路数 `strokes` 包含原生笔路 `native_strokes` 和补线 `extra_strokes`。`pen_down_mm` 为 WriterStudio 优化前的落笔总长，`air_travel_mm` 为抬笔空程总长。
 

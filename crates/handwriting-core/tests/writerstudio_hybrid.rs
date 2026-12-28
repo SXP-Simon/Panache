@@ -44,6 +44,7 @@ fn opts(mode: Mode) -> Options {
         pen_mm: 0.35,
         compensation: Compensation::Off,
         mode,
+        dot_dab: false,
         page: None,
     }
 }

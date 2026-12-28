@@ -33,6 +33,10 @@ pub struct Options {
     pub compensation: Compensation,
     #[serde(default)]
     pub mode: Mode,
+    /// Expand pinpoint open dot strokes into a subtle tilted rolling micro-orbit
+    /// for rollerball/gel/technical pens across all export formats.
+    #[serde(default)]
+    pub dot_dab: bool,
     /// One-based. None means all pages, including for a one-page document.
     pub page: Option<usize>,
 }
@@ -143,6 +147,9 @@ pub fn generate(
                 project.width_mm,
                 project.height_mm,
             ));
+            if options.dot_dab {
+                project.expand_dot_dabs(options.pen_mm, scale)?;
+            }
             budget = budget.combine(
                 Budget {
                     points: project.strokes.iter().map(|s| s.pts.len()).sum(),
@@ -181,6 +188,7 @@ pub fn calibration_book(spec: super::CalibrationSpec) -> Result<Book> {
         pen_mm: super::round_mm(spec.pen_mm),
         compensation: Compensation::Off,
         mode: Mode::Hybrid,
+        dot_dab: false,
         page: Some(1),
     };
     Ok(Book {

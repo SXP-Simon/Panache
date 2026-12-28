@@ -2012,3 +2012,139 @@ fn single_line_svg_applies_hkern_pairs_and_native_cursive_ligatures() {
         );
     }
 }
+
+#[test]
+fn dot_dab_expands_pinpoint_dots_across_formats_and_keeps_default_exact() {
+    use handwriting_core::writerstudio::{GcodeConfig, HpglConfig};
+    // Single-line SVG with a pinpoint dot on `i` and `.` (0.01 mm vector length).
+    let svg_dots = r##"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"><defs>
+<font id="DotTest" horiz-adv-x="500">
+<font-face font-family="DotTest" units-per-em="1000" ascent="800" descent="-200"/>
+<glyph unicode="i" horiz-adv-x="320" d="M160 0 L160 450 M160 620 L160 621"/>
+<glyph unicode="." horiz-adv-x="280" d="M140 20 L141 20"/>
+<glyph unicode="A" horiz-adv-x="620" d="M100 0 L310 700 L520 0 M170 250 L450 250"/>
+</font></defs></svg>"##;
+    let cancel = Cancellation::default();
+    let make_req = |dot_dab: bool| {
+        let opts = json!({"width_mm":120.0,"pen_mm":0.35,"compensation":"off","mode":"hybrid","dot_dab":dot_dab});
+        let base_p = Parameters::from_form(&form(opts)).unwrap();
+        RenderRequest {
+            text: "Ai.".into(),
+            params: Parameters {
+                width: Some(600),
+                height: Some(360),
+                left_margin: 40.,
+                right_margin: 40.,
+                top_margin: 40.,
+                bottom_margin: 40.,
+                line_spacing: 64.,
+                font_size: 48.,
+                strikethrough_probability: 0.,
+                seed: 0,
+                ..base_p
+            },
+            fonts: FontBook::new(svg_dots.as_bytes(), &[]).unwrap(),
+            limits: Limits::default(),
+            background: None,
+            extra_backgrounds: vec![],
+        }
+    };
+    let req_default = make_req(false);
+    let req_explicit_off = RenderRequest {
+        text: req_default.text.clone(),
+        params: Parameters {
+            writerstudio: Some(
+                serde_json::from_value(
+                    json!({"width_mm":120.0,"pen_mm":0.35,"compensation":"off","mode":"hybrid"}),
+                )
+                .unwrap(),
+            ),
+            ..req_default.params.clone()
+        },
+        fonts: FontBook::new(svg_dots.as_bytes(), &[]).unwrap(),
+        limits: Limits::default(),
+        background: None,
+        extra_backgrounds: vec![],
+    };
+    let req_dab = make_req(true);
+
+    let b_off = handwriting_core::writerstudio::generate(
+        &req_default,
+        req_default.params.writerstudio.unwrap(),
+        &cancel,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let b_omitted = handwriting_core::writerstudio::generate(
+        &req_explicit_off,
+        req_explicit_off.params.writerstudio.unwrap(),
+        &cancel,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let b_dab = handwriting_core::writerstudio::generate(
+        &req_dab,
+        req_dab.params.writerstudio.unwrap(),
+        &cancel,
+        |_| Ok(()),
+    )
+    .unwrap();
+
+    // Omitting dot_dab matches dot_dab=false byte-for-byte.
+    let mut off_json = Vec::new();
+    let mut omitted_json = Vec::new();
+    b_off.write_plotter_json(&mut off_json, &cancel).unwrap();
+    b_omitted
+        .write_plotter_json(&mut omitted_json, &cancel)
+        .unwrap();
+    assert_eq!(off_json, omitted_json);
+
+    let mut dab_json = Vec::new();
+    b_dab.write_plotter_json(&mut dab_json, &cancel).unwrap();
+    let off_doc: serde_json::Value = serde_json::from_slice(&off_json).unwrap();
+    let dab_doc: serde_json::Value = serde_json::from_slice(&dab_json).unwrap();
+    let off_strokes: Vec<&serde_json::Value> = off_doc["pages"][0]["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|b| b["strokes"].as_array().unwrap().iter())
+        .collect();
+    let dab_strokes: Vec<&serde_json::Value> = dab_doc["pages"][0]["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|b| b["strokes"].as_array().unwrap().iter())
+        .collect();
+    assert_eq!(off_strokes.len(), dab_strokes.len());
+
+    let off_dot_counts: Vec<usize> = off_strokes
+        .iter()
+        .map(|s| s["pts"].as_array().unwrap().len())
+        .collect();
+    let dab_dot_counts: Vec<usize> = dab_strokes
+        .iter()
+        .map(|s| s["pts"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(off_dot_counts, vec![3, 2, 2, 2, 2]);
+    assert_eq!(dab_dot_counts, vec![3, 2, 2, 7, 7]);
+    assert!(b_dab.pages()[0].travel_mm() > b_off.pages()[0].travel_mm() + 0.5);
+
+    // Non-dot `A` and `i` stem strokes stay unchanged in length, and all 5 formats emit cleanly.
+    let mut ws = Vec::new();
+    let mut svg = Vec::new();
+    let mut gc = Vec::new();
+    let mut hp = Vec::new();
+    b_dab.write(&mut ws, &cancel).unwrap();
+    b_dab.write_svg(0, &mut svg, &cancel).unwrap();
+    b_dab
+        .write_gcode(0, &GcodeConfig::default(), &mut gc, &cancel)
+        .unwrap();
+    b_dab
+        .write_hpgl(0, &HpglConfig::default(), &mut hp, &cancel)
+        .unwrap();
+    assert!(!ws.is_empty());
+    assert!(String::from_utf8(svg).unwrap().contains("<path"));
+    assert!(String::from_utf8(gc).unwrap().contains("G1 "));
+    assert!(String::from_utf8(hp).unwrap().contains("PD"));
+}

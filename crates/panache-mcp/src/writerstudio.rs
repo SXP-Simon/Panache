@@ -51,6 +51,9 @@ pub(super) fn export(
         if input.page.is_some_and(|p| p != 1) {
             bail!("硬件标定样张仅包含第 1 页。");
         }
+        if input.dot_dab {
+            bail!("硬件标定样张不接受 dot_dab，请保持标定几何原样。");
+        }
     }
     let gcode = input.gcode.unwrap_or_default();
     gcode.validate()?;
@@ -66,6 +69,7 @@ pub(super) fn export(
         pen_mm: input.pen_mm,
         compensation: input.compensation,
         mode: input.mode,
+        dot_dab: input.dot_dab,
         page,
     };
     options.validate()?;

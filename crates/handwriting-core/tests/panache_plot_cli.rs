@@ -1441,3 +1441,95 @@ fn kinematics_flags_support_reversed_servo_spring_z_and_hpgl_carousel_toggle() {
         assert!(out_d.join(format!("page-001-pen2-c8232d.{ext}")).is_file());
     }
 }
+
+#[test]
+fn dot_dab_cli_flag_expands_dots_and_rejects_calibration() {
+    let bad = Command::new(BIN)
+        .args(["--calibration", "--dot-dab"])
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(bad.stdout.is_empty());
+
+    let dir = tempfile::tempdir().unwrap();
+    let svg_font = dir.path().join("dot_cli.svg");
+    std::fs::write(
+        &svg_font,
+        r##"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"><defs>
+<font id="DotCli" horiz-adv-x="500">
+<font-face font-family="DotCli" units-per-em="1000" ascent="800" descent="-200"/>
+<glyph unicode="i" horiz-adv-x="320" d="M160 0 L160 450 M160 620 L160 621"/>
+<glyph unicode="." horiz-adv-x="280" d="M140 20 L141 20"/>
+</font></defs></svg>"##,
+    )
+    .unwrap();
+
+    let run = |extra: &[&str]| -> Value {
+        let mut child = Command::new(BIN)
+            .args([
+                "--font",
+                svg_font.to_str().unwrap(),
+                "--width-mm",
+                "120",
+                "--height-mm",
+                "80",
+                "--font-size",
+                "48",
+                "--seed",
+                "0",
+                "-f",
+                "json",
+            ])
+            .args(extra)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"i.\n").unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+
+    let off = run(&[]);
+    let on = run(&["--dot-dab"]);
+    let off_lens: Vec<usize> = off["pages"][0]["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|b| b["strokes"].as_array().unwrap().iter())
+        .map(|s| s["pts"].as_array().unwrap().len())
+        .collect();
+    let on_lens: Vec<usize> = on["pages"][0]["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|b| b["strokes"].as_array().unwrap().iter())
+        .map(|s| s["pts"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(
+        off_lens.iter().filter(|&&n| n == 2).count(),
+        3,
+        "{off_lens:?}"
+    );
+    assert_eq!(
+        on_lens.iter().filter(|&&n| n == 2).count(),
+        1,
+        "{on_lens:?}"
+    );
+    assert_eq!(
+        on_lens.iter().filter(|&&n| n == 7).count(),
+        2,
+        "{on_lens:?}"
+    );
+    assert!(
+        on["pages"][0]["stats"]["pen_down_mm"].as_f64().unwrap()
+            > off["pages"][0]["stats"]["pen_down_mm"].as_f64().unwrap() + 0.5
+    );
+}

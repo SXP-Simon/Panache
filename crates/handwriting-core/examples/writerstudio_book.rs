@@ -82,6 +82,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             pen_mm: 0.35,
             compensation,
             mode,
+            dot_dab: false,
             page,
         };
         let book = writerstudio::generate(&request, opts, &cancel, |_| Ok(()))?;

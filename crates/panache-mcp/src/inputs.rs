@@ -683,6 +683,9 @@ pub struct WriterStudio {
     pub mode: handwriting_core::writerstudio::Mode,
     #[serde(default)]
     pub compensation: handwriting_core::writerstudio::Compensation,
+    /// Expand pinpoint open dot strokes into a subtle tilted rolling micro-orbit so gel/rollerball pens reliably transfer ink across all five export formats. Rejected when calibration=true.
+    #[serde(default)]
+    pub dot_dab: bool,
     /// Emit a deterministic 4-block pure-vector hardware calibration sheet (fiducials A/B + 5/10 mm ruler, 0.15..0.50 mm nib overlap gauge, 4.0..0.05 mm lift/dot_dwell_ms ladder, CCW 11-o'clock circles + chevrons + 3-stroke box) instead of rendering manuscript text.
     #[serde(default)]
     pub calibration: bool,
