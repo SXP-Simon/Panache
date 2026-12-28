@@ -1,0 +1,407 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/SXP-Simon/Panache/blob/main/docs/schemas/panache-plotter.v1.schema.json",
+  "title": "Panache Plotter Trajectory v1 / 开放写字机轨迹格式 v1",
+  "description": "无厂商锁定的 Panache 写字机轨迹交换格式（panache-plotter v1），使用左上原点物理毫米坐标、参考辅助线、分块包围盒、笔色表与逐顶点采样压感。 Vendor-neutral Panache pen plotter trajectory interchange format (panache-plotter v1) using top-left millimetre coordinates, reference-only guide lines, block bounding boxes, pen color summaries, and per-vertex sampled pressure.",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "units",
+    "origin",
+    "pen_mm",
+    "pages"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "description": "编辑器使用的 Schema 路径或 URI。 Schema path or URI used by editors.",
+      "type": "string",
+      "format": "uri-reference"
+    },
+    "format": {
+      "description": "固定格式标识。 Fixed format identifier.",
+      "const": "panache-plotter"
+    },
+    "version": {
+      "description": "格式主版本号（固定为 1）。 Format major version (fixed at 1).",
+      "const": 1
+    },
+    "units": {
+      "description": "长度单位（固定为毫米 mm）。 Length unit (fixed at mm).",
+      "const": "mm"
+    },
+    "origin": {
+      "description": "页面坐标原点位置（固定为左上角 top_left，Y 向下递增）。 Page coordinate origin (fixed at top_left, Y increasing downward).",
+      "const": "top_left"
+    },
+    "pen_mm": {
+      "description": "导出时假定的实体笔尖宽度（毫米）。 Physical pen tip width in millimetres.",
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 2.0
+    },
+    "max_segment_mm": {
+      "description": "可选等弧长细分步长（毫米），用于降低 SCARA/BrachioGraph 等非线性连杆臂的弦高误差。 Optional uniform arc-length subdivision step in millimetres for non-Cartesian linkages such as SCARA or BrachioGraph.",
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 50.0
+    },
+    "mode": {
+      "description": "可选笔路提取模式（单页底层 write_single 导出可省略）。 Optional path extraction mode (omitted by low-level single-page write_single).",
+      "type": "string",
+      "enum": [
+        "hybrid",
+        "centerline"
+      ]
+    },
+    "compensation": {
+      "description": "可选笔画粗细补偿等级（单页底层 write_single 导出可省略）。 Optional stroke-width compensation level (omitted by low-level single-page write_single).",
+      "type": "string",
+      "enum": [
+        "off",
+        "light",
+        "full"
+      ]
+    },
+    "pages": {
+      "description": "有序导出的页面列表。 Ordered list of exported pages.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/page"
+      }
+    }
+  },
+  "$defs": {
+    "bbox": {
+      "description": "轴对齐包围盒 [min_x, min_y, max_x, max_y]（毫米，左上原点）。 Axis-aligned bounding box [min_x, min_y, max_x, max_y] in millimetres (top-left origin).",
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "type": "number",
+        "minimum": 0.0,
+        "maximum": 1000.0
+      }
+    },
+    "point2d": {
+      "description": "二维轨迹顶点 [x_mm, y_mm]（左上原点毫米）。 2D trajectory vertex [x_mm, y_mm] in top-left millimetre coordinates.",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "number",
+        "minimum": 0.0,
+        "maximum": 1000.0
+      }
+    },
+    "page": {
+      "description": "单页写字机轨迹与统计信息。 Single page of plotter paths and statistics.",
+      "type": "object",
+      "required": [
+        "page",
+        "width_mm",
+        "height_mm",
+        "guide",
+        "stats",
+        "pens",
+        "blocks"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "page": {
+          "description": "从 1 开始的页码。 1-based page number.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "width_mm": {
+          "description": "纸张宽度（毫米）。 Sheet width in millimetres.",
+          "type": "number",
+          "minimum": 10.0,
+          "maximum": 1000.0
+        },
+        "height_mm": {
+          "description": "纸张高度（毫米）。 Sheet height in millimetres.",
+          "type": "number",
+          "minimum": 10.0,
+          "maximum": 1000.0
+        },
+        "preset_name": {
+          "description": "可选纸张预设名称（如 A4、A5）。 Optional paper preset name (e.g., A4, A5).",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "guide": {
+          "$ref": "#/$defs/guide"
+        },
+        "stats": {
+          "$ref": "#/$defs/stats"
+        },
+        "pens": {
+          "description": "按首次出现顺序归纳的笔色汇总表。 Pen color summaries ordered by first appearance.",
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/pen"
+          }
+        },
+        "blocks": {
+          "description": "互不重叠的静态版面分块列表。 Non-overlapping static layout blocks.",
+          "type": "array",
+          "maxItems": 25000,
+          "items": {
+            "$ref": "#/$defs/block"
+          }
+        }
+      }
+    },
+    "guide": {
+      "description": "仅用于界面参考的纸张辅助线（不会落笔绘制）。 Reference-only sheet guide metadata (never plotted).",
+      "type": "object",
+      "required": [
+        "style",
+        "line_spacing_mm",
+        "top_margin_mm",
+        "bottom_margin_mm",
+        "left_margin_mm",
+        "right_margin_mm",
+        "ruling_y_mm",
+        "reference_only"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "style": {
+          "description": "辅助线样式。 Ruling guide style.",
+          "type": "string",
+          "enum": [
+            "none",
+            "lines",
+            "grid",
+            "double_lines"
+          ]
+        },
+        "line_spacing_mm": {
+          "description": "行距或格距（毫米，无辅助线时为 0）。 Line or grid spacing in millimetres (0 when none).",
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 100.0
+        },
+        "top_margin_mm": {
+          "description": "上边距（毫米）。 Top margin in millimetres.",
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 200.0
+        },
+        "bottom_margin_mm": {
+          "description": "下边距（毫米）。 Bottom margin in millimetres.",
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 200.0
+        },
+        "left_margin_mm": {
+          "description": "左边距（毫米）。 Left margin in millimetres.",
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 200.0
+        },
+        "right_margin_mm": {
+          "description": "右边距（毫米）。 Right margin in millimetres.",
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 200.0
+        },
+        "ruling_y_mm": {
+          "description": "预计算的横线纵坐标数组（毫米，左上原点）。 Precomputed horizontal ruling line Y positions in millimetres (top-left origin).",
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "type": "number",
+            "minimum": 0.0,
+            "maximum": 1000.0
+          }
+        },
+        "reference_only": {
+          "description": "固定为 true，表示辅助线严禁落笔。 Always true, indicating guide lines must never be plotted.",
+          "const": true
+        }
+      }
+    },
+    "stats": {
+      "description": "单页笔画数量、行程长度、墨迹包围盒与预估耗时统计。 Per-page stroke counts, travel lengths, ink bounding box, and estimated plotting duration.",
+      "type": "object",
+      "required": [
+        "strokes",
+        "native_strokes",
+        "centerline_strokes",
+        "extra_strokes",
+        "pen_down_mm",
+        "air_travel_mm",
+        "ink_bbox_mm",
+        "estimated_seconds"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "strokes": {
+          "description": "总笔画数。 Total stroke count.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 25000
+        },
+        "native_strokes": {
+          "description": "原生矢量笔画数。 Native vector stroke count.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 25000
+        },
+        "centerline_strokes": {
+          "description": "从墨迹提取的中心线笔画数。 Raster-traced centerline stroke count.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 25000
+        },
+        "extra_strokes": {
+          "description": "笔宽补偿副笔画数。 Extra width-compensation pass count.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 25000
+        },
+        "pen_down_mm": {
+          "description": "落笔总行程（毫米）。 Total pen-down drawing distance in millimetres.",
+          "type": "number",
+          "minimum": 0.0
+        },
+        "air_travel_mm": {
+          "description": "抬笔空程总距离（毫米）。 Total pen-up air travel distance in millimetres.",
+          "type": "number",
+          "minimum": 0.0
+        },
+        "ink_bbox_mm": {
+          "$ref": "#/$defs/bbox"
+        },
+        "estimated_seconds": {
+          "description": "基于默认运动学参数的预估书写耗时（秒）。 Estimated plotting time in seconds using default kinematics.",
+          "type": "number",
+          "minimum": 0.0
+        }
+      }
+    },
+    "pen": {
+      "description": "单支笔色分组汇总。 Pen color summary entry.",
+      "type": "object",
+      "required": [
+        "index",
+        "color",
+        "strokes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "description": "从 1 开始的笔槽编号。 1-based pen slot index.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "color": {
+          "description": "小写 6 位十六进制 RGB 墨色。 Lowercase 6-digit hex RGB ink color.",
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        },
+        "strokes": {
+          "description": "使用该笔色的笔画数。 Number of strokes assigned to this pen.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 25000
+        }
+      }
+    },
+    "block": {
+      "description": "按版面带切分的有序笔画分块。 Ordered stroke block segmented by layout band.",
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "bbox_mm",
+        "strokes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "分块标识（panache 或 panache-1..N）。 Block identifier (panache or panache-1..N).",
+          "type": "string",
+          "pattern": "^panache(-[1-9][0-9]*)?$"
+        },
+        "name": {
+          "description": "分块显示名称（Panache 或 Panache 1..N）。 Block display name (Panache or Panache 1..N).",
+          "type": "string",
+          "pattern": "^Panache( [1-9][0-9]*)?$"
+        },
+        "bbox_mm": {
+          "$ref": "#/$defs/bbox"
+        },
+        "strokes": {
+          "description": "分块内按落笔顺序排列的笔画。 Strokes in plotting order inside this block.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 25000,
+          "items": {
+            "$ref": "#/$defs/stroke"
+          }
+        }
+      }
+    },
+    "stroke": {
+      "description": "单条落笔折线及逐顶点压感（不变量：pts.length === pressure.length）。 Single pen-down polyline with per-vertex pressure (invariant: pts.length === pressure.length).",
+      "type": "object",
+      "required": [
+        "kind",
+        "color",
+        "pen_index",
+        "pts",
+        "pressure"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "description": "笔画来源类别。 Stroke provenance category.",
+          "type": "string",
+          "enum": [
+            "native",
+            "centerline",
+            "extra"
+          ]
+        },
+        "color": {
+          "description": "小写 6 位十六进制 RGB 墨色。 Lowercase 6-digit hex RGB ink color.",
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        },
+        "pen_index": {
+          "description": "对应 page.pens 的从 1 开始笔槽编号。 1-based pen slot index matching page.pens.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "pts": {
+          "description": "有序顶点数组（至少 2 个顶点）。 Ordered polyline vertices (at least 2 points).",
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/point2d"
+          }
+        },
+        "pressure": {
+          "description": "与 pts 一一对应的归一化压感数组（0.0..=1.0）。 Normalized per-vertex pressure array (0.0..=1.0), matching pts length.",
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "number",
+            "minimum": 0.0,
+            "maximum": 1.0
+          }
+        }
+      }
+    }
+  }
+}
