@@ -1221,7 +1221,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
           })
         : null,
     onUploadFont: () => action(() async {
-      final file = await pick(['ttf', 'otf']);
+      final file = await pick(['ttf', 'otf', 'svg']);
       if (file != null) {
         w.fontFile = file;
         w.edit();

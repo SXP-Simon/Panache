@@ -9,7 +9,7 @@ use std::{
     sync::Arc,
 };
 
-const MAX_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_GLYPHS: usize = 20_000;
 const MAX_POINTS_PER_GLYPH: usize = 4_096;
 const MAX_TOTAL_POINTS: usize = 500_000;
@@ -26,6 +26,7 @@ pub(crate) struct SvgGlyph {
 
 #[derive(Clone, Debug)]
 pub struct SingleLineSvgFont {
+    family_name: Option<String>,
     ascent_em: f32,
     descent_em: f32,
     default_adv_em: f32,
@@ -69,6 +70,8 @@ impl SingleLineSvgFont {
         let mut reader = Reader::from_str(text);
         reader.config_mut().trim_text(true);
         let mut saw_font = false;
+        let mut font_id: Option<String> = None;
+        let mut font_family: Option<String> = None;
         let mut units_per_em = 1000.0_f64;
         let mut default_adv = 600.0_f64;
         let mut ascent = 800.0_f64;
@@ -97,18 +100,26 @@ impl SingleLineSvgFont {
                         "font" => {
                             saw_font = true;
                             for attr in e.attributes().flatten() {
-                                if attr.key.as_ref() == "horiz-adv-x" {
-                                    let val = attr
-                                        .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                                        .map_err(|err| {
-                                            Error::new("invalid_font", err.to_string())
-                                        })?;
-                                    if let Ok(v) = val.trim().parse::<f64>()
-                                        && v.is_finite()
-                                        && v >= 0.0
-                                    {
-                                        default_adv = v;
+                                let key = attr.key.as_ref();
+                                let val = attr
+                                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                                    .map_err(|err| Error::new("invalid_font", err.to_string()))?;
+                                match key {
+                                    "id" => {
+                                        let trimmed = val.trim();
+                                        if !trimmed.is_empty() && font_id.is_none() {
+                                            font_id = Some(trimmed.to_owned());
+                                        }
                                     }
+                                    "horiz-adv-x" => {
+                                        if let Ok(v) = val.trim().parse::<f64>()
+                                            && v.is_finite()
+                                            && v >= 0.0
+                                        {
+                                            default_adv = v;
+                                        }
+                                    }
+                                    _ => {}
                                 }
                             }
                         }
@@ -120,6 +131,12 @@ impl SingleLineSvgFont {
                                     .map_err(|err| Error::new("invalid_font", err.to_string()))?;
                                 let parsed = val.trim().parse::<f64>().ok();
                                 match key {
+                                    "font-family" => {
+                                        let trimmed = val.trim();
+                                        if !trimmed.is_empty() && font_family.is_none() {
+                                            font_family = Some(trimmed.to_owned());
+                                        }
+                                    }
                                     "units-per-em" => {
                                         units_per_em = parsed.unwrap_or(-1.0);
                                     }
@@ -359,6 +376,7 @@ impl SingleLineSvgFont {
             }
         };
         Ok(Arc::new(Self {
+            family_name: font_family.or(font_id),
             ascent_em: norm_metric(ascent, 0.8),
             descent_em: norm_metric(descent, -0.2),
             default_adv_em: norm_metric(default_adv, 0.6),
@@ -366,6 +384,10 @@ impl SingleLineSvgFont {
             ligatures,
             hkern,
         }))
+    }
+
+    pub fn family_name(&self) -> Option<&str> {
+        self.family_name.as_deref()
     }
 
     pub(crate) fn glyph(&self, c: char) -> Option<&SvgGlyph> {

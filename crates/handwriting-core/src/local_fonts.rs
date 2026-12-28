@@ -58,6 +58,7 @@ struct Entry {
     info: FontEntry,
     keywords: String,
     face: Option<fontdb::ID>,
+    svg_path: Option<PathBuf>,
 }
 
 struct Index {
@@ -149,6 +150,29 @@ fn display_name(data: &[u8], idx: u32) -> Option<String> {
 // Bundled entries keep the filenames used by the renderer. Read only the directory
 // and name table, not CJK outlines; unusual or unreadable files still match by filename.
 fn bundled_families(path: &Path) -> Option<Vec<String>> {
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+    {
+        let meta = fs::symlink_metadata(path).ok()?;
+        if !meta.is_file() || meta.len() > crate::svg_font::MAX_BYTES as u64 {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .ok()?
+            .take(crate::svg_font::MAX_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() > crate::svg_font::MAX_BYTES
+            || !crate::svg_font::SingleLineSvgFont::looks_like_svg_font(&bytes)
+        {
+            return None;
+        }
+        let font = crate::svg_font::SingleLineSvgFont::parse(&bytes).ok()?;
+        return font.family_name().map(|name| vec![name.to_owned()]);
+    }
     if !fs::symlink_metadata(path).ok()?.is_file() {
         return None;
     }
@@ -181,6 +205,94 @@ fn bundled_families(path: &Path) -> Option<Vec<String>> {
             .filter_map(|n| n.to_string())
             .collect(),
     )
+}
+
+fn read_svg_font_bounded(path: &Path, max_bytes: usize) -> Option<Vec<u8>> {
+    let limit = max_bytes.min(crate::svg_font::MAX_BYTES);
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > limit as u64 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > limit || !crate::svg_font::SingleLineSvgFont::looks_like_svg_font(&bytes) {
+        return None;
+    }
+    Some(bytes)
+}
+
+fn scan_user_svg_fonts(dir: &Path, max_bytes: usize) -> Vec<Entry> {
+    const MAX_DEPTH: usize = 8;
+    const MAX_VISITED: usize = 10_000;
+    let mut entries = Vec::new();
+    let mut stack = vec![(dir.to_path_buf(), 0usize)];
+    let mut visited = 0usize;
+    while let Some((current, depth)) = stack.pop() {
+        let Ok(read_dir) = fs::read_dir(&current) else {
+            continue;
+        };
+        for item in read_dir.flatten() {
+            if visited >= MAX_VISITED {
+                return entries;
+            }
+            visited += 1;
+            let path = item.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                if depth < MAX_DEPTH {
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            if !meta.is_file()
+                || !path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+            {
+                continue;
+            }
+            let Some(bytes) = read_svg_font_bounded(&path, max_bytes) else {
+                continue;
+            };
+            let Ok(svg) = crate::svg_font::SingleLineSvgFont::parse(&bytes) else {
+                continue;
+            };
+            let hash = Sha256::new()
+                .chain_update(path.as_os_str().as_encoded_bytes())
+                .chain_update(b"svg")
+                .finalize();
+            let digest = format!("{hash:x}");
+            let id = format!("user:{}", &digest[..24]);
+            let basename = path.file_name().unwrap_or_default().to_string_lossy();
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            let name = svg
+                .family_name()
+                .map(str::to_owned)
+                .unwrap_or_else(|| stem.into_owned());
+            entries.push(Entry {
+                keywords: format!("{name} {basename}").to_lowercase(),
+                info: FontEntry {
+                    id,
+                    name,
+                    filename: basename.into_owned(),
+                    source: FontSource::User,
+                },
+                face: None,
+                svg_path: Some(path),
+            });
+        }
+    }
+    entries
 }
 
 impl LocalFonts {
@@ -255,6 +367,7 @@ impl LocalFonts {
                     keywords
                 },
                 face: None,
+                svg_path: None,
             })
             .collect::<Vec<_>>();
         let mut seen = HashSet::new();
@@ -320,7 +433,11 @@ impl LocalFonts {
                     source,
                 },
                 face: Some(face.id),
+                svg_path: None,
             });
+        }
+        if let Ok(dir) = &user_dir {
+            entries.extend(scan_user_svg_fonts(dir, self.max_bytes));
         }
         entries.sort_by(|a, b| {
             (a.info.source, &a.info.name, &a.info.id).cmp(&(
@@ -394,6 +511,17 @@ impl LocalFonts {
                 .iter()
                 .find(|e| e.info.id == id)
                 .ok_or_else(|| invalid("Unknown local font ID. Search or refresh the catalog."))?;
+            if let Some(path) = &entry.svg_path {
+                let bytes = read_svg_font_bounded(path, self.max_bytes)
+                    .ok_or_else(|| invalid("Font is unavailable or exceeds the upload limit"))?;
+                if !matches!(
+                    FontBook::load_primary(&bytes)?,
+                    crate::fonts::PrimaryFont::SingleLine(_)
+                ) {
+                    return Err(invalid("Font is not a valid single-line SVG font"));
+                }
+                return Ok((entry.info.clone(), bytes));
+            }
             let face = entry
                 .face
                 .ok_or_else(|| invalid("Choose a user or system font ID"))?;

@@ -306,7 +306,7 @@
   "refreshFonts": "刷新字体列表",
   "moreFonts": "显示更多字体",
   "noMatchingFonts": "未找到匹配的字体",
-  "personalFontsEmpty": "将 TTF 或 OTF 字体放入此文件夹，然后刷新列表。",
+  "personalFontsEmpty": "将 TTF、OTF 或单线 SVG 字体放入此文件夹，然后刷新列表。",
   "openFontFolderFailed": "请手动打开字体文件夹：{path}",
   "@openFontFolderFailed": {"placeholders": {"path": {"type": "String"}}},
   "chooseBundledFont": "选择内置字体",

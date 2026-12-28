@@ -231,6 +231,12 @@ impl CreationStyle {
             style.font.clone_from(font);
         } else if style.homework && bundled.iter().any(|id| id == "李国夫手写体.ttf") {
             style.font = "李国夫手写体.ttf".into();
+        } else if !bundled.is_empty() && !bundled.iter().any(|id| id == &style.font) {
+            style.font = bundled
+                .iter()
+                .find(|id| !id.to_ascii_lowercase().ends_with(".svg"))
+                .unwrap_or(&bundled[0])
+                .clone();
         }
         if style.homework {
             // Resolve only on creation: older saved styles keep their original rendering.

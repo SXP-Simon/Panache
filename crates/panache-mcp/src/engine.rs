@@ -12,7 +12,6 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 use crate::{
@@ -112,7 +111,7 @@ type PageSink<'a> = dyn FnMut(usize, &image::RgbaImage) -> handwriting_core::Res
 
 pub struct Engine {
     pub font_files: BTreeMap<String, PathBuf>,
-    fonts: HashMap<String, Arc<fontdue::Font>>,
+    fonts: HashMap<String, PrimaryFont>,
     primary_fonts: HashMap<String, PrimaryFont>,
     // The key identifies immutable text AND the draft's immutable style.
     cache: std::collections::VecDeque<CachedPage>,
@@ -120,13 +119,38 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(font_dir: FontDirectory) -> Result<Self> {
-        let font_files = font_dir
+        let mut font_files = font_dir
             .files(|name| {
-                Path::new(name)
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf"))
+                Path::new(name).extension().is_some_and(|e| {
+                    e.eq_ignore_ascii_case("ttf")
+                        || e.eq_ignore_ascii_case("otf")
+                        || e.eq_ignore_ascii_case("svg")
+                })
             })
             .context("Set PANACHE_FONT_DIR to your font_assets directory")?;
+        font_files.retain(|name, path| {
+            if !Path::new(name)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+            {
+                return true;
+            }
+            let Ok(meta) = fs::symlink_metadata(&*path) else {
+                return false;
+            };
+            if !meta.is_file() || meta.len() > handwriting_core::svg_font::MAX_BYTES as u64 {
+                return false;
+            }
+            let mut bytes = Vec::new();
+            fs::File::open(&*path)
+                .and_then(|f| {
+                    use std::io::Read;
+                    f.take(handwriting_core::svg_font::MAX_BYTES as u64 + 1)
+                        .read_to_end(&mut bytes)
+                })
+                .is_ok()
+                && handwriting_core::svg_font::SingleLineSvgFont::looks_like_svg_font(&bytes)
+        });
         ensure!(
             !font_files.is_empty(),
             "No fonts in {}",
@@ -144,7 +168,7 @@ impl Engine {
         self.fonts.clear();
         self.primary_fonts.clear();
     }
-    fn font(&mut self, name: &str) -> handwriting_core::Result<Arc<fontdue::Font>> {
+    fn font(&mut self, name: &str) -> handwriting_core::Result<PrimaryFont> {
         if let Some(font) = self.fonts.get(name) {
             return Ok(font.clone());
         }
@@ -153,7 +177,7 @@ impl Engine {
         })?;
         let bytes = fs::read(path)
             .map_err(|e| handwriting_core::Error::new("invalid_font", e.to_string()))?;
-        let font = FontBook::load(&bytes)?;
+        let font = FontBook::load_primary(&bytes)?;
         if self.fonts.len() >= 4 {
             self.fonts.clear();
         }
@@ -189,7 +213,7 @@ impl Engine {
                 font
             }
         } else {
-            PrimaryFont::Outline(self.font(font_name)?)
+            self.font(font_name)?
         })
     }
     fn request_with_font(
@@ -213,7 +237,10 @@ impl Engine {
         let fonts =
             FontBook::with_primary_request_fallbacks(primary, &section.text, &params, |name| {
                 if self.font_files.contains_key(name) {
-                    self.font(name).map(Some)
+                    match self.font(name)? {
+                        PrimaryFont::Outline(font) => Ok(Some(font)),
+                        PrimaryFont::SingleLine(_) => Ok(None),
+                    }
                 } else {
                     Ok(None)
                 }

@@ -301,6 +301,7 @@ fn local_engine_lifecycle_and_abi() {
     }
     simple("reset", "").unwrap();
     assert!(!root.path().join("tasks").exists());
+    check_svg_fonts_and_textless_calibration();
 }
 
 #[test]
@@ -434,4 +435,102 @@ fn assert_preview(state: &Value, layered: bool) {
     } else {
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
     }
+}
+
+fn check_svg_fonts_and_textless_calibration() {
+    let root = tempfile::tempdir().unwrap();
+    let font_dir = root.path().join("fonts");
+    std::fs::create_dir_all(&font_dir).unwrap();
+    let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets");
+    std::fs::copy(bundled.join("霞鹜文楷.ttf"), font_dir.join("霞鹜文楷.ttf")).unwrap();
+    let svg_font = br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="BridgeEMS" horiz-adv-x="500">
+      <font-face font-family="BridgeEMS" units-per-em="1000" ascent="800" descent="-200"/>
+      <glyph unicode="A" horiz-adv-x="600" d="M 50 0 L 300 700 L 550 0 M 150 280 L 450 280"/>
+      <glyph unicode=" " horiz-adv-x="300"/>
+    </font>
+  </defs>
+</svg>"#;
+    std::fs::write(font_dir.join("aaa-bridge.svg"), svg_font).unwrap();
+    std::fs::write(
+        font_dir.join("plain-diagram.svg"),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"8\" height=\"8\"/></svg>",
+    )
+    .unwrap();
+    let call = |command: &str, fields: HashMap<String, String>, id: &str| {
+        execute(Request {
+            command: command.into(),
+            data_dir: root.path().into(),
+            font_dir: font_dir.clone(),
+            fields,
+            files: HashMap::new(),
+            task_id: id.into(),
+        })
+    };
+    let listed = call("fonts", HashMap::new(), "").unwrap();
+    let names: Vec<String> = serde_json::from_value(listed).unwrap();
+    assert!(names.contains(&"aaa-bridge.svg".into()), "{names:?}");
+    assert!(!names.contains(&"plain-diagram.svg".into()), "{names:?}");
+    assert_eq!(names[0], "霞鹜文楷.ttf", "{names:?}");
+
+    let poll = |id: &str| -> Value {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let state = call("status", HashMap::new(), id).unwrap();
+            match state["task_status"].as_str() {
+                Some("completed") => return state,
+                Some("pending" | "processing") if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                _ => panic!("unexpected task state: {state}"),
+            }
+        }
+    };
+
+    let mut fields = HashMap::from([
+        ("preview".into(), "false".into()),
+        ("pdf_save".into(), "false".into()),
+        ("font_option".into(), "aaa-bridge.svg".into()),
+        ("text".into(), "A A".into()),
+        ("font_size".into(), "24".into()),
+        ("line_spacing".into(), "36".into()),
+        ("width".into(), "420".into()),
+        ("height".into(), "240".into()),
+        ("left_margin".into(), "10".into()),
+        ("right_margin".into(), "10".into()),
+        ("top_margin".into(), "10".into()),
+        ("bottom_margin".into(), "10".into()),
+        ("seed".into(), "0".into()),
+        (
+            "writerstudio".into(),
+            r#"{"width_mm":148,"pen_mm":0.35,"mode":"hybrid","page":1}"#.into(),
+        ),
+        ("plotter_format".into(), "json".into()),
+    ]);
+    let svg_res = call("submit", fields.clone(), "").unwrap();
+    let svg_id = svg_res["task_id"].as_str().unwrap();
+    let _ = poll(svg_id);
+    let result = call("result", HashMap::new(), svg_id).unwrap();
+    let json_bytes = std::fs::read(result["result"].as_str().unwrap()).unwrap();
+    let payload: Value = serde_json::from_slice(&json_bytes).unwrap();
+    let page = &payload["pages"][0]["stats"];
+    assert!(page["native_strokes"].as_u64().unwrap() > 0, "{page}");
+    assert_eq!(page["centerline_strokes"].as_u64(), Some(0), "{page}");
+
+    fields.remove("text");
+    fields.remove("font_option");
+    fields.insert("height".into(), "594".into());
+    fields.insert("plotter_calibration".into(), "true".into());
+    fields.insert("plotter_format".into(), "gcode".into());
+    let cal_res = call("submit", fields, "").unwrap();
+    let cal_id = cal_res["task_id"].as_str().unwrap();
+    let _ = poll(cal_id);
+    let cal_result = call("result", HashMap::new(), cal_id).unwrap();
+    let gcode = std::fs::read_to_string(cal_result["result"].as_str().unwrap()).unwrap();
+    assert!(gcode.contains("G21"), "{gcode}");
+    assert!(gcode.contains("G90"), "{gcode}");
+    assert!(gcode.contains("G1 "), "{gcode}");
+    call("reset", HashMap::new(), "").unwrap();
 }

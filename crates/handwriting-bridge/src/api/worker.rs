@@ -48,12 +48,14 @@ fn prepare(request: &Request, cancel: &Cancellation) -> Result<RenderRequest> {
             .map_err(io_error)?
             .as_nanos() as u64;
     }
-    let text = request
-        .fields
-        .get("text")
-        .cloned()
-        .ok_or_else(|| Error::new("invalid_parameter", "缺少 text"))?;
-    handwriting_core::validate_document(&text, &limits())?;
+    let text = match request.fields.get("text") {
+        Some(text) => {
+            handwriting_core::validate_document(text, &limits())?;
+            text.clone()
+        }
+        None if params.plotter_calibration => String::new(),
+        None => return Err(Error::new("invalid_parameter", "缺少 text")),
+    };
     let names = fonts(&request.font_dir)?;
     let primary = if let Some(upload) = request.files.get("font_file") {
         FontBook::load_primary(&read(&upload.path)?)?
@@ -62,13 +64,15 @@ fn prepare(request: &Request, cancel: &Cancellation) -> Result<RenderRequest> {
         if !names.contains(name) {
             return Err(Error::new("invalid_font", "字体不存在"));
         }
-        handwriting_core::fonts::PrimaryFont::Outline(FontBook::load(
-            &fs::read(request.font_dir.join(name)).map_err(io_error)?,
-        )?)
+        FontBook::load_primary(&fs::read(request.font_dir.join(name)).map_err(io_error)?)?
     };
     let fonts = FontBook::with_primary_request_fallbacks(primary, &text, &params, |name| {
         if names.iter().any(|available| available == name) {
-            FontBook::load(&fs::read(request.font_dir.join(name)).map_err(io_error)?).map(Some)
+            match FontBook::load_primary(&fs::read(request.font_dir.join(name)).map_err(io_error)?)?
+            {
+                handwriting_core::fonts::PrimaryFont::Outline(font) => Ok(Some(font)),
+                handwriting_core::fonts::PrimaryFont::SingleLine(_) => Ok(None),
+            }
         } else {
             Ok(None)
         }

@@ -483,4 +483,42 @@ void main() {
       }
     }
   }
+
+  test(
+    'single-line SVG fonts format cleanly and skip binary FontLoader registration',
+    () async {
+      var registered = false;
+      FontPreviewLoader.resetForTest(
+        overrideLoader: (_, _) async {
+          registered = true;
+        },
+      );
+      expect(formatFontDisplayName('EMSReadability.svg'), 'EMSReadability');
+      expect(
+        isSingleLineSvgFont(fontName: 'EMSReadability.SVG'),
+        isTrue,
+      );
+      final svgUpload = Upload(
+        'EMSReadability.svg',
+        Uint8List.fromList(
+          '<svg xmlns="http://www.w3.org/2000/svg"><font id="EMS"/></svg>'
+              .codeUnits,
+        ),
+      );
+      expect(
+        await FontPreviewLoader.instance.loadPrimaryFont(
+          fontName: null,
+          fontFile: svgUpload,
+        ),
+        isNull,
+      );
+      expect(
+        await FontPreviewLoader.instance.loadPrimaryFont(
+          fontName: 'EMSReadability.svg',
+        ),
+        isNull,
+      );
+      expect(registered, isFalse);
+    },
+  );
 }

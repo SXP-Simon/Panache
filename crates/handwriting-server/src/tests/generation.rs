@@ -591,3 +591,125 @@ fn image_for_test() -> image::RgbaImage {
     }
     image
 }
+
+#[tokio::test]
+async fn server_lists_svg_fonts_exports_native_plotter_json_and_allows_textless_calibration() {
+    let dir = tempfile::tempdir().unwrap();
+    let font_dir = dir.path().join("fonts");
+    std::fs::create_dir_all(&font_dir).unwrap();
+    let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets");
+    std::fs::copy(bundled.join("霞鹜文楷.ttf"), font_dir.join("霞鹜文楷.ttf")).unwrap();
+    let svg_font = br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="MiniEMS" horiz-adv-x="500">
+      <font-face font-family="MiniEMS" units-per-em="1000" ascent="800" descent="-200"/>
+      <glyph unicode="A" horiz-adv-x="600" d="M 50 0 L 300 700 L 550 0 M 150 280 L 450 280"/>
+      <glyph unicode="B" horiz-adv-x="600" d="M 80 0 L 80 700 L 400 700 L 480 560 L 400 380 L 80 380 L 430 380 L 520 200 L 430 0 Z"/>
+      <glyph unicode=" " horiz-adv-x="300"/>
+    </font>
+  </defs>
+</svg>"#;
+    std::fs::write(font_dir.join("aaa-mini.svg"), svg_font).unwrap();
+    std::fs::write(
+        font_dir.join("not-a-font.svg"),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><circle cx=\"5\" cy=\"5\" r=\"4\"/></svg>",
+    )
+    .unwrap();
+
+    let s = Server::new(Config {
+        data_dir: dir.path().join("data"),
+        font_dir: FontDirectory::Plain(font_dir),
+        ..Config::default()
+    })
+    .unwrap();
+
+    let (status, body) = call(&s, "/api/fonts_info").await;
+    assert_eq!(status, StatusCode::OK);
+    let fonts: Vec<String> = serde_json::from_slice(&body).unwrap();
+    assert!(fonts.contains(&"aaa-mini.svg".to_owned()), "{fonts:?}");
+    assert!(fonts.contains(&"霞鹜文楷.ttf".to_owned()), "{fonts:?}");
+    assert!(!fonts.contains(&"not-a-font.svg".to_owned()), "{fonts:?}");
+
+    let json_id = generate(
+        &s,
+        &[
+            ("preview", "false"),
+            ("pdf_save", "false"),
+            ("font_option", "aaa-mini.svg"),
+            ("text", "AB AB"),
+            ("width", "420"),
+            ("height", "240"),
+            ("seed", "0"),
+            (
+                "writerstudio",
+                r#"{"width_mm":148,"pen_mm":0.35,"mode":"hybrid","page":1}"#,
+            ),
+            ("plotter_format", "json"),
+        ],
+    )
+    .await;
+    let (status, bytes) = call(
+        &s,
+        &format!("/api/generate_handwriting/task/{json_id}/result"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let payload: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let page = &payload["pages"][0]["stats"];
+    assert!(page["native_strokes"].as_u64().unwrap() > 0, "{page}");
+    assert_eq!(page["centerline_strokes"].as_u64(), Some(0), "{page}");
+
+    let (status, bad) = send(
+        &s,
+        "/api/generate_handwriting",
+        &[
+            ("preview", "false"),
+            ("writerstudio", r#"{"width_mm":148,"page":1}"#),
+            ("plotter_format", "gcode"),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+
+    let (status, cal_res) = send(
+        &s,
+        "/api/generate_handwriting",
+        &[
+            ("preview", "false"),
+            ("pdf_save", "false"),
+            ("width", "420"),
+            ("height", "594"),
+            ("plotter_calibration", "true"),
+            ("writerstudio", r#"{"width_mm":148,"pen_mm":0.35,"page":1}"#),
+            ("plotter_format", "gcode"),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cal_res}");
+    let cal_id = cal_res["task_id"].as_str().unwrap();
+    let cal_path = format!("/api/generate_handwriting/task/{cal_id}");
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let (_, data) = call(&s, &cal_path).await;
+            let state: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            match state["task_status"].as_str() {
+                Some("completed") => break,
+                Some("pending" | "processing") => {
+                    tokio::time::sleep(Duration::from_millis(50)).await
+                }
+                _ => panic!("calibration task failed: {state}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let (status, gcode) = call(&s, &format!("{cal_path}/result")).await;
+    assert_eq!(status, StatusCode::OK);
+    let gcode_text = std::str::from_utf8(&gcode).unwrap();
+    assert!(gcode_text.contains("G21"), "{gcode_text}");
+    assert!(gcode_text.contains("G90"), "{gcode_text}");
+    assert!(gcode_text.contains("G1 "), "{gcode_text}");
+}

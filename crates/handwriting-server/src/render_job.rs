@@ -4,7 +4,7 @@ use handwriting_core::{
     Cancellation, Error, FontBook, Parameters, RenderRequest, Result,
     generation::{self, Event, Output},
 };
-use std::{collections::HashMap, fs::File, io::Write, sync::Arc};
+use std::{collections::HashMap, fs::File, io::Write};
 
 impl Server {
     pub(super) fn run(
@@ -81,21 +81,30 @@ impl Server {
         let primary = if let Some(file) = files.get("font_file") {
             FontBook::load_primary(&file.bytes)?
         } else {
-            handwriting_core::fonts::PrimaryFont::Outline(
-                self.font(
-                    fields
-                        .get("font_option")
+            let default_name = fields
+                .get("font_option")
+                .map(String::as_str)
+                .or_else(|| {
+                    self.0
+                        .fonts
+                        .keys()
+                        .find(|k| !k.to_ascii_lowercase().ends_with(".svg"))
                         .map(String::as_str)
-                        .unwrap_or_else(|| self.0.fonts.keys().next().unwrap()),
-                )?,
-            )
+                })
+                .unwrap_or_else(|| self.0.fonts.keys().next().unwrap());
+            self.primary_font(default_name)?
         };
-        let text = fields
-            .remove("text")
-            .ok_or_else(|| Error::new("invalid_parameter", "缺少 text"))?;
+        let text = match fields.remove("text") {
+            Some(t) => t,
+            None if p.plotter_calibration => String::new(),
+            None => return Err(Error::new("invalid_parameter", "缺少 text")),
+        };
         let fonts = FontBook::with_primary_request_fallbacks(primary, &text, &p, |name| {
             if self.0.fonts.contains_key(name) {
-                self.font(name).map(Some)
+                match self.primary_font(name)? {
+                    handwriting_core::fonts::PrimaryFont::Outline(font) => Ok(Some(font)),
+                    handwriting_core::fonts::PrimaryFont::SingleLine(_) => Ok(None),
+                }
             } else {
                 Ok(None)
             }
@@ -125,7 +134,7 @@ impl Server {
         })
     }
 
-    fn font(&self, name: &str) -> Result<Arc<fontdue::Font>> {
+    fn primary_font(&self, name: &str) -> Result<handwriting_core::fonts::PrimaryFont> {
         let path = self
             .0
             .fonts
@@ -136,7 +145,7 @@ impl Server {
             return Ok(font.clone());
         }
         let bytes = std::fs::read(path).map_err(storage_error)?;
-        let font = FontBook::load(&bytes)?;
+        let font = FontBook::load_primary(&bytes)?;
         if cache.len() >= 3 {
             cache.clear();
         }

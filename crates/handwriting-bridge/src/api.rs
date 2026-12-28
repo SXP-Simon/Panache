@@ -77,11 +77,43 @@ fn fonts(dir: &Path) -> Result<Vec<String>> {
         .filter_map(|entry| entry.ok())
         .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| name.ends_with(".ttf") || name.ends_with(".otf") || name.ends_with(".ttc"))
+        .filter(|name| {
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".ttf") || lower.ends_with(".otf") || lower.ends_with(".ttc") {
+                return true;
+            }
+            if !lower.ends_with(".svg") {
+                return false;
+            }
+            let path = dir.join(name);
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                return false;
+            };
+            if !meta.is_file() || meta.len() > handwriting_core::svg_font::MAX_BYTES as u64 {
+                return false;
+            }
+            let mut bytes = Vec::new();
+            fs::File::open(&path)
+                .and_then(|f| {
+                    use std::io::Read;
+                    f.take(handwriting_core::svg_font::MAX_BYTES as u64 + 1)
+                        .read_to_end(&mut bytes)
+                })
+                .is_ok()
+                && handwriting_core::svg_font::SingleLineSvgFont::looks_like_svg_font(&bytes)
+        })
         .collect();
     names.sort();
     // 2026-10-12：移动端优先使用较小的字体，大字体仅在用户选择时解析。
     if let Some(index) = names.iter().position(|n| n == "神韵英子楷书.ttf") {
+        names.swap(0, index);
+    } else if names
+        .first()
+        .is_some_and(|n| n.to_ascii_lowercase().ends_with(".svg"))
+        && let Some(index) = names
+            .iter()
+            .position(|n| !n.to_ascii_lowercase().ends_with(".svg"))
+    {
         names.swap(0, index);
     }
     if names.is_empty() {

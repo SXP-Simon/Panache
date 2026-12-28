@@ -176,3 +176,69 @@ fn bundled_family_changes_on_rescan_without_changing_the_catalog_id() {
     assert_eq!(search("indie flower").total, 0);
     assert_eq!(search("SAMPLE").fonts[0].id, filename);
 }
+
+const MINI_SVG_FONT: &[u8] = br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="FallbackFontId" horiz-adv-x="500">
+      <font-face font-family="PanacheMiniEMS" units-per-em="1000" ascent="800" descent="-200"/>
+      <glyph unicode="A" horiz-adv-x="600" d="M 50 0 L 300 700 L 550 0 M 150 280 L 450 280"/>
+      <glyph unicode=" " horiz-adv-x="300"/>
+    </font>
+  </defs>
+</svg>"#;
+
+#[test]
+fn single_line_svg_fonts_are_indexed_by_family_and_ignore_plain_svg() {
+    let dir = tempdir().unwrap();
+    let user = dir.path().join("user");
+    let bundled = dir.path().join("bundled");
+    let nested = user.join("hershey/ems");
+    fs::create_dir_all(&nested).unwrap();
+    fs::create_dir_all(&bundled).unwrap();
+    fs::write(nested.join("mini-ems.svg"), MINI_SVG_FONT).unwrap();
+    fs::write(
+        user.join("diagram.svg"),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+    )
+    .unwrap();
+    fs::write(bundled.join("bundled-ems.svg"), MINI_SVG_FONT).unwrap();
+
+    let catalog = LocalFonts {
+        user_dir: Some(user.clone()),
+        ..LocalFonts::new(vec!["bundled-ems.svg".into()], 110_000).with_bundled_dir(bundled)
+    };
+    *catalog.index.lock().unwrap() = Some(catalog.scan(|_| {}));
+
+    let all = catalog.search(&FontSearch::default()).unwrap();
+    assert_eq!(all.total, 2);
+
+    let bundled_hit = catalog
+        .search(&FontSearch {
+            query: "panacheminiems".into(),
+            source: Some(FontSource::Bundled),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(bundled_hit.total, 1);
+    assert_eq!(bundled_hit.fonts[0].id, "bundled-ems.svg");
+
+    let user_hit = catalog
+        .search(&FontSearch {
+            query: "panacheminiems".into(),
+            source: Some(FontSource::User),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(user_hit.total, 1);
+    assert_eq!(user_hit.fonts[0].name, "PanacheMiniEMS");
+    assert_eq!(user_hit.fonts[0].filename, "mini-ems.svg");
+    assert!(user_hit.fonts[0].id.starts_with("user:"));
+
+    let (entry, bytes) = catalog.read(&user_hit.fonts[0].id).unwrap();
+    assert_eq!(entry.filename, "mini-ems.svg");
+    assert_eq!(bytes, MINI_SVG_FONT);
+
+    fs::remove_file(nested.join("mini-ems.svg")).unwrap();
+    assert!(catalog.read(&user_hit.fonts[0].id).is_err());
+}
