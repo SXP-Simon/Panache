@@ -43,13 +43,13 @@ fn groups(strokes: &[Stroke], cancel: &Cancellation) -> Result<Vec<Vec<usize>>> 
         }
         for pt @ [x, y] in [s.pts[0], *s.pts.last().unwrap()] {
             let (u, v) = ((x / CELL).floor() as i32, (y / CELL).floor() as i32);
-            for a in u - 1..=u + 1 {
-                for b in v - 1..=v + 1 {
+            for a in u.saturating_sub(1)..=u.saturating_add(1) {
+                for b in v.saturating_sub(1)..=v.saturating_add(1) {
                     if let Some(bucket) = cells.get(&(a, b)) {
                         for &(other, other_pt) in bucket {
-                            if distance(pt, other_pt) <= MERGE_TOL_MM {
-                                let p = root(&mut parents, other);
-                                let q = root(&mut parents, i);
+                            let p = root(&mut parents, other);
+                            let q = root(&mut parents, i);
+                            if p != q && distance(pt, other_pt) <= MERGE_TOL_MM {
                                 parents[p.max(q)] = p.min(q);
                             }
                         }
@@ -1127,30 +1127,42 @@ fn emit_cell_recursive(
                 .then_with(|| a.top.total_cmp(&b.top))
         });
         let gap_tol = 0.08 * cw.max(1.0);
-        let has_cell_sloped_sweep = cw >= 2.0
-            && ch >= 2.0
-            && cell.iter().any(|sb| {
-                let p0 = strokes[sb.indices[0]].pts[0];
-                let p1 = *strokes[*sb.indices.last().unwrap()].pts.last().unwrap();
-                let (p0_yd, p1_yd) = (height_mm - p0[1], height_mm - p1[1]);
-                let is_ur_fold = sb.h() >= 0.24 * ch
-                    && sb
-                        .indices
-                        .iter()
-                        .flat_map(|&idx| &strokes[idx].pts)
-                        .any(|p| {
-                            p[0] >= sb.right - 0.16 * sb.w()
-                                && height_mm - p[1] <= sb.top + 0.28 * sb.h()
-                        });
-                !is_ur_fold
-                    && sb.left <= c_left + 0.28 * cw
-                    && sb.w() >= 0.70 * cw
-                    && sb.top >= c_top + 0.64 * ch
-                    && sb.bottom >= c_top + 0.78 * ch
-                    && sb.h() >= 0.10 * ch
-                    && p1[0] > p0[0] + 0.40 * cw
-                    && p1_yd >= p0_yd + 0.06 * ch
-            });
+        let is_sloped_sweep_batch = |sb: &BatchBox| -> bool {
+            let first_idx = sb
+                .indices
+                .iter()
+                .copied()
+                .find(|&idx| strokes[idx].kind != Kind::Extra)
+                .unwrap_or(sb.indices[0]);
+            let last_idx = sb
+                .indices
+                .iter()
+                .copied()
+                .rfind(|&idx| strokes[idx].kind != Kind::Extra)
+                .unwrap_or(*sb.indices.last().unwrap());
+            let p0 = strokes[first_idx].pts[0];
+            let p1 = *strokes[last_idx].pts.last().unwrap();
+            let (p0_yd, p1_yd) = (height_mm - p0[1], height_mm - p1[1]);
+            let is_ur_fold = sb.h() >= 0.24 * ch
+                && sb
+                    .indices
+                    .iter()
+                    .flat_map(|&idx| &strokes[idx].pts)
+                    .any(|p| {
+                        p[0] >= sb.right - 0.16 * sb.w()
+                            && height_mm - p[1] <= sb.top + 0.28 * sb.h()
+                    });
+            !is_ur_fold
+                && sb.left <= c_left + 0.28 * cw
+                && sb.w() >= 0.70 * cw
+                && sb.top >= c_top + 0.64 * ch
+                && sb.bottom >= c_top + 0.78 * ch
+                && sb.h() >= 0.10 * ch
+                && p1[0] > p0[0] + 0.40 * cw
+                && p1_yd >= p0_yd + 0.06 * ch
+        };
+        let has_cell_sloped_sweep =
+            cw >= 2.0 && ch >= 2.0 && cell.iter().any(is_sloped_sweep_batch);
         let mut prefix_max_right = cell[0].right;
         let mut split_at: Option<usize> = None;
         let mut best_score = f64::INFINITY;
@@ -1316,17 +1328,7 @@ fn emit_cell_recursive(
             // 2a. Lower-left enclosure (左下包围：辶/廴) — inner core before outer cradle.
             // Require a genuinely sloped bottom `平捺` sweep before allowing tall folded `廴`
             // wings so flat bottom bars in `但`/`仁` never swallow `亻`.
-            let cell_has_sloped_sweep = cell.iter().any(|b| {
-                let p0 = b_start(b);
-                let p1 = b_end(b);
-                b.left <= c_left + 0.34 * cw
-                    && b.w() >= 0.58 * cw
-                    && b.top >= c_top + 0.58 * ch
-                    && b.bottom >= c_top + 0.78 * ch
-                    && b.h() >= 0.10 * ch
-                    && p1[0] > p0[0] + 0.40 * cw
-                    && p1[1] >= p0[1] + 0.06 * ch
-            });
+            let cell_has_sloped_sweep = cell.iter().any(is_sloped_sweep_batch);
             let mut outer_ll = Vec::new();
             let mut inner_ur = Vec::new();
             let mut has_l_cradle = false;
@@ -1743,11 +1745,12 @@ fn arrange_slice(
             if new_h <= row_cap || new_h <= row_h + 1e-6 {
                 overlaps || small_gap
             } else if new_h <= overlap_row_cap {
-                let deep_overlap = b.top <= row.bottom - 0.35 * min_h;
                 let same_col = row.batches.iter().any(|rb| {
                     rb.left <= b.right + 0.45 * unit_h && b.left <= rb.right + 0.45 * unit_h
                 });
-                deep_overlap || (b.top <= row.bottom + 0.12 * unit_h && same_col)
+                let split_gap = b.top <= row.bottom + 0.12 * unit_h
+                    && (row_h < 0.75 * unit_h || b.h() < 0.75 * unit_h);
+                same_col && (overlaps || split_gap)
             } else {
                 false
             }
@@ -1812,7 +1815,7 @@ fn arrange_slice(
                 } else if b.left <= cell.right + 0.06 * rh {
                     comb_w <= rh * 1.18
                 } else {
-                    b.left <= cell.right + 0.14 * rh && cell_w >= 0.18 * rh && comb_w <= rh * 1.22
+                    b.left <= cell.right + 0.14 * rh && cell_w >= 0.18 * rh && comb_w <= rh * 1.18
                 }
             });
             if join {
@@ -3182,8 +3185,8 @@ mod tests {
         };
         // Endpoints 0.19 mm apart in the same 0.21 mm cell must merge;
         // stroke 2 sits in an adjacent cell 0.28 mm from stroke 0 (> 0.205 mm) and must stay separate;
-        // stroke 3 shares stroke 0's bucket (overwriting under the old single-slot map) and is 0.15 mm
-        // from stroke 0 so stroke 4 (0.14 mm from stroke 0, placed after stroke 3) must still join both.
+        // stroke 3 shares stroke 0's bucket (overwriting under the old single-slot map) and is 0.07 mm
+        // from stroke 0 so stroke 4 (0.05 mm from stroke 0, 0.11 mm from stroke 3) must still join both.
         let strokes = vec![
             mk(1.00, 1.00, 1.00, 5.00), // #0: (1.00, 1.00)
             mk(1.00, 1.19, 1.00, 5.19), // #1: 0.19 mm from #0 -> merges
@@ -3253,6 +3256,54 @@ mod tests {
             .map(|s| if h - s.pts[0][1] < 15.0 { 1 } else { 2 })
             .collect();
         assert_eq!(rows, [1, 1, 2, 2]);
+
+        // Tight 1.10x full-height lines (unit_h=6.0, row_cap=11.4, overlap_row_cap=14.7, new_h=12.6,
+        // gap=0.6 <= 0.12*6.0) stay separate because both rows are full height.
+        // Using x=10/15 makes [1,1,2,2] (20.66 mm) beat input [2,1,2,1] (27.72 mm),
+        // while a false merge would emit column-interleaved [1,2,1,2] (14.76 mm).
+        let tight_rows = vec![
+            mk(10.0, 16.6, 10.0, 22.6), // row 2 L
+            mk(15.0, 10.0, 15.0, 16.0), // row 1 R
+            mk(15.0, 16.6, 15.0, 22.6), // row 2 R
+            mk(10.0, 10.0, 10.0, 16.0), // row 1 L
+        ];
+        let mut p3 = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: tight_rows,
+            blocks: vec![],
+            page_meta: None,
+        };
+        p3.arrange(&Cancellation::default()).unwrap();
+        let rows3: Vec<u8> = p3
+            .strokes
+            .iter()
+            .map(|s| if h - s.pts[0][1] < 16.3 { 1 } else { 2 })
+            .collect();
+        assert_eq!(rows3, [1, 1, 2, 2]);
+
+        // Cross-column vertical overlap (row 1 descender at x=40 overlapping row 2 at x=20/30)
+        // hits row_cap (7.6) < new_h (8.5) <= overlap_row_cap (9.8) and overlaps (14.5 <= 15.28),
+        // yet must NOT merge both rows when same_col is false.
+        let xcol = vec![
+            mk(20.0, 14.5, 20.0, 18.5), // row 2 L (h=4.0)
+            mk(40.0, 12.0, 40.0, 16.0), // row 1 R descender (h=4.0, row.bottom=16.0)
+            mk(10.0, 10.0, 10.0, 13.8), // row 1 L (h=3.8)
+            mk(30.0, 14.5, 30.0, 18.5), // row 2 R (h=4.0)
+        ];
+        let mut p4 = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: xcol,
+            blocks: vec![],
+            page_meta: None,
+        };
+        p4.arrange(&Cancellation::default()).unwrap();
+        let y0s: Vec<f64> = p4.strokes.iter().map(|s| h - s.pts[0][1]).collect();
+        assert!(
+            y0s[0] < 13.0 && y0s[1] < 13.0 && y0s[2] > 14.0 && y0s[3] > 14.0,
+            "expected row 1 before row 2 without cross-column merge, got {y0s:?}"
+        );
     }
 
     #[test]
