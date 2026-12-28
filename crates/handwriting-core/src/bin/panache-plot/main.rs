@@ -225,9 +225,9 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --z-feed <f64>                     Z 轴升降进给 mm/min（仅 --lift z，默认 600）
   --z-pressure-mm <f64>              弹簧笔附加下压行程 mm（仅 --lift z，默认 0）
   --taper-mm <f64>                   起收笔压感渐入渐出长度 mm（仅 --lift z，默认 0）
-  --servo-dialect <d>                grbl-m3 | laser-m3-m5 | marlin-m280 | klipper-set-servo | grblhal-m67（仅 --lift servo，默认 grbl-m3）
+  --servo-dialect <d>                grbl-m3 | laser-m3-m5 | marlin-m280 | klipper-set-servo | grblhal-m68（仅 --lift servo，默认 grbl-m3）
   --servo-dwell-ms <u16>             舵机抬落笔停顿 ms（仅 --lift servo，默认 120）
-  --servo-pin <u8>                   Marlin M280 P<pin> / grblHAL M67 E<port> 编号（仅 --lift servo，默认 0）
+  --servo-pin <u8>                   Marlin M280 P<pin> / grblHAL M68 E<port> 编号（仅 --lift servo，默认 0）
   --park-mm <X,Y>                    G-code 停靠/换笔坐标 mm（如 0,200，默认 0,0）
   --draw-feed <f64>                  落笔绘制进给 mm/min（默认 1800）
   --travel-feed <f64>                抬笔空程进给 mm/min（可选）
@@ -548,10 +548,10 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                     "laser-m3-m5" => ServoDialect::LaserM3M5,
                     "marlin-m280" => ServoDialect::MarlinM280,
                     "klipper-set-servo" => ServoDialect::KlipperSetServo,
-                    "grblhal-m67" => ServoDialect::GrblHalM67,
+                    "grblhal-m68" | "grblhal-m67" => ServoDialect::GrblHalM68,
                     _ => {
                         return Err(format!(
-                            "--servo-dialect 仅支持 grbl-m3、laser-m3-m5、marlin-m280、klipper-set-servo 或 grblhal-m67，收到: {v}"
+                            "--servo-dialect 仅支持 grbl-m3、laser-m3-m5、marlin-m280、klipper-set-servo 或 grblhal-m68，收到: {v}"
                         ));
                     }
                 };
@@ -783,11 +783,8 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
         cli.format,
         OutputFormat::Gcode | OutputFormat::FrameGcode | OutputFormat::FramePauseGcode
     );
-    if cli.park_mm.is_some() && !gcode_format && !cli.inspect {
-        return Err(
-            "--park-mm 仅适用于 gcode / frame-gcode / frame-pause-gcode 格式或 --inspect 预检"
-                .to_owned(),
-        );
+    if cli.park_mm.is_some() && !gcode_format {
+        return Err("--park-mm 仅适用于 gcode / frame-gcode / frame-pause-gcode 格式".to_owned());
     }
     if cli.calibration {
         if cli.font.is_some() || !cli.fallback_fonts.is_empty() || cli.input.is_some() {

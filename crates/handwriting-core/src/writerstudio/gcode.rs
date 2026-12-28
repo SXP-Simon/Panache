@@ -1,6 +1,6 @@
 //! Offline deterministic GRBL 1.1 / grblHAL / Grbl_Esp32 / Marlin / Klipper G-code generator
 //! supporting Z-axis lift (with optional spring-pen pressure & entry/exit taper),
-//! SG90/MG90S servo PWM lift (`M3 S..` / `M5` / `M280 P.. S..` / `SET_SERVO` / `M67 E.. Q..`),
+//! SG90/MG90S servo PWM lift (`M3 S..` / `M5` / `M280 P.. S..` / `SET_SERVO` / `M68 E.. Q..`),
 //! custom parking coordinates, dry-run framing, rigid 2-point skewed sheet alignment,
 //! bed bounds checks, and duration estimation.
 use super::{Project, Stroke, invalid, round_mm};
@@ -57,7 +57,8 @@ pub enum ServoDialect {
     LaserM3M5,
     MarlinM280,
     KlipperSetServo,
-    GrblHalM67,
+    #[serde(rename = "grblhal_m68", alias = "grblhal_m67", alias = "grbl_hal_m67")]
+    GrblHalM68,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
@@ -284,7 +285,7 @@ impl GcodeConfig {
             } => {
                 let limit = match dialect {
                     ServoDialect::MarlinM280 | ServoDialect::KlipperSetServo => 180,
-                    ServoDialect::GrblHalM67 => 100,
+                    ServoDialect::GrblHalM68 => 100,
                     ServoDialect::GrblM3 | ServoDialect::LaserM3M5 => 1000,
                 };
                 if pen_up_pwm > limit || pen_down_pwm > limit || pen_up_pwm == pen_down_pwm {
@@ -295,8 +296,8 @@ impl GcodeConfig {
                         ServoDialect::KlipperSetServo => {
                             "Klipper 舵机角度须在 0 到 180 之间且抬笔与落笔值不能相同"
                         }
-                        ServoDialect::GrblHalM67 => {
-                            "grblHAL M67 模拟输出值 Q 须在 0 到 100 之间且抬笔与落笔值不能相同"
+                        ServoDialect::GrblHalM68 => {
+                            "grblHAL M68 模拟输出值 Q 须在 0 到 100 之间且抬笔与落笔值不能相同"
                         }
                         _ => "舵机 PWM 须在 0 到 1000 之间且抬笔与落笔值不能相同",
                     }));
@@ -304,7 +305,7 @@ impl GcodeConfig {
                 if dialect == ServoDialect::MarlinM280 && servo_pin > 15 {
                     return Err(invalid("Marlin 舵机引脚编号 servo_pin 须在 0 到 15 之间"));
                 }
-                if dialect == ServoDialect::GrblHalM67 && servo_pin > 15 {
+                if dialect == ServoDialect::GrblHalM68 && servo_pin > 15 {
                     return Err(invalid(
                         "grblHAL 模拟输出端口号 servo_pin 须在 0 到 15 之间",
                     ));
@@ -948,7 +949,7 @@ fn write_dwell(out: &mut impl Write, dwell_ms: u16, dialect: ServoDialect) -> io
     }
     match dialect {
         ServoDialect::MarlinM280 | ServoDialect::KlipperSetServo => writeln!(out, "G4 P{dwell_ms}"),
-        ServoDialect::GrblM3 | ServoDialect::LaserM3M5 | ServoDialect::GrblHalM67 => {
+        ServoDialect::GrblM3 | ServoDialect::LaserM3M5 | ServoDialect::GrblHalM68 => {
             writeln!(out, "G4 P{}", fmt_num(f64::from(dwell_ms) / 1000.0))
         }
     }
@@ -971,7 +972,7 @@ fn write_pen_up(out: &mut impl Write, lift: PenLift) -> io::Result<()> {
                 ServoDialect::KlipperSetServo => {
                     writeln!(out, "SET_SERVO SERVO=pen ANGLE={pen_up_pwm}")?
                 }
-                ServoDialect::GrblHalM67 => writeln!(out, "M67 E{servo_pin} Q{pen_up_pwm}")?,
+                ServoDialect::GrblHalM68 => writeln!(out, "M68 E{servo_pin} Q{pen_up_pwm}")?,
             }
             write_dwell(out, dwell_ms, dialect)
         }
@@ -1009,7 +1010,7 @@ fn write_pen_down(
                 ServoDialect::KlipperSetServo => {
                     writeln!(out, "SET_SERVO SERVO=pen ANGLE={pen_down_pwm}")?
                 }
-                ServoDialect::GrblHalM67 => writeln!(out, "M67 E{servo_pin} Q{pen_down_pwm}")?,
+                ServoDialect::GrblHalM68 => writeln!(out, "M68 E{servo_pin} Q{pen_down_pwm}")?,
             }
             write_dwell(out, dwell_ms, dialect)
         }
@@ -1082,7 +1083,7 @@ pub(super) fn write_gcode(
             ..
         } => "Klipper",
         PenLift::Servo {
-            dialect: ServoDialect::GrblHalM67,
+            dialect: ServoDialect::GrblHalM68,
             ..
         } => "grblHAL",
         _ => "GRBL",
@@ -1106,9 +1107,9 @@ pub(super) fn write_gcode(
             ..
         } => "klipper_set_servo",
         PenLift::Servo {
-            dialect: ServoDialect::GrblHalM67,
+            dialect: ServoDialect::GrblHalM68,
             ..
-        } => "grblhal_m67",
+        } => "grblhal_m68",
     };
     let [park_x, park_y] = config.park_mm.unwrap_or([0.0, 0.0]);
     let pause_cmd = if is_klipper { "PAUSE" } else { "M0" };
@@ -1175,6 +1176,7 @@ pub(super) fn write_gcode(
         }
         writeln!(out, "; Verify paper alignment, then resume")?;
         writeln!(out, "{pause_cmd}")?;
+        last_feed = None;
     }
 
     let tf = Transform::from_config(project.width_mm, project.height_mm, config);
@@ -1970,13 +1972,13 @@ mod tests {
             .is_err()
         );
 
-        // grblHAL M67 E<port> Q<0..=100> with G4 in seconds, M0/M2, no M5.
+        // grblHAL M68 E<port> Q<0..=100> with G4 in seconds, M0/M2, no M5.
         let hal_cfg = GcodeConfig {
             lift: PenLift::Servo {
                 pen_up_pwm: 20,
                 pen_down_pwm: 85,
                 dwell_ms: 100,
-                dialect: ServoDialect::GrblHalM67,
+                dialect: ServoDialect::GrblHalM68,
                 servo_pin: 1,
             },
             multi_pen: MultiPenMode::PauseOnColor,
@@ -1987,9 +1989,9 @@ mod tests {
         write_gcode(&proj, 0.35, &hal_cfg, &mut hal_buf).unwrap();
         let hal_txt = String::from_utf8(hal_buf).unwrap();
         assert!(hal_txt.contains("; Panache Offline grblHAL G-code\n"));
-        assert!(hal_txt.contains("; Lift: grblhal_m67"));
-        assert!(hal_txt.contains("M67 E1 Q20\n"));
-        assert!(hal_txt.contains("M67 E1 Q85\n"));
+        assert!(hal_txt.contains("; Lift: grblhal_m68"));
+        assert!(hal_txt.contains("M68 E1 Q20\n"));
+        assert!(hal_txt.contains("M68 E1 Q85\n"));
         assert!(hal_txt.contains("G4 P0.1\n"));
         assert!(
             hal_txt.contains("M0\n") && hal_txt.contains("M2\n") && !hal_txt.contains("\nM5\n")
@@ -2000,7 +2002,7 @@ mod tests {
                     pen_up_pwm: 101,
                     pen_down_pwm: 20,
                     dwell_ms: 100,
-                    dialect: ServoDialect::GrblHalM67,
+                    dialect: ServoDialect::GrblHalM68,
                     servo_pin: 0,
                 },
                 ..GcodeConfig::default()
@@ -2014,7 +2016,7 @@ mod tests {
                     pen_up_pwm: 20,
                     pen_down_pwm: 80,
                     dwell_ms: 100,
-                    dialect: ServoDialect::GrblHalM67,
+                    dialect: ServoDialect::GrblHalM68,
                     servo_pin: 16,
                 },
                 ..GcodeConfig::default()
@@ -2078,5 +2080,97 @@ mod tests {
         ] {
             assert!(bad.validate().is_err(), "expected error for {bad:?}");
         }
+
+        // Serde alias "grblhal_m67" deserializes cleanly to GrblHalM68 and serializes as "grblhal_m68".
+        let legacy_dialect: ServoDialect = serde_json::from_str(r#""grblhal_m67""#).unwrap();
+        assert_eq!(legacy_dialect, ServoDialect::GrblHalM68);
+        assert_eq!(
+            serde_json::to_string(&legacy_dialect).unwrap(),
+            r#""grblhal_m68""#
+        );
+
+        // 0-stroke empty project with custom park_mm emits G0 X0 Y180 and positive duration.
+        let empty = Project {
+            width_mm: 100.0,
+            height_mm: 200.0,
+            strokes: Vec::new(),
+            blocks: Vec::new(),
+            page_meta: None,
+        };
+        let empty_park = GcodeConfig {
+            park_mm: Some([0.0, 180.0]),
+            ..GcodeConfig::default()
+        };
+        let mut empty_buf = Vec::new();
+        write_gcode(&empty, 0.35, &empty_park, &mut empty_buf).unwrap();
+        let empty_txt = String::from_utf8(empty_buf).unwrap();
+        assert!(empty_txt.contains("G0 X0 Y180\n"));
+        assert!(estimate_duration_seconds(&empty, &empty_park) > 0.0);
+
+        // Signed negative zero / tiny negative rounds cleanly to 0 without "-0".
+        let neg_zero_cfg = GcodeConfig {
+            park_mm: Some([-0.0, -0.0001]),
+            ..GcodeConfig::default()
+        };
+        let mut nz_buf = Vec::new();
+        write_gcode(&proj, 0.35, &neg_zero_cfg, &mut nz_buf).unwrap();
+        let nz_txt = String::from_utf8(nz_buf).unwrap();
+        assert!(nz_txt.contains("; Park: 0, 0 mm\n") && nz_txt.contains("G0 X0 Y0\n"));
+        assert!(!nz_txt.contains("-0"));
+
+        // SinglePen with custom park_mm keeps effective_travel_mm identical while updating duration.
+        let sp_none = GcodeConfig::default();
+        let sp_park = GcodeConfig {
+            park_mm: Some([0.0, 180.0]),
+            ..sp_none
+        };
+        assert_eq!(
+            effective_travel_mm(&proj, &sp_none),
+            effective_travel_mm(&proj, &sp_park)
+        );
+        // Last stroke ends at [10.2, 100.0], which is closer to [0.0, 180.0] (80.65 mm)
+        // than [0.0, 0.0] (100.52 mm), and farther from [200.0, 200.0] (214.43 mm).
+        let sp_far = GcodeConfig {
+            park_mm: Some([200.0, 200.0]),
+            ..sp_none
+        };
+        assert!(
+            estimate_duration_seconds(&proj, &sp_park) < estimate_duration_seconds(&proj, &sp_none)
+        );
+        assert!(
+            estimate_duration_seconds(&proj, &sp_far) > estimate_duration_seconds(&proj, &sp_none)
+        );
+
+        // KlipperSetServo in Frame mode emits park_mm without M2 or M5.
+        let klipper_frame = GcodeConfig {
+            lift: PenLift::Servo {
+                pen_up_pwm: 30,
+                pen_down_pwm: 90,
+                dwell_ms: 120,
+                dialect: ServoDialect::KlipperSetServo,
+                servo_pin: 0,
+            },
+            mode: GcodeMode::Frame,
+            park_mm: Some([0.0, 180.0]),
+            ..GcodeConfig::default()
+        };
+        let mut kf_buf = Vec::new();
+        write_gcode(&proj, 0.35, &klipper_frame, &mut kf_buf).unwrap();
+        let kf_txt = String::from_utf8(kf_buf).unwrap();
+        assert!(kf_txt.contains("G0 X0 Y180\n"));
+        assert!(!kf_txt.contains("\nM2\n") && !kf_txt.contains("\nM5\n"));
+
+        // FrameThenPause with travel_feed_mm_min re-emits F after pause.
+        let tf_cfg = GcodeConfig {
+            mode: GcodeMode::FrameThenPause,
+            travel_feed_mm_min: Some(2400.0),
+            park_mm: Some([0.0, 180.0]),
+            ..GcodeConfig::default()
+        };
+        let mut tf_buf = Vec::new();
+        write_gcode(&proj, 0.35, &tf_cfg, &mut tf_buf).unwrap();
+        let tf_txt = String::from_utf8(tf_buf).unwrap();
+        let after_pause = tf_txt.split("M0\n").nth(1).unwrap();
+        assert!(after_pause.contains("G1 X10 Y20 F2400\n"), "{after_pause}");
     }
 }

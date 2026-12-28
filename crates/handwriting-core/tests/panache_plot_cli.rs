@@ -1625,7 +1625,7 @@ fn klipper_grblhal_and_park_mm_cli_support() {
     );
     assert!(klipper.is_ascii() && klipper.lines().all(|l| l.len() < 72));
 
-    // grblHAL M67 analog output with custom port and Q values.
+    // grblHAL M68 immediate analog output with custom port and Q values.
     let mut hal_child = Command::new(BIN)
         .args([
             "--font",
@@ -1635,7 +1635,7 @@ fn klipper_grblhal_and_park_mm_cli_support() {
             "--lift",
             "servo",
             "--servo-dialect",
-            "grblhal-m67",
+            "grblhal-m68",
             "--servo-pin",
             "1",
             "--pen-up",
@@ -1659,15 +1659,42 @@ fn klipper_grblhal_and_park_mm_cli_support() {
     );
     let hal = String::from_utf8(hal_out.stdout).unwrap();
     assert!(hal.contains("; Panache Offline grblHAL G-code\n"));
-    assert!(hal.contains("; Lift: grblhal_m67"));
-    assert!(hal.contains("M67 E1 Q25\n"));
-    assert!(hal.contains("M67 E1 Q80\n"));
+    assert!(hal.contains("; Lift: grblhal_m68"));
+    assert!(hal.contains("M68 E1 Q25\n"));
+    assert!(hal.contains("M68 E1 Q80\n"));
     assert!(hal.contains("G4 P0.12\n"));
     assert!(hal.contains("\nM2\n") && !hal.contains("\nM5\n"));
 
-    // Invalid --park-mm usage exits with code 2.
+    // --inspect -f gcode --park-mm succeeds.
+    let insp_ok = Command::new(BIN)
+        .args([
+            "--calibration",
+            "--inspect",
+            "--format",
+            "gcode",
+            "--park-mm",
+            "0,180",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        insp_ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&insp_ok.stderr)
+    );
+
+    // Invalid --park-mm usage exits with code 2 (including non-G-code --inspect).
     for args in [
         vec!["--calibration", "--format", "svg", "--park-mm", "0,180"],
+        vec!["--calibration", "--inspect", "--park-mm", "0,180"],
+        vec![
+            "--calibration",
+            "--inspect",
+            "--format",
+            "hpgl",
+            "--park-mm",
+            "0,180",
+        ],
         vec![
             "--calibration",
             "--format",
