@@ -942,7 +942,9 @@ impl Grid {
                                     .chain(trail.iter().copied().skip(1))
                                     .map(xy)
                                     .collect();
-                                cand_ring.push([cx, cy]);
+                                if cur != line[0] {
+                                    cand_ring.push([cx, cy]);
+                                }
                                 let m = cand_ring.len();
                                 let area2: f64 = (0..m)
                                     .map(|k| {
@@ -953,7 +955,7 @@ impl Grid {
                                     .sum();
                                 return decompose_rect_box(&cand_ring, area2, scale).is_some();
                             }
-                            if cur == i {
+                            if cur == i || trail.contains(&cur) {
                                 return false;
                             }
                             let back = (dir + 4) % 8;
@@ -1005,7 +1007,8 @@ impl Grid {
                         }
                         false
                     };
-                    let valid: Vec<(usize, [f64; 2], f64, bool, bool)> = (0..8usize)
+                    type CandEntry = (usize, [f64; 2], f64, bool, Option<bool>);
+                    let valid: Vec<CandEntry> = (0..8usize)
                         .filter(|&cand| edges[i] & (1 << cand) != 0)
                         .filter_map(|cand| {
                             let ov = branch_vector(
@@ -1024,14 +1027,22 @@ impl Grid {
                             } else {
                                 (in_vec[0] * ov[0] + in_vec[1] * ov[1]) / (in_len * out_len)
                             };
-                            let closes_loop = closes_box_loop(cand, ov, out_len);
-                            if !closes_loop && is_upward_hijack(cand) {
-                                return None;
-                            }
+                            let closes_known = if is_upward_hijack(cand) {
+                                let cl = closes_box_loop(cand, ov, out_len);
+                                if !cl {
+                                    return None;
+                                }
+                                Some(true)
+                            } else {
+                                None
+                            };
                             let reaches3 = branch_reaches(edges, &self.steps, i, cand, 3);
-                            Some((cand, ov, cos, reaches3, closes_loop))
+                            Some((cand, ov, cos, reaches3, closes_known))
                         })
                         .collect();
+                    let is_closing = |cand: usize, ov: [f64; 2], known: Option<bool>| -> bool {
+                        known.unwrap_or_else(|| closes_box_loop(cand, ov, ov[0].hypot(ov[1])))
+                    };
                     if valid.is_empty() {
                         break;
                     }
@@ -1058,19 +1069,19 @@ impl Grid {
                     };
                     if let Some(d) = picked {
                         d
-                    } else if let Some((d0, ov0, orig_cos, _, closes_loop)) = orig_entry {
-                        if !closes_loop
-                            && line.len() >= 4
+                    } else if let Some((d0, ov0, orig_cos, _, closes_known)) = orig_entry {
+                        if line.len() >= 4
                             && ((orig_cos < 0.35 && has_live_through_pair())
                                 || (orig_cos < 0.62 && has_init_shelf_pair()))
+                            && !is_closing(d0, ov0, closes_known)
                         {
                             break;
                         }
-                        if !closes_loop
-                            && line.len() >= 4
+                        if line.len() >= 4
                             && is_real_junction
                             && orig_cos < -0.35
                             && !is_hengpie_turn(ov0)
+                            && !is_closing(d0, ov0, closes_known)
                         {
                             break;
                         }
@@ -1079,19 +1090,23 @@ impl Grid {
                         if line.len() >= 4 && has_live_through_pair() {
                             break;
                         }
-                        let (cand, ov, cos, _, closes_loop) = [2, 6, 3, 5, 4, 1, 7, 0]
+                        let (cand, ov, cos, _, closes_known) = [2, 6, 3, 5, 4, 1, 7, 0]
                             .into_iter()
                             .map(|k| (direction + k) % 8)
                             .find_map(|d| valid.iter().copied().find(|e| e.0 == d))
                             .unwrap();
-                        if !closes_loop && line.len() >= 4 && cos < 0.62 && has_init_shelf_pair() {
+                        if line.len() >= 4
+                            && cos < 0.62
+                            && has_init_shelf_pair()
+                            && !is_closing(cand, ov, closes_known)
+                        {
                             break;
                         }
-                        if !closes_loop
-                            && line.len() >= 4
+                        if line.len() >= 4
                             && is_real_junction
                             && cos < -0.35
                             && !is_hengpie_turn(ov)
+                            && !is_closing(cand, ov, closes_known)
                         {
                             break;
                         }
