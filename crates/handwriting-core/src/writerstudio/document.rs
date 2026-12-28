@@ -64,6 +64,80 @@ impl Options {
     }
 }
 
+/// 1-based inclusive stroke-range selection used for mid-page plot resume.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StrokeRange {
+    /// 1-based inclusive start stroke index (`>= 1`).
+    pub start: usize,
+    /// Optional 1-based inclusive end stroke index (`>= start`); `None` selects through the last stroke.
+    pub end: Option<usize>,
+}
+
+/// Recorded metadata for a page sliced with [`Book::slice_page_strokes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct StrokeRangeSummary {
+    pub start: usize,
+    pub end: usize,
+    pub selected_strokes: usize,
+    pub total_strokes: usize,
+    pub color_grouped: bool,
+}
+
+impl StrokeRange {
+    /// Parse `START..`, `START..END`, `START..=END`, `..END`, or `..=END` with 1-based inclusive indices.
+    pub fn parse(raw: &str) -> std::result::Result<Self, String> {
+        let Some((lhs, rhs_raw)) = raw.split_once("..") else {
+            return Err(format!(
+                "--stroke-range 须使用 START..、START..END、START..=END 或 ..END 格式，收到: {raw}"
+            ));
+        };
+        let rhs = match rhs_raw.strip_prefix('=') {
+            Some("") => {
+                return Err("--stroke-range 使用 ..= 时必须指定结束笔画序号".to_owned());
+            }
+            Some(rest) => rest,
+            None => rhs_raw,
+        };
+        if lhs.is_empty() && rhs.is_empty() {
+            return Err(
+                "--stroke-range 至少须指定起始或结束笔画序号（如 451..、100..300 或 ..100）"
+                    .to_owned(),
+            );
+        }
+        let parse_idx = |part: &str, label: &str| -> std::result::Result<usize, String> {
+            if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(format!(
+                    "--stroke-range {label}须为正整数（不含空白或符号），实际收到: {part}"
+                ));
+            }
+            let val = part
+                .parse::<usize>()
+                .map_err(|_| format!("--stroke-range {label}超出有效整数范围: {part}"))?;
+            if val == 0 {
+                return Err("--stroke-range 笔画序号须从 1 开始".to_owned());
+            }
+            Ok(val)
+        };
+        let start = if lhs.is_empty() {
+            1
+        } else {
+            parse_idx(lhs, "起始序号")?
+        };
+        let end = if rhs.is_empty() {
+            None
+        } else {
+            let e = parse_idx(rhs, "结束序号")?;
+            if e < start {
+                return Err(format!(
+                    "--stroke-range 结束序号（{e}）不能小于起始序号（{start}）"
+                ));
+            }
+            Some(e)
+        };
+        Ok(Self { start, end })
+    }
+}
+
 pub struct Book {
     pub(super) options: Options,
     pub(super) pages: Vec<Project>,
@@ -295,7 +369,11 @@ impl Book {
     /// numbers are continuous, even when each section began at page one.
     /// A rejected section leaves the original book unchanged.
     pub fn append(&mut self, other: Self) -> Result<()> {
-        if self.options.page.is_some() || self.options != other.options {
+        if self.options.page.is_some()
+            || self.options != other.options
+            || self.pages.iter().any(|p| p.stroke_range().is_some())
+            || other.pages.iter().any(|p| p.stroke_range().is_some())
+        {
             return Err(invalid("仅可合并导出设置相同的完整章节"));
         }
         self.budget = self
@@ -307,6 +385,139 @@ impl Book {
 
     pub fn pages(&self) -> &[Project] {
         &self.pages
+    }
+
+    /// Slice one page to a 1-based inclusive stroke range for mid-page plot resume.
+    /// When `color_grouped` is true, indices follow `PauseOnColor` / HP-GL carousel
+    /// execution order while retaining the full-page distinct pen palette in `PageMeta`.
+    pub fn slice_page_strokes(
+        &mut self,
+        page_index: usize,
+        range: StrokeRange,
+        color_grouped: bool,
+    ) -> Result<StrokeRangeSummary> {
+        if range.start == 0 || range.end.is_some_and(|e| e < range.start) {
+            return Err(Error::new(
+                "invalid_parameter",
+                "笔画范围须满足 1 <= start <= end",
+            ));
+        }
+        let page_no = self.options.page.unwrap_or(page_index + 1);
+        let page = self
+            .pages
+            .get_mut(page_index)
+            .ok_or_else(|| Error::new("writerstudio_page", "指定的页面不存在，请核对预览页码"))?;
+        if page.stroke_range().is_some() {
+            return Err(Error::new(
+                "invalid_parameter",
+                "同一页面已应用过笔画范围切片，不能重复切片",
+            ));
+        }
+        let mut full_palette: Vec<[u8; 3]> = page
+            .page_meta
+            .as_ref()
+            .map(|m| m.pen_palette.clone())
+            .unwrap_or_default();
+        for s in &page.strokes {
+            if s.pts.len() >= 2 && !full_palette.contains(&s.color) {
+                full_palette.push(s.color);
+            }
+        }
+        let has_degenerate = page.strokes.iter().any(|s| s.pts.len() < 2);
+        let reordered = color_grouped && (full_palette.len() > 1 || has_degenerate);
+        let order: Vec<usize> = if reordered {
+            super::gcode::stroke_order(&page.strokes, super::MultiPenMode::PauseOnColor)
+        } else {
+            (0..page.strokes.len()).collect()
+        };
+        let total = order.len();
+        if total == 0 {
+            return Err(Error::new(
+                "invalid_parameter",
+                format!("第 {page_no} 页没有任何可导出的笔画，无法应用 --stroke-range"),
+            ));
+        }
+        if range.start > total {
+            return Err(Error::new(
+                "invalid_parameter",
+                format!(
+                    "第 {page_no} 页共有 {total} 笔，--stroke-range 起始序号 {} 超出范围（1..={total}）",
+                    range.start
+                ),
+            ));
+        }
+        if let Some(end) = range.end
+            && end > total
+        {
+            return Err(Error::new(
+                "invalid_parameter",
+                format!(
+                    "第 {page_no} 页共有 {total} 笔，--stroke-range 结束序号 {end} 超出范围（1..={total}）"
+                ),
+            ));
+        }
+        let s0 = range.start - 1;
+        let end_1 = range.end.unwrap_or(total);
+        let s1 = end_1;
+        let selected = s1 - s0;
+        if reordered {
+            page.strokes = order[s0..s1]
+                .iter()
+                .map(|&idx| page.strokes[idx].clone())
+                .collect();
+            page.blocks = vec![selected];
+        } else {
+            let new_blocks = if page.blocks.len() <= 1 {
+                vec![selected]
+            } else {
+                let mut offset = 0usize;
+                let mut blocks = Vec::with_capacity(page.blocks.len());
+                for &len in &page.blocks {
+                    if len == 0 {
+                        continue;
+                    }
+                    let b_end = offset.saturating_add(len).min(page.strokes.len());
+                    let lo = offset.max(s0);
+                    let hi = b_end.min(s1);
+                    if hi > lo {
+                        blocks.push(hi - lo);
+                    }
+                    offset = b_end;
+                }
+                if offset < page.strokes.len() {
+                    let lo = offset.max(s0);
+                    let hi = page.strokes.len().min(s1);
+                    if hi > lo {
+                        blocks.push(hi - lo);
+                    }
+                }
+                blocks
+            };
+            page.strokes = page.strokes[s0..s1].to_vec();
+            page.blocks = new_blocks;
+        }
+        let summary = StrokeRangeSummary {
+            start: range.start,
+            end: end_1,
+            selected_strokes: selected,
+            total_strokes: total,
+            color_grouped,
+        };
+        let meta = page
+            .page_meta
+            .get_or_insert_with(|| super::page::blank_meta(page.width_mm, page.height_mm));
+        meta.pen_palette = full_palette;
+        meta.stroke_range = Some(summary);
+        self.budget = Budget {
+            points: self
+                .pages
+                .iter()
+                .flat_map(|p| &p.strokes)
+                .map(|s| s.pts.len())
+                .sum(),
+            strokes: self.pages.iter().map(|p| p.stroke_count()).sum(),
+        };
+        Ok(summary)
     }
 
     /// Split one page into single-page `Book` layers grouped by distinct pen color
@@ -617,5 +828,199 @@ mod tests {
                 "writerstudio_limit"
             );
         }
+    }
+
+    #[test]
+    fn stroke_range_parse_accepts_valid_and_rejects_malformed() {
+        assert_eq!(
+            StrokeRange::parse("451..").unwrap(),
+            StrokeRange {
+                start: 451,
+                end: None
+            }
+        );
+        assert_eq!(
+            StrokeRange::parse("100..300").unwrap(),
+            StrokeRange {
+                start: 100,
+                end: Some(300)
+            }
+        );
+        assert_eq!(
+            StrokeRange::parse("100..=300").unwrap(),
+            StrokeRange {
+                start: 100,
+                end: Some(300)
+            }
+        );
+        assert_eq!(
+            StrokeRange::parse("..100").unwrap(),
+            StrokeRange {
+                start: 1,
+                end: Some(100)
+            }
+        );
+        assert_eq!(
+            StrokeRange::parse("..=100").unwrap(),
+            StrokeRange {
+                start: 1,
+                end: Some(100)
+            }
+        );
+        assert_eq!(
+            StrokeRange::parse("7..7").unwrap(),
+            StrokeRange {
+                start: 7,
+                end: Some(7)
+            }
+        );
+        for bad in [
+            "", "42", "..", "10..=", "..=", "0..10", "10..0", "20..10", "-1..5", "+1..5",
+            "1..2..3", "10 .. 20", "10.. 20", "abc..def",
+        ] {
+            assert!(
+                StrokeRange::parse(bad).is_err(),
+                "expected error for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn slice_page_strokes_intersects_blocks_preserves_palette_and_guards_errors() {
+        let mk = |x: f64, color: [u8; 3]| Stroke {
+            kind: super::super::Kind::Native,
+            pressure: vec![200, 200],
+            color,
+            is_dot_dab: false,
+            pts: vec![[x, 10.0], [x + 5.0, 10.0]],
+            closed: false,
+        };
+        let black = [0, 0, 0];
+        let red = [200, 35, 45];
+        let make_book = |page: Option<usize>| Book {
+            options: Options {
+                width_mm: 148.0,
+                pen_mm: 0.35,
+                compensation: Compensation::Off,
+                mode: Mode::Hybrid,
+                dot_dab: false,
+                page,
+            },
+            pages: vec![Project {
+                width_mm: 148.0,
+                height_mm: 210.0,
+                strokes: vec![
+                    mk(10.0, black),
+                    mk(20.0, red),
+                    mk(30.0, black),
+                    mk(40.0, red),
+                    mk(50.0, black),
+                ],
+                blocks: vec![2, 3],
+                page_meta: None,
+            }],
+            budget: Budget {
+                points: 10,
+                strokes: 5,
+            },
+        };
+
+        // Non-color-grouped slice intersects block ranges cleanly.
+        let mut b = make_book(Some(1));
+        let summary = b
+            .slice_page_strokes(
+                0,
+                StrokeRange {
+                    start: 2,
+                    end: Some(4),
+                },
+                false,
+            )
+            .unwrap();
+        assert_eq!(
+            summary,
+            StrokeRangeSummary {
+                start: 2,
+                end: 4,
+                selected_strokes: 3,
+                total_strokes: 5,
+                color_grouped: false,
+            }
+        );
+        assert_eq!(b.pages[0].blocks, vec![1, 2]);
+        assert_eq!(b.pages[0].blocks.iter().sum::<usize>(), 3);
+        assert_eq!(b.pages[0].strokes.len(), 3);
+        assert_eq!(b.budget.strokes, 3);
+        assert_eq!(b.budget.points, 6);
+        assert_eq!(
+            b.slice_page_strokes(
+                0,
+                StrokeRange {
+                    start: 1,
+                    end: Some(1)
+                },
+                false
+            )
+            .err()
+            .unwrap()
+            .code,
+            "invalid_parameter"
+        );
+        // Append rejects sliced books.
+        let mut full = make_book(None);
+        assert!(full.append(make_book(None)).is_ok());
+        assert!(full.append(b).is_err());
+
+        // Color-grouped slice orders black (3) then red (2) and preserves full palette.
+        let mut cb = make_book(Some(1));
+        let cs = cb
+            .slice_page_strokes(
+                0,
+                StrokeRange {
+                    start: 4,
+                    end: None,
+                },
+                true,
+            )
+            .unwrap();
+        assert_eq!(cs.selected_strokes, 2);
+        assert_eq!(cs.end, 5);
+        assert!(cb.pages[0].strokes.iter().all(|s| s.color == red));
+        assert_eq!(cb.pages[0].blocks, vec![2]);
+        assert_eq!(
+            cb.pages[0].page_meta.as_ref().unwrap().pen_palette,
+            vec![black, red]
+        );
+
+        // Out-of-range bounds fail with invalid_parameter.
+        let mut ob = make_book(Some(1));
+        assert_eq!(
+            ob.slice_page_strokes(
+                0,
+                StrokeRange {
+                    start: 6,
+                    end: None
+                },
+                false
+            )
+            .err()
+            .unwrap()
+            .code,
+            "invalid_parameter"
+        );
+        assert_eq!(
+            ob.slice_page_strokes(
+                0,
+                StrokeRange {
+                    start: 1,
+                    end: Some(6)
+                },
+                false
+            )
+            .err()
+            .unwrap()
+            .code,
+            "invalid_parameter"
+        );
     }
 }

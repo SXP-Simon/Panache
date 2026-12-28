@@ -68,6 +68,8 @@ impl Guide {
 pub(super) struct PageMeta {
     pub preset_name: Option<&'static str>,
     pub guide: Guide,
+    pub pen_palette: Vec<[u8; 3]>,
+    pub stroke_range: Option<super::StrokeRangeSummary>,
 }
 
 pub(super) fn preset_for(width_mm: f64, height_mm: f64) -> Option<&'static str> {
@@ -88,6 +90,8 @@ pub(super) fn page_meta(
     PageMeta {
         preset_name: preset_for(width_mm, height_mm),
         guide: build_guide(params, canvas_px, width_mm, height_mm),
+        pen_palette: Vec::new(),
+        stroke_range: None,
     }
 }
 
@@ -150,6 +154,8 @@ pub(super) fn blank_meta(width_mm: f64, height_mm: f64) -> PageMeta {
     PageMeta {
         preset_name: preset_for(width_mm, height_mm),
         guide: Guide::none(),
+        pen_palette: Vec::new(),
+        stroke_range: None,
     }
 }
 

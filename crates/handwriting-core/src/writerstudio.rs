@@ -8,7 +8,9 @@ use std::io::Write;
 mod calibration;
 pub use calibration::{CalibrationSpec, calibration_project};
 mod document;
-pub use document::{Book, Mode, Options, calibration_book, generate};
+pub use document::{
+    Book, Mode, Options, StrokeRange, StrokeRangeSummary, calibration_book, generate,
+};
 mod gcode;
 pub use gcode::{
     GcodeConfig, GcodeMode, GcodeOrigin, MultiPenMode, PenLift, PlotterFormat, ServoDialect,
@@ -244,6 +246,11 @@ impl Project {
             max_x,
             round_mm(self.height_mm - min_y_bl),
         ])
+    }
+
+    /// Summary of an applied 1-based stroke-range slice, if this page was sliced for resume.
+    pub fn stroke_range(&self) -> Option<StrokeRangeSummary> {
+        self.page_meta.as_ref().and_then(|meta| meta.stroke_range)
     }
 
     /// Ruled sheet guide `(first_line_y_mm, line_spacing_mm, line_count)` in top-left mm coordinates.

@@ -11,7 +11,7 @@ use handwriting_core::{
     Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest, document,
     writerstudio::{
         self, CalibrationSpec, Compensation, GcodeConfig, GcodeMode, GcodeOrigin, HpglConfig, Mode,
-        MultiPenMode, Options, PenLift, ServoDialect, SvgGrouping, TwoPointAlign,
+        MultiPenMode, Options, PenLift, ServoDialect, StrokeRange, SvgGrouping, TwoPointAlign,
     },
 };
 use std::{
@@ -74,6 +74,7 @@ struct Cli {
     compensation: Compensation,
     page: Option<usize>,
     all_pages: bool,
+    stroke_range: Option<StrokeRange>,
     svg_grouping: SvgGrouping,
     max_segment_mm: Option<f64>,
     origin: GcodeOrigin,
@@ -147,6 +148,7 @@ impl Default for Cli {
             compensation: Compensation::Off,
             page: None,
             all_pages: false,
+            stroke_range: None,
             svg_grouping: SvgGrouping::Blocks,
             max_segment_mm: None,
             origin: GcodeOrigin::BottomLeft,
@@ -228,6 +230,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --compensation <off|light|full>    笔宽补偿等级（默认 off）
   --page <N>                         导出指定页码（1-based，单页格式默认 1）
   --all-pages                        导出全部页面（仅支持 json 与 wsproj，或配合 --out-dir）
+  --stroke-range <START..[END]>      单页 1-based 闭区间笔画切片续写（如 451..、100..300 或 ..100；不可与 --all-pages / --out-dir 联用）
 
 格式与机床选项:
   --svg-grouping <g>                 blocks | by-color | by-kind | axidraw | preview（默认 blocks）
@@ -493,6 +496,9 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                 }
                 cli.page = Some(p);
             }
+            "--stroke-range" => {
+                cli.stroke_range = Some(StrokeRange::parse(&next_value(&mut args, &flag)?)?);
+            }
             "--svg-grouping" => {
                 let v = next_value(&mut args, &flag)?;
                 cli.svg_grouping = match v.as_str() {
@@ -722,12 +728,14 @@ fn resolve_height_mm(cli: &Cli) -> f64 {
 }
 
 fn build_options(cli: &Cli) -> Options {
-    let selected_page =
-        if cli.all_pages || cli.out_dir.is_some() || (cli.inspect && cli.page.is_none()) {
-            None
-        } else {
-            Some(cli.page.unwrap_or(1))
-        };
+    let selected_page = if cli.all_pages
+        || cli.out_dir.is_some()
+        || (cli.inspect && cli.page.is_none() && cli.stroke_range.is_none())
+    {
+        None
+    } else {
+        Some(cli.page.unwrap_or(1))
+    };
     Options {
         width_mm: cli.width_mm,
         pen_mm: cli.pen_mm,
@@ -1011,6 +1019,17 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
     }
     if cli.all_pages && cli.page.is_some() {
         return Err("--all-pages 与 --page 不能同时使用".to_owned());
+    }
+    if cli.stroke_range.is_some() {
+        if cli.all_pages {
+            return Err(
+                "--stroke-range 仅用于单页断点续写，不能与 --all-pages 同时使用（请用 --page <N> 指定单页）"
+                    .to_owned(),
+            );
+        }
+        if cli.out_dir.is_some() {
+            return Err("--stroke-range 仅用于单页断点续写，不能与 --out-dir 同时使用".to_owned());
+        }
     }
     let single_page_format = matches!(
         cli.format,
@@ -1429,6 +1448,25 @@ fn apply_color_spans(
     Ok(())
 }
 
+fn is_color_grouped_execution(cli: &Cli) -> bool {
+    (matches!(
+        cli.format,
+        OutputFormat::Gcode | OutputFormat::FrameGcode | OutputFormat::FramePauseGcode
+    ) && cli.pause_on_color)
+        || (matches!(cli.format, OutputFormat::Hpgl | OutputFormat::FrameHpgl)
+            && !cli.no_pen_carousel)
+}
+
+fn stroke_range_stats_suffix(book: &writerstudio::Book) -> String {
+    match book.pages().first().and_then(|p| p.stroke_range()) {
+        Some(sr) => format!(
+            " stroke_range={}..{}/{}",
+            sr.start, sr.end, sr.total_strokes
+        ),
+        None => String::new(),
+    }
+}
+
 fn build_inspect_payload(
     cli: &Cli,
     height_mm: f64,
@@ -1519,6 +1557,9 @@ fn build_inspect_payload(
                 "line_count": count,
             });
         }
+        if let Some(sr) = p.stroke_range() {
+            page_obj["stroke_range"] = serde_json::to_value(sr).expect("serializable");
+        }
         page_rows.push(page_obj);
     }
     let pens_json: Vec<serde_json::Value> = agg_pens
@@ -1539,7 +1580,7 @@ fn build_inspect_payload(
         "height_mm": round4(height_mm),
         "pen_mm": round4(cli.pen_mm),
         "page_count": pages.len(),
-        "selected_page": cli.page,
+        "selected_page": cli.page.or_else(|| cli.stroke_range.map(|_| 1)),
         "pens": pens_json,
         "totals": {
             "strokes": total_strokes,
@@ -1552,6 +1593,11 @@ fn build_inspect_payload(
         },
         "pages": page_rows,
     });
+    if pages.len() == 1
+        && let Some(sr) = pages[0].stroke_range()
+    {
+        payload["stroke_range"] = serde_json::to_value(sr).expect("serializable");
+    }
     if let Some(spec) = cal_spec {
         let [ta, tb] = [
             spec.fiducials_top_left_mm().0,
@@ -1596,7 +1642,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         height_mm,
         pen_mm: cli.pen_mm,
     });
-    let book = if let Some(spec) = cal_spec {
+    let mut book = if let Some(spec) = cal_spec {
         writerstudio::calibration_book(spec).map_err(|e| (2, e.to_string()))?
     } else {
         let limits = Limits::default();
@@ -1687,6 +1733,11 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         writerstudio::generate(&request, options, &cancel, |_| Ok(())).map_err(map_core_error)?
     };
 
+    if let Some(range) = cli.stroke_range {
+        book.slice_page_strokes(0, range, is_color_grouped_execution(cli))
+            .map_err(map_core_error)?;
+    }
+
     if cli.inspect {
         let payload = build_inspect_payload(cli, height_mm, &book, &gcode_cfg, cal_spec);
         let mut out = serde_json::to_vec_pretty(&payload).map_err(|e| (1, e.to_string()))?;
@@ -1713,10 +1764,11 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                 .iter()
                 .map(|p| p.estimate_duration_seconds(est_cfg))
                 .sum();
+            let sr_suffix = stroke_range_stats_suffix(&book);
             let suffix = fiducial_stats_suffix(cal_spec, cli.format, cli.origin);
             let _ = writeln!(
                 io::stderr(),
-                "pages={} strokes={} native={} bytes={} est_seconds={:.1}{suffix}",
+                "pages={} strokes={} native={} bytes={} est_seconds={:.1}{sr_suffix}{suffix}",
                 pages.len(),
                 strokes,
                 native,
@@ -1959,10 +2011,11 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             .iter()
             .map(|p| p.estimate_duration_seconds(&gcode_cfg))
             .sum();
+        let sr_suffix = stroke_range_stats_suffix(&book);
         let suffix = fiducial_stats_suffix(cal_spec, cli.format, cli.origin);
         let _ = writeln!(
             io::stderr(),
-            "pages={} strokes={} native={} bytes={} est_seconds={:.1}{suffix}",
+            "pages={} strokes={} native={} bytes={} est_seconds={:.1}{sr_suffix}{suffix}",
             pages.len(),
             strokes,
             native,

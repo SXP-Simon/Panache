@@ -2147,3 +2147,394 @@ fn physical_mm_ruled_sheet_aligns_ruling_lines_margins_and_inspect() {
         );
     }
 }
+
+#[test]
+fn stroke_range_resumes_mid_page_preserving_partition_align_and_carousel() {
+    let font = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let sample = "第一行：断点续写测试 $E = mc^2$\n第二行：\\textcolor{#c8232d}{红色批注}\n";
+    let run_cli = |args: &[&str], input: &str| {
+        let mut child = Command::new(BIN)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let flatten_json_strokes = |doc: &Value| -> Vec<Value> {
+        doc["pages"][0]["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|b| b["strokes"].as_array().unwrap().iter().cloned())
+            .collect()
+    };
+    let parse_gcode_strokes = |gcode: &str| -> Vec<Vec<String>> {
+        let mut strokes = Vec::new();
+        let mut current: Option<Vec<String>> = None;
+        let mut last_xy: Option<String> = None;
+        for line in gcode.lines() {
+            if let Some(rest) = line.strip_prefix("G0 X") {
+                if rest.contains(" Y") {
+                    last_xy = Some(format!(
+                        "X{}",
+                        rest.split_whitespace()
+                            .take(2)
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    ));
+                }
+            } else if line.starts_with("G1 Z") {
+                if line.contains("F")
+                    && !line.starts_with("G0 Z")
+                    && let Some(start) = last_xy.clone()
+                {
+                    current = Some(vec![start]);
+                }
+            } else if line.starts_with("G0 Z") {
+                if let Some(s) = current.take() {
+                    strokes.push(s);
+                }
+            } else if let Some(rest) = line.strip_prefix("G1 X")
+                && let Some(cur) = current.as_mut()
+            {
+                let xy = format!(
+                    "X{}",
+                    rest.split_whitespace()
+                        .take(2)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                );
+                cur.push(xy);
+            }
+        }
+        if let Some(s) = current {
+            strokes.push(s);
+        }
+        strokes
+    };
+
+    // 1. JSON full vs head (..K), tail ((K+1)..), and single (K..=K).
+    let full_json_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "json",
+            "--seed",
+            "42",
+        ],
+        sample,
+    );
+    assert!(
+        full_json_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&full_json_out.stderr)
+    );
+    let full_doc: Value = serde_json::from_slice(&full_json_out.stdout).unwrap();
+    let full_strokes = flatten_json_strokes(&full_doc);
+    let total = full_strokes.len();
+    assert!(total >= 20, "expected >= 20 strokes, got {total}");
+    let split_k = total / 2;
+    let head_arg = format!("..{split_k}");
+    let tail_arg = format!("{}..", split_k + 1);
+    let single_arg = format!("{split_k}..={split_k}");
+
+    let head_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "json",
+            "--seed",
+            "42",
+            "--stroke-range",
+            &head_arg,
+        ],
+        sample,
+    );
+    let tail_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "json",
+            "--seed",
+            "42",
+            "--stroke-range",
+            &tail_arg,
+        ],
+        sample,
+    );
+    let single_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "json",
+            "--seed",
+            "42",
+            "--stroke-range",
+            &single_arg,
+        ],
+        sample,
+    );
+    assert!(head_out.status.success());
+    assert!(tail_out.status.success());
+    assert!(single_out.status.success());
+
+    let head_doc: Value = serde_json::from_slice(&head_out.stdout).unwrap();
+    let tail_doc: Value = serde_json::from_slice(&tail_out.stdout).unwrap();
+    let single_doc: Value = serde_json::from_slice(&single_out.stdout).unwrap();
+
+    // Schema-level sanity checks on sliced panache-plotter v1 JSON.
+    for (doc, expected) in [
+        (&head_doc, split_k),
+        (&tail_doc, total - split_k),
+        (&single_doc, 1),
+    ] {
+        assert_eq!(doc["format"], "panache-plotter");
+        assert_eq!(doc["version"], 1);
+        assert_eq!(doc["units"], "mm");
+        assert_eq!(doc["origin"], "top_left");
+        assert_eq!(
+            doc["pages"][0]["stats"]["strokes"].as_u64(),
+            Some(expected as u64)
+        );
+        let strokes = flatten_json_strokes(doc);
+        assert_eq!(strokes.len(), expected);
+        let pen_count = doc["pages"][0]["pens"].as_array().unwrap().len();
+        for s in &strokes {
+            let p_idx = s["pen_index"].as_u64().unwrap() as usize;
+            assert!((1..=pen_count).contains(&p_idx));
+            assert_eq!(
+                s["pts"].as_array().unwrap().len(),
+                s["pressure"].as_array().unwrap().len()
+            );
+        }
+    }
+
+    let head_s = flatten_json_strokes(&head_doc);
+    let tail_s = flatten_json_strokes(&tail_doc);
+    let single_s = flatten_json_strokes(&single_doc);
+    assert_eq!(head_s.len() + tail_s.len(), total);
+    let mut joined = head_s.clone();
+    joined.extend(tail_s.clone());
+    for (i, (got, exp)) in joined.iter().zip(full_strokes.iter()).enumerate() {
+        assert_eq!(got["pts"], exp["pts"], "pts mismatch at stroke {i}");
+        assert_eq!(
+            got["pressure"], exp["pressure"],
+            "pressure mismatch at stroke {i}"
+        );
+        assert_eq!(got["color"], exp["color"], "color mismatch at stroke {i}");
+        assert_eq!(got["kind"], exp["kind"], "kind mismatch at stroke {i}");
+    }
+    assert_eq!(single_s[0]["pts"], full_strokes[split_k - 1]["pts"]);
+
+    // 2. Aligned G-code resume preserves exact transformed (X, Y) coordinates and header metadata.
+    let align = "10,10,110,10,15,12,114.8,17.2";
+    let gcode_full_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "gcode",
+            "--two-point-align",
+            align,
+            "--seed",
+            "42",
+        ],
+        sample,
+    );
+    let gcode_tail_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "gcode",
+            "--two-point-align",
+            align,
+            "--seed",
+            "42",
+            "--stroke-range",
+            &tail_arg,
+        ],
+        sample,
+    );
+    assert!(gcode_full_out.status.success());
+    assert!(gcode_tail_out.status.success());
+    let gcode_full = String::from_utf8(gcode_full_out.stdout).unwrap();
+    let gcode_tail = String::from_utf8(gcode_tail_out.stdout).unwrap();
+    assert!(!gcode_full.contains("; Stroke range:"));
+    assert!(gcode_tail.contains(&format!(
+        "; Stroke range: {}..{total} ({}/{total})\n",
+        split_k + 1,
+        total - split_k
+    )));
+    assert!(gcode_tail.is_ascii() && gcode_tail.lines().all(|l| l.len() < 72));
+    let full_g_strokes = parse_gcode_strokes(&gcode_full);
+    let tail_g_strokes = parse_gcode_strokes(&gcode_tail);
+    assert_eq!(full_g_strokes.len(), total);
+    assert_eq!(tail_g_strokes, full_g_strokes[split_k..].to_vec());
+
+    // 3. Multi-color HP-GL resume inside the 2nd color preserves SP2; carousel slot.
+    let red_hex = "#c8232d";
+    let red_start = full_strokes
+        .iter()
+        .position(|s| s["color"].as_str() == Some(red_hex))
+        .expect("expected red strokes")
+        + 1;
+    let first_pen_count = full_doc["pages"][0]["pens"][0]["strokes"].as_u64().unwrap() as usize;
+    let red_range = format!("{}..", first_pen_count + 1);
+    assert!(red_start > 1);
+    let hpgl_full_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "hpgl",
+            "--seed",
+            "42",
+        ],
+        sample,
+    );
+    let hpgl_red_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "hpgl",
+            "--seed",
+            "42",
+            "--stroke-range",
+            &red_range,
+        ],
+        sample,
+    );
+    assert!(hpgl_full_out.status.success());
+    assert!(hpgl_red_out.status.success());
+    let hpgl_full = String::from_utf8(hpgl_full_out.stdout).unwrap();
+    let hpgl_red = String::from_utf8(hpgl_red_out.stdout).unwrap();
+    assert!(hpgl_red.contains("SP2;\n"), "expected SP2; in:\n{hpgl_red}");
+    assert!(
+        !hpgl_red.contains("SP1;\n"),
+        "must not reset to SP1; on resume"
+    );
+    let full_sp2 = hpgl_full.split_once("SP2;\n").expect("SP2 in full hpgl").1;
+    let red_sp2 = hpgl_red
+        .split_once("SP2;\n")
+        .expect("SP2 in resumed hpgl")
+        .1;
+    assert_eq!(red_sp2, full_sp2);
+
+    // 4. frame-gcode and --inspect --stats report stroke_range cleanly.
+    let frame_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "frame-gcode",
+            "--seed",
+            "42",
+            "--stroke-range",
+            &tail_arg,
+        ],
+        sample,
+    );
+    assert!(frame_out.status.success());
+    let frame_txt = String::from_utf8(frame_out.stdout).unwrap();
+    assert!(frame_txt.contains(&format!(
+        "; Stroke range: {}..{total} ({}/{total})\n",
+        split_k + 1,
+        total - split_k
+    )));
+    assert!(frame_txt.contains("; Pen-up dry-run framing rectangle\n"));
+    assert!(!frame_txt.contains("G1 Z0 "));
+
+    let insp_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--seed",
+            "42",
+            "--stroke-range",
+            &tail_arg,
+            "--inspect",
+            "--stats",
+        ],
+        sample,
+    );
+    assert!(insp_out.status.success());
+    let insp: Value = serde_json::from_slice(&insp_out.stdout).unwrap();
+    assert_eq!(insp["selected_page"], 1);
+    assert_eq!(insp["stroke_range"]["start"], split_k + 1);
+    assert_eq!(insp["stroke_range"]["end"], total);
+    assert_eq!(insp["stroke_range"]["selected_strokes"], total - split_k);
+    assert_eq!(insp["stroke_range"]["total_strokes"], total);
+    assert_eq!(insp["pages"][0]["stroke_range"], insp["stroke_range"]);
+    assert_eq!(insp["totals"]["strokes"], total - split_k);
+    let insp_stderr = String::from_utf8_lossy(&insp_out.stderr);
+    assert!(
+        insp_stderr.contains(&format!("stroke_range={}..{total}/{total}", split_k + 1)),
+        "missing stroke_range in stderr: {insp_stderr}"
+    );
+
+    // 5. Invalid combinations exit with code 2 and empty stdout.
+    let dir = tempfile::tempdir().unwrap();
+    let out_dir = dir.path().join("batch");
+    let over_start = format!("{}..", total + 1);
+    let over_end = format!("1..{}", total + 1);
+    for bad_args in [
+        vec![
+            "--font",
+            font.to_str().unwrap(),
+            "--all-pages",
+            "--stroke-range",
+            "1..2",
+        ],
+        vec![
+            "--font",
+            font.to_str().unwrap(),
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+            "--stroke-range",
+            "1..2",
+        ],
+        vec!["--calibration", "--stroke-range", "0..5"],
+        vec!["--calibration", "--stroke-range", "10..5"],
+        vec!["--calibration", "--stroke-range", "10..="],
+        vec![
+            "--font",
+            font.to_str().unwrap(),
+            "--stroke-range",
+            &over_start,
+        ],
+        vec![
+            "--font",
+            font.to_str().unwrap(),
+            "--stroke-range",
+            &over_end,
+        ],
+    ] {
+        let bad = run_cli(&bad_args, sample);
+        assert_eq!(
+            bad.status.code(),
+            Some(2),
+            "expected exit 2 for {bad_args:?}, got {:?} ({})",
+            bad.status.code(),
+            String::from_utf8_lossy(&bad.stderr)
+        );
+        assert!(
+            bad.stdout.is_empty(),
+            "expected empty stdout for {bad_args:?}"
+        );
+    }
+}

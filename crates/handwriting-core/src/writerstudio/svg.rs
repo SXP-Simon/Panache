@@ -612,6 +612,8 @@ mod tests {
             blocks: Vec::new(),
             page_meta: Some(PageMeta {
                 preset_name: None,
+                pen_palette: Vec::new(),
+                stroke_range: None,
                 guide: Guide {
                     style: "grid",
                     grid_x: 2.0,
@@ -648,6 +650,8 @@ mod tests {
             blocks: Vec::new(),
             page_meta: Some(PageMeta {
                 preset_name: None,
+                pen_palette: Vec::new(),
+                stroke_range: None,
                 guide: Guide {
                     style: "lines",
                     grid_x: 10.0,

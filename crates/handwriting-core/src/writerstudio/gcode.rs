@@ -1138,6 +1138,13 @@ pub(super) fn write_gcode(
         "; Lift: {lift_tag}, mode={mode_tag}, strokes={}",
         project.stroke_count()
     )?;
+    if let Some(sr) = project.stroke_range() {
+        writeln!(
+            out,
+            "; Stroke range: {}..{} ({}/{})",
+            sr.start, sr.end, sr.selected_strokes, sr.total_strokes
+        )?;
+    }
     writeln!(
         out,
         "; Bounds: {}..{}, {}..{} mm",

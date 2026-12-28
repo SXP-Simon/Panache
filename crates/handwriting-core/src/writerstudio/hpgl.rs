@@ -263,7 +263,11 @@ pub(super) fn write_hpgl(
     } else {
         MultiPenMode::SinglePen
     };
-    let mut palette: Vec<[u8; 3]> = Vec::new();
+    let mut palette: Vec<[u8; 3]> = project
+        .page_meta
+        .as_ref()
+        .map(|m| m.pen_palette.clone())
+        .unwrap_or_default();
     let mut active_slot: Option<usize> = None;
     if !config.pen_carousel {
         writeln!(out, "SP1;")?;
