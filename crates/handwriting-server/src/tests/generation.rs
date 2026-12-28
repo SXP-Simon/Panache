@@ -712,4 +712,79 @@ async fn server_lists_svg_fonts_exports_native_plotter_json_and_allows_textless_
     assert!(gcode_text.contains("G21"), "{gcode_text}");
     assert!(gcode_text.contains("G90"), "{gcode_text}");
     assert!(gcode_text.contains("G1 "), "{gcode_text}");
+
+    // Empty text with plotter_calibration=true must also succeed.
+    let (status, empty_cal) = send(
+        &s,
+        "/api/generate_handwriting",
+        &[
+            ("text", ""),
+            ("preview", "false"),
+            ("pdf_save", "false"),
+            ("width", "420"),
+            ("height", "594"),
+            ("plotter_calibration", "true"),
+            ("writerstudio", r#"{"width_mm":148,"pen_mm":0.35,"page":1}"#),
+            ("plotter_format", "gcode"),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{empty_cal}");
+
+    // Omitting font_option when aaa-mini.svg sorts first must still pick the non-SVG TTF default.
+    let (status, default_res) = send(
+        &s,
+        "/api/generate_handwriting",
+        &[
+            ("preview", "false"),
+            ("pdf_save", "false"),
+            ("text", "A"),
+            ("font_size", "24"),
+            ("line_spacing", "36"),
+            ("width", "420"),
+            ("height", "240"),
+            ("left_margin", "10"),
+            ("right_margin", "10"),
+            ("top_margin", "10"),
+            ("bottom_margin", "10"),
+            ("seed", "0"),
+            (
+                "writerstudio",
+                r#"{"width_mm":148,"pen_mm":0.35,"mode":"hybrid","page":1}"#,
+            ),
+            ("plotter_format", "json"),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{default_res}");
+    let default_id = default_res["task_id"].as_str().unwrap();
+    let default_path = format!("/api/generate_handwriting/task/{default_id}");
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let (_, data) = call(&s, &default_path).await;
+            let state: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            match state["task_status"].as_str() {
+                Some("completed") => break,
+                Some("pending" | "processing") => {
+                    tokio::time::sleep(Duration::from_millis(50)).await
+                }
+                _ => panic!("default font task failed: {state}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let (status, default_bytes) = call(&s, &format!("{default_path}/result")).await;
+    assert_eq!(status, StatusCode::OK);
+    let default_json: serde_json::Value = serde_json::from_slice(&default_bytes).unwrap();
+    assert!(
+        default_json["pages"][0]["stats"]["centerline_strokes"]
+            .as_u64()
+            .unwrap()
+            > 0,
+        "omitted font_option should select TTF default, got {}",
+        default_json["pages"][0]["stats"]
+    );
 }

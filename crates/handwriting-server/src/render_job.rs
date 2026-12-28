@@ -144,7 +144,15 @@ impl Server {
         if let Some(font) = cache.get(name) {
             return Ok(font.clone());
         }
-        let bytes = std::fs::read(path).map_err(storage_error)?;
+        let bytes = if name.to_ascii_lowercase().ends_with(".svg") {
+            handwriting_core::svg_font::SingleLineSvgFont::read_candidate_bounded(
+                path,
+                handwriting_core::svg_font::MAX_BYTES,
+            )
+            .ok_or_else(|| Error::new("invalid_font", "单线 SVG 字体不可用或超出限制"))?
+        } else {
+            std::fs::read(path).map_err(storage_error)?
+        };
         let font = FontBook::load_primary(&bytes)?;
         if cache.len() >= 3 {
             cache.clear();

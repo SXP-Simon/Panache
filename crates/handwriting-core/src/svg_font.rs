@@ -6,10 +6,14 @@ use crate::{Error, Result};
 use quick_xml::{Reader, events::Event};
 use std::{
     collections::{HashMap, HashSet},
+    fs,
+    io::Read,
+    path::Path,
     sync::Arc,
 };
 
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_FAMILY_NAME_CHARS: usize = 256;
 const MAX_GLYPHS: usize = 20_000;
 const MAX_POINTS_PER_GLYPH: usize = 4_096;
 const MAX_TOTAL_POINTS: usize = 500_000;
@@ -36,6 +40,26 @@ pub struct SingleLineSvgFont {
 }
 
 impl SingleLineSvgFont {
+    /// Read a candidate single-line SVG font file without following symlinks or
+    /// exceeding `max_bytes.min(MAX_BYTES)`.
+    pub fn read_candidate_bounded(path: &Path, max_bytes: usize) -> Option<Vec<u8>> {
+        let limit = max_bytes.min(MAX_BYTES);
+        let meta = fs::symlink_metadata(path).ok()?;
+        if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > limit as u64 {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .ok()?
+            .take(limit as u64 + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() > limit || !Self::looks_like_svg_font(&bytes) {
+            return None;
+        }
+        Some(bytes)
+    }
+
     /// Fast heuristic to distinguish SVG 1.1 `<font>` files from TTF/OTF binaries.
     pub fn looks_like_svg_font(bytes: &[u8]) -> bool {
         if bytes.is_empty() || bytes.len() > MAX_BYTES {
@@ -108,7 +132,12 @@ impl SingleLineSvgFont {
                                     "id" => {
                                         let trimmed = val.trim();
                                         if !trimmed.is_empty() && font_id.is_none() {
-                                            font_id = Some(trimmed.to_owned());
+                                            font_id = Some(
+                                                trimmed
+                                                    .chars()
+                                                    .take(MAX_FAMILY_NAME_CHARS)
+                                                    .collect(),
+                                            );
                                         }
                                     }
                                     "horiz-adv-x" => {
@@ -134,7 +163,12 @@ impl SingleLineSvgFont {
                                     "font-family" => {
                                         let trimmed = val.trim();
                                         if !trimmed.is_empty() && font_family.is_none() {
-                                            font_family = Some(trimmed.to_owned());
+                                            font_family = Some(
+                                                trimmed
+                                                    .chars()
+                                                    .take(MAX_FAMILY_NAME_CHARS)
+                                                    .collect(),
+                                            );
                                         }
                                     }
                                     "units-per-em" => {

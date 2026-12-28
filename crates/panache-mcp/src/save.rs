@@ -54,7 +54,7 @@ fn validate_options(input: &Save, bundled: &[String]) -> Result<Option<Style>> {
             .style
             .as_ref()
             .map(|s| s.resolve(bundled))
-            .unwrap_or_default();
+            .unwrap_or_else(|| crate::inputs::CreationStyle::default().resolve(bundled));
         style.ink_rgba()?;
         ensure!(style.writing_rhythm <= 100, "writing_rhythm must be 0..100");
         ensure!(
@@ -691,5 +691,28 @@ mod tests {
         assert!(
             serde_json::from_value::<Save>(json!({"markdown":"a","style":{"oops":true}})).is_err()
         );
+        let svg_first = vec!["aaa-ems.svg".to_owned(), "custom-fallback.ttf".to_owned()];
+        assert_eq!(font(json!({}), &svg_first), "custom-fallback.ttf");
+    }
+
+    #[test]
+    fn engine_lists_valid_svg_fonts_and_skips_plain_svg() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("valid.svg"),
+            br#"<svg xmlns="http://www.w3.org/2000/svg"><font id="M"><font-face units-per-em="1000"/><glyph unicode="A" d="M 0 0 L 10 10"/></font></svg>"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("plain.svg"),
+            br#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="4" height="4"/></svg>"#,
+        )
+        .unwrap();
+        let engine = crate::engine::Engine::new(
+            handwriting_core::local_fonts::FontDirectory::Plain(dir.path().to_owned()),
+        )
+        .unwrap();
+        assert!(engine.font_files.contains_key("valid.svg"));
+        assert!(!engine.font_files.contains_key("plain.svg"));
     }
 }

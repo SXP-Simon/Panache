@@ -141,24 +141,12 @@ impl Server {
             })
             .map_err(storage_error)?;
         fonts.retain(|name, path| {
-            if !name.to_ascii_lowercase().ends_with(".svg") {
-                return true;
-            }
-            let Ok(meta) = std::fs::symlink_metadata(&*path) else {
-                return false;
-            };
-            if !meta.is_file() || meta.len() > handwriting_core::svg_font::MAX_BYTES as u64 {
-                return false;
-            }
-            let mut bytes = Vec::new();
-            std::fs::File::open(&*path)
-                .and_then(|f| {
-                    use std::io::Read;
-                    f.take(handwriting_core::svg_font::MAX_BYTES as u64 + 1)
-                        .read_to_end(&mut bytes)
-                })
-                .is_ok()
-                && handwriting_core::svg_font::SingleLineSvgFont::looks_like_svg_font(&bytes)
+            !name.to_ascii_lowercase().ends_with(".svg")
+                || handwriting_core::svg_font::SingleLineSvgFont::read_candidate_bounded(
+                    path,
+                    handwriting_core::svg_font::MAX_BYTES,
+                )
+                .is_some()
         });
         if fonts.is_empty() {
             return Err(Error::new("invalid_config", "未找到默认字体"));

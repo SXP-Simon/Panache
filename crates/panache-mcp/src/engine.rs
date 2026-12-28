@@ -129,27 +129,14 @@ impl Engine {
             })
             .context("Set PANACHE_FONT_DIR to your font_assets directory")?;
         font_files.retain(|name, path| {
-            if !Path::new(name)
+            !Path::new(name)
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
-            {
-                return true;
-            }
-            let Ok(meta) = fs::symlink_metadata(&*path) else {
-                return false;
-            };
-            if !meta.is_file() || meta.len() > handwriting_core::svg_font::MAX_BYTES as u64 {
-                return false;
-            }
-            let mut bytes = Vec::new();
-            fs::File::open(&*path)
-                .and_then(|f| {
-                    use std::io::Read;
-                    f.take(handwriting_core::svg_font::MAX_BYTES as u64 + 1)
-                        .read_to_end(&mut bytes)
-                })
-                .is_ok()
-                && handwriting_core::svg_font::SingleLineSvgFont::looks_like_svg_font(&bytes)
+                || handwriting_core::svg_font::SingleLineSvgFont::read_candidate_bounded(
+                    path,
+                    handwriting_core::svg_font::MAX_BYTES,
+                )
+                .is_some()
         });
         ensure!(
             !font_files.is_empty(),
@@ -175,8 +162,21 @@ impl Engine {
         let path = self.font_files.get(name).ok_or_else(|| {
             handwriting_core::Error::new("invalid_font", "Font no longer available")
         })?;
-        let bytes = fs::read(path)
-            .map_err(|e| handwriting_core::Error::new("invalid_font", e.to_string()))?;
+        let bytes = if Path::new(name)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+        {
+            handwriting_core::svg_font::SingleLineSvgFont::read_candidate_bounded(
+                path,
+                handwriting_core::svg_font::MAX_BYTES,
+            )
+            .ok_or_else(|| {
+                handwriting_core::Error::new("invalid_font", "Single-line SVG font unavailable")
+            })?
+        } else {
+            fs::read(path)
+                .map_err(|e| handwriting_core::Error::new("invalid_font", e.to_string()))?
+        };
         let font = FontBook::load_primary(&bytes)?;
         if self.fonts.len() >= 4 {
             self.fonts.clear();

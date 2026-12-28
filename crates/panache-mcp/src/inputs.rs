@@ -201,7 +201,7 @@ pub struct Guide {
 }
 
 // Only creation distinguishes omitted choices from explicitly selected defaults.
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreationStyle {
     #[serde(default, deserialize_with = "explicit_value")]

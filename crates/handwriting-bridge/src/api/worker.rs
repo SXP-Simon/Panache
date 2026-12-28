@@ -64,9 +64,22 @@ fn prepare(request: &Request, cancel: &Cancellation) -> Result<RenderRequest> {
         if !names.contains(name) {
             return Err(Error::new("invalid_font", "字体不存在"));
         }
-        FontBook::load_primary(&fs::read(request.font_dir.join(name)).map_err(io_error)?)?
+        let path = request.font_dir.join(name);
+        let bytes = if name.to_ascii_lowercase().ends_with(".svg") {
+            handwriting_core::svg_font::SingleLineSvgFont::read_candidate_bounded(
+                &path,
+                handwriting_core::svg_font::MAX_BYTES,
+            )
+            .ok_or_else(|| Error::new("invalid_font", "单线 SVG 字体不可用或超出限制"))?
+        } else {
+            fs::read(&path).map_err(io_error)?
+        };
+        FontBook::load_primary(&bytes)?
     };
     let fonts = FontBook::with_primary_request_fallbacks(primary, &text, &params, |name| {
+        if name.to_ascii_lowercase().ends_with(".svg") {
+            return Ok(None);
+        }
         if names.iter().any(|available| available == name) {
             match FontBook::load_primary(&fs::read(request.font_dir.join(name)).map_err(io_error)?)?
             {
