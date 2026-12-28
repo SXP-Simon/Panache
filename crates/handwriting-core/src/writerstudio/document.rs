@@ -457,7 +457,8 @@ impl Book {
         self.write_svg_with_grouping(page_index, super::SvgGrouping::Blocks, writer, cancel)
     }
 
-    /// Export one page as a 1:1 physical-millimetre SVG grouped by block, color, or stroke kind.
+    /// Export one page as a 1:1 physical-millimetre SVG grouped by block, color, stroke kind,
+    /// or AxiDraw Layer Control (`%0-guide` + `!pause-pen-*`).
     pub fn write_svg_with_grouping(
         &self,
         page_index: usize,
