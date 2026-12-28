@@ -357,6 +357,9 @@ fn write_preview_overlays(
                 stroke.pts.last().unwrap()[0],
                 project.height_mm - stroke.pts.last().unwrap()[1],
             ];
+            if !p0[0].is_finite() || !p0[1].is_finite() {
+                continue;
+            }
             let jump = (p0[0] - cursor[0]).hypot(p0[1] - cursor[1]);
             if jump.is_finite() && jump > 1e-3 {
                 if prev_group.is_some() && prev_group != Some(group_idx) {
@@ -365,7 +368,9 @@ fn write_preview_overlays(
                     push_seg(&mut air_d, cursor, p0);
                 }
             }
-            cursor = p_end;
+            if p_end[0].is_finite() && p_end[1].is_finite() {
+                cursor = p_end;
+            }
             prev_group = Some(group_idx);
 
             // Start dot marker (round cap turns zero-length M..L into a crisp disk).
@@ -764,5 +769,42 @@ mod tests {
         assert!(l2[1] < m2[1] && r2[1] < m2[1], "wings must trail behind +Y");
         // Pen swap jump runs from end of pen 1 (30, 10) to start of pen 2 (50, 20).
         assert_eq!(path_d("panache-pen-swap-travel"), "M30 10L50 20");
+
+        // Asymmetric L-polyline: (10,10)->(12,10) [2mm] + (12,10)->(12,20) [10mm] => total 12mm,
+        // arc-length midpoint at 6mm falls on the vertical leg at (12, 14) with tangent (0, +1).
+        let asym = Project {
+            width_mm: 100.0,
+            height_mm: 100.0,
+            strokes: vec![
+                mk_stroke(
+                    vec![[f64::NAN, 90.0], [10.0, 90.0]],
+                    Kind::Native,
+                    [0, 0, 0],
+                ),
+                mk_stroke(
+                    vec![[10.0, 90.0], [12.0, 90.0], [12.0, 80.0]],
+                    Kind::Native,
+                    [0, 0, 0],
+                ),
+            ],
+            blocks: Vec::new(),
+            page_meta: None,
+        };
+        for pen_w in [0.1_f64, 2.0_f64] {
+            let mut buf = Vec::new();
+            write_svg_with_grouping(&asym, pen_w, SvgGrouping::Preview, &mut buf).unwrap();
+            let axml = String::from_utf8(buf).unwrap();
+            let overlays_start = axml.find(r#"id="layer-travel""#).unwrap();
+            let overlays_end = axml.find(r#"id="layer-1""#).unwrap();
+            let overlays = &axml[overlays_start..overlays_end];
+            assert!(!overlays.contains("NaN") && !overlays.contains("inf"));
+            let pat = r#"id="panache-direction-chevrons" d=""#;
+            let start = axml.find(pat).unwrap() + pat.len();
+            let end = axml[start..].find('"').unwrap() + start;
+            let seg = axml[start..end].trim_start_matches('M');
+            let (l, m, r) = parse_chev(seg);
+            assert!((m[0] - 12.0).abs() < 1e-4 && (m[1] - 14.0).abs() < 1e-4);
+            assert!(l[1] < m[1] && r[1] < m[1]);
+        }
     }
 }
