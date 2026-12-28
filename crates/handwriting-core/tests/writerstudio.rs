@@ -1506,3 +1506,296 @@ fn full_three_sided_and_symmetric_glyphs_follow_human_order_on_real_cjk() {
         "凶 (64px) must preserve unpaired `竖折` as 1 unbroken stroke: {xst:?}"
     );
 }
+
+#[test]
+fn real_wenkai_zou_jian_li_jiu_follow_human_stroke_order() {
+    use handwriting_core::writerstudio::{Compensation::Off, Pen, trace_with_pen};
+    use std::path::Path;
+    let cjk_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let cjk_bytes = std::fs::read(&cjk_path).expect("bundled CJK font");
+    let font = fontdue::Font::from_bytes(cjk_bytes, fontdue::FontSettings::default()).unwrap();
+
+    let render_text_strokes = |text: &str, px: f32, side_h: u32| -> (f64, Vec<Vec<[f64; 2]>>) {
+        let glyphs: Vec<_> = text.chars().map(|ch| font.rasterize(ch, px)).collect();
+        let gap = 24_i32;
+        let total_w: i32 = glyphs.iter().map(|(m, _)| m.width as i32 + gap).sum();
+        let side_w = (total_w.max(side_h as i32) + gap) as u32;
+        let mut img = RgbaImage::new(side_w, side_h);
+        let mut cur_x = ((side_w as i32 - total_w) / 2).max(12);
+        for (m, bmp) in glyphs {
+            let oy = ((side_h as i32 - m.height as i32) / 2).max(0);
+            for y in 0..m.height {
+                for x in 0..m.width {
+                    let a = bmp[y * m.width + x];
+                    if a >= 96 {
+                        let ix = (cur_x + x as i32) as u32;
+                        let iy = (oy + y as i32) as u32;
+                        if ix < side_w && iy < side_h {
+                            img.put_pixel(ix, iy, Rgba([28, 40, 68, a]));
+                        }
+                    }
+                }
+            }
+            cur_x += m.width as i32 + gap;
+        }
+        let width_mm = side_w as f64 * 0.148;
+        let height_mm = side_h as f64 * 0.148;
+        let pen = Pen {
+            diameter_mm: 0.35,
+            compensation: Off,
+        };
+        let mut out = Vec::new();
+        trace_with_pen(&img, width_mm, pen, &Cancellation::default())
+            .unwrap()
+            .write(&mut out)
+            .unwrap();
+        let doc: Value = serde_json::from_slice(&out).unwrap();
+        let strokes = doc["doc"]["objects"][0]["strokes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                s["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                    .collect()
+            })
+            .collect();
+        (height_mm, strokes)
+    };
+    let bbox_down = |pts: &[[f64; 2]], h: f64| -> (f64, f64, f64, f64) {
+        pts.iter().fold(
+            (
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ),
+            |a, &[x, y]| {
+                let yd = h - y;
+                (a.0.min(x), a.1.min(yd), a.2.max(x), a.3.max(yd))
+            },
+        )
+    };
+    let glyph_bounds = |st: &[Vec<[f64; 2]>], h: f64| -> (f64, f64, f64, f64) {
+        st.iter().fold(
+            (
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ),
+            |a, pts| {
+                let b = bbox_down(pts, h);
+                (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
+            },
+        )
+    };
+
+    // 1. `走` (`先外后内`): all outer `走` strokes precede all enclosed upper-right strokes.
+    for (ch, px, side) in [
+        ('赵', 64.0, 96),
+        ('起', 64.0, 96),
+        ('越', 64.0, 96),
+        ('赵', 96.0, 140),
+        ('起', 96.0, 140),
+        ('超', 96.0, 140),
+        ('越', 96.0, 140),
+    ] {
+        let (h, st) = render_text_strokes(&ch.to_string(), px, side);
+        let (cl, ct, cr, cb) = glyph_bounds(&st, h);
+        let (cw, ch_h) = (cr - cl, cb - ct);
+        let mut zou_indices = Vec::new();
+        let mut inner_indices = Vec::new();
+        for (i, s) in st.iter().enumerate() {
+            let (l, _t, r, b) = bbox_down(s, h);
+            let is_inner = l >= cl + 0.44 * cw && b <= cb - 0.11 * ch_h;
+            let is_outer_sweep =
+                l <= cl + 0.36 * cw && r >= cr - 0.15 * cw && b >= ct + 0.85 * ch_h;
+            let is_outer_left = r <= cl + 0.56 * cw;
+            if is_outer_sweep || is_outer_left {
+                zou_indices.push(i);
+            } else if is_inner {
+                inner_indices.push(i);
+            }
+        }
+        assert!(
+            !zou_indices.is_empty() && !inner_indices.is_empty(),
+            "{ch} ({px}px) missing 走/inner partition: {st:?}"
+        );
+        let max_zou = *zou_indices.iter().max().unwrap();
+        let min_inner = *inner_indices.iter().min().unwrap();
+        assert!(
+            max_zou < min_inner,
+            "{ch} ({px}px): expected max(走)={max_zou} < min(inner)={min_inner}; strokes={st:?}"
+        );
+    }
+
+    // 2. `廴` (`先内后外`): all inner strokes precede all outer `廴` strokes.
+    for (ch, px, side) in [
+        ('延', 64.0, 96),
+        ('廷', 64.0, 96),
+        ('建', 96.0, 140),
+        ('延', 96.0, 140),
+        ('廷', 96.0, 140),
+    ] {
+        let (h, st) = render_text_strokes(&ch.to_string(), px, side);
+        let (cl, ct, cr, cb) = glyph_bounds(&st, h);
+        let (cw, ch_h) = (cr - cl, cb - ct);
+        let mut inner_indices = Vec::new();
+        let mut jian_indices = Vec::new();
+        for (i, s) in st.iter().enumerate() {
+            let (l, t, r, b) = bbox_down(s, h);
+            let is_jian_left = r <= cl + 0.38 * cw && b - t >= 0.45 * ch_h;
+            let is_jian_sweep = l <= cl + 0.34 * cw
+                && (r - l) >= 0.58 * cw
+                && t >= ct + 0.58 * ch_h
+                && b >= ct + 0.78 * ch_h;
+            if is_jian_left || is_jian_sweep {
+                jian_indices.push(i);
+            } else if l >= cl + 0.30 * cw && b <= cb - 0.10 * ch_h {
+                inner_indices.push(i);
+            }
+        }
+        assert!(
+            !inner_indices.is_empty() && !jian_indices.is_empty(),
+            "{ch} ({px}px) missing inner/廴 partition: {st:?}"
+        );
+        let max_inner = *inner_indices.iter().max().unwrap();
+        let min_jian = *jian_indices.iter().min().unwrap();
+        assert!(
+            max_inner < min_jian,
+            "{ch} ({px}px): expected max(inner)={max_inner} < min(廴)={min_jian}; strokes={st:?}"
+        );
+    }
+
+    // 3. `力` (`先横折钩后撇`) and `九` (`先撇后横折弯钩`).
+    for (px, side) in [(64.0, 96), (96.0, 140)] {
+        let (h, st_li) = render_text_strokes("力", px, side);
+        let (cl, ct, cr, _cb) = glyph_bounds(&st_li, h);
+        let (cw, ch_h) = (cr - cl, glyph_bounds(&st_li, h).3 - ct);
+        let (l0, t0, r0, _b0) = bbox_down(&st_li[0], h);
+        assert!(
+            (r0 - l0) >= 0.72 * cw && r0 >= cr - 0.08 * cw && t0 >= ct + 0.14 * ch_h,
+            "力 ({px}px): expected 横折钩 first, got {:?}",
+            st_li
+        );
+
+        let (h, st_jiu) = render_text_strokes("九", px, side);
+        let (cl, ct, cr, cb) = glyph_bounds(&st_jiu, h);
+        let (cw, ch_h) = (cr - cl, cb - ct);
+        let (l0, t0, r0, b0) = bbox_down(&st_jiu[0], h);
+        assert!(
+            l0 <= cl + 0.08 * cw
+                && t0 <= ct + 0.06 * ch_h
+                && b0 >= ct + 0.88 * ch_h
+                && r0 <= cl + 0.60 * cw,
+            "九 ({px}px): expected tall 撇 first, got {:?}",
+            st_jiu
+        );
+        if st_jiu.len() == 3 {
+            let (_l1, _t1, r1, b1) = bbox_down(&st_jiu[1], h);
+            let (_l2, _t2, r2, b2) = bbox_down(&st_jiu[2], h);
+            assert!(
+                r1 <= r0 + 0.10 * cw
+                    && b1 <= ct + 0.50 * ch_h
+                    && r2 >= cr - 0.06 * cw
+                    && b2 >= ct + 0.82 * ch_h,
+                "九 ({px}px): expected 横左段 before 折弯钩, got {:?}",
+                st_jiu
+            );
+        }
+    }
+
+    // Multi-char row check: `一九九 九力刀` keeps reading order and 力 starts with 横折钩.
+    let (rh, rst) = render_text_strokes("九力刀", 64.0, 96);
+    let (rcl, rct, rcr, rcb) = glyph_bounds(&rst, rh);
+    let rcw = rcr - rcl;
+    let rch = rcb - rct;
+    let li_cell: Vec<&Vec<[f64; 2]>> = rst
+        .iter()
+        .filter(|s| {
+            let (l, _, r, _) = bbox_down(s, rh);
+            let cx = 0.5 * (l + r);
+            cx >= rcl + 0.32 * rcw && cx <= rcl + 0.72 * rcw
+        })
+        .collect();
+    assert!(
+        li_cell.len() >= 3,
+        "missing split 力 strokes in 九力刀: {li_cell:?}"
+    );
+    let (ll, lt, lr, lb) = bbox_down(li_cell[0], rh);
+    let (_, _, _, l1b) = bbox_down(li_cell[1], rh);
+    let (_, l2t, _, _) = bbox_down(li_cell[2], rh);
+    assert!(
+        (lr - ll) >= 0.14 * rcw
+            && lt >= rct + 0.14 * rch
+            && lb <= rct + 0.48 * rch
+            && l1b >= rct + 0.70 * rch
+            && l2t <= rct + 0.08 * rch,
+        "九力刀: expected 力 cell order [横, 折钩, 撇], got {li_cell:?}"
+    );
+
+    // 4. Negative controls: `但`/`仁` write `亻` before `旦`/`二`; `运`/`达` keep inner before `辶`.
+    for (ch, px, side) in [
+        ('但', 64.0, 96),
+        ('仁', 64.0, 96),
+        ('但', 96.0, 140),
+        ('仁', 96.0, 140),
+    ] {
+        let (h, st) = render_text_strokes(&ch.to_string(), px, side);
+        let (cl, _ct, cr, _cb) = glyph_bounds(&st, h);
+        let cw = cr - cl;
+        let (_l0, _t0, r0, _b0) = bbox_down(&st[0], h);
+        assert!(
+            r0 <= cl + 0.38 * cw,
+            "{ch} ({px}px): expected 亻 radical first, got {:?}",
+            st
+        );
+    }
+    for (ch, px, side) in [
+        ('运', 64.0, 96),
+        ('达', 64.0, 96),
+        ('运', 96.0, 140),
+        ('达', 96.0, 140),
+    ] {
+        let (h, st) = render_text_strokes(&ch.to_string(), px, side);
+        let (cl, ct, cr, cb) = glyph_bounds(&st, h);
+        let (cw, ch_h) = (cr - cl, cb - ct);
+        let min_sweep = st
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                let (l, t, r, b) = bbox_down(s, h);
+                let is_sweep = l <= cl + 0.34 * cw
+                    && (r - l) >= 0.58 * cw
+                    && t >= ct + 0.58 * ch_h
+                    && b >= ct + 0.78 * ch_h;
+                let is_l_cradle = l <= cl + 0.28 * cw
+                    && (r - l) >= 0.58 * cw
+                    && (b - t) >= 0.42 * ch_h
+                    && b >= ct + 0.78 * ch_h;
+                is_sweep || is_l_cradle
+            })
+            .map(|(i, _)| i)
+            .min()
+            .unwrap_or_else(|| panic!("{ch} ({px}px) missing bottom sweep: {st:?}"));
+        let max_inner = st
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                let (l, _t, _r, b) = bbox_down(s, h);
+                l >= cl + 0.28 * cw && b <= cb - 0.12 * ch_h
+            })
+            .map(|(i, _)| i)
+            .max()
+            .unwrap_or_else(|| panic!("{ch} ({px}px) missing inner core: {st:?}"));
+        assert!(
+            max_inner < min_sweep,
+            "{ch} ({px}px): expected inner ({max_inner}) before 辶 sweep ({min_sweep}); strokes={st:?}"
+        );
+    }
+}
