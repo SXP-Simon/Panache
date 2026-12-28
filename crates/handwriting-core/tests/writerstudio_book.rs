@@ -3619,3 +3619,272 @@ fn real_wenkai_top_bottom_crowns_and_tri_stacks_follow_human_order() {
         }
     }
 }
+
+#[test]
+fn real_wenkai_upper_right_qi_bao_si_and_ke_follow_human_order() {
+    use handwriting_core::writerstudio::Options;
+    let font_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let bytes = std::fs::read(&font_path).expect("read LXGW WenKai font");
+    let fonts = FontBook::new(&bytes, &[]).expect("parse LXGW WenKai font");
+    let cancel = Cancellation::default();
+
+    let render_pages =
+        |text: String, font_size: f32, line_spacing: f32| -> Vec<Vec<Vec<[f64; 2]>>> {
+            let opts: Options = serde_json::from_value(json!({
+                "width_mm": 100.0,
+                "pen_mm": 0.35,
+                "mode": "hybrid",
+                "compensation": "off"
+            }))
+            .unwrap();
+            let req = RenderRequest {
+                text,
+                fonts: fonts.clone(),
+                params: Parameters {
+                    width: Some(1000),
+                    height: Some(600),
+                    left_margin: 60.,
+                    right_margin: 60.,
+                    top_margin: 72.,
+                    bottom_margin: 60.,
+                    line_spacing,
+                    font_size,
+                    layout_style: handwriting_core::LayoutStyle::Homework,
+                    seed: 42,
+                    preview: false,
+                    strikethrough_probability: 0.0,
+                    ..Parameters::default()
+                },
+                limits: Limits::default(),
+                background: None,
+                extra_backgrounds: vec![],
+            };
+            let book =
+                handwriting_core::writerstudio::generate(&req, opts, &cancel, |_| Ok(())).unwrap();
+            let mut buf = Vec::new();
+            book.write_plotter_json(&mut buf, &cancel).unwrap();
+            let parsed: Value = serde_json::from_slice(&buf).unwrap();
+            parsed["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|page| {
+                    page["blocks"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .flat_map(|blk| blk["strokes"].as_array().unwrap().iter())
+                        .map(|s| {
+                            s["pts"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                                .collect::<Vec<_>>()
+                        })
+                        .filter(|pts| pts.len() >= 2)
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+
+    let norm_boxes = |sts: &[Vec<[f64; 2]>]| -> Vec<(f64, f64, f64, f64)> {
+        let cl = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::INFINITY, f64::min);
+        let cr = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let ct = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::INFINITY, f64::min);
+        let cb = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let cw = (cr - cl).max(0.01);
+        let ch = (cb - ct).max(0.01);
+        sts.iter()
+            .map(|pts| {
+                let l = (pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+                let r = (pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+                let t = (pts.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch;
+                let b = (pts.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch;
+                (l, t, r, b)
+            })
+            .collect()
+    };
+
+    let qi = ["气", "氧", "氢", "氮", "氛", "氯"];
+    let bao = ["句", "包", "匀", "勿", "旬", "匍"];
+    let si = ["司", "习"];
+    let ke = ["可", "哥", "何", "奇"];
+    let neg = ["同", "问", "广", "花", "月", "方"];
+    let mut all_chars: Vec<&str> = Vec::new();
+    all_chars.extend(qi);
+    all_chars.extend(bao);
+    all_chars.extend(si);
+    all_chars.extend(ke);
+    all_chars.extend(neg);
+
+    for (font_size, line_spacing) in [(64.0_f32, 122.0_f32), (80.0_f32, 152.0_f32)] {
+        let pages = render_pages(all_chars.join("\n---\n"), font_size, line_spacing);
+        assert_eq!(pages.len(), all_chars.len());
+        let mut idx = 0usize;
+
+        let mut qi_ok = 0usize;
+        for ch in qi {
+            let boxes = norm_boxes(&pages[idx]);
+            idx += 1;
+            let pie_i = boxes.iter().position(|(l, t, r, b)| {
+                *l <= 0.14 && *t <= 0.08 && *r <= 0.40 && *b >= 0.15 && *b <= 0.48
+            });
+            let hook_i = boxes.iter().position(|(_, t, r, b)| {
+                *r >= 0.80 && *t >= 0.18 && *t <= 0.52 && *b >= 0.85 && *b - *t >= 0.48
+            });
+            let inner_first = boxes
+                .iter()
+                .enumerate()
+                .find(|(i, (_, t, r, _))| *t >= 0.34 && *r <= 0.78 && Some(*i) != hook_i)
+                .map(|(i, _)| i);
+            let ok = if ch == "气" {
+                pie_i == Some(0) && hook_i == Some(boxes.len() - 1)
+            } else {
+                pie_i == Some(0) && hook_i.is_some_and(|hi| inner_first.is_none_or(|ii| hi < ii))
+            };
+            if ok {
+                qi_ok += 1;
+            }
+        }
+        assert!(
+            qi_ok >= 4,
+            "{font_size}px: expected >= 4/6 clean `气字头` glyphs, got {qi_ok}"
+        );
+
+        let mut bao_ok = 0usize;
+        for _ch in bao {
+            let boxes = norm_boxes(&pages[idx]);
+            idx += 1;
+            let pie_i = boxes.iter().position(|(l, t, r, b)| {
+                *l <= 0.08 && *t <= 0.08 && *r >= 0.22 && *r <= 0.46 && *b >= 0.34 && *b <= 0.66
+            });
+            let hook_i = boxes.iter().position(|(l, t, r, b)| {
+                *l >= 0.18
+                    && *r >= 0.84
+                    && *t <= 0.32
+                    && *b >= 0.78
+                    && r - l >= 0.50
+                    && b - t >= 0.58
+            });
+            if matches!((pie_i, hook_i), (Some(0), Some(hi)) if hi <= 2) {
+                bao_ok += 1;
+            }
+        }
+        assert!(
+            bao_ok >= 4,
+            "{font_size}px: expected >= 4/6 clean `勹` glyphs, got {bao_ok}"
+        );
+
+        let mut si_ok = 0usize;
+        let mut si_dbg = Vec::new();
+        for ch in si {
+            let boxes = norm_boxes(&pages[idx]);
+            idx += 1;
+            let unsplit_ok = boxes
+                .first()
+                .is_some_and(|(l, t, r, b)| *l <= 0.10 && *t <= 0.06 && *r >= 0.95 && *b >= 0.85);
+            let split_ok = boxes.len() >= 2
+                && boxes[0].0 <= 0.10
+                && boxes[0].1 <= 0.06
+                && boxes[0].2 >= 0.95
+                && boxes[0].3 <= 0.20
+                && boxes[1].0 >= 0.30
+                && boxes[1].1 <= 0.20
+                && boxes[1].2 >= 0.95
+                && boxes[1].3 >= 0.85;
+            if unsplit_ok || split_ok {
+                si_ok += 1;
+            } else {
+                si_dbg.push((ch, boxes));
+            }
+        }
+        assert!(
+            si_ok >= 2,
+            "{font_size}px: expected 2/2 clean `司`/`习` glyphs, got {si_ok}: {si_dbg:?}"
+        );
+
+        let mut ke_ok = 0usize;
+        for ch in ke {
+            let boxes = norm_boxes(&pages[idx]);
+            idx += 1;
+            let ok = if ch == "可" {
+                let top_i = boxes
+                    .iter()
+                    .position(|(l, t, r, b)| *t <= 0.14 && r - l >= 0.65 && b - t <= 0.18);
+                let hook_i = boxes
+                    .iter()
+                    .position(|(l, t, _, b)| *l >= 0.42 && *b >= 0.80 && b - t >= 0.65);
+                top_i == Some(0) && hook_i == Some(boxes.len() - 1)
+            } else {
+                let hook_i = boxes
+                    .iter()
+                    .rposition(|(l, t, _, b)| *b >= 0.85 && *l >= 0.45 && b - t >= 0.40);
+                let kou_i = boxes.iter().rposition(|(l, t, r, b)| {
+                    *l >= 0.20
+                        && *l <= 0.45
+                        && *t >= 0.25
+                        && *t <= 0.70
+                        && r - l <= 0.40
+                        && b - t <= 0.36
+                });
+                matches!((kou_i, hook_i), (Some(ki), Some(hi)) if ki < hi)
+            };
+            if ok {
+                ke_ok += 1;
+            }
+        }
+        assert!(
+            ke_ok >= 3,
+            "{font_size}px: expected >= 3/4 clean `可`-family glyphs, got {ke_ok}"
+        );
+
+        for neg_ch in neg {
+            let boxes = norm_boxes(&pages[idx]);
+            idx += 1;
+            let ok = match neg_ch {
+                "同" => boxes[0].0 <= 0.15 && boxes[0].1 <= 0.15,
+                "问" => boxes[0].0 <= 0.20 && boxes[0].1 <= 0.15,
+                "广" => boxes[0].1 <= 0.25,
+                "花" => {
+                    if font_size >= 70.0 {
+                        let lt = boxes
+                            .iter()
+                            .rposition(|(_, t, _, b)| *b <= 0.44 && *t <= 0.34);
+                        let fb = boxes
+                            .iter()
+                            .position(|(_, t, _, b)| *t >= 0.40 && *b >= 0.56);
+                        matches!((lt, fb), (Some(a), Some(b)) if a < b)
+                    } else {
+                        boxes[0].1 <= 0.20
+                    }
+                }
+                "月" => boxes[0].1 <= 0.10 && boxes[0].3 >= 0.85,
+                "方" => boxes[0].1 <= 0.30,
+                _ => true,
+            };
+            assert!(
+                ok,
+                "{neg_ch} ({font_size}px): negative control regressed, first={:?}",
+                boxes[0]
+            );
+        }
+    }
+}
