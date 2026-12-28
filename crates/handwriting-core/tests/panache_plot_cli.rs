@@ -1914,3 +1914,236 @@ fn hpgl_force_park_mm_and_frame_hpgl_work_end_to_end() {
         );
     }
 }
+
+#[test]
+fn physical_mm_ruled_sheet_aligns_ruling_lines_margins_and_inspect() {
+    let font = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let sample = "实验记录：物理横格纸对齐测试\n第一行：$E = mc^2$\n第二行：测量值 9.81 m/s^2\n";
+    let run_cli = |args: &[&str], input: &str| {
+        let mut child = Command::new(BIN)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    // 1. A5 ruled sheet with exact 24 + k*8 mm lines, 4.6 mm font, and 14 mm side margins.
+    let json_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--paper",
+            "a5",
+            "--first-line-y-mm",
+            "24",
+            "--line-spacing-mm",
+            "8",
+            "--font-size-mm",
+            "4.6",
+            "--margin-mm",
+            "0,14,16,14",
+            "--seed",
+            "42",
+            "-f",
+            "json",
+        ],
+        sample,
+    );
+    assert!(
+        json_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&json_out.stderr)
+    );
+    let doc: Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    let page = &doc["pages"][0];
+    assert_eq!(page["width_mm"].as_f64(), Some(148.0));
+    assert_eq!(page["height_mm"].as_f64(), Some(210.0));
+    let guide = &page["guide"];
+    assert_eq!(guide["style"], "lines");
+    assert_eq!(guide["top_margin_mm"].as_f64(), Some(24.0));
+    assert_eq!(guide["line_spacing_mm"].as_f64(), Some(8.0));
+    assert_eq!(guide["left_margin_mm"].as_f64(), Some(14.0));
+    assert_eq!(guide["right_margin_mm"].as_f64(), Some(14.0));
+    let rulings: Vec<f64> = guide["ruling_y_mm"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(4)
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    assert_eq!(rulings, [24.0, 32.0, 40.0, 48.0]);
+    let bbox = page["stats"]["ink_bbox_mm"].as_array().unwrap();
+    let min_x = bbox[0].as_f64().unwrap();
+    let max_x = bbox[2].as_f64().unwrap();
+    assert!(
+        min_x >= 13.5 && max_x <= 134.5,
+        "expected ink strictly within 14 mm side margins, got [{min_x}, {max_x}]"
+    );
+
+    // 2. AxiDraw SVG emits matching %0-guide ruling lines at y=24, 32, 40.
+    let svg_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--paper",
+            "a5",
+            "--first-line-y-mm",
+            "24",
+            "--line-spacing-mm",
+            "8",
+            "--font-size-mm",
+            "4.6",
+            "--margin-mm",
+            "0,14,16,14",
+            "--seed",
+            "42",
+            "--svg-grouping",
+            "axidraw",
+            "-f",
+            "svg",
+        ],
+        sample,
+    );
+    assert!(
+        svg_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&svg_out.stderr)
+    );
+    let svg = String::from_utf8(svg_out.stdout).unwrap();
+    assert!(svg.contains("%0-guide"), "missing AxiDraw %0-guide layer");
+    assert!(
+        svg.contains("id=\"panache-ruling-guide\""),
+        "missing ruling guide path"
+    );
+    for seg in ["M14 24L134 24", "M14 32L134 32", "M14 40L134 40"] {
+        assert!(
+            svg.contains(seg),
+            "missing ruling segment {seg} in SVG guide layer"
+        );
+    }
+
+    // 3. --inspect reports ruling_mm when ruled and omits it when unruled.
+    let insp_ruled = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--paper",
+            "a5",
+            "--first-line-y-mm",
+            "24",
+            "--line-spacing-mm",
+            "8",
+            "--font-size-mm",
+            "4.6",
+            "--margin-mm",
+            "0,14,16,14",
+            "--seed",
+            "42",
+            "--inspect",
+        ],
+        sample,
+    );
+    assert!(insp_ruled.status.success());
+    let insp_doc: Value = serde_json::from_slice(&insp_ruled.stdout).unwrap();
+    assert_eq!(insp_doc["pages"][0]["ruling_mm"]["first_line_y_mm"], 24.0);
+    assert_eq!(insp_doc["pages"][0]["ruling_mm"]["line_spacing_mm"], 8.0);
+    assert_eq!(insp_doc["pages"][0]["ruling_mm"]["line_count"], 22);
+
+    let insp_blank = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--paper",
+            "a5",
+            "--seed",
+            "42",
+            "--inspect",
+        ],
+        sample,
+    );
+    assert!(insp_blank.status.success());
+    let blank_doc: Value = serde_json::from_slice(&insp_blank.stdout).unwrap();
+    assert!(blank_doc["pages"][0].get("ruling_mm").is_none());
+
+    // 4. --line-spacing-mm alone on A3 auto-scales font proportionally and uses exact sheet height.
+    let a3_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--paper",
+            "a3",
+            "--line-spacing-mm",
+            "8",
+            "--ruled",
+            "--seed",
+            "42",
+            "--inspect",
+        ],
+        "A3 横格测试\n",
+    );
+    assert!(
+        a3_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&a3_out.stderr)
+    );
+    let a3_doc: Value = serde_json::from_slice(&a3_out.stdout).unwrap();
+    assert_eq!(a3_doc["pages"][0]["width_mm"].as_f64(), Some(297.0));
+    assert!(
+        (a3_doc["pages"][0]["height_mm"].as_f64().unwrap() - 420.0).abs() <= 0.15,
+        "unexpected A3 height: {}",
+        a3_doc["pages"][0]["height_mm"]
+    );
+    assert_eq!(a3_doc["pages"][0]["ruling_mm"]["line_spacing_mm"], 8.0);
+
+    // 5. Invalid combinations return exit code 2 and empty stdout.
+    for bad_args in [
+        vec![
+            "--font",
+            font.to_str().unwrap(),
+            "--font-size",
+            "34",
+            "--font-size-mm",
+            "5",
+        ],
+        vec![
+            "--font",
+            font.to_str().unwrap(),
+            "--line-spacing",
+            "60",
+            "--line-spacing-mm",
+            "8",
+        ],
+        vec![
+            "--font",
+            font.to_str().unwrap(),
+            "--first-line-y-mm",
+            "6",
+            "--line-spacing-mm",
+            "8",
+        ],
+        vec!["--font", font.to_str().unwrap(), "--margin-mm", "1,2,3"],
+        vec!["--calibration", "--line-spacing-mm", "8"],
+    ] {
+        let bad = Command::new(BIN).args(&bad_args).output().unwrap();
+        assert_eq!(
+            bad.status.code(),
+            Some(2),
+            "expected exit 2 for {bad_args:?}, got {:?}",
+            bad.status.code()
+        );
+        assert!(
+            bad.stdout.is_empty(),
+            "expected empty stdout for {bad_args:?}"
+        );
+    }
+}

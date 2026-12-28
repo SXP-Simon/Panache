@@ -62,7 +62,12 @@ struct Cli {
     pen_mm: f64,
     layout: LayoutStyle,
     font_size: f32,
+    font_size_set: bool,
+    font_size_mm: Option<f64>,
     line_spacing: Option<f32>,
+    line_spacing_mm: Option<f64>,
+    margin_mm: Option<[f64; 4]>,
+    first_line_y_mm: Option<f64>,
     ruled: bool,
     seed: u64,
     mode: Mode,
@@ -130,7 +135,12 @@ impl Default for Cli {
             pen_mm: 0.35,
             layout: LayoutStyle::Homework,
             font_size: 34.0,
+            font_size_set: false,
+            font_size_mm: None,
             line_spacing: None,
+            line_spacing_mm: None,
+            margin_mm: None,
+            first_line_y_mm: None,
             ruled: false,
             seed: 42,
             mode: Mode::Hybrid,
@@ -205,8 +215,12 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --pen-mm <f64>                     笔尖直径 mm（默认 0.35）
   --ink-color <color>                默认墨色（#RRGGBB/#RGB 或 black/red/blue/green/orange/purple/brown/gray）
   --layout <standard|homework>       排版样式（默认 homework）
-  --font-size <f32>                  基础字号 px（默认 34）
-  --line-spacing <f32>               行距 px（可选，默认 round(font_size × 1.85)）
+  --font-size <f32>                  基础字号 px（默认 34；与 --font-size-mm 互斥）
+  --font-size-mm <f64>               物理字号 mm（1.5..=60；自适应高分辨率画布并保持精确纸张比例）
+  --line-spacing <f32>               行距 px（可选，默认 round(font_size × 1.85)；与 --line-spacing-mm 互斥）
+  --line-spacing-mm <f64>            物理行距 mm（2..=100；单用时按 ÷1.85 自动推导物理字号）
+  --margin-mm <m|v,h|t,r,b,l>        物理页边距 mm（单项/纵横两项/上右下左四项，各 0..=200）
+  --first-line-y-mm <f64>            第 1 条横线距纸顶 mm（2..=260；自动启用 --ruled 并对齐 ruling_y_mm[0]）
   --ruled                            启用横线信纸参考辅助线
   --hand-drawn-tables                为表格边框启用手绘自然微抖动
   --seed <u64>                       确定性随机种子（默认 42）
@@ -411,12 +425,37 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                 cli.font_size = v
                     .parse()
                     .map_err(|_| format!("--font-size 不是有效数字: {v}"))?;
+                cli.font_size_set = true;
+            }
+            "--font-size-mm" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.font_size_mm = Some(
+                    v.parse()
+                        .map_err(|_| format!("--font-size-mm 不是有效数字: {v}"))?,
+                );
             }
             "--line-spacing" => {
                 let v = next_value(&mut args, &flag)?;
                 cli.line_spacing = Some(
                     v.parse()
                         .map_err(|_| format!("--line-spacing 不是有效数字: {v}"))?,
+                );
+            }
+            "--line-spacing-mm" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.line_spacing_mm = Some(
+                    v.parse()
+                        .map_err(|_| format!("--line-spacing-mm 不是有效数字: {v}"))?,
+                );
+            }
+            "--margin-mm" => {
+                cli.margin_mm = Some(parse_margins_mm(&next_value(&mut args, &flag)?)?);
+            }
+            "--first-line-y-mm" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.first_line_y_mm = Some(
+                    v.parse()
+                        .map_err(|_| format!("--first-line-y-mm 不是有效数字: {v}"))?,
                 );
             }
             "--seed" => {
@@ -699,6 +738,189 @@ fn build_options(cli: &Cli) -> Options {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PhysicalLayout {
+    canvas_w: u32,
+    canvas_h: u32,
+    font_size_px: f32,
+    line_spacing_px: f32,
+    margins_px: [f32; 4], // [top, right, bottom, left]
+    ruled: bool,
+}
+
+fn parse_margins_mm(s: &str) -> Result<[f64; 4], String> {
+    let parts: Vec<&str> = s.split(',').collect();
+    let mut vals = Vec::with_capacity(parts.len());
+    for (i, raw) in parts.iter().enumerate() {
+        let v: f64 = raw
+            .trim()
+            .parse()
+            .map_err(|_| format!("--margin-mm 第 {} 项不是有效数字: {raw}", i + 1))?;
+        if !v.is_finite() || !(0.0..=200.0).contains(&v) {
+            return Err("--margin-mm 各项须在 0 到 200 mm 之间".to_owned());
+        }
+        vals.push(v);
+    }
+    match *vals.as_slice() {
+        [m] => Ok([m, m, m, m]),
+        [v, h] => Ok([v, h, v, h]),
+        [t, r, b, l] => Ok([t, r, b, l]),
+        _ => Err(format!(
+            "--margin-mm 须包含 1（四边同距）、2（上下,左右）或 4（上,右,下,左）个数字，实际收到 {} 项",
+            vals.len()
+        )),
+    }
+}
+
+fn resolve_physical_layout(
+    cli: &Cli,
+    height_mm: f64,
+    max_pixels: u64,
+) -> Result<Option<PhysicalLayout>, String> {
+    let active = cli.font_size_mm.is_some()
+        || cli.line_spacing_mm.is_some()
+        || cli.margin_mm.is_some()
+        || cli.first_line_y_mm.is_some();
+    if !active {
+        return Ok(None);
+    }
+    if cli.calibration {
+        return Err(
+            "标定样张模式不接受 --font-size-mm、--line-spacing-mm、--margin-mm 或 --first-line-y-mm"
+                .to_owned(),
+        );
+    }
+    if cli.font_size_set && cli.font_size_mm.is_some() {
+        return Err("--font-size 与 --font-size-mm 不能同时使用".to_owned());
+    }
+    if cli.line_spacing.is_some() && cli.line_spacing_mm.is_some() {
+        return Err("--line-spacing 与 --line-spacing-mm 不能同时使用".to_owned());
+    }
+    if let Some(fs) = cli.font_size_mm
+        && (!fs.is_finite() || !(1.5..=60.0).contains(&fs))
+    {
+        return Err("--font-size-mm 须在 1.5 到 60 mm 之间".to_owned());
+    }
+    if let Some(ls) = cli.line_spacing_mm
+        && (!ls.is_finite() || !(2.0..=100.0).contains(&ls))
+    {
+        return Err("--line-spacing-mm 须在 2 到 100 mm 之间".to_owned());
+    }
+    if let Some(margins) = cli.margin_mm
+        && margins
+            .iter()
+            .any(|m| !m.is_finite() || !(0.0..=200.0).contains(m))
+    {
+        return Err("--margin-mm 各项须在 0 到 200 mm 之间".to_owned());
+    }
+    if let Some(y1) = cli.first_line_y_mm
+        && (!y1.is_finite() || !(2.0..=260.0).contains(&y1))
+    {
+        return Err("--first-line-y-mm 须在 2 到 260 mm 之间".to_owned());
+    }
+
+    let base_px_per_mm = 1000.0 / cli.width_mm;
+    let fs_mm = if let Some(fs) = cli.font_size_mm {
+        fs
+    } else if cli.font_size_set {
+        f64::from(cli.font_size) / base_px_per_mm
+    } else if let Some(ls) = cli.line_spacing_mm {
+        (ls / 1.85).clamp(1.5, ls)
+    } else {
+        f64::from(cli.font_size) / base_px_per_mm
+    };
+    let ls_mm = if let Some(ls) = cli.line_spacing_mm {
+        ls
+    } else if let Some(ls_px) = cli.line_spacing {
+        f64::from(ls_px) / base_px_per_mm
+    } else {
+        fs_mm * 1.85
+    };
+    if ls_mm + 1e-6 < fs_mm {
+        return Err(format!(
+            "物理行距（{ls_mm:.2} mm）不能小于物理字号（{fs_mm:.2} mm）"
+        ));
+    }
+    let ruled = cli.ruled || cli.first_line_y_mm.is_some();
+    if ruled && !(2.0..=100.0).contains(&ls_mm) {
+        return Err(format!(
+            "启用横线参考时物理行距须在 2 到 100 mm 之间（当前 {ls_mm:.2} mm）"
+        ));
+    }
+
+    let mut margins_mm = cli
+        .margin_mm
+        .unwrap_or([72.0, 60.0, 60.0, 60.0].map(|p| p / base_px_per_mm));
+    if let Some(y1) = cli.first_line_y_mm {
+        if y1 + 1e-6 < ls_mm {
+            return Err(format!(
+                "--first-line-y-mm（{y1} mm）不能小于有效行距（{ls_mm:.2} mm）"
+            ));
+        }
+        let top_mm = (y1 - ls_mm).max(0.0);
+        if top_mm > 200.0 {
+            return Err(format!(
+                "推导得到的上边距（{top_mm:.2} mm）超出 200 mm 上限"
+            ));
+        }
+        margins_mm[0] = top_mm;
+    }
+
+    let [top_mm, right_mm, bottom_mm, left_mm] = margins_mm;
+    if left_mm + right_mm + fs_mm > cli.width_mm {
+        return Err(format!(
+            "纸张宽度（{:.2} mm）不足以容纳左右边距与字号（至少需要 {:.2} mm）",
+            cli.width_mm,
+            left_mm + right_mm + fs_mm
+        ));
+    }
+    if top_mm + bottom_mm + ls_mm > height_mm {
+        return Err(format!(
+            "纸张高度（{height_mm:.2} mm）不足以容纳上下边距与行距（至少需要 {:.2} mm）",
+            top_mm + bottom_mm + ls_mm
+        ));
+    }
+    if ruled && top_mm + ls_mm >= height_mm - bottom_mm {
+        return Err("纸张可用高度不足以排下第 1 条横线，请减小上下边距、首行位置或行距".to_owned());
+    }
+
+    let height_ratio = height_mm / cli.width_mm;
+    let max_w = ((4000.0 / height_ratio).floor() as u32)
+        .min(((max_pixels as f64 / height_ratio).sqrt().floor()) as u32)
+        .clamp(200, 4000);
+    let min_w = ((40.0 * cli.width_mm / fs_mm.max(1.5)).ceil() as u32)
+        .max(1000)
+        .min(max_w);
+    let scan_end = min_w.saturating_add(250).min(max_w);
+    let mut best: Option<(u32, u32, f64)> = None;
+    for w in min_w..=scan_end {
+        let h = (f64::from(w) * height_ratio).round() as u32;
+        if !(200..=4000).contains(&h) || u64::from(w) * u64::from(h) > max_pixels {
+            continue;
+        }
+        let err = (f64::from(h) * (cli.width_mm / f64::from(w)) - height_mm).abs();
+        if best.is_none_or(|(_, _, best_err)| err < best_err - 1e-12) {
+            best = Some((w, h, err));
+        }
+    }
+    let (canvas_w, canvas_h) = best.map_or_else(
+        || {
+            let h = ((f64::from(min_w) * height_ratio).round() as u32).clamp(200, 4000);
+            (min_w, h)
+        },
+        |(w, h, _)| (w, h),
+    );
+    let px_per_mm = f64::from(canvas_w) / cli.width_mm;
+    Ok(Some(PhysicalLayout {
+        canvas_w,
+        canvas_h,
+        font_size_px: (fs_mm * px_per_mm) as f32,
+        line_spacing_px: (ls_mm * px_per_mm) as f32,
+        margins_px: margins_mm.map(|m| (m * px_per_mm) as f32),
+        ruled,
+    }))
+}
+
 fn validate_cli(cli: &Cli) -> Result<(), String> {
     if !cli.width_mm.is_finite() || !(10.0..=1000.0).contains(&cli.width_mm) {
         return Err("--width-mm 须在 10 到 1000 mm 之间".to_owned());
@@ -721,11 +943,14 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
     {
         return Err("--line-spacing 须在 6 到 800 px 之间".to_owned());
     }
-    let effective_spacing = cli
-        .line_spacing
-        .unwrap_or_else(|| (cli.font_size * 1.85).round());
-    if effective_spacing < cli.font_size {
-        return Err("--line-spacing 不能小于 --font-size".to_owned());
+    let phys = resolve_physical_layout(cli, height_mm, Limits::default().max_pixels)?;
+    if phys.is_none() {
+        let effective_spacing = cli
+            .line_spacing
+            .unwrap_or_else(|| (cli.font_size * 1.85).round());
+        if effective_spacing < cli.font_size {
+            return Err("--line-spacing 不能小于 --font-size".to_owned());
+        }
     }
     build_options(cli).validate().map_err(|e| e.message)?;
     build_gcode_config(cli)?.validate().map_err(|e| e.message)?;
@@ -1248,7 +1473,7 @@ fn build_inspect_payload(
                 })
             })
             .collect();
-        page_rows.push(serde_json::json!({
+        let mut page_obj = serde_json::json!({
             "page": cli.page.unwrap_or(idx + 1),
             "width_mm": round4(p.width_mm),
             "height_mm": round4(p.height_mm),
@@ -1262,7 +1487,15 @@ fn build_inspect_payload(
             "ink_bbox_mm": p.ink_bbox_top_left_mm().unwrap_or([0.0; 4]),
             "estimated_seconds": round1(est_s),
             "pens": page_pens,
-        }));
+        });
+        if let Some((first_y, spacing, count)) = p.ruling_guide_top_left_mm() {
+            page_obj["ruling_mm"] = serde_json::json!({
+                "first_line_y_mm": round4(first_y),
+                "line_spacing_mm": round4(spacing),
+                "line_count": count,
+            });
+        }
+        page_rows.push(page_obj);
     }
     let pens_json: Vec<serde_json::Value> = agg_pens
         .into_iter()
@@ -1353,12 +1586,27 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         }
         let fonts = FontBook::new_with_math_fallbacks(&primary, &fallbacks, &text)
             .map_err(|e| (1, e.to_string()))?;
-        let height_ratio = height_mm / cli.width_mm;
-        let canvas_w = 1000u32;
-        let canvas_h = ((f64::from(canvas_w) * height_ratio).round() as u32).clamp(200, 4000);
-        let line_spacing = cli
-            .line_spacing
-            .unwrap_or_else(|| (cli.font_size * 1.85).round());
+        let phys =
+            resolve_physical_layout(cli, height_mm, limits.max_pixels).map_err(|e| (2, e))?;
+        let (canvas_w, canvas_h, font_size, line_spacing, margins_px, ruled) = if let Some(p) = phys
+        {
+            (
+                p.canvas_w,
+                p.canvas_h,
+                p.font_size_px,
+                p.line_spacing_px,
+                p.margins_px,
+                p.ruled,
+            )
+        } else {
+            let height_ratio = height_mm / cli.width_mm;
+            let w = 1000u32;
+            let h = ((f64::from(w) * height_ratio).round() as u32).clamp(200, 4000);
+            let ls = cli
+                .line_spacing
+                .unwrap_or_else(|| (cli.font_size * 1.85).round());
+            (w, h, cli.font_size, ls, [72.0, 60.0, 60.0, 60.0], cli.ruled)
+        };
         let options = build_options(cli);
         let plotter_format = if cli.out_dir.is_some() || cli.inspect {
             writerstudio::PlotterFormat::Wsproj
@@ -1379,14 +1627,14 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         let params = Parameters {
             width: Some(canvas_w),
             height: Some(canvas_h),
-            left_margin: 60.0,
-            right_margin: 60.0,
-            top_margin: 72.0,
-            bottom_margin: 60.0,
+            top_margin: margins_px[0],
+            right_margin: margins_px[1],
+            bottom_margin: margins_px[2],
+            left_margin: margins_px[3],
             line_spacing,
-            font_size: cli.font_size,
+            font_size,
             layout_style: cli.layout,
-            underlined: cli.ruled,
+            underlined: ruled,
             hand_drawn_tables: cli.hand_drawn_tables,
             fill,
             strikethrough_probability: 0.0,
@@ -1729,5 +1977,108 @@ fn main() -> ExitCode {
             let _ = writeln!(io::stderr(), "{msg}");
             ExitCode::from(code)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_margins_mm_supports_one_two_and_four_values() {
+        assert_eq!(parse_margins_mm("12").unwrap(), [12.0, 12.0, 12.0, 12.0]);
+        assert_eq!(parse_margins_mm("10,14").unwrap(), [10.0, 14.0, 10.0, 14.0]);
+        assert_eq!(
+            parse_margins_mm("8, 12, 16, 20").unwrap(),
+            [8.0, 12.0, 16.0, 20.0]
+        );
+        assert!(parse_margins_mm("1,2,3").is_err());
+        assert!(parse_margins_mm("NaN").is_err());
+        assert!(parse_margins_mm("-1").is_err());
+        assert!(parse_margins_mm("201").is_err());
+    }
+
+    #[test]
+    fn resolve_physical_layout_preserves_legacy_and_selects_exact_aspect() {
+        let base = Cli::default();
+        assert!(
+            resolve_physical_layout(&base, 210.0, Limits::default().max_pixels)
+                .unwrap()
+                .is_none()
+        );
+
+        // A4 (210x297, 5.0 mm) picks exact ratio 1680x2376 (8.0 px/mm, >= 40 px glyph, 0.0000 mm error).
+        let a4 = Cli {
+            width_mm: 210.0,
+            height_mm: Some(297.0),
+            font_size_mm: Some(5.0),
+            ..Cli::default()
+        };
+        let l_a4 = resolve_physical_layout(&a4, 297.0, Limits::default().max_pixels)
+            .unwrap()
+            .unwrap();
+        assert_eq!((l_a4.canvas_w, l_a4.canvas_h), (1680, 2376));
+        assert!((l_a4.font_size_px - 40.0).abs() < 1e-4);
+
+        // A5 (148x210, 4.6 mm) picks exact ratio 1332x1890 (9.0 px/mm, >= 40 px glyph, 0.0000 mm error).
+        let a5 = Cli {
+            width_mm: 148.0,
+            height_mm: Some(210.0),
+            font_size_mm: Some(4.6),
+            line_spacing_mm: Some(8.0),
+            margin_mm: Some([0.0, 14.0, 16.0, 14.0]),
+            first_line_y_mm: Some(24.0),
+            ..Cli::default()
+        };
+        let l_a5 = resolve_physical_layout(&a5, 210.0, Limits::default().max_pixels)
+            .unwrap()
+            .unwrap();
+        assert_eq!((l_a5.canvas_w, l_a5.canvas_h), (1332, 1890));
+        assert!(l_a5.ruled);
+        assert!((l_a5.margins_px[0] - 144.0).abs() < 1e-3); // (24 - 8) * 9 = 144 px
+
+        // A3 (297x420) small font 3.5 mm upscales up to max_w (<= 4000 px height bound).
+        let a3 = Cli {
+            width_mm: 297.0,
+            height_mm: Some(420.0),
+            font_size_mm: Some(3.5),
+            ..Cli::default()
+        };
+        let l_a3 = resolve_physical_layout(&a3, 420.0, Limits::default().max_pixels)
+            .unwrap()
+            .unwrap();
+        assert!(l_a3.canvas_w >= 2800 && l_a3.canvas_h <= 4000);
+        assert!(
+            u64::from(l_a3.canvas_w) * u64::from(l_a3.canvas_h) <= Limits::default().max_pixels
+        );
+
+        // Mutual exclusion & calibration & invalid bounds return errors.
+        let bad_fs = Cli {
+            font_size_mm: Some(4.6),
+            font_size_set: true,
+            ..Cli::default()
+        };
+        assert!(resolve_physical_layout(&bad_fs, 210.0, Limits::default().max_pixels).is_err());
+
+        let bad_ls = Cli {
+            line_spacing_mm: Some(8.0),
+            line_spacing: Some(60.0),
+            ..Cli::default()
+        };
+        assert!(resolve_physical_layout(&bad_ls, 210.0, Limits::default().max_pixels).is_err());
+
+        let bad_cal = Cli {
+            line_spacing_mm: Some(8.0),
+            calibration: true,
+            ..Cli::default()
+        };
+        assert!(resolve_physical_layout(&bad_cal, 210.0, Limits::default().max_pixels).is_err());
+
+        let bad_y1 = Cli {
+            line_spacing_mm: Some(8.0),
+            first_line_y_mm: Some(6.0),
+            ..Cli::default()
+        };
+        assert!(resolve_physical_layout(&bad_y1, 210.0, Limits::default().max_pixels).is_err());
     }
 }
