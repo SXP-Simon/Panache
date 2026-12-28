@@ -2566,3 +2566,178 @@ fn single_line_svg_renders_full_greek_alphabet_and_variants_native_in_neat_and_l
         );
     }
 }
+
+#[test]
+fn axidraw_svg_emits_guide_registration_and_pause_layers() {
+    use handwriting_core::{
+        fine_edit::{self, Adjustment, Adjustments},
+        writerstudio::{CalibrationSpec, Options, SvgGrouping, calibration_project},
+    };
+    use quick_xml::{Reader, events::Event};
+
+    let inspect_xml = |xml: &str| -> (Vec<String>, Vec<String>) {
+        let mut reader = Reader::from_str(xml);
+        let mut labels = Vec::new();
+        let mut ids = Vec::new();
+        loop {
+            match reader.read_event().expect("valid XML") {
+                Event::Start(e) | Event::Empty(e) => {
+                    for attr in e.attributes().flatten() {
+                        let key = attr.key.as_ref();
+                        let val = attr
+                            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                            .unwrap()
+                            .into_owned();
+                        if key == "inkscape:label" {
+                            labels.push(val);
+                        } else if key == "id" {
+                            ids.push(val);
+                        }
+                    }
+                }
+                Event::Eof => break,
+                _ => {}
+            }
+        }
+        (labels, ids)
+    };
+
+    let cjk_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let cjk_bytes = std::fs::read(&cjk_path).expect("bundled CJK fallback font");
+    let fonts = FontBook::new(&cjk_bytes, &[]).unwrap();
+    let cancel = Cancellation::default();
+    let opts: Options = serde_json::from_value(
+        json!({"width_mm":148.0,"pen_mm":0.35,"mode":"hybrid","compensation":"off","page":1}),
+    )
+    .unwrap();
+
+    // 1. Ruled 2-color page via fine_edit color override on the last glyph.
+    let mut ruled_req = RenderRequest {
+        text: "实验 AB\n公式 CD".into(),
+        fonts: fonts.clone(),
+        params: Parameters {
+            width: Some(740),
+            height: Some(1050),
+            left_margin: 80.,
+            right_margin: 60.,
+            top_margin: 80.,
+            bottom_margin: 60.,
+            line_spacing: 78.,
+            font_size: 48.,
+            underlined: true,
+            fine_edit: true,
+            ink_layers: true,
+            fill: [20, 30, 50, 255],
+            seed: 42,
+            preview: false,
+            ..Parameters::default()
+        },
+        limits: Limits::default(),
+        background: None,
+        extra_backgrounds: vec![],
+    };
+    let (key, boxes) = fine_edit::inspect_page(&ruled_req, 1, &cancel).unwrap();
+    let red: Adjustment = serde_json::from_value(json!({
+        "id": boxes.last().unwrap().id,
+        "dx": 0,
+        "dy": 0,
+        "scale": 100,
+        "angle": 0,
+        "opacity": 100,
+        "color": [200, 35, 45]
+    }))
+    .unwrap();
+    ruled_req.params.fine_edits = Some(Adjustments {
+        key,
+        glyphs: vec![red],
+    });
+    let ruled_book =
+        handwriting_core::writerstudio::generate(&ruled_req, opts, &cancel, |_| Ok(())).unwrap();
+    assert_eq!(ruled_book.pages()[0].pens().len(), 2);
+
+    let mut ruled_buf = Vec::new();
+    ruled_book
+        .write_svg_with_grouping(0, SvgGrouping::Axidraw, &mut ruled_buf, &cancel)
+        .unwrap();
+    let ruled_xml = std::str::from_utf8(&ruled_buf).unwrap();
+    let (r_labels, r_ids) = inspect_xml(ruled_xml);
+    assert_eq!(r_labels[0], "%0-guide");
+    assert!(r_labels[1].starts_with("1-pen-#"));
+    assert_eq!(r_labels[2], "!pause-pen-2-#c8232d");
+    assert_eq!(r_labels[3], "2-pen-#c8232d");
+    assert_eq!(r_labels.len(), 4);
+    for req_id in [
+        "panache-paper-sheet",
+        "panache-ruling-guide",
+        "panache-ink-bbox",
+        "panache-registration-marks",
+    ] {
+        assert!(
+            r_ids.contains(&req_id.to_owned()),
+            "missing {req_id} in {r_ids:?}"
+        );
+    }
+
+    // Legacy Blocks / ByColor / ByKind stay free of AxiDraw `%0-guide` / `!pause-pen-*` markers.
+    for g in [
+        SvgGrouping::Blocks,
+        SvgGrouping::ByColor,
+        SvgGrouping::ByKind,
+    ] {
+        let mut b = Vec::new();
+        ruled_book
+            .write_svg_with_grouping(0, g, &mut b, &cancel)
+            .unwrap();
+        let s = std::str::from_utf8(&b).unwrap();
+        assert!(!s.contains("%0-guide") && !s.contains("!pause-pen-"));
+    }
+
+    // 2. Unruled monochrome page: no ruling guide, zero `!pause-pen-*` layers.
+    let plain_req = RenderRequest {
+        text: "单色无横线".into(),
+        fonts,
+        params: Parameters {
+            width: Some(740),
+            height: Some(1050),
+            left_margin: 80.,
+            right_margin: 60.,
+            top_margin: 80.,
+            bottom_margin: 60.,
+            line_spacing: 78.,
+            font_size: 48.,
+            underlined: false,
+            seed: 42,
+            preview: false,
+            ..Parameters::default()
+        },
+        limits: Limits::default(),
+        background: None,
+        extra_backgrounds: vec![],
+    };
+    let plain_book =
+        handwriting_core::writerstudio::generate(&plain_req, opts, &cancel, |_| Ok(())).unwrap();
+    let mut plain_buf = Vec::new();
+    plain_book
+        .write_svg_with_grouping(0, SvgGrouping::Axidraw, &mut plain_buf, &cancel)
+        .unwrap();
+    let (p_labels, p_ids) = inspect_xml(std::str::from_utf8(&plain_buf).unwrap());
+    assert_eq!(p_labels.len(), 2);
+    assert_eq!(p_labels[0], "%0-guide");
+    assert!(p_labels[1].starts_with("1-pen-#"));
+    assert!(!p_ids.contains(&"panache-ruling-guide".to_owned()));
+    assert!(p_ids.contains(&"panache-paper-sheet".to_owned()));
+    assert!(p_ids.contains(&"panache-ink-bbox".to_owned()));
+    assert!(p_ids.contains(&"panache-registration-marks".to_owned()));
+
+    // 3. Calibration project also exports clean AxiDraw SVG.
+    let cal = calibration_project(CalibrationSpec::default()).unwrap();
+    let mut cal_buf = Vec::new();
+    cal.write_svg_with_grouping(0.35, SvgGrouping::Axidraw, &mut cal_buf)
+        .unwrap();
+    let (c_labels, c_ids) = inspect_xml(std::str::from_utf8(&cal_buf).unwrap());
+    assert_eq!(c_labels[0], "%0-guide");
+    assert_eq!(c_labels.len(), 2);
+    assert!(!c_ids.contains(&"panache-ruling-guide".to_owned()));
+    assert!(c_ids.contains(&"panache-registration-marks".to_owned()));
+}

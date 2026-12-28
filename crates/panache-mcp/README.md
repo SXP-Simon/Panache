@@ -246,7 +246,7 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 
 - `format` 默认 `wsproj`。支持五类导出：
   - `"wsproj"`：WriterStudio v1 多页/单页静态工程；
-  - `"svg"`：单页 `1:1` 物理毫米单线 SVG（`width`/`height` 标为 `mm`，不接受 `all_pages=true`），便于在 WriterStudio 用「插入 → SVG 矢量图」放入现有页面而不覆盖当前工程，也可直接交给 Inkscape/AxiDraw、`vpype` 等工具；可选 `svg_grouping`（默认 `blocks` 兼容 WriterStudio，`by_color`/`by_kind` 输出 Inkscape/AxiDraw 图层）；
+  - `"svg"`：单页 `1:1` 物理毫米单线 SVG（`width`/`height` 标为 `mm`，不接受 `all_pages=true`），便于在 WriterStudio 用「插入 → SVG 矢量图」放入现有页面而不覆盖当前工程，也可直接交给 Inkscape/AxiDraw、`vpype` 等工具；可选 `svg_grouping`（默认 `blocks` 兼容 WriterStudio，`by_color`/`by_kind` 输出 Inkscape/AxiDraw 图层，`axidraw` 额外输出不落笔的 `%0-guide` 纸张/横线/墨迹框/四角套准参考层及多色间的 `!pause-pen-*` 自动换笔暂停层）；
   - `"json"`：开放 `panache-plotter` v1 轨迹 JSON（左上原点毫米坐标、预计算横线参考 `ruling_y_mm`、分块包围盒、笔色 `color`/`pens`、预估耗时及逐点 `0..1` 墨迹压感采样），支持单页或整稿；可选 `max_segment_mm`（`0.1–50` mm）为 SCARA/BrachioGraph 等非线性机构做等弧长细分与压感线性插值；
   - `"gcode"`：离线确定性 GRBL 1.1 / Marlin 单页 G-code（不接受 `all_pages=true`），支持默认 Z 轴（可选弹簧笔压感 `z_pressure_mm` 与起收笔渐入渐出 `taper_mm`）、舵机方言（`grbl_m3` / `laser_m3_m5` / `marlin_m280`）、空走框定（`mode: "frame" | "frame_then_pause"`）、两点斜纸刚体对齐（`two_point_align`）、床尺寸预检（`bed_mm`）、多笔换笔暂停（`multi_pen: "pause_on_color"`）、中性笔/钢笔短点驻留（`dot_dwell_ms`，默认 `0`）与微间隙接笔（`merge_gap_mm`，`0..=1.0` mm，默认 `0` 关闭）；
   - `"hpgl"`：离线确定性经典 HP-GL 单页文件（不接受 `all_pages=true`，`40` 整数绘图单位/mm，纯 ASCII、单行 `< 72` 字符、零 `-0`），可选 `hpgl` 配置（`origin`、`velocity_cm_s` `1..=120`、`pen_carousel` 将笔色映射到 `SP1;`..`SP8;`、`merge_gap_mm` 同笔槽 `PD` 连续接笔及 `bed_mm` 越界前检），适配 HP 7475A/Roland/Graphtec、Inkcut 与 Chiplotle。

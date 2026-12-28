@@ -163,6 +163,43 @@ fn stdin_to_stdout_pipeline_is_clean_and_deterministic() {
     let svg =
         String::from_utf8(run_pipe(&["--format", "svg", "--svg-grouping", "by-kind"])).unwrap();
     assert!(svg.contains("<svg") && svg.contains("inkscape:groupmode=\"layer\""));
+
+    let mut axi_child = Command::new(BIN)
+        .args([
+            "--font",
+            cjk.to_str().unwrap(),
+            "--paper",
+            "a5",
+            "--ruled",
+            "--format",
+            "svg",
+            "--svg-grouping",
+            "axidraw",
+            "--seed",
+            "42",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    axi_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all("标题\n\\textcolor{#c8232d}{红笔批注}\n".as_bytes())
+        .unwrap();
+    let axi_out = axi_child.wait_with_output().unwrap();
+    assert!(
+        axi_out.status.success(),
+        "axidraw stderr={}",
+        String::from_utf8_lossy(&axi_out.stderr)
+    );
+    let axi_svg = String::from_utf8(axi_out.stdout).unwrap();
+    assert!(axi_svg.contains(r#"inkscape:label="%0-guide""#));
+    assert!(axi_svg.contains(r#"id="panache-ruling-guide""#));
+    assert!(axi_svg.contains(r#"id="panache-registration-marks""#));
+    assert!(axi_svg.contains(r#"inkscape:label="!pause-pen-2-#c8232d""#));
 }
 
 #[test]

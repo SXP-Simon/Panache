@@ -326,6 +326,39 @@ async fn plotter_formats_deliver_open_json_svg_and_offline_gcode() {
             .contains(r#"inkscape:groupmode="layer""#)
     );
 
+    let axi_id = generate(
+        &s,
+        &[
+            ("preview", "false"),
+            ("pdf_save", "false"),
+            ("text", base_text),
+            ("width", "420"),
+            ("height", "315"),
+            ("seed", "0"),
+            ("writerstudio", r#"{"width_mm":148,"page":2}"#),
+            ("plotter_format", "svg"),
+            ("plotter_svg_grouping", "axidraw"),
+        ],
+    )
+    .await;
+    let axi_resp = s
+        .router()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/generate_handwriting/task/{axi_id}/result"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(axi_resp.status(), StatusCode::OK);
+    let axi_body = axum::body::to_bytes(axi_resp.into_body(), 24 * 1024 * 1024)
+        .await
+        .unwrap();
+    let axi_text = std::str::from_utf8(&axi_body).unwrap();
+    assert!(axi_text.contains(r#"inkscape:label="%0-guide""#));
+    assert!(axi_text.contains(r#"id="panache-registration-marks""#));
+
     for (extra, marker) in [
         (None, "G0 Z3"),
         (

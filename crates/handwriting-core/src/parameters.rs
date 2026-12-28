@@ -481,10 +481,11 @@ impl Parameters {
                     "blocks" => crate::writerstudio::SvgGrouping::Blocks,
                     "by_color" => crate::writerstudio::SvgGrouping::ByColor,
                     "by_kind" => crate::writerstudio::SvgGrouping::ByKind,
+                    "axidraw" => crate::writerstudio::SvgGrouping::Axidraw,
                     _ => {
                         return Err(Error::new(
                             "invalid_parameter",
-                            "SVG 分组方式无效，仅支持 blocks、by_color 或 by_kind",
+                            "SVG 分组方式无效，仅支持 blocks、by_color、by_kind 或 axidraw",
                         ));
                     }
                 };
