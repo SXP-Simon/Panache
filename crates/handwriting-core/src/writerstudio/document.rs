@@ -458,7 +458,8 @@ impl Book {
     }
 
     /// Export one page as a 1:1 physical-millimetre SVG grouped by block, color, stroke kind,
-    /// or AxiDraw Layer Control (`%0-guide` + `!pause-pen-*`).
+    /// AxiDraw Layer Control (`%0-guide` + `!pause-pen-*`), or diagnostic `Preview`
+    /// (`%0-travel` + `%0-direction`).
     pub fn write_svg_with_grouping(
         &self,
         page_index: usize,

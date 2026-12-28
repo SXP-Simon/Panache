@@ -2740,4 +2740,19 @@ fn axidraw_svg_emits_guide_registration_and_pause_layers() {
     assert_eq!(c_labels.len(), 2);
     assert!(!c_ids.contains(&"panache-ruling-guide".to_owned()));
     assert!(c_ids.contains(&"panache-registration-marks".to_owned()));
+
+    // 4. Preview grouping adds non-plotting `%0-travel` and `%0-direction` layers on top of `axidraw`.
+    let mut prev_buf = Vec::new();
+    cal.write_svg_with_grouping(0.35, SvgGrouping::Preview, &mut prev_buf)
+        .unwrap();
+    let prev_xml = std::str::from_utf8(&prev_buf).unwrap();
+    let (pv_labels, pv_ids) = inspect_xml(prev_xml);
+    assert_eq!(pv_labels[0], "%0-guide");
+    assert_eq!(pv_labels[1], "%0-travel");
+    assert_eq!(pv_labels[2], "%0-direction");
+    assert!(pv_labels[3].starts_with("1-pen-#"));
+    assert!(pv_ids.contains(&"panache-air-travel".to_owned()));
+    assert!(pv_ids.contains(&"panache-start-dots".to_owned()));
+    assert!(pv_ids.contains(&"panache-direction-chevrons".to_owned()));
+    assert!(!prev_xml.contains("-0 ") && !prev_xml.contains("-0L"));
 }

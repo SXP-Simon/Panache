@@ -665,7 +665,7 @@ pub struct WriterStudio {
     /// Optional classic HP-GL parameters when format is "hpgl" (origin, offset_mm, angle_deg, two_point_align, velocity_cm_s, 8-slot pen_carousel mapping, bed_mm bounds, merge_gap_mm to chain micro-gaps with PD). Rejected for other formats.
     #[serde(default)]
     pub hpgl: Option<handwriting_core::writerstudio::HpglConfig>,
-    /// SVG grouping when format is "svg": blocks (default, WriterStudio compatible), by_color (AxiDraw/vpype Inkscape layers), by_kind, or axidraw (adds non-plotting %0-guide paper/ruling/ink-bbox/registration layer and !pause-pen-* layers between colors).
+    /// SVG grouping when format is "svg": blocks (default, WriterStudio compatible), by_color (AxiDraw/vpype Inkscape layers), by_kind, axidraw (adds non-plotting %0-guide paper/ruling/ink-bbox/registration layer and !pause-pen-* layers between colors), or preview (adds non-plotting %0-travel air/swap travel and %0-direction start-dot/chevron diagnostic layers on top of axidraw).
     #[serde(default)]
     pub svg_grouping: handwriting_core::writerstudio::SvgGrouping,
     /// Optional uniform arc-length subdivision step in mm (0.1..=50) when format is "json" for SCARA/BrachioGraph inverse kinematics.

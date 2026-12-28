@@ -359,6 +359,40 @@ async fn plotter_formats_deliver_open_json_svg_and_offline_gcode() {
     assert!(axi_text.contains(r#"inkscape:label="%0-guide""#));
     assert!(axi_text.contains(r#"id="panache-registration-marks""#));
 
+    let prev_id = generate(
+        &s,
+        &[
+            ("preview", "false"),
+            ("pdf_save", "false"),
+            ("text", base_text),
+            ("width", "420"),
+            ("height", "315"),
+            ("seed", "0"),
+            ("writerstudio", r#"{"width_mm":148,"page":2}"#),
+            ("plotter_format", "svg"),
+            ("plotter_svg_grouping", "preview"),
+        ],
+    )
+    .await;
+    let prev_resp = s
+        .router()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/generate_handwriting/task/{prev_id}/result"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(prev_resp.status(), StatusCode::OK);
+    let prev_body = axum::body::to_bytes(prev_resp.into_body(), 24 * 1024 * 1024)
+        .await
+        .unwrap();
+    let prev_text = std::str::from_utf8(&prev_body).unwrap();
+    assert!(prev_text.contains(r#"inkscape:label="%0-travel""#));
+    assert!(prev_text.contains(r#"inkscape:label="%0-direction""#));
+    assert!(prev_text.contains(r#"id="panache-start-dots""#));
+
     for (extra, marker) in [
         (None, "G0 Z3"),
         (

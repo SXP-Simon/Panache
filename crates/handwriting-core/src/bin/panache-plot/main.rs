@@ -213,7 +213,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --all-pages                        导出全部页面（仅支持 json 与 wsproj，或配合 --out-dir）
 
 格式与机床选项:
-  --svg-grouping <g>                 blocks | by-color | by-kind | axidraw（默认 blocks）
+  --svg-grouping <g>                 blocks | by-color | by-kind | axidraw | preview（默认 blocks）
   --max-segment-mm <f64>             JSON 等弧长细分步长 mm（0.1..=50，适配 SCARA/连杆臂）
   --origin <bottom-left|top-left>    G-code/HP-GL 坐标原点（默认 bottom-left）
   --offset-mm <dx,dy>                G-code/HP-GL 平移偏移 mm（默认 0,0）
@@ -456,9 +456,10 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                     "by-color" => SvgGrouping::ByColor,
                     "by-kind" => SvgGrouping::ByKind,
                     "axidraw" => SvgGrouping::Axidraw,
+                    "preview" => SvgGrouping::Preview,
                     _ => {
                         return Err(format!(
-                            "--svg-grouping 仅支持 blocks、by-color、by-kind 或 axidraw，收到: {v}"
+                            "--svg-grouping 仅支持 blocks、by-color、by-kind、axidraw 或 preview，收到: {v}"
                         ));
                     }
                 };

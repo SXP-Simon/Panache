@@ -268,7 +268,8 @@ impl Project {
     }
 
     /// Export geometry as a 1:1 physical-millimetre single-line SVG grouped by block,
-    /// ink color, stroke kind, or AxiDraw Layer Control (`%0-guide` + `!pause-pen-*`).
+    /// ink color, stroke kind, AxiDraw Layer Control (`%0-guide` + `!pause-pen-*`),
+    /// or AxiDraw-safe diagnostic `Preview` (`%0-travel` + `%0-direction`).
     pub fn write_svg_with_grouping(
         &self,
         pen_mm: f64,

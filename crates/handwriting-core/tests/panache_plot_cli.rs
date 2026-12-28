@@ -200,6 +200,47 @@ fn stdin_to_stdout_pipeline_is_clean_and_deterministic() {
     assert!(axi_svg.contains(r#"id="panache-ruling-guide""#));
     assert!(axi_svg.contains(r#"id="panache-registration-marks""#));
     assert!(axi_svg.contains(r#"inkscape:label="!pause-pen-2-#c8232d""#));
+
+    let mut prev_child = Command::new(BIN)
+        .args([
+            "--font",
+            cjk.to_str().unwrap(),
+            "--paper",
+            "a5",
+            "--ruled",
+            "--format",
+            "svg",
+            "--svg-grouping",
+            "preview",
+            "--seed",
+            "42",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    prev_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all("标题\n\\textcolor{#c8232d}{红笔批注}\n".as_bytes())
+        .unwrap();
+    let prev_out = prev_child.wait_with_output().unwrap();
+    assert!(
+        prev_out.status.success(),
+        "preview stderr={}",
+        String::from_utf8_lossy(&prev_out.stderr)
+    );
+    let prev_svg = String::from_utf8(prev_out.stdout).unwrap();
+    assert!(prev_svg.contains(r#"inkscape:label="%0-guide""#));
+    assert!(prev_svg.contains(r#"inkscape:label="%0-travel""#));
+    assert!(prev_svg.contains(r#"inkscape:label="%0-direction""#));
+    assert!(prev_svg.contains(r#"id="panache-air-travel""#));
+    assert!(prev_svg.contains(r#"id="panache-pen-swap-travel""#));
+    assert!(prev_svg.contains(r#"id="panache-start-dots""#));
+    assert!(prev_svg.contains(r#"id="panache-direction-chevrons""#));
+    assert!(prev_svg.contains(r#"inkscape:label="!pause-pen-2-#c8232d""#));
 }
 
 #[test]

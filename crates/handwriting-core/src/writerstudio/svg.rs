@@ -3,7 +3,8 @@
 //! and external pen-plotter tools receive exact page dimensions without scaling.
 //! Default `SvgGrouping::Blocks` output is unchanged for WriterStudio compatibility;
 //! `ByColor` and `ByKind` emit Inkscape/AxiDraw/`vpype` `<g inkscape:groupmode="layer">`;
-//! `Axidraw` adds non-plotting `%0-guide` overlays and `!pause-pen-*` layers between colors.
+//! `Axidraw` adds non-plotting `%0-guide` overlays and `!pause-pen-*` layers between colors;
+//! `Preview` adds non-plotting `%0-travel` air/swap travel and `%0-direction` start-dot/chevron overlays.
 use super::{Kind, Project, Stroke};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
@@ -17,6 +18,7 @@ pub enum SvgGrouping {
     ByColor,
     ByKind,
     Axidraw,
+    Preview,
 }
 
 fn fmt_mm(value: f64) -> String {
@@ -162,164 +164,321 @@ pub(super) fn write_svg_with_grouping(
             }
             writeln!(out, "</svg>")
         }
-        SvgGrouping::Axidraw => {
+        SvgGrouping::Axidraw | SvgGrouping::Preview => {
             writeln!(
                 out,
                 r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="{w}mm" height="{h}mm" viewBox="0 0 {w} {h}">"#
             )?;
-            // AxiDraw Layer Control: leading `%` renders visually in Inkscape/browsers
-            // but is skipped during plotting in both `--mode plot` and `--mode layers`.
-            writeln!(
-                out,
-                r#"  <g inkscape:groupmode="layer" id="layer-guide" inkscape:label="%0-guide" fill="none">"#
-            )?;
-            writeln!(
-                out,
-                r##"    <rect id="panache-paper-sheet" x="0" y="0" width="{w}" height="{h}" stroke="#94a3b8" stroke-width="0.2"/>"##
-            )?;
-            if let Some(meta) = &project.page_meta
-                && meta.guide.style == "lines"
-                && meta.guide.line_spacing.is_finite()
-                && meta.guide.line_spacing > 0.0
-                && meta.guide.top_margin.is_finite()
-                && meta.guide.bottom_margin.is_finite()
-                && meta.guide.left_margin.is_finite()
-                && meta.guide.right_margin.is_finite()
-            {
-                let g = &meta.guide;
-                let x0 = g.left_margin;
-                let x1 = project.width_mm - g.right_margin;
-                if x1 > x0 {
-                    let mut rd = String::new();
-                    for k in 0u32..2000 {
-                        let y_bl = project.height_mm - g.top_margin - f64::from(k) * g.line_spacing;
-                        if y_bl < g.bottom_margin - 1e-6 {
-                            break;
-                        }
-                        let y_tl = g.top_margin + f64::from(k) * g.line_spacing;
-                        rd.push('M');
-                        rd.push_str(&fmt_mm(x0));
-                        rd.push(' ');
-                        rd.push_str(&fmt_mm(y_tl));
-                        rd.push('L');
-                        rd.push_str(&fmt_mm(x1));
-                        rd.push(' ');
-                        rd.push_str(&fmt_mm(y_tl));
-                    }
-                    if !rd.is_empty() {
-                        writeln!(
-                            out,
-                            r##"    <path id="panache-ruling-guide" d="{rd}" stroke="#cbd5e1" stroke-width="0.15"/>"##
-                        )?;
-                    }
-                }
+            write_axidraw_guide_layer(&mut out, project, &w, &h)?;
+            let groups = collect_color_groups(project);
+            if grouping == SvgGrouping::Preview {
+                write_preview_overlays(&mut out, project, pen_mm, &groups)?;
             }
-            let (mut min_x, mut min_y_bl, mut max_x, mut max_y_bl) = (
-                f64::INFINITY,
-                f64::INFINITY,
-                f64::NEG_INFINITY,
-                f64::NEG_INFINITY,
-            );
-            for &[x, y] in project
-                .strokes
-                .iter()
-                .filter(|s| s.pts.len() >= 2)
-                .flat_map(|s| &s.pts)
-            {
-                min_x = min_x.min(x);
-                min_y_bl = min_y_bl.min(y);
-                max_x = max_x.max(x);
-                max_y_bl = max_y_bl.max(y);
-            }
-            if min_x.is_finite() {
-                let min_x = super::round_mm(min_x);
-                let min_y = super::round_mm(project.height_mm - super::round_mm(max_y_bl));
-                let max_x = super::round_mm(max_x);
-                let max_y = super::round_mm(project.height_mm - super::round_mm(min_y_bl));
-                writeln!(
-                    out,
-                    r##"    <rect id="panache-ink-bbox" x="{}" y="{}" width="{}" height="{}" stroke="#38bdf8" stroke-width="0.15" stroke-dasharray="1.5 1"/>"##,
-                    fmt_mm(min_x),
-                    fmt_mm(min_y),
-                    fmt_mm((max_x - min_x).max(0.0)),
-                    fmt_mm((max_y - min_y).max(0.0))
-                )?;
-            }
-            let inset = 3.0_f64
-                .min(project.width_mm * 0.12)
-                .min(project.height_mm * 0.12);
-            let arm = 4.0_f64
-                .min(project.width_mm * 0.18)
-                .min(project.height_mm * 0.18);
-            let (pw_mm, ph_mm) = (project.width_mm, project.height_mm);
-            let marks = format!(
-                "M{} {}L{} {}L{} {}M{} {}L{} {}L{} {}M{} {}L{} {}L{} {}M{} {}L{} {}L{} {}",
-                fmt_mm(inset),
-                fmt_mm(inset + arm),
-                fmt_mm(inset),
-                fmt_mm(inset),
-                fmt_mm(inset + arm),
-                fmt_mm(inset),
-                fmt_mm(pw_mm - inset - arm),
-                fmt_mm(inset),
-                fmt_mm(pw_mm - inset),
-                fmt_mm(inset),
-                fmt_mm(pw_mm - inset),
-                fmt_mm(inset + arm),
-                fmt_mm(pw_mm - inset),
-                fmt_mm(ph_mm - inset - arm),
-                fmt_mm(pw_mm - inset),
-                fmt_mm(ph_mm - inset),
-                fmt_mm(pw_mm - inset - arm),
-                fmt_mm(ph_mm - inset),
-                fmt_mm(inset + arm),
-                fmt_mm(ph_mm - inset),
-                fmt_mm(inset),
-                fmt_mm(ph_mm - inset),
-                fmt_mm(inset),
-                fmt_mm(ph_mm - inset - arm),
-            );
-            writeln!(
-                out,
-                r##"    <path id="panache-registration-marks" d="{marks}" stroke="#64748b" stroke-width="0.2"/>"##
-            )?;
-            writeln!(out, "  </g>")?;
-
-            let mut groups: Vec<([u8; 3], String)> = Vec::new();
-            for stroke in &project.strokes {
-                if stroke.pts.len() < 2 {
-                    continue;
-                }
-                let pos = groups
-                    .iter()
-                    .position(|(c, _)| *c == stroke.color)
-                    .unwrap_or_else(|| {
-                        groups.push((stroke.color, String::new()));
-                        groups.len() - 1
-                    });
-                stroke_path(stroke, project.height_mm, &mut groups[pos].1);
-            }
-            for (idx, (color, d)) in groups.into_iter().enumerate() {
-                let n = idx + 1;
-                let hex = hex_color(color);
-                // Leading `!` triggers an automatic hardware pause in AxiDraw `--mode plot`
-                // while leaving `--mode layers --layer N` able to isolate `N-pen-#...`.
-                if n >= 2 {
-                    writeln!(
-                        out,
-                        r#"  <g inkscape:groupmode="layer" id="layer-pause-{n}" inkscape:label="!pause-pen-{n}-{hex}"/>"#
-                    )?;
-                }
-                writeln!(
-                    out,
-                    r#"  <g inkscape:groupmode="layer" id="layer-{n}" inkscape:label="{n}-pen-{hex}" fill="none" stroke="{hex}" stroke-width="{pen}" stroke-linecap="round" stroke-linejoin="round">"#
-                )?;
-                writeln!(out, r#"    <path id="panache-{n}" d="{d}"/>"#)?;
-                writeln!(out, "  </g>")?;
-            }
+            write_axidraw_pen_layers(&mut out, &pen, &groups)?;
             writeln!(out, "</svg>")
         }
     }
+}
+
+fn write_axidraw_guide_layer(
+    out: &mut impl Write,
+    project: &Project,
+    w: &str,
+    h: &str,
+) -> io::Result<()> {
+    // AxiDraw Layer Control: leading `%` renders visually in Inkscape/browsers
+    // but is skipped during plotting in both `--mode plot` and `--mode layers`.
+    writeln!(
+        out,
+        r#"  <g inkscape:groupmode="layer" id="layer-guide" inkscape:label="%0-guide" fill="none">"#
+    )?;
+    writeln!(
+        out,
+        r##"    <rect id="panache-paper-sheet" x="0" y="0" width="{w}" height="{h}" stroke="#94a3b8" stroke-width="0.2"/>"##
+    )?;
+    if let Some(meta) = &project.page_meta
+        && meta.guide.style == "lines"
+        && meta.guide.line_spacing.is_finite()
+        && meta.guide.line_spacing > 0.0
+        && meta.guide.top_margin.is_finite()
+        && meta.guide.bottom_margin.is_finite()
+        && meta.guide.left_margin.is_finite()
+        && meta.guide.right_margin.is_finite()
+    {
+        let g = &meta.guide;
+        let x0 = g.left_margin;
+        let x1 = project.width_mm - g.right_margin;
+        if x1 > x0 {
+            let mut rd = String::new();
+            for k in 0u32..2000 {
+                let y_bl = project.height_mm - g.top_margin - f64::from(k) * g.line_spacing;
+                if y_bl < g.bottom_margin - 1e-6 {
+                    break;
+                }
+                let y_tl = g.top_margin + f64::from(k) * g.line_spacing;
+                rd.push('M');
+                rd.push_str(&fmt_mm(x0));
+                rd.push(' ');
+                rd.push_str(&fmt_mm(y_tl));
+                rd.push('L');
+                rd.push_str(&fmt_mm(x1));
+                rd.push(' ');
+                rd.push_str(&fmt_mm(y_tl));
+            }
+            if !rd.is_empty() {
+                writeln!(
+                    out,
+                    r##"    <path id="panache-ruling-guide" d="{rd}" stroke="#cbd5e1" stroke-width="0.15"/>"##
+                )?;
+            }
+        }
+    }
+    let (mut min_x, mut min_y_bl, mut max_x, mut max_y_bl) = (
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for &[x, y] in project
+        .strokes
+        .iter()
+        .filter(|s| s.pts.len() >= 2)
+        .flat_map(|s| &s.pts)
+    {
+        min_x = min_x.min(x);
+        min_y_bl = min_y_bl.min(y);
+        max_x = max_x.max(x);
+        max_y_bl = max_y_bl.max(y);
+    }
+    if min_x.is_finite() {
+        let min_x = super::round_mm(min_x);
+        let min_y = super::round_mm(project.height_mm - super::round_mm(max_y_bl));
+        let max_x = super::round_mm(max_x);
+        let max_y = super::round_mm(project.height_mm - super::round_mm(min_y_bl));
+        writeln!(
+            out,
+            r##"    <rect id="panache-ink-bbox" x="{}" y="{}" width="{}" height="{}" stroke="#38bdf8" stroke-width="0.15" stroke-dasharray="1.5 1"/>"##,
+            fmt_mm(min_x),
+            fmt_mm(min_y),
+            fmt_mm((max_x - min_x).max(0.0)),
+            fmt_mm((max_y - min_y).max(0.0))
+        )?;
+    }
+    let inset = 3.0_f64
+        .min(project.width_mm * 0.12)
+        .min(project.height_mm * 0.12);
+    let arm = 4.0_f64
+        .min(project.width_mm * 0.18)
+        .min(project.height_mm * 0.18);
+    let (pw_mm, ph_mm) = (project.width_mm, project.height_mm);
+    let marks = format!(
+        "M{} {}L{} {}L{} {}M{} {}L{} {}L{} {}M{} {}L{} {}L{} {}M{} {}L{} {}L{} {}",
+        fmt_mm(inset),
+        fmt_mm(inset + arm),
+        fmt_mm(inset),
+        fmt_mm(inset),
+        fmt_mm(inset + arm),
+        fmt_mm(inset),
+        fmt_mm(pw_mm - inset - arm),
+        fmt_mm(inset),
+        fmt_mm(pw_mm - inset),
+        fmt_mm(inset),
+        fmt_mm(pw_mm - inset),
+        fmt_mm(inset + arm),
+        fmt_mm(pw_mm - inset),
+        fmt_mm(ph_mm - inset - arm),
+        fmt_mm(pw_mm - inset),
+        fmt_mm(ph_mm - inset),
+        fmt_mm(pw_mm - inset - arm),
+        fmt_mm(ph_mm - inset),
+        fmt_mm(inset + arm),
+        fmt_mm(ph_mm - inset),
+        fmt_mm(inset),
+        fmt_mm(ph_mm - inset),
+        fmt_mm(inset),
+        fmt_mm(ph_mm - inset - arm),
+    );
+    writeln!(
+        out,
+        r##"    <path id="panache-registration-marks" d="{marks}" stroke="#64748b" stroke-width="0.2"/>"##
+    )?;
+    writeln!(out, "  </g>")
+}
+
+fn collect_color_groups(project: &Project) -> Vec<([u8; 3], Vec<&Stroke>, String)> {
+    let mut groups: Vec<([u8; 3], Vec<&Stroke>, String)> = Vec::new();
+    for stroke in &project.strokes {
+        if stroke.pts.len() < 2 {
+            continue;
+        }
+        let pos = groups
+            .iter()
+            .position(|(c, _, _)| *c == stroke.color)
+            .unwrap_or_else(|| {
+                groups.push((stroke.color, Vec::new(), String::new()));
+                groups.len() - 1
+            });
+        groups[pos].1.push(stroke);
+        stroke_path(stroke, project.height_mm, &mut groups[pos].2);
+    }
+    groups
+}
+
+fn write_preview_overlays(
+    out: &mut impl Write,
+    project: &Project,
+    pen_mm: f64,
+    groups: &[([u8; 3], Vec<&Stroke>, String)],
+) -> io::Result<()> {
+    let mut air_d = String::new();
+    let mut swap_d = String::new();
+    let mut dots_d = String::new();
+    let mut chev_d = String::new();
+    let mut cursor = [0.0_f64, 0.0_f64];
+    let mut prev_group: Option<usize> = None;
+    let cos28 = 28.0_f64.to_radians().cos();
+    let sin28 = 28.0_f64.to_radians().sin();
+
+    let push_seg = |buf: &mut String, a: [f64; 2], b: [f64; 2]| {
+        buf.push('M');
+        buf.push_str(&fmt_mm(a[0]));
+        buf.push(' ');
+        buf.push_str(&fmt_mm(a[1]));
+        buf.push('L');
+        buf.push_str(&fmt_mm(b[0]));
+        buf.push(' ');
+        buf.push_str(&fmt_mm(b[1]));
+    };
+
+    for (group_idx, (_, strokes, _)) in groups.iter().enumerate() {
+        for stroke in strokes {
+            let p0 = [stroke.pts[0][0], project.height_mm - stroke.pts[0][1]];
+            let p_end = [
+                stroke.pts.last().unwrap()[0],
+                project.height_mm - stroke.pts.last().unwrap()[1],
+            ];
+            let jump = (p0[0] - cursor[0]).hypot(p0[1] - cursor[1]);
+            if jump.is_finite() && jump > 1e-3 {
+                if prev_group.is_some() && prev_group != Some(group_idx) {
+                    push_seg(&mut swap_d, cursor, p0);
+                } else {
+                    push_seg(&mut air_d, cursor, p0);
+                }
+            }
+            cursor = p_end;
+            prev_group = Some(group_idx);
+
+            // Start dot marker (round cap turns zero-length M..L into a crisp disk).
+            push_seg(&mut dots_d, p0, p0);
+
+            // Forward direction chevron at exact arc-length midpoint for strokes >= 0.8 mm.
+            let mut total_len = 0.0_f64;
+            for w in stroke.pts.windows(2) {
+                let d = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+                total_len += d;
+            }
+            if total_len.is_finite() && total_len >= 0.8 {
+                let target = 0.5 * total_len;
+                let mut acc = 0.0_f64;
+                for w in stroke.pts.windows(2) {
+                    let a = [w[0][0], project.height_mm - w[0][1]];
+                    let b = [w[1][0], project.height_mm - w[1][1]];
+                    let dx = b[0] - a[0];
+                    let dy = b[1] - a[1];
+                    let seg = dx.hypot(dy);
+                    if seg > 1e-6 && acc + seg >= target {
+                        let t = ((target - acc) / seg).clamp(0.0, 1.0);
+                        let mx = a[0] + dx * t;
+                        let my = a[1] + dy * t;
+                        let tx = dx / seg;
+                        let ty = dy / seg;
+                        let wing = (pen_mm * 1.6).clamp(0.35, 0.85).min(0.38 * total_len);
+                        let lx = mx - wing * (tx * cos28 - ty * sin28);
+                        let ly = my - wing * (ty * cos28 + tx * sin28);
+                        let rx = mx - wing * (tx * cos28 + ty * sin28);
+                        let ry = my - wing * (ty * cos28 - tx * sin28);
+                        chev_d.push('M');
+                        chev_d.push_str(&fmt_mm(lx));
+                        chev_d.push(' ');
+                        chev_d.push_str(&fmt_mm(ly));
+                        chev_d.push('L');
+                        chev_d.push_str(&fmt_mm(mx));
+                        chev_d.push(' ');
+                        chev_d.push_str(&fmt_mm(my));
+                        chev_d.push('L');
+                        chev_d.push_str(&fmt_mm(rx));
+                        chev_d.push(' ');
+                        chev_d.push_str(&fmt_mm(ry));
+                        break;
+                    }
+                    acc += seg;
+                }
+            }
+        }
+    }
+
+    writeln!(
+        out,
+        r#"  <g inkscape:groupmode="layer" id="layer-travel" inkscape:label="%0-travel" fill="none">"#
+    )?;
+    if !air_d.is_empty() {
+        writeln!(
+            out,
+            r##"    <path id="panache-air-travel" d="{air_d}" stroke="#f97316" stroke-width="0.14" stroke-opacity="0.72" stroke-dasharray="1.2 0.9" stroke-linecap="round"/>"##
+        )?;
+    }
+    if !swap_d.is_empty() {
+        writeln!(
+            out,
+            r##"    <path id="panache-pen-swap-travel" d="{swap_d}" stroke="#8b5cf6" stroke-width="0.18" stroke-opacity="0.78" stroke-dasharray="2 1.2" stroke-linecap="round"/>"##
+        )?;
+    }
+    writeln!(out, "  </g>")?;
+
+    let dot_w = fmt_mm((pen_mm * 1.35).clamp(0.28, 0.9));
+    writeln!(
+        out,
+        r#"  <g inkscape:groupmode="layer" id="layer-direction" inkscape:label="%0-direction" fill="none">"#
+    )?;
+    if !dots_d.is_empty() {
+        writeln!(
+            out,
+            r##"    <path id="panache-start-dots" d="{dots_d}" stroke="#0ea5e9" stroke-width="{dot_w}" stroke-linecap="round"/>"##
+        )?;
+    }
+    if !chev_d.is_empty() {
+        writeln!(
+            out,
+            r##"    <path id="panache-direction-chevrons" d="{chev_d}" stroke="#0284c7" stroke-width="0.14" stroke-linecap="round" stroke-linejoin="round"/>"##
+        )?;
+    }
+    writeln!(out, "  </g>")
+}
+
+fn write_axidraw_pen_layers(
+    out: &mut impl Write,
+    pen: &str,
+    groups: &[([u8; 3], Vec<&Stroke>, String)],
+) -> io::Result<()> {
+    for (idx, (color, _, d)) in groups.iter().enumerate() {
+        let n = idx + 1;
+        let hex = hex_color(*color);
+        // Leading `!` triggers an automatic hardware pause in AxiDraw `--mode plot`
+        // while leaving `--mode layers --layer N` able to isolate `N-pen-#...`.
+        if n >= 2 {
+            writeln!(
+                out,
+                r#"  <g inkscape:groupmode="layer" id="layer-pause-{n}" inkscape:label="!pause-pen-{n}-{hex}"/>"#
+            )?;
+        }
+        writeln!(
+            out,
+            r#"  <g inkscape:groupmode="layer" id="layer-{n}" inkscape:label="{n}-pen-{hex}" fill="none" stroke="{hex}" stroke-width="{pen}" stroke-linecap="round" stroke-linejoin="round">"#
+        )?;
+        writeln!(out, r#"    <path id="panache-{n}" d="{d}"/>"#)?;
+        writeln!(out, "  </g>")?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -503,5 +662,107 @@ mod tests {
         };
         let nan_xml = render(&nan_guide);
         assert!(!nan_xml.contains("panache-ruling-guide") && !nan_xml.contains("NaN"));
+    }
+
+    #[test]
+    fn preview_emits_travel_direction_chevrons_and_handles_edge_cases() {
+        let render = |proj: &Project| {
+            let mut buf = Vec::new();
+            write_svg_with_grouping(proj, 0.35, SvgGrouping::Preview, &mut buf).unwrap();
+            String::from_utf8(buf).unwrap()
+        };
+
+        // 0-stroke empty project stays valid XML with all three non-plotting `%` layers.
+        let empty = Project {
+            width_mm: 100.0,
+            height_mm: 100.0,
+            strokes: Vec::new(),
+            blocks: Vec::new(),
+            page_meta: None,
+        };
+        let empty_xml = render(&empty);
+        let (e_labels, e_ids) = inspect_xml(&empty_xml);
+        assert_eq!(e_labels, vec!["%0-guide", "%0-travel", "%0-direction"]);
+        assert!(!e_ids.contains(&"panache-air-travel".to_owned()));
+        assert!(!e_ids.contains(&"panache-pen-swap-travel".to_owned()));
+        assert!(!e_ids.contains(&"panache-start-dots".to_owned()));
+        assert!(!e_ids.contains(&"panache-direction-chevrons".to_owned()));
+
+        // Mix: degenerate 1-pt stroke (ignored), short 0.5 mm stroke (dot only),
+        // long 10 mm rightward stroke (pen 1), and 10 mm downward stroke (pen 2).
+        let proj = Project {
+            width_mm: 100.0,
+            height_mm: 100.0,
+            strokes: vec![
+                mk_stroke(vec![[5.0, 90.0]], Kind::Native, [0, 0, 0]),
+                mk_stroke(vec![[10.0, 90.0], [10.5, 90.0]], Kind::Native, [0, 0, 0]),
+                mk_stroke(
+                    vec![[20.0, 90.0], [24.0, 90.0], [30.0, 90.0]],
+                    Kind::Centerline,
+                    [0, 0, 0],
+                ),
+                mk_stroke(
+                    vec![[50.0, 80.0], [50.0, 70.0]],
+                    Kind::Native,
+                    [200, 35, 45],
+                ),
+            ],
+            blocks: Vec::new(),
+            page_meta: None,
+        };
+        let xml = render(&proj);
+        assert!(!xml.contains("-0 ") && !xml.contains("-0L") && !xml.contains("-0\""));
+        let (labels, ids) = inspect_xml(&xml);
+        assert_eq!(
+            labels,
+            vec![
+                "%0-guide",
+                "%0-travel",
+                "%0-direction",
+                "1-pen-#000000",
+                "!pause-pen-2-#c8232d",
+                "2-pen-#c8232d",
+            ]
+        );
+        assert!(ids.contains(&"panache-air-travel".to_owned()));
+        assert!(ids.contains(&"panache-pen-swap-travel".to_owned()));
+        assert!(ids.contains(&"panache-start-dots".to_owned()));
+        assert!(ids.contains(&"panache-direction-chevrons".to_owned()));
+
+        // Extract `d` attribute for an element id and verify exact start dots and chevron direction.
+        let path_d = |id: &str| -> String {
+            let pat = format!(r#"id="{id}" d=""#);
+            let start = xml.find(&pat).expect("path id") + pat.len();
+            let end = xml[start..].find('"').unwrap() + start;
+            xml[start..end].to_owned()
+        };
+        // Exactly 3 valid strokes => 3 start dots (1-pt stroke skipped).
+        assert_eq!(path_d("panache-start-dots").matches('M').count(), 3);
+        // Only the two >= 0.8 mm strokes get chevrons (0.5 mm short stroke excluded).
+        let chev = path_d("panache-direction-chevrons");
+        assert_eq!(chev.matches('M').count(), 2);
+        // Parse `Mlx lyLmx myLrx ry` for both chevrons and verify wings trail behind forward tangent.
+        let parse_pair = |s: &str| -> [f64; 2] {
+            let mut it = s.split_whitespace();
+            [
+                it.next().unwrap().parse().unwrap(),
+                it.next().unwrap().parse().unwrap(),
+            ]
+        };
+        let segs: Vec<&str> = chev.split('M').filter(|s| !s.is_empty()).collect();
+        let parse_chev = |seg: &str| {
+            let parts: Vec<[f64; 2]> = seg.split('L').map(parse_pair).collect();
+            (parts[0], parts[1], parts[2])
+        };
+        // Stroke 1: (20, 10) -> (30, 10) in top-left SVG mm => midpoint (25, 10), tangent (+1, 0).
+        let (l1, m1, r1) = parse_chev(segs[0]);
+        assert!((m1[0] - 25.0).abs() < 1e-4 && (m1[1] - 10.0).abs() < 1e-4);
+        assert!(l1[0] < m1[0] && r1[0] < m1[0], "wings must trail behind +X");
+        // Stroke 2: (50, 20) -> (50, 30) in top-left SVG mm => midpoint (50, 25), tangent (0, +1).
+        let (l2, m2, r2) = parse_chev(segs[1]);
+        assert!((m2[0] - 50.0).abs() < 1e-4 && (m2[1] - 25.0).abs() < 1e-4);
+        assert!(l2[1] < m2[1] && r2[1] < m2[1], "wings must trail behind +Y");
+        // Pen swap jump runs from end of pen 1 (30, 10) to start of pen 2 (50, 20).
+        assert_eq!(path_d("panache-pen-swap-travel"), "M30 10L50 20");
     }
 }
