@@ -775,15 +775,34 @@ impl Grid {
                     // Continue as straight as possible through a crossing. At a T-junction
                     // with no forward (±45°) continuation, stop rather than hijacking one
                     // half of an untraced through-bar at a >= 90° bend.
+                    let has_through_pair = || {
+                        (0..8usize).any(|d1| {
+                            edges[i] & (1 << d1) != 0
+                                && ((d1 + 1)..8usize).any(|d2| {
+                                    edges[i] & (1 << d2) != 0
+                                        && (3..=5).contains(&(d2 - d1))
+                                        && branch_reaches(edges, &self.steps, i, d1, 3)
+                                        && branch_reaches(edges, &self.steps, i, d2, 3)
+                                })
+                        })
+                    };
                     let orig_forward = [0, 1, 7]
                         .into_iter()
                         .map(|k| (direction + k) % 8)
                         .find(|&d| edges[i] & (1 << d) != 0);
                     let forward = if let Some(d0) = orig_forward {
-                        let anchor = line[line.len().saturating_sub(6)];
-                        let [ax, ay] = xy(anchor);
+                        let near = line[line.len().saturating_sub(5)];
+                        let far = line[line.len().saturating_sub(12)];
+                        let [nx, ny] = xy(near);
+                        let [fx, fy] = xy(far);
                         let [ix, iy] = xy(i);
-                        let in_vec = [ix - ax, iy - ay];
+                        let near_v = [ix - nx, iy - ny];
+                        let pre_v = [nx - fx, ny - fy];
+                        let in_vec = if pre_v[0] * near_v[0] + pre_v[1] * near_v[1] > 0.0 {
+                            [ix - fx, iy - fy]
+                        } else {
+                            near_v
+                        };
                         let in_len = in_vec[0].hypot(in_vec[1]);
                         let branch_cos = |cand: usize| -> f64 {
                             let ov = branch_vector(
@@ -793,7 +812,8 @@ impl Grid {
                                 self.stride,
                                 i,
                                 cand,
-                                4,
+                                6,
+                                in_vec,
                             );
                             let out_len = ov[0].hypot(ov[1]);
                             if in_len <= 1e-6 || out_len <= 1e-6 {
@@ -804,16 +824,23 @@ impl Grid {
                         };
                         let orig_cos = branch_cos(d0);
                         if orig_cos < 0.75 {
-                            (0..8usize)
+                            let picked = (0..8usize)
                                 .filter(|&cand| {
                                     cand != d0
                                         && edges[i] & (1 << cand) != 0
                                         && branch_reaches(edges, &self.steps, i, cand, 3)
                                 })
                                 .map(|cand| (cand, branch_cos(cand)))
-                                .filter(|&(_, cos)| cos >= 0.80 && cos >= orig_cos + 0.12)
+                                .filter(|&(_, cos)| cos >= 0.70 && cos >= orig_cos + 0.12)
                                 .max_by(|a, b| a.1.total_cmp(&b.1))
-                                .map_or(Some(d0), |(best, _)| Some(best))
+                                .map(|(best, _)| best);
+                            if let Some(best) = picked {
+                                Some(best)
+                            } else if orig_cos < 0.35 && line.len() >= 4 && has_through_pair() {
+                                None
+                            } else {
+                                Some(d0)
+                            }
                         } else {
                             Some(d0)
                         }
@@ -823,19 +850,10 @@ impl Grid {
                     if let Some(d) = forward {
                         d
                     } else {
-                        let has_through_pair = (0..8usize).any(|d1| {
-                            edges[i] & (1 << d1) != 0
-                                && ((d1 + 1)..8usize).any(|d2| {
-                                    edges[i] & (1 << d2) != 0
-                                        && (3..=5).contains(&(d2 - d1))
-                                        && branch_reaches(edges, &self.steps, i, d1, 3)
-                                        && branch_reaches(edges, &self.steps, i, d2, 3)
-                                })
-                        });
-                        if line.len() >= 4 && has_through_pair {
+                        if line.len() >= 4 && has_through_pair() {
                             break;
                         }
-                        [2, 6, 3, 5, 4]
+                        [2, 6, 3, 5, 4, 1, 7, 0]
                             .into_iter()
                             .map(|k| (direction + k) % 8)
                             .find(|&d| edges[i] & (1 << d) != 0)
@@ -1167,6 +1185,7 @@ fn branch_reaches(
     true
 }
 
+#[allow(clippy::too_many_arguments)]
 fn branch_vector(
     edges: &[u8],
     steps: &[isize; 8],
@@ -1175,26 +1194,48 @@ fn branch_vector(
     start: usize,
     mut dir: usize,
     depth: usize,
+    in_vec: [f64; 2],
 ) -> [f64; 2] {
     let pt = |idx: usize| [(idx % stride) as f64, (idx / stride) as f64];
     let p0 = pt(start);
+    let in_len = in_vec[0].hypot(in_vec[1]);
     let mut cur = start;
     for step in 0..depth {
         if edges[cur] & (1 << dir) == 0 {
             break;
         }
         cur = cur.wrapping_add_signed(steps[dir]);
-        if step + 1 < depth && !junction[cur] {
-            let Some(next_dir) = [0, 1, 7, 2, 6]
-                .into_iter()
-                .map(|k| (dir + k) % 8)
-                .find(|&nd| nd != (dir + 4) % 8 && edges[cur] & (1 << nd) != 0)
-            else {
+        if step + 1 < depth {
+            let next_dir = if !junction[cur] {
+                [0, 1, 7, 2, 6]
+                    .into_iter()
+                    .map(|k| (dir + k) % 8)
+                    .find(|&nd| nd != (dir + 4) % 8 && edges[cur] & (1 << nd) != 0)
+            } else if step == 0 && in_len > 1e-6 {
+                // Allow stepping across a 1-px twin junction of a thinned 4-way `+` crossing
+                // only along the single outgoing arm most aligned with the incoming stroke.
+                let pc = pt(cur);
+                (0..8usize)
+                    .filter(|&nd| nd != (dir + 4) % 8 && edges[cur] & (1 << nd) != 0)
+                    .filter_map(|nd| {
+                        let np = pt(cur.wrapping_add_signed(steps[nd]));
+                        let (sdx, sdy) = (np[0] - pc[0], np[1] - pc[1]);
+                        let sl = sdx.hypot(sdy);
+                        if sl <= 1e-6 {
+                            return None;
+                        }
+                        let cos = (in_vec[0] * sdx + in_vec[1] * sdy) / (in_len * sl);
+                        (cos >= 0.60).then_some((nd, cos))
+                    })
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(nd, _)| nd)
+            } else {
+                None
+            };
+            let Some(nd) = next_dir else {
                 break;
             };
-            dir = next_dir;
-        } else {
-            break;
+            dir = nd;
         }
     }
     let p1 = pt(cur);
@@ -1582,9 +1623,12 @@ impl Project {
                                 if gap > 0.5 * scale {
                                     let along = ta[0] * dx + ta[1] * dy;
                                     let lateral = (ta[0] * dy - ta[1] * dx).abs();
-                                    if along < -1.2 * scale
-                                        || lateral > (1.6 * scale).max(0.30 * gap)
-                                    {
+                                    let lateral_lim = if dot_tt >= 0.94 {
+                                        (2.2 * scale).max(0.35 * gap)
+                                    } else {
+                                        (1.6 * scale).max(0.30 * gap)
+                                    };
+                                    if along < -1.2 * scale || lateral > lateral_lim {
                                         continue;
                                     }
                                 }
@@ -2502,5 +2546,57 @@ mod contrast_tests {
         assert_eq!(*p.last().unwrap(), 148);
         assert!(p.iter().all(|&v| (64..=255).contains(&v)));
         assert!(p[1] > p[0] && p[1] < p[4] && p[4] == 242);
+    }
+
+    #[test]
+    fn branch_vector_peeks_across_split_twin_junction_without_hijack() {
+        let stride = 20usize;
+        let idx = |x: usize, y: usize| y * stride + x;
+        let mut edges = vec![0u8; stride * 20];
+        let mut junction = vec![false; stride * 20];
+        let steps: [isize; 8] = [
+            -(stride as isize),
+            1 - stride as isize,
+            1,
+            1 + stride as isize,
+            stride as isize,
+            stride as isize - 1,
+            -1,
+            -(stride as isize) - 1,
+        ];
+        let mut connect = |x: usize, y: usize, dir: usize| {
+            let a = idx(x, y);
+            let b = a.wrapping_add_signed(steps[dir]);
+            edges[a] |= 1 << dir;
+            edges[b] |= 1 << ((dir + 4) % 8);
+        };
+        // Twin junctions J1=(10,10) and J2=(11,11) joined diagonally (SE=3).
+        let j1 = idx(10, 10);
+        let j2 = idx(11, 11);
+        junction[j1] = true;
+        junction[j2] = true;
+        connect(10, 10, 3); // J1 -> J2 (SE)
+        connect(10, 10, 2); // J1 -> (11,10) (E)
+        connect(11, 10, 2);
+        connect(12, 10, 2);
+        connect(13, 10, 2);
+        connect(11, 11, 2); // J2 -> (12,11) (E)
+        connect(12, 11, 2);
+        connect(13, 11, 2);
+        connect(11, 11, 4); // J2 -> (11,12)..(11,14) (S continuation)
+        connect(11, 12, 4);
+        connect(11, 13, 4);
+        connect(11, 14, 4);
+
+        let down = [0.0, 6.0];
+        let ov_se = branch_vector(&edges, &steps, &junction, stride, j1, 3, 4, down);
+        assert_eq!(ov_se, [1.0, 4.0], "must peek past J2 along S arm");
+        let ov_e = branch_vector(&edges, &steps, &junction, stride, j1, 2, 4, down);
+        assert_eq!(ov_e, [4.0, 0.0]);
+
+        // Without the aligned S continuation on J2, lookahead must stop at J2 (not bend East).
+        edges[j2] &= !(1 << 4);
+        let ov_stop = branch_vector(&edges, &steps, &junction, stride, j1, 3, 4, down);
+        assert_eq!(ov_stop, [1.0, 1.0]);
     }
 }

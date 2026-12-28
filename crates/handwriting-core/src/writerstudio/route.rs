@@ -1072,9 +1072,35 @@ fn emit_cell_recursive(
         }
 
         // 1. Left-Right radical split (左右结构): finish left component completely first.
+        // Use the upper shaft left edge for right-radical `竖撇` strokes whose bottom-left
+        // tail tucks under a shorter left radical (e.g. `明`/`朋`/`新`).
+        let eff_left = |b: &BatchBox| -> f64 {
+            if cw >= 2.0 && ch >= 2.0 && b.h() >= 0.48 * ch && b.w() <= 0.45 * cw {
+                let p0 = strokes[b.indices[0]].pts[0];
+                let p1 = *strokes[*b.indices.last().unwrap()].pts.last().unwrap();
+                let (p0_yd, p1_yd) = (height_mm - p0[1], height_mm - p1[1]);
+                if p0[0] >= c_left + 0.45 * cw
+                    && p1_yd >= p0_yd + 0.45 * ch
+                    && p0[0] - p1[0] >= 0.06 * cw
+                {
+                    let y_cut = b.top + 0.65 * b.h();
+                    let upper_min = b
+                        .indices
+                        .iter()
+                        .flat_map(|&i| &strokes[i].pts)
+                        .filter(|p| height_mm - p[1] <= y_cut)
+                        .map(|p| p[0])
+                        .fold(f64::INFINITY, f64::min);
+                    if upper_min.is_finite() {
+                        return upper_min;
+                    }
+                }
+            }
+            b.left
+        };
         cell.sort_by(|a, b| {
-            a.left
-                .total_cmp(&b.left)
+            eff_left(a)
+                .total_cmp(&eff_left(b))
                 .then_with(|| a.top.total_cmp(&b.top))
         });
         let gap_tol = 0.08 * cw.max(1.0);
@@ -1096,7 +1122,7 @@ fn emit_cell_recursive(
         let mut split_at = None;
         if !has_cell_sloped_sweep {
             for (k, b) in cell.iter().enumerate().skip(1) {
-                if prefix_max_right <= b.left + gap_tol {
+                if prefix_max_right <= eff_left(b) + gap_tol {
                     split_at = Some(k);
                     break;
                 }
@@ -3038,5 +3064,47 @@ mod tests {
                 .map(|s| s.pts[0][0])
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn tucked_right_radical_shupie_splits_cleanly_after_left_component() {
+        let h = 40.0;
+        let mk = |pts: Vec<[f64; 2]>| Stroke {
+            pts: pts.into_iter().map(|[x, y]| [x, h - y]).collect(),
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            is_dot_dab: false,
+            color: [0, 0, 0],
+        };
+        let strokes = vec![
+            // Left `日` (x = 10.0..13.6, y = 11.2..16.8)
+            mk(vec![[10.0, 11.2], [10.0, 16.8]]),
+            mk(vec![[10.0, 11.2], [13.6, 11.2], [13.6, 16.8]]),
+            mk(vec![[10.0, 14.0], [13.6, 14.0]]),
+            mk(vec![[10.0, 16.8], [13.6, 16.8]]),
+            // Right `月` whose `竖撇` sweeps down-left under `日` to x=12.2
+            mk(vec![[14.6, 10.0], [14.6, 14.0], [14.5, 15.6], [12.2, 18.0]]),
+            mk(vec![[15.0, 10.0], [17.6, 10.0], [17.6, 18.0]]),
+            mk(vec![[15.0, 12.6], [17.6, 12.6]]),
+            mk(vec![[15.0, 15.2], [17.6, 15.2]]),
+        ];
+        // Put the tucked `竖撇` early in input to prove sorting uses `eff_left`.
+        let mut reordered = strokes;
+        reordered.swap(3, 4);
+        let mut page = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: reordered,
+            blocks: vec![],
+            page_meta: None,
+        };
+        page.arrange(&Cancellation::default()).unwrap();
+        let sides: Vec<char> = page
+            .strokes
+            .iter()
+            .map(|s| if s.pts[0][0] < 14.0 { 'L' } else { 'R' })
+            .collect();
+        assert_eq!(sides, ['L', 'L', 'L', 'L', 'R', 'R', 'R', 'R']);
     }
 }

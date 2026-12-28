@@ -1104,6 +1104,107 @@ fn loop_walls_and_crossing_strokes_stay_unbroken_on_real_cjk_glyphs() {
 }
 
 #[test]
+fn crossing_junctions_prevent_hijack_and_preserve_ltr_bars_on_jian_and_fang() {
+    use handwriting_core::writerstudio::{Compensation::Off, Pen, trace_with_pen};
+    let cjk_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let cjk_bytes = std::fs::read(&cjk_path).expect("bundled CJK font");
+    let font = fontdue::Font::from_bytes(cjk_bytes, fontdue::FontSettings::default()).unwrap();
+
+    let trace_glyph = |ch: char, px: f32, side: u32| -> (f64, Vec<Vec<[f64; 2]>>) {
+        let (metrics, bitmap) = font.rasterize(ch, px);
+        let mut img = RgbaImage::new(side, side);
+        let ox = ((side as i32 - metrics.width as i32) / 2).max(0);
+        let oy = ((side as i32 - metrics.height as i32) / 2).max(0);
+        for y in 0..metrics.height {
+            for x in 0..metrics.width {
+                let a = bitmap[y * metrics.width + x];
+                if a >= 96 {
+                    let ix = (ox + x as i32) as u32;
+                    let iy = (oy + y as i32) as u32;
+                    if ix < side && iy < side {
+                        img.put_pixel(ix, iy, Rgba([28, 40, 68, a]));
+                    }
+                }
+            }
+        }
+        let width_mm = side as f64 * 0.148;
+        let pen = Pen {
+            diameter_mm: 0.35,
+            compensation: Off,
+        };
+        let mut out = Vec::new();
+        trace_with_pen(&img, width_mm, pen, &Cancellation::default())
+            .unwrap()
+            .write(&mut out)
+            .unwrap();
+        let doc: Value = serde_json::from_slice(&out).unwrap();
+        let strokes = doc["doc"]["objects"][0]["strokes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                s["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        (width_mm, strokes)
+    };
+
+    // `建` at 64px and 96px: the `聿` vertical stem must descend cleanly without getting
+    // hijacked ~90° eastward into the bottom horizontal bar.
+    for (px, side, min_stem_h) in [(64.0_f32, 96_u32, 3.0_f64), (96.0_f32, 140_u32, 4.5_f64)] {
+        let (w_mm, strokes) = trace_glyph('建', px, side);
+        let right_half = 0.45 * w_mm;
+        let has_stem = strokes.iter().any(|pts| {
+            let (p0, p1) = (pts[0], *pts.last().unwrap());
+            let dx = (p1[0] - p0[0]).abs();
+            let dy = p0[1] - p1[1]; // +Y up => top-to-bottom has dy > 0
+            p0[0] > right_half && dy >= min_stem_h && dx <= 0.45 * dy
+        });
+        assert!(
+            has_stem,
+            "建 ({px}px) missing clean vertical `聿` stem: {strokes:?}"
+        );
+        let hijacked = strokes.iter().any(|pts| {
+            let (p0, p1) = (pts[0], *pts.last().unwrap());
+            let min_y = pts.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+            let max_y = pts.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max);
+            p0[0] > right_half && (p1[0] - p0[0]) >= 2.0 && (max_y - min_y) >= 3.0
+        });
+        assert!(
+            !hijacked,
+            "建 ({px}px) vertical `聿` stem hijacked into horizontal bar: {strokes:?}"
+        );
+    }
+
+    // `方` at 64px and 96px: top horizontal bar must stay intact left-to-right and must not
+    // fuse from the right tip backwards into `撇`/`横折钩`.
+    for (px, side, min_bar_w) in [(64.0_f32, 96_u32, 5.0_f64), (96.0_f32, 140_u32, 8.0_f64)] {
+        let (_, strokes) = trace_glyph('方', px, side);
+        let max_y = strokes
+            .iter()
+            .flatten()
+            .map(|p| p[1])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let has_ltr_bar = strokes.iter().any(|pts| {
+            let (p0, p1) = (pts[0], *pts.last().unwrap());
+            let dx = p1[0] - p0[0];
+            let dy = (p1[1] - p0[1]).abs();
+            p0[1] >= max_y - 0.35 * min_bar_w - 2.0 && dx >= min_bar_w && dy <= 0.25 * dx
+        });
+        assert!(
+            has_ltr_bar,
+            "方 ({px}px) top horizontal bar fragmented or missing LTR bar: {strokes:?}"
+        );
+    }
+}
+
+#[test]
 fn full_three_sided_and_symmetric_glyphs_follow_human_order_on_real_cjk() {
     use handwriting_core::writerstudio::{Compensation::Off, Pen, trace_with_pen};
     let cjk_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
