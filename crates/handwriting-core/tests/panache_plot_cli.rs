@@ -1001,3 +1001,339 @@ fn out_dir_batch_exports_multipage_manifest_and_matches_single_page() {
         assert!(bad.stdout.is_empty());
     }
 }
+
+#[test]
+fn version_list_papers_and_landscape_preset_overrides() {
+    let ver = Command::new(BIN).arg("--version").output().unwrap();
+    assert!(ver.status.success());
+    let ver_out = String::from_utf8(ver.stdout).unwrap();
+    assert!(ver_out.starts_with("panache-plot "));
+    assert!(ver_out.contains(handwriting_core::app_version()));
+
+    let short_ver = Command::new(BIN).arg("-V").output().unwrap();
+    assert_eq!(short_ver.stdout, ver_out.as_bytes());
+
+    let papers = Command::new(BIN).arg("--list-papers").output().unwrap();
+    assert!(papers.status.success());
+    let ptext = String::from_utf8(papers.stdout).unwrap();
+    assert!(ptext.contains("A4\t210x297 mm"));
+    assert!(ptext.contains("A5\t148x210 mm"));
+    assert!(ptext.contains("Letter\t215.9x279.4 mm"));
+
+    let cal_land = Command::new(BIN)
+        .args(["--calibration", "--paper", "a5-landscape", "-f", "json"])
+        .output()
+        .unwrap();
+    assert!(
+        cal_land.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cal_land.stderr)
+    );
+    let doc: Value = serde_json::from_slice(&cal_land.stdout).unwrap();
+    assert_eq!(doc["pages"][0]["width_mm"], 210.0);
+    assert_eq!(doc["pages"][0]["height_mm"], 148.0);
+    assert_eq!(doc["pages"][0]["preset_name"], "A5");
+
+    // Explicit --width-mm overrides only width from --paper letter.
+    let letter_override = Command::new(BIN)
+        .args([
+            "--calibration",
+            "--paper",
+            "letter",
+            "--width-mm",
+            "200",
+            "-f",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        letter_override.status.success(),
+        "{}",
+        String::from_utf8_lossy(&letter_override.stderr)
+    );
+    let doc: Value = serde_json::from_slice(&letter_override.stdout).unwrap();
+    assert_eq!(doc["pages"][0]["width_mm"], 200.0);
+    assert_eq!(doc["pages"][0]["height_mm"], 279.4);
+}
+
+#[test]
+fn kinematics_flags_support_reversed_servo_spring_z_and_hpgl_carousel_toggle() {
+    let dir = tempfile::tempdir().unwrap();
+    let cjk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+
+    // Reversed Marlin servo linkage (pen_up=120 > pen_down=45) on pin 2.
+    let servo = Command::new(BIN)
+        .args([
+            "--calibration",
+            "-f",
+            "gcode",
+            "--lift",
+            "servo",
+            "--servo-dialect",
+            "marlin-m280",
+            "--servo-pin",
+            "2",
+            "--pen-up",
+            "120",
+            "--pen-down",
+            "45",
+            "--servo-dwell-ms",
+            "200",
+            "--draw-feed",
+            "1200",
+            "--travel-feed",
+            "4200",
+            "--accel",
+            "800",
+            "--no-corner-slowdown",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        servo.status.success(),
+        "{}",
+        String::from_utf8_lossy(&servo.stderr)
+    );
+    let sg = String::from_utf8(servo.stdout).unwrap();
+    assert!(sg.contains("M280 P2 S120"), "{sg}");
+    assert!(sg.contains("M280 P2 S45"), "{sg}");
+    assert!(sg.contains("G4 P200"), "{sg}");
+    assert!(sg.contains("F1200"), "{sg}");
+    assert!(sg.contains("F4200"), "{sg}");
+
+    // Z spring-pen with pressure + taper.
+    let z = Command::new(BIN)
+        .args([
+            "--calibration",
+            "-f",
+            "gcode",
+            "--lift",
+            "z",
+            "--pen-up",
+            "4.5",
+            "--pen-down",
+            "-0.2",
+            "--z-feed",
+            "900",
+            "--z-pressure-mm",
+            "0.8",
+            "--taper-mm",
+            "1.5",
+        ])
+        .output()
+        .unwrap();
+    assert!(z.status.success(), "{}", String::from_utf8_lossy(&z.stderr));
+    let zg = String::from_utf8(z.stdout).unwrap();
+    assert!(zg.contains("Z4.5"), "{zg}");
+    assert!(zg.contains("F900"), "{zg}");
+    assert!(zg.contains("Z-0."), "{zg}");
+
+    // Multi-color Markdown via \textcolor{red}{...} -> HP-GL carousel vs --no-pen-carousel.
+    let input = "正题 A\n\\textcolor{red}{批注 B}\n";
+    let run_hpgl = |extra: &[&str]| -> String {
+        let mut child = Command::new(BIN)
+            .args([
+                "--font",
+                cjk.to_str().unwrap(),
+                "--ink-color",
+                "black",
+                "--width-mm",
+                "120",
+                "--height-mm",
+                "80",
+                "--font-size",
+                "44",
+                "--seed",
+                "0",
+                "-f",
+                "hpgl",
+            ])
+            .args(extra)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let with_carousel = run_hpgl(&[]);
+    let no_carousel = run_hpgl(&["--no-pen-carousel"]);
+    assert!(with_carousel.contains("SP2;"), "{with_carousel}");
+    assert!(!no_carousel.contains("SP2;"), "{no_carousel}");
+    assert!(no_carousel.contains("SP1;"), "{no_carousel}");
+
+    // --out-dir --pen-layers splits page into isolated single-pen G-code files + manifest.
+    let layer_dir = dir.path().join("layers");
+    let mut child = Command::new(BIN)
+        .args([
+            "--font",
+            cjk.to_str().unwrap(),
+            "--ink-color",
+            "black",
+            "--width-mm",
+            "120",
+            "--height-mm",
+            "80",
+            "--font-size",
+            "44",
+            "--seed",
+            "0",
+            "-f",
+            "gcode",
+            "--pause-on-color",
+            "--out-dir",
+            layer_dir.to_str().unwrap(),
+            "--pen-layers",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let layer_out = child.wait_with_output().unwrap();
+    assert!(
+        layer_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&layer_out.stderr)
+    );
+    let manifest: Value =
+        serde_json::from_slice(&std::fs::read(layer_dir.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["pen_layers"], true);
+    let pen_files = manifest["files"][0]["pen_files"].as_array().unwrap();
+    assert_eq!(pen_files.len(), 2, "{manifest}");
+    let p1 = layer_dir.join("page-001-pen1-1f2430.gcode");
+    let p2 = layer_dir.join("page-001-pen2-c8232d.gcode");
+    assert!(p1.is_file(), "{manifest}");
+    assert!(p2.is_file(), "{manifest}");
+    // Isolated pen files must not contain redundant M0 swaps.
+    assert!(!std::fs::read_to_string(&p1).unwrap().contains("\nM0\n"));
+    assert!(!std::fs::read_to_string(&p2).unwrap().contains("\nM0\n"));
+    let sum_strokes: u64 = pen_files
+        .iter()
+        .map(|f| f["strokes"].as_u64().unwrap())
+        .sum();
+    assert_eq!(
+        sum_strokes,
+        manifest["files"][0]["strokes"].as_u64().unwrap()
+    );
+
+    // --inspect on multi-page colored Markdown with page breaks and structured math returns compact vertex-free preflight JSON.
+    let multi = "第1页 $x^2 + \\textcolor{red}{\\frac{1}{2}}$\n---\n第2页 $\\textcolor{#1d5fa7}{\\sqrt{z}}$\n";
+    let mut child = Command::new(BIN)
+        .args([
+            "--font",
+            cjk.to_str().unwrap(),
+            "--ink-color",
+            "black",
+            "--width-mm",
+            "120",
+            "--height-mm",
+            "80",
+            "--font-size",
+            "44",
+            "--seed",
+            "0",
+            "-f",
+            "gcode",
+            "--inspect",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(multi.as_bytes())
+        .unwrap();
+    let insp = child.wait_with_output().unwrap();
+    assert!(
+        insp.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&insp.stderr)
+    );
+    let insp_text = String::from_utf8(insp.stdout).unwrap();
+    assert!(!insp_text.contains("\"pts\""), "{insp_text}");
+    let insp_doc: Value = serde_json::from_str(&insp_text).unwrap();
+    assert_eq!(insp_doc["format"], "panache-plot-inspect");
+    assert_eq!(insp_doc["page_count"], 2);
+    assert_eq!(insp_doc["pens"].as_array().unwrap().len(), 3, "{insp_doc}");
+    assert!(
+        insp_doc["totals"]["pen_down_mm"].as_f64().unwrap() > 0.0,
+        "{insp_doc}"
+    );
+    assert_eq!(
+        insp_doc["pages"][0]["ink_bbox_mm"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+
+    // --calibration --inspect includes fiducials_mm for both origins.
+    let cal_insp = Command::new(BIN)
+        .args(["--calibration", "--inspect"])
+        .output()
+        .unwrap();
+    assert!(cal_insp.status.success());
+    let cal_doc: Value = serde_json::from_slice(&cal_insp.stdout).unwrap();
+    assert!(cal_doc["fiducials_mm"]["top_left"]["a"].is_array());
+    assert!(cal_doc["fiducials_mm"]["bottom_left"]["b"].is_array());
+
+    // Flag conflicts exit with code 2.
+    for args in [
+        vec!["--calibration", "--lift", "z", "--servo-pin", "1"],
+        vec!["--calibration", "--lift", "z", "--servo-dwell-ms", "150"],
+        vec!["--calibration", "--lift", "z", "--servo-dialect", "grbl-m3"],
+        vec!["--calibration", "--lift", "servo", "--z-pressure-mm", "0.5"],
+        vec!["--calibration", "--lift", "servo", "--z-feed", "900"],
+        vec!["--calibration", "--lift", "servo", "--taper-mm", "1.0"],
+        vec!["--calibration", "--lift", "servo", "--pen-up", "30.5"],
+        vec!["--calibration", "--pen-layers", "-f", "gcode"],
+        vec![
+            "--calibration",
+            "--out-dir",
+            layer_dir.to_str().unwrap(),
+            "--pen-layers",
+            "-f",
+            "json",
+        ],
+        vec![
+            "--calibration",
+            "--inspect",
+            "--out-dir",
+            layer_dir.to_str().unwrap(),
+        ],
+        vec!["--calibration", "--paper", "unknown-size"],
+        vec!["--calibration", "--ink-color", "not-a-color"],
+    ] {
+        let bad = Command::new(BIN).args(&args).output().unwrap();
+        assert_eq!(
+            bad.status.code(),
+            Some(2),
+            "expected exit 2 for {args:?}, got {:?}",
+            bad.status.code()
+        );
+    }
+}

@@ -91,6 +91,61 @@ pub(super) fn page_meta(
     }
 }
 
+/// WriterStudio page presets within the valid 10..=1000 mm physical dimension range.
+pub const PAPER_PRESETS: &[(&str, f64, f64)] = &[
+    ("A2", 420.0, 594.0),
+    ("A3", 297.0, 420.0),
+    ("A4", 210.0, 297.0),
+    ("A5", 148.0, 210.0),
+    ("A6", 105.0, 148.0),
+    ("B2", 500.0, 707.0),
+    ("B3", 353.0, 500.0),
+    ("B4", 250.0, 353.0),
+    ("B5", 176.0, 250.0),
+    ("Letter", 215.9, 279.4),
+    ("Legal", 215.9, 355.6),
+    ("Tabloid", 279.4, 431.8),
+    ("4x6", 101.6, 152.4),
+    ("Postcard", 100.0, 148.0),
+    ("Square200", 200.0, 200.0),
+];
+
+pub fn paper_presets() -> &'static [(&'static str, f64, f64)] {
+    PAPER_PRESETS
+}
+
+/// Resolve a paper preset name case-insensitively. Appending `-landscape` or
+/// `_landscape` swaps `(width_mm, height_mm)`.
+pub fn resolve_paper_preset(query: &str) -> Option<(&'static str, f64, f64)> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let (stem, landscape) = if let Some(base) = lower
+        .strip_suffix("-landscape")
+        .or_else(|| lower.strip_suffix("_landscape"))
+    {
+        (base, true)
+    } else {
+        (lower.as_str(), false)
+    };
+    let canonical = match stem {
+        "照片 4×6 英寸" | "4x6in" => "4x6",
+        "明信片 100×148" | "100x148" => "postcard",
+        "正方形 200" | "200x200" => "square200",
+        other => other,
+    };
+    let &(name, w, h) = PAPER_PRESETS
+        .iter()
+        .find(|&&(preset, _, _)| preset.eq_ignore_ascii_case(canonical))?;
+    if landscape {
+        Some((name, h, w))
+    } else {
+        Some((name, w, h))
+    }
+}
+
 pub(super) fn blank_meta(width_mm: f64, height_mm: f64) -> PageMeta {
     PageMeta {
         preset_name: preset_for(width_mm, height_mm),

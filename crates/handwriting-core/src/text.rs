@@ -141,12 +141,12 @@ pub(crate) enum CancelSyntax {
 
 /// 同一版式的行内语法选项随子表达式递归传递。
 #[derive(Clone, Copy)]
-struct InlineSyntax {
-    slash_scripts: SlashScripts,
-    root: RootSyntax,
-    eval: EvalSyntax,
-    binom: BinomSyntax,
-    cancel: CancelSyntax,
+pub(crate) struct InlineSyntax {
+    pub(crate) slash_scripts: SlashScripts,
+    pub(crate) root: RootSyntax,
+    pub(crate) eval: EvalSyntax,
+    pub(crate) binom: BinomSyntax,
+    pub(crate) cancel: CancelSyntax,
 }
 
 impl InlineSyntax {
@@ -157,6 +157,126 @@ impl InlineSyntax {
         binom: BinomSyntax::General,
         cancel: CancelSyntax::General,
     };
+}
+
+fn normalize_with_utf16_spans(text: &str, preserve_indent: bool) -> (String, Vec<[u32; 2]>) {
+    let mut out = String::with_capacity(text.len());
+    let mut spans = Vec::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut utf16 = 0u32;
+    while let Some(c) = chars.next() {
+        let (start, end) = if c == '\r' && chars.peek() == Some(&'\n') {
+            chars.next();
+            let s = utf16;
+            utf16 = utf16.saturating_add(2);
+            (s, utf16)
+        } else {
+            let s = utf16;
+            utf16 = utf16.saturating_add(c.len_utf16() as u32);
+            (s, utf16)
+        };
+        let span = [start, end];
+        match c {
+            '\r' => {
+                out.push('\n');
+                spans.push(span);
+            }
+            '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{feff}' => (),
+            '\u{a0}' | '\u{2002}' | '\u{2003}' | '\u{2009}' | '\u{202f}' => {
+                out.push(' ');
+                spans.push(span);
+            }
+            '\u{3000}' if !preserve_indent => {
+                out.push_str("  ");
+                spans.push(span);
+                spans.push(span);
+            }
+            '∣' => {
+                out.push('|');
+                spans.push(span);
+            }
+            '∥' => {
+                out.push_str("||");
+                spans.push(span);
+                spans.push(span);
+            }
+            '∶' => {
+                out.push(':');
+                spans.push(span);
+            }
+            // 2026-10-15：部分手写字体的 U+2212 无墨迹；使用实际手写连字符保住减法语义。
+            '−' => {
+                out.push('-');
+                spans.push(span);
+            }
+            '\u{212b}' | '\u{00c5}' => {
+                out.push_str("A\u{030a}");
+                spans.push(span);
+                spans.push(span);
+            }
+            '\u{00e5}' => {
+                out.push_str("a\u{030a}");
+                spans.push(span);
+                spans.push(span);
+            }
+            _ => {
+                out.push(c);
+                spans.push(span);
+            }
+        }
+    }
+    debug_assert_eq!(out.chars().count(), spans.len());
+    (out, spans)
+}
+
+pub(crate) fn parse_node_utf16_ranges(
+    text: &str,
+    english_spacing: bool,
+    preserve_indent: bool,
+    label_syntax: circuit::LabelSyntax,
+    syntax: InlineSyntax,
+) -> Option<Vec<[u32; 2]>> {
+    if english_spacing || literal::spans(text).next().is_some() {
+        return None;
+    }
+    let (norm, char_spans) = normalize_with_utf16_spans(text, preserve_indent);
+    if !crate::inline_document::image_payloads_legacy(&norm).is_empty() {
+        return None;
+    }
+    let env_spans = circuit::environment_spans(&norm);
+    if env_spans.is_empty() {
+        let (nodes, out_spans) = parse_document_spanned(&norm, Some(&char_spans), syntax);
+        debug_assert_eq!(nodes.len(), out_spans.len());
+        return Some(out_spans);
+    }
+    let byte_to_char = |target: usize| norm[..target].chars().count();
+    let mut out_spans = Vec::new();
+    let mut previous = 0usize;
+    for (start, end) in env_spans {
+        let prev_c = byte_to_char(previous);
+        let start_c = byte_to_char(start);
+        let end_c = byte_to_char(end);
+        out_spans.extend(
+            parse_document_spanned(
+                &norm[previous..start],
+                Some(&char_spans[prev_c..start_c]),
+                syntax,
+            )
+            .1,
+        );
+        if circuit::parse_with_label_syntax(&norm[start..end], label_syntax).is_some() {
+            if start_c < end_c {
+                out_spans.push([char_spans[start_c][0], char_spans[end_c - 1][1]]);
+            }
+        } else {
+            out_spans.extend_from_slice(&char_spans[start_c..end_c]);
+        }
+        previous = end;
+    }
+    let prev_c = byte_to_char(previous);
+    out_spans
+        .extend(parse_document_spanned(&norm[previous..], Some(&char_spans[prev_c..]), syntax).1);
+    Some(out_spans)
 }
 
 pub fn normalize(text: &str, english_spacing: bool) -> String {
@@ -585,9 +705,23 @@ pub(crate) fn parse_with_circuit_labels(
     nodes
 }
 fn parse_document(text: &str, syntax: InlineSyntax) -> Vec<Node> {
+    parse_document_spanned(text, None, syntax).0
+}
+
+fn parse_document_spanned(
+    text: &str,
+    char_spans: Option<&[[u32; 2]]>,
+    syntax: InlineSyntax,
+) -> (Vec<Node>, Vec<[u32; 2]>) {
     let mut out = Vec::new();
+    let mut out_spans = Vec::new();
     let mut fenced: Option<(char, usize)> = None;
+    let mut char_offset = 0usize;
     for (i, line) in text.split('\n').enumerate() {
+        let line_len = line.chars().count();
+        let line_spans = char_spans.map(|all| &all[char_offset..char_offset + line_len]);
+        let prev_nl = char_spans.filter(|_| i > 0).map(|all| all[char_offset - 1]);
+        char_offset += line_len + 1;
         let trimmed = line.trim();
         // 2026-10-15：代码围栏内保留字面内容，数学启发式不能改写示例源码。
         let fence = trimmed
@@ -599,8 +733,14 @@ fn parse_document(text: &str, syntax: InlineSyntax) -> Vec<Node> {
         if fenced.is_some() || fence.is_some() {
             if i > 0 {
                 out.push(Node::Newline);
+                if let Some(sp) = prev_nl {
+                    out_spans.push(sp);
+                }
             }
             out.extend(line.chars().map(Node::Char));
+            if let Some(ls) = line_spans {
+                out_spans.extend_from_slice(ls);
+            }
             if let Some(open) = fenced {
                 if fence.is_some_and(|close| close.0 == open.0 && close.1 >= open.1) {
                     fenced = None;
@@ -613,22 +753,41 @@ fn parse_document(text: &str, syntax: InlineSyntax) -> Vec<Node> {
         if trimmed.len() >= 3 && trimmed.bytes().all(|b| b == b'-') {
             if !out.is_empty() && matches!(out.last(), Some(Node::Newline)) {
                 out.pop();
+                if char_spans.is_some() {
+                    out_spans.pop();
+                }
             }
             out.push(Node::Break);
+            if let Some(ls) = line_spans {
+                out_spans.push([ls[0][0], ls[ls.len() - 1][1]]);
+            }
             continue;
         }
         if i > 0 && !matches!(out.last(), Some(Node::Break)) {
             out.push(Node::Newline);
+            if let Some(sp) = prev_nl {
+                out_spans.push(sp);
+            }
         }
         if let Some(rest) = line.trim_start().strip_prefix(">>>") {
+            let stripped = rest.strip_prefix([' ', '\t']).unwrap_or(rest);
+            let prefix_chars = line_len - stripped.chars().count();
             out.push(Node::RightAlign);
-            out.extend(parse_inline(
-                rest.strip_prefix([' ', '\t']).unwrap_or(rest),
+            if let Some(ls) = line_spans {
+                out_spans.push([ls[0][0], ls[prefix_chars - 1][1]]);
+            }
+            let (child_nodes, child_spans) = parse_inline_spanned(
+                stripped,
+                line_spans.map(|ls| &ls[prefix_chars..]),
                 0,
                 syntax,
-            ));
+            );
+            out.extend(child_nodes);
+            out_spans.extend(child_spans);
         } else {
-            out.extend(parse_inline(line, 0, syntax));
+            let (child_nodes, child_spans) = parse_inline_spanned(line, line_spans, 0, syntax);
+            out.extend(child_nodes);
+            out_spans.extend(child_spans);
         }
     }
     // 边界分页标记不产生空白页。
@@ -637,10 +796,24 @@ fn parse_document(text: &str, syntax: InlineSyntax) -> Vec<Node> {
         .position(|n| !matches!(n, Node::Break))
         .unwrap_or(out.len());
     out.drain(..first);
+    if char_spans.is_some() {
+        out_spans.drain(..first);
+    }
     while matches!(out.last(), Some(Node::Break)) {
         out.pop();
+        if char_spans.is_some() {
+            out_spans.pop();
+        }
     }
-    out
+    debug_assert_eq!(
+        out.len(),
+        if char_spans.is_some() {
+            out_spans.len()
+        } else {
+            out.len()
+        }
+    );
+    (out, out_spans)
 }
 // 2026-10-12：预计算各类括号配对，未闭合输入也只扫描一次。
 fn bracket_matches(cs: &[char]) -> Vec<Option<usize>> {
@@ -818,9 +991,22 @@ fn slash_possible_starts(cs: &[char], pairs: &[Option<usize>]) -> Vec<bool> {
     possible
 }
 fn parse_inline(s: &str, depth: usize, syntax: InlineSyntax) -> Vec<Node> {
+    parse_inline_spanned(s, None, depth, syntax).0
+}
+
+fn parse_inline_spanned(
+    s: &str,
+    spans: Option<&[[u32; 2]]>,
+    depth: usize,
+    syntax: InlineSyntax,
+) -> (Vec<Node>, Vec<[u32; 2]>) {
+    if s.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
     let cs: Vec<_> = s.chars().collect();
     if depth > 24 {
-        return cs.into_iter().map(Node::Char).collect();
+        let out_spans = spans.map(<[_]>::to_vec).unwrap_or_default();
+        return (cs.into_iter().map(Node::Char).collect(), out_spans);
     }
     let pairs = bracket_matches(&cs);
     let slash_possible = (syntax.slash_scripts == SlashScripts::Symmetric)
@@ -840,12 +1026,21 @@ fn parse_inline(s: &str, depth: usize, syntax: InlineSyntax) -> Vec<Node> {
         };
     }
     let mut out = Vec::new();
+    let mut out_spans = Vec::new();
+    let push_span = |out_spans: &mut Vec<[u32; 2]>, start: usize, end: usize| {
+        if let Some(all) = spans {
+            out_spans.push([all[start][0], all[end - 1][1]]);
+        }
+    };
     let mut stagger_next_script = false;
     let mut i = 0;
     while i < cs.len() {
         let staggered = std::mem::take(&mut stagger_next_script);
         if let Some(end) = protected_end(&cs, &pairs, i) {
             out.extend(cs[i..end].iter().copied().map(Node::Char));
+            if let Some(all) = spans {
+                out_spans.extend_from_slice(&all[i..end]);
+            }
             i = end;
             continue;
         }
@@ -858,14 +1053,21 @@ fn parse_inline(s: &str, depth: usize, syntax: InlineSyntax) -> Vec<Node> {
                 };
                 if let Some(node) = node {
                     out.push(node);
+                    push_span(&mut out_spans, i, end + 1);
                 } else {
                     out.extend(cs[i..=end].iter().copied().map(Node::Char));
+                    if let Some(all) = spans {
+                        out_spans.extend_from_slice(&all[i..=end]);
+                    }
                 }
                 i = end + 1;
                 continue;
             }
             if structured::header_with_syntax(&cs[i + 1..], syntax.cancel).is_some() {
                 out.extend(cs[i..].iter().copied().map(Node::Char));
+                if let Some(all) = spans {
+                    out_spans.extend_from_slice(&all[i..]);
+                }
                 break;
             }
         }
@@ -885,17 +1087,20 @@ fn parse_inline(s: &str, depth: usize, syntax: InlineSyntax) -> Vec<Node> {
                     alt: cs[i + 2..end].iter().collect(),
                     data,
                 });
+                push_span(&mut out_spans, i, close + 1);
                 i = close + 1;
                 continue;
             }
         }
         if let Some((radical, end)) = math::radical(&cs, &pairs, i, depth, syntax) {
             out.push(radical);
+            push_span(&mut out_spans, i, end);
             i = end;
             continue;
         }
         if let Some(fraction) = math::vulgar_fraction(cs[i]) {
             out.push(fraction);
+            push_span(&mut out_spans, i, i + 1);
             i += 1;
             continue;
         }
@@ -907,6 +1112,7 @@ fn parse_inline(s: &str, depth: usize, syntax: InlineSyntax) -> Vec<Node> {
                 && let Some((fraction, next)) = math::slash_fraction(&cs, &pairs, i, depth, syntax)
             {
                 out.push(fraction);
+                push_span(&mut out_spans, i, next);
                 i = next;
                 continue;
             }
@@ -914,13 +1120,22 @@ fn parse_inline(s: &str, depth: usize, syntax: InlineSyntax) -> Vec<Node> {
                 nodes(&cs[i + 1..end], depth, syntax),
                 cs[end + 1],
             ));
+            push_span(&mut out_spans, i, end + 2);
             i = end + 2;
             continue;
         }
         if accent(cs[i])
             && let Some(base) = out.pop()
         {
+            let base_span = if spans.is_some() {
+                out_spans.pop()
+            } else {
+                None
+            };
             out.push(Node::Accent(vec![base], cs[i]));
+            if let (Some(all), Some(bs)) = (spans, base_span) {
+                out_spans.push([bs[0], all[i][1]]);
+            }
             i += 1;
             continue;
         }
@@ -962,6 +1177,11 @@ fn parse_inline(s: &str, depth: usize, syntax: InlineSyntax) -> Vec<Node> {
                 let slot = if upper { sup } else { sub };
                 if slot.is_empty() {
                     *slot = part;
+                    if let Some(all) = spans
+                        && let Some(last) = out_spans.last_mut()
+                    {
+                        last[1] = all[end - 1][1];
+                    }
                     i = end;
                     continue;
                 }
@@ -977,6 +1197,7 @@ fn parse_inline(s: &str, depth: usize, syntax: InlineSyntax) -> Vec<Node> {
                     lower: part,
                 }
             });
+            push_span(&mut out_spans, i, end);
             i = end;
             continue;
         }
@@ -984,11 +1205,14 @@ fn parse_inline(s: &str, depth: usize, syntax: InlineSyntax) -> Vec<Node> {
             && let Some((fraction, end)) = math::slash_fraction(&cs, &pairs, i, depth, syntax)
         {
             out.push(fraction);
+            push_span(&mut out_spans, i, end);
             i = end;
             continue;
         }
         out.push(Node::Char(cs[i]));
+        push_span(&mut out_spans, i, i + 1);
         i += 1;
     }
-    out
+    debug_assert!(spans.is_none() || out.len() == out_spans.len());
+    (out, out_spans)
 }

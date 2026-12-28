@@ -69,6 +69,8 @@ pub struct GlyphBounds {
     pub is_text: bool,
     #[serde(skip)]
     pub is_native_diagram: bool,
+    #[serde(skip)]
+    pub node_count: u32,
     pub illustration: Option<u32>,
     pub id: u32,
     pub bounds: [i32; 4],
@@ -96,6 +98,7 @@ pub fn inspect_page(
                     .map(|t| GlyphBounds {
                         is_grid_table: t.is_grid_table,
                         id: t.id,
+                        node_count: t.node_count,
                         is_text: t.is_text,
                         is_native_diagram: t.is_native_diagram,
                         illustration: t.illustration,
@@ -117,6 +120,70 @@ pub fn inspect_page(
             )
         })?,
     ))
+}
+
+/// Inspect glyph bounds across pages `1..=max_page` in one layout pass so callers
+/// such as `panache-plot` can apply `\textcolor` spans without re-rendering per page.
+pub fn inspect_pages(
+    request: &crate::RenderRequest,
+    max_page: usize,
+    cancel: &Cancellation,
+) -> Result<(String, Vec<GlyphBounds>)> {
+    if !request.params.fine_edit || !(1..=request.limits.max_pages).contains(&max_page) {
+        return Err(Error::new("invalid_parameter", "Invalid fine edit page"));
+    }
+    let mut all = Vec::new();
+    crate::render::render_pages(request, cancel, max_page, |_, _, ink| {
+        if let Some(crate::render::PageInk::Fine(tiles)) = ink {
+            all.extend(tiles.into_iter().map(|t| GlyphBounds {
+                is_grid_table: t.is_grid_table,
+                id: t.id,
+                node_count: t.node_count,
+                is_text: t.is_text,
+                is_native_diagram: t.is_native_diagram,
+                illustration: t.illustration,
+                bounds: [t.x, t.y, t.mask.width() as i32, t.mask.height() as i32],
+                source_utf16: t.source,
+                baseline: t.baseline,
+            }));
+        }
+        Ok(())
+    })?;
+    Ok((document_key(&request.text, &request.params), all))
+}
+
+/// Map top-level parsed `Node` indices (matching `GlyphBounds::id` for non-illustration tiles)
+/// to UTF-16 ranges in `text`, including across `---` page breaks and structured math nodes.
+///
+/// Unlike `GlyphBounds::source_utf16`, this does not alter client `fine_edit` contracts.
+pub fn node_utf16_ranges(text: &str, p: &Parameters) -> Option<Vec<[u32; 2]>> {
+    use crate::text::circuit::LabelSyntax;
+    let edition = LayoutVersion::for_document(text, p);
+    let fine_layout = edition.math_layout(text, p);
+    let label_syntax = match edition {
+        LayoutVersion::Fine23 => LabelSyntax::Meters,
+        LayoutVersion::Fine24 => LabelSyntax::Ellipse,
+        LayoutVersion::Fine27 => LabelSyntax::Plots,
+        LayoutVersion::Fine28 | LayoutVersion::Fine29 => LabelSyntax::Combined,
+        LayoutVersion::Fine30 | LayoutVersion::Fine31 => LabelSyntax::ExtendedCircuit,
+        _ if fine_layout >= LayoutVersion::Fine11 => LabelSyntax::UprightUnits,
+        _ if fine_layout >= LayoutVersion::Fine8 => LabelSyntax::ExtendedUnits,
+        _ => LabelSyntax::Legacy,
+    };
+    let syntax = crate::text::InlineSyntax {
+        slash_scripts: edition.slash_scripts(),
+        root: edition.root_syntax(),
+        eval: edition.eval_syntax(),
+        binom: edition.binom_syntax(),
+        cancel: edition.cancel_syntax(),
+    };
+    crate::text::parse_node_utf16_ranges(
+        text,
+        p.english_spacing,
+        p.first_line_indent || p.monospaced,
+        label_syntax,
+        syntax,
+    )
 }
 
 impl Adjustments {
@@ -3996,6 +4063,7 @@ pub(crate) struct Tile {
     pub is_native_diagram: bool,
     pub illustration: Option<u32>,
     pub id: u32,
+    pub node_count: u32,
     pub x: i32,
     pub y: i32,
     pub baseline: i32,
@@ -4286,6 +4354,7 @@ mod tests {
         let tile = || Tile {
             native: None,
             id: 1,
+            node_count: 1,
             x: 4,
             y: 4,
             baseline: 6,

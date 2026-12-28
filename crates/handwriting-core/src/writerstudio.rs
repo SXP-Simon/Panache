@@ -18,6 +18,7 @@ mod hpgl;
 pub use hpgl::HpglConfig;
 mod junction;
 mod page;
+pub use page::{paper_presets, resolve_paper_preset};
 mod plotter_json;
 mod route;
 mod svg;
@@ -55,7 +56,7 @@ impl Kind {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Stroke {
     #[serde(skip)]
     kind: Kind,
@@ -84,6 +85,13 @@ impl Project {
         self.blocks.len().max(usize::from(!self.strokes.is_empty()))
     }
 
+    pub fn centerline_strokes(&self) -> usize {
+        self.strokes
+            .iter()
+            .filter(|s| s.kind == Kind::Centerline)
+            .count()
+    }
+
     /// Additional pen-down paths, before any WriterStudio optimization.
     pub fn extra_strokes(&self) -> usize {
         self.strokes
@@ -97,6 +105,26 @@ impl Project {
             .iter()
             .filter(|s| s.kind == Kind::Native)
             .count()
+    }
+
+    pub fn preset_name(&self) -> Option<&'static str> {
+        self.page_meta.as_ref().and_then(|meta| meta.preset_name)
+    }
+
+    /// Distinct pen colors in first-appearance order as `(1-based index, "#rrggbb", strokes)`.
+    pub fn pens(&self) -> Vec<(usize, String, usize)> {
+        let mut out: Vec<([u8; 3], usize)> = Vec::new();
+        for s in &self.strokes {
+            if let Some((_, count)) = out.iter_mut().find(|(c, _)| *c == s.color) {
+                *count += 1;
+            } else {
+                out.push((s.color, 1));
+            }
+        }
+        out.into_iter()
+            .enumerate()
+            .map(|(i, ([r, g, b], count))| (i + 1, format!("#{r:02x}{g:02x}{b:02x}"), count))
+            .collect()
     }
 
     pub fn travel_mm(&self) -> f64 {

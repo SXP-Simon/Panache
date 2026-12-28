@@ -7,9 +7,119 @@
 //! macros) into Panache's native engine notation.
 
 const MAX_DEPTH: usize = 24;
+const COLOR_OPEN: char = '\u{FDD0}';
+const COLOR_SEP: char = '\u{FDD1}';
+const COLOR_CLOSE: char = '\u{FDD2}';
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ColorSpan {
+    pub start_utf16: u32,
+    pub end_utf16: u32,
+    pub rgb: [u8; 3],
+}
+
+pub(super) fn parse_pen_color(spec: &str) -> Option<[u8; 3]> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    match lower.as_str() {
+        "black" => return Some([31, 36, 48]),
+        "red" => return Some([200, 35, 45]),
+        "blue" => return Some([29, 95, 167]),
+        "green" => return Some([30, 130, 76]),
+        "orange" => return Some([211, 84, 0]),
+        "purple" => return Some([125, 60, 152]),
+        "brown" => return Some([121, 85, 72]),
+        "gray" | "grey" => return Some([110, 118, 129]),
+        _ => {}
+    }
+    let hex = lower.strip_prefix('#').unwrap_or(&lower);
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    match hex.len() {
+        3 => {
+            let expand = |i: usize| u8::from_str_radix(&hex[i..i + 1], 16).ok().map(|v| v * 17);
+            Some([expand(0)?, expand(1)?, expand(2)?])
+        }
+        6 => Some([
+            u8::from_str_radix(&hex[0..2], 16).ok()?,
+            u8::from_str_radix(&hex[2..4], 16).ok()?,
+            u8::from_str_radix(&hex[4..6], 16).ok()?,
+        ]),
+        _ => None,
+    }
+}
+
+fn wrap_color(out: &mut String, color_raw: &str, body: &str) {
+    if let Some([r, g, b]) = parse_pen_color(color_raw)
+        && !body.is_empty()
+    {
+        out.push(COLOR_OPEN);
+        out.push_str(&format!("{r:02x}{g:02x}{b:02x}"));
+        out.push(COLOR_SEP);
+        out.push_str(body);
+        out.push(COLOR_CLOSE);
+    } else {
+        out.push_str(body);
+    }
+}
+
+fn extract_color_spans(raw: &str) -> (String, Vec<ColorSpan>) {
+    let mut clean = String::with_capacity(raw.len());
+    let mut spans = Vec::new();
+    let mut stack: Vec<(u32, [u8; 3])> = Vec::new();
+    let mut utf16_pos = 0u32;
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            COLOR_OPEN => {
+                let mut hex = String::with_capacity(6);
+                for _ in 0..6 {
+                    if let Some(h) = chars.next() {
+                        hex.push(h);
+                    }
+                }
+                if chars.next() == Some(COLOR_SEP)
+                    && let Some(rgb) = parse_pen_color(&hex)
+                {
+                    stack.push((utf16_pos, rgb));
+                }
+            }
+            COLOR_CLOSE => {
+                if let Some((start_utf16, rgb)) = stack.pop()
+                    && utf16_pos > start_utf16
+                {
+                    spans.push(ColorSpan {
+                        start_utf16,
+                        end_utf16: utf16_pos,
+                        rgb,
+                    });
+                }
+            }
+            COLOR_SEP => {}
+            other => {
+                clean.push(other);
+                utf16_pos = utf16_pos.saturating_add(other.len_utf16() as u32);
+            }
+        }
+    }
+    (clean, spans)
+}
+
+#[allow(dead_code)]
 pub(super) fn prepare(source: &str) -> String {
-    let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
+    prepare_with_colors(source).0
+}
+
+pub(super) fn prepare_with_colors(source: &str) -> (String, Vec<ColorSpan>) {
+    let sanitized: String = source
+        .chars()
+        .filter(|&c| !matches!(c, COLOR_OPEN | COLOR_SEP | COLOR_CLOSE))
+        .collect();
+    let normalized = sanitized.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = normalized.split('\n').collect();
     let mut out = Vec::with_capacity(lines.len());
     let mut i = 0;
@@ -132,7 +242,7 @@ pub(super) fn prepare(source: &str) -> String {
         i += 1;
     }
 
-    out.join("\n")
+    extract_color_spans(&out.join("\n"))
 }
 
 fn fence_marker(trimmed: &str) -> Option<(char, usize)> {
@@ -387,6 +497,54 @@ fn format_gfm_table(rows: &[Vec<String>]) -> String {
     format!("⟦ {} ⟧", parts.join(" ; "))
 }
 
+fn take_braced(chars: &[char], start: usize) -> Option<(String, usize)> {
+    let mut i = start;
+    while i < chars.len() && chars[i].is_whitespace() {
+        i += 1;
+    }
+    if chars.get(i) != Some(&'{') {
+        return None;
+    }
+    i += 1;
+    let body_start = i;
+    let mut depth = 1usize;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' if i + 1 < chars.len() => i += 2,
+            '{' => {
+                depth += 1;
+                i += 1;
+            }
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((chars[body_start..i].iter().collect(), i + 1));
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+fn parse_textcolor_at(chars: &[char], start: usize) -> Option<(String, String, usize)> {
+    const CMD: &[char] = &['\\', 't', 'e', 'x', 't', 'c', 'o', 'l', 'o', 'r'];
+    if chars.len().saturating_sub(start) < CMD.len() || &chars[start..start + CMD.len()] != CMD {
+        return None;
+    }
+    let after_cmd = start + CMD.len();
+    if chars
+        .get(after_cmd)
+        .is_some_and(|c| c.is_ascii_alphabetic())
+    {
+        return None;
+    }
+    let (color, mid) = take_braced(chars, after_cmd)?;
+    let (body, end) = take_braced(chars, mid)?;
+    Some((color, body, end))
+}
+
 fn prepare_inline(line: &str) -> String {
     let chars: Vec<char> = line.chars().collect();
     let struct_pairs = pair_delims(&chars, '⟦', '⟧', true);
@@ -444,6 +602,16 @@ fn prepare_inline(line: &str) -> String {
         if chars[i] == '\\' && chars.get(i + 1) == Some(&'$') {
             out.push('$');
             i += 2;
+            continue;
+        }
+
+        // Inline `\textcolor{<color>}{<body>}` multi-pen markup.
+        if chars[i] == '\\'
+            && let Some((color_raw, body_raw, after)) = parse_textcolor_at(&chars, i)
+        {
+            let body = prepare_inline(&body_raw);
+            wrap_color(&mut out, &color_raw, &body);
+            i = after;
             continue;
         }
 
@@ -886,6 +1054,16 @@ fn convert_math(tex: &str, depth: usize) -> String {
             }
 
             // Text / upright font wrappers.
+            if cmd == "textcolor" {
+                let (color_raw, mid) =
+                    take_math_arg(&chars, &brace_pairs, &square_pairs, i, depth + 1);
+                let (body_raw, after) =
+                    take_math_arg(&chars, &brace_pairs, &square_pairs, mid, depth + 1);
+                let inner = convert_math(&body_raw, depth + 1);
+                wrap_color(&mut out, &color_raw, &inner);
+                i = after;
+                continue;
+            }
             if matches!(
                 cmd.as_str(),
                 "text" | "mathrm" | "mathbf" | "mathit" | "operatorname" | "mathsf" | "mathtt"

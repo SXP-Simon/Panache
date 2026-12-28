@@ -40,6 +40,11 @@ enum OutputFormat {
 #[derive(Debug)]
 struct Cli {
     help: bool,
+    version: bool,
+    list_papers: bool,
+    inspect: bool,
+    pen_layers: bool,
+    paper: Option<String>,
     input: Option<PathBuf>,
     output: Option<PathBuf>,
     output_set: bool,
@@ -51,6 +56,7 @@ struct Cli {
     hand_drawn_tables: bool,
     format: OutputFormat,
     width_mm: f64,
+    width_set: bool,
     height_mm: Option<f64>,
     pen_mm: f64,
     layout: LayoutStyle,
@@ -73,6 +79,20 @@ struct Cli {
     two_point_align: Option<TwoPointAlign>,
     servo_lift: bool,
     servo_dialect: ServoDialect,
+    servo_dialect_set: bool,
+    pen_up: Option<f64>,
+    pen_down: Option<f64>,
+    z_feed: Option<f64>,
+    z_pressure_mm: Option<f64>,
+    taper_mm: Option<f64>,
+    servo_dwell_ms: Option<u16>,
+    servo_pin: Option<u8>,
+    draw_feed: Option<f64>,
+    travel_feed: Option<f64>,
+    accel: Option<f64>,
+    no_corner_slowdown: bool,
+    no_pen_carousel: bool,
+    ink_color: Option<[u8; 3]>,
     merge_gap_mm: f64,
     dot_dwell_ms: u16,
     pause_on_color: bool,
@@ -85,6 +105,11 @@ impl Default for Cli {
     fn default() -> Self {
         Self {
             help: false,
+            version: false,
+            list_papers: false,
+            inspect: false,
+            pen_layers: false,
+            paper: None,
             input: None,
             output: None,
             output_set: false,
@@ -96,6 +121,7 @@ impl Default for Cli {
             hand_drawn_tables: false,
             format: OutputFormat::Json,
             width_mm: 148.0,
+            width_set: false,
             height_mm: None,
             pen_mm: 0.35,
             layout: LayoutStyle::Homework,
@@ -118,6 +144,20 @@ impl Default for Cli {
             two_point_align: None,
             servo_lift: false,
             servo_dialect: ServoDialect::GrblM3,
+            servo_dialect_set: false,
+            pen_up: None,
+            pen_down: None,
+            z_feed: None,
+            z_pressure_mm: None,
+            taper_mm: None,
+            servo_dwell_ms: None,
+            servo_pin: None,
+            draw_feed: None,
+            travel_feed: None,
+            accel: None,
+            no_corner_slowdown: false,
+            no_pen_carousel: false,
+            ink_color: None,
             merge_gap_mm: 0.0,
             dot_dwell_ms: 0,
             pause_on_color: false,
@@ -137,9 +177,13 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
 
 输入与输出:
   -h, --help                         显示本帮助并退出
+  -V, --version                      显示版本并退出
+  --list-papers                      列出支持的纸张预设（均支持 -landscape 横向）并退出
   -i, --input <path|->               输入 Markdown/LaTeX/.docx/.pdf 文件（默认 -，读取 stdin）
   -o, --output <path|->              输出路径（默认 -，写入 stdout，无杂讯日志）
   --out-dir <dir>                    单次排版批量导出全部页面到目录（含 manifest.json；不可与 -o / --page 联用）
+  --pen-layers                       配合 --out-dir（仅 gcode/hpgl/svg）按笔色拆分为独立单笔文件
+  --inspect                          仅输出不含顶点的轻量 JSON 预检摘要（页数、笔色、行程、包围盒、耗时与靶标）
   --font <path>                      主字库路径（.ttf/.otf/.svg 单线字体；非标定模式必填）
   --fallback-font <path>             回退字库路径，可重复指定（如为 .svg 单线字挂载中文字库）
   --raw                              跳过 Markdown/LaTeX 预处理，按引擎内部标记或文档提取原文直传
@@ -148,9 +192,11 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
 
 版面与轨迹:
   -f, --format <fmt>                 json | gcode | frame-gcode | frame-pause-gcode | hpgl | svg | wsproj
+  --paper <preset>                   标准纸张预设（如 a4、a5、a5-landscape、letter；显式宽高优先）
   --width-mm <f64>                   纸张物理宽度 mm（默认 148）
   --height-mm <f64>                  纸张物理高度 mm（可选，默认匹配标准竖版如 148→210 A5，否则 width×√2）
   --pen-mm <f64>                     笔尖直径 mm（默认 0.35）
+  --ink-color <color>                默认墨色（#RRGGBB/#RGB 或 black/red/blue/green/orange/purple/brown/gray）
   --layout <standard|homework>       排版样式（默认 homework）
   --font-size <f32>                  基础字号 px（默认 34）
   --line-spacing <f32>               行距 px（可选，默认 round(font_size × 1.85)）
@@ -170,12 +216,24 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --angle-deg <deg>                  G-code/HP-GL 纸张旋转角度（-180..=180）
   --two-point-align <8个数>          两点斜纸刚体对齐：pax,pay,pbx,pby,max,may,mbx,mby
   --lift <z|servo>                   G-code 抬笔机构（默认 z）
-  --servo-dialect <d>                grbl-m3 | laser-m3-m5 | marlin-m280（默认 grbl-m3）
+  --pen-up <f64>                     抬笔高度 mm（z）或整数脉宽/角度（servo，默认 3 / 30）
+  --pen-down <f64>                   落笔高度 mm（z）或整数脉宽/角度（servo，默认 0 / 90，支持反向连杆）
+  --z-feed <f64>                     Z 轴升降进给 mm/min（仅 --lift z，默认 600）
+  --z-pressure-mm <f64>              弹簧笔附加下压行程 mm（仅 --lift z，默认 0）
+  --taper-mm <f64>                   起收笔压感渐入渐出长度 mm（仅 --lift z，默认 0）
+  --servo-dialect <d>                grbl-m3 | laser-m3-m5 | marlin-m280（仅 --lift servo，默认 grbl-m3）
+  --servo-dwell-ms <u16>             舵机抬落笔停顿 ms（仅 --lift servo，默认 120）
+  --servo-pin <u8>                   Marlin M280 P<pin> 引脚号（仅 --lift servo，默认 0）
+  --draw-feed <f64>                  落笔绘制进给 mm/min（默认 1800）
+  --travel-feed <f64>                抬笔空程进给 mm/min（可选）
+  --accel <f64>                      预估耗时加速度 mm/s²（默认 500）
+  --no-corner-slowdown               关闭尖角减速
   --merge-gap-mm <f64>               微间隙接笔阈值 mm（0..=1，默认 0 关闭）
   --dot-dwell-ms <u16>               短点额外驻留 ms（0..=2000，默认 0）
   --pause-on-color                   G-code 多色分组并插入 M0 换笔暂停
   --bed-mm <W,H>                     机床行程前检上限 mm（如 210,297）
   --velocity-cm-s <u8>               HP-GL 笔速 VS 参数（1..=120 cm/s）
+  --no-pen-carousel                  HP-GL 关闭 8 槽笔轮自动换笔，仅输出 SP1;
 
 管道示例:
   panache-plot --calibration --format gcode --stats -o cal.gcode
@@ -252,6 +310,17 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                 cli.help = true;
                 return Ok(cli);
             }
+            "-V" | "--version" => {
+                cli.version = true;
+                return Ok(cli);
+            }
+            "--list-papers" => {
+                cli.list_papers = true;
+                return Ok(cli);
+            }
+            "--inspect" => cli.inspect = true,
+            "--pen-layers" => cli.pen_layers = true,
+            "--paper" => cli.paper = Some(next_value(&mut args, &flag)?),
             "-i" | "--input" => cli.input = parse_path_arg(next_value(&mut args, &flag)?),
             "-o" | "--output" => {
                 cli.output = parse_path_arg(next_value(&mut args, &flag)?);
@@ -269,6 +338,8 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
             "--hand-drawn-tables" => cli.hand_drawn_tables = true,
             "--all-pages" => cli.all_pages = true,
             "--pause-on-color" => cli.pause_on_color = true,
+            "--no-corner-slowdown" => cli.no_corner_slowdown = true,
+            "--no-pen-carousel" => cli.no_pen_carousel = true,
             "--stats" => cli.stats = true,
             "-f" | "--format" => {
                 let v = next_value(&mut args, &flag)?;
@@ -292,6 +363,7 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                 cli.width_mm = v
                     .parse()
                     .map_err(|_| format!("--width-mm 不是有效数字: {v}"))?;
+                cli.width_set = true;
             }
             "--height-mm" => {
                 let v = next_value(&mut args, &flag)?;
@@ -305,6 +377,14 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                 cli.pen_mm = v
                     .parse()
                     .map_err(|_| format!("--pen-mm 不是有效数字: {v}"))?;
+            }
+            "--ink-color" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.ink_color = Some(prep::parse_pen_color(&v).ok_or_else(|| {
+                    format!(
+                        "--ink-color 不是有效笔色: {v}（支持 #RRGGBB/#RGB 或 black/red/blue/green/orange/purple/brown/gray）"
+                    )
+                })?);
             }
             "--layout" => {
                 let v = next_value(&mut args, &flag)?;
@@ -418,6 +498,41 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                     _ => return Err(format!("--lift 仅支持 z 或 servo，收到: {v}")),
                 };
             }
+            "--pen-up" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.pen_up = Some(
+                    v.parse()
+                        .map_err(|_| format!("--pen-up 不是有效数字: {v}"))?,
+                );
+            }
+            "--pen-down" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.pen_down = Some(
+                    v.parse()
+                        .map_err(|_| format!("--pen-down 不是有效数字: {v}"))?,
+                );
+            }
+            "--z-feed" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.z_feed = Some(
+                    v.parse()
+                        .map_err(|_| format!("--z-feed 不是有效数字: {v}"))?,
+                );
+            }
+            "--z-pressure-mm" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.z_pressure_mm = Some(
+                    v.parse()
+                        .map_err(|_| format!("--z-pressure-mm 不是有效数字: {v}"))?,
+                );
+            }
+            "--taper-mm" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.taper_mm = Some(
+                    v.parse()
+                        .map_err(|_| format!("--taper-mm 不是有效数字: {v}"))?,
+                );
+            }
             "--servo-dialect" => {
                 let v = next_value(&mut args, &flag)?;
                 cli.servo_dialect = match v.as_str() {
@@ -430,6 +545,42 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                         ));
                     }
                 };
+                cli.servo_dialect_set = true;
+            }
+            "--servo-dwell-ms" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.servo_dwell_ms = Some(
+                    v.parse()
+                        .map_err(|_| format!("--servo-dwell-ms 不是有效整数: {v}"))?,
+                );
+            }
+            "--servo-pin" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.servo_pin = Some(
+                    v.parse()
+                        .map_err(|_| format!("--servo-pin 不是有效整数: {v}"))?,
+                );
+            }
+            "--draw-feed" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.draw_feed = Some(
+                    v.parse()
+                        .map_err(|_| format!("--draw-feed 不是有效数字: {v}"))?,
+                );
+            }
+            "--travel-feed" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.travel_feed = Some(
+                    v.parse()
+                        .map_err(|_| format!("--travel-feed 不是有效数字: {v}"))?,
+                );
+            }
+            "--accel" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.accel = Some(
+                    v.parse()
+                        .map_err(|_| format!("--accel 不是有效数字: {v}"))?,
+                );
             }
             "--merge-gap-mm" => {
                 let v = next_value(&mut args, &flag)?;
@@ -464,6 +615,17 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
             }
         }
     }
+    if let Some(paper) = cli.paper.clone() {
+        let (_, w, h) = writerstudio::resolve_paper_preset(&paper).ok_or_else(|| {
+            format!("未知纸张预设: {paper}（运行 panache-plot --list-papers 查看可选预设）")
+        })?;
+        if !cli.width_set {
+            cli.width_mm = w;
+        }
+        if cli.height_mm.is_none() {
+            cli.height_mm = Some(h);
+        }
+    }
     validate_cli(&cli)?;
     Ok(cli)
 }
@@ -491,11 +653,12 @@ fn resolve_height_mm(cli: &Cli) -> f64 {
 }
 
 fn build_options(cli: &Cli) -> Options {
-    let selected_page = if cli.all_pages || cli.out_dir.is_some() {
-        None
-    } else {
-        Some(cli.page.unwrap_or(1))
-    };
+    let selected_page =
+        if cli.all_pages || cli.out_dir.is_some() || (cli.inspect && cli.page.is_none()) {
+            None
+        } else {
+            Some(cli.page.unwrap_or(1))
+        };
     Options {
         width_mm: cli.width_mm,
         pen_mm: cli.pen_mm,
@@ -534,7 +697,7 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
         return Err("--line-spacing 不能小于 --font-size".to_owned());
     }
     build_options(cli).validate().map_err(|e| e.message)?;
-    build_gcode_config(cli).validate().map_err(|e| e.message)?;
+    build_gcode_config(cli)?.validate().map_err(|e| e.message)?;
     build_hpgl_config(cli).validate().map_err(|e| e.message)?;
     if let Some(step) = cli.max_segment_mm
         && (!step.is_finite() || !(0.1..=50.0).contains(&step))
@@ -545,6 +708,20 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
         && dir.as_os_str().is_empty()
     {
         return Err("--out-dir 不能为空".to_owned());
+    }
+    if cli.inspect && cli.out_dir.is_some() {
+        return Err("--inspect 与 --out-dir 不能同时使用".to_owned());
+    }
+    if cli.pen_layers {
+        if cli.out_dir.is_none() {
+            return Err("--pen-layers 必须配合 --out-dir <dir> 使用".to_owned());
+        }
+        if !matches!(
+            cli.format,
+            OutputFormat::Gcode | OutputFormat::Hpgl | OutputFormat::Svg
+        ) {
+            return Err("--pen-layers 仅支持 gcode、hpgl 或 svg 格式".to_owned());
+        }
     }
     if cli.out_dir.is_some() && cli.output_set {
         return Err("--out-dir 与 -o/--output 不能同时使用".to_owned());
@@ -563,7 +740,7 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
             | OutputFormat::FramePauseGcode
             | OutputFormat::Hpgl
     );
-    if cli.all_pages && cli.out_dir.is_none() && single_page_format {
+    if cli.all_pages && cli.out_dir.is_none() && !cli.inspect && single_page_format {
         return Err(
             "单页格式（svg / gcode / frame-gcode / frame-pause-gcode / hpgl）不支持 --all-pages，请改用 --page <N>、--out-dir <dir> 或切换为 json / wsproj"
                 .to_owned(),
@@ -577,6 +754,7 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
             | OutputFormat::Hpgl
     );
     if !machine_format
+        && !cli.inspect
         && (cli.origin_set || cli.offset_set || cli.angle_set || cli.two_point_align.is_some())
     {
         return Err(
@@ -658,7 +836,10 @@ fn read_text(path: Option<&Path>) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|e| format!("输入内容不是有效的 UTF-8 文本: {e}"))
 }
 
-fn load_manuscript_text(cli: &Cli, limits: &Limits) -> Result<String, (u8, String)> {
+fn load_manuscript(
+    cli: &Cli,
+    limits: &Limits,
+) -> Result<(String, Vec<prep::ColorSpan>), (u8, String)> {
     if let Some(path) = cli.input.as_deref()
         && is_document_path(path)
     {
@@ -688,13 +869,17 @@ fn load_manuscript_text(cli: &Cli, limits: &Limits) -> Result<String, (u8, Strin
             let _ = writeln!(io::stderr(), "document_warning={warn}");
         }
         return Ok(if cli.raw {
-            extracted.text
+            (extracted.text, Vec::new())
         } else {
-            prep::prepare(&extracted.text)
+            prep::prepare_with_colors(&extracted.text)
         });
     }
     let raw = read_text(cli.input.as_deref()).map_err(|e| (1, e))?;
-    Ok(if cli.raw { raw } else { prep::prepare(&raw) })
+    Ok(if cli.raw {
+        (raw, Vec::new())
+    } else {
+        prep::prepare_with_colors(&raw)
+    })
 }
 
 fn write_output_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -787,19 +972,45 @@ fn fiducial_stats_suffix(
     )
 }
 
-fn build_gcode_config(cli: &Cli) -> GcodeConfig {
+fn parse_servo_u16(val: Option<f64>, default: u16, flag: &str) -> Result<u16, String> {
+    let Some(v) = val else {
+        return Ok(default);
+    };
+    if !v.is_finite() || v.fract() != 0.0 || !(0.0..=10_000.0).contains(&v) {
+        return Err(format!(
+            "舵机模式下 {flag} 须为 0 到 10000 之间的整数，实际收到: {v}"
+        ));
+    }
+    Ok(v as u16)
+}
+
+fn build_gcode_config(cli: &Cli) -> Result<GcodeConfig, String> {
     let lift = if cli.servo_lift {
+        if cli.z_feed.is_some() || cli.z_pressure_mm.is_some() || cli.taper_mm.is_some() {
+            return Err("--z-feed / --z-pressure-mm / --taper-mm 仅适用于 --lift z".to_owned());
+        }
         PenLift::Servo {
-            pen_up_pwm: 30,
-            pen_down_pwm: 90,
-            dwell_ms: 120,
+            pen_up_pwm: parse_servo_u16(cli.pen_up, 30, "--pen-up")?,
+            pen_down_pwm: parse_servo_u16(cli.pen_down, 90, "--pen-down")?,
+            dwell_ms: cli.servo_dwell_ms.unwrap_or(120),
             dialect: cli.servo_dialect,
-            servo_pin: 0,
+            servo_pin: cli.servo_pin.unwrap_or(0),
         }
     } else {
-        PenLift::default()
+        if cli.servo_dwell_ms.is_some() || cli.servo_pin.is_some() || cli.servo_dialect_set {
+            return Err(
+                "--servo-dialect / --servo-dwell-ms / --servo-pin 仅适用于 --lift servo".to_owned(),
+            );
+        }
+        PenLift::ZAxis {
+            pen_up_mm: cli.pen_up.unwrap_or(3.0),
+            pen_down_mm: cli.pen_down.unwrap_or(0.0),
+            z_feed_mm_min: cli.z_feed.unwrap_or(600.0),
+            z_pressure_mm: cli.z_pressure_mm.unwrap_or(0.0),
+            taper_mm: cli.taper_mm.unwrap_or(0.0),
+        }
     };
-    GcodeConfig {
+    Ok(GcodeConfig {
         lift,
         origin: cli.origin,
         offset_mm: cli.offset_mm,
@@ -815,11 +1026,14 @@ fn build_gcode_config(cli: &Cli) -> GcodeConfig {
         } else {
             MultiPenMode::SinglePen
         },
+        draw_feed_mm_min: cli.draw_feed.unwrap_or(1800.0),
+        travel_feed_mm_min: cli.travel_feed,
+        accel_mm_s2: cli.accel.unwrap_or(500.0),
+        corner_slowdown: !cli.no_corner_slowdown,
         bed_mm: cli.bed_mm,
         dot_dwell_ms: cli.dot_dwell_ms,
         merge_gap_mm: cli.merge_gap_mm,
-        ..GcodeConfig::default()
-    }
+    })
 }
 
 fn build_hpgl_config(cli: &Cli) -> HpglConfig {
@@ -831,7 +1045,7 @@ fn build_hpgl_config(cli: &Cli) -> HpglConfig {
         velocity_cm_s: cli.velocity_cm_s,
         bed_mm: cli.bed_mm,
         merge_gap_mm: cli.merge_gap_mm,
-        ..HpglConfig::default()
+        pen_carousel: !cli.no_pen_carousel,
     }
 }
 
@@ -844,10 +1058,233 @@ fn map_core_error(err: handwriting_core::Error) -> (u8, String) {
     (code, err.to_string())
 }
 
+fn apply_color_spans(
+    request: &mut RenderRequest,
+    options: &Options,
+    color_spans: &[prep::ColorSpan],
+    cancel: &Cancellation,
+) -> Result<(), (u8, String)> {
+    if color_spans.is_empty() {
+        return Ok(());
+    }
+    let default_rgb = [
+        request.params.fill[0],
+        request.params.fill[1],
+        request.params.fill[2],
+    ];
+    request.params.fine_edit = true;
+    request.params.ink_layers = true;
+    let max_inspect_page = options.page.unwrap_or(request.limits.max_pages);
+    let (key, bounds) =
+        handwriting_core::fine_edit::inspect_pages(request, max_inspect_page, cancel)
+            .map_err(map_core_error)?;
+    let node_ranges =
+        handwriting_core::fine_edit::node_utf16_ranges(&request.text, &request.params);
+    let mut glyphs = Vec::new();
+    for g in bounds {
+        if g.illustration.is_some() {
+            continue;
+        }
+        let Some([gs, ge]) = g.source_utf16.or_else(|| {
+            let ranges = node_ranges.as_ref()?;
+            let start = g.id as usize;
+            let end = start.saturating_add(g.node_count.max(1) as usize);
+            let slice = ranges.get(start..end)?;
+            Some([slice.first()?[0], slice.last()?[1]])
+        }) else {
+            continue;
+        };
+        if gs >= ge {
+            continue;
+        }
+        let best = color_spans
+            .iter()
+            .filter(|s| gs < s.end_utf16 && s.start_utf16 < ge)
+            .max_by_key(|s| {
+                let overlap = ge.min(s.end_utf16) - gs.max(s.start_utf16);
+                (overlap, std::cmp::Reverse(s.end_utf16 - s.start_utf16))
+            });
+        if let Some(span) = best
+            && span.rgb != default_rgb
+        {
+            glyphs.push(handwriting_core::fine_edit::Adjustment {
+                id: g.id,
+                dx: 0,
+                dy: 0,
+                scale: 100,
+                angle: 0,
+                opacity: 100,
+                opacity_ramp: None,
+                color: Some(span.rgb),
+                thickness: 0,
+                softness: 0,
+                warp: None,
+            });
+        }
+    }
+    if glyphs.len() > 10_000 {
+        return Err((2, "单稿着色字元超过 10000 上限，请拆分章节导出".to_owned()));
+    }
+    if glyphs.is_empty() {
+        request.params.fine_edit = false;
+    } else {
+        request.params.fine_edits = Some(handwriting_core::fine_edit::Adjustments { key, glyphs });
+    }
+    Ok(())
+}
+
+fn build_inspect_payload(
+    cli: &Cli,
+    height_mm: f64,
+    book: &writerstudio::Book,
+    gcode_cfg: &GcodeConfig,
+    cal_spec: Option<CalibrationSpec>,
+) -> serde_json::Value {
+    let round4 = |v: f64| (v * 10000.0).round() / 10000.0;
+    let round1 = |v: f64| (v * 10.0).round() / 10.0;
+    let machine_format = matches!(
+        cli.format,
+        OutputFormat::Gcode
+            | OutputFormat::FrameGcode
+            | OutputFormat::FramePauseGcode
+            | OutputFormat::Hpgl
+    );
+    let default_gcode = GcodeConfig::default();
+    let est_cfg = if machine_format {
+        gcode_cfg
+    } else {
+        &default_gcode
+    };
+    let pages = book.pages();
+    let mut agg_pens: Vec<(String, usize)> = Vec::new();
+    let mut total_strokes = 0usize;
+    let mut total_native = 0usize;
+    let mut total_centerline = 0usize;
+    let mut total_extra = 0usize;
+    let mut total_down = 0.0f64;
+    let mut total_air = 0.0f64;
+    let mut total_est = 0.0f64;
+    let mut page_rows = Vec::with_capacity(pages.len());
+
+    for (idx, p) in pages.iter().enumerate() {
+        let [pen_down_mm, air_travel_mm] = if machine_format {
+            p.effective_travel_mm(gcode_cfg)
+        } else {
+            [p.travel_mm(), p.air_travel_mm()]
+        };
+        let est_s = p.estimate_duration_seconds(est_cfg);
+        let strokes = p.stroke_count();
+        let native = p.native_strokes();
+        let centerline = p.centerline_strokes();
+        let extra = p.extra_strokes();
+        total_strokes += strokes;
+        total_native += native;
+        total_centerline += centerline;
+        total_extra += extra;
+        total_down += pen_down_mm;
+        total_air += air_travel_mm;
+        total_est += est_s;
+        let page_pens: Vec<serde_json::Value> = p
+            .pens()
+            .into_iter()
+            .map(|(index, color, count)| {
+                if let Some((_, agg)) = agg_pens.iter_mut().find(|(c, _)| c == &color) {
+                    *agg += count;
+                } else {
+                    agg_pens.push((color.clone(), count));
+                }
+                serde_json::json!({
+                    "index": index,
+                    "color": color,
+                    "strokes": count,
+                })
+            })
+            .collect();
+        page_rows.push(serde_json::json!({
+            "page": cli.page.unwrap_or(idx + 1),
+            "width_mm": round4(p.width_mm),
+            "height_mm": round4(p.height_mm),
+            "preset_name": p.preset_name(),
+            "strokes": strokes,
+            "native_strokes": native,
+            "centerline_strokes": centerline,
+            "extra_strokes": extra,
+            "pen_down_mm": round4(pen_down_mm),
+            "air_travel_mm": round4(air_travel_mm),
+            "ink_bbox_mm": p.ink_bbox_top_left_mm().unwrap_or([0.0; 4]),
+            "estimated_seconds": round1(est_s),
+            "pens": page_pens,
+        }));
+    }
+    let pens_json: Vec<serde_json::Value> = agg_pens
+        .into_iter()
+        .enumerate()
+        .map(|(i, (color, strokes))| {
+            serde_json::json!({
+                "index": i + 1,
+                "color": color,
+                "strokes": strokes,
+            })
+        })
+        .collect();
+    let mut payload = serde_json::json!({
+        "format": "panache-plot-inspect",
+        "version": 1,
+        "width_mm": round4(cli.width_mm),
+        "height_mm": round4(height_mm),
+        "pen_mm": round4(cli.pen_mm),
+        "page_count": pages.len(),
+        "selected_page": cli.page,
+        "pens": pens_json,
+        "totals": {
+            "strokes": total_strokes,
+            "native_strokes": total_native,
+            "centerline_strokes": total_centerline,
+            "extra_strokes": total_extra,
+            "pen_down_mm": round4(total_down),
+            "air_travel_mm": round4(total_air),
+            "estimated_seconds": round1(total_est),
+        },
+        "pages": page_rows,
+    });
+    if let Some(spec) = cal_spec {
+        let [ta, tb] = [
+            spec.fiducials_top_left_mm().0,
+            spec.fiducials_top_left_mm().1,
+        ];
+        let [ba, bb] = [
+            spec.fiducials_bottom_left_mm().0,
+            spec.fiducials_bottom_left_mm().1,
+        ];
+        payload["fiducials_mm"] = serde_json::json!({
+            "top_left": { "a": ta, "b": tb },
+            "bottom_left": { "a": ba, "b": bb },
+        });
+    }
+    payload
+}
+
+fn write_bytes_to_output(cli: &Cli, bytes: &[u8]) -> Result<(), (u8, String)> {
+    match &cli.output {
+        Some(path) => write_output_atomic(path, bytes).map_err(|e| (1, e)),
+        None => {
+            let stdout = io::stdout();
+            let mut handle = stdout.lock();
+            if let Err(err) = handle.write_all(bytes).and_then(|_| handle.flush()) {
+                if err.kind() == io::ErrorKind::BrokenPipe {
+                    return Ok(());
+                }
+                return Err((1, format!("写入 stdout 失败: {err}")));
+            }
+            Ok(())
+        }
+    }
+}
+
 fn run(cli: &Cli) -> Result<(), (u8, String)> {
     let cancel = Cancellation::default();
     let height_mm = resolve_height_mm(cli);
-    let gcode_cfg = build_gcode_config(cli);
+    let gcode_cfg = build_gcode_config(cli).map_err(|e| (2, e))?;
     let hpgl_cfg = build_hpgl_config(cli);
     let cal_spec = cli.calibration.then_some(CalibrationSpec {
         width_mm: cli.width_mm,
@@ -858,7 +1295,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         writerstudio::calibration_book(spec).map_err(|e| (2, e.to_string()))?
     } else {
         let limits = Limits::default();
-        let text = load_manuscript_text(cli, &limits)?;
+        let (text, color_spans) = load_manuscript(cli, &limits)?;
         handwriting_core::validate_document(&text, &limits).map_err(map_core_error)?;
         let font_path = cli.font.as_deref().unwrap();
         let primary = read_font_file(font_path).map_err(|e| (1, e))?;
@@ -875,7 +1312,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             .line_spacing
             .unwrap_or_else(|| (cli.font_size * 1.85).round());
         let options = build_options(cli);
-        let plotter_format = if cli.out_dir.is_some() {
+        let plotter_format = if cli.out_dir.is_some() || cli.inspect {
             writerstudio::PlotterFormat::Wsproj
         } else {
             match cli.format {
@@ -888,6 +1325,9 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                 OutputFormat::Hpgl => writerstudio::PlotterFormat::Hpgl,
             }
         };
+        let fill = cli
+            .ink_color
+            .map_or(Parameters::default().fill, |[r, g, b]| [r, g, b, 255]);
         let params = Parameters {
             width: Some(canvas_w),
             height: Some(canvas_h),
@@ -900,6 +1340,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             layout_style: cli.layout,
             underlined: cli.ruled,
             hand_drawn_tables: cli.hand_drawn_tables,
+            fill,
             strikethrough_probability: 0.0,
             seed: cli.seed,
             preview: false,
@@ -914,7 +1355,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         params
             .validate(canvas_w, canvas_h, &limits)
             .map_err(map_core_error)?;
-        let request = RenderRequest {
+        let mut request = RenderRequest {
             text,
             params,
             fonts,
@@ -922,8 +1363,36 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             background: None,
             extra_backgrounds: Vec::new(),
         };
+        apply_color_spans(&mut request, &options, &color_spans, &cancel)?;
         writerstudio::generate(&request, options, &cancel, |_| Ok(())).map_err(map_core_error)?
     };
+
+    if cli.inspect {
+        let payload = build_inspect_payload(cli, height_mm, &book, &gcode_cfg, cal_spec);
+        let mut out = serde_json::to_vec_pretty(&payload).map_err(|e| (1, e.to_string()))?;
+        out.push(b'\n');
+        write_bytes_to_output(cli, &out)?;
+        if cli.stats {
+            let pages = book.pages();
+            let strokes: usize = pages.iter().map(|p| p.stroke_count()).sum();
+            let native: usize = pages.iter().map(|p| p.native_strokes()).sum();
+            let est_s: f64 = pages
+                .iter()
+                .map(|p| p.estimate_duration_seconds(&gcode_cfg))
+                .sum();
+            let suffix = fiducial_stats_suffix(cal_spec, cli.format, cli.origin);
+            let _ = writeln!(
+                io::stderr(),
+                "pages={} strokes={} native={} bytes={} est_seconds={:.1}{suffix}",
+                pages.len(),
+                strokes,
+                native,
+                out.len(),
+                est_s
+            );
+        }
+        return Ok(());
+    }
 
     if let Some(out_dir) = &cli.out_dir {
         let format_name = match cli.format {
@@ -989,42 +1458,100 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                     OutputFormat::Hpgl => "hpgl",
                     _ => "gcode",
                 };
+                let layer_gcode_cfg = GcodeConfig {
+                    multi_pen: MultiPenMode::SinglePen,
+                    ..gcode_cfg
+                };
                 for (idx, p) in pages.iter().enumerate() {
-                    let mut buf = Vec::new();
-                    match cli.format {
-                        OutputFormat::Svg => book
-                            .write_svg_with_grouping(idx, cli.svg_grouping, &mut buf, &cancel)
-                            .map_err(|e| (1, e.to_string()))?,
-                        OutputFormat::Hpgl => book
-                            .write_hpgl(idx, &hpgl_cfg, &mut buf, &cancel)
-                            .map_err(|e| (1, e.to_string()))?,
-                        _ => book
-                            .write_gcode(idx, &gcode_cfg, &mut buf, &cancel)
-                            .map_err(|e| (1, e.to_string()))?,
-                    }
-                    let [pen_down_mm, air_travel_mm] = if matches!(
-                        cli.format,
-                        OutputFormat::Gcode
-                            | OutputFormat::FrameGcode
-                            | OutputFormat::FramePauseGcode
-                            | OutputFormat::Hpgl
-                    ) {
-                        p.effective_travel_mm(&gcode_cfg)
+                    if cli.pen_layers {
+                        let layers = book
+                            .split_page_by_pen(idx)
+                            .map_err(|e| (1, e.to_string()))?;
+                        let mut pen_files = Vec::with_capacity(layers.len());
+                        for (pen_idx, hex_color, layer_book) in layers {
+                            let lp = &layer_book.pages()[0];
+                            let mut buf = Vec::new();
+                            match cli.format {
+                                OutputFormat::Svg => layer_book
+                                    .write_svg_with_grouping(0, cli.svg_grouping, &mut buf, &cancel)
+                                    .map_err(|e| (1, e.to_string()))?,
+                                OutputFormat::Hpgl => layer_book
+                                    .write_hpgl(0, &hpgl_cfg, &mut buf, &cancel)
+                                    .map_err(|e| (1, e.to_string()))?,
+                                _ => layer_book
+                                    .write_gcode(0, &layer_gcode_cfg, &mut buf, &cancel)
+                                    .map_err(|e| (1, e.to_string()))?,
+                            }
+                            let [pen_down_mm, air_travel_mm] =
+                                if matches!(cli.format, OutputFormat::Gcode | OutputFormat::Hpgl) {
+                                    lp.effective_travel_mm(&layer_gcode_cfg)
+                                } else {
+                                    [lp.travel_mm(), lp.air_travel_mm()]
+                                };
+                            let layer_est_cfg = if cli.format == OutputFormat::Svg {
+                                &default_gcode
+                            } else {
+                                &layer_gcode_cfg
+                            };
+                            let hex_bare = hex_color.trim_start_matches('#');
+                            let filename =
+                                format!("page-{:03}-pen{pen_idx}-{hex_bare}.{ext}", idx + 1);
+                            total_bytes += buf.len();
+                            staged_files.push((filename.clone(), buf));
+                            pen_files.push(serde_json::json!({
+                                "pen_index": pen_idx,
+                                "color": hex_color,
+                                "file": filename,
+                                "strokes": lp.stroke_count(),
+                                "native_strokes": lp.native_strokes(),
+                                "pen_down_mm": round4(pen_down_mm),
+                                "air_travel_mm": round4(air_travel_mm),
+                                "estimated_seconds": round1(lp.estimate_duration_seconds(layer_est_cfg)),
+                            }));
+                        }
+                        files.push(serde_json::json!({
+                            "page": idx + 1,
+                            "pen_layers": true,
+                            "strokes": p.stroke_count(),
+                            "pen_files": pen_files,
+                        }));
                     } else {
-                        [p.travel_mm(), p.air_travel_mm()]
-                    };
-                    let filename = format!("page-{:03}.{ext}", idx + 1);
-                    total_bytes += buf.len();
-                    staged_files.push((filename.clone(), buf));
-                    files.push(serde_json::json!({
-                        "page": idx + 1,
-                        "file": filename,
-                        "strokes": p.stroke_count(),
-                        "native_strokes": p.native_strokes(),
-                        "pen_down_mm": round4(pen_down_mm),
-                        "air_travel_mm": round4(air_travel_mm),
-                        "estimated_seconds": round1(p.estimate_duration_seconds(est_cfg)),
-                    }));
+                        let mut buf = Vec::new();
+                        match cli.format {
+                            OutputFormat::Svg => book
+                                .write_svg_with_grouping(idx, cli.svg_grouping, &mut buf, &cancel)
+                                .map_err(|e| (1, e.to_string()))?,
+                            OutputFormat::Hpgl => book
+                                .write_hpgl(idx, &hpgl_cfg, &mut buf, &cancel)
+                                .map_err(|e| (1, e.to_string()))?,
+                            _ => book
+                                .write_gcode(idx, &gcode_cfg, &mut buf, &cancel)
+                                .map_err(|e| (1, e.to_string()))?,
+                        }
+                        let [pen_down_mm, air_travel_mm] = if matches!(
+                            cli.format,
+                            OutputFormat::Gcode
+                                | OutputFormat::FrameGcode
+                                | OutputFormat::FramePauseGcode
+                                | OutputFormat::Hpgl
+                        ) {
+                            p.effective_travel_mm(&gcode_cfg)
+                        } else {
+                            [p.travel_mm(), p.air_travel_mm()]
+                        };
+                        let filename = format!("page-{:03}.{ext}", idx + 1);
+                        total_bytes += buf.len();
+                        staged_files.push((filename.clone(), buf));
+                        files.push(serde_json::json!({
+                            "page": idx + 1,
+                            "file": filename,
+                            "strokes": p.stroke_count(),
+                            "native_strokes": p.native_strokes(),
+                            "pen_down_mm": round4(pen_down_mm),
+                            "air_travel_mm": round4(air_travel_mm),
+                            "estimated_seconds": round1(p.estimate_duration_seconds(est_cfg)),
+                        }));
+                    }
                 }
             }
         }
@@ -1034,6 +1561,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             "height_mm": round4(height_mm),
             "pen_mm": round4(cli.pen_mm),
             "pages": pages.len(),
+            "pen_layers": cli.pen_layers,
             "files": files,
         });
         let manifest_bytes =
@@ -1083,19 +1611,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             .map_err(|e| (1, e.to_string()))?,
     }
 
-    match &cli.output {
-        Some(path) => write_output_atomic(path, &out).map_err(|e| (1, e))?,
-        None => {
-            let stdout = io::stdout();
-            let mut handle = stdout.lock();
-            if let Err(err) = handle.write_all(&out).and_then(|_| handle.flush()) {
-                if err.kind() == io::ErrorKind::BrokenPipe {
-                    return Ok(());
-                }
-                return Err((1, format!("写入 stdout 失败: {err}")));
-            }
-        }
-    }
+    write_bytes_to_output(cli, &out)?;
 
     if cli.stats {
         let pages = book.pages();
@@ -1129,6 +1645,16 @@ fn main() -> ExitCode {
     };
     if cli.help {
         print!("{}", usage());
+        return ExitCode::SUCCESS;
+    }
+    if cli.version {
+        println!("panache-plot {}", handwriting_core::app_version());
+        return ExitCode::SUCCESS;
+    }
+    if cli.list_papers {
+        for &(name, w, h) in writerstudio::paper_presets() {
+            println!("{name}\t{w}x{h} mm\t({name}-landscape: {h}x{w} mm)");
+        }
         return ExitCode::SUCCESS;
     }
     match run(&cli) {

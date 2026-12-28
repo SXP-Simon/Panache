@@ -67,6 +67,7 @@ struct LineUnit {
     dy: i32,
     break_after: homework::BreakPriority,
     id: u32,
+    node_count: u32,
     source: Option<[u32; 2]>,
     fine_parts: Option<fine::Parts>,
 }
@@ -1051,6 +1052,7 @@ fn render_planes(
                                 homework::BreakPriority::None
                             },
                             id: (node_index + k) as u32,
+                            node_count: 1,
                             source: source
                                 .as_ref()
                                 .and_then(|positions| positions.get(node_index + k).copied()),
@@ -1089,6 +1091,7 @@ fn render_planes(
                             homework::BreakPriority::None
                         },
                         id: node_index as u32,
+                        node_count: (next_node_index - node_index) as u32,
                         source: source
                             .as_ref()
                             .and_then(|positions| fine::contiguous_range(&positions[node_index..next_node_index])),
@@ -1132,6 +1135,7 @@ mod ruled_tests {
             dy: 0,
             break_after: homework::BreakPriority::None,
             id: 0,
+            node_count: 1,
             source: None,
             fine_parts: None,
         }]

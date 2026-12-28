@@ -92,6 +92,7 @@ pub(super) fn capture(
         let child = LineUnit {
             glyph,
             id: unit.id + index as u32,
+            node_count: 1,
             source: parts.ranges.get(index).copied(),
             fine_parts: None,
             ..unit
@@ -271,6 +272,7 @@ fn capture_one(
         is_text: unit.is_text,
         is_native_diagram: unit.is_native_diagram,
         id: unit.id,
+        node_count: unit.node_count,
         illustration: None,
         x: origin.0 + left as i32 - radius as i32 - pad as i32,
         y: origin.1 + top as i32 - radius as i32 - pad as i32,

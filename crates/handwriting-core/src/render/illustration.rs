@@ -154,6 +154,7 @@ pub(super) fn tiles(
             is_text: false,
             is_native_diagram: false,
             id: part,
+            node_count: 0,
             illustration: Some(id),
             x: x + dx as i32 - PAD as i32,
             y: y + dy as i32 - PAD as i32,

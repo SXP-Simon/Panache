@@ -301,6 +301,76 @@ impl Book {
         &self.pages
     }
 
+    /// Split one page into single-page `Book` layers grouped by distinct pen color
+    /// in first-appearance order, preserving block boundaries, page metadata, and stroke order.
+    pub fn split_page_by_pen(&self, page_index: usize) -> Result<Vec<(usize, String, Self)>> {
+        let page = self
+            .pages
+            .get(page_index)
+            .ok_or_else(|| Error::new("writerstudio_page", "指定的页面不存在，请核对预览页码"))?;
+        let mut colors: Vec<[u8; 3]> = Vec::new();
+        for s in &page.strokes {
+            if !colors.contains(&s.color) {
+                colors.push(s.color);
+            }
+        }
+        let slices: Vec<&[super::Stroke]> = if page.blocks.len() <= 1 {
+            if page.strokes.is_empty() {
+                Vec::new()
+            } else {
+                vec![page.strokes.as_slice()]
+            }
+        } else {
+            let mut offset = 0;
+            let mut out = Vec::with_capacity(page.blocks.len());
+            for &len in &page.blocks {
+                if len == 0 {
+                    continue;
+                }
+                out.push(&page.strokes[offset..offset + len]);
+                offset += len;
+            }
+            out
+        };
+        let mut layers = Vec::with_capacity(colors.len());
+        for (idx, color) in colors.into_iter().enumerate() {
+            let mut strokes = Vec::new();
+            let mut blocks = Vec::new();
+            for slice in &slices {
+                let before = strokes.len();
+                strokes.extend(slice.iter().filter(|s| s.color == color).cloned());
+                let added = strokes.len() - before;
+                if added > 0 {
+                    blocks.push(added);
+                }
+            }
+            if strokes.is_empty() {
+                continue;
+            }
+            let budget = Budget {
+                points: strokes.iter().map(|s| s.pts.len()).sum(),
+                strokes: strokes.len(),
+            };
+            let [r, g, b] = color;
+            layers.push((
+                idx + 1,
+                format!("#{r:02x}{g:02x}{b:02x}"),
+                Self {
+                    options: self.options,
+                    pages: vec![Project {
+                        width_mm: page.width_mm,
+                        height_mm: page.height_mm,
+                        strokes,
+                        blocks,
+                        page_meta: page.page_meta.clone(),
+                    }],
+                    budget,
+                },
+            ));
+        }
+        Ok(layers)
+    }
+
     fn metadata(&self) -> serde_json::Value {
         let options = self.options;
         let stats: Vec<_> = self
