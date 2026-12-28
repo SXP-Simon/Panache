@@ -220,7 +220,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --line-spacing <f32>               行距 px（可选，默认 round(font_size × 1.85)；与 --line-spacing-mm 互斥）
   --line-spacing-mm <f64>            物理行距 mm（2..=100；单用时按 ÷1.85 自动推导物理字号）
   --margin-mm <m|v,h|t,r,b,l>        物理页边距 mm（单项/纵横两项/上右下左四项，各 0..=200）
-  --first-line-y-mm <f64>            第 1 条横线距纸顶 mm（2..=260；自动启用 --ruled 并对齐 ruling_y_mm[0]）
+  --first-line-y-mm <f64>            第 1 条横线距纸顶 mm（2..=260；自动启用 --ruled，覆盖上边距为 首行−行距）
   --ruled                            启用横线信纸参考辅助线
   --hand-drawn-tables                为表格边框启用手绘自然微抖动
   --seed <u64>                       确定性随机种子（默认 42）
@@ -836,7 +836,7 @@ fn resolve_physical_layout(
     } else {
         fs_mm * 1.85
     };
-    if ls_mm + 1e-6 < fs_mm {
+    if ls_mm < fs_mm {
         return Err(format!(
             "物理行距（{ls_mm:.2} mm）不能小于物理字号（{fs_mm:.2} mm）"
         ));
@@ -852,7 +852,7 @@ fn resolve_physical_layout(
         .margin_mm
         .unwrap_or([72.0, 60.0, 60.0, 60.0].map(|p| p / base_px_per_mm));
     if let Some(y1) = cli.first_line_y_mm {
-        if y1 + 1e-6 < ls_mm {
+        if y1 < ls_mm {
             return Err(format!(
                 "--first-line-y-mm（{y1} mm）不能小于有效行距（{ls_mm:.2} mm）"
             ));
@@ -911,12 +911,36 @@ fn resolve_physical_layout(
         |(w, h, _)| (w, h),
     );
     let px_per_mm = f64::from(canvas_w) / cli.width_mm;
+    let font_size_px = (fs_mm * px_per_mm) as f32;
+    let line_spacing_px = (ls_mm * px_per_mm) as f32;
+    let margins_px = margins_mm.map(|m| (m * px_per_mm) as f32);
+    if line_spacing_px < font_size_px {
+        return Err(format!(
+            "换算为像素后物理行距（{ls_mm:.2} mm / {line_spacing_px} px）小于物理字号（{fs_mm:.2} mm / {font_size_px} px）"
+        ));
+    }
+    if margins_px[3] + margins_px[1] + font_size_px > canvas_w as f32 {
+        return Err(format!(
+            "换算为像素后纸张宽度（{canvas_w} px）不足以容纳左右边距与字号，请减小左右边距或字号"
+        ));
+    }
+    if margins_px[0] + margins_px[2] + line_spacing_px > canvas_h as f32 {
+        return Err(format!(
+            "换算为像素后纸张高度（{canvas_h} px）不足以容纳上下边距与行距，请减小上下边距或行距"
+        ));
+    }
+    if ruled && margins_px[0] + line_spacing_px >= canvas_h as f32 - margins_px[2] {
+        return Err(
+            "换算为像素后纸张可用高度不足以排下第 1 条横线，请减小上下边距、首行位置或行距"
+                .to_owned(),
+        );
+    }
     Ok(Some(PhysicalLayout {
         canvas_w,
         canvas_h,
-        font_size_px: (fs_mm * px_per_mm) as f32,
-        line_spacing_px: (ls_mm * px_per_mm) as f32,
-        margins_px: margins_mm.map(|m| (m * px_per_mm) as f32),
+        font_size_px,
+        line_spacing_px,
+        margins_px,
         ruled,
     }))
 }
@@ -2080,5 +2104,68 @@ mod tests {
             ..Cli::default()
         };
         assert!(resolve_physical_layout(&bad_y1, 210.0, Limits::default().max_pixels).is_err());
+
+        // Strict inequality rejects sub-micrometer inversions without 1e-6 slack.
+        let tiny_ls = Cli {
+            font_size_mm: Some(8.0),
+            line_spacing_mm: Some(8.0 - 5e-7),
+            ..Cli::default()
+        };
+        assert!(resolve_physical_layout(&tiny_ls, 210.0, Limits::default().max_pixels).is_err());
+
+        let tiny_y1 = Cli {
+            line_spacing_mm: Some(8.0),
+            first_line_y_mm: Some(8.0 - 5e-7),
+            ..Cli::default()
+        };
+        assert!(resolve_physical_layout(&tiny_y1, 210.0, Limits::default().max_pixels).is_err());
+
+        // Tight horizontal and vertical/ruled boundaries where exact equality or f32 rounding fails.
+        let tight_h = Cli {
+            width_mm: 148.0,
+            height_mm: Some(210.0),
+            font_size_mm: Some(5.0),
+            margin_mm: Some([0.0, 71.5, 0.0, 71.500_01]),
+            ..Cli::default()
+        };
+        assert!(resolve_physical_layout(&tight_h, 210.0, Limits::default().max_pixels).is_err());
+
+        let tight_v_ruled = Cli {
+            width_mm: 148.0,
+            height_mm: Some(210.0),
+            font_size_mm: Some(5.0),
+            line_spacing_mm: Some(8.0),
+            margin_mm: Some([100.0, 14.0, 102.0, 14.0]),
+            ruled: true,
+            ..Cli::default()
+        };
+        assert!(
+            resolve_physical_layout(&tight_v_ruled, 210.0, Limits::default().max_pixels).is_err()
+        );
+
+        let tight_f32_round = Cli {
+            width_mm: 148.0,
+            height_mm: Some(210.0),
+            font_size_mm: Some(4.6),
+            line_spacing_mm: Some(8.0),
+            margin_mm: Some([100.0, 14.0, 101.999_999_9, 14.0]),
+            ruled: true,
+            ..Cli::default()
+        };
+        assert!(
+            resolve_physical_layout(&tight_f32_round, 210.0, Limits::default().max_pixels).is_err()
+        );
+
+        let tight_f32_w = Cli {
+            width_mm: 148.0,
+            height_mm: Some(210.0),
+            font_size_mm: Some(5.0),
+            margin_mm: Some([10.0, 71.5, 10.0, 71.499_99]),
+            ..Cli::default()
+        };
+        let res_w = resolve_physical_layout(&tight_f32_w, 210.0, Limits::default().max_pixels);
+        if let Ok(Some(l)) = res_w {
+            assert!(l.margins_px[3] + l.margins_px[1] + l.font_size_px <= l.canvas_w as f32);
+        }
     }
 }
