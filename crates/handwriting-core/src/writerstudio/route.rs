@@ -338,8 +338,8 @@ fn emit_cell_recursive(
                         let [i0, i1] = [cb.indices[0], cb.indices[1]];
                         let s0 = &strokes[i0];
                         let s1 = &strokes[i1];
-                        let safe_gap = s0.kind != Kind::Extra
-                            && s1.kind != Kind::Extra
+                        let safe_gap = s0.kind == Kind::Centerline
+                            && s1.kind == Kind::Centerline
                             && [s0.pts[0], *s0.pts.last().unwrap()].iter().all(|&a| {
                                 [s1.pts[0], *s1.pts.last().unwrap()]
                                     .iter()
@@ -914,6 +914,7 @@ fn emit_cell_recursive(
                     && sb.top >= c_top + 0.50 * ch
                     && sb.bottom >= c_top + 0.78 * ch
                     && sb.h() >= 0.10 * ch
+                    && p1[0] > p0[0] + 0.40 * cw
                     && p1_yd >= p0_yd + 0.06 * ch
             });
         let mut prefix_max_right = cell[0].right;
@@ -1019,7 +1020,7 @@ fn emit_cell_recursive(
             });
             let has_zhi_foot = zou_left.iter().any(|b| {
                 b.left <= c_left + 0.18 * cw
-                    && b.bottom >= c_top + 0.72 * ch
+                    && b.bottom >= c_top + 0.68 * ch
                     && b.top >= c_top + 0.48 * ch
             });
             if (!zou_sweep.is_empty() || !zou_l_stem.is_empty())
@@ -1074,6 +1075,7 @@ fn emit_cell_recursive(
                     && b.top >= c_top + 0.58 * ch
                     && b.bottom >= c_top + 0.78 * ch
                     && b.h() >= 0.10 * ch
+                    && p1[0] > p0[0] + 0.40 * cw
                     && p1[1] >= p0[1] + 0.06 * ch
             });
             let mut outer_ll = Vec::new();
@@ -1111,7 +1113,7 @@ fn emit_cell_recursive(
                     && b.h() <= 0.65 * ch;
                 let is_jian_wing = cell_has_sloped_sweep
                     && b.right <= c_left + 0.38 * cw
-                    && b.top >= c_top + 0.08 * ch
+                    && b.top >= c_top + 0.06 * ch
                     && b.w() >= 0.18 * cw
                     && b.h() >= 0.45 * ch;
                 if is_l_cradle {

@@ -1798,4 +1798,24 @@ fn real_wenkai_zou_jian_li_jiu_follow_human_stroke_order() {
             "{ch} ({px}px): expected inner ({max_inner}) before 辶 sweep ({min_sweep}); strokes={st:?}"
         );
     }
+
+    // Extra negative controls from audit: simple 2-3 stroke glyphs trace cleanly and
+    // left-right radicals (`明`/`好`/`打`/`河`) begin with their left component.
+    for ch in ['刀', '万', '方', '七', '几', '丸', '叉', '又', '大'] {
+        let (_h, st) = render_text_strokes(&ch.to_string(), 96.0, 140);
+        assert!(
+            st.len() >= 2 && st.iter().all(|s| s.len() >= 2),
+            "{ch} (96px): unexpected degenerate strokes: {st:?}"
+        );
+    }
+    // Pre-existing note: Rule 1 (Left-Right) does not call mark_canonical, so single-char
+    // `明` can keep `月` first when raw trace travel is shorter. Still guard that none
+    // of these left-right glyphs lose strokes or degenerate under the new sweep guard.
+    for ch in ['明', '好', '打', '河'] {
+        let (_h, st) = render_text_strokes(&ch.to_string(), 96.0, 140);
+        assert!(
+            st.len() >= 4 && st.iter().all(|s| s.len() >= 2),
+            "{ch} (96px): unexpected degenerate strokes: {st:?}"
+        );
+    }
 }
