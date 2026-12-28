@@ -185,6 +185,7 @@ pub(super) struct Glyphs<'a> {
     pub(super) eval_syntax: crate::text::EvalSyntax,
     pub(super) binom_syntax: crate::text::BinomSyntax,
     pub(super) cancel_syntax: crate::text::CancelSyntax,
+    pub(super) allow_ligatures: bool,
 }
 type Path = (Vec<(i32, i32)>, i32);
 pub(super) type PositionedGlyph = (Glyph, i32, i32);
@@ -206,7 +207,7 @@ impl<'a> Glyphs<'a> {
             box_index: 0,
             delimiter_index: 0,
             cache_bytes: 0,
-            pen: pen::MathPen::sample(book.primary()),
+            pen: pen::MathPen::sample_book(book),
             math_writing_style: crate::MathWritingStyle::Neat,
             hand_drawn_tables: false,
             layout_version: crate::fine_edit::LayoutVersion::CURRENT,
@@ -231,6 +232,7 @@ impl<'a> Glyphs<'a> {
             eval_syntax: crate::text::EvalSyntax::General,
             binom_syntax: crate::text::BinomSyntax::General,
             cancel_syntax: crate::text::CancelSyntax::General,
+            allow_ligatures: book.is_single_line(),
         }
     }
     pub(super) fn record_native(&mut self, enabled: bool) {
@@ -276,6 +278,11 @@ impl<'a> Glyphs<'a> {
             ((p.perturb_theta_sigma / 0.05 + (p.perturb_x_sigma + p.perturb_y_sigma) / 6.) / 2.)
                 .clamp(0., 1.);
         glyphs.pen.seed = p.seed;
+        glyphs.allow_ligatures = book.is_single_line()
+            && !p.fine_edit
+            && !p.monospaced
+            && !p.grid_layout
+            && p.paper_pattern != Some(crate::PaperPattern::Grid);
         Ok(glyphs)
     }
     pub fn glyph(&mut self, c: char, size: f32) -> Result<Glyph> {

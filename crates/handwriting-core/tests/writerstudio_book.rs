@@ -1714,3 +1714,249 @@ fn single_line_svg_preserves_sidebearings_and_prevents_narrow_glyph_collisions()
         strokes
     );
 }
+
+#[test]
+fn single_line_svg_mathpen_samples_svg_metrics_independently_of_cjk_fallback() {
+    let script_svg = br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="SlantedScript" horiz-adv-x="520">
+      <font-face font-family="SlantedScript" units-per-em="1000" ascent="800" descent="-200"/>
+      <glyph unicode=" " horiz-adv-x="260"/>
+      <glyph unicode="x" horiz-adv-x="460" d="M 80 0 L 380 340 M 140 340 L 320 0"/>
+      <glyph unicode="1" horiz-adv-x="360" d="M 150 0 L 290 700"/>
+      <glyph unicode="H" horiz-adv-x="580" d="M 80 0 L 220 700 M 360 0 L 500 700 M 150 350 H 430"/>
+    </font>
+  </defs>
+</svg>"#;
+    let tech_svg = br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="UprightTech" horiz-adv-x="520">
+      <font-face font-family="UprightTech" units-per-em="1000" ascent="800" descent="-200"/>
+      <glyph unicode=" " horiz-adv-x="260"/>
+      <glyph unicode="x" horiz-adv-x="500" d="M 80 0 L 420 580 M 80 580 L 420 0"/>
+      <glyph unicode="1" horiz-adv-x="360" d="M 180 0 V 760"/>
+      <glyph unicode="H" horiz-adv-x="580" d="M 100 0 V 760 M 480 0 V 760 M 100 380 H 480"/>
+    </font>
+  </defs>
+</svg>"#;
+    let cjk = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/font_assets/霞鹜文楷.ttf"),
+    )
+    .unwrap();
+    let opts = json!({"width_mm":148.0,"pen_mm":0.35,"compensation":"off","mode":"hybrid"});
+    let base_p = Parameters::from_form(&form(opts)).unwrap();
+    let render_with = |svg: &[u8], text: &str, fallbacks: Vec<Vec<u8>>| {
+        let r = RenderRequest {
+            text: text.into(),
+            params: Parameters {
+                width: Some(740),
+                height: Some(360),
+                left_margin: 60.,
+                right_margin: 60.,
+                top_margin: 60.,
+                bottom_margin: 60.,
+                line_spacing: 64.,
+                font_size: 44.,
+                perturb_x_sigma: 0.,
+                perturb_y_sigma: 0.,
+                perturb_theta_sigma: 0.,
+                word_spacing_sigma: 0.,
+                line_spacing_sigma: 0.,
+                latin_flow: 0,
+                strikethrough_probability: 0.,
+                seed: 42,
+                ..base_p.clone()
+            },
+            fonts: FontBook::new(svg, &fallbacks).unwrap(),
+            limits: Limits::default(),
+            background: None,
+            extra_backgrounds: vec![],
+        };
+        export(&r).0
+    };
+
+    let script_plain = render_with(script_svg, "x + 1 = (α)", vec![]);
+    let script_with_cjk = render_with(script_svg, "x + 1 = (α)", vec![cjk.clone()]);
+    let tech_plain = render_with(tech_svg, "x + 1 = (α)", vec![]);
+    let tech_with_cjk = render_with(tech_svg, "x + 1 = (α)", vec![cjk]);
+
+    // Attaching a CJK fallback must NOT alter pure Latin/math metrics or stroke geometry.
+    assert_eq!(script_plain["doc"], script_with_cjk["doc"]);
+    assert_eq!(tech_plain["doc"], tech_with_cjk["doc"]);
+
+    // 100% Native strokes on both fonts for MathPen operators & Greek letters.
+    for svg in [script_svg.as_slice(), tech_svg.as_slice()] {
+        let doc = render_with(svg, "x + 1 = α", vec![]);
+        let pm = &doc["metadata"]["panache"]["pages"][0];
+        assert_eq!(pm["native_strokes"], pm["strokes"]);
+    }
+
+    // Slanted low-x-height script vs upright tall-x-height tech must produce distinct operator Y centers.
+    let mid_y_of_first_bar = |doc: &Value| -> f64 {
+        let strokes = doc["doc"]["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|o| o["strokes"].as_array().unwrap())
+            .collect::<Vec<_>>();
+        // Use the horizontal bar of '=' / '+' (almost flat, small dy, width > 1.5 mm).
+        let ys: Vec<f64> = strokes
+            .iter()
+            .filter_map(|s| {
+                let pts = s["pts"].as_array().unwrap();
+                let (mut min_x, mut max_x, mut min_y, mut max_y) = (
+                    f64::INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::INFINITY,
+                    f64::NEG_INFINITY,
+                );
+                for p in pts {
+                    let (x, y) = (p[0].as_f64().unwrap(), p[1].as_f64().unwrap());
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                }
+                (max_x - min_x > 1.5 && max_y - min_y < 0.8).then_some(0.5 * (min_y + max_y))
+            })
+            .collect();
+        ys.iter().copied().sum::<f64>() / ys.len().max(1) as f64
+    };
+    let sy = mid_y_of_first_bar(&script_plain);
+    let ty = mid_y_of_first_bar(&tech_plain);
+    // In bottom-left WriterStudio mm, taller x-height lifts the math axis higher (larger Y).
+    assert!(
+        ty > sy + 0.5,
+        "expected tall-x-height tech math axis ({ty:.3}) higher than low-x-height script ({sy:.3})"
+    );
+}
+
+#[test]
+fn single_line_svg_applies_hkern_pairs_and_native_cursive_ligatures() {
+    let make_svg = |with_hkern: bool| {
+        let kern = if with_hkern {
+            r#"<hkern u1="A" u2="V" k="120"/>"#
+        } else {
+            ""
+        };
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="LigKern" horiz-adv-x="520">
+      <font-face font-family="LigKern" units-per-em="1000" ascent="800" descent="-200"/>
+      <glyph unicode=" " horiz-adv-x="260"/>
+      <glyph unicode="A" horiz-adv-x="600" d="M 40 0 L 300 700 L 560 0 M 140 260 H 460"/>
+      <glyph unicode="V" horiz-adv-x="600" d="M 40 700 L 300 0 L 560 700"/>
+      <glyph unicode="f" horiz-adv-x="360" d="M 300 680 C 180 760 140 640 140 0 M 60 440 H 280"/>
+      <glyph unicode="i" horiz-adv-x="260" d="M 130 420 V 0 M 130 580 L 130 620"/>
+      <glyph unicode="t" horiz-adv-x="360" d="M 180 680 V 0 M 80 440 H 280"/>
+      <glyph unicode="fi" horiz-adv-x="460" d="M 80 0 V 680 H 340 V 0"/>
+      {kern}
+    </font>
+  </defs>
+</svg>"#
+        )
+        .into_bytes()
+    };
+    let opts = json!({"width_mm":148.0,"pen_mm":0.35,"compensation":"off","mode":"hybrid"});
+    let base_p = Parameters::from_form(&form(opts)).unwrap();
+    let mm_per_px = 148.0_f64 / 740.0_f64;
+
+    let render = |svg: &[u8],
+                  text: &str,
+                  layout: handwriting_core::LayoutStyle,
+                  latin_flow: u8,
+                  fine_edit: bool| {
+        let r = RenderRequest {
+            text: text.into(),
+            params: Parameters {
+                width: Some(740),
+                height: Some(300),
+                left_margin: 60.,
+                right_margin: 60.,
+                top_margin: 60.,
+                bottom_margin: 60.,
+                line_spacing: 60.,
+                font_size: 40.,
+                layout_style: layout,
+                perturb_x_sigma: 0.,
+                perturb_y_sigma: 0.,
+                perturb_theta_sigma: 0.,
+                word_spacing_sigma: 0.,
+                line_spacing_sigma: 0.,
+                latin_flow,
+                fine_edit,
+                strikethrough_probability: 0.,
+                seed: 42,
+                ..base_p.clone()
+            },
+            fonts: FontBook::new(svg, &[]).unwrap(),
+            limits: Limits::default(),
+            background: None,
+            extra_backgrounds: vec![],
+        };
+        export(&r).0
+    };
+    let span_x = |doc: &Value| -> f64 {
+        let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+        for o in doc["doc"]["objects"].as_array().unwrap() {
+            for s in o["strokes"].as_array().unwrap() {
+                for p in s["pts"].as_array().unwrap() {
+                    let x = p[0].as_f64().unwrap();
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                }
+            }
+        }
+        max_x - min_x
+    };
+
+    let svg_kern = make_svg(true);
+    let svg_nokern = make_svg(false);
+
+    // Native "fi" ligature (1 stroke) + "t" (2 strokes) = 3 strokes across Standard/Homework & flow modes.
+    for layout in [
+        handwriting_core::LayoutStyle::Standard,
+        handwriting_core::LayoutStyle::Homework,
+    ] {
+        for flow in [0_u8, 35_u8] {
+            let doc = render(&svg_kern, "fit", layout, flow, false);
+            let pm = &doc["metadata"]["panache"]["pages"][0];
+            assert_eq!(
+                pm["strokes"].as_u64().unwrap(),
+                3,
+                "expected 3 strokes for ligatured 'fit' (layout={layout:?}, flow={flow})"
+            );
+            assert_eq!(pm["native_strokes"], pm["strokes"]);
+
+            // "AV" with k=120 must be strictly tighter than unkerned "AV".
+            let w_kern = span_x(&render(&svg_kern, "AV", layout, flow, false));
+            let w_nokern = span_x(&render(&svg_nokern, "AV", layout, flow, false));
+            let delta = w_nokern - w_kern;
+            let expected = 0.12 * 40.0 * mm_per_px;
+            assert!(
+                (delta - expected).abs() < 0.30,
+                "expected AV hkern delta ~{expected:.3} mm, got {delta:.3} mm (layout={layout:?}, flow={flow})"
+            );
+        }
+    }
+
+    // fine_edit keeps per-char mapping (f:2 + i:2 + t:2 = 6 strokes) without panic.
+    let fine_doc = render(
+        &svg_kern,
+        "fit",
+        handwriting_core::LayoutStyle::Homework,
+        0,
+        true,
+    );
+    assert_eq!(
+        fine_doc["metadata"]["panache"]["pages"][0]["strokes"]
+            .as_u64()
+            .unwrap(),
+        6
+    );
+}

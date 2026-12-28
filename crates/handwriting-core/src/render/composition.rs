@@ -50,7 +50,24 @@ impl<'a> UnitComposer<'a> {
         let p = self.p;
         let size = (p.font_size + normal(rng, p.font_size_sigma)).clamp(1., 2048.);
         let mut han_offset = 0;
-        let (mut glyph, fine_parts, flow_parts) = if glyph::flow::enabled(p)
+        let (mut glyph, fine_parts, flow_parts) = if glyphs.allow_ligatures
+            && (2..=4).contains(&unit.len())
+            && unit.iter().all(|node| matches!(node, Node::Char(_)))
+            && let Some((len, res)) = {
+                let chars: Vec<char> = unit
+                    .iter()
+                    .filter_map(|n| match *n {
+                        Node::Char(c) => Some(c),
+                        _ => None,
+                    })
+                    .collect();
+                glyphs
+                    .single_line_ligature(&chars, size)
+                    .filter(|(len, _)| *len == chars.len())
+            } {
+            let _ = len;
+            (res?, None, None)
+        } else if glyph::flow::enabled(p)
             && let [Node::Char(c)] = unit
             && c.is_ascii_alphanumeric()
         {
@@ -76,7 +93,8 @@ impl<'a> UnitComposer<'a> {
             let fine_parts = p
                 .fine_edit
                 .then(|| fine::Parts::new(&glyph, children.clone(), node_index, self.source));
-            (glyph, fine_parts, Some(children))
+            let flow_parts = (children.len() == unit.len()).then_some(children);
+            (glyph, fine_parts, flow_parts)
         } else if p.fine_edit
             && unit.len() > 1
             && unit.iter().all(|node| matches!(node, Node::Char(_)))

@@ -15,6 +15,9 @@ const MAX_POINTS_PER_GLYPH: usize = 4_096;
 const MAX_TOTAL_POINTS: usize = 500_000;
 const MAX_EM_ABS: f64 = 100.0;
 
+const MAX_LIGATURES: usize = 2_000;
+const MAX_HKERN_PAIRS: usize = 20_000;
+
 #[derive(Clone, Debug)]
 pub(crate) struct SvgGlyph {
     pub(crate) advance_em: f32,
@@ -27,6 +30,8 @@ pub struct SingleLineSvgFont {
     descent_em: f32,
     default_adv_em: f32,
     glyphs: HashMap<char, SvgGlyph>,
+    ligatures: HashMap<String, SvgGlyph>,
+    hkern: HashMap<(char, char), f32>,
 }
 
 impl SingleLineSvgFont {
@@ -69,7 +74,18 @@ impl SingleLineSvgFont {
         let mut ascent = 800.0_f64;
         let mut descent = -200.0_f64;
         let mut raw_glyphs: Vec<(char, Option<f64>, Option<String>)> = Vec::new();
+        let mut raw_ligatures: Vec<(String, Option<f64>, Option<String>)> = Vec::new();
+        let mut name_to_char: HashMap<String, char> = HashMap::new();
+        type RawHkern = (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            f64,
+        );
+        let mut raw_hkern: Vec<RawHkern> = Vec::new();
         let mut seen_unicode: HashSet<char> = HashSet::new();
+        let mut seen_ligatures: HashSet<String> = HashSet::new();
         let mut seen_glyph_tags = 0usize;
 
         let mut buf = Vec::new();
@@ -130,6 +146,7 @@ impl SingleLineSvgFont {
                                 ));
                             }
                             let mut unicode: Option<String> = None;
+                            let mut glyph_name: Option<String> = None;
                             let mut adv: Option<f64> = None;
                             let mut d: Option<String> = None;
                             for attr in e.attributes().flatten() {
@@ -139,6 +156,7 @@ impl SingleLineSvgFont {
                                     .map_err(|err| Error::new("invalid_font", err.to_string()))?;
                                 match key {
                                     "unicode" => unicode = Some(val.into_owned()),
+                                    "glyph-name" => glyph_name = Some(val.into_owned()),
                                     "horiz-adv-x" => {
                                         if let Ok(v) = val.trim().parse::<f64>()
                                             && v.is_finite()
@@ -152,14 +170,57 @@ impl SingleLineSvgFont {
                                 }
                             }
                             if let Some(u) = unicode {
-                                let mut chars = u.chars();
-                                // Skip multi-codepoint ligatures such as "fi"/"fl" and duplicates.
-                                if let Some(ch) = chars.next()
-                                    && chars.next().is_none()
-                                    && seen_unicode.insert(ch)
+                                let char_count = u.chars().count();
+                                if char_count == 1 {
+                                    let ch = u.chars().next().unwrap();
+                                    if seen_unicode.insert(ch) {
+                                        if let Some(name) = glyph_name
+                                            && !name.is_empty()
+                                        {
+                                            name_to_char.entry(name).or_insert(ch);
+                                        }
+                                        raw_glyphs.push((ch, adv, d));
+                                    }
+                                } else if (2..=4).contains(&char_count)
+                                    && raw_ligatures.len() < MAX_LIGATURES
+                                    && u.chars().all(|c| !c.is_whitespace())
+                                    && seen_ligatures.insert(u.clone())
                                 {
-                                    raw_glyphs.push((ch, adv, d));
+                                    raw_ligatures.push((u, adv, d));
                                 }
+                            }
+                        }
+                        "hkern" => {
+                            let mut u1: Option<String> = None;
+                            let mut u2: Option<String> = None;
+                            let mut g1: Option<String> = None;
+                            let mut g2: Option<String> = None;
+                            let mut k: Option<f64> = None;
+                            for attr in e.attributes().flatten() {
+                                let key = attr.key.as_ref();
+                                let val = attr
+                                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                                    .map_err(|err| Error::new("invalid_font", err.to_string()))?;
+                                match key {
+                                    "u1" => u1 = Some(val.into_owned()),
+                                    "u2" => u2 = Some(val.into_owned()),
+                                    "g1" => g1 = Some(val.into_owned()),
+                                    "g2" => g2 = Some(val.into_owned()),
+                                    "k" => {
+                                        if let Ok(v) = val.trim().parse::<f64>()
+                                            && v.is_finite()
+                                        {
+                                            k = Some(v);
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            if let Some(kv) = k
+                                && kv != 0.0
+                                && raw_hkern.len() < MAX_HKERN_PAIRS
+                            {
+                                raw_hkern.push((u1, u2, g1, g2, kv));
                             }
                         }
                         "missing-glyph" => {}
@@ -222,6 +283,70 @@ impl SingleLineSvgFont {
             ));
         }
 
+        let mut ligatures = HashMap::with_capacity(raw_ligatures.len());
+        for (seq, adv, d_opt) in raw_ligatures {
+            let polylines = match d_opt {
+                Some(ref d) if !d.trim().is_empty() => {
+                    parse_path_d(d, inv_em, &mut total_font_pts)?
+                }
+                _ => Vec::new(),
+            };
+            if polylines.is_empty() {
+                continue;
+            }
+            let advance_em_f64 = adv.unwrap_or(default_adv) * inv_em;
+            if !advance_em_f64.is_finite() || !(0.0..=MAX_EM_ABS).contains(&advance_em_f64) {
+                continue;
+            }
+            ligatures.insert(
+                seq,
+                SvgGlyph {
+                    advance_em: advance_em_f64 as f32,
+                    polylines,
+                },
+            );
+        }
+
+        let mut hkern: HashMap<(char, char), f32> = HashMap::new();
+        let resolve_side = |u_opt: Option<&str>, g_opt: Option<&str>| -> Vec<char> {
+            let mut out = Vec::new();
+            if let Some(u_list) = u_opt {
+                for tok in u_list.split(',') {
+                    let mut chars = tok.chars();
+                    if let Some(c) = chars.next()
+                        && chars.next().is_none()
+                    {
+                        out.push(c);
+                    }
+                }
+            }
+            if let Some(g_list) = g_opt {
+                for tok in g_list.split(',') {
+                    if let Some(&c) = name_to_char.get(tok.trim()) {
+                        out.push(c);
+                    }
+                }
+            }
+            out
+        };
+        for (u1, u2, g1, g2, kv) in raw_hkern {
+            // SVG 1.1: `k` is subtracted from the advance between glyph 1 and glyph 2.
+            let kern_em = (-(kv * inv_em) as f32).clamp(-0.5, 0.5);
+            if !kern_em.is_finite() || kern_em == 0.0 {
+                continue;
+            }
+            let left = resolve_side(u1.as_deref(), g1.as_deref());
+            let right = resolve_side(u2.as_deref(), g2.as_deref());
+            for l in &left {
+                for r in &right {
+                    if hkern.len() >= MAX_HKERN_PAIRS {
+                        break;
+                    }
+                    hkern.entry((*l, *r)).or_insert(kern_em);
+                }
+            }
+        }
+
         let norm_metric = |v: f64, fallback: f32| {
             let m = v * inv_em;
             if m.is_finite() && m.abs() <= MAX_EM_ABS {
@@ -235,11 +360,36 @@ impl SingleLineSvgFont {
             descent_em: norm_metric(descent, -0.2),
             default_adv_em: norm_metric(default_adv, 0.6),
             glyphs,
+            ligatures,
+            hkern,
         }))
     }
 
     pub(crate) fn glyph(&self, c: char) -> Option<&SvgGlyph> {
         self.glyphs.get(&c)
+    }
+
+    pub(crate) fn kern_em(&self, prev: char, next: char) -> f32 {
+        self.hkern.get(&(prev, next)).copied().unwrap_or(0.0)
+    }
+
+    /// Greedy longest-match SVG 1.1 cursive ligature lookup (`4..=2` chars).
+    pub(crate) fn match_ligature(&self, chars: &[char]) -> Option<(usize, &SvgGlyph)> {
+        if self.ligatures.is_empty() || chars.len() < 2 {
+            return None;
+        }
+        let max_len = chars.len().min(4);
+        let mut buf = String::with_capacity(16);
+        for len in (2..=max_len).rev() {
+            buf.clear();
+            for &ch in &chars[..len] {
+                buf.push(ch);
+            }
+            if let Some(g) = self.ligatures.get(&buf) {
+                return Some((len, g));
+            }
+        }
+        None
     }
 
     /// Synthesize a 100% single-line fallback glyph for NFC accented Latin letters
@@ -256,6 +406,14 @@ impl SingleLineSvgFont {
 
     pub fn glyph_count(&self) -> usize {
         self.glyphs.len()
+    }
+
+    pub fn ligature_count(&self) -> usize {
+        self.ligatures.len()
+    }
+
+    pub fn hkern_count(&self) -> usize {
+        self.hkern.len()
     }
 
     pub fn ascent_em(&self) -> f32 {
@@ -1026,12 +1184,14 @@ mod tests {
 </svg>"#;
 
     #[test]
-    fn parses_svg_single_line_font_commands_entities_and_ignores_ligatures() {
+    fn parses_svg_single_line_font_commands_entities_ligatures_and_hkern() {
         assert!(SingleLineSvgFont::looks_like_svg_font(
             SAMPLE_SVG_FONT.as_bytes()
         ));
         let font = SingleLineSvgFont::parse(SAMPLE_SVG_FONT.as_bytes()).unwrap();
         assert_eq!(font.glyph_count(), 5);
+        assert_eq!(font.ligature_count(), 1);
+        assert!(font.match_ligature(&['f', 'i']).is_some());
         assert!(font.glyph(' ').unwrap().polylines.is_empty());
         let a = font.glyph('A').unwrap();
         assert_eq!(a.polylines.len(), 2);
@@ -1043,6 +1203,35 @@ mod tests {
         assert!((o.first().unwrap().0 - o.last().unwrap().0).abs() < 1e-4);
         assert!((o.first().unwrap().1 - o.last().unwrap().1).abs() < 1e-4);
         assert!(font.glyph('&').is_some());
+    }
+
+    #[test]
+    fn parses_hkern_by_unicode_and_glyph_name_and_prefers_longest_ligature() {
+        let svg = r#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="KernLig" horiz-adv-x="500">
+      <font-face font-family="KernLig" units-per-em="1000" ascent="800" descent="-200"/>
+      <glyph unicode="A" glyph-name="A_cap" horiz-adv-x="600" d="M 50 0 L 300 700 L 550 0"/>
+      <glyph unicode="V" glyph-name="V_cap" horiz-adv-x="600" d="M 50 700 L 300 0 L 550 700"/>
+      <glyph unicode="T" glyph-name="T_glyph" horiz-adv-x="540" d="M 40 700 H 500 M 270 700 V 0"/>
+      <glyph unicode="o" glyph-name="o_glyph" horiz-adv-x="500" d="M 250 440 C 80 440 80 0 250 0 Z"/>
+      <glyph unicode="fi" horiz-adv-x="460" d="M 80 0 V 700 H 360 V 0"/>
+      <glyph unicode="ffi" horiz-adv-x="620" d="M 60 0 V 700 H 540 V 0"/>
+      <hkern u1="A" u2="V" k="80"/>
+      <hkern g1="T_glyph" g2="o_glyph" k="60"/>
+    </font>
+  </defs>
+</svg>"#;
+        let font = SingleLineSvgFont::parse(svg.as_bytes()).unwrap();
+        assert_eq!(font.ligature_count(), 2);
+        assert_eq!(font.hkern_count(), 2);
+        assert!((font.kern_em('A', 'V') + 0.08).abs() < 1e-4);
+        assert!((font.kern_em('T', 'o') + 0.06).abs() < 1e-4);
+        assert_eq!(font.kern_em('A', 'T'), 0.0);
+        let (len, lig) = font.match_ligature(&['f', 'f', 'i', 'x']).unwrap();
+        assert_eq!(len, 3);
+        assert!((lig.advance_em - 0.62).abs() < 1e-4);
     }
 
     #[test]

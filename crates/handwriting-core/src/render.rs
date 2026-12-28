@@ -682,11 +682,53 @@ fn render_planes(
         .flatten();
     let prime_scripts = edition >= LayoutVersion::Fine30;
     let tall_delimiters = edition >= LayoutVersion::Fine30;
-    let units = if homework_mode {
+    let mut units = if homework_mode {
         homework::units_with_features(&nodes, prime_scripts, tall_delimiters)
     } else {
         layout_units_with_features(&nodes, prime_scripts, tall_delimiters)
     };
+    if !homework_mode
+        && !p.fine_edit
+        && !p.monospaced
+        && !p.grid_layout
+        && p.paper_pattern != Some(crate::PaperPattern::Grid)
+        && let Some(svg) = r.fonts.single_line_font()
+        && svg.ligature_count() > 0
+    {
+        let base_ptr = nodes.as_ptr() as usize;
+        let stride = std::mem::size_of::<Node>().max(1);
+        let mut merged = Vec::with_capacity(units.len());
+        let mut idx = 0usize;
+        while idx < units.len() {
+            if let [Node::Char(_)] = units[idx] {
+                let start_node = (units[idx].as_ptr() as usize - base_ptr) / stride;
+                let mut chars = Vec::with_capacity(4);
+                let mut j = idx;
+                while j < units.len() && chars.len() < 4 {
+                    let expected = start_node + chars.len();
+                    let cur_start = (units[j].as_ptr() as usize - base_ptr) / stride;
+                    if cur_start != expected {
+                        break;
+                    }
+                    match units[j] {
+                        [Node::Char(c)] if !c.is_whitespace() => {
+                            chars.push(*c);
+                            j += 1;
+                        }
+                        _ => break,
+                    }
+                }
+                if let Some((len, _)) = svg.match_ligature(&chars) {
+                    merged.push(&nodes[start_node..start_node + len]);
+                    idx += len;
+                    continue;
+                }
+            }
+            merged.push(units[idx]);
+            idx += 1;
+        }
+        units = merged;
+    }
     let mut composer = composition::UnitComposer::new(p, &r.text, source.as_deref(), (w, h));
     let mut glyphs = Glyphs::with_parameters(&r.fonts, p)?;
     glyphs.set_layout_version(fine_layout);
@@ -943,9 +985,28 @@ fn render_planes(
                 let mut advance = g.step(unit, p, extra, compound);
                 if single_line_char && cell.is_none() && (!p.grid_layout || !keeps_grid_cell(unit))
                 {
-                    let min_step =
-                        (g.right() as f32 + (p.font_size * 0.04).max(1.) + p.word_spacing.min(0.))
-                            .max(1.);
+                    let kern = if !p.monospaced {
+                        match (
+                            unit.last(),
+                            units.get(i + 1).and_then(|u| u.first()),
+                            glyphs.book.single_line_font(),
+                        ) {
+                            (Some(Node::Char(a)), Some(Node::Char(b)), Some(svg))
+                                if !b.is_whitespace() =>
+                            {
+                                svg.kern_em(*a, *b) * p.font_size
+                            }
+                            _ => 0.0,
+                        }
+                    } else {
+                        0.0
+                    };
+                    advance = (advance + kern).max(1.);
+                    let min_step = (g.right() as f32
+                        + (p.font_size * 0.04).max(1.)
+                        + p.word_spacing.min(0.)
+                        + kern.min(0.))
+                    .max(1.);
                     advance = advance.max(min_step);
                 }
                 pages.x = x + advance;

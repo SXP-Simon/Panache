@@ -367,6 +367,19 @@ impl Glyphs<'_> {
         Ok(Self::trim(glyph))
     }
 
+    pub(in crate::render) fn single_line_ligature(
+        &self,
+        chars: &[char],
+        size: f32,
+    ) -> Option<(usize, Result<Glyph>)> {
+        let svg = self.book.single_line_font()?;
+        let (len, glyph) = svg.match_ligature(chars)?;
+        let built = self
+            .draw_single_line_polylines(&glyph.polylines, glyph.advance_em, size, 0)
+            .map(|g| g.keep_single_line_bearings(size));
+        Some((len, built))
+    }
+
     pub(super) fn rasterize_font_glyph(font: &Font, c: char, size: f32) -> Result<Glyph> {
         let (m, data) = font.rasterize(c, size);
         let advance = m.advance_width.max((m.xmin + m.width as i32) as f32);

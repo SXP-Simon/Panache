@@ -243,14 +243,16 @@ impl FontBook {
                 fonts.push(font);
                 None
             }
-            PrimaryFont::SingleLine(svg) => Some(svg),
+            PrimaryFont::SingleLine(svg) => {
+                // Keep `self.fonts[0]` deterministically on Handlee for metrics, MathPen
+                // chevrons/root fallbacks, and uncovered math symbols regardless of whether
+                // a CJK `--fallback-font` is attached.
+                fonts.push(Arc::new(LatinFont::Handlee.load()?.clone()));
+                Some(svg)
+            }
         };
         for bytes in fallbacks {
             fonts.push(Self::load(bytes)?);
-        }
-        if fonts.is_empty() {
-            // Keep `self.fonts[0]` valid for metrics, MathPen sampling, and uncovered symbols.
-            fonts.push(Arc::new(LatinFont::Handlee.load()?.clone()));
         }
         Ok(Self {
             fonts,
@@ -462,6 +464,9 @@ impl FontBook {
         } else {
             font.synthesize_glyph(c).map(std::borrow::Cow::Owned)
         }
+    }
+    pub(crate) fn single_line_font(&self) -> Option<&crate::svg_font::SingleLineSvgFont> {
+        self.single_line.as_deref()
     }
     pub(crate) fn is_single_line(&self) -> bool {
         self.single_line.is_some()
