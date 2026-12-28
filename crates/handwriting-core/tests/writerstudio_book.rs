@@ -2871,3 +2871,250 @@ fn real_wenkai_ma_shu_mu_cheng_yue_bing_avoid_junction_hijack() {
         }
     }
 }
+
+#[test]
+fn real_wenkai_left_right_radicals_and_multichar_isolation() {
+    use handwriting_core::writerstudio::Options;
+    use serde_json::Value;
+
+    let cjk_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let cjk_bytes = std::fs::read(&cjk_path).expect("bundled 霞鹜文楷.ttf");
+    let cancel = Cancellation::default();
+    let opts: Options = serde_json::from_value(
+        json!({"width_mm":148.0,"pen_mm":0.35,"mode":"hybrid","compensation":"off"}),
+    )
+    .unwrap();
+
+    let render_pages =
+        |text: String, font_size: f32, line_spacing: f32| -> Vec<Vec<Vec<[f64; 2]>>> {
+            let fonts = FontBook::new(&cjk_bytes, &[]).unwrap();
+            let req = RenderRequest {
+                text,
+                fonts,
+                params: Parameters {
+                    width: Some(1000),
+                    height: Some(620),
+                    left_margin: 60.,
+                    right_margin: 60.,
+                    top_margin: 72.,
+                    bottom_margin: 60.,
+                    line_spacing,
+                    font_size,
+                    layout_style: handwriting_core::LayoutStyle::Homework,
+                    seed: 42,
+                    preview: false,
+                    strikethrough_probability: 0.0,
+                    ..Parameters::default()
+                },
+                limits: Limits::default(),
+                background: None,
+                extra_backgrounds: vec![],
+            };
+            let book =
+                handwriting_core::writerstudio::generate(&req, opts, &cancel, |_| Ok(())).unwrap();
+            let mut buf = Vec::new();
+            book.write_plotter_json(&mut buf, &cancel).unwrap();
+            let parsed: Value = serde_json::from_slice(&buf).unwrap();
+            parsed["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|page| {
+                    page["blocks"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .flat_map(|blk| blk["strokes"].as_array().unwrap().iter())
+                        .map(|s| {
+                            s["pts"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                                .collect::<Vec<_>>()
+                        })
+                        .filter(|pts| pts.len() >= 2)
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+
+    // 1. Single left-right glyphs: left radical finishes completely before right radical begins.
+    //    `split` is the horizontal boundary separating the left radical from right-radical bodies.
+    //    Under a fixed page-index seed, occasional glyphs can acquire a 1-px physical raster bridge;
+    //    skip those while enforcing minimum unbridged pass counts (and requiring `唱`/`鸭` at 80px).
+    let single_cases = [
+        ("吹", 0.34),
+        ("喝", 0.36),
+        ("稳", 0.46),
+        ("秘", 0.42),
+        ("秒", 0.48),
+        ("明", 0.42),
+        ("服", 0.46),
+        ("唱", 0.36),
+        ("鸭", 0.50),
+    ];
+    let mouth_cases = [("喷", 0.26), ("嘴", 0.26)];
+
+    for (font_size, line_spacing) in [(64.0_f32, 122.0_f32), (80.0_f32, 152.0_f32)] {
+        let mut inputs: Vec<String> = single_cases.iter().map(|(c, _)| (*c).to_owned()).collect();
+        inputs.extend(mouth_cases.iter().map(|(c, _)| (*c).to_owned()));
+        let pages = render_pages(inputs.join("\n---\n"), font_size, line_spacing);
+        assert_eq!(pages.len(), inputs.len());
+
+        let has_raster_bridge = |sts: &[Vec<[f64; 2]>], cl: f64, cw: f64, split: f64| -> bool {
+            let left_lim = (split - 0.14).min(0.20);
+            let right_lim = (split + 0.24).max(0.50);
+            sts.iter().any(|pts| {
+                let l = (pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+                let r = (pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+                l <= left_lim && r >= right_lim
+            })
+        };
+        let is_left_stroke = |pts: &[[f64; 2]], cl: f64, cw: f64, split: f64| -> bool {
+            let l = (pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+            let r = (pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+            let p0x = (pts[0][0] - cl) / cw;
+            let p1x = (pts.last().unwrap()[0] - cl) / cw;
+            if p0x >= split + 0.08 && p1x < p0x - 0.10 {
+                return false;
+            }
+            let cx = 0.5 * (l + r);
+            r <= split || (p0x < split - 0.04 && cx < split - 0.02)
+        };
+
+        let mut unbridged_checked = 0usize;
+        for (idx, (ch, split)) in single_cases.iter().enumerate() {
+            let sts = &pages[idx];
+            assert!(sts.len() >= 4, "{ch} ({font_size}px): too few strokes");
+            let cl = sts
+                .iter()
+                .flat_map(|s| s.iter())
+                .map(|p| p[0])
+                .fold(f64::INFINITY, f64::min);
+            let cr = sts
+                .iter()
+                .flat_map(|s| s.iter())
+                .map(|p| p[0])
+                .fold(f64::NEG_INFINITY, f64::max);
+            let cw = (cr - cl).max(0.01);
+            if has_raster_bridge(sts, cl, cw, *split) {
+                assert!(
+                    !(font_size >= 80.0 && (*ch == "唱" || *ch == "鸭")),
+                    "{ch} ({font_size}px): expected unbridged at 80px"
+                );
+                continue;
+            }
+            let sides: Vec<bool> = sts
+                .iter()
+                .map(|s| is_left_stroke(s, cl, cw, *split))
+                .collect();
+            let first_r = sides.iter().position(|&is_l| !is_l);
+            let last_l = sides.iter().rposition(|&is_l| is_l);
+            assert!(
+                matches!((first_r, last_l), (Some(fr), Some(ll)) if ll < fr),
+                "{ch} ({font_size}px): expected all left strokes before right strokes; sides={sides:?}"
+            );
+            unbridged_checked += 1;
+        }
+        let min_unbridged = if font_size >= 80.0 { 8 } else { 6 };
+        assert!(
+            unbridged_checked >= min_unbridged,
+            "{font_size}px: expected >= {min_unbridged} unbridged left-right glyphs, got {unbridged_checked}"
+        );
+
+        let mut mouth_checked = 0usize;
+        for (offset, (ch, split)) in mouth_cases.iter().enumerate() {
+            let sts = &pages[single_cases.len() + offset];
+            let cl = sts
+                .iter()
+                .flat_map(|s| s.iter())
+                .map(|p| p[0])
+                .fold(f64::INFINITY, f64::min);
+            let cr = sts
+                .iter()
+                .flat_map(|s| s.iter())
+                .map(|p| p[0])
+                .fold(f64::NEG_INFINITY, f64::max);
+            let cw = (cr - cl).max(0.01);
+            if has_raster_bridge(sts, cl, cw, *split) {
+                continue;
+            }
+            let sides: Vec<bool> = sts
+                .iter()
+                .map(|s| is_left_stroke(s, cl, cw, *split))
+                .collect();
+            let mouth_count = sides.iter().filter(|&&is_l| is_l).count();
+            let first_r = sides.iter().position(|&is_l| !is_l);
+            let last_l = sides.iter().rposition(|&is_l| is_l);
+            assert!(
+                mouth_count >= 2 && matches!((first_r, last_l), (Some(fr), Some(ll)) if ll < fr),
+                "{ch} ({font_size}px): expected all `口` radical strokes first; sides={sides:?}"
+            );
+            mouth_checked += 1;
+        }
+        assert!(
+            mouth_checked >= 1,
+            "{font_size}px: expected >= 1 unbridged `喷`/`嘴` glyph passing, got {mouth_checked}"
+        );
+
+        // 2. Multi-char negative controls: adjacent pairs never merge or interleave across glyphs.
+        let pairs = ["口口", "明明", "木林", "11", "川川"];
+        let pair_pages = render_pages(pairs.join("\n---\n"), font_size, line_spacing);
+        for (pair, sts) in pairs.iter().zip(pair_pages.iter()) {
+            assert!(sts.len() >= 2, "{pair} ({font_size}px): too few strokes");
+            let cl = sts
+                .iter()
+                .flat_map(|s| s.iter())
+                .map(|p| p[0])
+                .fold(f64::INFINITY, f64::min);
+            let cr = sts
+                .iter()
+                .flat_map(|s| s.iter())
+                .map(|p| p[0])
+                .fold(f64::NEG_INFINITY, f64::max);
+            let mid = 0.5 * (cl + cr);
+            let is_left_char: Vec<bool> = sts
+                .iter()
+                .map(|s| s.iter().map(|p| p[0]).sum::<f64>() / s.len() as f64 <= mid)
+                .collect();
+            let first_r = is_left_char.iter().position(|&l| !l);
+            let last_l = is_left_char.iter().rposition(|&l| l);
+            assert!(
+                matches!((first_r, last_l), (Some(fr), Some(ll)) if ll < fr),
+                "{pair} ({font_size}px): adjacent chars interleaved across midpoint {mid:.2}; left={is_left_char:?}"
+            );
+        }
+
+        // 3. Two-row negative control: row 1 (`明明`) finishes completely before row 2 (`唱喝`).
+        let two_row = render_pages("明明\n唱喝".into(), font_size, line_spacing);
+        assert_eq!(
+            two_row.len(),
+            1,
+            "明明\\n唱喝 ({font_size}px) should fit on one page"
+        );
+        let sts = &two_row[0];
+        let min_y = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::INFINITY, f64::min);
+        let max_y = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let mid_y = 0.5 * (min_y + max_y);
+        let is_row1: Vec<bool> = sts
+            .iter()
+            .map(|s| s.iter().map(|p| p[1]).sum::<f64>() / s.len() as f64 <= mid_y)
+            .collect();
+        let first_r2 = is_row1.iter().position(|&r1| !r1);
+        let last_r1 = is_row1.iter().rposition(|&r1| r1);
+        assert!(
+            matches!((first_r2, last_r1), (Some(fr2), Some(lr1)) if lr1 < fr2),
+            "明明/唱喝 ({font_size}px): row 1 and row 2 interleaved across y={mid_y:.2}; row1={is_row1:?}"
+        );
+    }
+}

@@ -18,12 +18,13 @@ fn root(parents: &mut [usize], mut i: usize) -> usize {
 }
 
 // Preserve input order for every pair WriterStudio 0.4.5 might merge (0.2 mm).
-// Include neighbouring cells conservatively. This can group more strokes than
-// necessary, but never joins their coordinates and avoids all-pairs distances.
+// Bucket endpoints on a 0.21 mm grid and check exact Euclidean distance <= 0.205 mm
+// so adjacent radicals separated by 0.22..0.59 mm are not falsely bundled together.
 fn groups(strokes: &[Stroke], cancel: &Cancellation) -> Result<Vec<Vec<usize>>> {
     const CELL: f64 = 0.21;
+    const MERGE_TOL_MM: f64 = 0.205;
     let mut parents: Vec<_> = (0..strokes.len()).collect();
-    let mut cells = HashMap::new();
+    let mut cells: HashMap<(i32, i32), Vec<(usize, Point)>> = HashMap::new();
     let mut last_primary: Option<usize> = None;
     for (i, s) in strokes.iter().enumerate() {
         if i % 512 == 0 {
@@ -40,18 +41,22 @@ fn groups(strokes: &[Stroke], cancel: &Cancellation) -> Result<Vec<Vec<usize>>> 
         } else {
             last_primary = Some(i);
         }
-        for [x, y] in [s.pts[0], *s.pts.last().unwrap()] {
+        for pt @ [x, y] in [s.pts[0], *s.pts.last().unwrap()] {
             let (u, v) = ((x / CELL).floor() as i32, (y / CELL).floor() as i32);
             for a in u - 1..=u + 1 {
                 for b in v - 1..=v + 1 {
-                    if let Some(&other) = cells.get(&(a, b)) {
-                        let p = root(&mut parents, other);
-                        let q = root(&mut parents, i);
-                        parents[p.max(q)] = p.min(q);
+                    if let Some(bucket) = cells.get(&(a, b)) {
+                        for &(other, other_pt) in bucket {
+                            if distance(pt, other_pt) <= MERGE_TOL_MM {
+                                let p = root(&mut parents, other);
+                                let q = root(&mut parents, i);
+                                parents[p.max(q)] = p.min(q);
+                            }
+                        }
                     }
                 }
             }
-            cells.insert((u, v), i);
+            cells.entry((u, v)).or_default().push((i, pt));
         }
     }
     let mut groups = vec![Vec::new(); strokes.len()];
@@ -1072,27 +1077,34 @@ fn emit_cell_recursive(
         }
 
         // 1. Left-Right radical split (左右结构): finish left component completely first.
-        // Use the upper shaft left edge for right-radical `竖撇` strokes whose bottom-left
-        // tail tucks under a shorter left radical (e.g. `明`/`朋`/`新`).
-        let eff_left = |b: &BatchBox| -> f64 {
-            if b.indices.len() == 1
-                && cw >= 2.0
-                && ch >= 2.0
-                && b.h() >= 0.48 * ch
-                && b.w() <= 0.45 * cw
-            {
-                let p0 = strokes[b.indices[0]].pts[0];
-                let p1 = *strokes[*b.indices.last().unwrap()].pts.last().unwrap();
+        // Use the upper-body left edge for right-radical `竖撇` and overhanging diagonal `撇`
+        // strokes (including multi-stroke batches such as `月` in `明`) whose bottom-left tail
+        // tucks beneath a shorter left radical (e.g. `明`/`朋`/`新`/`喝`/`秘`/`秒`).
+        let stroke_eff_left = |idx: usize| -> f64 {
+            let s = &strokes[idx];
+            let (sl, st, sr, sb) = stroke_box_down(s, height_mm);
+            let sw = (sr - sl).max(0.0);
+            let sh = (sb - st).max(0.0);
+            if cw >= 2.0 && ch >= 2.0 && !s.pts.is_empty() {
+                let p0 = s.pts[0];
+                let p1 = *s.pts.last().unwrap();
                 let (p0_yd, p1_yd) = (height_mm - p0[1], height_mm - p1[1]);
-                if p0[0] >= c_left + 0.45 * cw
-                    && p1_yd >= p0_yd + 0.45 * ch
-                    && p0[0] - p1[0] >= 0.06 * cw
-                {
-                    let y_cut = b.top + 0.65 * b.h();
-                    let upper_min = b
-                        .indices
+                let is_shupie = sh >= 0.45 * ch
+                    && sw <= 0.55 * cw
+                    && p0[0] >= c_left + 0.36 * cw
+                    && p1_yd >= p0_yd + 0.40 * ch
+                    && p0[0] - p1[0] >= 0.06 * cw;
+                let is_xiepie = sh >= 0.16 * ch
+                    && sw <= 0.70 * cw
+                    && p0[0] >= c_left + 0.36 * cw
+                    && p1_yd >= p0_yd + 0.14 * ch
+                    && p0[0] - p1[0] >= 0.12 * cw;
+                if is_shupie || is_xiepie {
+                    let frac = if is_shupie { 0.60 } else { 0.55 };
+                    let y_cut = st + frac * sh;
+                    let upper_min = s
+                        .pts
                         .iter()
-                        .flat_map(|&i| &strokes[i].pts)
                         .filter(|p| height_mm - p[1] <= y_cut)
                         .map(|p| p[0])
                         .fold(f64::INFINITY, f64::min);
@@ -1101,7 +1113,13 @@ fn emit_cell_recursive(
                     }
                 }
             }
-            b.left
+            sl
+        };
+        let eff_left = |b: &BatchBox| -> f64 {
+            b.indices
+                .iter()
+                .map(|&idx| stroke_eff_left(idx))
+                .fold(f64::INFINITY, f64::min)
         };
         cell.sort_by(|a, b| {
             eff_left(a)
@@ -1115,21 +1133,45 @@ fn emit_cell_recursive(
                 let p0 = strokes[sb.indices[0]].pts[0];
                 let p1 = *strokes[*sb.indices.last().unwrap()].pts.last().unwrap();
                 let (p0_yd, p1_yd) = (height_mm - p0[1], height_mm - p1[1]);
-                sb.left <= c_left + 0.36 * cw
-                    && sb.w() >= 0.58 * cw
-                    && sb.top >= c_top + 0.50 * ch
+                let is_ur_fold = sb.h() >= 0.24 * ch
+                    && sb
+                        .indices
+                        .iter()
+                        .flat_map(|&idx| &strokes[idx].pts)
+                        .any(|p| {
+                            p[0] >= sb.right - 0.16 * sb.w()
+                                && height_mm - p[1] <= sb.top + 0.28 * sb.h()
+                        });
+                !is_ur_fold
+                    && sb.left <= c_left + 0.28 * cw
+                    && sb.w() >= 0.70 * cw
+                    && sb.top >= c_top + 0.64 * ch
                     && sb.bottom >= c_top + 0.78 * ch
                     && sb.h() >= 0.10 * ch
                     && p1[0] > p0[0] + 0.40 * cw
                     && p1_yd >= p0_yd + 0.06 * ch
             });
         let mut prefix_max_right = cell[0].right;
-        let mut split_at = None;
+        let mut split_at: Option<usize> = None;
+        let mut best_score = f64::INFINITY;
         if !has_cell_sloped_sweep {
             for (k, b) in cell.iter().enumerate().skip(1) {
-                if prefix_max_right <= eff_left(b) + gap_tol {
-                    split_at = Some(k);
-                    break;
+                let el = eff_left(b);
+                let ov = prefix_max_right - el;
+                let left_span = prefix_max_right - c_left;
+                let right_span = c_right - el;
+                let valid_sides = ((left_span >= 0.18 * cw || ov <= -0.08 * cw)
+                    && right_span >= 0.18 * cw)
+                    || (ov <= -0.08 * cw && left_span >= 0.18 * cw && right_span >= 0.12 * cw);
+                if ov <= gap_tol && valid_sides {
+                    let mid_bias = 0.08
+                        * cw
+                        * (((0.5 * (prefix_max_right + el) - c_left) / cw.max(1.0)) - 0.45).abs();
+                    let score = ov + mid_bias;
+                    if score < best_score {
+                        best_score = score;
+                        split_at = Some(k);
+                    }
                 }
                 prefix_max_right = prefix_max_right.max(b.right);
             }
@@ -1668,6 +1710,7 @@ fn arrange_slice(
     sizes.sort_by(f64::total_cmp);
     let unit_h = sizes[((sizes.len() - 1) * 9).div_ceil(10)];
     let row_cap = (unit_h * 1.9).max(5.0);
+    let overlap_row_cap = (unit_h * 2.45).max(5.0);
 
     // Keep very tall vertical strokes (table borders, circuit leads) from
     // bridging distinct text rows into one giant band.
@@ -1692,14 +1735,22 @@ fn arrange_slice(
             cancel.check()?;
         }
         let fits = rows.last().is_some_and(|row| {
+            let row_h = row.height();
             let new_h = row.bottom.max(b.bottom) - row.top.min(b.top);
-            if new_h > row_cap && new_h > row.height() + 1e-6 {
-                return false;
-            }
-            let min_h = b.h().min(row.height()).max(0.4);
+            let min_h = b.h().min(row_h).max(0.4);
             let overlaps = b.top <= row.bottom - 0.18 * min_h;
             let small_gap = b.top <= row.bottom + 0.55 * unit_h;
-            overlaps || small_gap
+            if new_h <= row_cap || new_h <= row_h + 1e-6 {
+                overlaps || small_gap
+            } else if new_h <= overlap_row_cap {
+                let deep_overlap = b.top <= row.bottom - 0.35 * min_h;
+                let same_col = row.batches.iter().any(|rb| {
+                    rb.left <= b.right + 0.45 * unit_h && b.left <= rb.right + 0.45 * unit_h
+                });
+                deep_overlap || (b.top <= row.bottom + 0.12 * unit_h && same_col)
+            } else {
+                false
+            }
         });
         if fits {
             let row = rows.last_mut().unwrap();
@@ -1725,6 +1776,7 @@ fn arrange_slice(
     let mut order = Vec::with_capacity(strokes.len());
     let mut cursor = start_at;
     let mut canonical_cells = 0usize;
+    let mut canonical_rh = unit_h;
     for row in rows {
         cancel.check()?;
         let rh = row.height().clamp(2.5, 35.0);
@@ -1753,12 +1805,15 @@ fn arrange_slice(
         let mut cells: Vec<CharCell> = Vec::new();
         for b in local {
             let join = cells.last().is_some_and(|cell| {
-                let max_w = if b.left <= cell.right - 0.04 * rh {
-                    rh * 1.42
+                let cell_w = cell.right - cell.left;
+                let comb_w = cell.right.max(b.right) - cell.left;
+                if b.left <= cell.right - 0.04 * rh {
+                    comb_w <= rh * 1.42
+                } else if b.left <= cell.right + 0.06 * rh {
+                    comb_w <= rh * 1.18
                 } else {
-                    rh * 1.18
-                };
-                b.left <= cell.right + 0.06 * rh && (cell.right.max(b.right) - cell.left) <= max_w
+                    b.left <= cell.right + 0.14 * rh && cell_w >= 0.18 * rh && comb_w <= rh * 1.22
+                }
             });
             if join {
                 let cell = cells.last_mut().unwrap();
@@ -1784,6 +1839,7 @@ fn arrange_slice(
             );
             if cell_canonical {
                 canonical_cells += 1;
+                canonical_rh = canonical_rh.max(rh);
             }
         }
         emit_rules_nearest(lower_rules, strokes, &mut cursor, &mut order);
@@ -1796,7 +1852,8 @@ fn arrange_slice(
     let allowance = if canonical_cells == 0 {
         0.0
     } else {
-        (canonical_cells as f64 * (unit_h * 2.5)).min((unit_h * 2.5).max(orig_travel * 0.25))
+        let step = canonical_rh * 2.5;
+        (canonical_cells as f64 * step).min(step.max(orig_travel * 0.25))
     };
     if travel(strokes, &order) < orig_travel + allowance {
         let mut items: Vec<_> = strokes.drain(..).map(Some).collect();
@@ -3111,5 +3168,195 @@ mod tests {
             .map(|s| if s.pts[0][0] < 14.0 { 'L' } else { 'R' })
             .collect();
         assert_eq!(sides, ['L', 'L', 'L', 'L', 'R', 'R', 'R', 'R']);
+    }
+
+    #[test]
+    fn groups_uses_exact_distance_and_retains_same_bucket_endpoints() {
+        let mk = |x0: f64, y0: f64, x1: f64, y1: f64| Stroke {
+            pts: vec![[x0, y0], [x1, y1]],
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            is_dot_dab: false,
+            color: [0, 0, 0],
+        };
+        // Endpoints 0.19 mm apart in the same 0.21 mm cell must merge;
+        // stroke 2 sits in an adjacent cell 0.28 mm from stroke 0 (> 0.205 mm) and must stay separate;
+        // stroke 3 shares stroke 0's bucket (overwriting under the old single-slot map) and is 0.15 mm
+        // from stroke 0 so stroke 4 (0.14 mm from stroke 0, placed after stroke 3) must still join both.
+        let strokes = vec![
+            mk(1.00, 1.00, 1.00, 5.00), // #0: (1.00, 1.00)
+            mk(1.00, 1.19, 1.00, 5.19), // #1: 0.19 mm from #0 -> merges
+            mk(1.28, 1.00, 3.00, 1.00), // #2: adjacent bucket, 0.28 mm from #0 -> stays separate
+            mk(1.05, 1.05, 5.00, 5.00), // #3: same bucket as #0, 0.07 mm -> merges
+            mk(0.95, 1.00, 0.20, 4.00), // #4: 0.05 mm from #0, 0.11 mm from #3 -> merges
+        ];
+        let sets = groups(&strokes, &Cancellation::default()).unwrap();
+        assert_eq!(sets, vec![vec![0, 1, 3, 4], vec![2]]);
+    }
+
+    #[test]
+    fn row_group_keeps_split_single_glyph_together_without_merging_two_rows() {
+        let h = 40.0;
+        let mk = |x0: f64, y0: f64, x1: f64, y1: f64| Stroke {
+            pts: vec![[x0, h - y0], [x1, h - y1]],
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            is_dot_dab: false,
+            color: [0, 0, 0],
+        };
+        // Split single glyph (~8.0 mm tall, max stroke height ~3.6 mm -> unit_h=3.6, row_cap=6.84 < 8.0,
+        // overlap_row_cap=8.82 >= 8.0) keeps top and bottom in the same row so left radical finishes first.
+        let split_glyph = vec![
+            mk(10.0, 11.0, 10.0, 14.6), // L1 (h=3.6)
+            mk(10.0, 11.0, 12.6, 11.0), // L2
+            mk(10.0, 14.6, 12.6, 14.6), // L3
+            mk(14.0, 10.0, 17.6, 10.0), // R1 top
+            mk(14.0, 10.2, 17.6, 13.6), // R2 upper (h=3.4)
+            mk(14.0, 15.0, 17.6, 15.0), // R3 lower
+            mk(14.0, 15.2, 17.6, 18.0), // R4 bottom (y_bot=18.0 -> total glyph h=8.0 > 6.84)
+        ];
+        let mut p1 = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: split_glyph,
+            blocks: vec![],
+            page_meta: None,
+        };
+        p1.arrange(&Cancellation::default()).unwrap();
+        let sides: Vec<char> = p1
+            .strokes
+            .iter()
+            .map(|s| if s.pts[0][0] < 13.2 { 'L' } else { 'R' })
+            .collect();
+        assert_eq!(sides, ['L', 'L', 'L', 'R', 'R', 'R', 'R']);
+
+        // Two distinct rows (top y=10..13.6, bottom y=17..20.6, gap=3.4 > 0.12*3.6) stay strictly row 1 then row 2.
+        let two_rows = vec![
+            mk(10.0, 17.0, 10.0, 20.6), // row 2 L
+            mk(15.0, 10.0, 15.0, 13.6), // row 1 R
+            mk(15.0, 17.0, 15.0, 20.6), // row 2 R
+            mk(10.0, 10.0, 10.0, 13.6), // row 1 L
+        ];
+        let mut p2 = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: two_rows,
+            blocks: vec![],
+            page_meta: None,
+        };
+        p2.arrange(&Cancellation::default()).unwrap();
+        let rows: Vec<u8> = p2
+            .strokes
+            .iter()
+            .map(|s| if h - s.pts[0][1] < 15.0 { 1 } else { 2 })
+            .collect();
+        assert_eq!(rows, [1, 1, 2, 2]);
+    }
+
+    #[test]
+    fn rule1_avoids_sliver_split_and_handles_overhanging_xiepie_and_wide_gap_cell() {
+        let h = 40.0;
+        let mk = |pts: Vec<[f64; 2]>| Stroke {
+            pts: pts.into_iter().map(|[x, y]| [x, h - y]).collect(),
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            is_dot_dab: false,
+            color: [0, 0, 0],
+        };
+        // `喝`-like: left `口` (x=10..12.8) has left vertical sliver (10.0..10.4) separated slightly from
+        // `口` top/bottom (10.9..12.8); right `曷` has an overhanging diagonal `撇` (15.0,13.0 -> 11.2,15.5)
+        // whose lower tail sweeps under `口`. Even with wider 0.12*rh radical gap, `口` must finish before `曷`.
+        let he_like = [
+            mk(vec![[10.0, 11.2], [10.4, 15.0]]), // L sliver stem (must NOT be cleaved alone)
+            mk(vec![[10.9, 11.2], [12.8, 11.2], [12.6, 14.8]]), // L right/top fold
+            mk(vec![[10.9, 14.8], [12.6, 14.8]]), // L bottom bar
+            mk(vec![[13.8, 10.0], [17.4, 10.0], [17.4, 12.6]]), // R upper box
+            mk(vec![[13.8, 12.6], [17.4, 12.6]]), // R upper bottom
+            mk(vec![[15.2, 13.0], [11.2, 15.8]]), // R overhanging diagonal `撇`
+            mk(vec![[14.2, 15.4], [17.8, 15.4], [17.2, 18.0]]), // R lower frame
+        ];
+        // Scramble input to force Rule 1 canonical sorting and check travel allowance on wide-gap cell.
+        let mut p_he = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: vec![
+                he_like[3].clone(),
+                he_like[5].clone(),
+                he_like[4].clone(),
+                he_like[6].clone(),
+                he_like[2].clone(),
+                he_like[1].clone(),
+                he_like[0].clone(),
+            ],
+            blocks: vec![],
+            page_meta: None,
+        };
+        p_he.arrange(&Cancellation::default()).unwrap();
+        let tags: Vec<char> = p_he
+            .strokes
+            .iter()
+            .map(|s| if s.pts[0][0] < 13.2 { 'L' } else { 'R' })
+            .collect();
+        assert_eq!(tags, ['L', 'L', 'L', 'R', 'R', 'R', 'R']);
+
+        // Negative guard: adjacent narrow `11` at 0.10*rh gap (cell_w = 0.0 < 0.18*rh) must stay
+        // two separate cells so canonical_cells == 0 (equal travel keeps original input order [10.8, 10.0]).
+        let ones = vec![
+            mk(vec![[10.8, 10.0], [10.8, 18.0]]),
+            mk(vec![[10.0, 10.0], [10.0, 18.0]]),
+        ];
+        let mut p_ones = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: ones,
+            blocks: vec![],
+            page_meta: None,
+        };
+        p_ones.arrange(&Cancellation::default()).unwrap();
+        assert_eq!(
+            p_ones
+                .strokes
+                .iter()
+                .map(|s| s.pts[0][0])
+                .collect::<Vec<_>>(),
+            [10.8, 10.0]
+        );
+
+        // `唱`-like: lower-right `横折` (`┐`) inside `x = 10.0..18.0, y = 10.0..18.0` has
+        // `p1_x > p0_x + 0.40 * cw` and `p1_yd > p0_yd + 0.06 * ch`; `has_cell_sloped_sweep`
+        // must exclude upper-right corner folds so `口` finishes completely before `昌`.
+        let chang_like = vec![
+            mk(vec![[13.8, 10.0], [17.6, 10.0], [17.6, 13.0]]), // R upper 日 fold
+            mk(vec![[13.8, 11.5], [17.4, 11.5]]),               // R upper 日 mid
+            mk(vec![[13.8, 10.4], [13.8, 13.2]]),               // R upper 日 left
+            mk(vec![[13.8, 13.0], [17.4, 13.0]]),               // R upper 日 bottom
+            mk(vec![[10.0, 12.2], [12.4, 12.2], [12.4, 15.2]]), // L 口 fold
+            mk(vec![[13.4, 14.4], [18.0, 14.2], [18.0, 17.6]]), // R lower 日 横折 (`┐`)
+            mk(vec![[13.6, 14.8], [13.6, 18.0]]),               // R lower 日 left
+            mk(vec![[13.8, 16.0], [17.8, 15.9]]),               // R lower 日 mid
+            mk(vec![[13.8, 17.8], [18.0, 17.8]]),               // R lower 日 bottom
+            mk(vec![[10.2, 12.4], [10.2, 15.6]]),               // L 口 left
+            mk(vec![[10.4, 15.2], [12.4, 15.2]]),               // L 口 bottom
+        ];
+        let mut p_chang = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: chang_like,
+            blocks: vec![],
+            page_meta: None,
+        };
+        p_chang.arrange(&Cancellation::default()).unwrap();
+        let chang_sides: Vec<char> = p_chang
+            .strokes
+            .iter()
+            .map(|s| if s.pts[0][0] < 13.0 { 'L' } else { 'R' })
+            .collect();
+        assert_eq!(
+            chang_sides,
+            ['L', 'L', 'L', 'R', 'R', 'R', 'R', 'R', 'R', 'R', 'R']
+        );
     }
 }
