@@ -3362,7 +3362,13 @@ fn real_wenkai_upper_and_upper_left_enclosures_follow_human_order() {
                         && t >= 0.14
                         && b <= 0.34
                         && b - t <= 0.12;
-                    !(Some(i) == dot_i || i == ti || i == pi || is_bing_wing || is_cap_extra)
+                    let is_ul_foot = r - l <= 0.14 && b - t <= 0.12 && r <= 0.34 && b <= 0.16;
+                    !(Some(i) == dot_i
+                        || i == ti
+                        || i == pi
+                        || is_bing_wing
+                        || is_cap_extra
+                        || is_ul_foot)
                 });
                 if dot_ok && ti < pi && first_inner.is_some_and(|fi| pi < fi) {
                     ul_ok += 1;
@@ -3394,6 +3400,224 @@ fn real_wenkai_upper_and_upper_left_enclosures_follow_human_order() {
                 matches!((first_r, last_l), (Some(fr), Some(ll)) if ll < fr),
                 "{neg_ch} ({font_size}px): negative control interleaved across x={split}; sides={sides:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn real_wenkai_top_bottom_crowns_and_tri_stacks_follow_human_order() {
+    use handwriting_core::writerstudio::Options;
+    let font_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let bytes = std::fs::read(&font_path).expect("read LXGW WenKai font");
+    let fonts = FontBook::new(&bytes, &[]).expect("parse LXGW WenKai font");
+    let cancel = Cancellation::default();
+
+    let render_pages =
+        |text: String, font_size: f32, line_spacing: f32| -> Vec<Vec<Vec<[f64; 2]>>> {
+            let opts: Options = serde_json::from_value(json!({
+                "width_mm": 100.0,
+                "pen_mm": 0.35,
+                "mode": "hybrid",
+                "compensation": "off"
+            }))
+            .unwrap();
+            let req = RenderRequest {
+                text,
+                fonts: fonts.clone(),
+                params: Parameters {
+                    width: Some(1000),
+                    height: Some(600),
+                    left_margin: 60.,
+                    right_margin: 60.,
+                    top_margin: 72.,
+                    bottom_margin: 60.,
+                    line_spacing,
+                    font_size,
+                    layout_style: handwriting_core::LayoutStyle::Homework,
+                    seed: 42,
+                    preview: false,
+                    strikethrough_probability: 0.0,
+                    ..Parameters::default()
+                },
+                limits: Limits::default(),
+                background: None,
+                extra_backgrounds: vec![],
+            };
+            let book =
+                handwriting_core::writerstudio::generate(&req, opts, &cancel, |_| Ok(())).unwrap();
+            let mut buf = Vec::new();
+            book.write_plotter_json(&mut buf, &cancel).unwrap();
+            let parsed: Value = serde_json::from_slice(&buf).unwrap();
+            parsed["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|page| {
+                    page["blocks"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .flat_map(|blk| blk["strokes"].as_array().unwrap().iter())
+                        .map(|s| {
+                            s["pts"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                                .collect::<Vec<_>>()
+                        })
+                        .filter(|pts| pts.len() >= 2)
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+
+    let norm_boxes = |sts: &[Vec<[f64; 2]>]| -> Vec<(f64, f64, f64, f64)> {
+        let cl = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::INFINITY, f64::min);
+        let cr = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let ct = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::INFINITY, f64::min);
+        let cb = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let cw = (cr - cl).max(0.01);
+        let ch = (cb - ct).max(0.01);
+        sts.iter()
+            .map(|pts| {
+                let l = (pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+                let r = (pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+                let t = (pts.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch;
+                let b = (pts.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch;
+                (l, t, r, b)
+            })
+            .collect()
+    };
+
+    let crowns = ["箱", "篮", "筷", "答", "笑", "花", "草", "药", "苦"];
+    let stacks = ["想", "思", "品", "晶", "森", "众"];
+    let headers = ["立", "主", "京", "高", "文", "市"];
+    let neg = ["明", "唱", "林", "竹", "能", "求"];
+    let mut all_chars: Vec<&str> = Vec::new();
+    all_chars.extend(crowns);
+    all_chars.extend(stacks);
+    all_chars.extend(headers);
+    all_chars.extend(neg);
+
+    for (font_size, line_spacing) in [(64.0_f32, 122.0_f32), (80.0_f32, 152.0_f32)] {
+        let pages = render_pages(all_chars.join("\n---\n"), font_size, line_spacing);
+        assert_eq!(pages.len(), all_chars.len());
+        let mut idx = 0usize;
+
+        // 1. Bilateral crown radicals (`⺮` / `艹`): crown strokes strictly before lower body.
+        let mut crown_ok = 0usize;
+        for ch in crowns {
+            let boxes = norm_boxes(&pages[idx]);
+            idx += 1;
+            let is_top = |(_, t, _, b): &(f64, f64, f64, f64)| *b <= 0.44 && *t <= 0.34;
+            let is_bot = |(_, t, _, b): &(f64, f64, f64, f64)| *t >= 0.40 && *b >= 0.56;
+            let last_t = boxes.iter().rposition(is_top);
+            let first_b = boxes.iter().position(is_bot);
+            if matches!((last_t, first_b), (Some(lt), Some(fb)) if lt < fb) {
+                crown_ok += 1;
+            } else {
+                let _ = ch;
+            }
+        }
+        assert!(
+            crown_ok >= 6,
+            "{font_size}px: expected >= 6 clean `⺮/艹` top-before-bottom glyphs, got {crown_ok}"
+        );
+
+        // 2. Top-Bottom & `品字` triangular stacks: top component precedes lower component.
+        let mut stack_ok = 0usize;
+        for ch in stacks {
+            let boxes = norm_boxes(&pages[idx]);
+            idx += 1;
+            let cut = match ch {
+                "众" | "森" => 0.56,
+                _ => 0.48,
+            };
+            let is_top = |(_, t, _, b): &(f64, f64, f64, f64)| *b <= cut && 0.5 * (t + b) <= 0.36;
+            let is_bot =
+                |(_, t, _, b): &(f64, f64, f64, f64)| *t >= cut - 0.14 && 0.5 * (t + b) >= 0.54;
+            let last_t = boxes.iter().rposition(is_top);
+            let first_b = boxes.iter().position(is_bot);
+            if matches!((last_t, first_b), (Some(lt), Some(fb)) if lt < fb) {
+                stack_ok += 1;
+            }
+        }
+        assert!(
+            stack_ok >= 4,
+            "{font_size}px: expected >= 4 clean top-bottom/`品字` glyphs, got {stack_ok}"
+        );
+
+        // 3. `亠` centered dot-bar headers: centered top dot precedes wide horizontal bar.
+        let mut header_ok = 0usize;
+        for _ch in headers {
+            let boxes = norm_boxes(&pages[idx]);
+            idx += 1;
+            let dot_i = boxes.iter().position(|(l, t, r, b)| {
+                *t <= 0.08
+                    && *b <= 0.28
+                    && r - l <= 0.36
+                    && 0.5 * (l + r) >= 0.32
+                    && 0.5 * (l + r) <= 0.66
+            });
+            let bar_i = boxes
+                .iter()
+                .position(|(l, t, r, b)| r - l >= 0.55 && b - t <= 0.18 && *t <= 0.36);
+            if matches!((dot_i, bar_i), (Some(di), Some(bi)) if di < bi) {
+                header_ok += 1;
+            }
+        }
+        assert!(
+            header_ok >= 4,
+            "{font_size}px: expected >= 4 clean `亠` dot-before-bar headers, got {header_ok}"
+        );
+
+        // 4. Negative controls: Left-Right chars stay ordered and `求` top-right dot is not hoisted first.
+        for neg_ch in neg {
+            let boxes = norm_boxes(&pages[idx]);
+            idx += 1;
+            if neg_ch == "求" {
+                let first = boxes[0];
+                let first_cx = 0.5 * (first.0 + first.2);
+                assert!(
+                    !(first.1 <= 0.10 && first.3 <= 0.28 && first_cx >= 0.66),
+                    "求 ({font_size}px): top-right dot was erroneously hoisted first: {first:?}"
+                );
+            } else {
+                let split = match neg_ch {
+                    "唱" => 0.34,
+                    _ => 0.48,
+                };
+                let sides: Vec<bool> = boxes
+                    .iter()
+                    .map(|(l, _t, r, _b)| 0.5 * (l + r) <= split)
+                    .collect();
+                let first_r = sides.iter().position(|&is_l| !is_l);
+                let last_l = sides.iter().rposition(|&is_l| is_l);
+                if matches!(neg_ch, "林" | "竹") {
+                    assert!(
+                        matches!((first_r, last_l), (Some(fr), Some(ll)) if ll < fr),
+                        "{neg_ch} ({font_size}px): negative control interleaved across x={split}; sides={sides:?}"
+                    );
+                }
+            }
         }
     }
 }

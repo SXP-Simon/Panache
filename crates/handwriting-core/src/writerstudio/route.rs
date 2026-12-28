@@ -109,6 +109,10 @@ impl BatchBox {
         (self.bottom - self.top).max(0.0)
     }
 
+    fn cx(&self) -> f64 {
+        0.5 * (self.left + self.right)
+    }
+
     fn cy(&self) -> f64 {
         0.5 * (self.top + self.bottom)
     }
@@ -190,7 +194,39 @@ fn find_symmetric_middle(
         && left_wing.len() <= 2
         && right_wing.len() <= 2
     {
-        Some((m_idx, left_wing, right_wing))
+        let lw_top = left_wing
+            .iter()
+            .map(|&i| slice[i].top)
+            .fold(f64::INFINITY, f64::min);
+        let lw_bot = left_wing
+            .iter()
+            .map(|&i| slice[i].bottom)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let lw_max_right = left_wing
+            .iter()
+            .map(|&i| slice[i].right)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let rw_top = right_wing
+            .iter()
+            .map(|&i| slice[i].top)
+            .fold(f64::INFINITY, f64::min);
+        let rw_bot = right_wing
+            .iter()
+            .map(|&i| slice[i].bottom)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let rw_min_left = right_wing
+            .iter()
+            .map(|&i| slice[i].left)
+            .fold(f64::INFINITY, f64::min);
+        if lw_bot - lw_top <= 0.78 * ch
+            && rw_bot - rw_top <= 0.78 * ch
+            && m_left - lw_max_right <= 0.28 * cw
+            && rw_min_left - m_right <= 0.28 * cw
+        {
+            Some((m_idx, left_wing, right_wing))
+        } else {
+            None
+        }
     } else {
         None
     }
@@ -235,7 +271,7 @@ fn emit_cell_recursive(
 ) {
     // 0a. Single-body crossing hook characters (`力`: 先横折钩后撇; `九`: 先撇后横折弯钩).
     // Handles both 2-batch and split 3-batch (`力` split `撇` / `九` split `横左段`) forms.
-    if depth < 4 && (2..=3).contains(&cell.len()) {
+    if depth < 6 && (2..=3).contains(&cell.len()) {
         let mut c_left = f64::INFINITY;
         let mut c_top = f64::INFINITY;
         let mut c_right = f64::NEG_INFINITY;
@@ -630,7 +666,7 @@ fn emit_cell_recursive(
         }
     }
 
-    if depth < 4 && cell.len() >= 3 {
+    if depth < 6 && cell.len() >= 3 {
         let mut c_left = f64::INFINITY;
         let mut c_top = f64::INFINITY;
         let mut c_right = f64::NEG_INFINITY;
@@ -1658,6 +1694,292 @@ fn emit_cell_recursive(
             cell = canopy_dot;
         }
 
+        // 0f. Bilateral crown radicals (`艹` & `⺮`): emit the full crown before the lower
+        // component so Left-Right `Rule 1` never cleaves `箱`/`篮`/`筷`/`答`/`笑`/`药` vertically.
+        if cw >= 2.0 && ch >= 2.0 && !has_cell_sloped_sweep {
+            // 0f-cao: `艹` (`一 -> 左丨 -> 右丿 -> 下部`).
+            let mut cao_bar_cands = Vec::new();
+            let mut cao_rest = Vec::new();
+            for b in cell {
+                let is_bar = b.top <= c_top + 0.24 * ch
+                    && b.bottom <= c_top + 0.28 * ch
+                    && b.h() <= 0.14 * ch
+                    && b.w() >= 0.22 * cw
+                    && b.w() >= b.h() * 1.6;
+                if is_bar {
+                    cao_bar_cands.push(b);
+                } else {
+                    cao_rest.push(b);
+                }
+            }
+            let mut cao_bars = Vec::new();
+            if let Some(bar_cy) = cao_bar_cands.iter().map(BatchBox::cy).reduce(f64::min) {
+                for b in cao_bar_cands.drain(..) {
+                    if (b.cy() - bar_cy).abs() <= 0.07 * ch {
+                        cao_bars.push(b);
+                    } else {
+                        cao_rest.push(b);
+                    }
+                }
+                let bar_min_l = cao_bars
+                    .iter()
+                    .map(|b| b.left)
+                    .fold(f64::INFINITY, f64::min);
+                let bar_max_r = cao_bars
+                    .iter()
+                    .map(|b| b.right)
+                    .fold(f64::NEG_INFINITY, f64::max);
+                let bar_span_ok = bar_min_l <= c_left + 0.16 * cw
+                    && bar_max_r >= c_right - 0.16 * cw
+                    && bar_max_r - bar_min_l >= 0.72 * cw;
+                if bar_span_ok {
+                    let mut cao_ticks = Vec::new();
+                    let mut cao_feet = Vec::new();
+                    let mut below = Vec::new();
+                    for b in cao_rest {
+                        let is_tick = b.top <= bar_cy + 0.02 * ch
+                            && b.bottom >= bar_cy - 0.02 * ch
+                            && b.bottom <= c_top + 0.36 * ch
+                            && b.w() <= 0.22 * cw
+                            && b.h() >= 0.10 * ch
+                            && b.left >= c_left + 0.14 * cw
+                            && b.right <= c_right - 0.14 * cw;
+                        let is_foot = is_upper_foot(&b) && b.bottom <= c_top + 0.32 * ch;
+                        if is_tick {
+                            cao_ticks.push(b);
+                        } else if is_foot {
+                            cao_feet.push(b);
+                        } else {
+                            below.push(b);
+                        }
+                    }
+                    let has_piercing_stem = below.iter().any(|b| {
+                        b.top <= bar_cy - 0.03 * ch
+                            && b.bottom >= c_top + 0.72 * ch
+                            && b.left >= c_left + 0.22 * cw
+                            && b.right <= c_right - 0.22 * cw
+                    });
+                    let below_max_bottom = below
+                        .iter()
+                        .map(|b| b.bottom)
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    let mid_x = c_left + 0.48 * cw;
+                    let has_l_tick = cao_ticks.iter().any(|t| t.cx() < mid_x);
+                    let has_r_tick = cao_ticks.iter().any(|t| t.cx() >= mid_x);
+                    let has_opp_upper_cross = (has_l_tick
+                        && below.iter().any(|b| {
+                            b.cx() >= mid_x && b.top <= bar_cy && b.bottom <= c_top + 0.68 * ch
+                        }))
+                        || (has_r_tick
+                            && below.iter().any(|b| {
+                                b.cx() < mid_x && b.top <= bar_cy && b.bottom <= c_top + 0.68 * ch
+                            }));
+                    if !has_piercing_stem
+                        && !below.is_empty()
+                        && below_max_bottom >= c_top + 0.75 * ch
+                        && ((has_l_tick && has_r_tick)
+                            || (!cao_ticks.is_empty() && has_opp_upper_cross))
+                    {
+                        cao_bars.sort_by(|a, b| a.left.total_cmp(&b.left));
+                        cao_ticks.sort_by(|a, b| a.cx().total_cmp(&b.cx()));
+                        cao_feet.sort_by(|a, b| a.left.total_cmp(&b.left));
+                        mark_canonical(
+                            &[&cao_bars, &cao_ticks, &cao_feet, &below],
+                            strokes,
+                            cell_canonical,
+                        );
+                        let emit_ordered =
+                            |items: Vec<BatchBox>, cursor: &mut Point, order: &mut Vec<usize>| {
+                                for batch in items {
+                                    *cursor = *strokes[*batch.indices.last().unwrap()]
+                                        .pts
+                                        .last()
+                                        .unwrap();
+                                    order.extend(batch.indices);
+                                }
+                            };
+                        emit_ordered(cao_bars, cursor, order);
+                        emit_ordered(cao_ticks, cursor, order);
+                        emit_ordered(cao_feet, cursor, order);
+                        emit_cell_recursive(
+                            below,
+                            strokes,
+                            height_mm,
+                            cursor,
+                            order,
+                            depth + 1,
+                            cell_canonical,
+                        );
+                        return;
+                    }
+                    cao_bars.extend(cao_ticks);
+                    cao_bars.extend(cao_feet);
+                    cao_bars.extend(below);
+                    cell = cao_bars;
+                } else {
+                    cao_bars.extend(cao_rest);
+                    cell = cao_bars;
+                }
+            } else {
+                cell = cao_rest;
+            }
+
+            // 0f-zhu: `⺮` (`左⺮ -> 右⺮ -> 下部`).
+            let mut crown = Vec::new();
+            let mut below = Vec::new();
+            for b in cell {
+                if b.bottom <= c_top + 0.44 * ch && b.top <= c_top + 0.34 * ch {
+                    crown.push(b);
+                } else {
+                    below.push(b);
+                }
+            }
+            let below_ok = !below.is_empty()
+                && below.iter().all(|b| b.top >= c_top + 0.20 * ch)
+                && below.iter().any(|b| b.top >= c_top + 0.30 * ch)
+                && below
+                    .iter()
+                    .map(|b| b.bottom)
+                    .fold(f64::NEG_INFINITY, f64::max)
+                    >= c_top + 0.85 * ch;
+            if !crown.is_empty() && below_ok {
+                let mid_x = c_left + 0.48 * cw;
+                let mut crown_left = Vec::new();
+                let mut crown_right = Vec::new();
+                for b in crown {
+                    if b.cx() < mid_x {
+                        crown_left.push(b);
+                    } else {
+                        crown_right.push(b);
+                    }
+                }
+                let primary_count = |items: &[BatchBox]| -> usize {
+                    items
+                        .iter()
+                        .flat_map(|b| &b.indices)
+                        .filter(|&&i| strokes[i].kind != Kind::Extra)
+                        .count()
+                };
+                let is_fused_half = |items: &[BatchBox]| -> bool {
+                    items.len() == 1
+                        && items[0].w() >= 0.22 * cw
+                        && items[0].h() >= 0.16 * ch
+                        && items[0].indices.len() >= 2
+                };
+                let l_cnt = primary_count(&crown_left);
+                let r_cnt = primary_count(&crown_right);
+                let counts_ok = l_cnt + r_cnt >= 4
+                    && (((is_fused_half(&crown_left) || l_cnt >= 2) && r_cnt >= 2)
+                        || (is_fused_half(&crown_right) && l_cnt >= 2));
+                let span_stats = |items: &[BatchBox]| -> (f64, f64, f64) {
+                    let min_l = items.iter().map(|b| b.left).fold(f64::INFINITY, f64::min);
+                    let max_r = items
+                        .iter()
+                        .map(|b| b.right)
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    let min_t = items.iter().map(|b| b.top).fold(f64::INFINITY, f64::min);
+                    (min_l, max_r, min_t)
+                };
+                let (ll, lr, lt) = span_stats(&crown_left);
+                let (rl, rr, rt) = span_stats(&crown_right);
+                let no_wide_bar = !crown_left
+                    .iter()
+                    .chain(crown_right.iter())
+                    .any(|b| b.w() >= 0.68 * cw);
+                let no_wide_bend = !crown_left
+                    .iter()
+                    .chain(crown_right.iter())
+                    .flat_map(|b| &b.indices)
+                    .filter(|&&i| strokes[i].kind != Kind::Extra)
+                    .any(|&i| {
+                        let (sl, st, sr, sb) = stroke_box_down(&strokes[i], height_mm);
+                        sr - sl >= 0.48 * cw && sb - st >= 0.24 * ch
+                    });
+                if !crown_left.is_empty()
+                    && !crown_right.is_empty()
+                    && counts_ok
+                    && no_wide_bar
+                    && no_wide_bend
+                    && ll <= c_left + 0.16 * cw
+                    && rr >= c_right - 0.16 * cw
+                    && lt <= c_top + 0.16 * ch
+                    && rt <= c_top + 0.16 * ch
+                    && lr - ll >= 0.22 * cw
+                    && rr - rl >= 0.22 * cw
+                {
+                    let sort_half = |items: &mut [BatchBox], half_min_l: f64| {
+                        items.sort_by(|a, b| {
+                            let role = |x: &BatchBox| -> u8 {
+                                let p0_idx = x
+                                    .indices
+                                    .iter()
+                                    .copied()
+                                    .find(|&i| strokes[i].kind != Kind::Extra)
+                                    .unwrap_or(x.indices[0]);
+                                let p1_idx = x
+                                    .indices
+                                    .iter()
+                                    .copied()
+                                    .rfind(|&i| strokes[i].kind != Kind::Extra)
+                                    .unwrap_or(*x.indices.last().unwrap());
+                                let p0 = strokes[p0_idx].pts[0];
+                                let p1 = *strokes[p1_idx].pts.last().unwrap();
+                                let (p0_yd, p1_yd) = (height_mm - p0[1], height_mm - p1[1]);
+                                if x.left <= half_min_l + 0.10 * cw
+                                    && x.h() >= 0.14 * ch
+                                    && p1_yd > p0_yd
+                                    && p1[0] <= p0[0] + 0.04 * cw
+                                {
+                                    0
+                                } else if x.w() >= x.h() * 1.4 {
+                                    1
+                                } else {
+                                    2
+                                }
+                            };
+                            role(a)
+                                .cmp(&role(b))
+                                .then_with(|| a.top.total_cmp(&b.top))
+                                .then_with(|| a.left.total_cmp(&b.left))
+                        });
+                    };
+                    sort_half(&mut crown_left, ll);
+                    sort_half(&mut crown_right, rl);
+                    mark_canonical(
+                        &[&crown_left, &crown_right, &below],
+                        strokes,
+                        cell_canonical,
+                    );
+                    let emit_ordered =
+                        |items: Vec<BatchBox>, cursor: &mut Point, order: &mut Vec<usize>| {
+                            for batch in items {
+                                *cursor =
+                                    *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+                                order.extend(batch.indices);
+                            }
+                        };
+                    emit_ordered(crown_left, cursor, order);
+                    emit_ordered(crown_right, cursor, order);
+                    emit_cell_recursive(
+                        below,
+                        strokes,
+                        height_mm,
+                        cursor,
+                        order,
+                        depth + 1,
+                        cell_canonical,
+                    );
+                    return;
+                }
+                crown_left.extend(crown_right);
+                crown_left.extend(below);
+                cell = crown_left;
+            } else {
+                crown.extend(below);
+                cell = crown;
+            }
+        }
+
         // 1. Left-Right radical split (左右结构): finish left component completely first.
         // Use the upper-body left edge for right-radical `竖撇` and overhanging diagonal `撇`
         // strokes (including multi-stroke batches such as `月` in `明`) whose bottom-left tail
@@ -1900,10 +2222,16 @@ fn emit_cell_recursive(
                             });
                         saw_upper && all_left
                     };
-                let is_bottom_sweep = b.left <= c_left + 0.34 * cw
-                    && b.w() >= 0.58 * cw
-                    && b.top >= c_top + 0.58 * ch
-                    && b.bottom >= c_top + 0.78 * ch;
+                let is_bottom_sweep = {
+                    let p0 = b_start(&b);
+                    let p1 = b_end(&b);
+                    b.left <= c_left + 0.34 * cw
+                        && b.w() >= 0.58 * cw
+                        && b.top >= c_top + 0.58 * ch
+                        && b.bottom >= c_top + 0.78 * ch
+                        && p1[0] > p0[0] + 0.40 * cw
+                        && p1[1] >= p0[1] + 0.025 * ch
+                };
                 // Keep tall vertical stems (e.g. `亻` in `但`) from matching `辶` wings,
                 // while allowing real Kai `横折折撇` segments ending near the sweep (~0.89 h).
                 let is_left_wing = b.right <= c_left + 0.38 * cw
@@ -2058,7 +2386,11 @@ fn emit_cell_recursive(
             fang_top.extend(fang_bot_bar);
             cell = fang_top;
 
-            // 3. Top-canopy / bottom-base wrap around an inner core (上下包左右).
+            // 3a. Guarded top-canopy / bottom-base wrap around an inner core (上下包左右).
+            // Runs ahead of general top-bottom band splitting so `[T] + [L | R] + [B]` glyphs
+            // peel both outer bars before splitting the Left-Right core. Absorbs centered `亠`
+            // dots sitting at or above the canopy bar, and rejects canopies/bases crossed by core
+            // strokes (e.g. `雨`, `求`, `木`).
             let mut top_canopy = Vec::new();
             let mut bottom_base = Vec::new();
             let mut middle = Vec::new();
@@ -2071,13 +2403,74 @@ fn emit_cell_recursive(
                     middle.push(b);
                 }
             }
+            if !top_canopy.is_empty() {
+                let canopy_bot = top_canopy
+                    .iter()
+                    .map(|b| b.bottom)
+                    .fold(f64::NEG_INFINITY, f64::max);
+                let mut top_dots = Vec::new();
+                let mut kept_middle = Vec::with_capacity(middle.len());
+                for b in middle {
+                    if b.bottom <= canopy_bot + 0.045 * ch
+                        && b.w() <= 0.36 * cw
+                        && (c_left + 0.30 * cw..=c_left + 0.66 * cw).contains(&b.cx())
+                    {
+                        top_dots.push(b);
+                    } else {
+                        kept_middle.push(b);
+                    }
+                }
+                let has_crossing_core = kept_middle.iter().any(|m| m.top < canopy_bot - 0.08 * ch);
+                let is_fused_dual_trees = top_dots.is_empty()
+                    && kept_middle.iter().any(|m| {
+                        m.top < canopy_bot - 0.08 * ch
+                            && m.bottom >= c_top + 0.75 * ch
+                            && m.cx() < c_left + 0.45 * cw
+                    })
+                    && kept_middle.iter().any(|m| {
+                        m.top < canopy_bot - 0.08 * ch
+                            && m.bottom >= c_top + 0.75 * ch
+                            && m.cx() > c_left + 0.50 * cw
+                    });
+                if has_crossing_core && !is_fused_dual_trees {
+                    kept_middle.append(&mut top_canopy);
+                    kept_middle.append(&mut top_dots);
+                } else {
+                    top_canopy.extend(top_dots);
+                }
+                middle = kept_middle;
+            }
+            if !bottom_base.is_empty() {
+                let base_min_top = bottom_base
+                    .iter()
+                    .map(|b| b.top)
+                    .fold(f64::INFINITY, f64::min);
+                let base_max_bot = bottom_base
+                    .iter()
+                    .map(|b| b.bottom)
+                    .fold(f64::NEG_INFINITY, f64::max);
+                if base_max_bot < c_bottom - 0.08 * ch
+                    || middle.iter().any(|m| m.bottom > base_min_top + 0.08 * ch)
+                {
+                    middle.append(&mut bottom_base);
+                }
+            }
             if (!top_canopy.is_empty() || !bottom_base.is_empty()) && !middle.is_empty() {
                 mark_canonical(
                     &[&top_canopy, &middle, &bottom_base],
                     strokes,
                     cell_canonical,
                 );
-                emit_cell_flat(top_canopy, strokes, cursor, order);
+                top_canopy.sort_by(|a, b| {
+                    (a.w() >= 0.55 * cw)
+                        .cmp(&(b.w() >= 0.55 * cw))
+                        .then_with(|| a.top.total_cmp(&b.top))
+                        .then_with(|| a.left.total_cmp(&b.left))
+                });
+                for batch in top_canopy {
+                    *cursor = *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+                    order.extend(batch.indices);
+                }
                 emit_cell_recursive(
                     middle,
                     strokes,
@@ -2087,13 +2480,190 @@ fn emit_cell_recursive(
                     depth + 1,
                     cell_canonical,
                 );
-                emit_cell_flat(bottom_base, strokes, cursor, order);
+                if bottom_base.len() > 1 {
+                    emit_cell_recursive(
+                        bottom_base,
+                        strokes,
+                        height_mm,
+                        cursor,
+                        order,
+                        depth + 1,
+                        cell_canonical,
+                    );
+                } else {
+                    emit_cell_flat(bottom_base, strokes, cursor, order);
+                }
                 return;
             }
             // Restore cell when partition didn't isolate a core.
             top_canopy.extend(middle);
             top_canopy.extend(bottom_base);
             cell = top_canopy;
+
+            // 3b. General recursive Top-Bottom band split (上下结构 / 品字结构 / 亠 居中点横头).
+            // Runs after Left-Right `Rule 1`, semi-enclosures `Rule 2`, and guarded canopy/base
+            // wrap `Rule 3a`, prioritizing centered `亠` dot headers ahead of clean horizontal
+            // band splits and inverted-V triangular stacks.
+            cell.sort_by(|a, b| {
+                a.top
+                    .total_cmp(&b.top)
+                    .then_with(|| a.bottom.total_cmp(&b.bottom))
+                    .then_with(|| a.left.total_cmp(&b.left))
+            });
+            let n = cell.len();
+            if n >= 2 {
+                let mut suf_min_top = vec![f64::INFINITY; n];
+                let mut suf_max_bot = vec![f64::NEG_INFINITY; n];
+                let mut suf_min_left = vec![f64::INFINITY; n];
+                let mut suf_max_right = vec![f64::NEG_INFINITY; n];
+                let mut suf_min_cy = vec![f64::INFINITY; n];
+                for i in (0..n).rev() {
+                    let b = &cell[i];
+                    suf_min_top[i] = b
+                        .top
+                        .min(suf_min_top.get(i + 1).copied().unwrap_or(f64::INFINITY));
+                    suf_max_bot[i] = b
+                        .bottom
+                        .max(suf_max_bot.get(i + 1).copied().unwrap_or(f64::NEG_INFINITY));
+                    suf_min_left[i] = b
+                        .left
+                        .min(suf_min_left.get(i + 1).copied().unwrap_or(f64::INFINITY));
+                    suf_max_right[i] = b.right.max(
+                        suf_max_right
+                            .get(i + 1)
+                            .copied()
+                            .unwrap_or(f64::NEG_INFINITY),
+                    );
+                    suf_min_cy[i] = b
+                        .cy()
+                        .min(suf_min_cy.get(i + 1).copied().unwrap_or(f64::INFINITY));
+                }
+                let mut pre_max_bot = f64::NEG_INFINITY;
+                let mut pre_min_left = f64::INFINITY;
+                let mut pre_max_right = f64::NEG_INFINITY;
+                let mut pre_max_cy = f64::NEG_INFINITY;
+                let has_lr_cleft = |band: &[BatchBox]| -> bool {
+                    if band.len() < 2 {
+                        return false;
+                    }
+                    let mut pairs: Vec<(f64, f64)> =
+                        band.iter().map(|b| (eff_left(b), b.right)).collect();
+                    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    let band_min_l = pairs.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+                    let band_max_r = pairs.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+                    let mut pre_r = pairs[0].1;
+                    for &(nxt_l, r) in &pairs[1..] {
+                        let ov_x = pre_r - nxt_l;
+                        let mid_x = 0.5 * (pre_r + nxt_l);
+                        if ov_x <= 0.10 * cw
+                            && pre_r - band_min_l >= 0.16 * cw
+                            && band_max_r - nxt_l >= 0.16 * cw
+                            && (c_left + 0.25 * cw..=c_left + 0.75 * cw).contains(&mid_x)
+                        {
+                            return true;
+                        }
+                        pre_r = pre_r.max(r);
+                    }
+                    false
+                };
+                let mut best_tb: Option<(u8, f64, usize)> = None;
+                for k in 1..n {
+                    let prev = &cell[k - 1];
+                    pre_max_bot = pre_max_bot.max(prev.bottom);
+                    pre_min_left = pre_min_left.min(prev.left);
+                    pre_max_right = pre_max_right.max(prev.right);
+                    pre_max_cy = pre_max_cy.max(prev.cy());
+                    let ov_y = pre_max_bot - suf_min_top[k];
+                    let top_w = pre_max_right - pre_min_left;
+                    let bot_w = suf_max_right[k] - suf_min_left[k];
+                    let top_h = pre_max_bot - c_top;
+                    let bot_h = c_bottom - suf_min_top[k];
+                    let is_centered_dot_header = k == 1
+                        && ov_y <= 0.11 * ch
+                        && suf_min_top[1] >= c_top + 0.07 * ch
+                        && cell[0].top <= c_top + 0.06 * ch
+                        && cell[0].bottom <= c_top + 0.26 * ch
+                        && cell[0].w() <= 0.34 * cw
+                        && cell[0].h() <= 0.26 * ch
+                        && cell[0].cx() >= c_left + 0.32 * cw
+                        && cell[0].cx() <= c_left + 0.66 * cw
+                        && {
+                            let single_bar = cell[1..].iter().any(|b| {
+                                b.w() >= 0.55 * cw
+                                    && b.h() <= 0.20 * ch
+                                    && b.top <= c_top + 0.34 * ch
+                            });
+                            let (ul, ur) = cell[1..]
+                                .iter()
+                                .filter(|b| b.top <= c_top + 0.34 * ch)
+                                .fold((f64::INFINITY, f64::NEG_INFINITY), |(ml, mr), b| {
+                                    (ml.min(b.left), mr.max(b.right))
+                                });
+                            single_bar || (ul <= c_left + 0.22 * cw && ur >= c_right - 0.16 * cw)
+                        };
+                    let dual_lr = || has_lr_cleft(&cell[..k]) && has_lr_cleft(&cell[k..]);
+                    let is_band_split = ov_y <= 0.08 * ch
+                        && (top_h >= 0.10 * ch || top_w >= 0.55 * cw)
+                        && (bot_h >= 0.10 * ch || bot_w >= 0.55 * cw)
+                        && top_w >= 0.36 * cw
+                        && pre_min_left <= c_left + 0.38 * cw
+                        && pre_max_right >= c_left + 0.55 * cw
+                        && !dual_lr();
+                    let is_tri_canopy_split = ov_y <= 0.22 * ch
+                        && pre_min_left <= c_left + 0.20 * cw
+                        && pre_max_right >= c_right - 0.20 * cw
+                        && pre_max_bot <= c_top + 0.58 * ch
+                        && pre_max_cy <= c_top + 0.36 * ch
+                        && suf_min_top[k] >= c_top + 0.33 * ch
+                        && suf_min_cy[k] >= c_top + 0.52 * ch
+                        && bot_w >= 0.72 * cw
+                        && suf_max_bot[k] >= c_top + 0.88 * ch
+                        && !dual_lr();
+                    let priority = if is_centered_dot_header {
+                        Some(0u8)
+                    } else if is_band_split {
+                        Some(1u8)
+                    } else if is_tri_canopy_split {
+                        Some(2u8)
+                    } else {
+                        None
+                    };
+                    if let Some(prio) = priority {
+                        let score = ov_y
+                            + 0.06
+                                * ch
+                                * (((0.5 * (pre_max_bot + suf_min_top[k]) - c_top) / ch.max(1.0))
+                                    - 0.42)
+                                    .abs();
+                        if best_tb.is_none_or(|(bp, bs, _)| (prio, score) < (bp, bs)) {
+                            best_tb = Some((prio, score, k));
+                        }
+                    }
+                }
+                if let Some((_, _, k)) = best_tb {
+                    let bottom = cell.split_off(k);
+                    mark_canonical(&[&cell, &bottom], strokes, cell_canonical);
+                    emit_cell_recursive(
+                        cell,
+                        strokes,
+                        height_mm,
+                        cursor,
+                        order,
+                        depth + 1,
+                        cell_canonical,
+                    );
+                    emit_cell_recursive(
+                        bottom,
+                        strokes,
+                        height_mm,
+                        cursor,
+                        order,
+                        depth + 1,
+                        cell_canonical,
+                    );
+                    return;
+                }
+            }
         }
     }
     emit_cell_flat(cell, strokes, cursor, order);
@@ -4175,6 +4745,197 @@ mod tests {
         assert_eq!(
             chang_sides,
             ['L', 'L', 'L', 'R', 'R', 'R', 'R', 'R', 'R', 'R', 'R']
+        );
+    }
+
+    #[test]
+    fn top_bottom_crown_tri_stack_and_dot_header_follow_canonical_order() {
+        let h = 30.0;
+        let mk = |pts: Vec<[f64; 2]>| Stroke {
+            kind: Kind::Centerline,
+            pressure: vec![200; pts.len()],
+            color: [0, 0, 0],
+            is_dot_dab: false,
+            pts: pts.into_iter().map(|[x, y]| [x, h - y]).collect(),
+            closed: false,
+        };
+        let run = |strokes: Vec<Stroke>| -> Vec<Stroke> {
+            let mut p = Project {
+                width_mm: 50.0,
+                height_mm: h,
+                strokes,
+                blocks: vec![],
+                page_meta: None,
+            };
+            p.arrange(&Cancellation::default()).unwrap();
+            p.strokes
+        };
+        let top_y = |s: &Stroke| s.pts.iter().map(|p| h - p[1]).fold(f64::INFINITY, f64::min);
+        let cx_of = |s: &Stroke| {
+            let mn = s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+            let mx = s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+            0.5 * (mn + mx)
+        };
+
+        // 1. `箱`: `左⺮ (丿->一->丶) -> 右⺮ (丿->一->丶) -> 木 -> 目`.
+        let xiang = run(vec![
+            mk(vec![[15.2, 13.8], [15.2, 18.0]]),               // R 目 left
+            mk(vec![[15.4, 13.8], [18.0, 13.8], [18.0, 18.0]]), // R 目 top-right
+            mk(vec![[15.4, 15.8], [17.8, 15.8]]),               // R 目 mid
+            mk(vec![[15.4, 17.8], [17.8, 17.8]]),               // R 目 bottom
+            mk(vec![[15.0, 10.0], [14.2, 12.2]]),               // 右⺮ 丿
+            mk(vec![[15.0, 10.9], [18.0, 10.9]]),               // 右⺮ 一
+            mk(vec![[16.2, 11.4], [17.0, 12.4]]),               // 右⺮ 丶
+            mk(vec![[10.0, 14.6], [13.2, 14.6]]),               // L 木 一
+            mk(vec![[11.6, 13.2], [11.6, 18.0]]),               // L 木 丨
+            mk(vec![[10.2, 10.0], [9.5, 12.2]]),                // 左⺮ 丿
+            mk(vec![[10.2, 10.9], [13.2, 10.9]]),               // 左⺮ 一
+            mk(vec![[11.6, 11.4], [12.3, 12.4]]),               // 左⺮ 丶
+        ]);
+        let tags_xiang: Vec<char> = xiang
+            .iter()
+            .map(|s| {
+                let is_top = top_y(s) < 12.8;
+                let is_left = cx_of(s) < 13.6;
+                match (is_top, is_left) {
+                    (true, true) => 'a',
+                    (true, false) => 'b',
+                    (false, true) => 'c',
+                    (false, false) => 'd',
+                }
+            })
+            .collect();
+        assert_eq!(
+            tags_xiang,
+            ['a', 'a', 'a', 'b', 'b', 'b', 'c', 'c', 'd', 'd', 'd', 'd'],
+            "箱 order drifted: {tags_xiang:?}"
+        );
+
+        // 2. `花`: `艹 (一 -> 左丨 -> 右丿) -> 亻 -> 匕`.
+        let hua = run(vec![
+            mk(vec![[14.2, 13.5], [14.2, 17.8]]), // 匕 竖弯钩
+            mk(vec![[14.4, 15.2], [17.6, 14.0]]), // 匕 撇
+            mk(vec![[15.8, 10.0], [15.6, 12.6]]), // 艹 右竖
+            mk(vec![[10.0, 11.2], [18.0, 11.2]]), // 艹 一
+            mk(vec![[11.4, 14.0], [9.8, 16.4]]),  // 亻 撇
+            mk(vec![[11.2, 15.4], [11.2, 18.0]]), // 亻 竖
+            mk(vec![[12.0, 10.0], [12.0, 12.6]]), // 艹 左竖
+        ]);
+        let tags_hua: Vec<char> = hua
+            .iter()
+            .map(|s| {
+                if top_y(s) < 13.0 {
+                    if s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max)
+                        - s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min)
+                        > 5.0
+                    {
+                        'H'
+                    } else if cx_of(s) < 14.0 {
+                        'l'
+                    } else {
+                        'r'
+                    }
+                } else if cx_of(s) < 13.0 {
+                    'L'
+                } else {
+                    'R'
+                }
+            })
+            .collect();
+        assert_eq!(
+            tags_hua,
+            ['H', 'l', 'r', 'L', 'L', 'R', 'R'],
+            "花 order drifted: {tags_hua:?}"
+        );
+
+        // 3. `品`: `上口 -> 左下口 -> 右下口`.
+        let pin = run(vec![
+            mk(vec![[14.8, 14.8], [14.8, 18.0]]), // 右下口 left
+            mk(vec![[15.0, 14.8], [18.0, 14.8], [18.0, 18.0]]), // 右下口 tr
+            mk(vec![[15.0, 17.8], [17.8, 17.8]]), // 右下口 bot
+            mk(vec![[10.0, 14.8], [10.0, 18.0]]), // 左下口 left
+            mk(vec![[10.2, 14.8], [13.2, 14.8], [13.2, 18.0]]), // 左下口 tr
+            mk(vec![[10.2, 17.8], [13.0, 17.8]]), // 左下口 bot
+            mk(vec![[12.4, 10.0], [12.4, 13.2]]), // 上口 left
+            mk(vec![[12.6, 10.0], [15.6, 10.0], [15.6, 13.2]]), // 上口 tr
+            mk(vec![[12.6, 13.0], [15.4, 13.0]]), // 上口 bot
+        ]);
+        let tags_pin: Vec<char> = pin
+            .iter()
+            .map(|s| {
+                if top_y(s) < 13.8 {
+                    'T'
+                } else if cx_of(s) < 14.0 {
+                    'L'
+                } else {
+                    'R'
+                }
+            })
+            .collect();
+        assert_eq!(
+            tags_pin,
+            ['T', 'T', 'T', 'L', 'L', 'L', 'R', 'R', 'R'],
+            "品 order drifted: {tags_pin:?}"
+        );
+
+        // 4. `立`: centered dot `丶` emits strictly before wide bar `一`.
+        let li = run(vec![
+            mk(vec![[10.0, 17.8], [18.0, 17.8]]), // 底横
+            mk(vec![[15.8, 13.0], [15.0, 16.8]]), // 右撇
+            mk(vec![[12.0, 13.0], [12.6, 16.6]]), // 左点
+            mk(vec![[10.8, 12.0], [17.2, 12.0]]), // 上横
+            mk(vec![[13.6, 10.0], [14.1, 11.4]]), // 居中点 丶
+        ]);
+        assert!(
+            top_y(&li[0]) < 10.5 && cx_of(&li[0]) > 13.0 && cx_of(&li[0]) < 15.0,
+            "expected centered dot first in 立, got y={:.2} cx={:.2}",
+            top_y(&li[0]),
+            cx_of(&li[0])
+        );
+        assert!(
+            top_y(&li[1]) > 11.5 && top_y(&li[1]) < 12.5,
+            "expected top bar second in 立, got y={:.2}",
+            top_y(&li[1])
+        );
+
+        // 5. Negative controls: `能` (L before R), `竹` (L before R), `求` (top-right dot NOT first).
+        let zhu = run(vec![
+            mk(vec![[15.6, 12.0], [15.6, 18.0]]), // R 丨
+            mk(vec![[14.8, 11.8], [18.0, 11.8]]), // R 一
+            mk(vec![[15.2, 10.0], [14.3, 13.8]]), // R 丿
+            mk(vec![[11.8, 12.2], [11.8, 18.0]]), // L 丨
+            mk(vec![[10.8, 11.8], [13.4, 11.8]]), // L 一
+            mk(vec![[11.2, 10.0], [9.8, 14.0]]),  // L 丿
+        ]);
+        assert!(
+            zhu.iter().take(3).all(|s| cx_of(s) < 13.8)
+                && zhu.iter().skip(3).all(|s| cx_of(s) > 14.0),
+            "竹 negative control failed"
+        );
+
+        let neng = run(vec![
+            mk(vec![[15.0, 10.0], [15.0, 13.8], [18.0, 13.8]]), // R upper 匕
+            mk(vec![[15.2, 14.8], [15.2, 18.0], [18.0, 18.0]]), // R lower 匕
+            mk(vec![[10.0, 13.0], [10.0, 18.0]]),               // L 月 left
+            mk(vec![[10.2, 13.0], [13.0, 13.0], [13.0, 18.0]]), // L 月 tr
+            mk(vec![[10.6, 10.2], [13.2, 12.2]]),               // L 厶
+        ]);
+        assert!(
+            neng.iter().take(3).all(|s| cx_of(s) < 14.0)
+                && neng.iter().skip(3).all(|s| cx_of(s) > 14.5),
+            "能 negative control failed"
+        );
+
+        let qiu = run(vec![
+            mk(vec![[16.0, 10.0], [17.4, 11.4]]), // top-right dot (cx=16.7 > 15.28)
+            mk(vec![[10.0, 11.9], [18.0, 11.9]]), // main horizontal bar
+            mk(vec![[13.6, 10.2], [13.6, 18.0]]), // piercing vertical stem
+            mk(vec![[10.2, 13.4], [13.0, 14.6]]), // left dot
+            mk(vec![[14.2, 13.6], [17.8, 17.6]]), // right na
+        ]);
+        assert!(
+            !(top_y(&qiu[0]) < 10.5 && cx_of(&qiu[0]) > 15.5),
+            "求 top-right dot must NOT be hoisted before horizontal bar"
         );
     }
 }
