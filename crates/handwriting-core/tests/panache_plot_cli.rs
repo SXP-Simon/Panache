@@ -2668,3 +2668,361 @@ fn stroke_range_resumes_mid_page_preserving_partition_align_and_carousel() {
         );
     }
 }
+
+#[test]
+fn cli_gcode_progress_and_stroke_range_resume_closed_loop() {
+    let font = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let sample = "墨色第一行 $x+1$\n\\textcolor{#c8232d}{朱批续写 $y=2$}\n";
+    let run_cli = |args: &[&str], input: &str| {
+        let mut child = Command::new(BIN)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let parse_marked_strokes = |gcode: &str| -> (usize, Vec<(usize, Vec<String>)>) {
+        let mut total = None;
+        let mut entries: Vec<(usize, Vec<String>)> = Vec::new();
+        let mut cur_id: Option<usize> = None;
+        let mut cur_pts: Vec<String> = Vec::new();
+        let mut last_xy: Option<String> = None;
+        let mut pen_down = false;
+        let flush = |cur_id: &mut Option<usize>,
+                     cur_pts: &mut Vec<String>,
+                     entries: &mut Vec<(usize, Vec<String>)>| {
+            if let Some(id) = cur_id.take() {
+                assert!(!cur_pts.is_empty(), "empty stroke block {id}");
+                entries.push((id, std::mem::take(cur_pts)));
+            }
+        };
+        for line in gcode.lines() {
+            if let Some(rest) = line.strip_prefix("; Stroke ") {
+                if rest.starts_with("range: ") {
+                    continue;
+                }
+                flush(&mut cur_id, &mut cur_pts, &mut entries);
+                let head = rest.split_whitespace().next().unwrap();
+                let (id_s, tot_s) = head.split_once('/').unwrap();
+                let id: usize = id_s.parse().unwrap();
+                let tot: usize = tot_s.parse().unwrap();
+                if let Some(prev_tot) = total {
+                    assert_eq!(prev_tot, tot);
+                } else {
+                    total = Some(tot);
+                }
+                cur_id = Some(id);
+                pen_down = false;
+            } else if let Some(rest) = line.strip_prefix("G0 X") {
+                if rest.contains(" Y") {
+                    last_xy = Some(format!(
+                        "X{}",
+                        rest.split_whitespace()
+                            .take(2)
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    ));
+                }
+            } else if line.starts_with("G1 Z") {
+                if line.contains("F") && cur_id.is_some() {
+                    pen_down = true;
+                    if let Some(start) = last_xy.clone() {
+                        cur_pts.push(start);
+                    }
+                }
+            } else if line.starts_with("G0 Z") {
+                pen_down = false;
+            } else if let Some(rest) = line.strip_prefix("G1 X")
+                && pen_down
+            {
+                cur_pts.push(format!(
+                    "X{}",
+                    rest.split_whitespace()
+                        .take(2)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ));
+            }
+        }
+        flush(&mut cur_id, &mut cur_pts, &mut entries);
+        (total.expect("expected ; Stroke K/N markers"), entries)
+    };
+    let assert_m73_and_m117 = |gcode: &str, expect_m117: bool| {
+        let mut m73_pairs: Vec<(u8, u64)> = Vec::new();
+        let mut m117_msgs: Vec<String> = Vec::new();
+        for line in gcode.lines() {
+            if let Some(rest) = line.strip_prefix("M73 P") {
+                let (p_s, r_s) = rest.split_once(" R").unwrap();
+                let p: u8 = p_s.parse().unwrap();
+                let r: u64 = r_s.parse().unwrap();
+                assert!(p <= 100, "invalid M73 P{p}");
+                if let Some(&(pp, pr)) = m73_pairs.last() {
+                    assert!(p >= pp, "M73 P regressed: {pp} -> {p}");
+                    assert!(r <= pr, "M73 R increased: {pr} -> {r}");
+                }
+                m73_pairs.push((p, r));
+            } else if let Some(msg) = line.strip_prefix("M117 ") {
+                assert!(
+                    msg.len() <= 16,
+                    "M117 payload exceeds 16 chars ({}): {msg:?}",
+                    msg.len()
+                );
+                m117_msgs.push(msg.to_owned());
+            }
+        }
+        assert!(m73_pairs.len() >= 2, "expected multiple M73 lines");
+        assert_eq!(m73_pairs[0].0, 0, "M73 must start at P0");
+        assert_eq!(*m73_pairs.last().unwrap(), (100, 0), "M73 must end P100 R0");
+        if expect_m117 {
+            assert!(!m117_msgs.is_empty(), "expected M117 lines");
+        } else {
+            assert!(m117_msgs.is_empty(), "unexpected M117 lines: {m117_msgs:?}");
+        }
+        m117_msgs
+    };
+
+    // 1. SinglePen --gcode-progress comments + --stroke-range K.. closed-loop resume.
+    let full_c_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "gcode",
+            "--seed",
+            "42",
+            "--gcode-progress",
+            "comments",
+        ],
+        sample,
+    );
+    assert!(
+        full_c_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&full_c_out.stderr)
+    );
+    let full_c = String::from_utf8(full_c_out.stdout).unwrap();
+    assert!(full_c.is_ascii() && full_c.lines().all(|l| l.len() < 72));
+    assert!(!full_c.contains("M73 ") && !full_c.contains("M117 "));
+    let (total_c, entries_c) = parse_marked_strokes(&full_c);
+    assert!(total_c >= 20, "expected >= 20 strokes, got {total_c}");
+    assert_eq!(entries_c.len(), total_c);
+    let k = total_c / 2;
+    let resume_arg = format!("{k}..");
+    let res_c_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "gcode",
+            "--seed",
+            "42",
+            "--gcode-progress",
+            "comments",
+            "--stroke-range",
+            &resume_arg,
+        ],
+        sample,
+    );
+    assert!(res_c_out.status.success());
+    let res_c = String::from_utf8(res_c_out.stdout).unwrap();
+    let (res_total_c, res_entries_c) = parse_marked_strokes(&res_c);
+    assert_eq!(res_total_c, total_c);
+    assert_eq!(res_entries_c[0].0, k);
+    assert_eq!(res_entries_c, entries_c[(k - 1)..].to_vec());
+
+    // 2. PauseOnColor --gcode-progress=lcd (equals syntax) + resume inside 2nd color.
+    let full_l_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "gcode",
+            "--pause-on-color",
+            "--seed",
+            "42",
+            "--gcode-progress=lcd",
+        ],
+        sample,
+    );
+    assert!(full_l_out.status.success());
+    let full_l = String::from_utf8(full_l_out.stdout).unwrap();
+    let msgs_full_l = assert_m73_and_m117(&full_l, true);
+    assert!(
+        msgs_full_l.iter().any(|m| m.starts_with("Pen1 #")),
+        "missing Pen1 LCD line: {msgs_full_l:?}"
+    );
+    assert!(
+        msgs_full_l.iter().any(|m| m == "Pen2 #c8232d"),
+        "missing Pen2 LCD line: {msgs_full_l:?}"
+    );
+    let (total_l, entries_l) = parse_marked_strokes(&full_l);
+    assert_eq!(total_l, total_c);
+    assert!(
+        msgs_full_l
+            .last()
+            .is_some_and(|m| m == &format!("Done {total_l}/{total_l}"))
+    );
+    let pen2_pos = full_l.find("; Pen 2 -> #c8232d\n").expect("2nd pen marker");
+    let first_red_id: usize = full_l[pen2_pos..]
+        .lines()
+        .find_map(|l| l.strip_prefix("; Stroke "))
+        .and_then(|s| s.split('/').next())
+        .unwrap()
+        .parse()
+        .unwrap();
+    let red_k = first_red_id + 1;
+    assert!(red_k <= total_l);
+    let red_arg = format!("{red_k}..");
+    let res_l_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "gcode",
+            "--pause-on-color",
+            "--seed",
+            "42",
+            "--gcode-progress=lcd",
+            "--stroke-range",
+            &red_arg,
+        ],
+        sample,
+    );
+    assert!(res_l_out.status.success());
+    let res_l = String::from_utf8(res_l_out.stdout).unwrap();
+    let msgs_res_l = assert_m73_and_m117(&res_l, true);
+    let (res_total_l, res_entries_l) = parse_marked_strokes(&res_l);
+    assert_eq!(res_total_l, total_l);
+    assert_eq!(res_entries_l[0].0, red_k);
+    assert_eq!(res_entries_l, entries_l[(red_k - 1)..].to_vec());
+    assert!(
+        msgs_res_l.iter().any(|m| m == "Pen1 #c8232d"),
+        "expected resumed LCD Pen1 #c8232d: {msgs_res_l:?}"
+    );
+    let drawn_red = total_l - red_k + 1;
+    assert!(
+        msgs_res_l
+            .last()
+            .is_some_and(|m| m == &format!("Done {drawn_red}/{total_l}"))
+    );
+
+    // 3. frame-pause-gcode --gcode-progress lcd emits M73 P0 and M117 Check frame before M0.
+    let fp_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "frame-pause-gcode",
+            "--seed",
+            "42",
+            "--gcode-progress",
+            "lcd",
+        ],
+        sample,
+    );
+    assert!(fp_out.status.success());
+    let fp_txt = String::from_utf8(fp_out.stdout).unwrap();
+    assert_m73_and_m117(&fp_txt, true);
+    let chk_pos = fp_txt.find("M117 Check frame\n").expect("M117 Check frame");
+    let m0_pos = fp_txt.find("\nM0\n").expect("M0 after framing");
+    assert!(chk_pos < m0_pos, "M117 Check frame must precede M0");
+    assert!(fp_txt.contains(&format!("; Stroke 1/{total_c}\n")));
+
+    // 4. --out-dir --pen-layers -f gcode --gcode-progress comments propagates to layer files.
+    let dir = tempfile::tempdir().unwrap();
+    let out_dir = dir.path().join("layers");
+    let layer_out = run_cli(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "gcode",
+            "--pen-layers",
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+            "--seed",
+            "42",
+            "--gcode-progress",
+            "comments",
+        ],
+        sample,
+    );
+    assert!(
+        layer_out.status.success(),
+        "pen-layers stderr={}",
+        String::from_utf8_lossy(&layer_out.stderr)
+    );
+    let layer_files: Vec<_> = std::fs::read_dir(&out_dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|ext| ext == "gcode"))
+        .collect();
+    assert!(layer_files.len() >= 2, "expected >=2 pen layer gcode files");
+    for lf in layer_files {
+        let content = std::fs::read_to_string(&lf).unwrap();
+        assert!(
+            content.contains("; Stroke 1/"),
+            "missing ; Stroke marker in {}",
+            lf.display()
+        );
+    }
+
+    // 5. Invalid CLI combinations exit with code 2 and empty stdout.
+    for bad_args in [
+        vec![
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "frame-gcode",
+            "--gcode-progress",
+            "comments",
+        ],
+        vec![
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "hpgl",
+            "--gcode-progress",
+            "m73",
+        ],
+        vec![
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "svg",
+            "--gcode-progress",
+            "lcd",
+        ],
+        vec![
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "gcode",
+            "--gcode-progress",
+            "bogus",
+        ],
+    ] {
+        let bad = run_cli(&bad_args, sample);
+        assert_eq!(
+            bad.status.code(),
+            Some(2),
+            "expected exit 2 for {bad_args:?}, got {:?} ({})",
+            bad.status.code(),
+            String::from_utf8_lossy(&bad.stderr)
+        );
+        assert!(
+            bad.stdout.is_empty(),
+            "expected empty stdout for {bad_args:?}"
+        );
+    }
+}

@@ -144,6 +144,21 @@ pub struct Book {
     budget: Budget,
 }
 
+#[cfg(test)]
+impl Book {
+    pub(super) fn from_test_project(page: Project, options: Options) -> Self {
+        let budget = Budget {
+            points: page.strokes.iter().map(|s| s.pts.len()).sum(),
+            strokes: page.strokes.len(),
+        };
+        Self {
+            options,
+            pages: vec![page],
+            budget,
+        }
+    }
+}
+
 #[derive(Default, Clone, Copy)]
 struct Budget {
     points: usize,

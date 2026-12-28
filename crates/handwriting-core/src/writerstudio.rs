@@ -13,8 +13,8 @@ pub use document::{
 };
 mod gcode;
 pub use gcode::{
-    GcodeConfig, GcodeMode, GcodeOrigin, MultiPenMode, PenLift, PlotterFormat, ServoDialect,
-    TwoPointAlign,
+    GcodeConfig, GcodeMode, GcodeOrigin, GcodeProgress, MultiPenMode, PenLift, PlotterFormat,
+    ServoDialect, TwoPointAlign,
 };
 mod hpgl;
 pub use hpgl::HpglConfig;

@@ -10,8 +10,9 @@ mod prep;
 use handwriting_core::{
     Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest, document,
     writerstudio::{
-        self, CalibrationSpec, Compensation, GcodeConfig, GcodeMode, GcodeOrigin, HpglConfig, Mode,
-        MultiPenMode, Options, PenLift, ServoDialect, StrokeRange, SvgGrouping, TwoPointAlign,
+        self, CalibrationSpec, Compensation, GcodeConfig, GcodeMode, GcodeOrigin, GcodeProgress,
+        HpglConfig, Mode, MultiPenMode, Options, PenLift, ServoDialect, StrokeRange, SvgGrouping,
+        TwoPointAlign,
     },
 };
 use std::{
@@ -106,6 +107,7 @@ struct Cli {
     pause_on_color: bool,
     bed_mm: Option<[f64; 2]>,
     park_mm: Option<[f64; 2]>,
+    gcode_progress: GcodeProgress,
     velocity_cm_s: Option<u8>,
     hpgl_force: Option<u8>,
     stats: bool,
@@ -180,6 +182,7 @@ impl Default for Cli {
             pause_on_color: false,
             bed_mm: None,
             park_mm: None,
+            gcode_progress: GcodeProgress::Off,
             velocity_cm_s: None,
             hpgl_force: None,
             stats: false,
@@ -249,6 +252,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --servo-dwell-ms <u16>             舵机抬落笔停顿 ms（仅 --lift servo，默认 120）
   --servo-pin <u8>                   Marlin M280 P<pin> / grblHAL M68 E<port> 编号（仅 --lift servo，默认 0）
   --park-mm <X,Y>                    G-code/HP-GL 停靠/换笔坐标 mm（如 0,200，默认 0,0）
+  --gcode-progress <p>               off | comments | m73 | lcd（默认 off；comments 兼容全部固件并 1:1 对应 --stroke-range；m73/lcd 面向 Marlin/Klipper/OctoPrint，勿发给原版 8 位 GRBL 1.1）
   --draw-feed <f64>                  落笔绘制进给 mm/min（默认 1800）
   --travel-feed <f64>                抬笔空程进给 mm/min（可选）
   --accel <f64>                      预估耗时加速度 mm/s²（默认 500）
@@ -669,6 +673,14 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                     "0,200",
                 )?);
             }
+            "--gcode-progress" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.gcode_progress = parse_gcode_progress(&v)?;
+            }
+            s if s.starts_with("--gcode-progress=") => {
+                let v = &s["--gcode-progress=".len()..];
+                cli.gcode_progress = parse_gcode_progress(v)?;
+            }
             "--velocity-cm-s" => {
                 let v = next_value(&mut args, &flag)?;
                 cli.velocity_cm_s = Some(
@@ -1068,6 +1080,17 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
                 .to_owned(),
         );
     }
+    if cli.gcode_progress != GcodeProgress::Off
+        && !matches!(
+            cli.format,
+            OutputFormat::Gcode | OutputFormat::FramePauseGcode
+        )
+    {
+        return Err(
+            "--gcode-progress 仅适用于 gcode 与 frame-pause-gcode 格式（不支持 frame-gcode 或非 G-code 格式）"
+                .to_owned(),
+        );
+    }
     if cli.calibration {
         if cli.font.is_some() || !cli.fallback_fonts.is_empty() || cli.input.is_some() {
             return Err("标定样张模式不需要且不接受 --font / --fallback-font / --input".to_owned());
@@ -1290,6 +1313,18 @@ fn parse_servo_u16(val: Option<f64>, default: u16, flag: &str) -> Result<u16, St
     Ok(v as u16)
 }
 
+fn parse_gcode_progress(v: &str) -> Result<GcodeProgress, String> {
+    match v {
+        "off" => Ok(GcodeProgress::Off),
+        "comments" => Ok(GcodeProgress::Comments),
+        "m73" => Ok(GcodeProgress::M73),
+        "lcd" => Ok(GcodeProgress::Lcd),
+        _ => Err(format!(
+            "未知 --gcode-progress 模式: {v}（可选 off / comments / m73 / lcd）"
+        )),
+    }
+}
+
 fn build_gcode_config(cli: &Cli) -> Result<GcodeConfig, String> {
     let lift = if cli.servo_lift {
         if cli.z_feed.is_some() || cli.z_pressure_mm.is_some() || cli.taper_mm.is_some() {
@@ -1340,6 +1375,7 @@ fn build_gcode_config(cli: &Cli) -> Result<GcodeConfig, String> {
         park_mm: cli.park_mm,
         dot_dwell_ms: cli.dot_dwell_ms,
         merge_gap_mm: cli.merge_gap_mm,
+        progress: cli.gcode_progress,
     })
 }
 
