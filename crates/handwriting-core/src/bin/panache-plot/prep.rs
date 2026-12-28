@@ -546,6 +546,13 @@ fn parse_textcolor_at(chars: &[char], start: usize) -> Option<(String, String, u
 }
 
 fn prepare_inline(line: &str) -> String {
+    prepare_inline_at(line, 0)
+}
+
+fn prepare_inline_at(line: &str, depth: usize) -> String {
+    if depth >= MAX_DEPTH {
+        return line.to_owned();
+    }
     let chars: Vec<char> = line.chars().collect();
     let struct_pairs = pair_delims(&chars, '⟦', '⟧', true);
     let paren_pairs = pair_delims(&chars, '(', ')', false);
@@ -609,7 +616,7 @@ fn prepare_inline(line: &str) -> String {
         if chars[i] == '\\'
             && let Some((color_raw, body_raw, after)) = parse_textcolor_at(&chars, i)
         {
-            let body = prepare_inline(&body_raw);
+            let body = prepare_inline_at(&body_raw, depth + 1);
             wrap_color(&mut out, &color_raw, &body);
             i = after;
             continue;
@@ -665,7 +672,7 @@ fn prepare_inline(line: &str) -> String {
             && let Some(end) = find_emphasis_end(&chars, i + 2, 2)
         {
             let inner: String = chars[i + 2..end].iter().collect();
-            out.push_str(&prepare_inline(&inner));
+            out.push_str(&prepare_inline_at(&inner, depth + 1));
             i = end + 2;
             continue;
         }
@@ -682,7 +689,7 @@ fn prepare_inline(line: &str) -> String {
                 .is_none_or(|&c| !c.is_ascii_alphanumeric())
         {
             let inner: String = chars[i + 1..end].iter().collect();
-            out.push_str(&prepare_inline(&inner));
+            out.push_str(&prepare_inline_at(&inner, depth + 1));
             i = end + 1;
             continue;
         }
@@ -1340,7 +1347,7 @@ fn is_unary_math_cmd(cmd: &str) -> bool {
 fn is_binary_math_cmd(cmd: &str) -> bool {
     matches!(
         cmd,
-        "frac" | "dfrac" | "tfrac" | "cfrac" | "binom" | "tbinom" | "dbinom"
+        "frac" | "dfrac" | "tfrac" | "cfrac" | "binom" | "tbinom" | "dbinom" | "textcolor"
     )
 }
 
@@ -1620,7 +1627,7 @@ fn math_macro(cmd: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::prepare;
+    use super::{prepare, prepare_with_colors};
 
     #[test]
     fn strips_math_delimiters_and_converts_scripts_fractions_radicals_and_alphabets() {
@@ -1726,5 +1733,22 @@ $E = mc^2$
             "⟦ cancel[back]: x ⟧ + ⟦ cancel[cross]: y ⟧"
         );
         assert_eq!(prepare(r"$x^\bcancel y$"), "x^{⟦ cancel[back]: y ⟧}");
+
+        // PR #25 audit regressions: bounded \textcolor recursion, unbraced math arg, exact-span order, unclosed brace.
+        let deep_color = format!("{}ok{}", "\\textcolor{red}{".repeat(120), "}".repeat(120));
+        assert!(prepare_with_colors(&deep_color).0.contains("ok"));
+        let (unbraced_clean, unbraced_spans) = prepare_with_colors(r"$x^\textcolor{red}{2}$");
+        assert_eq!(unbraced_clean, "x^{2}");
+        assert_eq!(unbraced_spans.len(), 1);
+        assert_eq!(unbraced_spans[0].rgb, [200, 35, 45]);
+        let (exact_clean, exact_spans) =
+            prepare_with_colors(r"\textcolor{red}{\textcolor{blue}{y}}");
+        assert_eq!(exact_clean, "y");
+        assert_eq!(exact_spans.len(), 2);
+        assert_eq!(exact_spans[0].rgb, [29, 95, 167]);
+        assert_eq!(exact_spans[1].rgb, [200, 35, 45]);
+        let (unclosed_clean, unclosed_spans) = prepare_with_colors(r"\textcolor{red}{abc");
+        assert_eq!(unclosed_clean, r"\textcolor{red}{abc");
+        assert!(unclosed_spans.is_empty());
     }
 }

@@ -1216,3 +1216,73 @@ fn parse_inline_spanned(
     debug_assert!(spans.is_none() || out.len() == out_spans.len());
     (out, out_spans)
 }
+
+#[cfg(test)]
+mod utf16_range_tests {
+    use super::*;
+
+    #[test]
+    fn node_utf16_ranges_align_across_breaks_right_align_crlf_fullwidth_and_circuit() {
+        let doc = "\u{3000}甲\r\n---\r\n>>> 乙\r\n\\begin{circuitikz}\\draw (0,0) to[R] (2,0);\\end{circuitikz}\r\n丙";
+        let nodes = parse_with_literal_frames(
+            &normalize_for_layout_with_syntax(doc, false, false, CancelSyntax::General),
+            circuit::LabelSyntax::ExtendedCircuit,
+            SlashScripts::Symmetric,
+            RootSyntax::General,
+            EvalSyntax::General,
+            BinomSyntax::General,
+            CancelSyntax::General,
+        );
+        let ranges = parse_node_utf16_ranges(
+            doc,
+            false,
+            false,
+            circuit::LabelSyntax::ExtendedCircuit,
+            InlineSyntax::CURRENT,
+        )
+        .unwrap();
+        assert_eq!(nodes.len(), ranges.len());
+        let slice_utf16 = |r: [u32; 2]| -> String {
+            let units: Vec<u16> = doc.encode_utf16().collect();
+            String::from_utf16(&units[r[0] as usize..r[1] as usize]).unwrap()
+        };
+        assert_eq!(slice_utf16(ranges[0]), "\u{3000}");
+        assert_eq!(slice_utf16(ranges[1]), "\u{3000}");
+        assert_eq!(slice_utf16(ranges[2]), "甲");
+        assert!(matches!(nodes[3], Node::Break));
+        assert!(matches!(nodes[4], Node::RightAlign));
+        assert_eq!(slice_utf16(ranges[4]), ">>> ");
+        assert!(nodes.iter().any(|n| matches!(n, Node::Circuit(_))));
+        assert_eq!(slice_utf16(*ranges.last().unwrap()), "丙");
+        // Trailing `---` immediately before `\begin{circuitikz}` is stripped identically by both paths.
+        let adj = "甲\r\n---\r\n\\begin{circuitikz}\\draw (0,0) to[R] (2,0);\\end{circuitikz}";
+        let adj_nodes = parse_with_literal_frames(
+            &normalize_for_layout_with_syntax(adj, false, false, CancelSyntax::General),
+            circuit::LabelSyntax::ExtendedCircuit,
+            SlashScripts::Symmetric,
+            RootSyntax::General,
+            EvalSyntax::General,
+            BinomSyntax::General,
+            CancelSyntax::General,
+        );
+        let adj_ranges = parse_node_utf16_ranges(
+            adj,
+            false,
+            false,
+            circuit::LabelSyntax::ExtendedCircuit,
+            InlineSyntax::CURRENT,
+        )
+        .unwrap();
+        assert_eq!(adj_nodes.len(), adj_ranges.len());
+        assert!(
+            parse_node_utf16_ranges(
+                "a b",
+                true,
+                false,
+                circuit::LabelSyntax::ExtendedCircuit,
+                InlineSyntax::CURRENT
+            )
+            .is_none()
+        );
+    }
+}

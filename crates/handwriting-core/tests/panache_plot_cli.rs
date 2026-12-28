@@ -1327,6 +1327,7 @@ fn kinematics_flags_support_reversed_servo_spring_z_and_hpgl_carousel_toggle() {
         ],
         vec!["--calibration", "--paper", "unknown-size"],
         vec!["--calibration", "--ink-color", "not-a-color"],
+        vec!["--calibration", "--inspect", "--origin", "top-left"],
     ] {
         let bad = Command::new(BIN).args(&args).output().unwrap();
         assert_eq!(
@@ -1335,5 +1336,108 @@ fn kinematics_flags_support_reversed_servo_spring_z_and_hpgl_carousel_toggle() {
             "expected exit 2 for {args:?}, got {:?}",
             bad.status.code()
         );
+    }
+
+    // Nested exact-span \textcolor selects inner color; color matching --ink-color stays single-pen.
+    let nested = "a \\textcolor{red}{\\textcolor{blue}{y}} \\textcolor{black}{b}\n";
+    let mut child = Command::new(BIN)
+        .args([
+            "--font",
+            cjk.to_str().unwrap(),
+            "--ink-color",
+            "black",
+            "--width-mm",
+            "120",
+            "--height-mm",
+            "80",
+            "--font-size",
+            "44",
+            "--seed",
+            "0",
+            "--draw-feed",
+            "900",
+            "--inspect",
+            "--stats",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(nested.as_bytes())
+        .unwrap();
+    let nested_out = child.wait_with_output().unwrap();
+    assert!(
+        nested_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&nested_out.stderr)
+    );
+    let nested_doc: Value = serde_json::from_slice(&nested_out.stdout).unwrap();
+    let nested_pens = nested_doc["pens"].as_array().unwrap();
+    assert_eq!(nested_pens.len(), 2, "{nested_doc}");
+    assert!(
+        nested_pens.iter().any(|p| p["color"] == "#1d5fa7"),
+        "{nested_doc}"
+    );
+    assert!(
+        !nested_pens.iter().any(|p| p["color"] == "#c8232d"),
+        "{nested_doc}"
+    );
+    let stderr_str = String::from_utf8(nested_out.stderr).unwrap();
+    let expected_est = nested_doc["totals"]["estimated_seconds"].as_f64().unwrap();
+    assert!(
+        stderr_str.contains(&format!("est_seconds={expected_est:.1}")),
+        "stderr={stderr_str} json={nested_doc}"
+    );
+
+    // --pen-layers works for svg and hpgl as well.
+    for (fmt, ext) in [("svg", "svg"), ("hpgl", "hpgl")] {
+        let out_d = dir.path().join(format!("layers-{fmt}"));
+        let mut c = Command::new(BIN)
+            .args([
+                "--font",
+                cjk.to_str().unwrap(),
+                "--ink-color",
+                "black",
+                "--width-mm",
+                "120",
+                "--height-mm",
+                "80",
+                "--font-size",
+                "44",
+                "--seed",
+                "0",
+                "-f",
+                fmt,
+                "--out-dir",
+                out_d.to_str().unwrap(),
+                "--pen-layers",
+                "--stats",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        c.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        let o = c.wait_with_output().unwrap();
+        assert!(
+            o.status.success(),
+            "{fmt}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        let mf: Value =
+            serde_json::from_slice(&std::fs::read(out_d.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(
+            mf["files"][0]["pen_files"].as_array().unwrap().len(),
+            2,
+            "{mf}"
+        );
+        assert!(out_d.join(format!("page-001-pen1-1f2430.{ext}")).is_file());
+        assert!(out_d.join(format!("page-001-pen2-c8232d.{ext}")).is_file());
     }
 }

@@ -754,7 +754,6 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
             | OutputFormat::Hpgl
     );
     if !machine_format
-        && !cli.inspect
         && (cli.origin_set || cli.offset_set || cli.angle_set || cli.two_point_align.is_some())
     {
         return Err(
@@ -1072,6 +1071,7 @@ fn apply_color_spans(
         request.params.fill[1],
         request.params.fill[2],
     ];
+    let orig_ink_layers = request.params.ink_layers;
     request.params.fine_edit = true;
     request.params.ink_layers = true;
     let max_inspect_page = options.page.unwrap_or(request.limits.max_pages);
@@ -1097,8 +1097,11 @@ fn apply_color_spans(
         if gs >= ge {
             continue;
         }
+        // `extract_color_spans` emits inner spans before outer spans; reversing
+        // ensures `max_by_key` breaks exact-span ties in favor of the inner color.
         let best = color_spans
             .iter()
+            .rev()
             .filter(|s| gs < s.end_utf16 && s.start_utf16 < ge)
             .max_by_key(|s| {
                 let overlap = ge.min(s.end_utf16) - gs.max(s.start_utf16);
@@ -1127,6 +1130,7 @@ fn apply_color_spans(
     }
     if glyphs.is_empty() {
         request.params.fine_edit = false;
+        request.params.ink_layers = orig_ink_layers;
     } else {
         request.params.fine_edits = Some(handwriting_core::fine_edit::Adjustments { key, glyphs });
     }
@@ -1376,9 +1380,21 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             let pages = book.pages();
             let strokes: usize = pages.iter().map(|p| p.stroke_count()).sum();
             let native: usize = pages.iter().map(|p| p.native_strokes()).sum();
+            let default_gcode = GcodeConfig::default();
+            let est_cfg = if matches!(
+                cli.format,
+                OutputFormat::Gcode
+                    | OutputFormat::FrameGcode
+                    | OutputFormat::FramePauseGcode
+                    | OutputFormat::Hpgl
+            ) {
+                &gcode_cfg
+            } else {
+                &default_gcode
+            };
             let est_s: f64 = pages
                 .iter()
-                .map(|p| p.estimate_duration_seconds(&gcode_cfg))
+                .map(|p| p.estimate_duration_seconds(est_cfg))
                 .sum();
             let suffix = fiducial_stats_suffix(cal_spec, cli.format, cli.origin);
             let _ = writeln!(
@@ -1416,6 +1432,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         let mut staged_files: Vec<(String, Vec<u8>)> = Vec::new();
         let mut files = Vec::new();
         let mut total_bytes = 0usize;
+        let mut total_est_s = 0.0f64;
         match cli.format {
             OutputFormat::Json | OutputFormat::Wsproj => {
                 let mut buf = Vec::new();
@@ -1437,6 +1454,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                     .iter()
                     .map(|p| p.estimate_duration_seconds(est_cfg))
                     .sum();
+                total_est_s += est_s;
                 staged_files.push((filename.to_owned(), buf));
                 files.push(serde_json::json!({
                     "file": filename,
@@ -1493,6 +1511,8 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                             } else {
                                 &layer_gcode_cfg
                             };
+                            let layer_est_s = lp.estimate_duration_seconds(layer_est_cfg);
+                            total_est_s += layer_est_s;
                             let hex_bare = hex_color.trim_start_matches('#');
                             let filename =
                                 format!("page-{:03}-pen{pen_idx}-{hex_bare}.{ext}", idx + 1);
@@ -1506,7 +1526,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                                 "native_strokes": lp.native_strokes(),
                                 "pen_down_mm": round4(pen_down_mm),
                                 "air_travel_mm": round4(air_travel_mm),
-                                "estimated_seconds": round1(lp.estimate_duration_seconds(layer_est_cfg)),
+                                "estimated_seconds": round1(layer_est_s),
                             }));
                         }
                         files.push(serde_json::json!({
@@ -1539,6 +1559,8 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                         } else {
                             [p.travel_mm(), p.air_travel_mm()]
                         };
+                        let page_est_s = p.estimate_duration_seconds(est_cfg);
+                        total_est_s += page_est_s;
                         let filename = format!("page-{:03}.{ext}", idx + 1);
                         total_bytes += buf.len();
                         staged_files.push((filename.clone(), buf));
@@ -1549,7 +1571,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                             "native_strokes": p.native_strokes(),
                             "pen_down_mm": round4(pen_down_mm),
                             "air_travel_mm": round4(air_travel_mm),
-                            "estimated_seconds": round1(p.estimate_duration_seconds(est_cfg)),
+                            "estimated_seconds": round1(page_est_s),
                         }));
                     }
                 }
@@ -1573,10 +1595,6 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         if cli.stats {
             let strokes: usize = pages.iter().map(|p| p.stroke_count()).sum();
             let native: usize = pages.iter().map(|p| p.native_strokes()).sum();
-            let est_s: f64 = pages
-                .iter()
-                .map(|p| p.estimate_duration_seconds(est_cfg))
-                .sum();
             let suffix = fiducial_stats_suffix(cal_spec, cli.format, cli.origin);
             let _ = writeln!(
                 io::stderr(),
@@ -1585,7 +1603,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                 strokes,
                 native,
                 total_bytes,
-                est_s,
+                total_est_s,
                 out_dir.display()
             );
         }
