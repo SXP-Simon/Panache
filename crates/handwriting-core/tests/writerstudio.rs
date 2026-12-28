@@ -1170,6 +1170,7 @@ fn crossing_junctions_prevent_hijack_and_preserve_ltr_bars_on_jian_and_fang() {
             has_stem,
             "建 ({px}px) missing clean vertical `聿` stem: {strokes:?}"
         );
+        // Only checks eastward hijack into the bottom horizontal bar of `聿` (right side of `建`).
         let hijacked = strokes.iter().any(|pts| {
             let (p0, p1) = (pts[0], *pts.last().unwrap());
             let min_y = pts.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
@@ -1200,6 +1201,25 @@ fn crossing_junctions_prevent_hijack_and_preserve_ltr_bars_on_jian_and_fang() {
         assert!(
             has_ltr_bar,
             "方 ({px}px) top horizontal bar fragmented or missing LTR bar: {strokes:?}"
+        );
+    }
+
+    // Small-size (24px) parallel-bar negative guard: widening lateral_lim for dot_tt >= 0.94
+    // must not fuse separate horizontal bars on `三`/`王`/`目`/`日`/`丰`.
+    // At 24px, `目`/`日` trace their outer frame as a closed loop so only inner bars are separate.
+    for (ch, min_bars) in [('三', 3), ('王', 3), ('目', 2), ('日', 1), ('丰', 3)] {
+        let (_, strokes) = trace_glyph(ch, 24.0, 72);
+        let bars = strokes
+            .iter()
+            .filter(|pts| {
+                let dx = (pts.last().unwrap()[0] - pts[0][0]).abs();
+                let dy = (pts.last().unwrap()[1] - pts[0][1]).abs();
+                dx >= 0.9 && dx >= dy * 1.6
+            })
+            .count();
+        assert!(
+            bars >= min_bars,
+            "{ch} (24px) expected >= {min_bars} distinct horizontal bars, got {bars}: {strokes:?}"
         );
     }
 }

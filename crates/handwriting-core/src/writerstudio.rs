@@ -1216,7 +1216,11 @@ fn branch_vector(
                 // only along the single outgoing arm most aligned with the incoming stroke.
                 let pc = pt(cur);
                 (0..8usize)
-                    .filter(|&nd| nd != (dir + 4) % 8 && edges[cur] & (1 << nd) != 0)
+                    .filter(|&nd| {
+                        nd != (dir + 4) % 8
+                            && edges[cur] & (1 << nd) != 0
+                            && branch_reaches(edges, steps, cur, nd, 2)
+                    })
                     .filter_map(|nd| {
                         let np = pt(cur.wrapping_add_signed(steps[nd]));
                         let (sdx, sdy) = (np[0] - pc[0], np[1] - pc[1]);
@@ -2589,14 +2593,81 @@ mod contrast_tests {
         connect(11, 14, 4);
 
         let down = [0.0, 6.0];
-        let ov_se = branch_vector(&edges, &steps, &junction, stride, j1, 3, 4, down);
-        assert_eq!(ov_se, [1.0, 4.0], "must peek past J2 along S arm");
-        let ov_e = branch_vector(&edges, &steps, &junction, stride, j1, 2, 4, down);
+        let ov_se = branch_vector(&edges, &steps, &junction, stride, j1, 3, 6, down);
+        assert_eq!(ov_se, [1.0, 5.0], "must peek past J2 along S arm");
+        let ov_e = branch_vector(&edges, &steps, &junction, stride, j1, 2, 6, down);
         assert_eq!(ov_e, [4.0, 0.0]);
 
-        // Without the aligned S continuation on J2, lookahead must stop at J2 (not bend East).
+        // A 1-px aligned S stub on J2 (without reaching depth 2) must NOT be chased.
+        let s1 = idx(11, 12);
+        edges[s1] &= !(1 << 4);
+        edges[idx(11, 13)] &= !(1 << 0);
+        let ov_spur = branch_vector(&edges, &steps, &junction, stride, j1, 3, 6, down);
+        assert_eq!(ov_spur, [1.0, 1.0], "1-px spur must stop at J2");
+
+        // Without any aligned S continuation on J2, lookahead must stop at J2 (not bend East).
         edges[j2] &= !(1 << 4);
-        let ov_stop = branch_vector(&edges, &steps, &junction, stride, j1, 3, 4, down);
+        let ov_stop = branch_vector(&edges, &steps, &junction, stride, j1, 3, 6, down);
         assert_eq!(ov_stop, [1.0, 1.0]);
+    }
+
+    #[test]
+    fn reconnect_collinear_crossings_lateral_tolerance_and_parallel_guard() {
+        let scale = 0.148_f64;
+        let ink = RgbaImage::from_pixel(120, 120, Rgba([0, 0, 0, 255]));
+        let mk = |pts: Vec<[f64; 2]>| Stroke {
+            pts,
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            is_dot_dab: false,
+            color: [0, 0, 0],
+        };
+        // Positive: collinear LTR halves (`dot_tt == 1.0 >= 0.94`) with lateral offset
+        // `2.0 * scale` (`0.296 mm`, between old 1.6x and new 2.2x) across a vertical witness.
+        let mut pos = Project {
+            width_mm: 120.0 * scale,
+            height_mm: 120.0 * scale,
+            strokes: vec![
+                mk(vec![[2.0, 8.0], [5.8, 8.0]]),
+                mk(vec![[6.1, 8.0 + 2.0 * scale], [9.8, 8.0 + 2.0 * scale]]),
+                mk(vec![[5.95, 5.0], [5.95, 11.0]]),
+            ],
+            blocks: Vec::new(),
+            page_meta: None,
+        };
+        pos.reconnect_collinear_crossings(&ink, scale, 0.35, &Cancellation::default())
+            .unwrap();
+        assert_eq!(
+            pos.strokes.len(),
+            2,
+            "collinear 2.0*scale offset with witness should reconnect: {:?}",
+            pos.strokes.iter().map(|s| &s.pts).collect::<Vec<_>>()
+        );
+
+        // Negative: parallel slightly tilted bars separated by `2.0 * scale` touching a vertical
+        // witness must remain separate (both go LTR so `dot_tt = -1.0` at the shared vertical).
+        let mut neg = Project {
+            width_mm: 120.0 * scale,
+            height_mm: 120.0 * scale,
+            strokes: vec![
+                mk(vec![[2.0, 8.0], [6.0, 8.0 + 0.35]]),
+                mk(vec![
+                    [2.0, 8.0 + 2.0 * scale],
+                    [6.0, 8.0 + 2.0 * scale + 0.35],
+                ]),
+                mk(vec![[6.0, 5.0], [6.0, 11.0]]),
+            ],
+            blocks: Vec::new(),
+            page_meta: None,
+        };
+        neg.reconnect_collinear_crossings(&ink, scale, 0.35, &Cancellation::default())
+            .unwrap();
+        assert_eq!(
+            neg.strokes.len(),
+            3,
+            "parallel bars sharing a witness must never merge: {:?}",
+            neg.strokes.iter().map(|s| &s.pts).collect::<Vec<_>>()
+        );
     }
 }

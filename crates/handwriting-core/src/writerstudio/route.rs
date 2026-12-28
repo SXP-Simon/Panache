@@ -1075,7 +1075,12 @@ fn emit_cell_recursive(
         // Use the upper shaft left edge for right-radical `竖撇` strokes whose bottom-left
         // tail tucks under a shorter left radical (e.g. `明`/`朋`/`新`).
         let eff_left = |b: &BatchBox| -> f64 {
-            if cw >= 2.0 && ch >= 2.0 && b.h() >= 0.48 * ch && b.w() <= 0.45 * cw {
+            if b.indices.len() == 1
+                && cw >= 2.0
+                && ch >= 2.0
+                && b.h() >= 0.48 * ch
+                && b.w() <= 0.45 * cw
+            {
                 let p0 = strokes[b.indices[0]].pts[0];
                 let p1 = *strokes[*b.indices.last().unwrap()].pts.last().unwrap();
                 let (p0_yd, p1_yd) = (height_mm - p0[1], height_mm - p1[1]);
