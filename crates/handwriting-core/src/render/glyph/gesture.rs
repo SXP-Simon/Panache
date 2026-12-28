@@ -164,8 +164,15 @@ impl Glyphs<'_> {
                     ..self.touch_at(c, ordinal)
                 };
             }
-            '⌊' | '⌋' | '⌈' | '⌉' | '⟨' | '⟩' | '⟮' | '⟯' | '⎰' | '⎱' if self.written_fine30 =>
+            '⌊' | '⌋' | '⌈' | '⌉' | '⟨' | '⟩' | '〈' | '〉' | '⟮' | '⟯' | '⎰' | '⎱'
+                if self.written_fine30 || self.book.is_single_line() =>
             {
+                return PenGesture {
+                    hand: previous,
+                    ..self.touch_at(c, ordinal)
+                };
+            }
+            '(' | ')' | '[' | ']' | '|' | '\\' | '∣' if self.book.is_single_line() => {
                 return PenGesture {
                     hand: previous,
                     ..self.touch_at(c, ordinal)
@@ -174,13 +181,15 @@ impl Glyphs<'_> {
             '∃' | '∄' => '∃',
             '∛' | '∜' | '√' => '√',
             'Σ' | 'ξ' => c,
-            _ if self.written_fine30
+            _ if (self.written_fine30 || self.book.is_single_line())
                 && matches!(
                     c,
                     '\u{2032}'..='\u{2037}'
                         | '\u{2057}'
                         | '\u{2308}'..='\u{230b}'
-                        | '\u{27e8}'..='\u{27eb}'
+                        | '\u{2329}' | '\u{232a}'
+                        | '\u{27e6}'..='\u{27ed}'
+                        | '⦇' | '⦈' | '⦉' | '⦊'
                         | '⌜' | '⌝' | '⌞' | '⌟' | '〚' | '〛'
                         | '⌢' | '⌣' | '⨌' | '⦵'
                         | '□' | '■' | '◊' | '▹'

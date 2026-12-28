@@ -2181,3 +2181,194 @@ fn parameters_reject_dot_dab_with_plotter_calibration() {
     assert_eq!(verr.code, "invalid_parameter");
     assert!(verr.message.contains("dot_dab"), "got: {}", verr.message);
 }
+
+#[test]
+fn single_line_svg_renders_bare_and_extended_delimiters_native_without_cad_lines() {
+    use handwriting_core::writerstudio::Options;
+    use serde_json::Value;
+    // Minimal SVG 1.1 font intentionally omits ()[]{}|\∣ and all extended delimiters.
+    let svg_font = br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="MiniNoDelim" horiz-adv-x="540">
+      <font-face font-family="MiniNoDelim" units-per-em="1000" ascent="750" descent="-250"/>
+      <glyph unicode="a" horiz-adv-x="520" d="M 420 420 Q 120 420 120 200 Q 120 0 420 80 L 420 0"/>
+      <glyph unicode="b" horiz-adv-x="520" d="M 120 700 L 120 0 M 120 350 Q 440 420 440 200 Q 440 0 120 50"/>
+      <glyph unicode="c" horiz-adv-x="480" d="M 400 380 Q 110 420 110 200 Q 110 0 400 40"/>
+      <glyph unicode="d" horiz-adv-x="520" d="M 420 700 L 420 0 M 420 350 Q 100 420 100 200 Q 100 0 420 50"/>
+      <glyph unicode="e" horiz-adv-x="500" d="M 100 220 Q 420 240 400 380 Q 120 460 100 200 Q 120 0 420 40"/>
+      <glyph unicode="f" horiz-adv-x="420" d="M 380 680 Q 200 720 180 500 L 180 0 M 80 380 L 320 390"/>
+      <glyph unicode=" " horiz-adv-x="360"/>
+    </font>
+  </defs>
+</svg>"#;
+    let fonts = FontBook::new(svg_font, &[]).unwrap();
+    let sample = "(a + [b - {c | d}]) \\ e ∥ f ⌊a⌋ ⌈b⌉ ⟨c, d⟩ 〈e, f〉 ⟦a⟧ ⟬b⟭ ⦇c⦈ ⦉d⦊";
+
+    for style in [
+        handwriting_core::MathWritingStyle::Neat,
+        handwriting_core::MathWritingStyle::Loose,
+    ] {
+        let req = RenderRequest {
+            text: sample.into(),
+            fonts: fonts.clone(),
+            params: Parameters {
+                width: Some(1480),
+                height: Some(2100),
+                font_size: 56.0,
+                line_spacing: 100.0,
+                left_margin: 80.0,
+                top_margin: 120.0,
+                right_margin: 80.0,
+                bottom_margin: 100.0,
+                seed: 42,
+                math_writing_style: style,
+                fine_edit: false,
+                preview: false,
+                ..Parameters::default()
+            },
+            limits: Limits::default(),
+            background: None,
+            extra_backgrounds: vec![],
+        };
+        let cancel = Cancellation::default();
+        let doc = handwriting_core::writerstudio::generate(
+            &req,
+            serde_json::from_value::<Options>(json!({"width_mm":148.0,"pen_mm":0.35,"mode":"hybrid","compensation":"off","page":1})).unwrap(),
+            &cancel,
+            |_| Ok(()),
+        )
+        .unwrap();
+        let page = &doc.pages()[0];
+        assert!(page.stroke_count() > 20, "{style:?} rendered strokes");
+        assert_eq!(
+            page.stroke_count() - page.native_strokes(),
+            0,
+            "{style:?} must emit 100% Kind::Native strokes (no Handlee centerline fallback)"
+        );
+        // Check pure delimiter-only render for anti-CAD curvature and vertex count.
+        let dreq = RenderRequest {
+            text: "()[]{}|\\∣⌊⌋⌈⌉⟨⟩〈〉⟦⟧⟬⟭⦇⦈⦉⦊".into(),
+            fonts: fonts.clone(),
+            params: Parameters {
+                width: Some(1480),
+                height: Some(900),
+                font_size: 64.0,
+                line_spacing: 120.0,
+                left_margin: 80.0,
+                top_margin: 120.0,
+                right_margin: 80.0,
+                bottom_margin: 80.0,
+                seed: 7,
+                math_writing_style: style,
+                fine_edit: true,
+                preview: false,
+                ..Parameters::default()
+            },
+            limits: Limits::default(),
+            background: None,
+            extra_backgrounds: vec![],
+        };
+        let ddoc = handwriting_core::writerstudio::generate(
+            &dreq,
+            serde_json::from_value::<Options>(json!({"width_mm":148.0,"pen_mm":0.35,"mode":"hybrid","compensation":"off","page":1})).unwrap(),
+            &cancel,
+            |_| Ok(()),
+        )
+        .unwrap();
+        let dp = &ddoc.pages()[0];
+        assert_eq!(dp.stroke_count() - dp.native_strokes(), 0);
+        let mut buf = Vec::new();
+        ddoc.write_plotter_json(&mut buf, &cancel).unwrap();
+        let parsed: Value = serde_json::from_slice(&buf).unwrap();
+        let mut max_chord_global = 0.0_f64;
+        for blk in parsed["pages"][0]["blocks"].as_array().unwrap() {
+            for s in blk["strokes"].as_array().unwrap() {
+                let pts = s["pts"].as_array().unwrap();
+                assert!(
+                    pts.len() >= 5,
+                    "{style:?} delimiter stroke must be curved (>=5 pts), got {}",
+                    pts.len()
+                );
+                let p0 = [pts[0][0].as_f64().unwrap(), pts[0][1].as_f64().unwrap()];
+                let p1 = [
+                    pts.last().unwrap()[0].as_f64().unwrap(),
+                    pts.last().unwrap()[1].as_f64().unwrap(),
+                ];
+                let dx = p1[0] - p0[0];
+                let dy = p1[1] - p0[1];
+                let len = dx.hypot(dy).max(1e-6);
+                let mut chord = 0.0_f64;
+                for pt in pts {
+                    let x = pt[0].as_f64().unwrap();
+                    let y = pt[1].as_f64().unwrap();
+                    let dist = ((x - p0[0]) * dy - (y - p0[1]) * dx).abs() / len;
+                    chord = chord.max(dist);
+                }
+                assert!(
+                    chord > 0.005,
+                    "{style:?} delimiter stroke must not be a 2-pt CAD straight line (chord={chord})"
+                );
+                max_chord_global = max_chord_global.max(chord);
+            }
+        }
+        assert!(max_chord_global > 0.05);
+    }
+
+    // Native SVG `(` must still override MathPen::bare_delimiter.
+    let custom_paren = br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="CustomParen" horiz-adv-x="500">
+      <font-face font-family="CustomParen" units-per-em="1000" ascent="750" descent="-250"/>
+      <glyph unicode="(" horiz-adv-x="500" d="M 100 700 L 400 700 L 400 0 L 100 0"/>
+    </font>
+  </defs>
+</svg>"#;
+    let cfonts = FontBook::new(custom_paren, &[]).unwrap();
+    let creq = RenderRequest {
+        text: "(".into(),
+        fonts: cfonts,
+        params: Parameters {
+            width: Some(600),
+            height: Some(600),
+            font_size: 72.0,
+            left_margin: 80.0,
+            top_margin: 120.0,
+            preview: false,
+            ..Parameters::default()
+        },
+        limits: Limits::default(),
+        background: None,
+        extra_backgrounds: vec![],
+    };
+    let cancel = Cancellation::default();
+    let cdoc = handwriting_core::writerstudio::generate(
+        &creq,
+        serde_json::from_value::<Options>(
+            json!({"width_mm":60.0,"pen_mm":0.35,"mode":"hybrid","compensation":"off","page":1}),
+        )
+        .unwrap(),
+        &cancel,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let mut cbuf = Vec::new();
+    cdoc.write_plotter_json(&mut cbuf, &cancel).unwrap();
+    let cparsed: Value = serde_json::from_slice(&cbuf).unwrap();
+    let cpts = cparsed["pages"][0]["blocks"][0]["strokes"][0]["pts"]
+        .as_array()
+        .unwrap();
+    // Custom SVG `(` is a wide 4-corner bracket (~0.3em horizontal swing), not the narrow MathPen `(`.
+    let xs: Vec<f64> = cpts.iter().map(|pt| pt[0].as_f64().unwrap()).collect();
+    let span_x = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+        - xs.iter().copied().fold(f64::INFINITY, f64::min);
+    assert_eq!(
+        cdoc.pages()[0].stroke_count() - cdoc.pages()[0].native_strokes(),
+        0
+    );
+    assert!(
+        span_x > 1.8,
+        "custom SVG '(' should win over MathPen, span_x={span_x}"
+    );
+}

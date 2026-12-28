@@ -115,8 +115,9 @@ impl MathPen {
         size: f32,
         version: LayoutVersion,
         variant: Option<u8>,
+        prefer_pen: bool,
     ) -> Result<Option<Glyph>> {
-        if version < LayoutVersion::Fine7 {
+        if !prefer_pen && version < LayoutVersion::Fine7 {
             return Ok(None);
         }
         let stroke = match c {
@@ -137,7 +138,7 @@ impl MathPen {
             (true, Some(_)) => HOOKED_MEMBER,
             _ => stroke,
         };
-        if variant.is_none() && !is_li_guofu(font) && visible_glyph(font, c) {
+        if !prefer_pen && variant.is_none() && !is_li_guofu(font) && visible_glyph(font, c) {
             return Ok(None);
         }
 

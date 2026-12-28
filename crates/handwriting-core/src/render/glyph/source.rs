@@ -7,16 +7,21 @@ use image::GrayImage;
 
 impl Glyphs<'_> {
     pub(super) fn character_gesture(&mut self, c: char) -> Option<PenGesture> {
+        let fine30_or_svg = self.written_fine30 || self.book.is_single_line();
         if self.math_writing_style == MathWritingStyle::Loose
             && (matches!(c, '+' | '=' | '<' | '>' | '{' | '}' | '±' | 'µ' | '×' | '÷' | '¬' |
                 '\u{0370}'..='\u{03ff}' | '\u{2100}'..='\u{22ff}' | '\u{2a00}'..='\u{2aff}')
-                || (self.written_fine30
+                || (self.book.is_single_line()
+                    && matches!(c, '(' | ')' | '[' | ']' | '|' | '\\' | '∣'))
+                || (fine30_or_svg
                     && (matches!(
                         c,
                         '\u{2032}'..='\u{2037}'
                             | '\u{2057}'
                             | '\u{2308}'..='\u{230b}'
-                            | '\u{27e8}'..='\u{27eb}'
+                            | '\u{2329}' | '\u{232a}'
+                            | '\u{27e6}'..='\u{27ed}'
+                            | '⦇' | '⦈' | '⦉' | '⦊'
                             | '⟮' | '⟯' | '⎰' | '⎱' | '⦵'
                             | '⌜' | '⌝' | '⌞' | '⌟' | '〚' | '〛'
                             | '⌢' | '⌣' | '⟼'
@@ -50,17 +55,22 @@ impl Glyphs<'_> {
                 stroke_offset,
             );
         }
+        let is_svg = self.book.is_single_line();
+        let fine30_or_svg = self.written_fine30 || is_svg;
         if self.written_calculus
             && let Some(glyph) = self.pen.calculus(c, size, gesture)?
         {
             return Ok(glyph);
         }
-        if self.written_fine30
-            && let Some(glyph) = self.pen.bracket(c, size, gesture)?
+        if fine30_or_svg && let Some(glyph) = self.pen.bracket(c, size, gesture)? {
+            return Ok(glyph);
+        }
+        if (is_svg || !crate::fonts::visible_glyph(self.book.primary(), c))
+            && let Some(glyph) = self.pen.bare_delimiter(c, size, gesture)?
         {
             return Ok(glyph);
         }
-        if self.written_fine30 {
+        if fine30_or_svg {
             if let Some(glyph) = self.pen.blackboard(c, size, gesture)? {
                 return Ok(glyph);
             }
@@ -108,7 +118,7 @@ impl Glyphs<'_> {
         // Single-line SVG fonts commonly omit math operators (`+`, `=`, `<`, `>`, etc.).
         // Draw them with MathPen single-line strokes instead of falling back to the helper
         // TTF outline (`Handlee`), leaving TTF/OTF primary fonts untouched.
-        if self.book.is_single_line()
+        if is_svg
             && gesture.is_none()
             && matches!(
                 c,
@@ -133,11 +143,12 @@ impl Glyphs<'_> {
         {
             return Ok(glyph);
         }
-        // In Neat Fine30 mode, avoid print-font fallback for Greek letters and
-        // operators that are missing from the handwriting primary face.
-        if self.written_fine30
+        // In Neat Fine30 mode (or single-line SVG mode), avoid print-font fallback
+        // for Greek letters and operators missing from the handwriting primary face.
+        if fine30_or_svg
             && gesture.is_none()
-            && (super::pen::is_li_guofu(self.book.primary())
+            && (is_svg
+                || super::pen::is_li_guofu(self.book.primary())
                 || !crate::fonts::visible_glyph(self.book.primary(), c))
         {
             if matches!(
@@ -197,78 +208,78 @@ impl Glyphs<'_> {
         if let Some(glyph) = self.circled(c, size)? {
             return Ok(glyph);
         }
-        if let Some(glyph) =
-            self.pen
-                .set_symbol(self.book.primary(), c, size, self.layout_version, variant)?
-        {
+        if let Some(glyph) = self.pen.set_symbol(
+            self.book.primary(),
+            c,
+            size,
+            self.layout_version,
+            variant,
+            is_svg,
+        )? {
             return Ok(glyph);
         }
         if self.written_integrals
-            && let Some(glyph) = self.pen.integrals_symbol(
-                self.book.primary(),
-                c,
-                size,
-                gesture,
-                self.written_fine30,
-            )?
+            && let Some(glyph) =
+                self.pen
+                    .integrals_symbol(self.book.primary(), c, size, gesture, fine30_or_svg)?
         {
             return Ok(glyph);
         }
-        if self.written_fine30
+        if fine30_or_svg
             && let Some(glyph) = self.pen.operator(self.book.primary(), c, size, gesture)?
         {
             return Ok(glyph);
         }
-        if self.written_fine30
+        if fine30_or_svg
             && let Some(glyph) =
                 self.pen
                     .inequality_relation(self.book.primary(), c, size, gesture)?
         {
             return Ok(glyph);
         }
-        if self.written_fine30
+        if fine30_or_svg
             && let Some(glyph) = self
                 .pen
                 .algebra_symbol(self.book.primary(), c, size, gesture)?
         {
             return Ok(glyph);
         }
-        if self.written_fine30
+        if fine30_or_svg
             && let Some(glyph) = self
                 .pen
                 .arrow_symbol(self.book.primary(), c, size, gesture)?
         {
             return Ok(glyph);
         }
-        if self.written_fine30
+        if fine30_or_svg
             && let Some(glyph) =
                 self.pen
                     .definition_symbol(self.book.primary(), c, size, gesture)?
         {
             return Ok(glyph);
         }
-        if self.written_fine30
+        if fine30_or_svg
             && let Some(glyph) = self
                 .pen
                 .forcing_symbol(self.book.primary(), c, size, gesture)?
         {
             return Ok(glyph);
         }
-        if self.written_fine30
+        if fine30_or_svg
             && let Some(glyph) = self
                 .pen
                 .corner_symbol(self.book.primary(), c, size, gesture)?
         {
             return Ok(glyph);
         }
-        if self.written_fine30
+        if fine30_or_svg
             && let Some(glyph) =
                 self.pen
                     .divisibility_symbol(self.book.primary(), c, size, gesture)?
         {
             return Ok(glyph);
         }
-        if self.written_fine30
+        if fine30_or_svg
             && let Some(glyph) =
                 self.pen
                     .primes_and_operators(self.book.primary(), c, size, gesture)?

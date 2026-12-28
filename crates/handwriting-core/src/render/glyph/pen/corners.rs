@@ -79,6 +79,14 @@ impl MathPen {
                 | '⟫'
                 | '〚'
                 | '〛'
+                | '⟦'
+                | '⟧'
+                | '⟬'
+                | '⟭'
+                | '⦇'
+                | '⦈'
+                | '⦉'
+                | '⦊'
                 | '∠'
                 | '∡'
                 | '∢'
@@ -168,7 +176,7 @@ impl MathPen {
                     mirror_x(&mut paths, width);
                 }
             }
-            '〚' | '〛' => {
+            '〚' | '〛' | '⟦' | '⟧' => {
                 let half_span = (self.cap * size * 0.62).max(size * 0.44);
                 let pad = (size * 0.04).max(0.8);
                 let stem_gap = (half_span * 0.34).max(thickness * 1.75 + 2.2);
@@ -195,7 +203,95 @@ impl MathPen {
                     (x1 + b * 0.3, half_span * 0.98),
                     b * 0.8,
                 ));
-                if c == '〛' {
+                if matches!(c, '〛' | '⟧') {
+                    mirror_x(&mut paths, width);
+                }
+            }
+            '⟬' | '⟭' => {
+                let half_span = (self.cap * size * 0.62).max(size * 0.44);
+                let pad = (size * 0.04).max(0.8);
+                let beak_w = (half_span * 0.30).max(thickness * 1.4 + 1.6);
+                let stem_gap = (half_span * 0.32).max(thickness * 1.7 + 2.0);
+                let y_knee = half_span * 0.56;
+                let x0 = pad;
+                let x1 = x0 + beak_w;
+                let x2 = x1 + stem_gap;
+                let b = half_span * 0.03;
+                width = x2 + pad;
+                let mut outer = bowed((x2, -half_span), (x0, -y_knee), -b * 0.8);
+                outer.extend(
+                    bowed((x0, -y_knee), (x0, y_knee), -b * 1.1)
+                        .into_iter()
+                        .skip(1),
+                );
+                outer.extend(
+                    bowed((x0, y_knee), (x2, half_span), -b * 0.8)
+                        .into_iter()
+                        .skip(1),
+                );
+                paths.push(outer);
+                paths.push(bowed(
+                    (x1 + b * 0.2, -half_span * 0.82),
+                    (x1 - b * 0.2, half_span * 0.84),
+                    b * 0.9,
+                ));
+                if c == '⟭' {
+                    mirror_x(&mut paths, width);
+                }
+            }
+            '⦇' | '⦈' => {
+                let half_span = (self.cap * size * 0.62).max(size * 0.44);
+                let pad = (size * 0.04).max(0.8);
+                let bow_w = (half_span * 0.56).max(thickness * 2.4 + 2.8);
+                let x0 = pad;
+                let x_bar = x0 + bow_w * 0.54;
+                let x1 = x0 + bow_w;
+                let b = half_span * 0.032;
+                width = x1 + pad;
+                let mut outer = pen_quad(
+                    (x1, -half_span),
+                    (x0 - bow_w * 0.08, -half_span * 0.14),
+                    (x0, half_span * 0.02),
+                    8,
+                );
+                push_quad(
+                    &mut outer,
+                    (x0 + bow_w * 0.04, half_span * 0.54),
+                    (x1 * 0.98 + x0 * 0.02, half_span),
+                    8,
+                );
+                paths.push(outer);
+                paths.push(bowed(
+                    (x_bar, -half_span * 0.88),
+                    (x_bar + b * 0.35, half_span * 0.90),
+                    b * 0.85,
+                ));
+                if c == '⦈' {
+                    mirror_x(&mut paths, width);
+                }
+            }
+            '⦉' | '⦊' => {
+                let half_span = (self.cap * size * 0.62).max(size * 0.44);
+                let pad = (size * 0.04).max(0.8);
+                let chev_w = (half_span * 0.58).max(thickness * 2.4 + 2.8);
+                let x0 = pad;
+                let x_bar = x0 + chev_w * 0.52;
+                let x1 = x0 + chev_w;
+                let b = half_span * 0.03;
+                width = x1 + pad;
+                let mut outer = bowed((x1, -half_span), (x0, half_span * 0.01), -b);
+                outer.extend(
+                    bowed((x0, half_span * 0.01), (x1 - b * 0.2, half_span), -b * 0.9)
+                        .into_iter()
+                        .skip(1),
+                );
+                paths.push(outer);
+                paths.push(bowed(
+                    (x_bar, -half_span * 0.64),
+                    (x_bar + b * 0.3, half_span * 0.66),
+                    b * 0.8,
+                ));
+                if c == '⦊' {
                     mirror_x(&mut paths, width);
                 }
             }
@@ -773,5 +869,50 @@ mod tests {
             corner_on.ink,
             "云烟体 draws handwritten ⌜ when flag is true"
         );
+    }
+
+    #[test]
+    fn extended_double_delimiters_are_mirrored_distinct_and_readable() {
+        let yunyan = book("云烟体");
+        let pen = MathPen::sample(yunyan.primary());
+        let extended = ['⟦', '⟧', '⟬', '⟭', '⦇', '⦈', '⦉', '⦊'];
+        for size in [18., 36., 72.] {
+            let mut distinct = HashSet::new();
+            for c in extended {
+                let g = pen
+                    .corner_symbol(yunyan.primary(), c, size, None)
+                    .unwrap()
+                    .unwrap();
+                assert!(ink_pixels(&g) > 10, "{c} {size}px must render ink");
+                distinct.insert(g.mask.into_raw());
+            }
+            assert_eq!(distinct.len(), extended.len(), "{size}px distinct");
+            for (l, r) in [('⟦', '⟧'), ('⟬', '⟭'), ('⦇', '⦈'), ('⦉', '⦊')] {
+                let gl = pen
+                    .corner_symbol(yunyan.primary(), l, size, None)
+                    .unwrap()
+                    .unwrap();
+                let gr = pen
+                    .corner_symbol(yunyan.primary(), r, size, None)
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    centroid_x_norm(&gl) < centroid_x_norm(&gr),
+                    "{size}px {l} vs {r} centroid"
+                );
+            }
+        }
+        let p = Parameters {
+            math_writing_style: MathWritingStyle::Loose,
+            seed: 23,
+            ..Parameters::default()
+        };
+        let mut enabled = Glyphs::with_parameters(&yunyan, &p).unwrap();
+        let mut disabled = Glyphs::with_parameters(&yunyan, &p).unwrap();
+        disabled.written_fine30 = false;
+        for c in extended {
+            assert!(disabled.character_gesture(c).is_none(), "off {c}");
+            assert!(enabled.character_gesture(c).is_some(), "on {c}");
+        }
     }
 }
