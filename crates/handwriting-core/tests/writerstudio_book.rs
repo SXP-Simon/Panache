@@ -3755,10 +3755,14 @@ fn real_wenkai_upper_right_qi_bao_si_and_ke_follow_human_order() {
                 .enumerate()
                 .find(|(i, (_, t, r, _))| *t >= 0.34 && *r <= 0.78 && Some(*i) != hook_i)
                 .map(|(i, _)| i);
+            let bar_i = boxes
+                .iter()
+                .position(|(l, t, r, b)| *l >= 0.10 && *r >= 0.42 && *t <= 0.31 && *b <= 0.35);
             let ok = if ch == "气" {
                 pie_i == Some(0) && hook_i == Some(boxes.len() - 1)
             } else {
-                pie_i == Some(0) && hook_i.is_some_and(|hi| inner_first.is_none_or(|ii| hi < ii))
+                pie_i == Some(0)
+                    && matches!((bar_i, hook_i), (Some(bi), Some(hi)) if bi < hi && inner_first.is_none_or(|ii| hi < ii))
             };
             if ok {
                 qi_ok += 1;
@@ -3784,7 +3788,10 @@ fn real_wenkai_upper_right_qi_bao_si_and_ke_follow_human_order() {
                     && r - l >= 0.50
                     && b - t >= 0.58
             });
-            if matches!((pie_i, hook_i), (Some(0), Some(hi)) if hi <= 2) {
+            if matches!(
+                (pie_i, hook_i),
+                (Some(0), Some(hi)) if hi <= 2 && boxes.iter().skip(hi + 1).all(|(_, t, _, _)| *t >= 0.16)
+            ) {
                 bao_ok += 1;
             }
         }

@@ -1988,30 +1988,32 @@ fn emit_cell_recursive(
             }
         }
 
+        // Shared primary-stroke start/end helpers (screen Y-down) for Rules 0g & 2c.
+        let p_start = |b: &BatchBox| -> [f64; 2] {
+            let idx = b
+                .indices
+                .iter()
+                .copied()
+                .find(|&i| strokes[i].kind != Kind::Extra)
+                .unwrap_or(b.indices[0]);
+            let p = strokes[idx].pts[0];
+            [p[0], height_mm - p[1]]
+        };
+        let p_end = |b: &BatchBox| -> [f64; 2] {
+            let idx = b
+                .indices
+                .iter()
+                .copied()
+                .rfind(|&i| strokes[i].kind != Kind::Extra)
+                .unwrap_or(*b.indices.last().unwrap());
+            let p = *strokes[idx].pts.last().unwrap();
+            [p[0], height_mm - p[1]]
+        };
+
         // 0g. Upper-right `气字头` enclosure (`气`/`氧`/`氢`/`氮`/`氛`/`氯`/`氦`/`氖`/`氩`):
         // emit `丿 -> 上横 -> 内部短横架 -> 横斜钩 ⺄ -> 内芯` before Left-Right `Rule 1`
         // so corner-split `⺄` hooks are never cleaved off as an independent right column.
         if cw >= 2.0 && ch >= 2.0 && !has_cell_sloped_sweep {
-            let p_start = |b: &BatchBox| -> [f64; 2] {
-                let idx = b
-                    .indices
-                    .iter()
-                    .copied()
-                    .find(|&i| strokes[i].kind != Kind::Extra)
-                    .unwrap_or(b.indices[0]);
-                let p = strokes[idx].pts[0];
-                [p[0], height_mm - p[1]]
-            };
-            let p_end = |b: &BatchBox| -> [f64; 2] {
-                let idx = b
-                    .indices
-                    .iter()
-                    .copied()
-                    .rfind(|&i| strokes[i].kind != Kind::Extra)
-                    .unwrap_or(*b.indices.last().unwrap());
-                let p = *strokes[idx].pts.last().unwrap();
-                [p[0], height_mm - p[1]]
-            };
             let mut qi_pie = Vec::new();
             let mut qi_pie_tips = Vec::new();
             let mut qi_hook = Vec::new();
@@ -2042,12 +2044,21 @@ fn emit_cell_recursive(
                     && b.h() >= 0.48 * ch
                     && p1[0] >= c_right - 0.12 * cw
                     && p1[1] >= p0[1] + 0.22 * ch
-                    && b.indices.iter().flat_map(|&i| &strokes[i].pts).any(|p| {
-                        p[0] >= c_right - 0.08 * cw && height_mm - p[1] >= c_top + 0.55 * ch
-                    })
-                    && !b.indices.iter().flat_map(|&i| &strokes[i].pts).any(|p| {
-                        height_mm - p[1] >= c_top + 0.72 * ch && p[0] <= c_left + 0.35 * cw
-                    });
+                    && b.indices
+                        .iter()
+                        .filter(|&&i| strokes[i].kind != Kind::Extra)
+                        .flat_map(|&i| &strokes[i].pts)
+                        .any(|p| {
+                            p[0] >= c_right - 0.08 * cw && height_mm - p[1] >= c_top + 0.55 * ch
+                        })
+                    && !b
+                        .indices
+                        .iter()
+                        .filter(|&&i| strokes[i].kind != Kind::Extra)
+                        .flat_map(|&i| &strokes[i].pts)
+                        .any(|p| {
+                            height_mm - p[1] >= c_top + 0.72 * ch && p[0] <= c_left + 0.35 * cw
+                        });
                 let is_right_hook = b.left >= c_left + 0.62 * cw
                     && b.right >= c_right - 0.20 * cw
                     && b.top >= c_top + 0.18 * ch
@@ -2123,11 +2134,6 @@ fn emit_cell_recursive(
                 qi_inner.append(&mut qi_right_hook);
                 qi_inner.append(&mut qi_rest);
             }
-            let bars_max_right = qi_bars
-                .iter()
-                .map(|b| b.right)
-                .fold(f64::NEG_INFINITY, f64::max);
-            let bars_min_top = qi_bars.iter().map(|b| b.top).fold(f64::INFINITY, f64::min);
             let hook_top = used_hook
                 .iter()
                 .chain(qi_shelf.iter())
@@ -2138,7 +2144,9 @@ fn emit_cell_recursive(
             } else {
                 qi_inner.append(&mut qi_bar_ticks);
             }
-            if qi_pie.len() == 1 {
+            // Record single-pie match BEFORE appending any tiny corner stub.
+            let pie_ok = qi_pie.len() == 1;
+            if pie_ok {
                 qi_pie.append(&mut qi_pie_tips);
             } else {
                 qi_inner.append(&mut qi_pie_tips);
@@ -2153,6 +2161,12 @@ fn emit_cell_recursive(
                 }
             }
             qi_bars = kept_bars;
+            // Compute upper-bar span/height AFTER `qi_bar_ticks` append and `kept_bars` demotion.
+            let bars_max_right = qi_bars
+                .iter()
+                .map(|b| b.right)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let bars_min_top = qi_bars.iter().map(|b| b.top).fold(f64::INFINITY, f64::min);
             let inner_ok = qi_inner.iter().all(|b| {
                 b.top >= c_top + 0.24 * ch
                     && b.left <= c_left + 0.68 * cw
@@ -2161,7 +2175,7 @@ fn emit_cell_recursive(
                         && b.h() >= 0.45 * ch)
             });
             if hook_ok
-                && qi_pie.len() == 1
+                && pie_ok
                 && !qi_bars.is_empty()
                 && bars_max_right >= c_left + 0.72 * cw
                 && bars_min_top < hook_top - 0.05 * ch
@@ -2622,26 +2636,6 @@ fn emit_cell_recursive(
 
             // 2c. Upper-right enclosures (`勹`: `句`/`包`/`勺`/`匀`/`勾`/`勿`/`匆`/`旬`/`匍`,
             // and full-width `𠃌`: `司`/`习`): emit the outer frame before the inner core.
-            let p_start = |b: &BatchBox| -> [f64; 2] {
-                let idx = b
-                    .indices
-                    .iter()
-                    .copied()
-                    .find(|&i| strokes[i].kind != Kind::Extra)
-                    .unwrap_or(b.indices[0]);
-                let p = strokes[idx].pts[0];
-                [p[0], height_mm - p[1]]
-            };
-            let p_end = |b: &BatchBox| -> [f64; 2] {
-                let idx = b
-                    .indices
-                    .iter()
-                    .copied()
-                    .rfind(|&i| strokes[i].kind != Kind::Extra)
-                    .unwrap_or(*b.indices.last().unwrap());
-                let p = *strokes[idx].pts.last().unwrap();
-                [p[0], height_mm - p[1]]
-            };
 
             // 2c-1. `勹` (`丿 -> [corner stub] -> [top bar] -> 横折钩 𠃌 -> 内芯`).
             let bao_pie_indices: Vec<usize> = cell
@@ -2684,6 +2678,7 @@ fn emit_cell_recursive(
                             && b.h() >= 0.58 * ch
                             && b.indices
                                 .iter()
+                                .filter(|&&idx| strokes[idx].kind != Kind::Extra)
                                 .flat_map(|&idx| &strokes[idx].pts)
                                 .any(|p| {
                                     p[0] >= b.right - 0.12 * cw
@@ -2692,6 +2687,7 @@ fn emit_cell_recursive(
                             && !b
                                 .indices
                                 .iter()
+                                .filter(|&&idx| strokes[idx].kind != Kind::Extra)
                                 .flat_map(|&idx| &strokes[idx].pts)
                                 .any(|p| {
                                     let yd = height_mm - p[1];
@@ -2835,6 +2831,7 @@ fn emit_cell_recursive(
                         && p0[1] <= c_top + 0.14 * ch
                         && b.indices
                             .iter()
+                            .filter(|&&idx| strokes[idx].kind != Kind::Extra)
                             .flat_map(|&idx| &strokes[idx].pts)
                             .any(|p| {
                                 p[0] >= c_right - 0.08 * cw && height_mm - p[1] <= c_top + 0.20 * ch
@@ -2844,6 +2841,7 @@ fn emit_cell_recursive(
                         && !b
                             .indices
                             .iter()
+                            .filter(|&&idx| strokes[idx].kind != Kind::Extra)
                             .flat_map(|&idx| &strokes[idx].pts)
                             .any(|p| {
                                 height_mm - p[1] >= c_top + 0.25 * ch && p[0] <= c_left + 0.35 * cw
@@ -2938,7 +2936,12 @@ fn emit_cell_recursive(
                         let y_cut = b.top + 0.60 * b.h();
                         let mut s_min_x = f64::INFINITY;
                         let mut s_max_x = f64::NEG_INFINITY;
-                        for p in b.indices.iter().flat_map(|&idx| &strokes[idx].pts) {
+                        for p in b
+                            .indices
+                            .iter()
+                            .filter(|&&idx| strokes[idx].kind != Kind::Extra)
+                            .flat_map(|&idx| &strokes[idx].pts)
+                        {
                             if height_mm - p[1] <= y_cut {
                                 s_min_x = s_min_x.min(p[0]);
                                 s_max_x = s_max_x.max(p[0]);
@@ -5816,9 +5819,22 @@ mod tests {
             mk(vec![[16.0, 10.0], [16.0, 18.0], [14.5, 17.2]]),
             mk(vec![[12.2, 14.0], [13.2, 15.2]]), // only 1 primary inner stroke -> rejected by Rule 2d
         ]);
-        assert!(cun_like.len() == 3);
+        assert_eq!(cun_like.len(), 3);
+        assert!(
+            top_y(&cun_like[0]) >= 11.8 && right_x(&cun_like[0]) >= 17.8,
+            "cun top bar should remain first"
+        );
+        assert!(
+            bot_y(&cun_like[1]) >= 17.5,
+            "cun-like cell must not trigger Rule 2d to push the hook behind the single dot; got {:?}",
+            cun_like
+                .iter()
+                .map(|s| (top_y(s), bot_y(s), right_x(s)))
+                .collect::<Vec<_>>()
+        );
         let lr_with_extra = run(vec![
             mk(vec![[12.0, 10.0], [10.0, 13.5]]), // left 亻 pie
+            mk(vec![[11.2, 12.8], [11.2, 17.8]]), // tall left stem prevents Rule 0g/2c
             Stroke {
                 kind: Kind::Extra,
                 pressure: vec![128, 128],
@@ -5827,11 +5843,10 @@ mod tests {
                 pts: vec![[11.4, height_mm - 12.8], [11.4, height_mm - 17.8]],
                 closed: false,
             },
-            mk(vec![[11.2, 12.8], [11.2, 17.8]]), // tall left stem prevents Rule 0g/2c
             mk(vec![[13.4, 11.2], [18.0, 11.2], [17.8, 17.8], [15.5, 17.0]]),
             mk(vec![[14.2, 13.6], [16.8, 13.6]]),
         ]);
-        // Left radical `亻` finishes completely before right component starts.
+        // Left radical `亻` finishes completely before right component starts, and `Extra` stays paired.
         let primary_r: Vec<f64> = lr_with_extra
             .iter()
             .filter(|s| s.kind != Kind::Extra)
@@ -5840,6 +5855,59 @@ mod tests {
         assert!(
             primary_r[0] <= 12.2 && primary_r[1] <= 12.2,
             "{primary_r:?}"
+        );
+        let extra_pos = lr_with_extra
+            .iter()
+            .position(|s| s.kind == Kind::Extra)
+            .expect("Kind::Extra preserved");
+        assert!(
+            extra_pos == 2
+                && right_x(&lr_with_extra[extra_pos - 1]) <= 12.2
+                && bot_y(&lr_with_extra[extra_pos - 1]) >= 17.5,
+            "Kind::Extra must stay immediately paired after left stem; extra_pos={extra_pos}"
+        );
+
+        // 7. `Rule 0g` with a tiny `qi_pie_tips` stub still matches (pie_ok captured before append).
+        let qi_with_tip = run(vec![
+            mk(vec![[11.4, 13.5], [16.8, 13.5], [17.8, 17.8], [18.5, 17.4]]), // ⺄ hook (scrambled first)
+            mk(vec![[12.0, 12.2], [16.2, 12.2]]),                             // lower upper bar
+            mk(vec![[12.2, 10.9], [17.2, 10.9]]),                             // top upper bar
+            mk(vec![[10.2, 11.4], [10.6, 11.7]]), // pie corner stub (qi_pie_tips)
+            mk(vec![[12.1, 10.0], [10.2, 13.1]]), // pie
+        ]);
+        assert!(
+            top_y(&qi_with_tip[0]) <= 10.2
+                && qi_with_tip[0].pts[0][0] > qi_with_tip[0].pts.last().unwrap()[0],
+            "qi_with_tip pie must remain first"
+        );
+        assert!(
+            right_x(&qi_with_tip[4]) >= 18.0 && bot_y(&qi_with_tip[4]) >= 17.5,
+            "qi_with_tip hook must remain last; got {:?}",
+            qi_with_tip
+                .iter()
+                .map(|s| (top_y(s), bot_y(s), right_x(s)))
+                .collect::<Vec<_>>()
+        );
+
+        // 8. `Rule 0g` ignores demoted lower bars when computing upper-bar span (`bars_max_right`).
+        let qi_demoted_bar = run(vec![
+            mk(vec![[12.1, 10.0], [10.2, 13.1]]),   // pie
+            mk(vec![[12.0, 10.9], [14.8, 10.9]]),   // narrow top bar (right < 0.72 * cw)
+            mk(vec![[12.2, 12.45], [17.5, 12.55]]), // wide bar below hook_top+0.04*ch -> demoted
+            mk(vec![[11.4, 11.9], [16.8, 11.9], [17.8, 17.8], [18.5, 17.4]]), // hook starting at 11.9
+            mk(vec![[11.8, 15.6], [14.6, 15.6]]),                             // inner stroke
+        ]);
+        let hook_pos = qi_demoted_bar
+            .iter()
+            .position(|s| right_x(s) >= 18.0 && bot_y(s) >= 17.5)
+            .unwrap();
+        let demoted_pos = qi_demoted_bar
+            .iter()
+            .position(|s| (top_y(s) - 12.45).abs() < 0.1 && right_x(s) >= 17.0)
+            .unwrap();
+        assert!(
+            demoted_pos < hook_pos,
+            "demoted lower bar must not falsely satisfy Rule 0g bars_max_right to jump behind hook; demoted={demoted_pos}, hook={hook_pos}"
         );
     }
 }
