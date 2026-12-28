@@ -1570,3 +1570,121 @@ fn dot_dab_cli_flag_expands_dots_and_rejects_calibration() {
             > off["pages"][0]["stats"]["pen_down_mm"].as_f64().unwrap() + 0.5
     );
 }
+
+#[test]
+fn klipper_grblhal_and_park_mm_cli_support() {
+    let cjk = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let text = "AB\n\\textcolor{#c8232d}{CD}\n";
+
+    // Klipper dual-pen with custom rear-bed park coordinate.
+    let mut klipper_child = Command::new(BIN)
+        .args([
+            "--font",
+            cjk.to_str().unwrap(),
+            "--format",
+            "gcode",
+            "--lift",
+            "servo",
+            "--servo-dialect",
+            "klipper-set-servo",
+            "--pause-on-color",
+            "--park-mm",
+            "0,180",
+            "--seed",
+            "42",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    klipper_child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+    let klipper_out = klipper_child.wait_with_output().unwrap();
+    assert!(
+        klipper_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&klipper_out.stderr)
+    );
+    let klipper = String::from_utf8(klipper_out.stdout).unwrap();
+    assert!(klipper.contains("; Panache Offline Klipper G-code\n"));
+    assert!(klipper.contains("; Lift: klipper_set_servo"));
+    assert!(klipper.contains("; Park: 0, 180 mm\n"));
+    assert!(klipper.contains("SET_SERVO SERVO=pen ANGLE=30\n"));
+    assert!(klipper.contains("SET_SERVO SERVO=pen ANGLE=90\n"));
+    assert!(klipper.contains("G4 P120\n"));
+    assert_eq!(klipper.matches("G0 X0 Y180\n").count(), 2);
+    assert_eq!(klipper.matches("PAUSE\n").count(), 1);
+    assert!(
+        !klipper.contains("\nM0\n") && !klipper.contains("\nM5\n") && !klipper.contains("\nM2\n")
+    );
+    assert!(klipper.is_ascii() && klipper.lines().all(|l| l.len() < 72));
+
+    // grblHAL M67 analog output with custom port and Q values.
+    let mut hal_child = Command::new(BIN)
+        .args([
+            "--font",
+            cjk.to_str().unwrap(),
+            "--format",
+            "gcode",
+            "--lift",
+            "servo",
+            "--servo-dialect",
+            "grblhal-m67",
+            "--servo-pin",
+            "1",
+            "--pen-up",
+            "25",
+            "--pen-down",
+            "80",
+            "--seed",
+            "42",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    hal_child.stdin.take().unwrap().write_all(b"AB\n").unwrap();
+    let hal_out = hal_child.wait_with_output().unwrap();
+    assert!(
+        hal_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&hal_out.stderr)
+    );
+    let hal = String::from_utf8(hal_out.stdout).unwrap();
+    assert!(hal.contains("; Panache Offline grblHAL G-code\n"));
+    assert!(hal.contains("; Lift: grblhal_m67"));
+    assert!(hal.contains("M67 E1 Q25\n"));
+    assert!(hal.contains("M67 E1 Q80\n"));
+    assert!(hal.contains("G4 P0.12\n"));
+    assert!(hal.contains("\nM2\n") && !hal.contains("\nM5\n"));
+
+    // Invalid --park-mm usage exits with code 2.
+    for args in [
+        vec!["--calibration", "--format", "svg", "--park-mm", "0,180"],
+        vec![
+            "--calibration",
+            "--format",
+            "gcode",
+            "--park-mm",
+            "250,0",
+            "--bed-mm",
+            "200,200",
+        ],
+    ] {
+        let bad = Command::new(BIN).args(&args).output().unwrap();
+        assert_eq!(
+            bad.status.code(),
+            Some(2),
+            "expected exit 2 for {args:?}, got {:?} ({})",
+            bad.status.code(),
+            String::from_utf8_lossy(&bad.stderr)
+        );
+    }
+}

@@ -151,7 +151,7 @@ pub(super) fn export(
                 "开放 panache-plotter v1 轨迹 JSON（左上原点毫米坐标、预计算横线参考、分块包围盒及 0..1 墨迹压感采样，不含底纸与设备命令）。未连接设备。上机前请在自制脚本或上位机中核对坐标变换、行程、笔宽与抬落笔高度。"
             }
             PlotterFormat::Gcode => {
-                "离线确定性 GRBL/Marlin G-code（单页，Z 轴抬笔或舵机 PWM，支持短点驻留 dot_dwell_ms 与微间隙接笔 merge_gap_mm，不含串口操作）。未连接设备。正式落笔前请先抬笔空程核对原点、可达行程、进给速度及抬落笔方向/PWM 脉宽。"
+                "离线确定性 GRBL/grblHAL/Marlin/Klipper G-code（单页，Z 轴抬笔或舵机/模拟输出控制，支持自定义停靠点 park_mm、短点驻留 dot_dwell_ms 与微间隙接笔 merge_gap_mm，不含串口操作）。未连接设备。正式落笔前请先抬笔空程核对原点、可达行程、进给速度及抬落笔方向/脉宽。"
             }
             PlotterFormat::Hpgl => {
                 "离线确定性 HP-GL（单页，40 整数绘图单位/mm，支持 SP1..SP8 笔轮映射、微间隙接笔 merge_gap_mm 与床尺寸预检，不含串口操作）。未连接设备。上机前请在 Inkcut/Chiplotle 或绘图仪面板核对原点、笔槽颜色、笔速与有效画幅。"

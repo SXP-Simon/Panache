@@ -656,10 +656,10 @@ pub struct WriterStudio {
     pub page: Option<usize>,
     #[serde(default)]
     pub all_pages: bool,
-    /// Project file (.wsproj, default), 1:1 physical-millimetre single-line SVG (.svg, one page per call), vendor-neutral trajectory JSON (.json, panache-plotter v1 with top-left mm, guides, blocks, and sampled 0..1 ink pressure), offline GRBL/Marlin G-code (.gcode, one page per call), or classic HP-GL (.hpgl, one page per call, 40 integer units/mm).
+    /// Project file (.wsproj, default), 1:1 physical-millimetre single-line SVG (.svg, one page per call), vendor-neutral trajectory JSON (.json, panache-plotter v1 with top-left mm, guides, blocks, and sampled 0..1 ink pressure), offline GRBL/grblHAL/Marlin/Klipper G-code (.gcode, one page per call), or classic HP-GL (.hpgl, one page per call, 40 integer units/mm).
     #[serde(default)]
     pub format: PlotterFormat,
-    /// Optional GRBL/Marlin parameters when format is "gcode" (Z-axis spring pressure/taper, servo dialect, dry-run framing, two-point alignment, multi-pen M0 pause, bed bounds, dot_dwell_ms for gel/fountain-pen dots, merge_gap_mm to keep micro-gaps pen-down). Rejected for other formats.
+    /// Optional GRBL/grblHAL/Marlin/Klipper parameters when format is "gcode" (Z-axis spring pressure/taper, servo dialect including klipper_set_servo and grblhal_m67, park_mm parking/swap coordinate, dry-run framing, two-point alignment, multi-pen swap pause, bed bounds, dot_dwell_ms for gel/fountain-pen dots, merge_gap_mm to keep micro-gaps pen-down). Rejected for other formats.
     #[serde(default)]
     pub gcode: Option<handwriting_core::writerstudio::GcodeConfig>,
     /// Optional classic HP-GL parameters when format is "hpgl" (origin, offset_mm, angle_deg, two_point_align, velocity_cm_s, 8-slot pen_carousel mapping, bed_mm bounds, merge_gap_mm to chain micro-gaps with PD). Rejected for other formats.
