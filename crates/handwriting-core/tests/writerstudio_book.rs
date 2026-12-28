@@ -3600,23 +3600,21 @@ fn real_wenkai_top_bottom_crowns_and_tri_stacks_follow_human_order() {
                     !(first.1 <= 0.10 && first.3 <= 0.28 && first_cx >= 0.66),
                     "求 ({font_size}px): top-right dot was erroneously hoisted first: {first:?}"
                 );
-            } else {
-                let split = match neg_ch {
-                    "唱" => 0.34,
-                    _ => 0.48,
-                };
+            } else if matches!(neg_ch, "林" | "竹") {
+                // `明`/`唱`/`能` stay in the batch solely to preserve per-page RNG alignment with
+                // `bench_top_bottom.py`; under `margin=6mm` they already overlapped in `pre42`,
+                // while `能` is covered by the synthetic `route.rs` test and `bench_top_bottom.py`.
+                let split = 0.48;
                 let sides: Vec<bool> = boxes
                     .iter()
                     .map(|(l, _t, r, _b)| 0.5 * (l + r) <= split)
                     .collect();
                 let first_r = sides.iter().position(|&is_l| !is_l);
                 let last_l = sides.iter().rposition(|&is_l| is_l);
-                if matches!(neg_ch, "林" | "竹") {
-                    assert!(
-                        matches!((first_r, last_l), (Some(fr), Some(ll)) if ll < fr),
-                        "{neg_ch} ({font_size}px): negative control interleaved across x={split}; sides={sides:?}"
-                    );
-                }
+                assert!(
+                    matches!((first_r, last_l), (Some(fr), Some(ll)) if ll < fr),
+                    "{neg_ch} ({font_size}px): negative control interleaved across x={split}; sides={sides:?}"
+                );
             }
         }
     }

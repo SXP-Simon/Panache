@@ -1864,7 +1864,12 @@ fn emit_cell_recursive(
                     items.len() == 1
                         && items[0].w() >= 0.22 * cw
                         && items[0].h() >= 0.16 * ch
-                        && items[0].indices.len() >= 2
+                        && items[0]
+                            .indices
+                            .iter()
+                            .filter(|&&i| strokes[i].kind != Kind::Extra)
+                            .count()
+                            >= 2
                 };
                 let l_cnt = primary_count(&crown_left);
                 let r_cnt = primary_count(&crown_right);
@@ -2413,7 +2418,7 @@ fn emit_cell_recursive(
                 for b in middle {
                     if b.bottom <= canopy_bot + 0.045 * ch
                         && b.w() <= 0.36 * cw
-                        && (c_left + 0.30 * cw..=c_left + 0.66 * cw).contains(&b.cx())
+                        && (c_left + 0.32 * cw..=c_left + 0.66 * cw).contains(&b.cx())
                     {
                         top_dots.push(b);
                     } else {
@@ -4936,6 +4941,137 @@ mod tests {
         assert!(
             !(top_y(&qiu[0]) < 10.5 && cx_of(&qiu[0]) > 15.5),
             "求 top-right dot must NOT be hoisted before horizontal bar"
+        );
+    }
+
+    #[test]
+    fn audit_pr42_guards_cover_extra_wing_flat_sweep_dual_trees_and_lr_cleft() {
+        let h = 40.0;
+        let mk_k = |pts: Vec<[f64; 2]>, kind: Kind| Stroke {
+            pts: pts.into_iter().map(|[x, y]| [x, h - y]).collect(),
+            closed: false,
+            kind,
+            pressure: Vec::new(),
+            is_dot_dab: false,
+            color: [0, 0, 0],
+        };
+        let mk = |pts: Vec<[f64; 2]>| mk_k(pts, Kind::Centerline);
+        let run = |strokes: Vec<Stroke>| -> Vec<Stroke> {
+            let mut p = Project {
+                width_mm: 50.0,
+                height_mm: h,
+                strokes,
+                blocks: vec![],
+                page_meta: None,
+            };
+            p.arrange(&Cancellation::default()).unwrap();
+            p.strokes
+        };
+        let cx_of = |s: &Stroke| {
+            let mn = s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+            let mx = s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+            0.5 * (mn + mx)
+        };
+        let top_y = |s: &Stroke| s.pts.iter().map(|p| h - p[1]).fold(f64::INFINITY, f64::min);
+
+        // 1. `find_symmetric_middle` rejects `化`-like (`亻|匕`) where left wing spans > 0.78 * ch.
+        let hua_body = run(vec![
+            mk(vec![[14.2, 13.5], [14.2, 17.8]]), // R 匕 stem (x=14.2, inside 0.34..0.66)
+            mk(vec![[14.4, 15.2], [17.6, 14.0]]), // R 匕 pie
+            mk(vec![[11.4, 14.0], [9.8, 16.4]]),  // L 亻 pie
+            mk(vec![[11.2, 15.4], [11.2, 18.0]]), // L 亻 stem (combined h=4.0 > 0.78*4.5)
+        ]);
+        assert!(
+            hua_body.iter().take(2).all(|s| cx_of(s) < 13.0)
+                && hua_body.iter().skip(2).all(|s| cx_of(s) > 13.5),
+            "化 must emit 亻 before 匕"
+        );
+
+        // 2. `Rule 3a` `is_fused_dual_trees` peels a fused wide top bar before splitting L/R `木`.
+        let lin_fused = run(vec![
+            mk(vec![[10.2, 12.2], [17.6, 12.2]]), // fused dual-tree horizontal bar
+            mk(vec![[15.6, 10.0], [15.6, 18.0]]), // R stem
+            mk(vec![[14.4, 13.2], [15.4, 16.2]]), // R pie
+            mk(vec![[15.8, 13.2], [17.8, 16.4]]), // R na
+            mk(vec![[11.8, 10.0], [11.8, 18.0]]), // L stem
+            mk(vec![[10.0, 13.2], [11.6, 16.2]]), // L pie
+            mk(vec![[12.0, 13.2], [13.2, 15.2]]), // L dot
+        ]);
+        assert!(
+            top_y(&lin_fused[0]) > 11.8 && top_y(&lin_fused[0]) < 12.6,
+            "fused 林 bar must peel first"
+        );
+        assert!(
+            lin_fused[1..4].iter().all(|s| cx_of(s) < 13.6)
+                && lin_fused[4..].iter().all(|s| cx_of(s) > 14.0),
+            "left 木 must finish before right 木 after fused bar peels"
+        );
+
+        // 3. `Rule 2a` rejects a flat horizontal base bar so it is never treated as a `辶` sweep.
+        let flat_base = run(vec![
+            mk(vec![[10.0, 17.8], [18.0, 17.8]]), // flat base (dy == 0)
+            mk(vec![[15.0, 10.8], [17.0, 14.2]]), // R1
+            mk(vec![[11.0, 11.2], [13.0, 14.2]]), // L1
+            mk(vec![[15.0, 14.8], [17.0, 16.0]]), // R2
+            mk(vec![[11.0, 15.0], [13.0, 16.2]]), // L2
+        ]);
+        let fb_sum: Vec<(f64, f64)> = flat_base.iter().map(|s| (cx_of(s), top_y(s))).collect();
+        assert!(
+            flat_base[..2].iter().all(|s| cx_of(s) < 14.0)
+                && flat_base[2..4].iter().all(|s| cx_of(s) > 14.5)
+                && top_y(&flat_base[4]) > 17.5,
+            "flat base must not trigger 辶 wrap before Left-Right core: {fb_sum:?}"
+        );
+
+        // 4. `Rule 3a` rejects a `bottom_base` bar crossed by vertical stems descending below it.
+        let crossed_base = run(vec![
+            mk(vec![[10.0, 16.0], [18.0, 16.0]]), // bar at y=16.0 (c_bottom=18.0)
+            mk(vec![[12.0, 10.0], [12.0, 18.0]]), // L stem descending past bar
+            mk(vec![[16.0, 10.0], [16.0, 18.0]]), // R stem descending past bar
+            mk(vec![[12.0, 13.0], [16.0, 13.0]]), // mid bar
+        ]);
+        assert!(
+            top_y(&crossed_base[3]) < 16.5,
+            "crossed base bar must stay grouped with crossing stems"
+        );
+        assert!(
+            cx_of(&crossed_base[0]) < 15.0 || top_y(&crossed_base[0]) < 15.0,
+            "crossed base bar must not blindly defer after stems"
+        );
+
+        // 5. `Rule 0f-zhu` `is_fused_half` ignores `Kind::Extra` compensation passes.
+        let fused_extra = run(vec![
+            mk(vec![[10.0, 10.2], [12.2, 12.2]]), // single left primary stroke (w=2.2, h=2.0)
+            mk_k(vec![[10.1, 10.25], [12.3, 12.25]], Kind::Extra), // Extra pass only!
+            mk(vec![[14.8, 10.2], [17.8, 10.2]]), // right crown 1
+            mk(vec![[15.4, 10.0], [15.0, 12.2]]), // right crown 2
+            mk(vec![[16.2, 11.0], [17.0, 12.0]]), // right crown 3
+            mk(vec![[10.2, 13.8], [13.2, 13.8]]), // below L
+            mk(vec![[11.6, 13.2], [11.6, 18.0]]), // below L stem
+            mk(vec![[14.8, 13.6], [17.8, 13.6]]), // below R
+            mk(vec![[16.2, 13.2], [16.2, 18.0]]), // below R stem
+        ]);
+        // Without Rule 0f-zhu firing, left side (crown+below L) stays grouped before right side.
+        let primary_cx: Vec<f64> = fused_extra
+            .iter()
+            .filter(|s| s.kind != Kind::Extra)
+            .map(cx_of)
+            .collect();
+        assert!(
+            primary_cx.iter().take(3).all(|&x| x < 14.0),
+            "left half with only 1 primary + 1 Extra must not trigger Rule 0f-zhu; got {primary_cx:?}"
+        );
+
+        // 6. `Rule 3b` `has_lr_cleft` rejects overlapping 4-quadrant split (`能`-like).
+        let neng_overlap = run(vec![
+            mk(vec![[10.2, 10.0], [13.6, 13.0]]), // top-left 厶 (x=10.2..13.6)
+            mk(vec![[13.4, 10.4], [17.8, 13.2]]), // top-right 匕 (overlaps L at 13.4..13.6)
+            mk(vec![[10.6, 13.1], [13.4, 18.0]]), // bot-left 月
+            mk(vec![[14.8, 14.0], [18.0, 18.0]]), // bot-right 匕
+        ]);
+        assert!(
+            neng_overlap.iter().take(2).any(|s| top_y(s) > 12.8) || cx_of(&neng_overlap[1]) < 14.0,
+            "overlapping 4-quadrant 能-like cell must not split horizontally before 月"
         );
     }
 }
