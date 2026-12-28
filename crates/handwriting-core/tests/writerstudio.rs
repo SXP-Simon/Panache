@@ -1800,7 +1800,7 @@ fn real_wenkai_zou_jian_li_jiu_follow_human_stroke_order() {
     }
 
     // Extra negative controls from audit: simple 2-3 stroke glyphs trace cleanly and
-    // left-right radicals (`明`/`好`/`打`/`河`) begin with their left component.
+    // left-right radicals (`明`/`好`/`打`/`河`/`林`) begin with their left component.
     for ch in ['刀', '万', '方', '七', '几', '丸', '叉', '又', '大'] {
         let (_h, st) = render_text_strokes(&ch.to_string(), 96.0, 140);
         assert!(
@@ -1829,11 +1829,37 @@ fn real_wenkai_zou_jian_li_jiu_follow_human_stroke_order() {
         );
         let (cl, _ct, cr, _cb) = glyph_bounds(&st, h);
         let cw = cr - cl;
-        let first_cx = st[0].iter().map(|p| p[0]).sum::<f64>() / st[0].len() as f64;
+        let split_x = cl + if ch == '河' { 0.34 } else { 0.48 } * cw;
+        let cxs: Vec<f64> = st
+            .iter()
+            .map(|s| s.iter().map(|p| p[0]).sum::<f64>() / s.len() as f64)
+            .collect();
         assert!(
-            first_cx < cl + 0.48 * cw,
-            "{ch} ({px}px): expected first stroke in left radical (< {:.2}), got {first_cx:.2}",
-            cl + 0.48 * cw
+            cxs[0] < split_x,
+            "{ch} ({px}px): expected first stroke in left radical (< {split_x:.2}); cxs={cxs:?}"
         );
+        // On the tiny `side=96` single-glyph canvas, `好 (64px)` bridges `女` and `子` within
+        // the 0.21 mm conservative merge grid (unlike A5 64px manuscript scale); all other 9
+        // cases (including `河` 64px/96px) finish every left stroke before any right stroke.
+        if !(ch == '好' && px == 64.0) {
+            let max_left = cxs
+                .iter()
+                .enumerate()
+                .filter(|(_, cx)| **cx < split_x)
+                .map(|(i, _)| i)
+                .max()
+                .unwrap();
+            let min_right = cxs
+                .iter()
+                .enumerate()
+                .filter(|(_, cx)| **cx > split_x)
+                .map(|(i, _)| i)
+                .min()
+                .unwrap();
+            assert!(
+                *cxs.last().unwrap() > split_x && max_left < min_right,
+                "{ch} ({px}px): expected all left strokes (< {split_x:.2}) before right strokes; cxs={cxs:?}"
+            );
+        }
     }
 }

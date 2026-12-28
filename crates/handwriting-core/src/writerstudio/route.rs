@@ -429,6 +429,10 @@ fn emit_cell_recursive(
                     let s1 = &strokes[i1];
                     let safe_gap = s0.kind == Kind::Centerline
                         && s1.kind == Kind::Centerline
+                        && cell[pie_idx]
+                            .indices
+                            .iter()
+                            .all(|&i| strokes[i].kind == Kind::Centerline)
                         && [s0.pts[0], *s0.pts.last().unwrap()].iter().all(|&a| {
                             [s1.pts[0], *s1.pts.last().unwrap()]
                                 .iter()
@@ -2810,11 +2814,12 @@ mod tests {
             "expected 九 order [pie, h_left, curve], got start x={jiu_x0:?}"
         );
 
-        // 5. `力` with `横折钩` split across `撇` into 3 batches: [h_left, right_hook, pie].
+        // 5. True 3-batch `力` (`others.len() == 2`, gap 0.51 mm across >= 2 `0.21 mm` cells):
+        //    input order [pie, right_hook, h_left] has longer raw travel (~13.18 mm) than [h_left, right_hook, pie] (~8.02 mm).
         let li_split_strokes = vec![
-            mk(vec![[10.8, 12.6], [14.1, 12.6]]),               // h_left
-            mk(vec![[14.2, 10.0], [13.5, 14.0], [10.0, 18.0]]), // pie (in between)
+            mk(vec![[14.2, 10.0], [13.5, 14.0], [10.0, 18.0]]), // pie
             mk(vec![[14.4, 12.5], [17.8, 12.5], [14.5, 17.5]]), // right_hook
+            mk(vec![[10.8, 12.6], [13.9, 12.6]]),               // h_left
         ];
         let mut page_li_split = Project {
             width_mm: 50.0,
@@ -2827,11 +2832,12 @@ mod tests {
         let li_x0: Vec<f64> = page_li_split.strokes.iter().map(|s| s.pts[0][0]).collect();
         assert!(
             li_x0[0] < 11.5 && li_x0[1] > 14.3 && (li_x0[2] - 14.2).abs() < 0.05,
-            "expected split 力 order [h_left, right_hook, pie], got start x={li_x0:?}"
+            "expected 3-batch split 力 order [h_left, right_hook, pie], got start x={li_x0:?}"
         );
 
-        // 6. Conservatively grouped 2-stroke `力` split-hook (distance > 0.205 mm) reorders cleanly;
-        //    closer gap (<= 0.205 mm) and Kind::Native strokes stay untouched.
+        // 6. Conservatively grouped 2-batch `力` (`others.len() == 1`, gap 0.316 mm > 0.205 mm)
+        //    reorders cleanly; true 3-batch Kind::Native, native-pie, <= 0.205 mm tight gap,
+        //    and low-start right_hook stay untouched.
         let mk_native = |pts: Vec<[f64; 2]>| Stroke {
             kind: Kind::Native,
             pts: pts.into_iter().map(|[x, y]| [x, h - y]).collect(),
@@ -2856,13 +2862,15 @@ mod tests {
         let gx0: Vec<f64> = page_li_g.strokes.iter().map(|s| s.pts[0][0]).collect();
         assert!(
             gx0[0] < 11.5 && gx0[1] > 14.3 && (gx0[2] - 14.2).abs() < 0.05,
-            "expected grouped split 力 [h_left, right_hook, pie], got {gx0:?}"
+            "expected grouped 2-batch split 力 [h_left, right_hook, pie], got {gx0:?}"
         );
 
+        // True 3-batch Kind::Native negative case: input [pie, right_hook, h_left] has longer
+        // raw travel than [h_left, right_hook, pie], so zero allowance preserves original order.
         let li_native = vec![
             mk_native(vec![[14.2, 10.0], [13.5, 14.0], [10.0, 18.0]]),
-            mk_native(vec![[10.8, 12.6], [14.1, 12.6]]),
             mk_native(vec![[14.4, 12.5], [17.8, 12.5], [14.5, 17.5]]),
+            mk_native(vec![[10.8, 12.6], [13.9, 12.6]]),
         ];
         let mut page_li_n = Project {
             width_mm: 50.0,
@@ -2872,12 +2880,40 @@ mod tests {
             page_meta: None,
         };
         page_li_n.arrange(&Cancellation::default()).unwrap();
+        let nx0: Vec<f64> = page_li_n.strokes.iter().map(|s| s.pts[0][0]).collect();
+        // Rule 1 splits [h_left, pie] | [right_hook] at 14.2 <= 14.4 + gap_tol with shorter travel
+        // (~9.66 < 13.18 mm), so it legitimately emits [h_left, pie, right_hook] (10.8, 14.2, 14.4),
+        // never Rule 0a-1b's [h_left, right_hook, pie] (10.8, 14.4, 14.2).
         assert!(
-            (page_li_n.strokes[0].pts[0][0] - 14.2).abs() < 0.05,
-            "Kind::Native 3-batch 力-like shapes must not be reordered"
+            !(nx0[0] < 11.5 && nx0[1] > 14.3 && (nx0[2] - 14.2).abs() < 0.05),
+            "Kind::Native 3-batch 力-like shapes must skip Rule 0a-1b, got {nx0:?}"
+        );
+        assert!(
+            nx0[0] < 11.5 && (nx0[1] - 14.2).abs() < 0.05 && nx0[2] > 14.3,
+            "expected Rule 1 fallback [h_left, pie, right_hook] on Kind::Native, got {nx0:?}"
         );
 
-        // Tight gap (0.10 mm <= 0.205 mm) prevents conservative-batch split.
+        // 2-batch Centerline hook pair with Kind::Native pie also skips Rule 0a-1b split.
+        let li_native_pie = vec![
+            mk_native(vec![[14.2, 10.0], [13.5, 14.0], [10.0, 18.0]]),
+            mk(vec![[14.4, 12.5], [17.8, 12.5], [14.5, 17.5]]),
+            mk(vec![[10.8, 12.6], [14.1, 12.6]]),
+        ];
+        let mut page_li_np = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: li_native_pie,
+            blocks: vec![],
+            page_meta: None,
+        };
+        page_li_np.arrange(&Cancellation::default()).unwrap();
+        let npx0: Vec<f64> = page_li_np.strokes.iter().map(|s| s.pts[0][0]).collect();
+        assert!(
+            !(npx0[0] < 11.5 && npx0[1] > 14.3 && (npx0[2] - 14.2).abs() < 0.05),
+            "2-batch 力 with Kind::Native pie must skip Rule 0a-1b split, got {npx0:?}"
+        );
+
+        // Tight gap (0.10 mm <= 0.205 mm) keeps [pie, right_hook, h_left] unsplit.
         let li_tight = vec![
             mk(vec![[14.2, 10.0], [13.5, 14.0], [10.0, 18.0]]),
             mk(vec![[14.2, 12.6], [17.8, 12.6], [14.5, 17.5]]),
@@ -2891,8 +2927,36 @@ mod tests {
             page_meta: None,
         };
         page_li_t.arrange(&Cancellation::default()).unwrap();
-        // Verify no panic and all 3 strokes preserved intact (tight gap skipped split branch).
+        let tx0: Vec<f64> = page_li_t.strokes.iter().map(|s| s.pts[0][0]).collect();
         assert_eq!(page_li_t.strokes.len(), 3);
+        assert!(
+            (tx0[0] - 14.2).abs() < 0.05 && (tx0[1] - 14.2).abs() < 0.05 && tx0[2] < 11.5,
+            "tight gap <= 0.205 mm must preserve original order [pie, right_hook, h_left], got {tx0:?}"
+        );
+
+        // Hook starting below `c_top + 0.55 * ch` (14.6 > 14.4) must not trigger Rule 0a-1b.
+        let li_low_hook = vec![
+            mk(vec![[14.2, 10.0], [13.5, 14.0], [10.0, 18.0]]),
+            mk(vec![[14.4, 14.6], [17.8, 12.5], [14.5, 17.5]]),
+            mk(vec![[10.8, 13.8], [13.9, 13.8]]),
+        ];
+        let mut page_li_low = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: li_low_hook,
+            blocks: vec![],
+            page_meta: None,
+        };
+        page_li_low.arrange(&Cancellation::default()).unwrap();
+        let mid_max_x = page_li_low.strokes[1]
+            .pts
+            .iter()
+            .map(|p| p[0])
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            mid_max_x < 17.0,
+            "low-start right_hook must not be placed between h_left and pie by Rule 0a-1b; strokes[1] max_x={mid_max_x:.2}"
+        );
 
         // Tightly overlapping narrow glyph (`1` next to `力`-like stem) stays non-degenerate.
         let narrow_overlap = vec![
@@ -2910,5 +2974,69 @@ mod tests {
         };
         page_ov.arrange(&Cancellation::default()).unwrap();
         assert_eq!(page_ov.strokes.len(), 4);
+        assert!(page_ov.strokes.iter().all(|s| s.pts.len() >= 2));
+    }
+
+    #[test]
+    fn left_right_rule1_marks_canonical_only_for_centerline() {
+        let h = 40.0;
+        let mk = |kind: Kind, pts: Vec<[f64; 2]>| Stroke {
+            kind,
+            pts: pts.into_iter().map(|[x, y]| [x, h - y]).collect(),
+            closed: false,
+            color: [0, 0, 0],
+            pressure: vec![],
+            is_dot_dab: false,
+        };
+        // Raw order [R1, R2, L1, L2] travels 0.50 + 0.40 + 0.50 = 1.40 mm;
+        // Rule 1 left-first [L2, L1, R1, R2] travels 7.50 + 3.20 + 0.50 = 11.20 mm
+        // (accepted with Centerline allowance = 20.0 mm, rejected with Native allowance = 0.0 mm).
+        let build = |kind: Kind| {
+            vec![
+                mk(kind, vec![[13.2, 10.0], [16.2, 10.0]]), // R1
+                mk(kind, vec![[16.2, 10.5], [13.2, 18.0]]), // R2
+                mk(kind, vec![[12.8, 18.0], [10.0, 10.0]]), // L1
+                mk(kind, vec![[10.0, 10.5], [12.8, 10.5]]), // L2
+            ]
+        };
+
+        let mut center = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: build(Kind::Centerline),
+            blocks: vec![],
+            page_meta: None,
+        };
+        center.arrange(&Cancellation::default()).unwrap();
+        assert!(
+            center.strokes[0].pts[0][0] < 13.0
+                && center.strokes[1].pts[0][0] < 13.0
+                && center.strokes[2].pts[0][0] >= 13.2
+                && center.strokes[3].pts[0][0] >= 13.2,
+            "Centerline LR cell must reorder left-before-right via Rule 1 mark_canonical, got x0={:?}",
+            center
+                .strokes
+                .iter()
+                .map(|s| s.pts[0][0])
+                .collect::<Vec<_>>()
+        );
+
+        let mut native = Project {
+            width_mm: 50.0,
+            height_mm: h,
+            strokes: build(Kind::Native),
+            blocks: vec![],
+            page_meta: None,
+        };
+        native.arrange(&Cancellation::default()).unwrap();
+        assert!(
+            native.strokes[0].pts[0][0] >= 13.2 && native.strokes[1].pts[0][0] >= 13.2,
+            "Kind::Native LR cell must keep zero travel allowance and original shorter order, got x0={:?}",
+            native
+                .strokes
+                .iter()
+                .map(|s| s.pts[0][0])
+                .collect::<Vec<_>>()
+        );
     }
 }
