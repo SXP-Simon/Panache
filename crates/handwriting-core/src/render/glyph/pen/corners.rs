@@ -244,7 +244,6 @@ impl MathPen {
                 let pad = (size * 0.04).max(0.8);
                 let bow_w = (half_span * 0.56).max(thickness * 2.4 + 2.8);
                 let x0 = pad;
-                let x_bar = x0 + bow_w * 0.54;
                 let x1 = x0 + bow_w;
                 let b = half_span * 0.032;
                 width = x1 + pad;
@@ -257,14 +256,14 @@ impl MathPen {
                 push_quad(
                     &mut outer,
                     (x0 + bow_w * 0.04, half_span * 0.54),
-                    (x1 * 0.98 + x0 * 0.02, half_span),
+                    (x1 - b * 0.25, half_span),
                     8,
                 );
                 paths.push(outer);
                 paths.push(bowed(
-                    (x_bar, -half_span * 0.88),
-                    (x_bar + b * 0.35, half_span * 0.90),
-                    b * 0.85,
+                    (x1, -half_span * 0.97),
+                    (x1 - b * 0.25, half_span * 0.98),
+                    -b * 0.75,
                 ));
                 if c == '⦈' {
                     mirror_x(&mut paths, width);
@@ -275,21 +274,20 @@ impl MathPen {
                 let pad = (size * 0.04).max(0.8);
                 let chev_w = (half_span * 0.58).max(thickness * 2.4 + 2.8);
                 let x0 = pad;
-                let x_bar = x0 + chev_w * 0.52;
                 let x1 = x0 + chev_w;
                 let b = half_span * 0.03;
                 width = x1 + pad;
                 let mut outer = bowed((x1, -half_span), (x0, half_span * 0.01), -b);
                 outer.extend(
-                    bowed((x0, half_span * 0.01), (x1 - b * 0.2, half_span), -b * 0.9)
+                    bowed((x0, half_span * 0.01), (x1 - b * 0.25, half_span), -b * 0.9)
                         .into_iter()
                         .skip(1),
                 );
                 paths.push(outer);
                 paths.push(bowed(
-                    (x_bar, -half_span * 0.64),
-                    (x_bar + b * 0.3, half_span * 0.66),
-                    b * 0.8,
+                    (x1, -half_span * 0.97),
+                    (x1 - b * 0.25, half_span * 0.98),
+                    -b * 0.75,
                 ));
                 if c == '⦊' {
                     mirror_x(&mut paths, width);
@@ -887,7 +885,12 @@ mod tests {
                 distinct.insert(g.mask.into_raw());
             }
             assert_eq!(distinct.len(), extended.len(), "{size}px distinct");
-            for (l, r) in [('⟦', '⟧'), ('⟬', '⟭'), ('⦇', '⦈'), ('⦉', '⦊')] {
+            for (l, r, left_heavy) in [
+                ('⟦', '⟧', true),
+                ('⟬', '⟭', true),
+                ('⦇', '⦈', false),
+                ('⦉', '⦊', false),
+            ] {
                 let gl = pen
                     .corner_symbol(yunyan.primary(), l, size, None)
                     .unwrap()
@@ -896,10 +899,36 @@ mod tests {
                     .corner_symbol(yunyan.primary(), r, size, None)
                     .unwrap()
                     .unwrap();
-                assert!(
-                    centroid_x_norm(&gl) < centroid_x_norm(&gr),
-                    "{size}px {l} vs {r} centroid"
-                );
+                if left_heavy {
+                    assert!(
+                        centroid_x_norm(&gl) < centroid_x_norm(&gr),
+                        "{size}px {l} vs {r} centroid"
+                    );
+                } else {
+                    assert!(
+                        centroid_x_norm(&gl) > centroid_x_norm(&gr),
+                        "{size}px {l} vs {r} centroid"
+                    );
+                }
+            }
+            if size >= 36. {
+                for c in ['⦇', '⦈', '⦉', '⦊'] {
+                    let g = pen
+                        .corner_symbol(yunyan.primary(), c, size, None)
+                        .unwrap()
+                        .unwrap();
+                    let mid_y = g.mask.height() / 2;
+                    let mid_x = g.mask.width() / 2;
+                    assert_eq!(
+                        horizontal_segments(&g, mid_y),
+                        2,
+                        "{size}px {c} should have outer wall + mouth chord at midline"
+                    );
+                    assert!(
+                        g.mask[(mid_x, mid_y)][0] < 64,
+                        "{size}px {c} interior cavity must remain open"
+                    );
+                }
             }
         }
         let p = Parameters {
@@ -914,5 +943,14 @@ mod tests {
             assert!(disabled.character_gesture(c).is_none(), "off {c}");
             assert!(enabled.character_gesture(c).is_some(), "on {c}");
         }
+        // Non-Fine30 TTF lacking `∣` (U+2223) must not invoke bare_delimiter.
+        let mut neat_off = Glyphs::with_parameters(&yunyan, &Parameters::default()).unwrap();
+        neat_off.written_fine30 = false;
+        assert!(!crate::fonts::visible_glyph(yunyan.primary(), '∣'));
+        let bar_off = neat_off.draw_character('∣', 36., false, None, 0).unwrap();
+        assert!(
+            !bar_off.ink,
+            "non-Fine30 TTF missing U+2223 must stay unchanged"
+        );
     }
 }

@@ -88,7 +88,7 @@ impl MathPen {
                 ],
             ),
             '|' | '∣' => (0.14, 1.4, 1.2, &[(16, -50), (14, -2), (15, 50)]),
-            '\\' => (0.30, 2.4, 2.0, &[(3, -48), (10, -24), (16, 1), (22, 26), (28, 49)]),
+            '\\' => (0.30, 2.4, 2.0, &[(3, -48), (12, -26), (18, 1), (20, 27), (28, 49)]),
             _ => return Ok(None),
         };
         debug_assert_eq!(stroke.len() % 2, 1);
@@ -107,7 +107,7 @@ impl MathPen {
         let advance = w + pad * 2.;
         let mut path = quadratic_stroke(stroke, span);
         for (x, y) in &mut path {
-            *x = pad + *x * (scale_x * 100. / span);
+            *x = pad + *x * (scale_x * 100. / span.max(1.));
             *y += axis;
         }
         if let Some(touch) = gesture {

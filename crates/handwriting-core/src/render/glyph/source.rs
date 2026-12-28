@@ -65,7 +65,8 @@ impl Glyphs<'_> {
         if fine30_or_svg && let Some(glyph) = self.pen.bracket(c, size, gesture)? {
             return Ok(glyph);
         }
-        if (is_svg || !crate::fonts::visible_glyph(self.book.primary(), c))
+        if fine30_or_svg
+            && (is_svg || !crate::fonts::visible_glyph(self.book.primary(), c))
             && let Some(glyph) = self.pen.bare_delimiter(c, size, gesture)?
         {
             return Ok(glyph);
