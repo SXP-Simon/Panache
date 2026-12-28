@@ -1540,19 +1540,67 @@ fn emit_cell_recursive(
                 canopy_dot.sort_by(|a, b| a.top.total_cmp(&b.top));
                 top_bar.sort_by(|a, b| a.left.total_cmp(&b.left));
                 left_pie.sort_by(|a, b| a.top.total_cmp(&b.top));
+                let primary_start = |b: &BatchBox| -> [f64; 2] {
+                    let idx = b
+                        .indices
+                        .iter()
+                        .copied()
+                        .find(|&i| strokes[i].kind != Kind::Extra)
+                        .unwrap_or(b.indices[0]);
+                    let p = strokes[idx].pts[0];
+                    [p[0], height_mm - p[1]]
+                };
+                let primary_end = |b: &BatchBox| -> [f64; 2] {
+                    let idx = b
+                        .indices
+                        .iter()
+                        .copied()
+                        .rfind(|&i| strokes[i].kind != Kind::Extra)
+                        .unwrap_or(*b.indices.last().unwrap());
+                    let p = *strokes[idx].pts.last().unwrap();
+                    [p[0], height_mm - p[1]]
+                };
                 let mut bing_wing = bing_wing;
                 bing_wing.sort_by(|a, b| {
-                    let a_ti = b_end(a)[1] < b_start(a)[1];
-                    let b_ti = b_end(b)[1] < b_start(b)[1];
+                    let a_ti = primary_end(a)[1] < primary_start(a)[1];
+                    let b_ti = primary_end(b)[1] < primary_start(b)[1];
                     a_ti.cmp(&b_ti).then_with(|| a.top.total_cmp(&b.top))
                 });
                 for b in &mut cap_fold {
-                    if b.indices.len() >= 2 {
-                        b.indices.sort_by(|&a, &c| {
-                            let (_, at, _, _) = stroke_box_down(&strokes[a], height_mm);
-                            let (_, ct, _, _) = stroke_box_down(&strokes[c], height_mm);
+                    let primary_count = b
+                        .indices
+                        .iter()
+                        .filter(|&&i| strokes[i].kind != Kind::Extra)
+                        .count();
+                    if primary_count >= 2 {
+                        let mut runs: Vec<Vec<usize>> = Vec::new();
+                        for &i in &b.indices {
+                            if strokes[i].kind == Kind::Extra {
+                                if let Some(last) = runs.last_mut() {
+                                    last.push(i);
+                                } else {
+                                    runs.push(vec![i]);
+                                }
+                            } else {
+                                runs.push(vec![i]);
+                            }
+                        }
+                        runs.sort_by(|ra, rc| {
+                            let pa = ra
+                                .iter()
+                                .copied()
+                                .find(|&i| strokes[i].kind != Kind::Extra)
+                                .unwrap_or(ra[0]);
+                            let pc = rc
+                                .iter()
+                                .copied()
+                                .find(|&i| strokes[i].kind != Kind::Extra)
+                                .unwrap_or(rc[0]);
+                            let (_, at, _, _) = stroke_box_down(&strokes[pa], height_mm);
+                            let (_, ct, _, _) = stroke_box_down(&strokes[pc], height_mm);
                             at.total_cmp(&ct)
                         });
+                        b.indices = runs.into_iter().flatten().collect();
                     }
                 }
                 mark_canonical(
@@ -2270,6 +2318,7 @@ fn arrange_slice(
                     let window: Vec<&BatchBox> = local_slots[idx..]
                         .iter()
                         .flatten()
+                        .take_while(|w| w.left - cell.left <= rh * 1.18)
                         .filter(|w| w.right - cell.left <= rh * 1.18)
                         .collect();
                     window.iter().any(|&cand| {
@@ -2301,9 +2350,9 @@ fn arrange_slice(
                             !std::ptr::eq(w_b, cand)
                                 && w_b.left > cell.right + 0.04 * rh
                                 && w_b.right < cand.left
-                                && w_b.bottom >= row.top + 0.84 * rh
-                                && w_b.h() >= 0.62 * rh
-                                && w_b.w() <= 0.18 * rh
+                                && w_b.bottom >= row.top + 0.70 * rh
+                                && w_b.h() >= 0.50 * rh
+                                && w_b.w() <= 0.28 * rh
                         });
                         cand.left >= cell.right + 0.08 * rh
                             && cand.w() >= 0.34 * rh
@@ -3077,6 +3126,51 @@ mod tests {
                 .iter()
                 .map(|s| [s.pts[0][0], h - s.pts[0][1]])
                 .collect::<Vec<_>>()
+        );
+
+        // Negative control: `1` before a short-legged `门` (`bottom=0.80*rh, h=0.56*rh`) must still stay separate.
+        let one_short_wen = run(vec![
+            mk(vec![[8.8, 10.0], [8.8, 18.0]]),
+            mk(vec![[10.0, 11.9], [10.0, 16.4]]), // h=4.5 = 0.56*rh, bottom=16.4 = 0.80*rh
+            mk(vec![[11.4, 10.0], [12.2, 11.0]]),
+            mk(vec![[13.4, 10.6], [18.0, 10.6], [18.0, 18.0]]),
+            mk(vec![[12.6, 13.0], [15.4, 13.0]]),
+            mk(vec![[12.6, 13.6], [12.6, 15.8]]),
+        ]);
+        assert!(
+            (one_short_wen[0].pts[0][0] - 8.8).abs() < 1e-6,
+            "preceding `1` must stay separate before short-legged `门`, got xs={:?}",
+            one_short_wen
+                .iter()
+                .map(|s| s.pts[0][0])
+                .collect::<Vec<_>>()
+        );
+
+        // `cap_fold` + upward-offset `Kind::Extra` compensation pass keeps `[primary, extra]` paired.
+        let mk_extra = |pts: Vec<[f64; 2]>| Stroke {
+            pts: pts.into_iter().map(|[x, y]| [x, h - y]).collect(),
+            closed: false,
+            kind: Kind::Extra,
+            pressure: Vec::new(),
+            is_dot_dab: false,
+            color: [0, 0, 0],
+        };
+        let ju_extra = run(vec![
+            mk(vec![[12.8, 14.0], [17.8, 14.0]]),       // I inner bar
+            mk(vec![[12.2, 11.6], [10.0, 18.0]]),       // P left pie
+            mk(vec![[12.6, 12.2], [17.4, 12.2]]),       // S cap seal
+            mk_extra(vec![[12.6, 12.1], [17.4, 12.1]]), // S extra offset slightly upward
+            mk(vec![[12.6, 10.2], [17.4, 10.2], [17.4, 12.0]]), // F cap fold
+            mk(vec![[15.0, 13.0], [15.0, 17.6]]),       // I inner vert
+        ]);
+        let seal_pos = ju_extra
+            .iter()
+            .position(|s| s.kind == Kind::Centerline && (h - s.pts[0][1] - 12.2).abs() < 0.05)
+            .unwrap();
+        assert_eq!(
+            ju_extra.get(seal_pos + 1).map(|s| s.kind),
+            Some(Kind::Extra),
+            "cap_fold Kind::Extra pass must stay immediately after its parent stroke"
         );
     }
 

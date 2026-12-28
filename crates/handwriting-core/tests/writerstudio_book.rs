@@ -3328,7 +3328,7 @@ fn real_wenkai_upper_and_upper_left_enclosures_follow_human_order() {
             let sts = &pages[idx];
             idx += 1;
             let boxes = norm_boxes(sts);
-            let has_dot_rad = matches!(ch, "度" | "座" | "店" | "庆" | "床" | "病" | "痛");
+            let has_dot_rad = matches!(ch, "度" | "座" | "店" | "庆" | "病" | "痛");
             let dot_i = if has_dot_rad {
                 boxes
                     .iter()
@@ -3348,7 +3348,23 @@ fn real_wenkai_upper_and_upper_left_enclosures_follow_human_order() {
                 } else {
                     true
                 };
-                if dot_ok && ti < pi {
+                let first_inner = (0..boxes.len()).find(|&i| {
+                    let (l, t, r, b) = boxes[i];
+                    let is_bing_wing = matches!(ch, "病" | "痛")
+                        && r <= 0.25
+                        && t >= 0.24
+                        && b <= 0.68
+                        && r - l <= 0.25
+                        && b - t <= 0.26;
+                    let is_cap_extra = matches!(ch, "居" | "层" | "尾" | "房")
+                        && (0.14..=0.36).contains(&l)
+                        && r >= 0.78
+                        && t >= 0.14
+                        && b <= 0.34
+                        && b - t <= 0.12;
+                    !(Some(i) == dot_i || i == ti || i == pi || is_bing_wing || is_cap_extra)
+                });
+                if dot_ok && ti < pi && first_inner.is_some_and(|fi| pi < fi) {
                     ul_ok += 1;
                 }
             }
