@@ -928,7 +928,8 @@ fn render_planes(
                     .clamp(-usable_height * 0.25, usable_height * 0.25)
                     as i32;
                 let single_line_char = glyphs.book.is_single_line()
-                    && matches!(unit, [Node::Char(c)] if !c.is_whitespace() && glyphs.book.uses_single_line(*c));
+                    && matches!(unit.last(), Some(Node::Char(c)) if !c.is_whitespace() && glyphs.book.uses_single_line(*c))
+                    && unit.iter().all(|n| matches!(n, Node::Char(_)));
                 let extra = if p.grid_layout && keeps_grid_cell(unit) {
                     0.
                 } else {

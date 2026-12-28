@@ -1655,4 +1655,62 @@ fn single_line_svg_preserves_sidebearings_and_prevents_narrow_glyph_collisions()
             }
         }
     }
+
+    // Negative left-bearing overhang (`x = -120`) and zero-advance space must shift cleanly without overlap.
+    let neg_svg = br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="NegBearing" horiz-adv-x="500">
+      <font-face font-family="NegBearing" units-per-em="1000" ascent="800" descent="-200"/>
+      <glyph unicode=" " horiz-adv-x="0"/>
+      <glyph unicode="a" horiz-adv-x="400" d="M 80 0 V 500 H 320 V 0"/>
+      <glyph unicode="j" horiz-adv-x="260" d="M 180 420 V 0 L -120 -120"/>
+    </font>
+  </defs>
+</svg>"#;
+    let r = RenderRequest {
+        text: "a j".into(),
+        params: Parameters {
+            width: Some(740),
+            height: Some(300),
+            left_margin: 60.,
+            right_margin: 60.,
+            top_margin: 60.,
+            bottom_margin: 60.,
+            line_spacing: 60.,
+            font_size: 40.,
+            latin_flow: 0,
+            strikethrough_probability: 0.,
+            seed: 42,
+            ..base_p
+        },
+        fonts: FontBook::new(neg_svg, &[]).unwrap(),
+        limits: Limits::default(),
+        background: None,
+        extra_backgrounds: vec![],
+    };
+    let (doc, _) = export(&r);
+    let strokes: Vec<[f64; 2]> = doc["doc"]["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|o| o["strokes"].as_array().unwrap())
+        .map(|s| {
+            let pts = s["pts"].as_array().unwrap();
+            [
+                pts.iter()
+                    .map(|p| p[0].as_f64().unwrap())
+                    .fold(f64::INFINITY, f64::min),
+                pts.iter()
+                    .map(|p| p[0].as_f64().unwrap())
+                    .fold(f64::NEG_INFINITY, f64::max),
+            ]
+        })
+        .collect();
+    assert_eq!(strokes.len(), 2);
+    assert!(
+        strokes[1][0] > strokes[0][1],
+        "negative-bearing 'j' collided with 'a': {:?}",
+        strokes
+    );
 }

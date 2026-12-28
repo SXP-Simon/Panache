@@ -72,7 +72,11 @@ impl Glyph {
             self.advance += shift;
         }
         let min_gap = (size * 0.05).round().max(1.);
-        self.advance = self.advance.max(self.right() as f32 + min_gap);
+        if !self.advance.is_finite() {
+            self.advance = self.right() as f32 + min_gap;
+        } else {
+            self.advance = self.advance.max(self.right() as f32 + min_gap);
+        }
         self
     }
     pub(super) fn step(&self, unit: &[Node], p: &Parameters, extra: f32, compound: bool) -> f32 {
