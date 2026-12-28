@@ -356,10 +356,12 @@ impl FontBook {
         let mut missing = rendered_characters(text);
         let mut coverage = HashMap::new();
         missing.retain(|c| {
-            if single_line
-                .as_ref()
-                .is_some_and(|svg| svg.glyph(*c).is_some())
-            {
+            if single_line.as_ref().is_some_and(|svg| {
+                svg.glyph(*c).is_some()
+                    || svg.synthesize_glyph(*c).is_some()
+                    || crate::render::glyph::greek_homoglyph(*c)
+                        .is_some_and(|alias| svg.glyph(alias).is_some())
+            }) {
                 false
             } else if visible_glyph(&primary, *c) {
                 coverage.insert(*c, 0);
@@ -457,8 +459,11 @@ impl FontBook {
         let font = self.single_line.as_ref()?;
         if let Some(g) = font.glyph(c) {
             Some(std::borrow::Cow::Borrowed(g))
+        } else if let Some(g) = font.synthesize_glyph(c) {
+            Some(std::borrow::Cow::Owned(g))
         } else {
-            font.synthesize_glyph(c).map(std::borrow::Cow::Owned)
+            crate::render::glyph::greek_homoglyph(c)
+                .and_then(|alias| font.glyph(alias).map(std::borrow::Cow::Borrowed))
         }
     }
     pub(crate) fn single_line_font(&self) -> Option<&crate::svg_font::SingleLineSvgFont> {
@@ -478,6 +483,8 @@ impl FontBook {
                 .single_line
                 .as_ref()
                 .is_some_and(|f| f.synthesize_glyph(c).is_some())
+            || crate::render::glyph::greek_homoglyph(c)
+                .is_some_and(|alias| self.has_single_line(alias))
     }
     pub(crate) fn for_char(&self, c: char) -> &Font {
         if let Some(index) = self.coverage.get(&c) {

@@ -186,8 +186,8 @@ impl Glyphs<'_> {
         }
 
         let variant = gesture.map(|g| g.hand);
-        if self.written_kappas
-            && let Some(letter) = greek::neat_kappa(self.book.primary(), c, size)
+        if (self.written_kappas || is_svg)
+            && let Some(letter) = greek::neat_kappa(self.book.primary(), c, size, is_svg)
         {
             return self.pen.draw_greek(letter, size, None);
         }
@@ -196,6 +196,7 @@ impl Glyphs<'_> {
             c,
             self.layout_version,
             gesture.is_some(),
+            is_svg,
         ) {
             greek::GlyphSource::Pen(letter) => return self.pen.draw_greek(letter, size, gesture),
             greek::GlyphSource::Font(font_char) => font_char,

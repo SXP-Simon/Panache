@@ -15,6 +15,7 @@ use gesture::PenGesture;
 mod native;
 pub(crate) use native::{Dot, NativeInk};
 mod pen;
+pub(crate) use pen::greek::same_shape as greek_homoglyph;
 mod pressure;
 mod radical;
 mod source;

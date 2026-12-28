@@ -2372,3 +2372,197 @@ fn single_line_svg_renders_bare_and_extended_delimiters_native_without_cad_lines
         "custom SVG '(' should win over MathPen, span_x={span_x}"
     );
 }
+
+#[test]
+fn single_line_svg_renders_full_greek_alphabet_and_variants_native_in_neat_and_loose() {
+    use handwriting_core::writerstudio::Options;
+    let svg_latin_only = br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="LatinOnlyEMS" horiz-adv-x="540">
+      <font-face font-family="LatinOnlyEMS" units-per-em="1000" ascent="750" descent="-250"/>
+      <glyph unicode=" " horiz-adv-x="320"/>
+      <glyph unicode="A" horiz-adv-x="600" d="M 50 0 L 300 700 L 550 0 M 140 240 L 460 240"/>
+      <glyph unicode="B" horiz-adv-x="580" d="M 100 0 L 100 700 L 380 700 Q 500 700 500 530 Q 500 370 350 360 L 100 360 M 350 360 Q 520 350 520 180 Q 520 0 360 0 L 100 0"/>
+      <glyph unicode="C" horiz-adv-x="560" d="M 480 580 Q 320 740 160 560 Q 60 350 160 140 Q 320 -40 480 120"/>
+      <glyph unicode="D" horiz-adv-x="580" d="M 100 0 L 100 700 L 320 700 Q 520 650 520 350 Q 520 50 320 0 L 100 0"/>
+      <glyph unicode="E" horiz-adv-x="540" d="M 460 700 L 100 700 L 100 0 L 460 0 M 100 360 L 380 360"/>
+      <glyph unicode="F" horiz-adv-x="520" d="M 440 700 L 100 700 L 100 0 M 100 360 L 360 360"/>
+      <glyph unicode="G" horiz-adv-x="600" d="M 500 580 Q 320 740 150 550 Q 60 350 150 140 Q 320 -40 500 120 L 500 320 L 320 320"/>
+      <glyph unicode="H" horiz-adv-x="600" d="M 100 700 L 100 0 M 500 700 L 500 0 M 100 360 L 500 360"/>
+      <glyph unicode="I" horiz-adv-x="360" d="M 100 700 L 260 700 M 180 700 L 180 0 M 100 0 L 260 0"/>
+      <glyph unicode="J" horiz-adv-x="460" d="M 360 700 L 360 160 Q 360 0 210 0 Q 90 0 80 140"/>
+      <glyph unicode="K" horiz-adv-x="560" d="M 100 700 L 100 0 M 480 700 L 100 340 L 480 0"/>
+      <glyph unicode="L" horiz-adv-x="500" d="M 100 700 L 100 0 L 440 0"/>
+      <glyph unicode="M" horiz-adv-x="660" d="M 80 0 L 80 700 L 330 200 L 580 700 L 580 0"/>
+      <glyph unicode="N" horiz-adv-x="580" d="M 100 0 L 100 700 L 480 0 L 480 700"/>
+      <glyph unicode="O" horiz-adv-x="600" d="M 300 700 Q 80 700 80 350 Q 80 0 300 0 Q 520 0 520 350 Q 520 700 300 700"/>
+      <glyph unicode="P" horiz-adv-x="560" d="M 100 0 L 100 700 L 360 700 Q 500 700 500 520 Q 500 340 360 340 L 100 340"/>
+      <glyph unicode="Q" horiz-adv-x="600" d="M 300 700 Q 80 700 80 350 Q 80 0 300 0 Q 520 0 520 350 Q 520 700 300 700 M 340 160 L 530 -30"/>
+      <glyph unicode="R" horiz-adv-x="580" d="M 100 0 L 100 700 L 360 700 Q 500 700 500 520 Q 500 360 340 350 L 100 350 M 300 350 L 500 0"/>
+      <glyph unicode="S" horiz-adv-x="560" d="M 470 590 Q 320 740 140 610 Q 80 450 280 370 Q 500 280 440 100 Q 280 -40 90 120"/>
+      <glyph unicode="T" horiz-adv-x="560" d="M 60 700 L 500 700 M 280 700 L 280 0"/>
+      <glyph unicode="U" horiz-adv-x="580" d="M 100 700 L 100 200 Q 100 0 290 0 Q 480 0 480 200 L 480 700"/>
+      <glyph unicode="V" horiz-adv-x="560" d="M 60 700 L 280 0 L 500 700"/>
+      <glyph unicode="W" horiz-adv-x="720" d="M 60 700 L 200 0 L 360 440 L 520 0 L 660 700"/>
+      <glyph unicode="X" horiz-adv-x="560" d="M 80 700 L 480 0 M 480 700 L 80 0"/>
+      <glyph unicode="Y" horiz-adv-x="560" d="M 80 700 L 280 360 L 480 700 M 280 360 L 280 0"/>
+      <glyph unicode="Z" horiz-adv-x="540" d="M 80 700 L 460 700 L 80 0 L 460 0"/>
+      <glyph unicode="a" horiz-adv-x="500" d="M 400 420 Q 120 480 100 210 Q 120 -20 400 80 M 400 440 L 400 0"/>
+      <glyph unicode="b" horiz-adv-x="500" d="M 100 700 L 100 0 M 100 320 Q 420 500 420 210 Q 420 -40 100 80"/>
+      <glyph unicode="c" horiz-adv-x="460" d="M 400 360 Q 260 500 120 340 Q 80 160 160 40 Q 300 -40 400 80"/>
+      <glyph unicode="d" horiz-adv-x="500" d="M 400 700 L 400 0 M 400 320 Q 80 500 80 210 Q 80 -40 400 80"/>
+      <glyph unicode="e" horiz-adv-x="480" d="M 80 230 L 410 230 Q 410 460 245 460 Q 80 460 80 220 Q 80 0 260 0 Q 370 0 410 80"/>
+      <glyph unicode="f" horiz-adv-x="360" d="M 320 680 Q 180 740 160 520 L 160 0 M 60 400 L 280 400"/>
+      <glyph unicode="g" horiz-adv-x="500" d="M 400 320 Q 80 500 80 220 Q 80 -20 400 90 M 400 420 L 400 -80 Q 400 -220 220 -220 Q 120 -220 90 -140"/>
+      <glyph unicode="h" horiz-adv-x="500" d="M 100 700 L 100 0 M 100 300 Q 240 480 390 360 L 400 0"/>
+      <glyph unicode="i" horiz-adv-x="260" d="M 130 430 L 130 0 M 130 620 L 130 660"/>
+      <glyph unicode="j" horiz-adv-x="300" d="M 200 430 L 200 -100 Q 200 -220 70 -200 M 200 620 L 200 660"/>
+      <glyph unicode="k" horiz-adv-x="480" d="M 100 700 L 100 0 M 400 430 L 100 180 L 420 0"/>
+      <glyph unicode="l" horiz-adv-x="260" d="M 130 700 L 130 0"/>
+      <glyph unicode="m" horiz-adv-x="720" d="M 80 430 L 80 0 M 80 320 Q 220 480 360 320 L 360 0 M 360 320 Q 500 480 640 320 L 640 0"/>
+      <glyph unicode="n" horiz-adv-x="500" d="M 100 430 L 100 0 M 100 300 Q 240 480 390 360 L 400 0"/>
+      <glyph unicode="o" horiz-adv-x="520" d="M 260 440 Q 80 440 80 220 Q 80 0 260 0 Q 440 0 440 220 Q 440 440 260 440"/>
+      <glyph unicode="p" horiz-adv-x="500" d="M 100 430 L 100 -220 M 100 320 Q 420 500 420 210 Q 420 -40 100 80"/>
+      <glyph unicode="q" horiz-adv-x="500" d="M 400 430 L 400 -220 M 400 320 Q 80 500 80 210 Q 80 -40 400 80"/>
+      <glyph unicode="r" horiz-adv-x="360" d="M 100 430 L 100 0 M 100 280 Q 190 460 320 400"/>
+      <glyph unicode="s" horiz-adv-x="440" d="M 380 380 Q 200 490 100 360 Q 100 240 240 210 Q 400 170 360 40 Q 200 -40 80 70"/>
+      <glyph unicode="t" horiz-adv-x="340" d="M 160 640 L 160 110 Q 160 -20 300 30 M 60 420 L 280 420"/>
+      <glyph unicode="u" horiz-adv-x="500" d="M 100 430 L 100 140 Q 100 -20 260 0 Q 380 20 400 160 L 400 430"/>
+      <glyph unicode="v" horiz-adv-x="480" d="M 60 430 L 240 0 L 420 430"/>
+      <glyph unicode="w" horiz-adv-x="680" d="M 60 430 L 180 0 L 340 280 L 500 0 L 620 430"/>
+      <glyph unicode="x" horiz-adv-x="480" d="M 80 430 L 400 0 M 400 430 L 80 0"/>
+      <glyph unicode="y" horiz-adv-x="480" d="M 80 430 L 240 40 M 400 430 L 130 -220"/>
+      <glyph unicode="z" horiz-adv-x="460" d="M 80 430 L 380 430 L 80 0 L 380 0"/>
+      <glyph unicode="0" horiz-adv-x="540" d="M 270 700 Q 80 700 80 350 Q 80 0 270 0 Q 460 0 460 350 Q 460 700 270 700"/>
+      <glyph unicode="1" horiz-adv-x="400" d="M 120 560 L 220 700 L 220 0 M 110 0 L 320 0"/>
+      <glyph unicode="2" horiz-adv-x="520" d="M 100 540 Q 260 760 420 580 Q 460 420 100 0 L 440 0"/>
+      <glyph unicode="3" horiz-adv-x="520" d="M 100 580 Q 280 760 420 560 Q 420 380 220 360 Q 440 330 440 140 Q 280 -40 100 100"/>
+      <glyph unicode="4" horiz-adv-x="540" d="M 380 0 L 380 700 L 80 240 L 460 240"/>
+      <glyph unicode="5" horiz-adv-x="520" d="M 420 700 L 120 700 L 100 400 Q 340 480 440 280 Q 440 0 100 60"/>
+      <glyph unicode="6" horiz-adv-x="520" d="M 420 620 Q 120 720 100 320 Q 100 0 280 0 Q 440 0 440 200 Q 440 400 100 320"/>
+      <glyph unicode="7" horiz-adv-x="500" d="M 80 700 L 420 700 L 180 0"/>
+      <glyph unicode="8" horiz-adv-x="540" d="M 270 360 Q 90 500 270 700 Q 450 500 270 360 Q 70 180 270 0 Q 470 180 270 360"/>
+      <glyph unicode="9" horiz-adv-x="520" d="M 420 360 Q 100 220 100 500 Q 100 720 420 600 L 420 220 Q 420 -40 120 40"/>
+    </font>
+  </defs>
+</svg>"#;
+    let cjk_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let cjk_bytes = std::fs::read(&cjk_path).expect("bundled CJK fallback font");
+    let fonts = FontBook::new(svg_latin_only, &[cjk_bytes]).unwrap();
+    let sample = "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ\nαβγδεζηθικλμνξοπρστυφχψω\nςϐϴϑϕϵϰϱϖΩµ";
+    let cancel = Cancellation::default();
+
+    for (style, fine_edit) in [
+        (handwriting_core::MathWritingStyle::Neat, false),
+        (handwriting_core::MathWritingStyle::Neat, true),
+        (handwriting_core::MathWritingStyle::Loose, false),
+        (handwriting_core::MathWritingStyle::Loose, true),
+    ] {
+        let req = RenderRequest {
+            text: sample.into(),
+            fonts: fonts.clone(),
+            params: Parameters {
+                width: Some(1480),
+                height: Some(1200),
+                font_size: 64.0,
+                line_spacing: 120.0,
+                left_margin: 80.0,
+                top_margin: 120.0,
+                right_margin: 80.0,
+                bottom_margin: 100.0,
+                seed: 42,
+                math_writing_style: style,
+                fine_edit,
+                preview: false,
+                ..Parameters::default()
+            },
+            limits: Limits::default(),
+            background: None,
+            extra_backgrounds: vec![],
+        };
+        let doc = handwriting_core::writerstudio::generate(
+            &req,
+            serde_json::from_value::<Options>(
+                json!({"width_mm":148.0,"pen_mm":0.35,"mode":"hybrid","compensation":"off","page":1}),
+            )
+            .unwrap(),
+            &cancel,
+            |_| Ok(()),
+        )
+        .unwrap();
+        let page = &doc.pages()[0];
+        assert_eq!(
+            page.centerline_strokes(),
+            0,
+            "{style:?} fine_edit={fine_edit}: expected 0 centerline strokes across all 59 Greek chars, got {}/{}",
+            page.centerline_strokes(),
+            page.stroke_count()
+        );
+        assert_eq!(page.native_strokes(), page.stroke_count());
+        assert!(
+            page.stroke_count() >= 70,
+            "{style:?} fine_edit={fine_edit}: expected >=70 strokes, got {}",
+            page.stroke_count()
+        );
+    }
+
+    // Explicit Greek SVG glyphs override both MathPen (`α`) and Latin homoglyph reuse (`Α` -> `A`).
+    let custom_greek = br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="CustomGreek" horiz-adv-x="700">
+      <font-face font-family="CustomGreek" units-per-em="1000" ascent="750" descent="-250"/>
+      <glyph unicode=" " horiz-adv-x="320"/>
+      <glyph unicode="A" horiz-adv-x="500" d="M 100 0 L 250 700 L 400 0"/>
+      <glyph unicode="&#x0391;" horiz-adv-x="900" d="M 50 700 L 850 700 L 850 0 L 50 0"/>
+      <glyph unicode="&#x03b1;" horiz-adv-x="900" d="M 50 0 L 850 0 L 850 600 L 50 600"/>
+    </font>
+  </defs>
+</svg>"#;
+    let cfonts = FontBook::new(custom_greek, &[]).unwrap();
+    let creq = RenderRequest {
+        text: "Α α".into(),
+        fonts: cfonts,
+        params: Parameters {
+            width: Some(800),
+            height: Some(600),
+            font_size: 72.0,
+            left_margin: 80.0,
+            top_margin: 120.0,
+            preview: false,
+            ..Parameters::default()
+        },
+        limits: Limits::default(),
+        background: None,
+        extra_backgrounds: vec![],
+    };
+    let cdoc = handwriting_core::writerstudio::generate(
+        &creq,
+        serde_json::from_value::<Options>(
+            json!({"width_mm":80.0,"pen_mm":0.35,"mode":"hybrid","compensation":"off","page":1}),
+        )
+        .unwrap(),
+        &cancel,
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(cdoc.pages()[0].centerline_strokes(), 0);
+    assert_eq!(cdoc.pages()[0].stroke_count(), 2);
+    let mut buf = Vec::new();
+    cdoc.write_plotter_json(&mut buf, &cancel).unwrap();
+    let parsed: Value = serde_json::from_slice(&buf).unwrap();
+    for (idx, sym) in [(0usize, "Α"), (1usize, "α")] {
+        let pts = parsed["pages"][0]["blocks"][0]["strokes"][idx]["pts"]
+            .as_array()
+            .unwrap();
+        let xs: Vec<f64> = pts.iter().map(|p| p[0].as_f64().unwrap()).collect();
+        let span_x = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+            - xs.iter().copied().fold(f64::INFINITY, f64::min);
+        assert!(
+            span_x > 5.0,
+            "custom SVG {sym} should override fallback (span_x={span_x:.2} mm)"
+        );
+    }
+}
