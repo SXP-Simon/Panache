@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any
 
 MAX_INPUT_BYTES = 24 * 1024 * 1024
+MAX_COORD_MM = 5000.0
+MAX_STROKES = 25000
 HEX_COLOR_RE = re.compile(r"^#[0-9a-f]{6}$")
 BLOCK_ID_RE = re.compile(r"^panache(-[1-9][0-9]*)?$")
 BLOCK_NAME_RE = re.compile(r"^Panache( [1-9][0-9]*)?$")
@@ -33,6 +35,10 @@ def _unique_object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
             raise InputError(f"Duplicate JSON key: {key!r}")
         obj[key] = val
     return obj
+
+
+def _reject_constant(token: str) -> Any:
+    raise InputError(f"Non-finite JSON constant not allowed: {token!r}")
 
 
 def _is_num(val: Any) -> bool:
@@ -55,31 +61,42 @@ def _check_int_range(val: Any, lo: int, hi: int, name: str) -> int:
     return val
 
 
+def _check_exact_keys(obj: Any, required: set[str], optional: set[str], label: str) -> dict[str, Any]:
+    if not isinstance(obj, dict):
+        raise InputError(f"{label} must be an object")
+    missing = required - set(obj)
+    if missing:
+        raise InputError(f"{label} missing required fields: {sorted(missing)}")
+    extra = set(obj) - required - optional
+    if extra:
+        raise InputError(f"{label} has unexpected keys: {sorted(extra)}")
+    return obj
+
+
+def _check_bbox(val: Any, label: str) -> None:
+    if not isinstance(val, list) or len(val) != 4:
+        raise InputError(f"{label} must be a 4-number array")
+    for idx, coord in enumerate(val):
+        _check_range(coord, 0.0, MAX_COORD_MM, f"{label}[{idx}]")
+
+
+def _wrap_angle_delta(a: float, b: float) -> float:
+    return math.atan2(math.sin(b - a), math.cos(b - a))
+
+
 def validate_document(doc: Any) -> dict[str, Any]:
-    if not isinstance(doc, dict):
-        raise InputError("Root JSON value must be an object")
-    allowed_root = {
-        "$schema",
-        "format",
-        "version",
-        "units",
-        "origin",
-        "pen_mm",
-        "max_segment_mm",
-        "mode",
-        "compensation",
-        "pages",
-    }
-    extra_root = set(doc) - allowed_root
-    if extra_root:
-        raise InputError(f"Unexpected root keys: {sorted(extra_root)}")
-    for req in ("format", "version", "units", "origin", "pen_mm", "pages"):
-        if req not in doc:
-            raise InputError(f"Missing required root field: {req}")
+    doc = _check_exact_keys(
+        doc,
+        {"format", "version", "units", "origin", "pen_mm", "pages"},
+        {"$schema", "max_segment_mm", "mode", "compensation"},
+        "root",
+    )
+    if "$schema" in doc and not isinstance(doc["$schema"], str):
+        raise InputError("$schema must be a string")
     if doc["format"] != "panache-plotter":
         raise InputError(f"Expected format='panache-plotter', got {doc['format']!r}")
-    if doc["version"] != 1 or isinstance(doc["version"], bool):
-        raise InputError(f"Expected version=1, got {doc['version']!r}")
+    if not _is_int(doc["version"]) or doc["version"] != 1:
+        raise InputError(f"Expected integer version=1, got {doc['version']!r}")
     if doc["units"] != "mm":
         raise InputError(f"Expected units='mm', got {doc['units']!r}")
     if doc["origin"] != "top_left":
@@ -100,76 +117,124 @@ def validate_document(doc: Any) -> dict[str, Any]:
 
 
 def _validate_page(page: Any, pi: int) -> None:
-    if not isinstance(page, dict):
-        raise InputError(f"pages[{pi}] must be an object")
-    allowed = {"page", "width_mm", "height_mm", "preset_name", "guide", "stats", "pens", "blocks"}
-    if extra := set(page) - allowed:
-        raise InputError(f"pages[{pi}] has unexpected keys: {sorted(extra)}")
-    for req in ("page", "width_mm", "height_mm", "guide", "stats", "pens", "blocks"):
-        if req not in page:
-            raise InputError(f"pages[{pi}] missing required field: {req}")
+    page = _check_exact_keys(
+        page,
+        {"page", "width_mm", "height_mm", "guide", "stats", "pens", "blocks"},
+        {"preset_name"},
+        f"pages[{pi}]",
+    )
     _check_int_range(page["page"], 1, 200, f"pages[{pi}].page")
     _check_range(page["width_mm"], 10.0, 1000.0, f"pages[{pi}].width_mm")
-    _check_range(page["height_mm"], 10.0, 1000.0, f"pages[{pi}].height_mm")
+    _check_range(page["height_mm"], 1.0, MAX_COORD_MM, f"pages[{pi}].height_mm")
     if "preset_name" in page:
         pn = page["preset_name"]
         if not isinstance(pn, str) or not (1 <= len(pn) <= 32):
             raise InputError(f"pages[{pi}].preset_name must be a string of length 1..=32")
-    guide = page["guide"]
-    if not isinstance(guide, dict) or guide.get("reference_only") is not True:
+    guide = _check_exact_keys(
+        page["guide"],
+        {
+            "style",
+            "line_spacing_mm",
+            "top_margin_mm",
+            "bottom_margin_mm",
+            "left_margin_mm",
+            "right_margin_mm",
+            "ruling_y_mm",
+            "reference_only",
+        },
+        set(),
+        f"pages[{pi}].guide",
+    )
+    if guide["reference_only"] is not True:
         raise InputError(f"pages[{pi}].guide.reference_only must be true")
-    if guide.get("style") not in ("none", "lines", "grid", "double_lines"):
+    if guide["style"] not in ("none", "lines", "grid", "double_lines"):
         raise InputError(f"Invalid guide.style in pages[{pi}]")
-    _check_range(guide.get("line_spacing_mm"), 0.0, 100.0, f"pages[{pi}].guide.line_spacing_mm")
+    _check_range(guide["line_spacing_mm"], 0.0, 100.0, f"pages[{pi}].guide.line_spacing_mm")
     for mk in ("top_margin_mm", "bottom_margin_mm", "left_margin_mm", "right_margin_mm"):
-        _check_range(guide.get(mk), 0.0, 200.0, f"pages[{pi}].guide.{mk}")
-    ruling = guide.get("ruling_y_mm")
+        _check_range(guide[mk], 0.0, 200.0, f"pages[{pi}].guide.{mk}")
+    ruling = guide["ruling_y_mm"]
     if not isinstance(ruling, list) or len(ruling) > 2000:
         raise InputError(f"pages[{pi}].guide.ruling_y_mm must be an array with <= 2000 items")
     for y in ruling:
-        _check_range(y, 0.0, 1000.0, f"pages[{pi}].guide.ruling_y_mm[]")
-    stats = page["stats"]
-    if not isinstance(stats, dict):
-        raise InputError(f"pages[{pi}].stats must be an object")
+        _check_range(y, 0.0, MAX_COORD_MM, f"pages[{pi}].guide.ruling_y_mm[]")
+    stats = _check_exact_keys(
+        page["stats"],
+        {
+            "strokes",
+            "native_strokes",
+            "centerline_strokes",
+            "extra_strokes",
+            "pen_down_mm",
+            "air_travel_mm",
+            "ink_bbox_mm",
+            "estimated_seconds",
+        },
+        set(),
+        f"pages[{pi}].stats",
+    )
     for sk in ("strokes", "native_strokes", "centerline_strokes", "extra_strokes"):
-        _check_int_range(stats.get(sk), 0, 25000, f"pages[{pi}].stats.{sk}")
+        _check_int_range(stats[sk], 0, MAX_STROKES, f"pages[{pi}].stats.{sk}")
     for sk in ("pen_down_mm", "air_travel_mm", "estimated_seconds"):
-        v = stats.get(sk)
+        v = stats[sk]
         if not _is_num(v) or float(v) < 0.0:
-            raise InputError(f"pages[{pi}].stats.{sk} must be >= 0")
+            raise InputError(f"pages[{pi}].stats.{sk} must be finite and >= 0")
+    _check_bbox(stats["ink_bbox_mm"], f"pages[{pi}].stats.ink_bbox_mm")
     pens = page["pens"]
-    if not isinstance(pens, list) or len(pens) > 256:
-        raise InputError(f"pages[{pi}].pens must be an array with <= 256 items")
-    for pen in pens:
-        if not isinstance(pen, dict) or not _is_int(pen.get("index")) or pen["index"] < 1:
-            raise InputError(f"Invalid pen entry in pages[{pi}].pens")
-        if not isinstance(pen.get("color"), str) or not HEX_COLOR_RE.match(pen["color"]):
-            raise InputError(f"Invalid pen color in pages[{pi}].pens")
-        _check_int_range(pen.get("strokes"), 1, 25000, f"pages[{pi}].pens[].strokes")
+    if not isinstance(pens, list) or len(pens) > MAX_STROKES:
+        raise InputError(f"pages[{pi}].pens must be an array with <= {MAX_STROKES} items")
+    pen_ids: set[int] = set()
+    for p_idx, pen in enumerate(pens):
+        pen = _check_exact_keys(
+            pen,
+            {"index", "color", "strokes"},
+            set(),
+            f"pages[{pi}].pens[{p_idx}]",
+        )
+        slot = _check_int_range(pen["index"], 1, MAX_STROKES, f"pages[{pi}].pens[{p_idx}].index")
+        if slot in pen_ids:
+            raise InputError(f"Duplicate pen index {slot} in pages[{pi}].pens")
+        pen_ids.add(slot)
+        if not isinstance(pen["color"], str) or not HEX_COLOR_RE.match(pen["color"]):
+            raise InputError(f"Invalid pen color in pages[{pi}].pens[{p_idx}]")
+        _check_int_range(pen["strokes"], 1, MAX_STROKES, f"pages[{pi}].pens[{p_idx}].strokes")
     blocks = page["blocks"]
-    if not isinstance(blocks, list) or len(blocks) > 25000:
-        raise InputError(f"pages[{pi}].blocks must be an array with <= 25000 items")
+    if not isinstance(blocks, list) or len(blocks) > MAX_STROKES:
+        raise InputError(f"pages[{pi}].blocks must be an array with <= {MAX_STROKES} items")
     for bi, blk in enumerate(blocks):
-        if not isinstance(blk, dict):
-            raise InputError(f"pages[{pi}].blocks[{bi}] must be an object")
-        if not isinstance(blk.get("id"), str) or not BLOCK_ID_RE.match(blk["id"]):
+        blk = _check_exact_keys(
+            blk,
+            {"id", "name", "bbox_mm", "strokes"},
+            set(),
+            f"pages[{pi}].blocks[{bi}]",
+        )
+        if not isinstance(blk["id"], str) or not BLOCK_ID_RE.match(blk["id"]):
             raise InputError(f"Invalid block id in pages[{pi}].blocks[{bi}]")
-        if not isinstance(blk.get("name"), str) or not BLOCK_NAME_RE.match(blk["name"]):
+        if not isinstance(blk["name"], str) or not BLOCK_NAME_RE.match(blk["name"]):
             raise InputError(f"Invalid block name in pages[{pi}].blocks[{bi}]")
-        strokes = blk.get("strokes")
-        if not isinstance(strokes, list) or not (1 <= len(strokes) <= 25000):
-            raise InputError(f"pages[{pi}].blocks[{bi}].strokes must have 1..=25000 items")
+        _check_bbox(blk["bbox_mm"], f"pages[{pi}].blocks[{bi}].bbox_mm")
+        strokes = blk["strokes"]
+        if not isinstance(strokes, list) or not (1 <= len(strokes) <= MAX_STROKES):
+            raise InputError(f"pages[{pi}].blocks[{bi}].strokes must have 1..={MAX_STROKES} items")
         for si, st in enumerate(strokes):
-            if not isinstance(st, dict):
-                raise InputError(f"Invalid stroke at pages[{pi}].blocks[{bi}].strokes[{si}]")
-            if st.get("kind") not in ("native", "centerline", "extra"):
+            st = _check_exact_keys(
+                st,
+                {"kind", "color", "pen_index", "pts", "pressure"},
+                set(),
+                f"pages[{pi}].blocks[{bi}].strokes[{si}]",
+            )
+            if st["kind"] not in ("native", "centerline", "extra"):
                 raise InputError(f"Invalid stroke kind at {pi}/{bi}/{si}")
-            if not isinstance(st.get("color"), str) or not HEX_COLOR_RE.match(st["color"]):
+            if not isinstance(st["color"], str) or not HEX_COLOR_RE.match(st["color"]):
                 raise InputError(f"Invalid stroke color at {pi}/{bi}/{si}")
-            if not _is_int(st.get("pen_index")) or st["pen_index"] < 1:
-                raise InputError(f"Invalid pen_index at {pi}/{bi}/{si}")
-            pts = st.get("pts")
-            press = st.get("pressure")
+            p_slot = _check_int_range(
+                st["pen_index"], 1, MAX_STROKES, f"pages[{pi}].blocks[{bi}].strokes[{si}].pen_index"
+            )
+            if p_slot not in pen_ids:
+                raise InputError(
+                    f"Stroke pen_index {p_slot} not declared in pages[{pi}].pens at {pi}/{bi}/{si}"
+                )
+            pts = st["pts"]
+            press = st["pressure"]
             if not isinstance(pts, list) or len(pts) < 2:
                 raise InputError(f"Stroke pts must have >= 2 vertices at {pi}/{bi}/{si}")
             if not isinstance(press, list) or len(press) != len(pts):
@@ -179,8 +244,8 @@ def _validate_page(page: Any, pi: int) -> None:
             for pt in pts:
                 if not isinstance(pt, list) or len(pt) != 2:
                     raise InputError(f"Invalid point at {pi}/{bi}/{si}")
-                _check_range(pt[0], 0.0, 1000.0, "pts[].x")
-                _check_range(pt[1], 0.0, 1000.0, "pts[].y")
+                _check_range(pt[0], 0.0, MAX_COORD_MM, "pts[].x")
+                _check_range(pt[1], 0.0, MAX_COORD_MM, "pts[].y")
             for pr in press:
                 _check_range(pr, 0.0, 1.0, "pressure[]")
 
@@ -221,19 +286,23 @@ def scara_fk(t1: float, t2: float, l1: float, l2: float) -> tuple[float, float]:
 
 
 def load_json_bounded(path: str | None) -> dict[str, Any]:
-    if path is None or path == "-":
-        raw = sys.stdin.buffer.read(MAX_INPUT_BYTES + 1)
-    else:
-        p = Path(path)
-        size = p.stat().st_size
-        if size > MAX_INPUT_BYTES:
-            raise InputError(f"Input file exceeds {MAX_INPUT_BYTES} byte safety limit")
-        raw = p.read_bytes()
+    try:
+        if path is None or path == "-":
+            raw = sys.stdin.buffer.read(MAX_INPUT_BYTES + 1)
+        else:
+            with Path(path).open("rb") as fh:
+                raw = fh.read(MAX_INPUT_BYTES + 1)
+    except OSError as exc:
+        raise InputError(f"Failed to read input: {exc}") from exc
     if len(raw) > MAX_INPUT_BYTES:
         raise InputError(f"Input exceeds {MAX_INPUT_BYTES} byte safety limit")
     try:
         text = raw.decode("utf-8")
-        doc = json.loads(text, object_pairs_hook=_unique_object_pairs)
+        doc = json.loads(
+            text,
+            object_pairs_hook=_unique_object_pairs,
+            parse_constant=_reject_constant,
+        )
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise InputError(f"Failed to parse UTF-8 JSON: {exc}") from exc
     return validate_document(doc)
@@ -311,9 +380,11 @@ def convert_page(
                         seg = math.hypot(xm - prev_xy[0], ym - prev_xy[1])
                         mid_cart_x = 0.5 * (prev_xy[0] + xm)
                         mid_cart_y = 0.5 * (prev_xy[1] + ym)
-                        mid_fx, mid_fy = scara_fk(
-                            0.5 * (prev_q[0] + t1), 0.5 * (prev_q[1] + t2), l1, l2
-                        )
+                        # Unwrap shortest angular delta so crossing the -X (+/- pi) branch cut
+                        # never fabricates a false ~2r midpoint chord error.
+                        mid_t1 = prev_q[0] + 0.5 * _wrap_angle_delta(prev_q[0], t1)
+                        mid_t2 = prev_q[1] + 0.5 * _wrap_angle_delta(prev_q[1], t2)
+                        mid_fx, mid_fy = scara_fk(mid_t1, mid_t2, l1, l2)
                         chord = math.hypot(mid_fx - mid_cart_x, mid_fy - mid_cart_y)
                         if chord > max_chord_err:
                             max_chord_err = chord
@@ -367,6 +438,13 @@ def convert_page(
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8")
+            except (OSError, ValueError):
+                pass
+
     parser = argparse.ArgumentParser(
         description="Offline CoreXY / 2-link SCARA kinematics converter for panache-plotter v1 JSON."
     )
@@ -432,6 +510,9 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.output).write_text(payload, encoding="utf-8")
     except BrokenPipeError:
         return 0
+    except OSError as exc:
+        print(f"error: failed to write output: {exc}", file=sys.stderr)
+        return 2
     return 0
 
 

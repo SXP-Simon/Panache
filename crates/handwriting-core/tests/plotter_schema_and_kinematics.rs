@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     fs,
+    io::Write,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 fn repo_root() -> PathBuf {
@@ -95,12 +96,12 @@ fn validate(root: &Value, schema: &Value, val: &Value, path: &str) -> Result<(),
     }
     if let Some(num) = val.as_f64() {
         if let Some(min) = schema.get("minimum").and_then(Value::as_f64)
-            && num < min - 1e-12
+            && num < min
         {
             return Err(format!("{path}: {num} < minimum {min}"));
         }
         if let Some(max) = schema.get("maximum").and_then(Value::as_f64)
-            && num > max + 1e-12
+            && num > max
         {
             return Err(format!("{path}: {num} > maximum {max}"));
         }
@@ -275,19 +276,30 @@ fn exported_plotter_json_matches_schema_and_drives_python_kinematics_kit() {
     validate(&schema, &schema, &cal_doc, "$").unwrap();
     assert_stroke_invariants(&cal_doc);
 
-    // 3. Schema rejects unknown root property and invalid origin.
+    // 3. Schema negative cases (root and inner objects/regex/constants).
     let mut bad_extra = raw_doc.clone();
     bad_extra["extra_field"] = json!(1);
     assert!(validate(&schema, &schema, &bad_extra, "$").is_err());
     let mut bad_origin = raw_doc.clone();
     bad_origin["origin"] = json!("bottom_left");
     assert!(validate(&schema, &schema, &bad_origin, "$").is_err());
+    let mut bad_pts = raw_doc.clone();
+    bad_pts["pages"][0]["blocks"][0]["strokes"][0]["pts"] = json!([[1.0, 2.0]]);
+    assert!(validate(&schema, &schema, &bad_pts, "$").is_err());
+    let mut bad_hex = raw_doc.clone();
+    bad_hex["pages"][0]["pens"][0]["color"] = json!("#AABBCC");
+    assert!(validate(&schema, &schema, &bad_hex, "$").is_err());
+    let mut bad_ref_only = raw_doc.clone();
+    bad_ref_only["pages"][0]["guide"]["reference_only"] = json!(false);
+    assert!(validate(&schema, &schema, &bad_ref_only, "$").is_err());
+    let mut bad_inner_extra = raw_doc.clone();
+    bad_inner_extra["pages"][0]["blocks"][0]["strokes"][0]["extra"] = json!(true);
+    assert!(validate(&schema, &schema, &bad_inner_extra, "$").is_err());
 
     // 4. Exercise Python kinematics kit offline on real exported JSON.
-    let tmp = std::env::temp_dir().join(format!("panache-kin-test-{}", std::process::id()));
-    fs::create_dir_all(&tmp).unwrap();
-    let raw_path = tmp.join("raw.plotter.json");
-    let sub_path = tmp.join("sub.plotter.json");
+    let tmp = tempfile::tempdir().unwrap();
+    let raw_path = tmp.path().join("raw.plotter.json");
+    let sub_path = tmp.path().join("sub.plotter.json");
     fs::write(&raw_path, &raw_buf).unwrap();
     fs::write(&sub_path, &sub_buf).unwrap();
     let script = repo_root().join("examples/plotter/plotter_json_to_kinematics.py");
@@ -301,6 +313,25 @@ fn exported_plotter_json_matches_schema_and_drives_python_kinematics_kit() {
             .args(args)
             .output()
             .expect("run python kinematics kit")
+    };
+    let run_py_stdin = |args: &[&str], stdin_bytes: &[u8]| {
+        let mut child = Command::new(&py)
+            .env("PYTHONUTF8", "1")
+            .env("PYTHONIOENCODING", "utf-8")
+            .arg(&script)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn python kinematics kit");
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(stdin_bytes)
+            .unwrap();
+        child.wait_with_output().unwrap()
     };
 
     let corexy_jsonl = run_py(&[
@@ -328,16 +359,14 @@ fn exported_plotter_json_matches_schema_and_drives_python_kinematics_kit() {
         assert!((b - (x - y)).abs() < 1e-3);
     }
 
-    let corexy_csv = run_py(&[
-        raw_path.to_str().unwrap(),
-        "--kinematics",
-        "corexy",
-        "--output-format",
-        "csv",
-    ]);
-    assert!(corexy_csv.status.success());
+    // Stdin pipe (`-`) & CSV output.
+    let corexy_stdin = run_py_stdin(
+        &["-", "--kinematics", "corexy", "--output-format", "csv"],
+        &raw_buf,
+    );
+    assert!(corexy_stdin.status.success(), "{corexy_stdin:?}");
     assert!(
-        String::from_utf8(corexy_csv.stdout)
+        String::from_utf8(corexy_stdin.stdout)
             .unwrap()
             .starts_with("block_id,")
     );
@@ -356,18 +385,36 @@ fn exported_plotter_json_matches_schema_and_drives_python_kinematics_kit() {
         "--output-format",
         "summary",
     ]);
+    let scara_up = run_py(&[
+        sub_path.to_str().unwrap(),
+        "--kinematics",
+        "scara",
+        "--elbow",
+        "up",
+        "--output-format",
+        "summary",
+    ]);
     assert!(scara_raw.status.success(), "{scara_raw:?}");
     assert!(scara_sub.status.success(), "{scara_sub:?}");
+    assert!(scara_up.status.success(), "{scara_up:?}");
     let raw_sum: Value = serde_json::from_slice(&scara_raw.stdout).unwrap();
     let sub_sum: Value = serde_json::from_slice(&scara_sub.stdout).unwrap();
+    let up_sum: Value = serde_json::from_slice(&scara_up.stdout).unwrap();
     assert!(raw_sum["max_fk_error_mm"].as_f64().unwrap() < 1e-9);
     assert!(sub_sum["max_fk_error_mm"].as_f64().unwrap() < 1e-9);
+    assert!(up_sum["max_fk_error_mm"].as_f64().unwrap() < 1e-9);
+    assert_eq!(up_sum["elbow"], "up");
+    assert!(
+        sub_sum["worst_segment_mm"].as_f64().unwrap() <= 0.8 + 1e-2,
+        "subdivided segment exceeded max_segment_mm: {sub_sum}"
+    );
     assert!(
         sub_sum["max_chord_error_mm"].as_f64().unwrap()
             < raw_sum["max_chord_error_mm"].as_f64().unwrap(),
         "subdivision must reduce SCARA chord error: sub={sub_sum} vs raw={raw_sum}"
     );
 
+    // Negative CLI contract & I/O checks (must exit 2 cleanly without tracebacks).
     let oob = run_py(&[
         raw_path.to_str().unwrap(),
         "--kinematics",
@@ -377,5 +424,71 @@ fn exported_plotter_json_matches_schema_and_drives_python_kinematics_kit() {
     ]);
     assert_eq!(oob.status.code(), Some(2), "out-of-reach must exit with 2");
 
-    let _ = fs::remove_dir_all(&tmp);
+    let missing_page = run_py(&[
+        raw_path.to_str().unwrap(),
+        "--kinematics",
+        "corexy",
+        "--page",
+        "99",
+    ]);
+    assert_eq!(missing_page.status.code(), Some(2));
+
+    let missing_file = run_py(&[
+        tmp.path().join("does-not-exist.json").to_str().unwrap(),
+        "--kinematics",
+        "corexy",
+    ]);
+    assert_eq!(missing_file.status.code(), Some(2));
+
+    let mut float_ver = raw_doc.clone();
+    float_ver["version"] = json!(1.0);
+    assert_eq!(
+        run_py_stdin(
+            &["-", "--kinematics", "corexy"],
+            float_ver.to_string().as_bytes()
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+    assert_eq!(
+        run_py_stdin(
+            &["-", "--kinematics", "corexy"],
+            br#"{"version":1,"version":1}"#
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+    let nan_payload = raw_doc
+        .to_string()
+        .replacen("\"pen_mm\":", "\"__dummy\":NaN,\"pen_mm\":", 1);
+    assert_eq!(
+        run_py_stdin(&["-", "--kinematics", "corexy"], nan_payload.as_bytes())
+            .status
+            .code(),
+        Some(2)
+    );
+    let mut bad_press = raw_doc.clone();
+    bad_press["pages"][0]["blocks"][0]["strokes"][0]["pressure"] = json!([0.5]);
+    assert_eq!(
+        run_py_stdin(
+            &["-", "--kinematics", "corexy"],
+            bad_press.to_string().as_bytes()
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+    let mut bad_pen_idx = raw_doc.clone();
+    bad_pen_idx["pages"][0]["blocks"][0]["strokes"][0]["pen_index"] = json!(99);
+    assert_eq!(
+        run_py_stdin(
+            &["-", "--kinematics", "corexy"],
+            bad_pen_idx.to_string().as_bytes()
+        )
+        .status
+        .code(),
+        Some(2)
+    );
 }
