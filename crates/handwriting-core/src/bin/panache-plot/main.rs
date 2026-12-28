@@ -33,6 +33,7 @@ enum OutputFormat {
     FrameGcode,
     FramePauseGcode,
     Hpgl,
+    FrameHpgl,
     Svg,
     Wsproj,
 }
@@ -100,6 +101,7 @@ struct Cli {
     bed_mm: Option<[f64; 2]>,
     park_mm: Option<[f64; 2]>,
     velocity_cm_s: Option<u8>,
+    hpgl_force: Option<u8>,
     stats: bool,
 }
 
@@ -167,6 +169,7 @@ impl Default for Cli {
             bed_mm: None,
             park_mm: None,
             velocity_cm_s: None,
+            hpgl_force: None,
             stats: false,
         }
     }
@@ -195,7 +198,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --stats                            将笔画数、预估耗时及标定靶标坐标输出至 stderr
 
 版面与轨迹:
-  -f, --format <fmt>                 json | gcode | frame-gcode | frame-pause-gcode | hpgl | svg | wsproj
+  -f, --format <fmt>                 json | gcode | frame-gcode | frame-pause-gcode | hpgl | frame-hpgl | svg | wsproj
   --paper <preset>                   标准纸张预设（如 a4、a5、a5-landscape、letter；显式宽高优先）
   --width-mm <f64>                   纸张物理宽度 mm（默认 148）
   --height-mm <f64>                  纸张物理高度 mm（可选，默认匹配标准竖版如 148→210 A5，否则 width×√2）
@@ -228,7 +231,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --servo-dialect <d>                grbl-m3 | laser-m3-m5 | marlin-m280 | klipper-set-servo | grblhal-m68（仅 --lift servo，默认 grbl-m3）
   --servo-dwell-ms <u16>             舵机抬落笔停顿 ms（仅 --lift servo，默认 120）
   --servo-pin <u8>                   Marlin M280 P<pin> / grblHAL M68 E<port> 编号（仅 --lift servo，默认 0）
-  --park-mm <X,Y>                    G-code 停靠/换笔坐标 mm（如 0,200，默认 0,0）
+  --park-mm <X,Y>                    G-code/HP-GL 停靠/换笔坐标 mm（如 0,200，默认 0,0）
   --draw-feed <f64>                  落笔绘制进给 mm/min（默认 1800）
   --travel-feed <f64>                抬笔空程进给 mm/min（可选）
   --accel <f64>                      预估耗时加速度 mm/s²（默认 500）
@@ -239,6 +242,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --pause-on-color                   G-code 多色分组并插入 M0 换笔暂停
   --bed-mm <W,H>                     机床行程前检上限 mm（如 210,297）
   --velocity-cm-s <u8>               HP-GL 笔速 VS 参数（1..=120 cm/s）
+  --hpgl-force <u8>                  HP-GL 笔压 FS 参数（1..=8）
   --no-pen-carousel                  HP-GL 关闭 8 槽笔轮自动换笔，仅输出 SP1;
 
 管道示例:
@@ -356,11 +360,12 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                     "frame-gcode" => OutputFormat::FrameGcode,
                     "frame-pause-gcode" => OutputFormat::FramePauseGcode,
                     "hpgl" => OutputFormat::Hpgl,
+                    "frame-hpgl" => OutputFormat::FrameHpgl,
                     "svg" => OutputFormat::Svg,
                     "wsproj" => OutputFormat::Wsproj,
                     _ => {
                         return Err(format!(
-                            "不支持的输出格式: {v}（可选: json, gcode, frame-gcode, frame-pause-gcode, hpgl, svg, wsproj）"
+                            "不支持的输出格式: {v}（可选: json, gcode, frame-gcode, frame-pause-gcode, hpgl, frame-hpgl, svg, wsproj）"
                         ));
                     }
                 };
@@ -626,6 +631,13 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                         .map_err(|_| format!("--velocity-cm-s 不是有效整数: {v}"))?,
                 );
             }
+            "--hpgl-force" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.hpgl_force = Some(
+                    v.parse()
+                        .map_err(|_| format!("--hpgl-force 不是有效整数: {v}"))?,
+                );
+            }
             other => {
                 return Err(format!(
                     "未知参数: {other}（运行 panache-plot --help 查看用法）"
@@ -758,10 +770,11 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
             | OutputFormat::FrameGcode
             | OutputFormat::FramePauseGcode
             | OutputFormat::Hpgl
+            | OutputFormat::FrameHpgl
     );
     if cli.all_pages && cli.out_dir.is_none() && !cli.inspect && single_page_format {
         return Err(
-            "单页格式（svg / gcode / frame-gcode / frame-pause-gcode / hpgl）不支持 --all-pages，请改用 --page <N>、--out-dir <dir> 或切换为 json / wsproj"
+            "单页格式（svg / gcode / frame-gcode / frame-pause-gcode / hpgl / frame-hpgl）不支持 --all-pages，请改用 --page <N>、--out-dir <dir> 或切换为 json / wsproj"
                 .to_owned(),
         );
     }
@@ -771,21 +784,21 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
             | OutputFormat::FrameGcode
             | OutputFormat::FramePauseGcode
             | OutputFormat::Hpgl
+            | OutputFormat::FrameHpgl
     );
     if !machine_format
         && (cli.origin_set || cli.offset_set || cli.angle_set || cli.two_point_align.is_some())
     {
         return Err(
-            "--origin / --offset-mm / --angle-deg / --two-point-align 仅适用于 gcode / frame-gcode / frame-pause-gcode / hpgl 格式"
+            "--origin / --offset-mm / --angle-deg / --two-point-align 仅适用于 gcode / frame-gcode / frame-pause-gcode / hpgl / frame-hpgl 格式"
                 .to_owned(),
         );
     }
-    let gcode_format = matches!(
-        cli.format,
-        OutputFormat::Gcode | OutputFormat::FrameGcode | OutputFormat::FramePauseGcode
-    );
-    if cli.park_mm.is_some() && !gcode_format {
-        return Err("--park-mm 仅适用于 gcode / frame-gcode / frame-pause-gcode 格式".to_owned());
+    if cli.park_mm.is_some() && !machine_format {
+        return Err(
+            "--park-mm 仅适用于 gcode / frame-gcode / frame-pause-gcode / hpgl / frame-hpgl 格式"
+                .to_owned(),
+        );
     }
     if cli.calibration {
         if cli.font.is_some() || !cli.fallback_fonts.is_empty() || cli.input.is_some() {
@@ -1042,7 +1055,7 @@ fn build_gcode_config(cli: &Cli) -> Result<GcodeConfig, String> {
         angle_deg: cli.angle_deg,
         two_point_align: cli.two_point_align,
         mode: match cli.format {
-            OutputFormat::FrameGcode => GcodeMode::Frame,
+            OutputFormat::FrameGcode | OutputFormat::FrameHpgl => GcodeMode::Frame,
             OutputFormat::FramePauseGcode => GcodeMode::FrameThenPause,
             _ => GcodeMode::Plot,
         },
@@ -1069,7 +1082,10 @@ fn build_hpgl_config(cli: &Cli) -> HpglConfig {
         angle_deg: cli.angle_deg,
         two_point_align: cli.two_point_align,
         velocity_cm_s: cli.velocity_cm_s,
+        force: cli.hpgl_force,
         bed_mm: cli.bed_mm,
+        park_mm: cli.park_mm,
+        frame_only: cli.format == OutputFormat::FrameHpgl,
         merge_gap_mm: cli.merge_gap_mm,
         pen_carousel: !cli.no_pen_carousel,
     }
@@ -1179,6 +1195,7 @@ fn build_inspect_payload(
             | OutputFormat::FrameGcode
             | OutputFormat::FramePauseGcode
             | OutputFormat::Hpgl
+            | OutputFormat::FrameHpgl
     );
     let default_gcode = GcodeConfig::default();
     let est_cfg = if machine_format {
@@ -1353,7 +1370,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                 OutputFormat::Gcode | OutputFormat::FrameGcode | OutputFormat::FramePauseGcode => {
                     writerstudio::PlotterFormat::Gcode
                 }
-                OutputFormat::Hpgl => writerstudio::PlotterFormat::Hpgl,
+                OutputFormat::Hpgl | OutputFormat::FrameHpgl => writerstudio::PlotterFormat::Hpgl,
             }
         };
         let fill = cli
@@ -1414,6 +1431,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                     | OutputFormat::FrameGcode
                     | OutputFormat::FramePauseGcode
                     | OutputFormat::Hpgl
+                    | OutputFormat::FrameHpgl
             ) {
                 &gcode_cfg
             } else {
@@ -1444,6 +1462,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             OutputFormat::FrameGcode => "frame-gcode",
             OutputFormat::FramePauseGcode => "frame-pause-gcode",
             OutputFormat::Hpgl => "hpgl",
+            OutputFormat::FrameHpgl => "frame-hpgl",
             OutputFormat::Svg => "svg",
             OutputFormat::Wsproj => "wsproj",
         };
@@ -1497,10 +1516,11 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             | OutputFormat::Gcode
             | OutputFormat::FrameGcode
             | OutputFormat::FramePauseGcode
-            | OutputFormat::Hpgl => {
+            | OutputFormat::Hpgl
+            | OutputFormat::FrameHpgl => {
                 let ext = match cli.format {
                     OutputFormat::Svg => "svg",
-                    OutputFormat::Hpgl => "hpgl",
+                    OutputFormat::Hpgl | OutputFormat::FrameHpgl => "hpgl",
                     _ => "gcode",
                 };
                 let layer_gcode_cfg = GcodeConfig {
@@ -1520,7 +1540,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                                 OutputFormat::Svg => layer_book
                                     .write_svg_with_grouping(0, cli.svg_grouping, &mut buf, &cancel)
                                     .map_err(|e| (1, e.to_string()))?,
-                                OutputFormat::Hpgl => layer_book
+                                OutputFormat::Hpgl | OutputFormat::FrameHpgl => layer_book
                                     .write_hpgl(0, &hpgl_cfg, &mut buf, &cancel)
                                     .map_err(|e| (1, e.to_string()))?,
                                 _ => layer_book
@@ -1568,7 +1588,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                             OutputFormat::Svg => book
                                 .write_svg_with_grouping(idx, cli.svg_grouping, &mut buf, &cancel)
                                 .map_err(|e| (1, e.to_string()))?,
-                            OutputFormat::Hpgl => book
+                            OutputFormat::Hpgl | OutputFormat::FrameHpgl => book
                                 .write_hpgl(idx, &hpgl_cfg, &mut buf, &cancel)
                                 .map_err(|e| (1, e.to_string()))?,
                             _ => book
@@ -1581,6 +1601,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                                 | OutputFormat::FrameGcode
                                 | OutputFormat::FramePauseGcode
                                 | OutputFormat::Hpgl
+                                | OutputFormat::FrameHpgl
                         ) {
                             p.effective_travel_mm(&gcode_cfg)
                         } else {
@@ -1651,7 +1672,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         OutputFormat::Gcode | OutputFormat::FrameGcode | OutputFormat::FramePauseGcode => book
             .write_gcode(0, &gcode_cfg, &mut out, &cancel)
             .map_err(|e| (1, e.to_string()))?,
-        OutputFormat::Hpgl => book
+        OutputFormat::Hpgl | OutputFormat::FrameHpgl => book
             .write_hpgl(0, &hpgl_cfg, &mut out, &cancel)
             .map_err(|e| (1, e.to_string()))?,
     }

@@ -6,7 +6,7 @@
 //! than 72 characters, zero `-0`, and optional 8-slot pen carousel mapping.
 use super::{
     GcodeOrigin, MultiPenMode, Project, TwoPointAlign,
-    gcode::{Transform, stroke_order, validate_rigid_transform},
+    gcode::{Transform, framing_quad_with_transform, stroke_order, validate_rigid_transform},
     invalid, round_mm,
 };
 use crate::{Error, Result};
@@ -30,6 +30,9 @@ pub struct HpglConfig {
     /// Optional pen velocity in cm/s (`1..=120`), emitted as `VS<n>;`.
     #[serde(default)]
     pub velocity_cm_s: Option<u8>,
+    /// Optional HP-GL pen force (`1..=8`), emitted as `FS<n>;` right after optional `VS<n>;`.
+    #[serde(default)]
+    pub force: Option<u8>,
     /// Map distinct RGB ink colors (grouped in first-seen order) onto `SP1;`..`SP8;`.
     /// When `false`, every stroke uses `SP1;`.
     #[serde(default = "default_true")]
@@ -37,6 +40,14 @@ pub struct HpglConfig {
     /// Optional machine bed limits `[width_mm, height_mm]` checked before writing any bytes.
     #[serde(default)]
     pub bed_mm: Option<[f64; 2]>,
+    /// Optional XY parking coordinate in machine millimetres (`-1000..=2000`, default `None` -> `[0, 0]`)
+    /// emitted as `PU<x>,<y>;` before `SP0;`.
+    #[serde(default)]
+    pub park_mm: Option<[f64; 2]>,
+    /// Emit only an inkless pen-up framing pass (`PU` around the oriented ink bounding box)
+    /// without any `PD` strokes, matching `GcodeMode::Frame`.
+    #[serde(default)]
+    pub frame_only: bool,
     /// Maximum endpoint gap in millimetres (`0.0..=1.0`, default `0.0` disabled)
     /// below which consecutive strokes on the same carousel slot continue with `PD`.
     #[serde(default)]
@@ -54,8 +65,11 @@ impl Default for HpglConfig {
         Self {
             origin: GcodeOrigin::BottomLeft,
             velocity_cm_s: None,
+            force: None,
             pen_carousel: true,
             bed_mm: None,
+            park_mm: None,
+            frame_only: false,
             merge_gap_mm: 0.0,
             offset_mm: [0.0, 0.0],
             angle_deg: 0.0,
@@ -71,6 +85,11 @@ impl HpglConfig {
         {
             return Err(invalid("HP-GL 笔速 velocity_cm_s 须在 1 到 120 cm/s 之间"));
         }
+        if let Some(force) = self.force
+            && !(1..=8).contains(&force)
+        {
+            return Err(invalid("HP-GL 笔压 force 须在 1 到 8 之间"));
+        }
         if let Some([bw, bh]) = self.bed_mm
             && (!bw.is_finite()
                 || !bh.is_finite()
@@ -78,6 +97,20 @@ impl HpglConfig {
                 || !(10.0..=2000.0).contains(&bh))
         {
             return Err(invalid("机床行程 bed_mm 须在 10 到 2000 mm 之间"));
+        }
+        if let Some([px, py]) = self.park_mm {
+            if !px.is_finite()
+                || !py.is_finite()
+                || !(-1000.0..=2000.0).contains(&px)
+                || !(-1000.0..=2000.0).contains(&py)
+            {
+                return Err(invalid("停靠坐标 park_mm 须在 -1000 到 2000 mm 之间"));
+            }
+            if let Some([bw, bh]) = self.bed_mm
+                && (px < -1e-4 || py < -1e-4 || px > bw + 1e-4 || py > bh + 1e-4)
+            {
+                return Err(invalid("停靠坐标 park_mm 超出机床行程 bed_mm"));
+            }
         }
         if !self.merge_gap_mm.is_finite() || !(0.0..=1.0).contains(&self.merge_gap_mm) {
             return Err(invalid("微间隙接笔阈值 merge_gap_mm 须在 0 到 1 mm 之间"));
@@ -121,15 +154,38 @@ pub(super) fn check_bounds(project: &Project, config: &HpglConfig) -> Result<()>
     let Some([bw, bh]) = config.bed_mm else {
         return Ok(());
     };
-    let Some([min_x, min_y, max_x, max_y]) = transformed_bounds(project, config) else {
+    let Some([mut min_x, mut min_y, mut max_x, mut max_y]) = transformed_bounds(project, config)
+    else {
         return Ok(());
     };
+    if config.frame_only {
+        let tf = Transform::from_parts(
+            project.width_mm,
+            project.height_mm,
+            config.offset_mm,
+            config.angle_deg,
+            config.two_point_align,
+        );
+        if let Some(quad) = framing_quad_with_transform(project, &tf, config.origin) {
+            for [qx, qy] in quad {
+                min_x = min_x.min(qx);
+                min_y = min_y.min(qy);
+                max_x = max_x.max(qx);
+                max_y = max_y.max(qy);
+            }
+        }
+    }
     const EPS: f64 = 1e-4;
     if min_x < -EPS || min_y < -EPS || max_x > bw + EPS || max_y > bh + EPS {
+        let label = if config.frame_only {
+            "HP-GL 墨迹/框定包围盒"
+        } else {
+            "HP-GL 墨迹包围盒"
+        };
         return Err(Error::new(
             "writerstudio_size",
             format!(
-                "HP-GL 墨迹包围盒 ({:.2}..{:.2}, {:.2}..{:.2}) mm 超出机床行程 {} x {} mm",
+                "{label} ({:.2}..{:.2}, {:.2}..{:.2}) mm 超出机床行程 {} x {} mm",
                 min_x, max_x, min_y, max_y, bw, bh
             ),
         ));
@@ -181,6 +237,27 @@ pub(super) fn write_hpgl(
     if let Some(velocity) = config.velocity_cm_s {
         writeln!(out, "VS{velocity};")?;
     }
+    if let Some(force) = config.force {
+        writeln!(out, "FS{force};")?;
+    }
+    let tf = Transform::from_parts(
+        project.width_mm,
+        project.height_mm,
+        config.offset_mm,
+        config.angle_deg,
+        config.two_point_align,
+    );
+    let park_pair = format_pair(config.park_mm.unwrap_or([0.0, 0.0]));
+    if config.frame_only {
+        if let Some(quad) = framing_quad_with_transform(project, &tf, config.origin) {
+            writeln!(out, "SP1;")?;
+            for pt in quad {
+                writeln!(out, "PU{};", format_pair(pt))?;
+            }
+        }
+        writeln!(out, "PU{park_pair};")?;
+        return writeln!(out, "SP0;");
+    }
     let multi_pen = if config.pen_carousel {
         MultiPenMode::PauseOnColor
     } else {
@@ -193,13 +270,6 @@ pub(super) fn write_hpgl(
         active_slot = Some(1);
     }
 
-    let tf = Transform::from_parts(
-        project.width_mm,
-        project.height_mm,
-        config.offset_mm,
-        config.angle_deg,
-        config.two_point_align,
-    );
     let mut line = String::new();
     let mut prev_end: Option<[f64; 2]> = None;
     let mut prev_end_pair: Option<String> = None;
@@ -255,7 +325,7 @@ pub(super) fn write_hpgl(
     }
 
     flush_pd_line(&mut out, &mut line)?;
-    writeln!(out, "PU0,0;")?;
+    writeln!(out, "PU{park_pair};")?;
     writeln!(out, "SP0;")
 }
 
@@ -550,6 +620,128 @@ mod tests {
                 ..HpglConfig::default()
             }
             .validate()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn force_park_mm_and_frame_only_preserve_default_invariance() {
+        let proj = sample_project();
+        let default_cfg = HpglConfig::default();
+        let mut def_buf = Vec::new();
+        write_hpgl(&proj, &default_cfg, &mut def_buf).unwrap();
+        let def_text = String::from_utf8(def_buf).unwrap();
+        assert!(!def_text.contains("FS"));
+        assert!(def_text.ends_with("PU0,0;\nSP0;\n"));
+
+        // Force FS1..FS8 valid; 0 and 9 rejected.
+        for f in [0u8, 9u8] {
+            assert!(
+                HpglConfig {
+                    force: Some(f),
+                    ..default_cfg
+                }
+                .validate()
+                .is_err()
+            );
+        }
+        // Custom park_mm (140, 195) mm -> (5600, 7800) units, plus -0.0 normalization.
+        let parked_cfg = HpglConfig {
+            velocity_cm_s: Some(15),
+            force: Some(4),
+            park_mm: Some([140.0, 195.0]),
+            bed_mm: Some([210.0, 297.0]),
+            ..default_cfg
+        };
+        assert!(parked_cfg.validate().is_ok());
+        assert!(check_bounds(&proj, &parked_cfg).is_ok());
+        let mut p_buf = Vec::new();
+        write_hpgl(&proj, &parked_cfg, &mut p_buf).unwrap();
+        let p_text = String::from_utf8(p_buf).unwrap();
+        assert!(p_text.starts_with("IN;\nVS15;\nFS4;\nSP1;\n"));
+        assert!(p_text.ends_with("PU5600,7800;\nSP0;\n"));
+        assert!(!p_text.contains("-0"));
+
+        // Reject out-of-range / NaN / bed-overflow park_mm.
+        for bad in [
+            [f64::NAN, 0.0],
+            [-1001.0, 0.0],
+            [2001.0, 0.0],
+            [250.0, 10.0],
+        ] {
+            assert!(
+                HpglConfig {
+                    park_mm: Some(bad),
+                    bed_mm: Some([210.0, 297.0]),
+                    ..default_cfg
+                }
+                .validate()
+                .is_err(),
+                "expected error for park_mm={bad:?}"
+            );
+        }
+
+        // Rotated frame_only emits SP1 + 5 PU corners + PU<park> + SP0 with zero PD strokes.
+        let frame_cfg = HpglConfig {
+            velocity_cm_s: Some(20),
+            force: Some(2),
+            angle_deg: 10.0,
+            park_mm: Some([-0.0, -0.0001]),
+            frame_only: true,
+            ..default_cfg
+        };
+        assert!(frame_cfg.validate().is_ok());
+        let mut f_buf = Vec::new();
+        write_hpgl(&proj, &frame_cfg, &mut f_buf).unwrap();
+        let f_text = String::from_utf8(f_buf).unwrap();
+        assert!(!f_text.contains("PD"), "frame_only must emit zero PD");
+        assert!(!f_text.contains("-0"), "must never emit -0");
+        let lines: Vec<&str> = f_text.lines().collect();
+        assert_eq!(lines[0], "IN;");
+        assert_eq!(lines[1], "VS20;");
+        assert_eq!(lines[2], "FS2;");
+        assert_eq!(lines[3], "SP1;");
+        assert_eq!(lines.len(), 11, "unexpected framing lines: {lines:?}");
+        assert_eq!(lines[4], lines[8], "framing quad must close");
+        assert_ne!(
+            lines[4], lines[5],
+            "framing quad must advance around corners"
+        );
+        assert_eq!(lines[9], "PU0,0;");
+        assert_eq!(lines[10], "SP0;");
+
+        // Empty 0-stroke project in frame_only skips SP1 and quad corners safely.
+        let empty = Project {
+            width_mm: 100.0,
+            height_mm: 100.0,
+            strokes: Vec::new(),
+            blocks: Vec::new(),
+            page_meta: None,
+        };
+        let mut e_buf = Vec::new();
+        write_hpgl(
+            &empty,
+            &HpglConfig {
+                frame_only: true,
+                park_mm: Some([10.0, 20.0]),
+                ..default_cfg
+            },
+            &mut e_buf,
+        )
+        .unwrap();
+        assert_eq!(String::from_utf8(e_buf).unwrap(), "IN;\nPU400,800;\nSP0;\n");
+
+        // Tight bed check catches rotated framing quad corner overflow.
+        assert!(
+            check_bounds(
+                &proj,
+                &HpglConfig {
+                    angle_deg: 30.0,
+                    bed_mm: Some([40.0, 50.0]),
+                    frame_only: true,
+                    ..default_cfg
+                }
+            )
             .is_err()
         );
     }

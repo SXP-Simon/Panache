@@ -459,15 +459,18 @@ impl Transform {
 /// Matches the unrotated axis-aligned rectangle byte-for-byte when
 /// `angle_deg == 0.0` and `two_point_align.is_none()`, and rotates with the
 /// sheet when skewed.
-fn framing_quad(project: &Project, config: &GcodeConfig) -> Option<[[f64; 2]; 5]> {
+pub(super) fn framing_quad_with_transform(
+    project: &Project,
+    tf: &Transform,
+    origin: GcodeOrigin,
+) -> Option<[[f64; 2]; 5]> {
     let [sx0, sy0, sx1, sy1] = project.ink_bbox_bottom_left_mm()?;
-    let tf = Transform::from_config(project.width_mm, project.height_mm, config);
-    let raw = match config.origin {
+    let raw = match origin {
         GcodeOrigin::BottomLeft => [[sx0, sy0], [sx1, sy0], [sx1, sy1], [sx0, sy1], [sx0, sy0]],
         GcodeOrigin::TopLeft => [[sx0, sy1], [sx1, sy1], [sx1, sy0], [sx0, sy0], [sx0, sy1]],
     };
     let map = |pt: [f64; 2]| {
-        let [x, y] = tf.apply(pt, project.height_mm, config.origin);
+        let [x, y] = tf.apply(pt, project.height_mm, origin);
         [round_mm(x), round_mm(y)]
     };
     Some([
@@ -477,6 +480,11 @@ fn framing_quad(project: &Project, config: &GcodeConfig) -> Option<[[f64; 2]; 5]
         map(raw[3]),
         map(raw[4]),
     ])
+}
+
+fn framing_quad(project: &Project, config: &GcodeConfig) -> Option<[[f64; 2]; 5]> {
+    let tf = Transform::from_config(project.width_mm, project.height_mm, config);
+    framing_quad_with_transform(project, &tf, config.origin)
 }
 
 fn transformed_bounds(project: &Project, config: &GcodeConfig) -> Option<[f64; 4]> {

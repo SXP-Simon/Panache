@@ -662,7 +662,7 @@ pub struct WriterStudio {
     /// Optional GRBL/grblHAL/Marlin/Klipper parameters when format is "gcode" (Z-axis spring pressure/taper, servo dialect including klipper_set_servo and grblhal_m68, park_mm parking/swap coordinate, dry-run framing, two-point alignment, multi-pen swap pause, bed bounds, dot_dwell_ms for gel/fountain-pen dots, merge_gap_mm to keep micro-gaps pen-down). Rejected for other formats.
     #[serde(default)]
     pub gcode: Option<handwriting_core::writerstudio::GcodeConfig>,
-    /// Optional classic HP-GL parameters when format is "hpgl" (origin, offset_mm, angle_deg, two_point_align, velocity_cm_s, 8-slot pen_carousel mapping, bed_mm bounds, merge_gap_mm to chain micro-gaps with PD). Rejected for other formats.
+    /// Optional classic HP-GL parameters when format is "hpgl" (origin, offset_mm, angle_deg, two_point_align, velocity_cm_s, pen force FS 1..=8, 8-slot pen_carousel mapping, bed_mm bounds, park_mm end park, frame_only inkless framing quad, merge_gap_mm to chain micro-gaps with PD). Rejected for other formats.
     #[serde(default)]
     pub hpgl: Option<handwriting_core::writerstudio::HpglConfig>,
     /// SVG grouping when format is "svg": blocks (default, WriterStudio compatible), by_color (AxiDraw/vpype Inkscape layers), by_kind, axidraw (adds non-plotting %0-guide paper/ruling/ink-bbox/registration layer and !pause-pen-* layers between colors), or preview (adds non-plotting %0-travel air/swap travel and %0-direction start-dot/chevron diagnostic layers on top of axidraw).

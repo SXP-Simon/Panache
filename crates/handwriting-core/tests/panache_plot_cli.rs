@@ -1732,7 +1732,7 @@ fn klipper_grblhal_and_park_mm_cli_support() {
             "--calibration",
             "--inspect",
             "--format",
-            "hpgl",
+            "svg",
             "--park-mm",
             "0,180",
         ],
@@ -1745,6 +1745,164 @@ fn klipper_grblhal_and_park_mm_cli_support() {
             "--bed-mm",
             "200,200",
         ],
+    ] {
+        let bad = Command::new(BIN).args(&args).output().unwrap();
+        assert_eq!(
+            bad.status.code(),
+            Some(2),
+            "expected exit 2 for {args:?}, got {:?} ({})",
+            bad.status.code(),
+            String::from_utf8_lossy(&bad.stderr)
+        );
+    }
+}
+
+#[test]
+fn hpgl_force_park_mm_and_frame_hpgl_work_end_to_end() {
+    let dir = tempfile::tempdir().unwrap();
+    // 1. Standard HP-GL with VS, FS, and custom park_mm.
+    let hpgl_out = Command::new(BIN)
+        .args([
+            "--calibration",
+            "--format",
+            "hpgl",
+            "--velocity-cm-s",
+            "15",
+            "--hpgl-force",
+            "4",
+            "--park-mm",
+            "140,195",
+            "--bed-mm",
+            "210,297",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        hpgl_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&hpgl_out.stderr)
+    );
+    let hpgl = String::from_utf8(hpgl_out.stdout).unwrap();
+    assert!(hpgl.starts_with("IN;\nVS15;\nFS4;\nSP1;\n"));
+    assert!(hpgl.ends_with("PU5600,7800;\nSP0;\n"));
+    assert!(hpgl.contains("PD"));
+
+    // 2. Rotated frame-hpgl emits only PU corners + park + SP0 with zero PD.
+    let frame_out = Command::new(BIN)
+        .args([
+            "--calibration",
+            "--format",
+            "frame-hpgl",
+            "--angle-deg",
+            "10",
+            "--velocity-cm-s",
+            "20",
+            "--hpgl-force",
+            "2",
+            "--park-mm",
+            "10,20",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        frame_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&frame_out.stderr)
+    );
+    let frame = String::from_utf8(frame_out.stdout).unwrap();
+    let lines: Vec<&str> = frame.lines().collect();
+    assert_eq!(lines[0], "IN;");
+    assert_eq!(lines[1], "VS20;");
+    assert_eq!(lines[2], "FS2;");
+    assert_eq!(lines[3], "SP1;");
+    assert_eq!(lines.len(), 11, "unexpected frame-hpgl lines: {lines:?}");
+    assert_eq!(lines[4], lines[8]);
+    assert_ne!(lines[4], lines[5]);
+    assert_eq!(lines[9], "PU400,800;");
+    assert_eq!(lines[10], "SP0;");
+    assert!(!frame.contains("PD"));
+
+    // 3. --inspect accepts --park-mm on both hpgl and frame-hpgl, and frame-hpgl reports zero pen_down_mm.
+    for fmt in ["hpgl", "frame-hpgl"] {
+        let insp = Command::new(BIN)
+            .args([
+                "--calibration",
+                "--inspect",
+                "--format",
+                fmt,
+                "--park-mm",
+                "0,180",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            insp.status.success(),
+            "inspect {fmt} failed: {}",
+            String::from_utf8_lossy(&insp.stderr)
+        );
+        if fmt == "frame-hpgl" {
+            let insp_json: Value = serde_json::from_slice(&insp.stdout).unwrap();
+            assert_eq!(insp_json["totals"]["pen_down_mm"].as_f64(), Some(0.0));
+            assert!(
+                insp_json["totals"]["air_travel_mm"]
+                    .as_f64()
+                    .is_some_and(|v| v > 0.0),
+                "expected positive air_travel_mm for frame-hpgl, got {insp_json}"
+            );
+        }
+    }
+
+    // 4. --out-dir writes manifest format frame-hpgl and .hpgl file.
+    let out_dir = dir.path().join("batch");
+    let batch = Command::new(BIN)
+        .args([
+            "--calibration",
+            "--format",
+            "frame-hpgl",
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+            "--park-mm",
+            "5,5",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        batch.status.success(),
+        "{}",
+        String::from_utf8_lossy(&batch.stderr)
+    );
+    let manifest: Value =
+        serde_json::from_slice(&std::fs::read(out_dir.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["format"], "frame-hpgl");
+    assert_eq!(manifest["files"][0]["file"], "page-001.hpgl");
+    assert_eq!(manifest["files"][0]["pen_down_mm"].as_f64(), Some(0.0));
+    let batch_hpgl = std::fs::read_to_string(out_dir.join("page-001.hpgl")).unwrap();
+    assert!(!batch_hpgl.contains("PD"));
+    assert!(batch_hpgl.ends_with("PU200,200;\nSP0;\n"));
+
+    // 5. Invalid force, bed-overflow park, and frame-hpgl + --pen-layers exit with code 2.
+    let bad_dir = dir.path().join("bad-pen-layers");
+    for args in [
+        vec!["--calibration", "--format", "hpgl", "--hpgl-force", "0"],
+        vec!["--calibration", "--format", "hpgl", "--hpgl-force", "9"],
+        vec![
+            "--calibration",
+            "--format",
+            "hpgl",
+            "--park-mm",
+            "250,0",
+            "--bed-mm",
+            "200,200",
+        ],
+        vec![
+            "--calibration",
+            "--format",
+            "frame-hpgl",
+            "--pen-layers",
+            "--out-dir",
+            bad_dir.to_str().unwrap(),
+        ],
+        vec!["--calibration", "--format", "frame-hpgl", "--all-pages"],
     ] {
         let bad = Command::new(BIN).args(&args).output().unwrap();
         assert_eq!(

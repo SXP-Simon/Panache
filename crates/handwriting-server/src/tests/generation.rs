@@ -450,7 +450,7 @@ async fn plotter_formats_deliver_open_json_svg_and_offline_gcode() {
             ("plotter_format", "hpgl"),
             (
                 "plotter_hpgl",
-                r#"{"velocity_cm_s":16,"pen_carousel":true}"#,
+                r#"{"velocity_cm_s":16,"force":4,"park_mm":[10,20],"pen_carousel":true}"#,
             ),
         ],
     )
@@ -478,7 +478,7 @@ async fn plotter_formats_deliver_open_json_svg_and_offline_gcode() {
         .await
         .unwrap();
     let hpgl = std::str::from_utf8(&hpgl_bytes).unwrap();
-    assert!(hpgl.starts_with("IN;\nVS16;\nSP1;\n") && hpgl.ends_with("PU0,0;\nSP0;\n"));
+    assert!(hpgl.starts_with("IN;\nVS16;\nFS4;\nSP1;\n") && hpgl.ends_with("PU400,800;\nSP0;\n"));
 }
 
 #[tokio::test]
