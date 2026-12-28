@@ -2756,3 +2756,118 @@ fn axidraw_svg_emits_guide_registration_and_pause_layers() {
     assert!(pv_ids.contains(&"panache-direction-chevrons".to_owned()));
     assert!(!prev_xml.contains("-0 ") && !prev_xml.contains("-0L"));
 }
+
+#[test]
+fn real_wenkai_ma_shu_mu_cheng_yue_bing_avoid_junction_hijack() {
+    use handwriting_core::writerstudio::Options;
+    use serde_json::Value;
+
+    let cjk_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let cjk_bytes = std::fs::read(&cjk_path).expect("bundled 霞鹜文楷.ttf");
+    let cancel = Cancellation::default();
+    let chars = [
+        "母", "事", "书", "马", "鸟", "阅", "问", "间", "冈", "同", "周", "风", "凤", "鸣", "病",
+        "痛", "永", "承", "女", "桥",
+    ];
+    let targets = ["母", "书", "马", "阅", "同", "病", "痛", "承"];
+    let opts: Options = serde_json::from_value(
+        json!({"width_mm":148.0,"pen_mm":0.35,"mode":"hybrid","compensation":"off"}),
+    )
+    .unwrap();
+
+    for (font_size, line_spacing) in [(64.0_f32, 122.0_f32), (80.0_f32, 148.0_f32)] {
+        let fonts = FontBook::new(&cjk_bytes, &[]).unwrap();
+        let req = RenderRequest {
+            text: chars.join("\n---\n"),
+            fonts,
+            params: Parameters {
+                width: Some(1000),
+                height: Some(1419),
+                left_margin: 60.,
+                right_margin: 60.,
+                top_margin: 72.,
+                bottom_margin: 60.,
+                line_spacing,
+                font_size,
+                layout_style: handwriting_core::LayoutStyle::Standard,
+                seed: 42,
+                preview: false,
+                strikethrough_probability: 0.0,
+                ..Parameters::default()
+            },
+            limits: Limits::default(),
+            background: None,
+            extra_backgrounds: vec![],
+        };
+        let book =
+            handwriting_core::writerstudio::generate(&req, opts, &cancel, |_| Ok(())).unwrap();
+        let mut buf = Vec::new();
+        book.write_plotter_json(&mut buf, &cancel).unwrap();
+        let parsed: Value = serde_json::from_slice(&buf).unwrap();
+        let pages = parsed["pages"].as_array().unwrap();
+        assert_eq!(pages.len(), chars.len());
+
+        for (ch, page) in chars.iter().zip(pages.iter()) {
+            if !targets.contains(ch) {
+                continue;
+            }
+            let mut strokes: Vec<Vec<[f64; 2]>> = Vec::new();
+            for blk in page["blocks"].as_array().unwrap() {
+                for s in blk["strokes"].as_array().unwrap() {
+                    let pts: Vec<[f64; 2]> = s["pts"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                        .collect();
+                    if pts.len() >= 2 {
+                        strokes.push(pts);
+                    }
+                }
+            }
+            assert!(
+                !strokes.is_empty(),
+                "{ch} ({font_size}px) produced zero strokes"
+            );
+            let c_left = strokes
+                .iter()
+                .flat_map(|s| s.iter())
+                .map(|p| p[0])
+                .fold(f64::INFINITY, f64::min);
+            let c_right = strokes
+                .iter()
+                .flat_map(|s| s.iter())
+                .map(|p| p[0])
+                .fold(f64::NEG_INFINITY, f64::max);
+            let c_top = strokes
+                .iter()
+                .flat_map(|s| s.iter())
+                .map(|p| p[1])
+                .fold(f64::INFINITY, f64::min);
+            let cw = (c_right - c_left).max(0.01);
+            for (idx, pts) in strokes.iter().enumerate() {
+                let [x0, y0] = pts[0];
+                let [x1, y1] = *pts.last().unwrap();
+                let dx = x1 - x0;
+                let dy_down = y1 - y0;
+                let chord = dx.hypot(dy_down);
+                let arc: f64 = pts
+                    .windows(2)
+                    .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                    .sum();
+                let is_ti = dx > 0.75 * (-dy_down) && arc <= 1.35 * chord;
+                assert!(
+                    dy_down >= -1.15 || is_ti,
+                    "{ch} ({font_size}px) stroke #{idx} still climbs upward: dx={dx:.2} dy={dy_down:.2} arc={arc:.2} pts={pts:?}"
+                );
+                if matches!(*ch, "马" | "书") && y0 <= c_top + 3.0 && arc >= 10.0 {
+                    assert!(
+                        x1 > c_left + 0.35 * cw,
+                        "{ch} ({font_size}px) top stroke #{idx} still hijacks shelf backwards to left edge: x1={x1:.2} c_left={c_left:.2} cw={cw:.2}"
+                    );
+                }
+            }
+        }
+    }
+}

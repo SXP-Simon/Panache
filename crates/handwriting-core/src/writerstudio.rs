@@ -732,6 +732,7 @@ impl Grid {
             }
             junction[i] = edges[i].count_ones() > 2;
         }
+        let init_edges = edges.clone();
         let xy = |i: usize| {
             [
                 (i % self.stride) as f64 - 0.5,
@@ -773,10 +774,58 @@ impl Grid {
                         .find(|&d| edges[i] & (1 << d) != 0)
                         .unwrap()
                 } else if line.len() >= 2 && junction[i] {
-                    // Continue as straight as possible through a crossing. At a T-junction
-                    // with no forward (±45°) continuation, stop rather than hijacking one
-                    // half of an untraced through-bar at a >= 90° bend.
-                    let has_through_pair = || {
+                    // Continue as straight as possible through a crossing. Use pre-trace
+                    // `init_edges` so previously consumed arms never hide a T-junction,
+                    // ignore 1-2 px corner spurs, and refuse sudden upward hijacks.
+                    let near = line[line.len().saturating_sub(5)];
+                    let far = line[line.len().saturating_sub(12)];
+                    let [nx, ny] = xy(near);
+                    let [fx, fy] = xy(far);
+                    let [ix, iy] = xy(i);
+                    let near_v = [ix - nx, iy - ny];
+                    let pre_v = [nx - fx, ny - fy];
+                    let in_vec = if pre_v[0] * near_v[0] + pre_v[1] * near_v[1] > 0.0 {
+                        [ix - fx, iy - fy]
+                    } else {
+                        near_v
+                    };
+                    let in_len = in_vec[0].hypot(in_vec[1]);
+                    let back_dir = (direction + 4) % 8;
+                    let is_real_junction = (0..8usize)
+                        .filter(|&d| {
+                            init_edges[i] & (1 << d) != 0
+                                && branch_reaches(&init_edges, &self.steps, i, d, 3)
+                        })
+                        .count()
+                        >= 3;
+                    let is_upward_hijack = |cand: usize| -> bool {
+                        if !is_real_junction || line.len() < 4 || in_len <= 1e-6 {
+                            return false;
+                        }
+                        let ov = upward_check_vector(
+                            edges,
+                            &self.steps,
+                            &junction,
+                            self.stride,
+                            i,
+                            cand,
+                            12,
+                            in_vec,
+                        );
+                        let out_len = ov[0].hypot(ov[1]);
+                        if out_len <= 1e-6 {
+                            return false;
+                        }
+                        let cos = (in_vec[0] * ov[0] + in_vec[1] * ov[1]) / (in_len * out_len);
+                        let in_dy = in_vec[1] / in_len;
+                        let out_dy = ov[1] / out_len;
+                        in_dy >= -0.45
+                            && out_dy <= -0.48
+                            && ov[1] <= -1.8
+                            && (out_dy - in_dy) <= -0.38
+                            && cos < 0.85
+                    };
+                    let has_live_through_pair = || -> bool {
                         (0..8usize).any(|d1| {
                             edges[i] & (1 << d1) != 0
                                 && ((d1 + 1)..8usize).any(|d2| {
@@ -787,25 +836,178 @@ impl Grid {
                                 })
                         })
                     };
-                    let orig_forward = [0, 1, 7]
-                        .into_iter()
-                        .map(|k| (direction + k) % 8)
-                        .find(|&d| edges[i] & (1 << d) != 0);
-                    let forward = if let Some(d0) = orig_forward {
-                        let near = line[line.len().saturating_sub(5)];
-                        let far = line[line.len().saturating_sub(12)];
-                        let [nx, ny] = xy(near);
-                        let [fx, fy] = xy(far);
-                        let [ix, iy] = xy(i);
-                        let near_v = [ix - nx, iy - ny];
-                        let pre_v = [nx - fx, ny - fy];
-                        let in_vec = if pre_v[0] * near_v[0] + pre_v[1] * near_v[1] > 0.0 {
-                            [ix - fx, iy - fy]
-                        } else {
-                            near_v
+                    let has_init_shelf_pair = || -> bool {
+                        if !is_real_junction {
+                            return false;
+                        }
+                        let neck_free_arm_vec = |d: usize| -> [f64; 2] {
+                            let mut cur = i.wrapping_add_signed(self.steps[d]);
+                            let mut dir = d;
+                            let mut p2 = xy(cur);
+                            for step in 1..8usize {
+                                if step == 2 {
+                                    p2 = xy(cur);
+                                }
+                                if junction[cur] {
+                                    break;
+                                }
+                                let back = (dir + 4) % 8;
+                                let Some(nd) = [0, 1, 7, 2, 6, 3, 5]
+                                    .into_iter()
+                                    .map(|k| (dir + k) % 8)
+                                    .find(|&cand| {
+                                        cand != back && init_edges[cur] & (1 << cand) != 0
+                                    })
+                                else {
+                                    break;
+                                };
+                                cur = cur.wrapping_add_signed(self.steps[nd]);
+                                dir = nd;
+                            }
+                            let p8 = xy(cur);
+                            [p8[0] - p2[0], p8[1] - p2[1]]
                         };
-                        let in_len = in_vec[0].hypot(in_vec[1]);
-                        let branch_cos = |cand: usize| -> f64 {
+                        (0..8usize).any(|d1| {
+                            d1 != back_dir
+                                && init_edges[i] & (1 << d1) != 0
+                                && branch_reaches(&init_edges, &self.steps, i, d1, 8)
+                                && ((d1 + 1)..8usize).any(|d2| {
+                                    d2 != back_dir
+                                        && init_edges[i] & (1 << d2) != 0
+                                        && branch_reaches(&init_edges, &self.steps, i, d2, 8)
+                                        && {
+                                            let v1 = neck_free_arm_vec(d1);
+                                            let v2 = neck_free_arm_vec(d2);
+                                            let l1 = v1[0].hypot(v1[1]);
+                                            let l2 = v2[0].hypot(v2[1]);
+                                            l1 > 2.5
+                                                && l2 > 2.5
+                                                && (v1[0] * v2[0] + v1[1] * v2[1]) / (l1 * l2)
+                                                    <= -0.90
+                                        }
+                                })
+                        })
+                    };
+                    let is_hengpie_turn = |ov: [f64; 2]| -> bool {
+                        in_len > 1e-6
+                            && in_vec[0] >= 0.80 * in_len
+                            && in_vec[1].abs() <= 0.35 * in_len
+                            && ov[0] < 0.0
+                            && ov[1] > 0.0
+                    };
+                    let closes_box_loop = |cand: usize, ov: [f64; 2], out_len: f64| -> bool {
+                        if line.len() < 8 || out_len <= 1e-6 {
+                            return false;
+                        }
+                        let [sx, sy] = xy(line[0]);
+                        if sy >= iy - 4.0 {
+                            return false;
+                        }
+                        let to_start = [sx - ix, sy - iy];
+                        let to_start_len = to_start[0].hypot(to_start[1]);
+                        if to_start_len <= 1e-6
+                            || (ov[0] * to_start[0] + ov[1] * to_start[1])
+                                / (out_len * to_start_len)
+                                < 0.70
+                        {
+                            return false;
+                        }
+                        let (mut min_lx, mut max_lx, mut min_ly, mut max_ly) = (
+                            f64::INFINITY,
+                            f64::NEG_INFINITY,
+                            f64::INFINITY,
+                            f64::NEG_INFINITY,
+                        );
+                        for &idx in &line {
+                            let [lx, ly] = xy(idx);
+                            min_lx = min_lx.min(lx);
+                            max_lx = max_lx.max(lx);
+                            min_ly = min_ly.min(ly);
+                            max_ly = max_ly.max(ly);
+                        }
+                        let min_side = (max_lx - min_lx).min(max_ly - min_ly);
+                        if min_side < 4.0 {
+                            return false;
+                        }
+                        let max_gap = 5.5_f64.min(0.22 * min_side);
+                        let mut trail = vec![i];
+                        let mut cur = i.wrapping_add_signed(self.steps[cand]);
+                        let mut dir = cand;
+                        for _ in 0..256 {
+                            let [cx, cy] = xy(cur);
+                            if (cx - sx).hypot(cy - sy) <= max_gap {
+                                let mut cand_ring: Vec<[f64; 2]> = line
+                                    .iter()
+                                    .copied()
+                                    .chain(trail.iter().copied().skip(1))
+                                    .map(xy)
+                                    .collect();
+                                cand_ring.push([cx, cy]);
+                                let m = cand_ring.len();
+                                let area2: f64 = (0..m)
+                                    .map(|k| {
+                                        let a = cand_ring[k];
+                                        let b = cand_ring[(k + 1) % m];
+                                        a[0] * b[1] - b[0] * a[1]
+                                    })
+                                    .sum();
+                                return decompose_rect_box(&cand_ring, area2, scale).is_some();
+                            }
+                            if cur == i {
+                                return false;
+                            }
+                            let back = (dir + 4) % 8;
+                            if edges[cur] & !(1 << back) == 0 {
+                                return false;
+                            }
+                            let next_dir = if junction[cur] {
+                                let [px, py] = xy(trail[trail.len().saturating_sub(6)]);
+                                let step_in = [cx - px, cy - py];
+                                let slen = step_in[0].hypot(step_in[1]);
+                                if slen <= 1e-6 {
+                                    return false;
+                                }
+                                (0..8usize)
+                                    .filter(|&nd| nd != back && edges[cur] & (1 << nd) != 0)
+                                    .filter_map(|nd| {
+                                        let bv = branch_vector(
+                                            edges,
+                                            &self.steps,
+                                            &junction,
+                                            self.stride,
+                                            cur,
+                                            nd,
+                                            6,
+                                            step_in,
+                                        );
+                                        let blen = bv[0].hypot(bv[1]);
+                                        if blen <= 1e-6 {
+                                            return None;
+                                        }
+                                        let bcos = (step_in[0] * bv[0] + step_in[1] * bv[1])
+                                            / (slen * blen);
+                                        (bcos >= 0.65).then_some((nd, bcos))
+                                    })
+                                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                                    .map(|(nd, _)| nd)
+                            } else {
+                                [0, 1, 7, 2, 6, 3, 5]
+                                    .into_iter()
+                                    .map(|k| (dir + k) % 8)
+                                    .find(|&nd| nd != back && edges[cur] & (1 << nd) != 0)
+                            };
+                            let Some(nd) = next_dir else {
+                                return false;
+                            };
+                            trail.push(cur);
+                            cur = cur.wrapping_add_signed(self.steps[nd]);
+                            dir = nd;
+                        }
+                        false
+                    };
+                    let valid: Vec<(usize, [f64; 2], f64, bool, bool)> = (0..8usize)
+                        .filter(|&cand| edges[i] & (1 << cand) != 0)
+                        .filter_map(|cand| {
                             let ov = branch_vector(
                                 edges,
                                 &self.steps,
@@ -817,48 +1019,83 @@ impl Grid {
                                 in_vec,
                             );
                             let out_len = ov[0].hypot(ov[1]);
-                            if in_len <= 1e-6 || out_len <= 1e-6 {
+                            let cos = if in_len <= 1e-6 || out_len <= 1e-6 {
                                 -1.0
                             } else {
                                 (in_vec[0] * ov[0] + in_vec[1] * ov[1]) / (in_len * out_len)
+                            };
+                            let closes_loop = closes_box_loop(cand, ov, out_len);
+                            if !closes_loop && is_upward_hijack(cand) {
+                                return None;
                             }
-                        };
-                        let orig_cos = branch_cos(d0);
-                        if orig_cos < 0.75 {
-                            let picked = (0..8usize)
-                                .filter(|&cand| {
-                                    cand != d0
-                                        && edges[i] & (1 << cand) != 0
-                                        && branch_reaches(edges, &self.steps, i, cand, 3)
-                                })
-                                .map(|cand| (cand, branch_cos(cand)))
-                                .filter(|&(_, cos)| cos >= 0.70 && cos >= orig_cos + 0.12)
-                                .max_by(|a, b| a.1.total_cmp(&b.1))
-                                .map(|(best, _)| best);
-                            if let Some(best) = picked {
-                                Some(best)
-                            } else if orig_cos < 0.35 && line.len() >= 4 && has_through_pair() {
-                                None
-                            } else {
-                                Some(d0)
-                            }
-                        } else {
-                            Some(d0)
-                        }
+                            let reaches3 = branch_reaches(edges, &self.steps, i, cand, 3);
+                            Some((cand, ov, cos, reaches3, closes_loop))
+                        })
+                        .collect();
+                    if valid.is_empty() {
+                        break;
+                    }
+                    let orig_entry = [0, 1, 7]
+                        .into_iter()
+                        .map(|k| (direction + k) % 8)
+                        .find_map(|d| valid.iter().copied().find(|e| e.0 == d));
+                    let picked = if let Some((d0, _, orig_cos, _, _)) = orig_entry
+                        && orig_cos >= 0.75
+                    {
+                        Some(d0)
                     } else {
-                        None
+                        valid
+                            .iter()
+                            .copied()
+                            .filter(|&(cand, _, cos, reaches3, _)| {
+                                reaches3
+                                    && Some(cand) != orig_entry.map(|e| e.0)
+                                    && cos >= 0.70
+                                    && orig_entry.is_none_or(|e| cos >= e.2 + 0.12)
+                            })
+                            .max_by(|a, b| a.2.total_cmp(&b.2))
+                            .map(|(best, _, _, _, _)| best)
                     };
-                    if let Some(d) = forward {
+                    if let Some(d) = picked {
                         d
-                    } else {
-                        if line.len() >= 4 && has_through_pair() {
+                    } else if let Some((d0, ov0, orig_cos, _, closes_loop)) = orig_entry {
+                        if !closes_loop
+                            && line.len() >= 4
+                            && ((orig_cos < 0.35 && has_live_through_pair())
+                                || (orig_cos < 0.62 && has_init_shelf_pair()))
+                        {
                             break;
                         }
-                        [2, 6, 3, 5, 4, 1, 7, 0]
+                        if !closes_loop
+                            && line.len() >= 4
+                            && is_real_junction
+                            && orig_cos < -0.35
+                            && !is_hengpie_turn(ov0)
+                        {
+                            break;
+                        }
+                        d0
+                    } else {
+                        if line.len() >= 4 && has_live_through_pair() {
+                            break;
+                        }
+                        let (cand, ov, cos, _, closes_loop) = [2, 6, 3, 5, 4, 1, 7, 0]
                             .into_iter()
                             .map(|k| (direction + k) % 8)
-                            .find(|&d| edges[i] & (1 << d) != 0)
-                            .unwrap()
+                            .find_map(|d| valid.iter().copied().find(|e| e.0 == d))
+                            .unwrap();
+                        if !closes_loop && line.len() >= 4 && cos < 0.62 && has_init_shelf_pair() {
+                            break;
+                        }
+                        if !closes_loop
+                            && line.len() >= 4
+                            && is_real_junction
+                            && cos < -0.35
+                            && !is_hengpie_turn(ov)
+                        {
+                            break;
+                        }
+                        cand
                     }
                 } else {
                     [0, 1, 7, 2, 6, 3, 5, 4]
@@ -1055,7 +1292,8 @@ impl Grid {
                         }
                     } else if y1 > y0
                         && (y1 - y0) >= 0.45_f64.max(3.0 * scale)
-                        && (x1 - x0).abs() <= (y1 - y0) * 0.35
+                        && ((x1 - x0).abs() <= (y1 - y0) * 0.45
+                            || (end_junc && !start_junc && (x1 - x0).abs() <= (y1 - y0) * 0.62))
                         && chord >= 0.65 * arc_len
                     {
                         // Vertical stem traced bottom-to-top in Y-up paper space
@@ -1081,6 +1319,7 @@ impl Grid {
                             let end_mass = endpoint_ink_width(ink, self.stride, &line, q, true);
                             let mid_mass = mid_ink_width(ink, self.stride, &line);
                             let is_tapered_pie = !start_junc
+                                && (!end_junc || ady > adx * 0.08)
                                 && line.len() >= 6
                                 && start_mass > mid_mass * 1.12
                                 && end_mass < mid_mass * 0.72
@@ -1247,11 +1486,74 @@ fn branch_vector(
     [p1[0] - p0[0], p1[1] - p0[1]]
 }
 
+// Longer 12-step lookahead used solely by `is_upward_hijack` so a short waist
+// bridge between two nearby junctions (`方` 96px top bar) sees the continuing bar.
+#[allow(clippy::too_many_arguments)]
+fn upward_check_vector(
+    edges: &[u8],
+    steps: &[isize; 8],
+    junction: &[bool],
+    stride: usize,
+    start: usize,
+    mut dir: usize,
+    depth: usize,
+    in_vec: [f64; 2],
+) -> [f64; 2] {
+    let pt = |idx: usize| [(idx % stride) as f64, (idx / stride) as f64];
+    let p0 = pt(start);
+    let in_len = in_vec[0].hypot(in_vec[1]);
+    let mut cur = start;
+    let mut crossed_junction = false;
+    for step in 0..depth {
+        if edges[cur] & (1 << dir) == 0 {
+            break;
+        }
+        cur = cur.wrapping_add_signed(steps[dir]);
+        if step + 1 < depth {
+            let next_dir = if !junction[cur] {
+                [0, 1, 7, 2, 6]
+                    .into_iter()
+                    .map(|k| (dir + k) % 8)
+                    .find(|&nd| nd != (dir + 4) % 8 && edges[cur] & (1 << nd) != 0)
+            } else if !crossed_junction && step < 6 && in_len > 1e-6 {
+                crossed_junction = true;
+                let pc = pt(cur);
+                (0..8usize)
+                    .filter(|&nd| {
+                        nd != (dir + 4) % 8
+                            && edges[cur] & (1 << nd) != 0
+                            && branch_reaches(edges, steps, cur, nd, 2)
+                    })
+                    .filter_map(|nd| {
+                        let np = pt(cur.wrapping_add_signed(steps[nd]));
+                        let (sdx, sdy) = (np[0] - pc[0], np[1] - pc[1]);
+                        let sl = sdx.hypot(sdy);
+                        if sl <= 1e-6 {
+                            return None;
+                        }
+                        let cos = (in_vec[0] * sdx + in_vec[1] * sdy) / (in_len * sl);
+                        (cos >= 0.60).then_some((nd, cos))
+                    })
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(nd, _)| nd)
+            } else {
+                None
+            };
+            let Some(nd) = next_dir else {
+                break;
+            };
+            dir = nd;
+        }
+    }
+    let p1 = pt(cur);
+    [p1[0] - p0[0], p1[1] - p0[1]]
+}
+
 fn is_reversed_hooked_stem(pts: &[[f64; 2]], start_junc: bool, end_junc: bool, scale: f64) -> bool {
     if !end_junc || start_junc || pts.len() < 3 {
         return false;
     }
-    let ([_, y0], [x1, y1]) = (pts[0], *pts.last().unwrap());
+    let ([x0, y0], [x1, y1]) = (pts[0], *pts.last().unwrap());
     if y1 - y0 < 0.45_f64.max(3.0 * scale) {
         return false;
     }
@@ -1260,7 +1562,19 @@ fn is_reversed_hooked_stem(pts: &[[f64; 2]], start_junc: bool, end_junc: bool, s
         .copied()
         .min_by(|a, b| a[1].total_cmp(&b[1]))
         .unwrap();
-    y0 - min_y >= 1.2 * scale && y1 - min_y >= 4.0 * scale && (x1 - vx).abs() <= (y1 - min_y) * 0.35
+    let has_hook_valley = y0 - min_y >= 1.2 * scale
+        && y1 - min_y >= 4.0 * scale
+        && (x1 - vx).abs() <= (y1 - min_y) * 0.45;
+    let max_x = pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+    let arc_len: f64 = pts
+        .windows(2)
+        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+        .sum();
+    let chord = (x1 - x0).hypot(y1 - y0);
+    let has_right_belly = y1 - y0 >= 0.45_f64.max(4.0 * scale)
+        && max_x - x0.max(x1) >= 1.5 * scale
+        && chord <= 0.86 * arc_len;
+    has_hook_valley || has_right_belly
 }
 
 impl Project {
@@ -1730,7 +2044,7 @@ impl Project {
             (l, t, r, b)
         };
         let eligible_box =
-            |w: f64, h: f64| -> bool { w >= 1.6 && h >= 1.6 && (0.45..=2.2).contains(&(w / h)) };
+            |w: f64, h: f64| -> bool { w >= 1.6 && h >= 1.6 && (0.38..=2.2).contains(&(w / h)) };
         let nearest_interior = |pts: &[[f64; 2]], tx: f64, ty: f64| -> Option<(usize, f64)> {
             if pts.len() < 3 {
                 return None;
@@ -1846,20 +2160,35 @@ impl Project {
                 total_points += 1;
                 continue;
             }
-            // `冂` (endpoints BL & BR, interior TL -> TR) -> `丨` (TL->BL) + `┐` (TL->TR->BR).
-            if ((near(p0, l, b) && near(p1, r, b)) || (near(p0, r, b) && near(p1, l, b)))
+            // `冂` (endpoints BL & BR or mid-right leg e.g. `眼`, interior TL -> TR) ->
+            // `丨` (TL->BL) + `┐` (TL->TR->BR/MR).
+            let near_right_wall = |p: [f64; 2]| p[0] >= r - 0.24 * w && p[1] >= t + 0.30 * h;
+            if ((near(p0, l, b) && near_right_wall(p1)) || (near_right_wall(p0) && near(p1, l, b)))
                 && pts_all(&s.pts, &|x, yd| {
                     on_left(x, yd) || on_top(x, yd) || on_right(x, yd)
                 })
-                && let Some((mut left_v, tr_fold)) =
-                    split_oriented(&s.pts, [l, b], [l, t], [r, t], false)
             {
-                if left_v.last().unwrap()[1] > left_v[0][1] {
-                    left_v.reverse();
+                let mut ordered = s.pts.clone();
+                if near(p1, l, b) && !near(p0, l, b) {
+                    ordered.reverse();
                 }
-                emit_pair(&mut mid, left_v, tr_fold, s.color);
-                total_points += 1;
-                continue;
+                if let (Some((k_tl, d_tl)), Some((k_tr, d_tr))) = (
+                    nearest_interior(&ordered, l, t),
+                    nearest_interior(&ordered, r, t),
+                ) && d_tl.max(d_tr) <= 0.24 * w.min(h)
+                    && k_tl > 0
+                    && k_tl < k_tr
+                    && k_tr + 1 < ordered.len()
+                {
+                    let mut left_v = ordered[..=k_tl].to_vec();
+                    let tr_fold = ordered[k_tl..].to_vec();
+                    if left_v.last().unwrap()[1] > left_v[0][1] {
+                        left_v.reverse();
+                    }
+                    emit_pair(&mut mid, left_v, tr_fold, s.color);
+                    total_points += 1;
+                    continue;
+                }
             }
             // `⊏` (endpoints TR & BR, interior TL -> BL) -> `一` (TL->TR) + `∟` (TL->BL->BR).
             if ((near(p0, r, t) && near(p1, r, b)) || (near(p0, r, b) && near(p1, r, t)))
@@ -1890,6 +2219,53 @@ impl Project {
                 emit_pair(&mut mid, u_fold, right_v, s.color);
                 total_points += 1;
                 continue;
+            }
+            // Open-right 4-wall C-frame (`追` inner box: BR -> BL -> TL -> TR -> MR) ->
+            // `丨` (TL->BL) + `┐` (TL->TR->MR) + `一` (BL->BR).
+            let is_mid_right =
+                |p: [f64; 2]| p[0] >= r - 0.26 * w && p[1] >= t + 0.18 * h && p[1] <= b - 0.20 * h;
+            if mid.len() + remaining + 1 < MAX_STROKES
+                && total_points + 1 < MAX_POINTS
+                && ((near(p0, r, b) && is_mid_right(p1)) || (is_mid_right(p0) && near(p1, r, b)))
+                && pts_all(&s.pts, &|x, yd| {
+                    on_bot(x, yd) || on_left(x, yd) || on_top(x, yd) || on_right(x, yd)
+                })
+            {
+                let mut ordered = s.pts.clone();
+                if near(p1, r, b) && !near(p0, r, b) {
+                    ordered.reverse();
+                }
+                if let (Some((k_bl, d_bl)), Some((k_tl, d_tl)), Some((k_tr, d_tr))) = (
+                    nearest_interior(&ordered, l, b),
+                    nearest_interior(&ordered, l, t),
+                    nearest_interior(&ordered, r, t),
+                ) && d_bl.max(d_tl).max(d_tr) <= 0.25 * w.min(h)
+                    && 0 < k_bl
+                    && k_bl < k_tl
+                    && k_tl < k_tr
+                    && k_tr + 1 < ordered.len()
+                {
+                    let mut bottom_bar = ordered[..=k_bl].to_vec();
+                    let mut left_v = ordered[k_bl..=k_tl].to_vec();
+                    let tr_fold = ordered[k_tl..].to_vec();
+                    if bottom_bar.last().unwrap()[0] < bottom_bar[0][0] {
+                        bottom_bar.reverse();
+                    }
+                    if left_v.last().unwrap()[1] > left_v[0][1] {
+                        left_v.reverse();
+                    }
+                    emit_pair(&mut mid, left_v, tr_fold, s.color);
+                    mid.push(Stroke {
+                        pts: bottom_bar,
+                        closed: false,
+                        kind: Kind::Centerline,
+                        pressure: Vec::new(),
+                        is_dot_dab: false,
+                        color: s.color,
+                    });
+                    total_points += 2;
+                    continue;
+                }
             }
             mid.push(s);
         }
@@ -1967,28 +2343,34 @@ impl Project {
                 ((z[0] - a[0]).abs(), (z[1] - a[1]).abs())
             };
 
-            // Rule K1: upper-left `┌` -> `top_bar` (TL->TR) + `left_stem` (TL->BL).
-            let on_ul = s.pts.iter().all(|&[x, y]| {
-                let yd = height_mm - y;
-                yd <= t + 0.25 * h || x <= l + 0.25 * w
-            });
-            if on_ul
-                && let Some((k, corner_d)) = nearest_interior(&s.pts, l, t)
-                && corner_d <= 0.22 * w.min(h)
+            // Rule K1: upper-left `┌` (vertical `匚` and leftward-flaring `竖撇` frames
+            // like `厂`/`广`/`疒`/`斤`) -> `top_bar` (TL->TR) + `left_stem` (TL->BL).
+            let near_tr = |p: [f64; 2]| p[0] >= r - 0.18 * w && p[1] <= t + 0.26 * h;
+            let near_bl = |p: [f64; 2]| p[0] <= l + 0.24 * w && p[1] >= b - 0.18 * h;
+            if ((near_tr(p0) && near_bl(p1)) || (near_bl(p0) && near_tr(p1)))
+                && let Some((k, xc, yc)) = s.pts[1..s.pts.len() - 1]
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(off, &[x, y])| {
+                        let yd = height_mm - y;
+                        (x <= l + 0.42 * w && yd <= t + 0.22 * h).then_some((off + 1, x, yd))
+                    })
+                    .min_by(|a, b| {
+                        let sa = (a.2 - t) + 0.35 * (a.1 - l);
+                        let sb = (b.2 - t) + 0.35 * (b.1 - l);
+                        sa.total_cmp(&sb)
+                    })
             {
-                let near_tr = |p: [f64; 2]| p[0] >= r - 0.18 * w && p[1] <= t + 0.24 * h;
-                let near_bl = |p: [f64; 2]| p[0] <= l + 0.24 * w && p[1] >= b - 0.18 * h;
-                if (near_tr(p0) && near_bl(p1)) || (near_bl(p0) && near_tr(p1)) {
-                    let mut a = s.pts[..=k].to_vec();
-                    let mut z = s.pts[k..].to_vec();
-                    let (ax, ay) = arm_span(&a);
-                    let (zx, zy) = arm_span(&z);
-                    let (mut top_bar, mut left_stem) = if ax * zy >= ay * zx {
-                        (a, z)
-                    } else {
-                        std::mem::swap(&mut a, &mut z);
-                        (a, z)
-                    };
+                let a = s.pts[..=k].to_vec();
+                let z = s.pts[k..].to_vec();
+                let (mut top_bar, mut left_stem) = if near_tr(p0) { (a, z) } else { (z, a) };
+                let corridors_ok = r - xc >= 0.48 * w
+                    && b - yc >= 0.72 * h
+                    && top_bar
+                        .iter()
+                        .all(|&[x, y]| height_mm - y <= t + 0.28 * h && x >= xc - 0.06 * w)
+                    && left_stem.iter().all(|&[x, _]| x <= xc + 0.08 * w);
+                if corridors_ok {
                     if top_bar.last().unwrap()[0] < top_bar[0][0] {
                         top_bar.reverse();
                     }
@@ -2670,5 +3052,96 @@ mod contrast_tests {
             "parallel bars sharing a witness must never merge: {:?}",
             neg.strokes.iter().map(|s| &s.pts).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn junction_guards_prevent_upward_and_shelf_hijack_while_preserving_ti_crossing() {
+        let scale = 0.15_f64;
+        let mk_img = |w: u32, h: u32, draw: &dyn Fn(&mut RgbaImage)| -> RgbaImage {
+            let mut img = RgbaImage::from_pixel(w, h, Rgba([0, 0, 0, 0]));
+            draw(&mut img);
+            img
+        };
+        let put = |img: &mut RgbaImage, x: i32, y: i32| {
+            if x >= 0 && y >= 0 && x < img.width() as i32 && y < img.height() as i32 {
+                img.put_pixel(x as u32, y as u32, Rgba([0, 0, 0, 255]));
+            }
+        };
+        let line = |img: &mut RgbaImage, x0: f64, y0: f64, x1: f64, y1: f64| {
+            let steps = ((x1 - x0).abs().max((y1 - y0).abs()) * 2.0).ceil() as i32;
+            for s in 0..=steps {
+                let t = s as f64 / steps.max(1) as f64;
+                let x = (x0 + (x1 - x0) * t).round() as i32;
+                let y = (y0 + (y1 - y0) * t).round() as i32;
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        put(img, x + dx, y + dy);
+                    }
+                }
+            }
+        };
+
+        // 1. Horizontal bar meeting an upper diagonal `撇` at a 3-way junction must not climb upward.
+        let img_up = mk_img(96, 96, &|img| {
+            line(img, 16.0, 56.0, 56.0, 56.0);
+            line(img, 56.0, 56.0, 74.0, 28.0);
+            line(img, 56.0, 56.0, 56.0, 82.0);
+        });
+        let p_up = trace(&img_up, 96.0 * scale, &Cancellation::default()).unwrap();
+        for s in &p_up.strokes {
+            let dy_down =
+                (p_up.height_mm - s.pts.last().unwrap()[1]) - (p_up.height_mm - s.pts[0][1]);
+            let dx = s.pts.last().unwrap()[0] - s.pts[0][0];
+            assert!(
+                !(dy_down < -1.2 && dx > 0.2),
+                "horizontal bar must not hijack upward along upper stroke: {:?}",
+                s.pts
+            );
+        }
+
+        // 2. Genuine rising `提` (~30 deg up-right) crossing a vertical stem remains intact.
+        let img_ti = mk_img(96, 96, &|img| {
+            line(img, 18.0, 62.0, 76.0, 30.0);
+            line(img, 46.0, 18.0, 46.0, 78.0);
+        });
+        let p_ti = trace(&img_ti, 96.0 * scale, &Cancellation::default()).unwrap();
+        let has_full_ti = p_ti.strokes.iter().any(|s| {
+            let dx = (s.pts.last().unwrap()[0] - s.pts[0][0]).abs();
+            dx >= 5.5
+        });
+        assert!(
+            has_full_ti,
+            "rising `提` crossing vertical must stay unbroken: {:?}",
+            p_ti.strokes.iter().map(|s| &s.pts).collect::<Vec<_>>()
+        );
+
+        // 3. Inward-slanted (~20 deg down-left) leg landing on a horizontal through-shelf must stop.
+        let img_shelf = mk_img(96, 96, &|img| {
+            line(img, 26.0, 20.0, 72.0, 20.0);
+            line(img, 72.0, 20.0, 60.0, 52.0);
+            line(img, 18.0, 52.0, 78.0, 52.0);
+        });
+        let p_shelf = trace(&img_shelf, 96.0 * scale, &Cancellation::default()).unwrap();
+        let eats_shelf_left = p_shelf.strokes.iter().any(|s| {
+            let min_y_down = s
+                .pts
+                .iter()
+                .map(|p| p_shelf.height_mm - p[1])
+                .fold(f64::INFINITY, f64::min);
+            let end_x = s.pts.last().unwrap()[0];
+            let end_y_down = p_shelf.height_mm - s.pts.last().unwrap()[1];
+            min_y_down < 4.5 && end_y_down > 6.5 && end_x < 6.0
+        });
+        assert!(
+            !eats_shelf_left,
+            "slanted 横折 must stop at horizontal shelf T-junction: {:?}",
+            p_shelf.strokes.iter().map(|s| &s.pts).collect::<Vec<_>>()
+        );
+
+        // 4. `is_reversed_hooked_stem`: right-bulging `母`-style hook flips; straight `提` does not.
+        let mu_hook = vec![[3.0, 1.0], [5.5, 0.8], [7.2, 2.0], [7.0, 6.0], [5.0, 8.8]];
+        assert!(is_reversed_hooked_stem(&mu_hook, false, true, scale));
+        let straight_ti = vec![[1.0, 1.0], [3.0, 2.2], [5.0, 3.4], [7.0, 4.6]];
+        assert!(!is_reversed_hooked_stem(&straight_ti, false, true, scale));
     }
 }

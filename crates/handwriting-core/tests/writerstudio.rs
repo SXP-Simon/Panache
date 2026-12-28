@@ -1984,3 +1984,109 @@ fn real_wenkai_zou_jian_li_jiu_follow_human_stroke_order() {
         }
     }
 }
+
+#[test]
+fn real_wenkai_ma_shu_bing_tong_avoid_junction_hijack() {
+    use handwriting_core::writerstudio::{Compensation::Off, Pen, trace_with_pen};
+    use std::path::Path;
+
+    let cjk_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let cjk_bytes = std::fs::read(&cjk_path).expect("bundled CJK font");
+    let font = fontdue::Font::from_bytes(cjk_bytes, fontdue::FontSettings::default()).unwrap();
+
+    let render_char_strokes = |ch: char, px: f32, side_h: u32| -> Vec<Vec<[f64; 2]>> {
+        let (m, bmp) = font.rasterize(ch, px);
+        let gap = 24_i32;
+        let total_w = m.width as i32 + gap;
+        let side_w = (total_w.max(side_h as i32) + gap) as u32;
+        let mut img = RgbaImage::new(side_w, side_h);
+        let cur_x = ((side_w as i32 - total_w) / 2).max(12);
+        let oy = ((side_h as i32 - m.height as i32) / 2).max(0);
+        for y in 0..m.height {
+            for x in 0..m.width {
+                let a = bmp[y * m.width + x];
+                if a >= 96 {
+                    img.put_pixel(
+                        (cur_x + x as i32) as u32,
+                        (oy + y as i32) as u32,
+                        Rgba([28, 40, 68, a]),
+                    );
+                }
+            }
+        }
+        let width_mm = side_w as f64 * 0.148;
+        let height_mm = side_h as f64 * 0.148;
+        let pen = Pen {
+            diameter_mm: 0.35,
+            compensation: Off,
+        };
+        let mut out = Vec::new();
+        trace_with_pen(&img, width_mm, pen, &Cancellation::default())
+            .unwrap()
+            .write(&mut out)
+            .unwrap();
+        let doc: Value = serde_json::from_slice(&out).unwrap();
+        doc["doc"]["objects"][0]["strokes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                s["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| [p[0].as_f64().unwrap(), height_mm - p[1].as_f64().unwrap()])
+                    .collect()
+            })
+            .filter(|pts: &Vec<[f64; 2]>| pts.len() >= 2)
+            .collect()
+    };
+
+    for (px, side_h) in [(64.0_f32, 96_u32), (80.0_f32, 120_u32)] {
+        for ch in [
+            '马', '书', '母', '承', '阅', '病', '痛', '同', '断', '由', '追', '眼', '绝', '食',
+            '房', '度', '漏', '银',
+        ] {
+            let strokes = render_char_strokes(ch, px, side_h);
+            assert!(!strokes.is_empty(), "{ch} ({px}px) produced zero strokes");
+            let c_left = strokes
+                .iter()
+                .flat_map(|s| s.iter())
+                .map(|p| p[0])
+                .fold(f64::INFINITY, f64::min);
+            let c_right = strokes
+                .iter()
+                .flat_map(|s| s.iter())
+                .map(|p| p[0])
+                .fold(f64::NEG_INFINITY, f64::max);
+            let c_top = strokes
+                .iter()
+                .flat_map(|s| s.iter())
+                .map(|p| p[1])
+                .fold(f64::INFINITY, f64::min);
+            let cw = (c_right - c_left).max(0.01);
+            for (idx, pts) in strokes.iter().enumerate() {
+                let ([x0, y0], [x1, y1]) = (pts[0], *pts.last().unwrap());
+                let dx = x1 - x0;
+                let dy_down = y1 - y0;
+                let chord = dx.hypot(dy_down);
+                let arc: f64 = pts
+                    .windows(2)
+                    .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                    .sum();
+                let is_ti = dx > 0.75 * (-dy_down) && arc <= 1.35 * chord;
+                assert!(
+                    dy_down >= -1.15 || is_ti,
+                    "{ch} ({px}px) stroke #{idx} climbs upward: dx={dx:.2} dy={dy_down:.2} arc={arc:.2} pts={pts:?}"
+                );
+                if matches!(ch, '马' | '书') && y0 <= c_top + 2.5 && arc >= 8.0 {
+                    assert!(
+                        x1 > c_left + 0.35 * cw,
+                        "{ch} ({px}px) top stroke #{idx} hijacks shelf backwards: x1={x1:.2} c_left={c_left:.2} cw={cw:.2}"
+                    );
+                }
+            }
+        }
+    }
+}
