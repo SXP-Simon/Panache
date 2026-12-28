@@ -329,7 +329,10 @@ impl SingleLineSvgFont {
             }
             out
         };
-        for (u1, u2, g1, g2, kv) in raw_hkern {
+        'hkern: for (u1, u2, g1, g2, kv) in raw_hkern {
+            if hkern.len() >= MAX_HKERN_PAIRS {
+                break 'hkern;
+            }
             // SVG 1.1: `k` is subtracted from the advance between glyph 1 and glyph 2.
             let kern_em = (-(kv * inv_em) as f32).clamp(-0.5, 0.5);
             if !kern_em.is_finite() || kern_em == 0.0 {
@@ -340,7 +343,7 @@ impl SingleLineSvgFont {
             for l in &left {
                 for r in &right {
                     if hkern.len() >= MAX_HKERN_PAIRS {
-                        break;
+                        break 'hkern;
                     }
                     hkern.entry((*l, *r)).or_insert(kern_em);
                 }
@@ -1232,6 +1235,21 @@ mod tests {
         let (len, lig) = font.match_ligature(&['f', 'f', 'i', 'x']).unwrap();
         assert_eq!(len, 3);
         assert!((lig.advance_em - 0.62).abs() < 1e-4);
+
+        let wide: String = ('a'..='z')
+            .chain('A'..='Z')
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut big = String::from(
+            r#"<svg><font><font-face units-per-em="1000"/><glyph unicode="a" d="M0 0L100 100"/>"#,
+        );
+        for k in 1..=20 {
+            big.push_str(&format!(r#"<hkern u1="{wide}" u2="{wide}" k="{k}"/>"#));
+        }
+        big.push_str("</font></svg>");
+        let capped = SingleLineSvgFont::parse(big.as_bytes()).unwrap();
+        assert!(capped.hkern_count() <= MAX_HKERN_PAIRS);
     }
 
     #[test]

@@ -705,6 +705,9 @@ fn render_planes(
                 let mut chars = Vec::with_capacity(4);
                 let mut j = idx;
                 while j < units.len() && chars.len() < 4 {
+                    if units[j].len() != 1 {
+                        break;
+                    }
                     let expected = start_node + chars.len();
                     let cur_start = (units[j].as_ptr() as usize - base_ptr) / stride;
                     if cur_start != expected {

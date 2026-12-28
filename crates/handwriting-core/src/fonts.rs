@@ -290,10 +290,6 @@ impl FontBook {
         {
             book.fonts.push(cached_math_fraktur()?);
         }
-        if book.is_single_line() && !fallbacks.is_empty() {
-            book.fonts
-                .push(Arc::new(LatinFont::Handlee.load()?.clone()));
-        }
         Ok(book)
     }
     pub fn load_primary(bytes: &[u8]) -> Result<PrimaryFont> {

@@ -1838,7 +1838,7 @@ fn single_line_svg_mathpen_samples_svg_metrics_independently_of_cjk_fallback() {
 fn single_line_svg_applies_hkern_pairs_and_native_cursive_ligatures() {
     let make_svg = |with_hkern: bool| {
         let kern = if with_hkern {
-            r#"<hkern u1="A" u2="V" k="120"/>"#
+            r#"<hkern u1="A" u2="V" k="120"/><hkern u1="i" u2="V" k="100"/>"#
         } else {
             ""
         };
@@ -1959,4 +1959,56 @@ fn single_line_svg_applies_hkern_pairs_and_native_cursive_ligatures() {
             .unwrap(),
         6
     );
+    // monospaced and grid_layout suppress ligatures too (keep 6 strokes).
+    for (monospaced, grid_layout) in [(true, false), (false, true)] {
+        let r = RenderRequest {
+            text: "fit".into(),
+            params: Parameters {
+                width: Some(740),
+                height: Some(300),
+                left_margin: 60.,
+                right_margin: 60.,
+                top_margin: 60.,
+                bottom_margin: 60.,
+                line_spacing: 60.,
+                font_size: 40.,
+                monospaced,
+                grid_layout,
+                perturb_x_sigma: 0.,
+                perturb_y_sigma: 0.,
+                perturb_theta_sigma: 0.,
+                word_spacing_sigma: 0.,
+                line_spacing_sigma: 0.,
+                latin_flow: 0,
+                strikethrough_probability: 0.,
+                seed: 42,
+                ..base_p.clone()
+            },
+            fonts: FontBook::new(&svg_kern, &[]).unwrap(),
+            limits: Limits::default(),
+            background: None,
+            extra_backgrounds: vec![],
+        };
+        let (doc, _) = export(&r);
+        assert_eq!(
+            doc["metadata"]["panache"]["pages"][0]["strokes"]
+                .as_u64()
+                .unwrap(),
+            6,
+            "expected ligatures disabled for monospaced={monospaced}, grid_layout={grid_layout}"
+        );
+    }
+    // Trailing <hkern u1="i" u2="V" k="100"/> applies right after merged "fi" ligature.
+    for layout in [
+        handwriting_core::LayoutStyle::Standard,
+        handwriting_core::LayoutStyle::Homework,
+    ] {
+        let wk = span_x(&render(&svg_kern, "fiV", layout, 0, false));
+        let wn = span_x(&render(&svg_nokern, "fiV", layout, 0, false));
+        assert!(
+            wn - wk > 0.4,
+            "expected post-ligature 'fiV' hkern tightening, got delta={:.3} mm (layout={layout:?})",
+            wn - wk
+        );
+    }
 }
