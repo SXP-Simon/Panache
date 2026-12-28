@@ -2203,34 +2203,75 @@ impl Project {
                 total_points += 1;
                 continue;
             }
-            // `冂` (endpoints BL & BR or mid-right leg e.g. `眼`, interior TL -> TR) ->
-            // `丨` (TL->BL) + `┐` (TL->TR->BR/MR).
-            let near_right_wall = |p: [f64; 2]| p[0] >= r - 0.24 * w && p[1] >= t + 0.30 * h;
-            if ((near(p0, l, b) && near_right_wall(p1)) || (near_right_wall(p0) && near(p1, l, b)))
-                && pts_all(&s.pts, &|x, yd| {
-                    on_left(x, yd) || on_top(x, yd) || on_right(x, yd)
-                })
-            {
+            // `冂` (endpoints BL & BR, mid-right leg e.g. `眼`, or inward bottom-right hook tip
+            // like `周`/`内`) -> `丨`/`竖撇` (TL->BL) + `┐`/`横折钩` (TL->TR->BR/Hook).
+            let near_bl = |p: [f64; 2]| p[0] <= l + 0.26 * w && p[1] >= b - 0.22 * h;
+            let near_right_or_hook = |p: [f64; 2]| {
+                (p[0] >= r - 0.26 * w && p[1] >= t + 0.30 * h)
+                    || (p[0] >= l + 0.52 * w && p[1] >= b - 0.26 * h)
+            };
+            if (near_bl(p0) && near_right_or_hook(p1)) || (near_right_or_hook(p0) && near_bl(p1)) {
                 let mut ordered = s.pts.clone();
-                if near(p1, l, b) && !near(p0, l, b) {
+                if near_bl(p1) && !near_bl(p0) {
                     ordered.reverse();
                 }
-                if let (Some((k_tl, d_tl)), Some((k_tr, d_tr))) = (
-                    nearest_interior(&ordered, l, t),
-                    nearest_interior(&ordered, r, t),
-                ) && d_tl.max(d_tr) <= 0.24 * w.min(h)
-                    && k_tl > 0
-                    && k_tl < k_tr
-                    && k_tr + 1 < ordered.len()
+                if ordered.len() >= 4
+                    && let Some((k_tl, xc_tl, yc_tl)) = ordered[1..ordered.len() - 1]
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(off, &[x, y])| {
+                            let yd = height_mm - y;
+                            (x <= l + 0.38 * w && yd <= t + 0.24 * h).then_some((off + 1, x, yd))
+                        })
+                        .min_by(|a, b| {
+                            let sa = (a.2 - t) + 0.35 * (a.1 - l);
+                            let sb = (b.2 - t) + 0.35 * (b.1 - l);
+                            sa.total_cmp(&sb)
+                        })
+                    && k_tl + 2 < ordered.len()
+                    && let Some((k_tr, xc_tr, _)) = ordered[k_tl + 1..ordered.len() - 1]
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(off, &[x, y])| {
+                            let yd = height_mm - y;
+                            (x >= r - 0.24 * w && yd <= t + 0.26 * h).then_some((
+                                k_tl + 1 + off,
+                                x,
+                                yd,
+                            ))
+                        })
+                        .min_by(|a, b| {
+                            let sa = (a.2 - t) + 0.35 * (r - a.1);
+                            let sb = (b.2 - t) + 0.35 * (r - b.1);
+                            sa.total_cmp(&sb)
+                        })
+                    && xc_tr - xc_tl >= 0.45 * w
+                    && b - yc_tl >= 0.68 * h
                 {
-                    let mut left_v = ordered[..=k_tl].to_vec();
-                    let tr_fold = ordered[k_tl..].to_vec();
-                    if left_v.last().unwrap()[1] > left_v[0][1] {
-                        left_v.reverse();
+                    let left_ok = ordered[..=k_tl].iter().all(|&[x, _]| x <= xc_tl + 0.08 * w);
+                    let top_ok = ordered[k_tl..=k_tr].iter().all(|&[x, y]| {
+                        let yd = height_mm - y;
+                        yd <= t + 0.28 * h && x >= xc_tl - 0.06 * w
+                    });
+                    let right_pts = &ordered[k_tr..];
+                    let has_right_wall = right_pts
+                        .iter()
+                        .any(|&[x, y]| x >= r - 0.22 * w && height_mm - y >= t + 0.30 * h);
+                    let right_ok = has_right_wall
+                        && right_pts.iter().all(|&[x, y]| {
+                            let yd = height_mm - y;
+                            x >= r - 0.26 * w || (x >= l + 0.50 * w && yd >= b - 0.26 * h)
+                        });
+                    if left_ok && top_ok && right_ok {
+                        let mut left_v = ordered[..=k_tl].to_vec();
+                        let tr_fold = ordered[k_tl..].to_vec();
+                        if left_v.last().unwrap()[1] > left_v[0][1] {
+                            left_v.reverse();
+                        }
+                        emit_pair(&mut mid, left_v, tr_fold, s.color);
+                        total_points += 1;
+                        continue;
                     }
-                    emit_pair(&mut mid, left_v, tr_fold, s.color);
-                    total_points += 1;
-                    continue;
                 }
             }
             // `⊏` (endpoints TR & BR, interior TL -> BL) -> `一` (TL->TR) + `∟` (TL->BL->BR).

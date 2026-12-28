@@ -3118,3 +3118,266 @@ fn real_wenkai_left_right_radicals_and_multichar_isolation() {
         );
     }
 }
+
+#[test]
+fn real_wenkai_upper_and_upper_left_enclosures_follow_human_order() {
+    use handwriting_core::writerstudio::Options;
+    let font_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("bundled WenKai font");
+    let fonts = FontBook::new(&font_bytes, &[]).unwrap();
+    let cancel = Cancellation::default();
+
+    let render_pages =
+        |text: String, font_size: f32, line_spacing: f32| -> Vec<Vec<Vec<[f64; 2]>>> {
+            let opts: Options = serde_json::from_value(json!({
+                "width_mm": 100.0,
+                "pen_mm": 0.35,
+                "mode": "hybrid",
+                "compensation": "off"
+            }))
+            .unwrap();
+            let req = RenderRequest {
+                text,
+                fonts: fonts.clone(),
+                params: Parameters {
+                    width: Some(1000),
+                    height: Some(600),
+                    left_margin: 60.,
+                    right_margin: 60.,
+                    top_margin: 72.,
+                    bottom_margin: 60.,
+                    line_spacing,
+                    font_size,
+                    layout_style: handwriting_core::LayoutStyle::Homework,
+                    seed: 42,
+                    preview: false,
+                    strikethrough_probability: 0.0,
+                    ..Parameters::default()
+                },
+                limits: Limits::default(),
+                background: None,
+                extra_backgrounds: vec![],
+            };
+            let book =
+                handwriting_core::writerstudio::generate(&req, opts, &cancel, |_| Ok(())).unwrap();
+            let mut buf = Vec::new();
+            book.write_plotter_json(&mut buf, &cancel).unwrap();
+            let parsed: Value = serde_json::from_slice(&buf).unwrap();
+            parsed["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|page| {
+                    page["blocks"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .flat_map(|blk| blk["strokes"].as_array().unwrap().iter())
+                        .map(|s| {
+                            s["pts"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                                .collect::<Vec<_>>()
+                        })
+                        .filter(|pts| pts.len() >= 2)
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+
+    let norm_boxes = |sts: &[Vec<[f64; 2]>]| -> Vec<(f64, f64, f64, f64)> {
+        let cl = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::INFINITY, f64::min);
+        let cr = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let ct = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::INFINITY, f64::min);
+        let cb = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let cw = (cr - cl).max(0.01);
+        let ch = (cb - ct).max(0.01);
+        sts.iter()
+            .map(|pts| {
+                let l = (pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+                let r = (pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+                let t = (pts.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch;
+                let b = (pts.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch;
+                (l, t, r, b)
+            })
+            .collect()
+    };
+
+    let jiong = ["同", "周", "冈", "网", "用", "肉", "向"];
+    let men = ["问", "间", "闻", "闭", "闲"];
+    let ul = [
+        "度", "座", "店", "庆", "原", "历", "厅", "厚", "病", "痛", "房", "居", "层", "尾",
+    ];
+    let neg = ["旧", "但", "明明"];
+    let mut all_chars: Vec<&str> = Vec::new();
+    all_chars.extend(jiong);
+    all_chars.extend(men);
+    all_chars.extend(ul);
+    all_chars.extend(neg);
+
+    for (font_size, line_spacing) in [(64.0_f32, 122.0_f32), (80.0_f32, 152.0_f32)] {
+        let pages = render_pages(all_chars.join("\n---\n"), font_size, line_spacing);
+        assert_eq!(pages.len(), all_chars.len());
+        let mut idx = 0usize;
+
+        // 1. `冂`: outer left wall & right `横折钩` finish before inner bars (allowing top `丿` in `向`).
+        let mut jiong_ok = 0usize;
+        for ch in jiong {
+            let sts = &pages[idx];
+            idx += 1;
+            let boxes = norm_boxes(sts);
+            let outer_pos: Vec<usize> = boxes
+                .iter()
+                .enumerate()
+                .filter(|(_, (l, t, r, b))| {
+                    (*l <= 0.14 && *r <= 0.30 && *b - *t >= 0.50)
+                        || (*r >= 0.90 && *t <= 0.30 && *b >= 0.78 && *r - *l >= 0.44)
+                })
+                .map(|(i, _)| i)
+                .collect();
+            if outer_pos.len() == 2 {
+                let first_inner = (0..boxes.len()).find(|i| {
+                    let (l, t, r, b) = boxes[*i];
+                    let is_serif = r - l <= 0.14 && b - t <= 0.10 && r <= 0.30 && b <= 0.32;
+                    let is_tl_bar = b - t <= 0.10 && b <= 0.32 && l <= 0.16 && r <= 0.56;
+                    !(outer_pos.contains(i)
+                        || is_serif
+                        || is_tl_bar
+                        || (ch == "向" && t <= 0.08 && b <= 0.34))
+                });
+                let last_outer = *outer_pos.last().unwrap();
+                if first_inner.is_some_and(|fi| last_outer < fi) {
+                    jiong_ok += 1;
+                }
+            }
+        }
+        assert!(
+            jiong_ok >= 4,
+            "{font_size}px: expected >= 4 clean `冂` outer-before-inner glyphs, got {jiong_ok}"
+        );
+
+        // 2. `门`: dot (when unmerged) -> left `丨` -> right `𠃌` before inner core.
+        let mut men_ok = 0usize;
+        for ch in men {
+            let sts = &pages[idx];
+            idx += 1;
+            let boxes = norm_boxes(sts);
+            let dot_i = boxes
+                .iter()
+                .position(|(l, t, r, b)| *l <= 0.32 && *r <= 0.40 && *t <= 0.08 && *b <= 0.22);
+            let left_i = boxes
+                .iter()
+                .position(|(l, t, r, b)| *l <= 0.12 && *r <= 0.28 && *b - *t >= 0.50);
+            let right_span = boxes
+                .iter()
+                .position(|(l, t, r, b)| *l >= 0.10 && *r >= 0.90 && *t <= 0.30 && *b >= 0.78)
+                .map(|i| (i, i))
+                .or_else(|| {
+                    let top_r = boxes.iter().position(|(l, t, r, b)| {
+                        *l >= 0.35 && *r >= 0.90 && *t <= 0.24 && *b <= 0.24
+                    })?;
+                    let leg_r = boxes.iter().position(|(l, t, r, b)| {
+                        *l >= 0.55 && *r >= 0.90 && *t <= 0.26 && *b >= 0.78
+                    })?;
+                    (top_r < leg_r).then_some((top_r, leg_r))
+                });
+            if let (Some(li), Some((r_start, r_end))) = (left_i, right_span) {
+                let dot_ok = dot_i.is_none_or(|di| di < li);
+                let first_inner = (0..boxes.len()).find(|&i| {
+                    !(Some(i) == dot_i
+                        || i == li
+                        || i == r_start
+                        || i == r_end
+                        || (boxes[i].0 >= 0.70 && boxes[i].1 >= 0.80)
+                        || (boxes[i].2 <= 0.30 && boxes[i].3 <= 0.22))
+                });
+                if dot_ok && li < r_start && first_inner.is_some_and(|fi| r_end < fi) {
+                    men_ok += 1;
+                }
+            } else {
+                let _ = ch;
+            }
+        }
+        assert!(
+            men_ok >= 3,
+            "{font_size}px: expected >= 3 clean `门` (`丶 -> 丨 -> 𠃌 -> inner`) glyphs, got {men_ok}"
+        );
+
+        // 3. `广`/`厂`/`疒`/`尸`/`户`: canopy dot (if present) -> top bar -> left pie before inner core.
+        let mut ul_ok = 0usize;
+        for ch in ul {
+            let sts = &pages[idx];
+            idx += 1;
+            let boxes = norm_boxes(sts);
+            let has_dot_rad = matches!(ch, "度" | "座" | "店" | "庆" | "床" | "病" | "痛");
+            let dot_i = if has_dot_rad {
+                boxes
+                    .iter()
+                    .position(|(l, t, r, b)| *t <= 0.06 && *b <= 0.22 && *l >= 0.28 && *r <= 0.84)
+            } else {
+                None
+            };
+            let pie_i = boxes
+                .iter()
+                .position(|(l, t, r, b)| *l <= 0.10 && *r <= 0.36 && *t <= 0.28 && *b - *t >= 0.46);
+            let top_i = boxes
+                .iter()
+                .position(|(l, t, r, b)| *l <= 0.36 && *r >= 0.80 && *b <= 0.36 && *t <= 0.20);
+            if let (Some(ti), Some(pi)) = (top_i, pie_i) {
+                let dot_ok = if has_dot_rad {
+                    dot_i.is_some_and(|di| di < ti)
+                } else {
+                    true
+                };
+                if dot_ok && ti < pi {
+                    ul_ok += 1;
+                }
+            }
+        }
+        assert!(
+            ul_ok >= 6,
+            "{font_size}px: expected >= 6 clean `广/厂/疒/尸/户` outer-order glyphs, got {ul_ok}"
+        );
+
+        // 4. Negative controls: `旧`, `但`, and `明明` keep left-component-before-right-component order.
+        for neg_ch in neg {
+            let sts = &pages[idx];
+            idx += 1;
+            let boxes = norm_boxes(sts);
+            let split = match neg_ch {
+                "旧" => 0.26,
+                "但" => 0.32,
+                _ => 0.48,
+            };
+            let sides: Vec<bool> = boxes
+                .iter()
+                .map(|(l, _t, r, _b)| 0.5 * (l + r) <= split)
+                .collect();
+            let first_r = sides.iter().position(|&is_l| !is_l);
+            let last_l = sides.iter().rposition(|&is_l| is_l);
+            assert!(
+                matches!((first_r, last_l), (Some(fr), Some(ll)) if ll < fr),
+                "{neg_ch} ({font_size}px): negative control interleaved across x={split}; sides={sides:?}"
+            );
+        }
+    }
+}
