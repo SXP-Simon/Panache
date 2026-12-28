@@ -154,7 +154,7 @@ pub(super) fn export(
                 "离线确定性 GRBL/grblHAL/Marlin/Klipper G-code（单页，Z 轴抬笔或舵机/模拟输出控制，支持自定义停靠点 park_mm、短点驻留 dot_dwell_ms 与微间隙接笔 merge_gap_mm，不含串口操作）。未连接设备。正式落笔前请先抬笔空程核对原点、可达行程、进给速度及抬落笔方向/脉宽。"
             }
             PlotterFormat::Hpgl => {
-                "离线确定性 HP-GL（单页，40 整数绘图单位/mm，支持 SP1..SP8 笔轮映射、微间隙接笔 merge_gap_mm 与床尺寸预检，不含串口操作）。未连接设备。上机前请在 Inkcut/Chiplotle 或绘图仪面板核对原点、笔槽颜色、笔速与有效画幅。"
+                "离线确定性 HP-GL（单页，40 整数绘图单位/mm，支持笔速 VS、笔压 force FS1..FS8、自定义停靠点 park_mm、无落笔旋转框定 frame_only、SP1..SP8 笔轮映射、微间隙接笔 merge_gap_mm 与床尺寸预检，不含串口操作）。未连接设备。上机前请在 Inkcut/Chiplotle 或绘图仪面板核对原点、笔槽颜色、笔速/笔压与有效画幅。"
             }
         }
     };
