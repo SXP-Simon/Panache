@@ -3344,3 +3344,235 @@ fn rule_0a_nv_and_zi_real_font_order() {
         );
     }
 }
+
+#[test]
+fn nv_bottom_curved_pie_reconnection_and_waist_bar_last_real_font() {
+    use handwriting_core::{
+        FontBook, LayoutStyle, Limits, Parameters, RenderRequest,
+        writerstudio::{Compensation, Mode, Options, generate},
+    };
+    use serde_json::Value;
+
+    let font_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("LXGW WenKai font available");
+
+    let run_chars = |chars: &[char], font_size: f32| -> Vec<Vec<Vec<[f64; 2]>>> {
+        let text: String = chars
+            .iter()
+            .map(char::to_string)
+            .collect::<Vec<_>>()
+            .join("\n---\n");
+        let params = Parameters {
+            width: Some(1000),
+            height: Some(600),
+            top_margin: 72.0,
+            right_margin: 60.0,
+            bottom_margin: 60.0,
+            left_margin: 60.0,
+            font_size,
+            line_spacing: (font_size * 1.9).round(),
+            layout_style: LayoutStyle::Homework,
+            strikethrough_probability: 0.0,
+            seed: 7,
+            preview: false,
+            ..Parameters::default()
+        };
+        let options = Options {
+            width_mm: 100.0,
+            pen_mm: 0.35,
+            compensation: Compensation::Off,
+            mode: Mode::Hybrid,
+            dot_dab: false,
+            page: None,
+        };
+        let req = RenderRequest {
+            text,
+            params,
+            fonts: FontBook::new(&font_bytes, &[]).expect("load font"),
+            limits: Limits::default(),
+            background: None,
+            extra_backgrounds: Vec::new(),
+        };
+        let book = generate(&req, options, &Cancellation::default(), |_| Ok(())).unwrap();
+        let mut buf = Vec::new();
+        book.write_plotter_json(&mut buf, &Cancellation::default())
+            .unwrap();
+        let parsed: Value = serde_json::from_slice(&buf).unwrap();
+        parsed["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|page| {
+                page["blocks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .flat_map(|blk| blk["strokes"].as_array().unwrap().iter())
+                    .filter(|s| s["kind"] != "extra")
+                    .map(|s| {
+                        s["pts"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                            .collect::<Vec<_>>()
+                    })
+                    .filter(|pts| pts.len() >= 2)
+                    .collect()
+            })
+            .collect()
+    };
+
+    let norm_box = |sts: &[Vec<[f64; 2]>]| {
+        let cl = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::INFINITY, f64::min);
+        let cr = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let ct = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::INFINITY, f64::min);
+        let cb = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::NEG_INFINITY, f64::max);
+        (cl, ct, (cr - cl).max(0.01), (cb - ct).max(0.01))
+    };
+
+    let assert_forward_nv_pie = |ch: char, px: f32, sts: &[Vec<[f64; 2]>]| {
+        let (cl, ct, cw, ch_h) = norm_box(sts);
+        let has_reversed_tail = sts.iter().any(|s| {
+            let p0 = ((s[0][0] - cl) / cw, (s[0][1] - ct) / ch_h);
+            let p1 = (
+                (s.last().unwrap()[0] - cl) / cw,
+                (s.last().unwrap()[1] - ct) / ch_h,
+            );
+            p0.0 <= 0.14 && p0.1 >= 0.90 && p1.0 >= 0.35 && p1.0 <= 0.56 && p1.1 <= 0.90
+        });
+        assert!(
+            !has_reversed_tail,
+            "{ch} ({px}px) still contains a reversed bottom-left 女字底 撇 tail"
+        );
+        let has_full_pie = sts.iter().any(|s| {
+            let p0 = ((s[0][0] - cl) / cw, (s[0][1] - ct) / ch_h);
+            let p1 = (
+                (s.last().unwrap()[0] - cl) / cw,
+                (s.last().unwrap()[1] - ct) / ch_h,
+            );
+            p0.0 >= 0.60 && p0.1 >= 0.50 && p1.0 <= 0.14 && p1.1 >= 0.92
+        });
+        assert!(
+            has_full_pie,
+            "{ch} ({px}px) expected continuous top-right -> bottom-left 女字底 撇"
+        );
+    };
+
+    let assert_nv_bottom_bar_last = |ch: char, px: f32, min_top: f64, sts: &[Vec<[f64; 2]>]| {
+        let (_cl, ct, cw, ch_h) = norm_box(sts);
+        let sub: Vec<Vec<[f64; 2]>> = sts
+            .iter()
+            .filter(|s| {
+                (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch_h >= min_top
+            })
+            .cloned()
+            .collect();
+        let (sl, st, sw, sh) = norm_box(&sub);
+        let mut bars = Vec::new();
+        let mut bodies = Vec::new();
+        for (i, s) in sub.iter().enumerate() {
+            let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - sl) / sw;
+            let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - sl) / sw;
+            let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - st) / sh;
+            let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - st) / sh;
+            let p0 = ((s[0][0] - sl) / sw, (s[0][1] - st) / sh);
+            let p1 = (
+                (s.last().unwrap()[0] - sl) / sw,
+                (s.last().unwrap()[1] - st) / sh,
+            );
+            let is_bar = t >= 0.12
+                && b <= 0.64
+                && (b - t) <= 0.28
+                && (r - l) >= 0.14
+                && (r - l) >= (b - t) * 1.4
+                && p1.0 >= p0.0 + 0.12
+                && p1.1 <= p0.1 + 0.18;
+            if is_bar {
+                bars.push(i);
+            } else if b >= 0.65 {
+                bodies.push(i);
+            }
+        }
+        assert!(
+            !bars.is_empty() && !bodies.is_empty() && bars[0] > *bodies.last().unwrap(),
+            "{ch} ({px}px) expected 女字底 waist bar after body strokes: bars={bars:?} bodies={bodies:?} (cw={cw:.2}, ch={ch_h:.2})"
+        );
+    };
+
+    let nv_chars: Vec<char> = "要妥姿耍婆安姜妻娄妄娶婪".chars().collect();
+    for (&ch, sts) in nv_chars.iter().zip(run_chars(&nv_chars, 64.0).iter()) {
+        match ch {
+            '妥' | '耍' => assert_nv_bottom_bar_last(ch, 64.0, 0.42, sts),
+            '姿' | '妄' | '娶' => assert_forward_nv_pie(ch, 64.0, sts),
+            _ => {}
+        }
+    }
+    for (&ch, sts) in nv_chars.iter().zip(run_chars(&nv_chars, 80.0).iter()) {
+        match ch {
+            '要' | '妥' | '婆' | '姜' | '娄' | '娶' | '婪' => {
+                assert_forward_nv_pie(ch, 80.0, sts);
+            }
+            '安' => {
+                assert_forward_nv_pie(ch, 80.0, sts);
+                assert_nv_bottom_bar_last(ch, 80.0, 0.35, sts);
+            }
+            '妻' | '耍' => {
+                assert_forward_nv_pie(ch, 80.0, sts);
+                assert_nv_bottom_bar_last(ch, 80.0, 0.42, sts);
+            }
+            _ => {}
+        }
+    }
+
+    // Negative controls: `提` strokes in `扌`/`土`/`工`/`瓜`/`氵`/`冫`/`钅` are never reversed.
+    // All 8 characters keep full stroke counts, and the 5+5 font sizes where `霞鹜文楷` emits an
+    // unfused `提` stay strictly forward (bottom-left -> top-right), matching the pre-R14 baseline.
+    let ti_chars: Vec<char> = "打把地式孤江冷针".chars().collect();
+    for (px, strict_ti) in [(64.0f32, "打地式孤针"), (80.0f32, "打把地式孤")] {
+        for (&ch, sts) in ti_chars.iter().zip(run_chars(&ti_chars, px).iter()) {
+            assert!(
+                sts.len() >= 5,
+                "{ch} ({px}px) negative control unexpectedly collapsed to {} strokes",
+                sts.len()
+            );
+            if !strict_ti.contains(ch) {
+                continue;
+            }
+            let (cl, ct, cw, ch_h) = norm_box(sts);
+            let has_forward_ti = sts.iter().any(|s| {
+                let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+                let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+                let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch_h;
+                let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch_h;
+                let p0 = ((s[0][0] - cl) / cw, (s[0][1] - ct) / ch_h);
+                let p1 = (
+                    (s.last().unwrap()[0] - cl) / cw,
+                    (s.last().unwrap()[1] - ct) / ch_h,
+                );
+                l <= 0.16 && r <= 0.62 && t >= 0.40 && b <= 0.95 && p1.0 > p0.0 && p1.1 < p0.1
+            });
+            assert!(
+                has_forward_ti,
+                "{ch} ({px}px) negative control must preserve forward upward-right 提 stroke"
+            );
+        }
+    }
+}

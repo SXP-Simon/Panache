@@ -1742,6 +1742,7 @@ impl Project {
             return Ok(());
         }
         let max_gap = (4.5 * scale).max(pen_mm.min(0.8) * 1.35);
+        let pie_max_gap = (8.2 * scale).max(max_gap);
         let witness_tol = (1.6 * scale).max(0.04);
         let witness_tol2 = witness_tol * witness_tol;
         let window_mm = (3.5 * scale).max(0.25);
@@ -1939,8 +1940,57 @@ impl Project {
                     }
                     false
                 };
+            let has_oblique_backslash_witness =
+                |idx_u: usize, idx_l: usize, mid: [f64; 2], axis: [f64; 2]| -> bool {
+                    let cx = (mid[0] / cell_size).floor() as i32;
+                    let cy = (mid[1] / cell_size).floor() as i32;
+                    for gx in (cx - 1)..=(cx + 1) {
+                        for gy in (cy - 1)..=(cy + 1) {
+                            let Some(cands) = seg_grid.get(&(gx, gy)) else {
+                                continue;
+                            };
+                            for &(c, seg_idx) in cands {
+                                if c == idx_u || c == idx_l {
+                                    continue;
+                                }
+                                let pts = &self.strokes[c].pts;
+                                let (a, b) = (pts[seg_idx], pts[seg_idx + 1]);
+                                if mid[0] < a[0].min(b[0]) - witness_tol
+                                    || mid[0] > a[0].max(b[0]) + witness_tol
+                                    || mid[1] < a[1].min(b[1]) - witness_tol
+                                    || mid[1] > a[1].max(b[1]) + witness_tol
+                                {
+                                    continue;
+                                }
+                                let (d2, _) = point_to_seg_dist2(mid, a, b);
+                                if d2 <= witness_tol2 {
+                                    let k0 = seg_idx.saturating_sub(2);
+                                    let k1 = (seg_idx + 3).min(pts.len() - 1);
+                                    let mut wx = pts[k1][0] - pts[k0][0];
+                                    let mut wy = pts[k1][1] - pts[k0][1];
+                                    let wl = wx.hypot(wy);
+                                    if wl > 1e-6 {
+                                        wx /= wl;
+                                        wy /= wl;
+                                        if wx < 0.0 {
+                                            wx = -wx;
+                                            wy = -wy;
+                                        }
+                                        if wx >= 0.65
+                                            && wy <= -0.12
+                                            && (axis[0] * wx + axis[1] * wy).abs() <= 0.75
+                                        {
+                                            return true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    false
+                };
 
-            let mut candidates: Vec<(f64, usize, bool, usize, bool, f64)> = Vec::new();
+            let mut candidates: Vec<(f64, usize, bool, usize, bool, f64, bool)> = Vec::new();
             for (i, si) in self.strokes.iter().enumerate() {
                 if i.is_multiple_of(512) {
                     cancel.check()?;
@@ -2019,7 +2069,76 @@ impl Project {
                                     continue;
                                 }
                                 let score = gap + 4.0 * scale * (1.0 - dot_tt);
-                                candidates.push((score, i, is_end_a, j, is_end_b, gap));
+                                candidates.push((score, i, is_end_a, j, is_end_b, gap, false));
+                            }
+                        }
+                    }
+                }
+
+                // Oblique curved-`撇` crossing reconnection (e.g. `女字底` split across `撇点`'s
+                // lower-right `长点`, where the lower-left tail was traced tip-to-junction).
+                let p0_u = si.pts[0];
+                let pa = *si.pts.last().unwrap();
+                if lens[i] >= 7.0 * scale
+                    && p0_u[0] - pa[0] >= 2.5 * scale
+                    && p0_u[1] - pa[1] >= 5.5 * scale
+                    && let Some(tu) = outward_tangent(&si.pts, true)
+                    && (-0.88..=-0.28).contains(&tu[0])
+                    && tu[1] <= -0.48
+                {
+                    let gx0 = ((pa[0] - pie_max_gap) / cell_size).floor() as i32;
+                    let gx1 = ((pa[0] + pie_max_gap) / cell_size).floor() as i32;
+                    let gy0 = ((pa[1] - pie_max_gap) / cell_size).floor() as i32;
+                    let gy1 = ((pa[1] + pie_max_gap) / cell_size).floor() as i32;
+                    for gx in gx0..=gx1 {
+                        for gy in gy0..=gy1 {
+                            let Some(bucket) = end_grid.get(&(gx, gy)) else {
+                                continue;
+                            };
+                            for &(j, is_end_b) in bucket {
+                                if j == i || !is_end_b || !eligible[j] || lens[j] < 10.0 * scale {
+                                    continue;
+                                }
+                                let sj = &self.strokes[j];
+                                if !color_close(si.color, sj.color) {
+                                    continue;
+                                }
+                                let pb = *sj.pts.last().unwrap();
+                                let pfar = sj.pts[0];
+                                let dx = pb[0] - pa[0];
+                                let dy = pb[1] - pa[1];
+                                let gap = dx.hypot(dy);
+                                if gap > pie_max_gap
+                                    || !(-8.2 * scale..=-2.0 * scale).contains(&dx)
+                                    || !(-4.0 * scale..=1.2 * scale).contains(&dy)
+                                    || pfar[0] - pb[0] > -9.0 * scale
+                                    || pfar[1] - pb[1] > -3.5 * scale
+                                {
+                                    continue;
+                                }
+                                let Some(tl_out) = outward_tangent(&sj.pts, true) else {
+                                    continue;
+                                };
+                                let tl = [-tl_out[0], -tl_out[1]];
+                                if tl[0] > -0.45 || !(-0.88..=-0.20).contains(&tl[1]) {
+                                    continue;
+                                }
+                                let dot_tt = tu[0] * tl[0] + tu[1] * tl[1];
+                                let cross = tu[0] * tl[1] - tu[1] * tl[0];
+                                let along = tu[0] * dx + tu[1] * dy;
+                                if dot_tt < 0.90 || cross > 0.08 || along < 1.5 * scale {
+                                    continue;
+                                }
+                                let ax = tu[0] + tl[0];
+                                let ay = tu[1] + tl[1];
+                                let al = ax.hypot(ay);
+                                let axis = if al < 1e-6 { tu } else { [ax / al, ay / al] };
+                                let mid = [0.5 * (pa[0] + pb[0]), 0.5 * (pa[1] + pb[1])];
+                                if !has_oblique_backslash_witness(i, j, mid, axis) {
+                                    continue;
+                                }
+                                let score = gap + 4.0 * scale * (1.0 - dot_tt);
+                                candidates.push((score, i, true, j, true, gap, true));
                             }
                         }
                     }
@@ -2032,7 +2151,7 @@ impl Project {
             let mut used = vec![false; n];
             let mut drop = vec![false; n];
             let mut merged_any = false;
-            for (_, i, is_end_a, j, is_end_b, gap) in candidates {
+            for (_, i, is_end_a, j, is_end_b, gap, is_curved_pie) in candidates {
                 if used[i] || used[j] {
                     continue;
                 }
@@ -2051,7 +2170,9 @@ impl Project {
                 } else {
                     a_pts.extend(b_pts);
                 }
-                if let (Some(&[x0, y0]), Some(&[x1, y1])) = (a_pts.first(), a_pts.last()) {
+                if !is_curved_pie
+                    && let (Some(&[x0, y0]), Some(&[x1, y1])) = (a_pts.first(), a_pts.last())
+                {
                     let adx = (x0 - x1).abs();
                     let ady = (y0 - y1).abs();
                     let is_pie = y1 < y0 && x1 < x0 && is_tapered_pie_mm(&a_pts);

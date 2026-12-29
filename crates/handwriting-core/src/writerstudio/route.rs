@@ -671,7 +671,7 @@ fn emit_cell_recursive(
     // Both write their crossing waist horizontal bar or upward `提` LAST, overriding
     // `emit_cell_flat`'s "先横后竖" heuristic and setting `cell_canonical` so narrow
     // sub-cells (e.g. `好` split by `CharCell`) never fall back to raster interleaving.
-    if depth < 6 && (2..=6).contains(&cell.len()) {
+    if depth < 6 && (2..=7).contains(&cell.len()) {
         let mut c_left = f64::INFINITY;
         let mut c_top = f64::INFINITY;
         let mut c_right = f64::NEG_INFINITY;
@@ -689,7 +689,7 @@ fn emit_cell_recursive(
                 .iter()
                 .any(|&i| strokes[i].kind == Kind::Centerline)
         });
-        if cw >= 1.4 && ch >= 2.0 && ch >= 0.48 * cw && all_centerline {
+        if cw >= 1.4 && ch >= 1.8 && ch >= 0.38 * cw && all_centerline {
             let p_start = |b: &BatchBox| -> [f64; 2] {
                 let idx = b
                     .indices
@@ -734,13 +734,13 @@ fn emit_cell_recursive(
                             }
                             let p0 = p_start(b);
                             let p1 = p_end(b);
-                            b.top >= c_top + 0.18 * ch
-                                && b.bottom <= c_top + 0.62 * ch
-                                && b.h() <= 0.26 * ch
+                            b.top >= c_top + 0.12 * ch
+                                && b.bottom <= c_top + 0.64 * ch
+                                && b.h() <= 0.28 * ch
                                 && b.w() >= 0.14 * cw
                                 && b.w() >= b.h() * 1.4
                                 && p1[0] >= p0[0] + 0.12 * cw
-                                && p1[1] <= p0[1] + 0.06 * ch
+                                && p1[1] <= p0[1] + 0.18 * ch
                                 && p0[1] - p1[1] <= 0.26 * ch
                         })
                         .map(|(i, _)| i)
@@ -826,7 +826,7 @@ fn emit_cell_recursive(
                                 })
                                 .collect();
                             pd_ids.sort_by(|&a, &b| cell[a].top.total_cmp(&cell[b].top));
-                            let pd_ok = if (1..=2).contains(&pd_ids.len()) {
+                            let pd_ok = if (1..=3).contains(&pd_ids.len()) {
                                 let pd_min_t = pd_ids
                                     .iter()
                                     .map(|&i| cell[i].top)
@@ -863,7 +863,7 @@ fn emit_cell_recursive(
                                         && p1[1] >= c_top + 0.74 * ch
                                         && min_pt_x <= p0[0] + 0.02 * cw
                                         && p1[0] >= min_pt_x + 0.14 * cw
-                                } else {
+                                } else if pd_ids.len() == 2 {
                                     let bu = &cell[pd_ids[0]];
                                     let bl = &cell[pd_ids[1]];
                                     let pu0 = p_start(bu);
@@ -871,10 +871,31 @@ fn emit_cell_recursive(
                                     let pl0 = p_start(bl);
                                     let pl1 = p_end(bl);
                                     bu.top <= c_top + 0.08 * ch
-                                        && bu.bottom >= c_top + 0.40 * ch
+                                        && bu.bottom >= c_top + 0.22 * ch
                                         && bu.bottom <= c_top + 0.88 * ch
-                                        && pu1[1] >= pu0[1] + 0.20 * ch
-                                        && bl.top >= c_top + 0.36 * ch
+                                        && pu1[1] >= pu0[1] + 0.18 * ch
+                                        && bl.top >= c_top + 0.24 * ch
+                                        && bl.top >= bu.bottom - 0.08 * ch
+                                        && bl.bottom >= c_top + 0.76 * ch
+                                        && pl1[0] >= pl0[0] + 0.12 * cw
+                                        && pl1[1] >= pl0[1] + 0.08 * ch
+                                } else {
+                                    let bu = &cell[pd_ids[0]];
+                                    let bm = &cell[pd_ids[1]];
+                                    let bl = &cell[pd_ids[2]];
+                                    let pu0 = p_start(bu);
+                                    let pu1 = p_end(bu);
+                                    let pm0 = p_start(bm);
+                                    let pm1 = p_end(bm);
+                                    let pl0 = p_start(bl);
+                                    let pl1 = p_end(bl);
+                                    bu.top <= c_top + 0.08 * ch
+                                        && bu.bottom <= c_top + 0.66 * ch
+                                        && pu1[1] >= pu0[1] + 0.10 * ch
+                                        && bm.top >= bu.bottom - 0.10 * ch
+                                        && bm.bottom <= c_top + 0.90 * ch
+                                        && pm1[1] >= pm0[1] + 0.08 * ch
+                                        && bl.top >= bm.bottom - 0.10 * ch
                                         && bl.bottom >= c_top + 0.76 * ch
                                         && pl1[0] >= pl0[0] + 0.12 * cw
                                         && pl1[1] >= pl0[1] + 0.08 * ch
@@ -941,7 +962,7 @@ fn emit_cell_recursive(
                 })
                 .map(|(i, _)| i)
                 .collect();
-            if z_stub_ids.len() <= 1 {
+            if cell.len() <= 6 && ch >= 2.0 && ch >= 0.48 * cw && z_stub_ids.len() <= 1 {
                 let mut z_bar_ids: Vec<usize> = cell
                     .iter()
                     .enumerate()
@@ -8830,6 +8851,72 @@ mod tests {
                 && right_x(&native_zi_out[0]) >= 19.8
                 && bot_y(&native_zi_out[1]) >= 19.8,
             "all-Kind::Native 子-like geometry must get zero canonical allowance and keep shorter raw travel"
+        );
+    }
+
+    #[test]
+    fn rule_0a3_flattened_nv_bottom_defers_arched_waist_bar_after_three_piece_piedian() {
+        let cancel = Cancellation::default();
+        let mk = |pts: Vec<[f64; 2]>| Stroke {
+            pts,
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+            is_dot_dab: false,
+        };
+        let left_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+        let right_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+        let top_y = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 60.0 - p[1])
+                .fold(f64::INFINITY, f64::min)
+        };
+
+        // Flattened `女字底` sub-cell beneath an upper radical stroke:
+        // full glyph `rh = 7.4 mm` (`rh * 1.42 = 10.51 mm >= 10.0 mm`, row gap `3.0 mm <= 0.55 * 5.95`)
+        // keeps the glyph in one `CharCell` while `Rule 3b` splits off `upper_bar` and recurses into
+        // `Rule 0a-3` on the `cw = 10.0 mm`, `ch = 4.4 mm` (`ch / cw = 0.44 < 0.48`) sub-cell with
+        // 3-piece `撇点`, 1-piece forward `撇`, and 2-piece slightly downward-arched `覆仰横`.
+        let mut p = Project {
+            width_mm: 60.0,
+            height_mm: 60.0,
+            strokes: vec![
+                mk(vec![[11.5, 53.0], [18.5, 53.0]]), // upper_bar (yd: 7.0)
+                mk(vec![[10.0, 48.0], [13.4, 48.3]]), // bar_l     (yd: 12.0 -> 11.7)
+                mk(vec![[14.2, 48.3], [20.0, 47.6]]), // bar_r slightly arched down (yd: 11.7 -> 12.4)
+                mk(vec![[14.4, 50.0], [14.0, 48.5]]), // pd_upper  (yd: 10.0 -> 11.5)
+                mk(vec![[13.7, 48.0], [13.9, 47.1]]), // pd_mid    (yd: 12.0 -> 12.9, leans slightly right like `姿`)
+                mk(vec![[14.1, 46.7], [18.4, 45.6]]), // pd_lower  (yd: 13.3 -> 14.4, > 0.25 mm from pd_mid)
+                mk(vec![[17.0, 47.6], [10.4, 45.6]]), // pie       (yd: 12.4 -> 14.4)
+            ],
+            blocks: Vec::new(),
+            page_meta: None,
+        };
+        p.arrange(&cancel).unwrap();
+        assert_eq!(p.strokes.len(), 7);
+        assert!(top_y(&p.strokes[0]) <= 7.1, "upper_bar first");
+        assert!(
+            top_y(&p.strokes[1]) >= 9.8 && top_y(&p.strokes[1]) <= 10.2,
+            "pd_upper second"
+        );
+        assert!(
+            top_y(&p.strokes[2]) >= 11.8 && top_y(&p.strokes[2]) <= 12.2,
+            "pd_mid third"
+        );
+        assert!(top_y(&p.strokes[3]) >= 13.1, "pd_lower fourth");
+        assert!(
+            left_x(&p.strokes[4]) <= 10.6 && right_x(&p.strokes[4]) >= 16.8,
+            "pie fifth"
+        );
+        assert!(
+            left_x(&p.strokes[5]) <= 10.2 && right_x(&p.strokes[5]) <= 13.6,
+            "bar_l sixth"
+        );
+        assert!(
+            left_x(&p.strokes[6]) >= 14.0 && right_x(&p.strokes[6]) >= 19.8,
+            "bar_r last"
         );
     }
 }
