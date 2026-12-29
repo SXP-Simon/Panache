@@ -2228,6 +2228,464 @@ fn emit_cell_recursive(
             cell = qi_pie;
         }
 
+        // 0h. Roof enclosures ahead of Left-Right `Rule 1`:
+        // - 0h-1 (`雨字头` compounds `雪`/`雷`/`雾`/`需`/`霜`/`露`/`震`/`霞`; standalone `雨`
+        //   already finishes its full-height left wall before inner drops):
+        //   `上横 -> 左垂点 -> 横钩 -> [右短钩] -> 中竖 -> 左点 -> 右点 -> 下部内芯`.
+        // - 0h-2 (`宀`/`冖`/`穴`: `宝`/`家`/`安`/`定`/`字`/`宇`/`宙`/`写`/`军`/`冠`/`空`/`究`):
+        //   `[顶中点] -> 左垂点 -> 横钩 -> [右短钩] -> [穴字头撇捺] -> 下部内芯`.
+        if cw >= 2.0 && ch >= 2.0 {
+            let emit_ordered =
+                |items: Vec<BatchBox>, cursor: &mut Point, order: &mut Vec<usize>| {
+                    for batch in items {
+                        *cursor = *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+                        order.extend(batch.indices);
+                    }
+                };
+            let has_primary_pt = |b: &BatchBox, pred: &dyn Fn(&Point) -> bool| -> bool {
+                let mut saw_primary = false;
+                for &idx in &b.indices {
+                    if strokes[idx].kind != Kind::Extra {
+                        saw_primary = true;
+                        if strokes[idx].pts.iter().any(pred) {
+                            return true;
+                        }
+                    }
+                }
+                if saw_primary {
+                    return false;
+                }
+                b.indices
+                    .iter()
+                    .flat_map(|&idx| &strokes[idx].pts)
+                    .any(pred)
+            };
+
+            // 0h-1: `雨字头` compound canopy.
+            let yu_top_candidates: Vec<usize> = cell
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| {
+                    b.top <= c_top + 0.06 * ch
+                        && b.bottom <= c_top + 0.12 * ch
+                        && b.h() <= 0.10 * ch
+                        && b.left >= c_left + 0.10 * cw
+                        && b.left <= c_left + 0.36 * cw
+                        && b.right >= c_left + 0.72 * cw
+                        && b.w() >= 0.48 * cw
+                        && b.w() >= 3.0 * b.h().max(0.01)
+                })
+                .map(|(idx, _)| idx)
+                .collect();
+            if yu_top_candidates.len() == 1 {
+                let yt_idx = yu_top_candidates[0];
+                let yt_top = cell[yt_idx].top;
+                let yt_bot = cell[yt_idx].bottom;
+                let no_above_top = cell.iter().all(|b| b.top >= yt_top - 0.02 * ch);
+                if no_above_top {
+                    let mut yu_top = Vec::new();
+                    let mut yu_left_primary = Vec::new();
+                    let mut yu_left_stubs = Vec::new();
+                    let mut yu_bar = Vec::new();
+                    let mut yu_rest = Vec::new();
+                    for (idx, b) in cell.into_iter().enumerate() {
+                        if idx == yt_idx {
+                            yu_top.push(b);
+                            continue;
+                        }
+                        let is_left_zone = b.left <= c_left + 0.20 * cw
+                            && b.right <= c_left + 0.28 * cw
+                            && b.top >= yt_top + 0.04 * ch
+                            && b.top <= c_top + 0.24 * ch
+                            && b.bottom <= c_top + 0.49 * ch
+                            && b.w() <= 0.18 * cw;
+                        let is_bar = b.top >= yt_bot + 0.03 * ch
+                            && b.top <= c_top + 0.24 * ch
+                            && b.bottom <= c_top + 0.49 * ch
+                            && b.left <= c_left + 0.38 * cw
+                            && b.right >= c_left + 0.86 * cw
+                            && b.w() >= 0.52 * cw;
+                        if is_left_zone && b.bottom >= b.top + 0.12 * ch {
+                            yu_left_primary.push(b);
+                        } else if is_left_zone && b.h() <= 0.08 * ch {
+                            yu_left_stubs.push(b);
+                        } else if is_bar {
+                            yu_bar.push(b);
+                        } else {
+                            yu_rest.push(b);
+                        }
+                    }
+                    let mut yu_hook = Vec::new();
+                    let mut yu_stem = Vec::new();
+                    let mut yu_left_dots = Vec::new();
+                    let mut yu_right_dots = Vec::new();
+                    let mut yu_lower = Vec::new();
+                    let mut matched_yu = false;
+                    if yu_left_primary.len() == 1 && yu_bar.len() == 1 {
+                        let yb_top = yu_bar[0].top;
+                        let yb_bot = yu_bar[0].bottom;
+                        let yb_right = yu_bar[0].right;
+                        let yl_bot = yu_left_primary[0].bottom;
+                        let mut after_hook = Vec::new();
+                        for b in yu_rest.drain(..) {
+                            let p0 = p_start(&b);
+                            let p1 = p_end(&b);
+                            let hook_dir_ok = p1[1] > p0[1]
+                                || (p0[1] > p1[1]
+                                    && p1[0] >= p0[0] - 0.01 * cw
+                                    && p1[1] <= yb_bot + 0.05 * ch
+                                    && b.h() >= 0.08 * ch);
+                            let is_hook = b.left >= c_left + 0.78 * cw
+                                && b.right >= yb_right - 0.08 * cw
+                                && b.top >= yb_top - 0.03 * ch
+                                && b.top <= yb_bot + 0.05 * ch
+                                && b.bottom <= c_top + 0.49 * ch
+                                && b.w() <= 0.20 * cw
+                                && b.h() <= 0.28 * ch
+                                && hook_dir_ok;
+                            if is_hook {
+                                yu_hook.push(b);
+                            } else {
+                                after_hook.push(b);
+                            }
+                        }
+                        let mut after_stem = Vec::new();
+                        for b in after_hook {
+                            let is_stem = b.cx() >= c_left + 0.38 * cw
+                                && b.cx() <= c_left + 0.64 * cw
+                                && b.w() <= 0.26 * cw
+                                && b.h() >= 0.07 * ch
+                                && b.h() >= 1.4 * b.w().max(0.01)
+                                && b.top <= yb_bot + 0.03 * ch;
+                            if is_stem {
+                                yu_stem.push(b);
+                            } else {
+                                after_stem.push(b);
+                            }
+                        }
+                        let stem_top_ok = yu_stem.iter().any(|b| b.top <= yt_bot + 0.06 * ch);
+                        let stem_max_bot = yu_stem
+                            .iter()
+                            .map(|b| b.bottom)
+                            .fold(f64::NEG_INFINITY, f64::max);
+                        let stem_cx = if yu_stem.is_empty() {
+                            c_left + 0.50 * cw
+                        } else {
+                            yu_stem.iter().map(|b| b.cx()).sum::<f64>() / yu_stem.len() as f64
+                        };
+                        let canopy_bot = (yl_bot.max(yb_bot) + 0.12 * ch).min(c_top + 0.50 * ch);
+                        for b in after_stem {
+                            let is_dot = b.top >= yb_top - 0.02 * ch
+                                && b.bottom <= canopy_bot
+                                && b.w() <= 0.30 * cw
+                                && b.h() <= 0.18 * ch
+                                && b.w() < 0.42 * cw;
+                            if is_dot {
+                                if b.cx() < stem_cx {
+                                    yu_left_dots.push(b);
+                                } else {
+                                    yu_right_dots.push(b);
+                                }
+                            } else {
+                                yu_lower.push(b);
+                            }
+                        }
+                        let lower_max_bot = yu_lower
+                            .iter()
+                            .map(|b| b.bottom)
+                            .fold(f64::NEG_INFINITY, f64::max);
+                        let lower_min_top =
+                            yu_lower.iter().map(|b| b.top).fold(f64::INFINITY, f64::min);
+                        matched_yu = yu_hook.len() <= 1
+                            && (1..=2).contains(&yu_stem.len())
+                            && stem_top_ok
+                            && stem_max_bot >= yb_bot
+                            && yu_left_dots.len() + yu_right_dots.len() >= 2
+                            && !yu_lower.is_empty()
+                            && lower_max_bot >= c_top + 0.70 * ch
+                            && lower_min_top >= yt_bot + 0.02 * ch;
+                    }
+                    if matched_yu {
+                        yu_left_primary.append(&mut yu_left_stubs);
+                        yu_stem.sort_by(|a, b| a.top.total_cmp(&b.top));
+                        let cmp_drop = |a: &BatchBox, b: &BatchBox| {
+                            a.top
+                                .total_cmp(&b.top)
+                                .then_with(|| a.left.total_cmp(&b.left))
+                        };
+                        yu_left_dots.sort_by(cmp_drop);
+                        yu_right_dots.sort_by(cmp_drop);
+                        mark_canonical(
+                            &[
+                                &yu_top,
+                                &yu_left_primary,
+                                &yu_bar,
+                                &yu_hook,
+                                &yu_stem,
+                                &yu_left_dots,
+                                &yu_right_dots,
+                                &yu_lower,
+                            ],
+                            strokes,
+                            cell_canonical,
+                        );
+                        emit_ordered(yu_top, cursor, order);
+                        emit_ordered(yu_left_primary, cursor, order);
+                        emit_ordered(yu_bar, cursor, order);
+                        emit_ordered(yu_hook, cursor, order);
+                        emit_ordered(yu_stem, cursor, order);
+                        emit_ordered(yu_left_dots, cursor, order);
+                        emit_ordered(yu_right_dots, cursor, order);
+                        emit_cell_recursive(
+                            yu_lower,
+                            strokes,
+                            height_mm,
+                            cursor,
+                            order,
+                            depth + 1,
+                            cell_canonical,
+                        );
+                        return;
+                    }
+                    let mut restored = yu_top;
+                    restored.extend(yu_left_primary);
+                    restored.extend(yu_left_stubs);
+                    restored.extend(yu_bar);
+                    restored.extend(yu_hook);
+                    restored.extend(yu_stem);
+                    restored.extend(yu_left_dots);
+                    restored.extend(yu_right_dots);
+                    restored.extend(yu_rest);
+                    restored.extend(yu_lower);
+                    cell = restored;
+                }
+            }
+
+            // 0h-2: `宀`/`冖`/`穴` roof canopy.
+            let mut roof_dot = Vec::new();
+            let mut roof_non_dot = Vec::new();
+            for b in cell {
+                let p0 = p_start(&b);
+                let p1 = p_end(&b);
+                let is_crown = b.top <= c_top + 0.05 * ch
+                    && b.bottom <= c_top + 0.22 * ch
+                    && b.w() <= 0.20 * cw
+                    && b.h() <= 0.22 * ch
+                    && b.cx() >= c_left + 0.36 * cw
+                    && b.cx() <= c_left + 0.64 * cw
+                    && p1[1] >= p0[1] + 0.05 * ch;
+                if is_crown {
+                    roof_dot.push(b);
+                } else {
+                    roof_non_dot.push(b);
+                }
+            }
+            let has_crown = roof_dot.len() == 1;
+            let crown_top = roof_dot.first().map(|b| b.top);
+            let mut roof_left = Vec::new();
+            let mut roof_left_stubs = Vec::new();
+            let mut roof_after_left = Vec::new();
+            if roof_dot.len() <= 1 {
+                for b in roof_non_dot.drain(..) {
+                    let p0 = p_start(&b);
+                    let p1 = p_end(&b);
+                    let in_left_x = b.left <= c_left + 0.19 * cw
+                        && b.right <= c_left + 0.28 * cw
+                        && b.w() <= 0.20 * cw;
+                    let in_left_y = if has_crown {
+                        b.top >= c_top + 0.05 * ch
+                            && b.top <= c_top + 0.25 * ch
+                            && b.bottom <= c_top + 0.50 * ch
+                    } else {
+                        b.top <= c_top + 0.22 * ch && b.bottom <= c_top + 0.35 * ch
+                    };
+                    let is_drop = in_left_x
+                        && in_left_y
+                        && b.h() >= 0.06 * ch
+                        && b.h() <= 0.32 * ch
+                        && p1[1] >= p0[1] + 0.04 * ch
+                        && p1[0] <= p0[0] + 0.02 * cw;
+                    let is_stub = in_left_x && in_left_y && b.h() <= 0.07 * ch;
+                    if is_drop {
+                        roof_left.push(b);
+                    } else if is_stub {
+                        roof_left_stubs.push(b);
+                    } else {
+                        roof_after_left.push(b);
+                    }
+                }
+            } else {
+                roof_after_left = std::mem::take(&mut roof_non_dot);
+            }
+            let mut roof_bar = Vec::new();
+            let mut roof_after_bar = Vec::new();
+            if roof_dot.len() <= 1 && roof_left.len() == 1 {
+                let rl_left = roof_left[0].left;
+                for b in roof_after_left.drain(..) {
+                    let p0 = p_start(&b);
+                    let above_ok = crown_top.is_none_or(|ct| b.top >= ct + 0.04 * ch);
+                    let is_bar = b.left >= rl_left + 0.03 * cw
+                        && b.left <= c_left + 0.30 * cw
+                        && b.right >= c_left + 0.78 * cw
+                        && b.w() >= 0.58 * cw
+                        && b.top <= c_top + 0.23 * ch
+                        && above_ok
+                        && b.bottom <= c_top + 0.49 * ch
+                        && p0[0] <= c_left + 0.34 * cw;
+                    if is_bar {
+                        roof_bar.push(b);
+                    } else {
+                        roof_after_bar.push(b);
+                    }
+                }
+            } else {
+                roof_after_bar = std::mem::take(&mut roof_after_left);
+            }
+            let mut roof_hook = Vec::new();
+            let mut xue_pie = Vec::new();
+            let mut xue_na = Vec::new();
+            let mut roof_inner = Vec::new();
+            let mut matched_roof = false;
+            if roof_dot.len() <= 1 && roof_left.len() == 1 && roof_bar.len() == 1 {
+                let rb_top = roof_bar[0].top;
+                let rb_bot = roof_bar[0].bottom;
+                let rb_right = roof_bar[0].right;
+                let mut rest = Vec::new();
+                for b in roof_after_bar.drain(..) {
+                    let p0 = p_start(&b);
+                    let p1 = p_end(&b);
+                    let hook_dir_ok = (p1[1] > p0[1] && p1[0] <= p0[0] + 0.01 * cw)
+                        || (p0[1] > p1[1]
+                            && p1[0] >= p0[0] - 0.01 * cw
+                            && p1[1] <= rb_bot + 0.06 * ch);
+                    let is_hook = b.left >= c_left + 0.68 * cw
+                        && b.right >= rb_right - 0.07 * cw
+                        && b.top >= rb_top - 0.02 * ch
+                        && b.top <= rb_bot + 0.06 * ch
+                        && b.bottom >= rb_bot + 0.07 * ch
+                        && b.bottom <= c_top + 0.49 * ch
+                        && b.w() <= 0.22 * cw
+                        && b.h() >= 0.08 * ch
+                        && b.h() <= 0.28 * ch
+                        && hook_dir_ok;
+                    if is_hook {
+                        roof_hook.push(b);
+                    } else {
+                        rest.push(b);
+                    }
+                }
+                let rb_p0 = p_start(&roof_bar[0]);
+                let rb_p1 = p_end(&roof_bar[0]);
+                let hook_witness = !roof_hook.is_empty()
+                    || (roof_bar[0].h() >= 0.12 * ch
+                        && (rb_p1[1] >= rb_p0[1] + 0.08 * ch
+                            || has_primary_pt(&roof_bar[0], &|p| {
+                                p[0] >= c_left + 0.74 * cw
+                                    && (height_mm - p[1]) >= rb_p0[1] + 0.08 * ch
+                            })));
+                if roof_hook.len() <= 1 && hook_witness {
+                    if has_crown {
+                        for b in rest {
+                            let p0 = p_start(&b);
+                            let p1 = p_end(&b);
+                            let is_xp = b.left <= c_left + 0.22 * cw
+                                && b.right <= c_left + 0.46 * cw
+                                && b.top >= rb_top + 0.02 * ch
+                                && b.top <= c_top + 0.46 * ch
+                                && b.bottom <= c_top + 0.66 * ch
+                                && p1[0] <= p0[0] - 0.10 * cw
+                                && p1[1] >= p0[1] + 0.12 * ch;
+                            let is_xn = b.left >= c_left + 0.56 * cw
+                                && b.top >= rb_top + 0.02 * ch
+                                && b.top <= c_top + 0.44 * ch
+                                && b.bottom <= c_top + 0.56 * ch
+                                && b.h() <= 0.24 * ch
+                                && p1[0] >= p0[0] + 0.10 * cw
+                                && p1[1] >= p0[1] + 0.07 * ch;
+                            if is_xp {
+                                xue_pie.push(b);
+                            } else if is_xn {
+                                xue_na.push(b);
+                            } else {
+                                roof_inner.push(b);
+                            }
+                        }
+                        let inner_bot_xue = roof_inner
+                            .iter()
+                            .map(|b| b.bottom)
+                            .fold(f64::NEG_INFINITY, f64::max);
+                        if !(xue_pie.len() == 1
+                            && xue_na.len() == 1
+                            && !roof_inner.is_empty()
+                            && inner_bot_xue >= c_top + 0.75 * ch)
+                        {
+                            roof_inner.append(&mut xue_pie);
+                            roof_inner.append(&mut xue_na);
+                        }
+                    } else {
+                        roof_inner = rest;
+                    }
+                    let inner_max_bot = roof_inner
+                        .iter()
+                        .map(|b| b.bottom)
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    let inner_min_top = roof_inner
+                        .iter()
+                        .map(|b| b.top)
+                        .fold(f64::INFINITY, f64::min);
+                    matched_roof = !roof_inner.is_empty()
+                        && inner_max_bot >= c_top + 0.72 * ch
+                        && inner_min_top >= rb_top - 0.03 * ch;
+                } else {
+                    roof_inner = rest;
+                }
+            }
+            if matched_roof {
+                roof_left.append(&mut roof_left_stubs);
+                mark_canonical(
+                    &[
+                        &roof_dot,
+                        &roof_left,
+                        &roof_bar,
+                        &roof_hook,
+                        &xue_pie,
+                        &xue_na,
+                        &roof_inner,
+                    ],
+                    strokes,
+                    cell_canonical,
+                );
+                emit_ordered(roof_dot, cursor, order);
+                emit_ordered(roof_left, cursor, order);
+                emit_ordered(roof_bar, cursor, order);
+                emit_ordered(roof_hook, cursor, order);
+                emit_ordered(xue_pie, cursor, order);
+                emit_ordered(xue_na, cursor, order);
+                emit_cell_recursive(
+                    roof_inner,
+                    strokes,
+                    height_mm,
+                    cursor,
+                    order,
+                    depth + 1,
+                    cell_canonical,
+                );
+                return;
+            }
+            let mut restored = roof_dot;
+            restored.extend(roof_non_dot);
+            restored.extend(roof_left);
+            restored.extend(roof_left_stubs);
+            restored.extend(roof_after_left);
+            restored.extend(roof_bar);
+            restored.extend(roof_after_bar);
+            restored.extend(roof_hook);
+            restored.extend(xue_pie);
+            restored.extend(xue_na);
+            restored.extend(roof_inner);
+            cell = restored;
+        }
+
         // 1. Left-Right radical split (左右结构): finish left component completely first.
         // Use the upper-body left edge for right-radical `竖撇` and overhanging diagonal `撇`
         // strokes (including multi-stroke batches such as `月` in `明`) whose bottom-left tail
@@ -5908,6 +6366,204 @@ mod tests {
         assert!(
             demoted_pos < hook_pos,
             "demoted lower bar must not falsely satisfy Rule 0g bars_max_right to jump behind hook; demoted={demoted_pos}, hook={hook_pos}"
+        );
+    }
+
+    #[test]
+    fn rule_0h_roof_enclosures_order_and_guards() {
+        let cancel = Cancellation::default();
+        let h_mm = 30.0;
+        let mk = |pts: Vec<[f64; 2]>| Stroke {
+            kind: Kind::Centerline,
+            pressure: vec![128; pts.len()],
+            color: [0, 0, 0],
+            is_dot_dab: false,
+            pts: pts.into_iter().map(|[x, y]| [x, h_mm - y]).collect(),
+            closed: false,
+        };
+        let mk_extra = |pts: Vec<[f64; 2]>| Stroke {
+            kind: Kind::Extra,
+            pressure: vec![128; pts.len()],
+            color: [0, 0, 0],
+            is_dot_dab: false,
+            pts: pts.into_iter().map(|[x, y]| [x, h_mm - y]).collect(),
+            closed: false,
+        };
+        let run = |strokes: Vec<Stroke>| -> Vec<Stroke> {
+            let n = strokes.len();
+            let mut proj = Project {
+                width_mm: 40.0,
+                height_mm: h_mm,
+                strokes,
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            proj.arrange(&cancel).unwrap();
+            assert_eq!(proj.strokes.len(), n, "stroke conservation violated");
+            proj.strokes
+        };
+        let top_y = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| h_mm - p[1])
+                .fold(f64::INFINITY, f64::min)
+        };
+        let bot_y = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| h_mm - p[1])
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        let left_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+        let right_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+
+        // 1. `宀` (`定`/`宝`-like scrambled): crown dot -> left drop -> bar -> hook -> inner.
+        let bao = run(vec![
+            mk(vec![[11.4, 11.4], [18.8, 11.4]]), // roof bar (scrambled #0)
+            mk(vec![[18.8, 11.4], [18.1, 13.0]]), // split right hook
+            mk(vec![[12.0, 14.5], [17.8, 14.5]]), // inner top bar
+            mk(vec![[14.9, 14.5], [14.9, 19.6]]), // inner vertical
+            mk(vec![[11.2, 11.3], [10.0, 13.2]]), // left drop (scrambled late)
+            mk(vec![[14.8, 10.0], [15.1, 11.2]]), // crown dot
+        ]);
+        assert!(
+            top_y(&bao[0]) <= 10.2 && left_x(&bao[0]) >= 14.5,
+            "bao crown must be #0; got {:?}",
+            bao.iter()
+                .map(|s| (left_x(s), right_x(s), top_y(s), bot_y(s)))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            right_x(&bao[1]) <= 11.3 && top_y(&bao[1]) >= 11.0,
+            "bao left drop must be #1"
+        );
+        assert!(
+            left_x(&bao[2]) >= 11.0 && right_x(&bao[2]) >= 18.5,
+            "bao bar must be #2"
+        );
+        assert!(
+            right_x(&bao[3]) >= 18.0 && bot_y(&bao[3]) <= 13.2,
+            "bao hook must be #3"
+        );
+
+        // 2. `冖` (`军`-like, no crown dot) with Kind::Extra on bar: left drop -> bar+Extra -> inner.
+        let mi = run(vec![
+            mk(vec![[11.4, 10.5], [18.6, 10.5], [18.0, 12.6]]), // fused 横钩
+            mk_extra(vec![[11.5, 10.6], [18.5, 10.6]]),         // Extra pass
+            mk(vec![[12.0, 14.0], [17.8, 14.0]]),               // inner
+            mk(vec![[14.9, 14.0], [14.9, 19.8]]),               // inner stem
+            mk(vec![[11.2, 10.3], [10.0, 12.3]]),               // left drop
+        ]);
+        assert_eq!(mi.len(), 5, "Kind::Extra must be conserved");
+        assert!(
+            right_x(&mi[0]) <= 11.3,
+            "mi left drop must precede roof bar"
+        );
+        assert!(right_x(&mi[1]) >= 18.4, "mi roof bar must be #1");
+
+        // 3. `穴` (`空`-like): crown -> left drop -> bar -> hook -> 八 pie -> 八 na -> inner.
+        let xue = run(vec![
+            mk(vec![[16.0, 12.8], [18.2, 14.4]]), // 八 na (scrambled #0)
+            mk(vec![[12.0, 12.6], [10.0, 15.2]]), // 八 pie
+            mk(vec![[14.8, 16.5], [14.8, 19.8]]), // inner 工 stem
+            mk(vec![[11.6, 19.8], [18.4, 19.8]]), // inner 工 base
+            mk(vec![[11.4, 11.4], [18.8, 11.4], [18.0, 13.4]]), // 横钩
+            mk(vec![[11.2, 11.3], [10.1, 13.3]]), // left drop
+            mk(vec![[14.8, 10.0], [15.1, 11.2]]), // crown dot
+        ]);
+        assert!(top_y(&xue[0]) <= 10.2, "xue crown must be #0");
+        assert!(right_x(&xue[1]) <= 11.3, "xue left drop must be #1");
+        assert!(
+            right_x(&xue[2]) >= 18.4 && bot_y(&xue[2]) <= 13.6,
+            "xue 横钩 must be #2"
+        );
+        assert!(
+            left_x(&xue[3]) <= 10.2 && bot_y(&xue[3]) >= 14.8,
+            "xue 八 pie must be #3"
+        );
+        assert!(
+            left_x(&xue[4]) >= 15.8 && right_x(&xue[4]) >= 18.0,
+            "xue 八 na must be #4"
+        );
+
+        // 4. `雨字头` (`雷`-like scrambled): top -> left -> bar -> hook -> stem -> left dots -> right dots -> lower.
+        let yu = run(vec![
+            mk(vec![[16.0, 12.6], [17.4, 13.4]]), // right dot (scrambled #0)
+            mk(vec![[12.0, 12.6], [13.5, 13.4]]), // left dot
+            mk(vec![[14.9, 10.3], [14.9, 14.2]]), // center stem
+            mk(vec![[11.2, 11.6], [19.0, 11.6]]), // canopy bar
+            mk(vec![[19.0, 11.85], [18.4, 13.4]]), // canopy hook
+            mk(vec![[11.5, 15.2], [18.5, 15.2]]), // lower top bar
+            mk(vec![[11.5, 15.2], [11.5, 19.6]]), // lower stem
+            mk(vec![[11.0, 11.5], [9.8, 13.6]]),  // left drop
+            mk(vec![[11.8, 10.0], [18.2, 10.0]]), // yu top bar
+        ]);
+        assert!(
+            top_y(&yu[0]) <= 10.2 && right_x(&yu[0]) - left_x(&yu[0]) >= 6.0,
+            "yu top #0"
+        );
+        assert!(right_x(&yu[1]) <= 11.2, "yu left drop #1");
+        assert!(
+            right_x(&yu[2]) >= 18.8 && (top_y(&yu[2]) - 11.6).abs() < 0.2,
+            "yu bar #2"
+        );
+        assert!(
+            left_x(&yu[3]) >= 18.2 && bot_y(&yu[3]) <= 13.6,
+            "yu hook #3"
+        );
+        assert!((left_x(&yu[4]) - 14.9).abs() < 0.3, "yu stem #4");
+        assert!(right_x(&yu[5]) <= 14.0, "yu left dot #5");
+        assert!(left_x(&yu[6]) >= 15.5, "yu right dot #6");
+
+        // 5. Negative `亠` (`立`/`主`-like, no hook witness & no left drop) must not match Rule 0h-2.
+        let tou = run(vec![
+            mk(vec![[14.8, 10.0], [15.1, 11.5]]), // top dot
+            mk(vec![[10.6, 12.2], [19.0, 12.2]]), // flat wide bar (no hook!)
+            mk(vec![[14.9, 12.2], [14.9, 19.2]]), // center stem
+            mk(vec![[10.0, 19.2], [19.6, 19.2]]), // base bar
+        ]);
+        assert_eq!(tou.len(), 4);
+        assert!(top_y(&tou[0]) <= 10.2, "tou keeps dot first");
+        assert!(
+            (top_y(&tou[1]) - 12.2).abs() < 0.2,
+            "tou keeps flat bar second"
+        );
+
+        // 6. Negative `艹` (`花`-like, stems protrude above horizontal bar) must not match Rule 0h.
+        let cao = run(vec![
+            mk(vec![[12.8, 10.0], [13.0, 13.0]]), // left stem above bar
+            mk(vec![[16.8, 10.0], [16.5, 13.0]]), // right stem above bar
+            mk(vec![[10.0, 11.5], [19.6, 11.5]]), // horizontal bar
+            mk(vec![[10.4, 14.0], [10.4, 19.6]]), // lower stroke
+            mk(vec![[18.8, 14.0], [18.8, 19.6]]), // lower stroke
+        ]);
+        assert_eq!(cao.len(), 5);
+        assert!(
+            bot_y(&cao[0]) <= 13.5 && bot_y(&cao[1]) <= 13.5,
+            "cao keeps grass head intact"
+        );
+
+        // 7. `宀` with merged upward-traced right hook (`[18.1, 13.0] -> [18.8, 11.45]`,
+        //    0.05 mm from bar end `[18.8, 11.4]`): hook_witness must inspect Y-down primary pts.
+        let bao_rev_hook = run(vec![
+            mk(vec![[11.4, 11.4], [18.8, 11.4]]),  // roof bar
+            mk(vec![[18.1, 13.0], [18.8, 11.45]]), // upward-traced short hook merged with bar
+            mk(vec![[12.0, 14.5], [17.8, 14.5]]),  // inner top bar
+            mk(vec![[14.9, 14.5], [14.9, 19.6]]),  // inner stem
+            mk(vec![[11.2, 11.3], [10.0, 13.2]]),  // left drop (scrambled late)
+            mk(vec![[14.8, 10.0], [15.1, 11.2]]),  // crown dot
+        ]);
+        assert!(
+            top_y(&bao_rev_hook[0]) <= 10.2 && left_x(&bao_rev_hook[0]) >= 14.5,
+            "bao_rev_hook crown must be #0"
+        );
+        assert!(
+            right_x(&bao_rev_hook[1]) <= 11.3 && top_y(&bao_rev_hook[1]) >= 11.0,
+            "bao_rev_hook left drop must be #1"
+        );
+        assert!(
+            left_x(&bao_rev_hook[2]) >= 11.0 && right_x(&bao_rev_hook[2]) >= 18.5,
+            "bao_rev_hook roof bar must be #2"
         );
     }
 }

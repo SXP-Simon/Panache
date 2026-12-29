@@ -2090,3 +2090,175 @@ fn real_wenkai_ma_shu_bing_tong_avoid_junction_hijack() {
         }
     }
 }
+
+#[test]
+fn rule_0h_roof_enclosures_real_font_order() {
+    use handwriting_core::writerstudio::{Compensation::Off, Pen, trace_with_pen};
+    use std::path::Path;
+
+    let font_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("LXGW WenKai font available");
+    let font = fontdue::Font::from_bytes(font_bytes, fontdue::FontSettings::default()).unwrap();
+    let norm = |strokes: &[Vec<[f64; 2]>]| -> Vec<[f64; 4]> {
+        let cl = strokes
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::INFINITY, f64::min);
+        let cr = strokes
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let ct = strokes
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::INFINITY, f64::min);
+        let cb = strokes
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let (cw, ch) = ((cr - cl).max(0.01), (cb - ct).max(0.01));
+        strokes
+            .iter()
+            .map(|s| {
+                let l = s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+                let r = s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+                let t = s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+                let b = s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max);
+                [(l - cl) / cw, (t - ct) / ch, (r - cl) / cw, (b - ct) / ch]
+            })
+            .collect()
+    };
+    let render_char = |ch: char, px: f32, side_h: u32| -> Vec<Vec<[f64; 2]>> {
+        let (m, bmp) = font.rasterize(ch, px);
+        let gap = 24_i32;
+        let total_w = m.width as i32 + gap;
+        let side_w = (total_w.max(side_h as i32) + gap) as u32;
+        let mut img = RgbaImage::new(side_w, side_h);
+        let cur_x = ((side_w as i32 - total_w) / 2).max(12);
+        let oy = ((side_h as i32 - m.height as i32) / 2).max(0);
+        for y in 0..m.height {
+            for x in 0..m.width {
+                let a = bmp[y * m.width + x];
+                if a >= 96 {
+                    img.put_pixel(
+                        (cur_x + x as i32) as u32,
+                        (oy + y as i32) as u32,
+                        Rgba([28, 40, 68, a]),
+                    );
+                }
+            }
+        }
+        let width_mm = side_w as f64 * 0.148;
+        let height_mm = side_h as f64 * 0.148;
+        let pen = Pen {
+            diameter_mm: 0.35,
+            compensation: Off,
+        };
+        let mut out = Vec::new();
+        trace_with_pen(&img, width_mm, pen, &Cancellation::default())
+            .unwrap()
+            .write(&mut out)
+            .unwrap();
+        let doc: Value = serde_json::from_slice(&out).unwrap();
+        doc["doc"]["objects"][0]["strokes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                s["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| [p[0].as_f64().unwrap(), height_mm - p[1].as_f64().unwrap()])
+                    .collect()
+            })
+            .filter(|pts: &Vec<[f64; 2]>| pts.len() >= 2)
+            .collect()
+    };
+
+    for (ch, px, side_h, kind) in [
+        ('定', 64.0f32, 96_u32, "bao"),
+        ('家', 64.0f32, 96_u32, "bao"),
+        ('军', 64.0f32, 96_u32, "mi"),
+        ('宝', 80.0f32, 120_u32, "bao"),
+        ('空', 80.0f32, 120_u32, "bao"),
+        // `雷 (64px)` on the tiny `side_h=96` single-glyph canvas fuses left-drop+bar+hook into one stroke.
+        ('雷', 80.0f32, 120_u32, "yu"),
+        ('雪', 80.0f32, 120_u32, "yu"),
+    ] {
+        let boxes = norm(&render_char(ch, px, side_h));
+        match kind {
+            "bao" => {
+                let crown = boxes[0];
+                let left = boxes[1];
+                assert!(
+                    crown[1] <= 0.05
+                        && crown[3] <= 0.22
+                        && (0.36..=0.64).contains(&(0.5 * (crown[0] + crown[2]))),
+                    "{ch} ({px}px) crown must be #0, got {crown:?}"
+                );
+                assert!(
+                    left[0] <= 0.19 && left[2] <= 0.28 && left[3] <= 0.50,
+                    "{ch} ({px}px) left drop must be #1, got {left:?}; boxes={:?}",
+                    &boxes[..boxes.len().min(6)]
+                );
+                assert!(
+                    boxes
+                        .iter()
+                        .skip(2)
+                        .take(2)
+                        .any(|b| b[0] <= 0.30 && b[2] >= 0.78 && b[3] <= 0.49),
+                    "{ch} ({px}px) roof bar must be #2/#3, got {:?}",
+                    &boxes[..boxes.len().min(5)]
+                );
+            }
+            "mi" => {
+                let left = boxes[0];
+                assert!(
+                    left[0] <= 0.19 && left[2] <= 0.28 && left[1] <= 0.22 && left[3] <= 0.35,
+                    "{ch} ({px}px) 冖 left drop must be #0, got {left:?}"
+                );
+                assert!(
+                    boxes
+                        .iter()
+                        .skip(1)
+                        .take(2)
+                        .any(|b| b[0] <= 0.30 && b[2] >= 0.78 && b[3] <= 0.49),
+                    "{ch} ({px}px) 冖 roof bar must be #1/#2, got {:?}",
+                    &boxes[..boxes.len().min(4)]
+                );
+            }
+            "yu" => {
+                let top = boxes[0];
+                let left = boxes[1];
+                assert!(
+                    top[1] <= 0.06 && top[3] <= 0.12 && top[2] - top[0] >= 0.48,
+                    "{ch} ({px}px) 雨 top bar must be #0, got {top:?}"
+                );
+                assert!(
+                    left[0] <= 0.20
+                        && left[2] <= 0.28
+                        && left[3] <= 0.49
+                        && left[3] - left[1] >= 0.12,
+                    "{ch} ({px}px) 雨 left drop must be #1, got {left:?}; boxes={:?}",
+                    &boxes[..boxes.len().min(7)]
+                );
+                assert!(
+                    boxes
+                        .iter()
+                        .skip(2)
+                        .take(2)
+                        .any(|b| b[1] >= 0.07 && b[3] <= 0.49 && b[2] >= 0.86),
+                    "{ch} ({px}px) 雨 canopy bar must be #2/#3, got {:?}",
+                    &boxes[..boxes.len().min(5)]
+                );
+            }
+            _ => unreachable!(),
+        }
+    }
+}
