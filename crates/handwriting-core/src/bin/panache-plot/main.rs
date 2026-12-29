@@ -5,6 +5,7 @@
 //! or WriterStudio `.wsproj` directly to stdout (or `--output`) without
 //! starting a GUI, HTTP daemon, or touching serial/USB hardware.
 
+mod diagram_prep;
 mod prep;
 
 use handwriting_core::{

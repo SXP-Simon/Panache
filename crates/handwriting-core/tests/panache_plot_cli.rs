@@ -3051,3 +3051,127 @@ fn cli_gcode_progress_and_stroke_range_resume_closed_loop() {
         );
     }
 }
+
+#[test]
+fn tikzcd_and_tikzpicture_compile_to_native_vectors_across_formats() {
+    let cjk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let doc = r#"交换图与状态机
+
+\begin{tikzcd}[row sep=small, column sep=normal]
+\mathbb{R}^n \rar["T"] \dar["\iota"'] & \mathbb{R}^m \dar["\pi", two heads] \\
+A \rar["g", dashed] & B
+\end{tikzcd}
+
+$$
+\begin{tikzpicture}[scale=1.2]
+\node (q0) at (0,0) {$q_0$};
+\node (q1) at (3,0) {$q_1$};
+\draw[->] (q0) edge[bend left=25] node[above] {$0$} (q1);
+\draw[->] (q1) edge[bend left=25] node[below] {$1$} (q0);
+\end{tikzpicture}
+$$
+
+\begin{tikzpicture}
+\node (a) at (0,0) {A};
+\draw (0,0) circle (1cm);
+\end{tikzpicture}
+"#;
+
+    let run_fmt = |fmt: &str| -> String {
+        let mut child = Command::new(BIN)
+            .args([
+                "--font",
+                cjk.to_str().unwrap(),
+                "--format",
+                fmt,
+                "--paper",
+                "a4",
+                "--seed",
+                "17",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(doc.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "fmt={fmt} stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    let json_text = run_fmt("json");
+    let parsed: Value = serde_json::from_str(&json_text).unwrap();
+    let pages = parsed["pages"].as_array().unwrap();
+    assert!(!pages.is_empty());
+
+    let mut native_blocks = 0usize;
+    let mut native_strokes = 0usize;
+    let mut saw_tikzcd_band = false;
+    let mut saw_picture_band = false;
+    let mut fallback_centerline_blocks = 0usize;
+    for page in pages {
+        for (bidx, block) in page["blocks"].as_array().unwrap().iter().enumerate() {
+            let strokes = block["strokes"].as_array().unwrap();
+            let mut block_native = 0usize;
+            for stroke in strokes {
+                if stroke["kind"] == "native" {
+                    block_native += 1;
+                    native_strokes += 1;
+                    let ys: Vec<f64> = stroke["pts"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|pt| pt[1].as_f64().unwrap())
+                        .collect();
+                    let y_min = ys.iter().copied().fold(f64::INFINITY, f64::min);
+                    if y_min < 68.0 {
+                        saw_tikzcd_band = true;
+                    } else {
+                        saw_picture_band = true;
+                    }
+                }
+            }
+            if block_native > 0 {
+                native_blocks += 1;
+            } else if bidx >= 2 {
+                fallback_centerline_blocks += 1;
+            }
+        }
+    }
+    assert!(
+        native_blocks >= 1 && native_strokes >= 20,
+        "expected native strokes across compiled diagrams, got blocks={native_blocks} strokes={native_strokes}"
+    );
+    assert!(
+        saw_tikzcd_band && saw_picture_band,
+        "expected native strokes in both tikzcd (<68mm) and tikzpicture (>=68mm) bands"
+    );
+    assert_eq!(
+        fallback_centerline_blocks, 4,
+        "expected 4 verbatim centerline text blocks for unsupported circle tikzpicture"
+    );
+
+    let svg = run_fmt("svg");
+    assert!(svg.contains("<svg") && svg.contains("<path "));
+
+    let gcode = run_fmt("gcode");
+    assert!(gcode.contains("G21\n") && gcode.contains("G1 "));
+
+    let hpgl = run_fmt("hpgl");
+    assert!(hpgl.starts_with("IN;\nSP1;\n") && hpgl.contains("PD"));
+
+    let wsproj_text = run_fmt("wsproj");
+    let wsproj: Value = serde_json::from_str(&wsproj_text).unwrap();
+    assert_eq!(wsproj["format"], "writerstudio-project");
+    assert!(wsproj["doc"]["objects"].as_array().unwrap().len() >= 2);
+}

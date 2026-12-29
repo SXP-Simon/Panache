@@ -146,7 +146,43 @@ pub(super) fn prepare_with_colors(source: &str) -> (String, Vec<ColorSpan>) {
             continue;
         }
 
-        // 2. Verbatim diagram environments (`circuitikz`, `tikzcd`).
+        // 2. Native TikZ diagrams (`tikzcd`, explicit-coordinate `tikzpicture`),
+        //    falling back verbatim when unsupported or malformed.
+        if let Some((env, _)) = crate::diagram_prep::starts_tikz_env(trimmed) {
+            if let Some((body, trailing, next_i)) =
+                crate::diagram_prep::collect_env_lines(&lines, i, env)
+            {
+                if let Some(mut block) =
+                    crate::diagram_prep::compile_env(env, &body, &|s| convert_math(s, 0))
+                {
+                    if !trailing.is_empty() {
+                        block.push(' ');
+                        block.push_str(&prepare_inline(trailing));
+                    }
+                    out.push(block);
+                } else {
+                    for &orig in &lines[i..next_i] {
+                        out.push(orig.to_owned());
+                    }
+                }
+                i = next_i;
+                continue;
+            }
+            let end_tag = format!("\\end{{{env}}}");
+            out.push(line.to_owned());
+            i += 1;
+            while i < lines.len() {
+                let eline = lines[i];
+                out.push(eline.to_owned());
+                i += 1;
+                if eline.contains(&end_tag) {
+                    break;
+                }
+            }
+            continue;
+        }
+
+        // 2b. Verbatim diagram environments (`circuitikz`).
         if let Some(env) = verbatim_begin_env(trimmed) {
             let end_tag = format!("\\end{{{env}}}");
             out.push(line.to_owned());
@@ -175,7 +211,20 @@ pub(super) fn prepare_with_colors(source: &str) -> (String, Vec<ColorSpan>) {
             if let Some(close_pos) = start_rest.find(close_tok) {
                 let inner = &start_rest[..close_pos];
                 let after = start_rest[close_pos + close_tok.len()..].trim();
-                let mut rendered = convert_math(inner.trim(), 0);
+                let mut rendered =
+                    match crate::diagram_prep::try_convert_display(inner.trim(), &|s| {
+                        convert_math(s, 0)
+                    }) {
+                        Ok(Some(diag)) => diag,
+                        Ok(None) => convert_math(inner.trim(), 0),
+                        Err(()) => {
+                            if close_tok == "$$" {
+                                format!("$${inner}$$")
+                            } else {
+                                format!("\\[{inner}\\]")
+                            }
+                        }
+                    };
                 if !after.is_empty() {
                     rendered.push(' ');
                     rendered.push_str(&prepare_inline(after));
@@ -184,6 +233,7 @@ pub(super) fn prepare_with_colors(source: &str) -> (String, Vec<ColorSpan>) {
                 i += 1;
                 continue;
             }
+            let start_i = i;
             let mut body = String::from(start_rest);
             let mut trailing = "";
             i += 1;
@@ -204,12 +254,28 @@ pub(super) fn prepare_with_colors(source: &str) -> (String, Vec<ColorSpan>) {
                 body.push_str(mline);
                 i += 1;
             }
-            let mut rendered = convert_math(body.trim(), 0);
-            if !trailing.is_empty() {
-                rendered.push(' ');
-                rendered.push_str(&prepare_inline(trailing));
+            match crate::diagram_prep::try_convert_display(body.trim(), &|s| convert_math(s, 0)) {
+                Ok(Some(mut diag)) => {
+                    if !trailing.is_empty() {
+                        diag.push(' ');
+                        diag.push_str(&prepare_inline(trailing));
+                    }
+                    out.push(diag);
+                }
+                Ok(None) => {
+                    let mut rendered = convert_math(body.trim(), 0);
+                    if !trailing.is_empty() {
+                        rendered.push(' ');
+                        rendered.push_str(&prepare_inline(trailing));
+                    }
+                    out.push(rendered);
+                }
+                Err(()) => {
+                    for &orig in &lines[start_i..i] {
+                        out.push(orig.to_owned());
+                    }
+                }
             }
-            out.push(rendered);
             continue;
         }
 
@@ -255,13 +321,9 @@ fn fence_marker(trimmed: &str) -> Option<(char, usize)> {
 }
 
 fn verbatim_begin_env(trimmed: &str) -> Option<&'static str> {
-    for env in ["circuitikz", "tikzcd"] {
-        let prefix = format!("\\begin{{{env}}}");
-        if trimmed.starts_with(&prefix) {
-            return Some(env);
-        }
-    }
-    None
+    trimmed
+        .starts_with(r"\begin{circuitikz}")
+        .then_some("circuitikz")
 }
 
 fn display_math_open(trimmed: &str) -> Option<(&'static str, &str)> {
@@ -1750,5 +1812,84 @@ $E = mc^2$
         let (unclosed_clean, unclosed_spans) = prepare_with_colors(r"\textcolor{red}{abc");
         assert_eq!(unclosed_clean, r"\textcolor{red}{abc");
         assert!(unclosed_spans.is_empty());
+    }
+
+    #[test]
+    fn tikz_diagrams_compile_and_fallback_verbatim() {
+        let md = r#"前置说明
+
+\begin{tikzcd}[row sep=small]
+A \rar["f"] \dar["\alpha"'] & B \dar["\beta", two heads] \\
+C \rar["g", dashed] & D
+\end{tikzcd} 注释
+
+$$
+\begin{tikzpicture}[scale=1.5]
+\node (a) at (0,0) {$q_0$};
+\node (b) at (2,0) {End};
+\draw[->] (a) edge[bend left=25] node[above] {$0$} (b);
+\end{tikzpicture}
+$$
+
+\[\begin{tikzcd}[bad opt] A \rar & B \end{tikzcd}\]
+
+\begin{circuitikz}
+\draw (0,0) to[R] (2,0);
+\end{circuitikz}
+"#;
+        let out = prepare(md);
+        assert!(out.contains("⟦ diagram: {\"grid\":[0.9,2.4]"), "out={out}");
+        assert!(out.contains("α") && out.contains("β"), "out={out}");
+        assert!(out.contains(" 注释\n"), "out={out}");
+        assert!(out.contains("\"bend\":25"), "out={out}");
+        assert!(out.contains("\"End\""), "out={out}");
+        assert!(
+            out.contains(r"\[\begin{tikzcd}[bad opt] A \rar & B \end{tikzcd}\]"),
+            "out={out}"
+        );
+        assert!(
+            out.contains("\\begin{circuitikz}\n\\draw (0,0) to[R] (2,0);\n\\end{circuitikz}"),
+            "out={out}"
+        );
+
+        let malformed = r#"\begin{tikzcd}
+\begin{matrix} a
+\end{tikzcd}
+
+$E = mc^2$"#;
+        let malformed_out = prepare(malformed);
+        assert!(
+            malformed_out.contains(r"\begin{matrix} a"),
+            "malformed_out={malformed_out}"
+        );
+        assert!(
+            malformed_out.contains("E = mc^{2}"),
+            "malformed_out={malformed_out}"
+        );
+
+        let colored = r#"\begin{tikzcd}
+\textcolor{red}{A} \rar & B
+\end{tikzcd}"#;
+        let (colored_out, colored_spans) = prepare_with_colors(colored);
+        assert!(
+            colored_out.contains(r"\begin{tikzcd}"),
+            "colored_out={colored_out}"
+        );
+        assert!(
+            colored_out.contains(r"\textcolor{red}{A}"),
+            "colored_out={colored_out}"
+        );
+        assert!(colored_spans.is_empty(), "colored_spans={colored_spans:?}");
+
+        let commented = r#"$$ \begin{tikzcd} A \rar["f"] & B \end{tikzcd} % note $$"#;
+        let commented_out = prepare(commented);
+        assert!(
+            commented_out.starts_with("⟦ diagram: "),
+            "commented_out={commented_out}"
+        );
+        assert!(
+            !commented_out.contains("note"),
+            "commented_out={commented_out}"
+        );
     }
 }
