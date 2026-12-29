@@ -2234,3 +2234,395 @@ fn dxf_preflight_verifies_panache_r12_exports_and_catches_cad_hazards() {
     let bad_utf8 = run_preflight(&["-"], &[0xff, 0xfe]);
     assert_eq!(bad_utf8.status.code(), Some(2));
 }
+
+#[test]
+fn json_and_wsproj_preflight_verifies_panache_exports_and_catches_schema_leaks() {
+    let script = repo_root().join("examples/plotter/plotter_json_preflight.py");
+    assert!(script.is_file(), "missing {}", script.display());
+    let bin = env!("CARGO_BIN_EXE_panache-plot");
+    let font = repo_root().join("assets/font_assets/霞鹜文楷.ttf");
+    let font_s = font.to_str().unwrap();
+
+    let run_panache = |args: &[&str], stdin_text: &str| {
+        let mut child = Command::new(bin)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn panache-plot");
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(stdin_text.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "panache-plot {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+
+    let run_pf = |args: &[&str], input: &[u8]| {
+        let mut child = Command::new("python3")
+            .env("PYTHONUTF8", "1")
+            .env("PYTHONIOENCODING", "utf-8")
+            .arg(&script)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn plotter_json_preflight.py");
+        child.stdin.as_mut().unwrap().write_all(input).unwrap();
+        let out = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !stderr.contains("Traceback"),
+            "unexpected Python traceback: {stderr}"
+        );
+        out
+    };
+    let parse_json = |out: &std::process::Output| -> Value {
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+            panic!(
+                "invalid JSON ({e}): stdout={} stderr={}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+        })
+    };
+
+    let sample = "春眠不觉晓\n\\textcolor{red}{E = mc^2}";
+
+    // 1. Real Panache `.plotter.json` exports (calibration, grid multi-color, max-segment, stroke-range).
+    let cal_json = run_panache(&["--calibration", "--paper", "a5", "-f", "json"], "");
+    let cal_out = run_pf(
+        &["-", "--bed-mm", "148,210", "--strict", "--format", "json"],
+        &cal_json,
+    );
+    assert_eq!(
+        cal_out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&cal_out.stdout)
+    );
+    let cal_rep = parse_json(&cal_out);
+    assert_eq!(cal_rep["kind"], "plotter-json");
+    assert_eq!(cal_rep["stroke_count"], 102);
+    assert_eq!(cal_rep["air_hotspots"].as_array().unwrap().len(), 5);
+    assert!(
+        cal_rep["air_hotspots"][0]["resume_flag"]
+            .as_str()
+            .unwrap()
+            .starts_with("--stroke-range ")
+    );
+
+    let grid_json = run_panache(
+        &[
+            "--font",
+            font_s,
+            "--paper",
+            "a5",
+            "-f",
+            "json",
+            "--grid",
+            "--grid-cell-mm",
+            "8",
+            "--margin-mm",
+            "14",
+            "--seed",
+            "7",
+        ],
+        sample,
+    );
+    let grid_out = run_pf(
+        &["-", "--bed-mm", "148,210", "--strict", "--format", "json"],
+        &grid_json,
+    );
+    assert_eq!(
+        grid_out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&grid_out.stdout)
+    );
+    assert_eq!(parse_json(&grid_out)["pens"].as_array().unwrap().len(), 2);
+
+    let sub_json = run_panache(
+        &[
+            "--font",
+            font_s,
+            "--paper",
+            "a5",
+            "-f",
+            "json",
+            "--max-segment-mm",
+            "2.5",
+            "--seed",
+            "7",
+        ],
+        sample,
+    );
+    let sub_out = run_pf(
+        &["-", "--bed-mm", "148,210", "--strict", "--format", "json"],
+        &sub_json,
+    );
+    assert_eq!(
+        sub_out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&sub_out.stdout)
+    );
+
+    let rng_json = run_panache(
+        &[
+            "--font",
+            font_s,
+            "--paper",
+            "a5",
+            "-f",
+            "json",
+            "--stroke-range",
+            "10..30",
+            "--seed",
+            "7",
+        ],
+        sample,
+    );
+    let rng_out = run_pf(
+        &["-", "--bed-mm", "148,210", "--strict", "--format", "json"],
+        &rng_json,
+    );
+    assert_eq!(
+        rng_out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&rng_out.stdout)
+    );
+    assert_eq!(parse_json(&rng_out)["stroke_count"], 21);
+
+    // 2. Real Panache `.wsproj` exports (single-page, grid keeping guide.style="lines", multi-page).
+    let single_ws = run_panache(
+        &[
+            "--font", font_s, "--paper", "a5", "-f", "wsproj", "--seed", "7",
+        ],
+        sample,
+    );
+    let sw_out = run_pf(
+        &["-", "--bed-mm", "148,210", "--strict", "--format", "json"],
+        &single_ws,
+    );
+    assert_eq!(
+        sw_out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&sw_out.stdout)
+    );
+    assert_eq!(parse_json(&sw_out)["kind"], "wsproj");
+
+    let grid_ws = run_panache(
+        &[
+            "--font",
+            font_s,
+            "--paper",
+            "a5",
+            "-f",
+            "wsproj",
+            "--grid",
+            "--grid-cell-mm",
+            "8",
+            "--margin-mm",
+            "14",
+            "--seed",
+            "7",
+        ],
+        sample,
+    );
+    let gw_out = run_pf(
+        &["-", "--bed-mm", "148,210", "--strict", "--format", "json"],
+        &grid_ws,
+    );
+    assert_eq!(
+        gw_out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&gw_out.stdout)
+    );
+
+    let multi_ws = run_panache(
+        &[
+            "--font",
+            font_s,
+            "--paper",
+            "a5",
+            "-f",
+            "wsproj",
+            "--all-pages",
+            "--seed",
+            "7",
+        ],
+        "第一页\n---\n第二页",
+    );
+    let mw_out = run_pf(
+        &["-", "--bed-mm", "148,210", "--strict", "--format", "json"],
+        &multi_ws,
+    );
+    assert_eq!(
+        mw_out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&mw_out.stdout)
+    );
+    assert_eq!(parse_json(&mw_out)["page_count"], 2);
+
+    // Summary mode + `-o` file output smoke check.
+    let tmp_dir = tempfile::tempdir().unwrap();
+    let out_file = tmp_dir.path().join("summary.txt");
+    let sum_out = run_pf(
+        &["-", "--bed-mm", "148,210", "-o", out_file.to_str().unwrap()],
+        &cal_json,
+    );
+    assert_eq!(sum_out.status.code(), Some(0));
+    let sum_txt = std::fs::read_to_string(&out_file).unwrap();
+    assert!(sum_txt.contains("Status: PASS") && sum_txt.contains("--stroke-range "));
+
+    // 3. Adversarial, schema-leak, and privacy-leak traps (all exit 2, zero Traceback).
+    let mut leak_stroke: Value = serde_json::from_slice(&single_ws).unwrap();
+    leak_stroke["doc"]["objects"][0]["strokes"][0]["pressure"] = serde_json::json!([0.5, 0.8]);
+    leak_stroke["doc"]["objects"][0]["strokes"][0]["color"] = serde_json::json!("#000000");
+
+    let mut leak_grid: Value = serde_json::from_slice(&grid_ws).unwrap();
+    leak_grid["doc"]["page"]["guide"]["style"] = serde_json::json!("grid");
+    leak_grid["doc"]["page"]["guide"]["ruling_x_mm"] = serde_json::json!([14.0, 22.0]);
+
+    let mut leak_priv: Value = serde_json::from_slice(&single_ws).unwrap();
+    leak_priv["metadata"]["serial_port"] = serde_json::json!("/dev/ttyUSB0");
+    leak_priv["metadata"]["font_path"] = serde_json::json!("/tmp/secret.ttf");
+
+    let mut press_mismatch: Value = serde_json::from_slice(&cal_json).unwrap();
+    press_mismatch["pages"][0]["blocks"][0]["strokes"][0]["pressure"] = serde_json::json!([0.5]);
+
+    let mut pen_mismatch: Value = serde_json::from_slice(&cal_json).unwrap();
+    pen_mismatch["pages"][0]["blocks"][0]["strokes"][0]["color"] = serde_json::json!("#ff0000");
+
+    let mut stats_tamper: Value = serde_json::from_slice(&cal_json).unwrap();
+    stats_tamper["pages"][0]["stats"]["pen_down_mm"] = serde_json::json!(9999.0);
+
+    let mut bool_ver: Value = serde_json::from_slice(&cal_json).unwrap();
+    bool_ver["version"] = serde_json::json!(true);
+
+    let mut bed_over: Value = serde_json::from_slice(&cal_json).unwrap();
+    bed_over["pages"][0]["blocks"][0]["strokes"][0]["pts"][0][0] = serde_json::json!(250.0);
+
+    let deep_nest = format!("{}{}", "[".repeat(1500), "]".repeat(1500));
+    let huge_int = format!("{{\"x\":{}}}", "9".repeat(5000));
+
+    let traps: Vec<(&str, Vec<u8>, &[&str], &str)> = vec![
+        (
+            "wsproj stroke leak",
+            serde_json::to_vec(&leak_stroke).unwrap(),
+            &["-"],
+            "E_WSPROJ_SCHEMA_LEAK",
+        ),
+        (
+            "wsproj grid leak",
+            serde_json::to_vec(&leak_grid).unwrap(),
+            &["-"],
+            "E_WSPROJ_SCHEMA_LEAK",
+        ),
+        (
+            "wsproj privacy leak",
+            serde_json::to_vec(&leak_priv).unwrap(),
+            &["-"],
+            "E_WSPROJ_PRIVACY_LEAK",
+        ),
+        (
+            "pressure mismatch",
+            serde_json::to_vec(&press_mismatch).unwrap(),
+            &["-"],
+            "E_PRESSURE_MISMATCH",
+        ),
+        (
+            "pen color mismatch",
+            serde_json::to_vec(&pen_mismatch).unwrap(),
+            &["-"],
+            "E_PEN_INDEX_MISMATCH",
+        ),
+        (
+            "stats tamper",
+            serde_json::to_vec(&stats_tamper).unwrap(),
+            &["-"],
+            "E_STATS_MISMATCH",
+        ),
+        (
+            "bool as version int",
+            serde_json::to_vec(&bool_ver).unwrap(),
+            &["-"],
+            "E_SCHEMA_HEADER",
+        ),
+        (
+            "bed bounds overflow",
+            serde_json::to_vec(&bed_over).unwrap(),
+            &["-", "--bed-mm", "148,210"],
+            "E_BED_BOUNDS",
+        ),
+        (
+            "NaN constant",
+            br#"{"format":"panache-plotter","version":NaN}"#.to_vec(),
+            &["-"],
+            "E_NON_FINITE_NUMBER",
+        ),
+        (
+            "duplicate key",
+            br#"{"format":"panache-plotter","version":1,"version":2}"#.to_vec(),
+            &["-"],
+            "E_JSON_SYNTAX",
+        ),
+        (
+            "deep nesting",
+            deep_nest.into_bytes(),
+            &["-"],
+            "E_JSON_DEPTH",
+        ),
+        (
+            "oversized 5000-digit int",
+            huge_int.into_bytes(),
+            &["-"],
+            "E_JSON_SYNTAX",
+        ),
+        ("invalid utf8", vec![0xff, 0xfe], &["-"], "E_INVALID_UTF8"),
+    ];
+    for (label, payload, extra, expected) in traps {
+        let mut args = extra.to_vec();
+        args.extend_from_slice(&["--format", "json"]);
+        let out = run_pf(&args, &payload);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{label}: expected rc=2, got {:?}",
+            out.status.code()
+        );
+        let rep = parse_json(&out);
+        let codes: Vec<&str> = rep["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["code"].as_str().unwrap())
+            .collect();
+        assert!(
+            codes.contains(&expected),
+            "{label}: missing {expected} in {codes:?}"
+        );
+    }
+
+    // Missing file exits 1 cleanly.
+    let miss = Command::new("python3")
+        .arg(&script)
+        .arg(tmp_dir.path().join("does-not-exist.json"))
+        .output()
+        .unwrap();
+    assert_eq!(miss.status.code(), Some(1));
+}
