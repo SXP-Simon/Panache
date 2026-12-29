@@ -171,12 +171,14 @@ pub(super) fn prepare_with_colors(source: &str) -> (String, Vec<ColorSpan>) {
             let end_tag = format!("\\end{{{env}}}");
             out.push(line.to_owned());
             i += 1;
-            while i < lines.len() {
-                let eline = lines[i];
-                out.push(eline.to_owned());
-                i += 1;
-                if eline.contains(&end_tag) {
-                    break;
+            if !line.contains(&end_tag) {
+                while i < lines.len() {
+                    let eline = lines[i];
+                    out.push(eline.to_owned());
+                    i += 1;
+                    if eline.contains(&end_tag) {
+                        break;
+                    }
                 }
             }
             continue;
@@ -1890,6 +1892,35 @@ $E = mc^2$"#;
         assert!(
             !commented_out.contains("note"),
             "commented_out={commented_out}"
+        );
+
+        // Audit Medium-1: single-line malformed env must not swallow following lines.
+        let one_line_bad = "\\begin{tikzcd}\\begin{matrix} a \\end{tikzcd}\n\n$E = mc^2$";
+        let one_line_out = prepare(one_line_bad);
+        assert!(
+            one_line_out.contains(r"\begin{tikzcd}\begin{matrix} a \end{tikzcd}"),
+            "one_line_out={one_line_out}"
+        );
+        assert!(
+            one_line_out.contains("E = mc^{2}"),
+            "one_line_out={one_line_out}"
+        );
+
+        // Audit Low-3: outer \textcolor wrapping tikzcd inside display math keeps source verbatim.
+        let outer_colored = r#"$$\textcolor{red}{\begin{tikzcd} A \rar & B \end{tikzcd}}$$"#;
+        let (outer_out, _) = prepare_with_colors(outer_colored);
+        assert!(
+            outer_out.contains(r"\begin{tikzcd}"),
+            "outer_out={outer_out}"
+        );
+
+        // Audit Low-5: multi-diagram + math inside display block.
+        let multi_disp = r#"$$\begin{tikzcd} A \rar & B \end{tikzcd} + \begin{tikzcd} C \rar & D \end{tikzcd}$$"#;
+        let multi_out = prepare(multi_disp);
+        assert_eq!(
+            multi_out.matches("⟦ diagram: ").count(),
+            2,
+            "multi_out={multi_out}"
         );
     }
 }

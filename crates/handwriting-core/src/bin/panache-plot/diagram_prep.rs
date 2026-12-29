@@ -1147,6 +1147,9 @@ fn strip_single_dollar_math(text: &str) -> Option<&str> {
     let mut i = 0;
     while i < chars.len() {
         if chars[i] == '\\' {
+            if i + 1 >= chars.len() {
+                return None;
+            }
             i += 2;
             continue;
         }
@@ -1430,6 +1433,8 @@ fn push_json_str(out: &mut String, s: &str) -> Option<()> {
         match ch {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
+            '⟦' => out.push_str("\\u27e6"),
+            '⟧' => out.push_str("\\u27e7"),
             other => out.push(other),
         }
     }
@@ -1492,7 +1497,10 @@ fn match_env_tag(s: &str) -> Option<(&str, &str, usize)> {
     };
     let close = after.find('}')?;
     let name = &after[..close];
-    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'*') {
+    if name.is_empty()
+        || !name.as_bytes()[0].is_ascii_alphabetic()
+        || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'*')
+    {
         return None;
     }
     Some((kind, name, 1 + kind.len() + 1 + close + 1))
@@ -1699,7 +1707,9 @@ pub(super) fn try_convert_display(
         if parts.next().is_some() {
             return Err(());
         }
-        if before.matches('⟦').count() != before.matches('⟧').count() {
+        if before.matches('⟦').count() != before.matches('⟧').count()
+            || before.matches('\u{FDD0}').count() != before.matches('\u{FDD2}').count()
+        {
             return Err(());
         }
         let mut joined = String::with_capacity(before.len() + block.len() + after.len());
@@ -1746,6 +1756,12 @@ C \rar["k", dashed] & D
             pout.contains("\\text{End}") || pout.contains("End"),
             "pout={pout}"
         );
+
+        // Literal ⟦ / ⟧ escaped in JSON so outer block delimiter stays balanced.
+        let esc = compile_env("tikzcd", r"A \rar & B", &|s| format!("{s}⟧")).unwrap();
+        assert!(esc.contains("\\u27e7"), "esc={esc}");
+        assert_eq!(esc.matches('⟦').count(), 1, "esc={esc}");
+        assert_eq!(esc.matches('⟧').count(), 1, "esc={esc}");
     }
 
     #[test]
@@ -1777,6 +1793,8 @@ C \rar["k", dashed] & D
             )
             .is_none()
         );
+        // Audit Medium-2: trailing escaped \$ must not be accepted as closed math.
+        assert!(compile_env("tikzpicture", r"\node (a) at (0,0) {$a\$};", &id_formula).is_none());
         // Mixed between-origins rejected.
         assert!(
             compile_env(
@@ -1795,6 +1813,19 @@ C \rar["k", dashed] & D
             })
             .is_none()
         );
+        // Budget limits: MAX_CELLS, MAX_ITEMS, and MAX_BLOCK_BYTES.
+        let wide_row = (0..=MAX_CELLS)
+            .map(|i| format!("A{i}"))
+            .collect::<Vec<_>>()
+            .join(" & ");
+        assert!(compile_env("tikzcd", &wide_row, &id_formula).is_none());
+        let many_nodes = (0..=MAX_ITEMS)
+            .map(|i| format!("\\node (n{i}) at ({},0) {{A}};", i))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(compile_env("tikzpicture", &many_nodes, &id_formula).is_none());
+        let huge_label = "x".repeat(MAX_BLOCK_BYTES);
+        assert!(compile_env("tikzcd", "A \\rar & B", &|_| huge_label.clone()).is_none());
         // Deeply nested unclosed delimiters terminate quickly without stack overflow.
         let t0 = std::time::Instant::now();
         let unclosed_braces = "{".repeat(20_000);
