@@ -2724,33 +2724,22 @@ fn emit_cell_recursive(
                     let p1 = p_end(b);
                     let (mut v_sum, mut v_cnt) = (0.0, 0usize);
                     let mut up_max_x = b.left;
-                    let mut saw_primary = false;
+                    let any_primary = b
+                        .indices
+                        .iter()
+                        .any(|&idx| strokes[idx].kind != Kind::Extra);
                     for &idx in &b.indices {
-                        if strokes[idx].kind != Kind::Extra {
-                            saw_primary = true;
-                            for p in &strokes[idx].pts {
-                                let yd = height_mm - p[1];
-                                if yd >= b.bottom - 0.06 * ch {
-                                    v_sum += p[0];
-                                    v_cnt += 1;
-                                }
-                                if yd <= b.top + 0.18 * ch && p[0] > up_max_x {
-                                    up_max_x = p[0];
-                                }
-                            }
+                        if any_primary && strokes[idx].kind == Kind::Extra {
+                            continue;
                         }
-                    }
-                    if !saw_primary {
-                        for &idx in &b.indices {
-                            for p in &strokes[idx].pts {
-                                let yd = height_mm - p[1];
-                                if yd >= b.bottom - 0.06 * ch {
-                                    v_sum += p[0];
-                                    v_cnt += 1;
-                                }
-                                if yd <= b.top + 0.18 * ch && p[0] > up_max_x {
-                                    up_max_x = p[0];
-                                }
+                        for p in &strokes[idx].pts {
+                            let yd = height_mm - p[1];
+                            if yd >= b.bottom - 0.06 * ch {
+                                v_sum += p[0];
+                                v_cnt += 1;
+                            }
+                            if yd <= b.top + 0.18 * ch && p[0] > up_max_x {
+                                up_max_x = p[0];
                             }
                         }
                     }
@@ -7015,6 +7004,14 @@ mod tests {
         ]);
         assert_eq!(di_like.len(), 4);
         assert!(
+            right_x(&di_like[0]) <= 10.5,
+            "低-like left 亻 must stay #0 before crossing bar"
+        );
+        assert!(
+            left_x(&di_like[1]) >= 11.8 && right_x(&di_like[1]) >= 18.0,
+            "低-like crossing bar must be #1 before 斜钩"
+        );
+        assert!(
             right_x(&di_like[2]) >= 19.5 && bot_y(&di_like[2]) >= 19.2,
             "低-like 斜钩 must be #2 (second-to-last)"
         );
@@ -7023,6 +7020,42 @@ mod tests {
                 && left_x(&di_like[3]) >= 15.0
                 && right_x(&di_like[3]) <= 17.2,
             "低-like bottom dot must be #3 (last)"
+        );
+
+        // 9. `Kind::Extra` directly inside the `斜钩` batch stays conserved in place.
+        let mut hook_extra_in = vec![
+            mk(vec![[15.4, 10.4], [17.0, 12.2]]), // top-right dot
+            mk(vec![[12.8, 10.2], [17.6, 17.8], [19.0, 19.6], [19.6, 17.2]]), // 斜钩
+            mk(vec![[10.0, 13.0], [18.8, 12.4]]), // long cross bar
+        ];
+        let mut hook_extra = mk(vec![[17.6, 17.8], [19.0, 19.6]]);
+        hook_extra.kind = Kind::Extra;
+        hook_extra_in.push(hook_extra);
+        let hook_extra_out = run(hook_extra_in);
+        assert_eq!(hook_extra_out.len(), 4);
+        assert_eq!(
+            hook_extra_out
+                .iter()
+                .filter(|s| s.kind == Kind::Extra)
+                .count(),
+            1,
+            "Kind::Extra attached to 斜钩 batch must be conserved"
+        );
+
+        // 10. Two bottom dots (`di_dots.len() > 1`) must NOT fire the `氐` single-dot rule.
+        let two_di_dots = run(vec![
+            mk(vec![[15.0, 17.8], [16.0, 19.2]]), // bottom dot #1 (scrambled)
+            mk(vec![[16.8, 17.8], [17.8, 19.2]]), // bottom dot #2 (scrambled)
+            mk(vec![[15.2, 10.8], [17.8, 17.8], [19.2, 19.6], [19.8, 17.0]]), // 斜钩
+            mk(vec![[10.0, 10.6], [9.6, 19.2]]),  // left 亻
+            mk(vec![[12.2, 13.6], [18.6, 13.2]]), // crossing bar
+        ]);
+        assert_eq!(two_di_dots.len(), 5);
+        assert!(
+            !(top_y(&two_di_dots[4]) >= 17.5
+                && right_x(&two_di_dots[3]) >= 19.5
+                && bot_y(&two_di_dots[3]) >= 19.2),
+            "two bottom dots must not trigger single-dot 氐 reordering"
         );
     }
 }

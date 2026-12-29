@@ -2411,10 +2411,138 @@ fn rule_0i_ge_diagonal_hook_real_font_order() {
             sts.len()
         );
         if has_pie {
+            let pie_ok = sts[hook_i + 1..sts.len() - 1].iter().any(|s| {
+                let p0 = s[0];
+                let p1 = *s.last().unwrap();
+                p1[0] < p0[0] - 0.10 * cw && p1[1] > p0[1] + 0.15 * ch_h
+            });
             assert!(
-                hook_i <= sts.len() - 3,
-                "{ch} ({px}px) expected 斜撇 between 斜钩 ({hook_i}) and final dot ({})",
+                pie_ok,
+                "{ch} ({px}px) expected down-left 斜撇 between 斜钩 ({hook_i}) and final dot ({})",
                 sts.len() - 1
+            );
+        }
+    }
+
+    // `DI_HOOK` real-font order: `氏`/`纸` end on `斜钩`; `低` ends on the single bottom dot.
+    for (ch, px, side_h, has_dot) in [
+        ('氏', 64.0f32, 96_u32, false),
+        ('低', 64.0f32, 96_u32, true),
+        ('氏', 80.0f32, 120_u32, false),
+        ('纸', 80.0f32, 120_u32, false),
+    ] {
+        let sts = render_char(ch, px, side_h);
+        let cl = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::INFINITY, f64::min);
+        let cr = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let ct = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::INFINITY, f64::min);
+        let cb = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let (cw, ch_h) = ((cr - cl).max(0.01), (cb - ct).max(0.01));
+        let hook_i = sts
+            .iter()
+            .position(|s| {
+                let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+                let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+                let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch_h;
+                let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch_h;
+                let p1y = (s.last().unwrap()[1] - ct) / ch_h;
+                t <= 0.18 && b >= 0.85 && r >= 0.90 && (0.24..=0.68).contains(&l) && p1y < b - 0.10
+            })
+            .unwrap_or_else(|| panic!("{ch} ({px}px) missing 斜钩"));
+        if has_dot {
+            let last = sts.last().unwrap();
+            let lt = (last.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch_h;
+            let lr = (last.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+            assert!(
+                lt >= 0.68 && lr <= 0.86,
+                "{ch} ({px}px) expected bottom dot last, got t={lt:.2} r={lr:.2}"
+            );
+            assert!(
+                hook_i > 0 && hook_i == sts.len() - 2,
+                "{ch} ({px}px) 斜钩 must be second-to-last before bottom dot; hook_i={hook_i}/{}",
+                sts.len()
+            );
+        } else {
+            assert!(
+                hook_i > 0 && hook_i == sts.len() - 1,
+                "{ch} ({px}px) 斜钩 must be final stroke; hook_i={hook_i}/{}",
+                sts.len()
+            );
+        }
+    }
+
+    // Negative real-font guards: `横斜钩` (`凤`/`凡`) exceeds `Rule 0i`'s `0.22*cw` top-shelf cap
+    // (`凤` 64/80px and `凡` 64px also keep `横斜钩` ahead of their inner stroke).
+    for (ch, px, side_h, check_before_last) in [
+        ('凤', 64.0f32, 96_u32, true),
+        ('凡', 64.0f32, 96_u32, true),
+        ('凤', 80.0f32, 120_u32, true),
+        ('凡', 80.0f32, 120_u32, false),
+    ] {
+        let sts = render_char(ch, px, side_h);
+        let cl = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::INFINITY, f64::min);
+        let cr = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let ct = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::INFINITY, f64::min);
+        let cb = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let (cw, ch_h) = ((cr - cl).max(0.01), (cb - ct).max(0.01));
+        let outer_i = sts
+            .iter()
+            .position(|s| {
+                let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+                let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch_h;
+                let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch_h;
+                t <= 0.15 && b >= 0.85 && r >= 0.90
+            })
+            .unwrap_or_else(|| panic!("{ch} ({px}px) missing 横斜钩"));
+        let outer = &sts[outer_i];
+        let ol = outer.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+        let ot = outer.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+        let up_max_x = outer
+            .iter()
+            .filter(|p| p[1] <= ot + 0.18 * ch_h)
+            .map(|p| p[0])
+            .fold(ol, f64::max);
+        assert!(
+            up_max_x - ol > 0.22 * cw,
+            "{ch} ({px}px) expected top shelf > 0.22*cw, got {:.3}*cw",
+            (up_max_x - ol) / cw
+        );
+        if check_before_last {
+            assert!(
+                outer_i < sts.len() - 1,
+                "{ch} ({px}px) 横斜钩 must precede inner stroke; outer_i={outer_i}/{}",
+                sts.len()
             );
         }
     }
