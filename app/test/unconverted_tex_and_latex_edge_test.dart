@@ -9,6 +9,7 @@ import 'package:handwriting_app/l10n/app_localizations.dart';
 import 'package:handwriting_app/theme/handwriting_theme.dart';
 import 'package:handwriting_app/utils/latex.dart';
 import 'package:handwriting_app/utils/unconverted_tex.dart';
+import 'package:handwriting_app/widgets/app_notice.dart';
 import 'package:handwriting_app/widgets/workbench_editor.dart';
 
 Future<void> _loadAppFonts() async {
@@ -157,9 +158,7 @@ void main() {
                   );
                   expect(prompt, contains(currentSpans.first.snippet));
                   expect(prompt, contains('标准基础 LaTeX'));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('copied-ai-prompt')),
-                  );
+                  AppNotice.show(context, 'copied-ai-prompt');
                 },
                 onJumpToUnconvertedTex: (span) {
                   controller.selection = TextSelection(
@@ -192,6 +191,7 @@ void main() {
     await t.tap(find.byKey(const ValueKey('unconverted-tex-chip-0')));
     await t.pumpAndSettle();
 
+    expect(find.text('copied-ai-prompt'), findsNothing);
     expect(controller.selection.baseOffset, spans[0].start);
     expect(controller.selection.extentOffset, spans[0].end);
     expect(

@@ -19,6 +19,7 @@
 | 模块 | 职责 |
 |---|---|
 | `widgets/workbench_shell.dart` | 组合桌面与手机外壳。`workbench_navigation.dart` 统一宽度分档、导航操作和提示，`workbench_masthead.dart` 绘制标题栏，`workbench_preferences.dart` 提供设置控件 |
+| `widgets/app_notice.dart` | 页面、对话框和底部面板统一通过 `AppNotice.show` 显示短时反馈。提示负责关闭和超时，撤销等操作由调用方提供回调 |
 | `widgets/theme_color_editor.dart` | 整套配色选择、当前方案预览、主色和点缀色 HEX 编辑及恢复默认 |
 | `services/appearance_preferences.dart` | 主题色与减少动态效果的恢复、串行保存与失败状态，独立于工作区渲染设置 |
 | `widgets/workbench_layout.dart` | 组合编辑、参数与预览的响应式布局。`workbench_task_status.dart` 呈现任务进度和操作入口 |

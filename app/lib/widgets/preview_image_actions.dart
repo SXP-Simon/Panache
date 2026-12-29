@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../l10n/app_localizations.dart';
 import '../services/image_clipboard.dart';
+import 'app_notice.dart';
 
 typedef ImageClipboardWriter = Future<void> Function(Uint8List png);
 
@@ -52,23 +53,19 @@ class PreviewImageActions extends StatelessWidget {
     );
     if (selected != true || !context.mounted) return;
     // This widget retains the clicked image if results change under the menu.
-    var message = l.imageCopied;
+    var copied = true;
     try {
       await copyImage(bytes);
     } catch (error, stack) {
       debugPrint('Image clipboard write failed: $error\n$stack');
-      message = l.imageCopyFailed;
+      copied = false;
     }
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          behavior: SnackBarBehavior.floating,
-          margin: const EdgeInsets.fromLTRB(16, 0, 16, 72),
-        ),
-      );
+    AppNotice.show(
+      context,
+      copied ? l.imageCopied : l.imageCopyFailed,
+      kind: copied ? NoticeKind.success : NoticeKind.error,
+    );
   }
 
   @override
