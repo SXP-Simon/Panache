@@ -68,6 +68,7 @@ impl Guide {
 pub(super) struct PageMeta {
     pub preset_name: Option<&'static str>,
     pub guide: Guide,
+    pub is_grid: bool,
     pub pen_palette: Vec<[u8; 3]>,
     pub stroke_range: Option<super::StrokeRangeSummary>,
 }
@@ -87,9 +88,12 @@ pub(super) fn page_meta(
     width_mm: f64,
     height_mm: f64,
 ) -> PageMeta {
+    let guide = build_guide(params, canvas_px, width_mm, height_mm);
+    let is_grid = guide.style == "lines" && params.paper_pattern == Some(PaperPattern::Grid);
     PageMeta {
         preset_name: preset_for(width_mm, height_mm),
-        guide: build_guide(params, canvas_px, width_mm, height_mm),
+        guide,
+        is_grid,
         pen_palette: Vec::new(),
         stroke_range: None,
     }
@@ -154,9 +158,34 @@ pub(super) fn blank_meta(width_mm: f64, height_mm: f64) -> PageMeta {
     PageMeta {
         preset_name: preset_for(width_mm, height_mm),
         guide: Guide::none(),
+        is_grid: false,
         pen_palette: Vec::new(),
         stroke_range: None,
     }
+}
+
+pub(super) fn grid_columns_top_left_mm(width_mm: f64, meta: &PageMeta) -> Vec<f64> {
+    let g = &meta.guide;
+    if !meta.is_grid
+        || g.style != "lines"
+        || !width_mm.is_finite()
+        || !g.line_spacing.is_finite()
+        || g.line_spacing <= 0.0
+        || !g.left_margin.is_finite()
+        || !g.right_margin.is_finite()
+    {
+        return Vec::new();
+    }
+    let max_x = width_mm - g.right_margin + 1e-6;
+    let mut cols = Vec::new();
+    for k in 0u32..2000 {
+        let x = g.left_margin + f64::from(k) * g.line_spacing;
+        if x > max_x {
+            break;
+        }
+        cols.push(round_mm(x));
+    }
+    if cols.len() >= 2 { cols } else { Vec::new() }
 }
 
 fn build_guide(p: &Parameters, (w, h): (u32, u32), width_mm: f64, height_mm: f64) -> Guide {

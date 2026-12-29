@@ -398,52 +398,73 @@ fn prepare_entities(
             && meta.guide.right_margin.is_finite()
         {
             let g = &meta.guide;
-            let x0 = g.left_margin;
-            let x1 = project.width_mm - g.right_margin;
+            let cols = super::page::grid_columns_top_left_mm(project.width_mm, meta);
+            let mut row_y_bls: Vec<f64> = Vec::new();
+            for k in 0u32..2000 {
+                let y_bl = project.height_mm - g.top_margin - f64::from(k) * g.line_spacing;
+                if y_bl < g.bottom_margin - 1e-6 {
+                    break;
+                }
+                row_y_bls.push(y_bl);
+            }
+            let closed_grid = meta.is_grid && cols.len() >= 2 && row_y_bls.len() >= 2;
+            let (x0, x1) = if closed_grid {
+                (cols[0], *cols.last().unwrap())
+            } else {
+                (g.left_margin, project.width_mm - g.right_margin)
+            };
+            let mut push_guide_seg = |p0_bl: [f64; 2], p1_bl: [f64; 2]| -> Result<()> {
+                let a = transform_pt(&tf, p0_bl, project.height_mm, config.origin)?;
+                let b = transform_pt(&tf, p1_bl, project.height_mm, config.origin)?;
+                if a == b {
+                    return Ok(());
+                }
+                if config.max_segment_mm.is_some() {
+                    let (mut pts, _) = subdivide_stroke(
+                        vec![a, b],
+                        vec![0.0, 0.0],
+                        config.max_segment_mm,
+                        &mut remaining_pts,
+                        cancel,
+                    )?;
+                    pts.dedup();
+                    if pts.len() < 2 {
+                        return Ok(());
+                    }
+                    for &p in &pts {
+                        touch_ext(p);
+                    }
+                    entities.push(DxfEntity::Polyline {
+                        layer: GUIDE_LAYER.to_owned(),
+                        closed: false,
+                        pts,
+                    });
+                } else {
+                    if remaining_pts < 2 {
+                        return Err(over_limit("笔路顶点数超过安全上限"));
+                    }
+                    remaining_pts -= 2;
+                    touch_ext(a);
+                    touch_ext(b);
+                    entities.push(DxfEntity::Line {
+                        layer: GUIDE_LAYER.to_owned(),
+                        a,
+                        b,
+                    });
+                }
+                Ok(())
+            };
             if x1 > x0 {
-                for k in 0u32..2000 {
+                for &y_bl in &row_y_bls {
                     cancel.check()?;
-                    let y_bl = project.height_mm - g.top_margin - f64::from(k) * g.line_spacing;
-                    if y_bl < g.bottom_margin - 1e-6 {
-                        break;
-                    }
-                    let a = transform_pt(&tf, [x0, y_bl], project.height_mm, config.origin)?;
-                    let b = transform_pt(&tf, [x1, y_bl], project.height_mm, config.origin)?;
-                    if a == b {
-                        continue;
-                    }
-                    if config.max_segment_mm.is_some() {
-                        let (mut pts, _) = subdivide_stroke(
-                            vec![a, b],
-                            vec![0.0, 0.0],
-                            config.max_segment_mm,
-                            &mut remaining_pts,
-                            cancel,
-                        )?;
-                        pts.dedup();
-                        if pts.len() < 2 {
-                            continue;
-                        }
-                        for &p in &pts {
-                            touch_ext(p);
-                        }
-                        entities.push(DxfEntity::Polyline {
-                            layer: GUIDE_LAYER.to_owned(),
-                            closed: false,
-                            pts,
-                        });
-                    } else {
-                        if remaining_pts < 2 {
-                            return Err(over_limit("笔路顶点数超过安全上限"));
-                        }
-                        remaining_pts -= 2;
-                        touch_ext(a);
-                        touch_ext(b);
-                        entities.push(DxfEntity::Line {
-                            layer: GUIDE_LAYER.to_owned(),
-                            a,
-                            b,
-                        });
+                    push_guide_seg([x0, y_bl], [x1, y_bl])?;
+                }
+                if closed_grid {
+                    let y_first_bl = row_y_bls[0];
+                    let y_last_bl = *row_y_bls.last().unwrap();
+                    for &x in &cols {
+                        cancel.check()?;
+                        push_guide_seg([x, y_first_bl], [x, y_last_bl])?;
                     }
                 }
             }
@@ -791,6 +812,7 @@ mod tests {
                 },
                 pen_palette: Vec::new(),
                 stroke_range: None,
+                is_grid: false,
             }),
         }
     }
@@ -1021,6 +1043,7 @@ mod tests {
                 },
                 pen_palette: Vec::new(),
                 stroke_range: None,
+                is_grid: false,
             }),
         };
         let mut buf = Vec::new();

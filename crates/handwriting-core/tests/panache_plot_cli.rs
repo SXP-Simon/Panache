@@ -4146,3 +4146,181 @@ fn text_mode_latex_escapes_match_unescaped_stroke_count_and_compile_tikz() {
         "raw TeX fallback should produce more text blocks than compiled diagram"
     );
 }
+
+#[test]
+fn squared_grid_manuscript_cli_aligns_cells_indent_and_guides() {
+    let bin = env!("CARGO_BIN_EXE_panache-plot");
+    let font = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let sample = "春眠不觉晓\n处处闻啼鸟";
+
+    let run = |extra: &[&str], input: &str| {
+        let mut child = Command::new(bin)
+            .args([
+                "--font",
+                font.to_str().unwrap(),
+                "--paper",
+                "a5",
+                "--seed",
+                "42",
+            ])
+            .args(extra)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn panache-plot");
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    // 1. Conflicting flags exit 2 with empty stdout.
+    for bad in [
+        &["--grid", "--font-size-mm", "6"][..],
+        &["--grid", "--line-spacing-mm", "12"][..],
+        &["--grid", "--font-size", "40"][..],
+        &["--grid-cell-mm", "1.0"][..],
+        &["--grid-cell-mm", "60"][..],
+        &["--grid", "--margin-mm", "75"][..],
+    ] {
+        let out = run(bad, sample);
+        assert_eq!(out.status.code(), Some(2), "expected exit 2 for {bad:?}");
+        assert!(out.stdout.is_empty(), "stdout must stay empty for {bad:?}");
+    }
+
+    // 2. JSON with `--grid --grid-cell-mm 8 --margin-mm 14 --first-line-indent`.
+    let base_flags = [
+        "--grid",
+        "--grid-cell-mm",
+        "8",
+        "--margin-mm",
+        "14",
+        "--first-line-indent",
+    ];
+    let j_out = run(&[base_flags.as_slice(), &["-f", "json"]].concat(), sample);
+    assert!(
+        j_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&j_out.stderr)
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&j_out.stdout).unwrap();
+    let pg = &doc["pages"][0];
+    let guide = &pg["guide"];
+    assert_eq!(guide["style"], "grid");
+    assert_eq!(guide["reference_only"], true);
+    assert!((guide["line_spacing_mm"].as_f64().unwrap() - 8.0).abs() <= 0.1);
+    let ys: Vec<f64> = guide["ruling_y_mm"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    let xs: Vec<f64> = guide["ruling_x_mm"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    // A5 (148 x 210 mm), margin 14 mm -> usable width 120 mm -> 15 cols (16 lines), usable height 182 mm -> 22 rows (23 lines).
+    assert_eq!(xs.len(), 16, "unexpected grid columns: {xs:?}");
+    assert!(ys.len() >= 22, "unexpected grid rows: {ys:?}");
+    assert!((xs[0] - 14.0).abs() <= 0.15);
+    assert!((ys[0] - 14.0).abs() <= 0.15);
+    assert!((xs[1] - xs[0] - 8.0).abs() <= 0.1);
+
+    // First-line indent shifts start of paragraph 1 into column 2 (`>= xs[2] - 1.5 mm`, ~30 mm).
+    let no_indent_out = run(
+        &[
+            "--grid",
+            "--grid-cell-mm",
+            "8",
+            "--margin-mm",
+            "14",
+            "-f",
+            "json",
+        ],
+        sample,
+    );
+    assert!(no_indent_out.status.success());
+    let no_doc: serde_json::Value = serde_json::from_slice(&no_indent_out.stdout).unwrap();
+    let min_x = |d: &serde_json::Value| {
+        d["pages"][0]["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|b| b["strokes"].as_array().unwrap().iter())
+            .flat_map(|s| s["pts"].as_array().unwrap().iter())
+            .map(|p| p[0].as_f64().unwrap())
+            .fold(f64::INFINITY, f64::min)
+    };
+    let ind_min_x = min_x(&doc);
+    let plain_min_x = min_x(&no_doc);
+    assert!(
+        (ind_min_x - plain_min_x - 16.0).abs() <= 2.5,
+        "expected ~16 mm (+2 cell) indent shift, got ind={ind_min_x:.2} plain={plain_min_x:.2}"
+    );
+
+    // 3. `--inspect` exposes `style: "grid"`, `first_column_x_mm`, `column_count`, and `cell_count`.
+    let insp_out = run(&[base_flags.as_slice(), &["--inspect"]].concat(), sample);
+    assert!(insp_out.status.success());
+    let insp: serde_json::Value = serde_json::from_slice(&insp_out.stdout).unwrap();
+    let rm = &insp["pages"][0]["ruling_mm"];
+    assert_eq!(rm["style"], "grid");
+    assert_eq!(rm["column_count"], 16);
+    assert_eq!(
+        rm["cell_count"],
+        (rm["line_count"].as_u64().unwrap() - 1) * 15
+    );
+
+    // 4. SVG `%0-guide` emits both horizontal and vertical segments inside `#panache-ruling-guide`.
+    let svg_out = run(
+        &[
+            base_flags.as_slice(),
+            &["-f", "svg", "--svg-grouping", "axidraw"],
+        ]
+        .concat(),
+        sample,
+    );
+    assert!(svg_out.status.success());
+    let svg = String::from_utf8(svg_out.stdout).unwrap();
+    let guide_line = svg
+        .lines()
+        .find(|l| l.contains(r#"id="panache-ruling-guide""#))
+        .expect("SVG #panache-ruling-guide");
+    assert_eq!(
+        guide_line.matches('M').count(),
+        ys.len() + xs.len(),
+        "expected horizontal + vertical guide segments in SVG"
+    );
+
+    // 5. DXF `--dxf-guides` emits horizontal + vertical LINE entities on `0_GUIDE`.
+    let dxf_out = run(
+        &[base_flags.as_slice(), &["-f", "dxf", "--dxf-guides"]].concat(),
+        sample,
+    );
+    assert!(dxf_out.status.success());
+    let dxf = String::from_utf8(dxf_out.stdout).unwrap();
+    let guide_lines_cnt = dxf
+        .lines()
+        .collect::<Vec<_>>()
+        .windows(3)
+        .filter(|w| w[0].trim() == "LINE" && w[1].trim() == "8" && w[2].trim() == "0_GUIDE")
+        .count();
+    assert_eq!(guide_lines_cnt, ys.len() + xs.len());
+
+    // 6. HTML preview embeds `ruling_x_mm` and `.wsproj` keeps `guide.style == "lines"` (WriterStudio 0.4.5 safe).
+    let html_out = run(&[base_flags.as_slice(), &["-f", "html"]].concat(), sample);
+    assert!(html_out.status.success());
+    let html = String::from_utf8(html_out.stdout).unwrap();
+    assert!(html.contains("\"ruling_x_mm\""));
+    assert!(html.contains("\"style\":\"grid\""));
+
+    let ws_out = run(&[base_flags.as_slice(), &["-f", "wsproj"]].concat(), sample);
+    assert!(ws_out.status.success());
+    let ws: serde_json::Value = serde_json::from_slice(&ws_out.stdout).unwrap();
+    assert_eq!(ws["doc"]["page"]["guide"]["style"], "lines");
+}

@@ -71,6 +71,7 @@ struct Cli {
     height_mm: Option<f64>,
     pen_mm: f64,
     layout: LayoutStyle,
+    layout_set: bool,
     font_size: f32,
     font_size_set: bool,
     font_size_mm: Option<f64>,
@@ -79,6 +80,9 @@ struct Cli {
     margin_mm: Option<[f64; 4]>,
     first_line_y_mm: Option<f64>,
     ruled: bool,
+    grid: bool,
+    grid_cell_mm: Option<f64>,
+    first_line_indent: bool,
     seed: u64,
     mode: Mode,
     compensation: Compensation,
@@ -155,6 +159,7 @@ impl Default for Cli {
             height_mm: None,
             pen_mm: 0.35,
             layout: LayoutStyle::Homework,
+            layout_set: false,
             font_size: 34.0,
             font_size_set: false,
             font_size_mm: None,
@@ -163,6 +168,9 @@ impl Default for Cli {
             margin_mm: None,
             first_line_y_mm: None,
             ruled: false,
+            grid: false,
+            grid_cell_mm: None,
+            first_line_indent: false,
             seed: 42,
             mode: Mode::Hybrid,
             compensation: Compensation::Off,
@@ -253,6 +261,9 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --margin-mm <m|v,h|t,r,b,l>        物理页边距 mm（单项/纵横两项/上右下左四项，各 0..=200）
   --first-line-y-mm <f64>            第 1 条横线距纸顶 mm（2..=260；自动启用 --ruled，覆盖上边距为 首行−行距）
   --ruled                            启用横线信纸参考辅助线
+  --grid                             启用方格稿纸等距排版与参考方格线（默认格距 8 mm，可用 --grid-cell-mm 修改）
+  --grid-cell-mm <f64>               方格稿纸正方形格距 mm（2..=50，自动启用 --grid；锁定字号与行列距）
+  --first-line-indent                段首空两格（缩进 2 个汉字格宽）
   --hand-drawn-tables                为表格边框启用手绘自然微抖动
   --seed <u64>                       确定性随机种子（默认 42）
   --mode <hybrid|centerline>         轨迹提取模式（默认 hybrid）
@@ -403,6 +414,24 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
             "--calibration" => cli.calibration = true,
             "--raw" => cli.raw = true,
             "--ruled" => cli.ruled = true,
+            "--grid" => cli.grid = true,
+            "--grid-cell-mm" => {
+                let v = next_value(&mut args, &flag)?;
+                cli.grid_cell_mm = Some(
+                    v.parse()
+                        .map_err(|_| format!("--grid-cell-mm 不是有效数字: {v}"))?,
+                );
+                cli.grid = true;
+            }
+            s if s.starts_with("--grid-cell-mm=") => {
+                let v = &s["--grid-cell-mm=".len()..];
+                cli.grid_cell_mm = Some(
+                    v.parse()
+                        .map_err(|_| format!("--grid-cell-mm 不是有效数字: {v}"))?,
+                );
+                cli.grid = true;
+            }
+            "--first-line-indent" => cli.first_line_indent = true,
             "--hand-drawn-tables" => cli.hand_drawn_tables = true,
             "--dxf-guides" => cli.dxf_guides = true,
             "--all-pages" => cli.all_pages = true,
@@ -474,6 +503,7 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                     "homework" => LayoutStyle::Homework,
                     _ => return Err(format!("--layout 仅支持 standard 或 homework，收到: {v}")),
                 };
+                cli.layout_set = true;
             }
             "--font-size" => {
                 let v = next_value(&mut args, &flag)?;
@@ -866,18 +896,40 @@ fn resolve_physical_layout(
     height_mm: f64,
     max_pixels: u64,
 ) -> Result<Option<PhysicalLayout>, String> {
-    let active = cli.font_size_mm.is_some()
+    let grid_active = cli.grid || cli.grid_cell_mm.is_some();
+    let active = grid_active
+        || cli.font_size_mm.is_some()
         || cli.line_spacing_mm.is_some()
         || cli.margin_mm.is_some()
         || cli.first_line_y_mm.is_some();
     if !active {
+        if cli.calibration && cli.first_line_indent {
+            return Err("标定样张模式不接受 --first-line-indent".to_owned());
+        }
         return Ok(None);
     }
     if cli.calibration {
         return Err(
-            "标定样张模式不接受 --font-size-mm、--line-spacing-mm、--margin-mm 或 --first-line-y-mm"
+            "标定样张模式不接受 --grid、--grid-cell-mm、--first-line-indent、--font-size-mm、--line-spacing-mm、--margin-mm 或 --first-line-y-mm"
                 .to_owned(),
         );
+    }
+    if grid_active {
+        if cli.font_size_set
+            || cli.font_size_mm.is_some()
+            || cli.line_spacing.is_some()
+            || cli.line_spacing_mm.is_some()
+        {
+            return Err(
+                "--grid / --grid-cell-mm 同时锁定正方形格距、字号与行列距，不能与 --font-size / --font-size-mm / --line-spacing / --line-spacing-mm 同时使用"
+                    .to_owned(),
+            );
+        }
+        if let Some(cell) = cli.grid_cell_mm
+            && (!cell.is_finite() || !(2.0..=50.0).contains(&cell))
+        {
+            return Err("--grid-cell-mm 须在 2 到 50 mm 之间".to_owned());
+        }
     }
     if cli.font_size_set && cli.font_size_mm.is_some() {
         return Err("--font-size 与 --font-size-mm 不能同时使用".to_owned());
@@ -909,31 +961,37 @@ fn resolve_physical_layout(
     }
 
     let base_px_per_mm = 1000.0 / cli.width_mm;
-    let fs_mm = if let Some(fs) = cli.font_size_mm {
-        fs
-    } else if cli.font_size_set {
-        f64::from(cli.font_size) / base_px_per_mm
-    } else if let Some(ls) = cli.line_spacing_mm {
-        (ls / 1.85).clamp(1.5, ls)
+    let (fs_mm, ls_mm) = if grid_active {
+        let cell_mm = cli.grid_cell_mm.unwrap_or(8.0);
+        (cell_mm, cell_mm)
     } else {
-        f64::from(cli.font_size) / base_px_per_mm
-    };
-    let ls_mm = if let Some(ls) = cli.line_spacing_mm {
-        ls
-    } else if let Some(ls_px) = cli.line_spacing {
-        f64::from(ls_px) / base_px_per_mm
-    } else {
-        fs_mm * 1.85
+        let fs = if let Some(fs) = cli.font_size_mm {
+            fs
+        } else if cli.font_size_set {
+            f64::from(cli.font_size) / base_px_per_mm
+        } else if let Some(ls) = cli.line_spacing_mm {
+            (ls / 1.85).clamp(1.5, ls)
+        } else {
+            f64::from(cli.font_size) / base_px_per_mm
+        };
+        let ls = if let Some(ls) = cli.line_spacing_mm {
+            ls
+        } else if let Some(ls_px) = cli.line_spacing {
+            f64::from(ls_px) / base_px_per_mm
+        } else {
+            fs * 1.85
+        };
+        (fs, ls)
     };
     if ls_mm < fs_mm {
         return Err(format!(
             "物理行距（{ls_mm:.2} mm）不能小于物理字号（{fs_mm:.2} mm）"
         ));
     }
-    let ruled = cli.ruled || cli.first_line_y_mm.is_some();
-    if ruled && !(2.0..=100.0).contains(&ls_mm) {
+    let ruled = !grid_active && (cli.ruled || cli.first_line_y_mm.is_some());
+    if (ruled || grid_active) && !(2.0..=100.0).contains(&ls_mm) {
         return Err(format!(
-            "启用横线参考时物理行距须在 2 到 100 mm 之间（当前 {ls_mm:.2} mm）"
+            "启用横线/方格参考时物理行距或格距须在 2 到 100 mm 之间（当前 {ls_mm:.2} mm）"
         ));
     }
 
@@ -958,19 +1016,22 @@ fn resolve_physical_layout(
     let [top_mm, right_mm, bottom_mm, left_mm] = margins_mm;
     if left_mm + right_mm + fs_mm > cli.width_mm {
         return Err(format!(
-            "纸张宽度（{:.2} mm）不足以容纳左右边距与字号（至少需要 {:.2} mm）",
+            "纸张宽度（{:.2} mm）不足以容纳左右边距与字号/格距（至少需要 {:.2} mm）",
             cli.width_mm,
             left_mm + right_mm + fs_mm
         ));
     }
     if top_mm + bottom_mm + ls_mm > height_mm {
         return Err(format!(
-            "纸张高度（{height_mm:.2} mm）不足以容纳上下边距与行距（至少需要 {:.2} mm）",
+            "纸张高度（{height_mm:.2} mm）不足以容纳上下边距与行距/格距（至少需要 {:.2} mm）",
             top_mm + bottom_mm + ls_mm
         ));
     }
-    if ruled && top_mm + ls_mm >= height_mm - bottom_mm {
-        return Err("纸张可用高度不足以排下第 1 条横线，请减小上下边距、首行位置或行距".to_owned());
+    if (ruled || grid_active) && top_mm + ls_mm >= height_mm - bottom_mm {
+        return Err(
+            "纸张可用高度不足以排下完整首行（至少需要 2 条横线），请减小上下边距、首行位置或格距/行距"
+                .to_owned(),
+        );
     }
 
     let height_ratio = height_mm / cli.width_mm;
@@ -1000,8 +1061,12 @@ fn resolve_physical_layout(
         |(w, h, _)| (w, h),
     );
     let px_per_mm = f64::from(canvas_w) / cli.width_mm;
-    let font_size_px = (fs_mm * px_per_mm) as f32;
-    let line_spacing_px = (ls_mm * px_per_mm) as f32;
+    let (font_size_px, line_spacing_px) = if grid_active {
+        let cell_px = (fs_mm * px_per_mm) as f32;
+        (cell_px, cell_px)
+    } else {
+        ((fs_mm * px_per_mm) as f32, (ls_mm * px_per_mm) as f32)
+    };
     let margins_px = margins_mm.map(|m| (m * px_per_mm) as f32);
     if line_spacing_px < font_size_px {
         return Err(format!(
@@ -1018,9 +1083,10 @@ fn resolve_physical_layout(
             "换算为像素后纸张高度（{canvas_h} px）不足以容纳上下边距与行距，请减小上下边距或行距"
         ));
     }
-    if ruled && margins_px[0] + line_spacing_px >= canvas_h as f32 - margins_px[2] {
+    if (ruled || grid_active) && margins_px[0] + line_spacing_px >= canvas_h as f32 - margins_px[2]
+    {
         return Err(
-            "换算为像素后纸张可用高度不足以排下第 1 条横线，请减小上下边距、首行位置或行距"
+            "换算为像素后纸张可用高度不足以排下完整首行，请减小上下边距、首行位置或格距/行距"
                 .to_owned(),
         );
     }
@@ -1703,11 +1769,19 @@ fn build_inspect_payload(
             "pens": page_pens,
         });
         if let Some((first_y, spacing, count)) = p.ruling_guide_top_left_mm() {
-            page_obj["ruling_mm"] = serde_json::json!({
+            let mut ruling = serde_json::json!({
                 "first_line_y_mm": round4(first_y),
                 "line_spacing_mm": round4(spacing),
                 "line_count": count,
             });
+            let cols = p.grid_columns_top_left_mm();
+            if count >= 2 && cols.len() >= 2 {
+                ruling["style"] = serde_json::json!("grid");
+                ruling["first_column_x_mm"] = serde_json::json!(round4(cols[0]));
+                ruling["column_count"] = serde_json::json!(cols.len());
+                ruling["cell_count"] = serde_json::json!((count - 1) * (cols.len() - 1));
+            }
+            page_obj["ruling_mm"] = ruling;
         }
         if let Some(sr) = p.stroke_range() {
             page_obj["stroke_range"] = serde_json::to_value(sr).expect("serializable");
@@ -1850,6 +1924,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         let fill = cli
             .ink_color
             .map_or(Parameters::default().fill, |[r, g, b]| [r, g, b, 255]);
+        let grid_active = cli.grid || cli.grid_cell_mm.is_some();
         let params = Parameters {
             width: Some(canvas_w),
             height: Some(canvas_h),
@@ -1859,8 +1934,22 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             left_margin: margins_px[3],
             line_spacing,
             font_size,
-            layout_style: cli.layout,
-            underlined: ruled,
+            layout_style: if grid_active && !cli.layout_set {
+                LayoutStyle::Standard
+            } else {
+                cli.layout
+            },
+            paper_pattern: grid_active.then_some(handwriting_core::PaperPattern::Grid),
+            underlined: if grid_active { false } else { ruled },
+            monospaced: grid_active,
+            grid_layout: grid_active,
+            guided_rows: grid_active,
+            first_line_indent: cli.first_line_indent,
+            word_spacing: if grid_active {
+                0.0
+            } else {
+                Parameters::default().word_spacing
+            },
             hand_drawn_tables: cli.hand_drawn_tables,
             fill,
             strikethrough_probability: 0.0,

@@ -206,16 +206,24 @@ fn write_axidraw_guide_layer(
         && meta.guide.right_margin.is_finite()
     {
         let g = &meta.guide;
-        let x0 = g.left_margin;
-        let x1 = project.width_mm - g.right_margin;
+        let cols = super::page::grid_columns_top_left_mm(project.width_mm, meta);
+        let mut row_ys: Vec<f64> = Vec::new();
+        for k in 0u32..2000 {
+            let y_bl = project.height_mm - g.top_margin - f64::from(k) * g.line_spacing;
+            if y_bl < g.bottom_margin - 1e-6 {
+                break;
+            }
+            row_ys.push(g.top_margin + f64::from(k) * g.line_spacing);
+        }
+        let closed_grid = meta.is_grid && cols.len() >= 2 && row_ys.len() >= 2;
+        let (x0, x1) = if closed_grid {
+            (cols[0], *cols.last().unwrap())
+        } else {
+            (g.left_margin, project.width_mm - g.right_margin)
+        };
         if x1 > x0 {
             let mut rd = String::new();
-            for k in 0u32..2000 {
-                let y_bl = project.height_mm - g.top_margin - f64::from(k) * g.line_spacing;
-                if y_bl < g.bottom_margin - 1e-6 {
-                    break;
-                }
-                let y_tl = g.top_margin + f64::from(k) * g.line_spacing;
+            for &y_tl in &row_ys {
                 rd.push('M');
                 rd.push_str(&fmt_mm(x0));
                 rd.push(' ');
@@ -224,6 +232,20 @@ fn write_axidraw_guide_layer(
                 rd.push_str(&fmt_mm(x1));
                 rd.push(' ');
                 rd.push_str(&fmt_mm(y_tl));
+            }
+            if closed_grid {
+                let y_first = row_ys[0];
+                let y_last = *row_ys.last().unwrap();
+                for &x in &cols {
+                    rd.push('M');
+                    rd.push_str(&fmt_mm(x));
+                    rd.push(' ');
+                    rd.push_str(&fmt_mm(y_first));
+                    rd.push('L');
+                    rd.push_str(&fmt_mm(x));
+                    rd.push(' ');
+                    rd.push_str(&fmt_mm(y_last));
+                }
             }
             if !rd.is_empty() {
                 writeln!(
@@ -612,6 +634,7 @@ mod tests {
             blocks: Vec::new(),
             page_meta: Some(PageMeta {
                 preset_name: None,
+                is_grid: false,
                 pen_palette: Vec::new(),
                 stroke_range: None,
                 guide: Guide {
@@ -650,6 +673,7 @@ mod tests {
             blocks: Vec::new(),
             page_meta: Some(PageMeta {
                 preset_name: None,
+                is_grid: false,
                 pen_palette: Vec::new(),
                 stroke_range: None,
                 guide: Guide {

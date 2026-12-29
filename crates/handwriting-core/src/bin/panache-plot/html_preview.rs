@@ -794,13 +794,30 @@ const HTML_TAIL: &str = r##"</script>
         ctx.save();
         ctx.strokeStyle = "rgba(68, 118, 148, 0.25)";
         ctx.lineWidth = 0.7 / z;
-        const lx = g.left_margin_mm || 0;
-        const rx = pg.width_mm - (g.right_margin_mm || 0);
+        const hasGridCols =
+          g.style === "grid" &&
+          Array.isArray(g.ruling_x_mm) &&
+          g.ruling_x_mm.length >= 2 &&
+          g.ruling_y_mm.length >= 2;
+        const lx = hasGridCols ? g.ruling_x_mm[0] : (g.left_margin_mm || 0);
+        const rx = hasGridCols
+          ? g.ruling_x_mm[g.ruling_x_mm.length - 1]
+          : pg.width_mm - (g.right_margin_mm || 0);
         for (const y of g.ruling_y_mm) {
           ctx.beginPath();
           ctx.moveTo(lx, y);
           ctx.lineTo(rx, y);
           ctx.stroke();
+        }
+        if (hasGridCols) {
+          const ty = g.ruling_y_mm[0];
+          const by = g.ruling_y_mm[g.ruling_y_mm.length - 1];
+          for (const x of g.ruling_x_mm) {
+            ctx.beginPath();
+            ctx.moveTo(x, ty);
+            ctx.lineTo(x, by);
+            ctx.stroke();
+          }
         }
         ctx.restore();
       }

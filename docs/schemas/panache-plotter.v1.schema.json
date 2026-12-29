@@ -224,6 +224,16 @@
             "maximum": 5000.0
           }
         },
+        "ruling_x_mm": {
+          "description": "方格稿纸预计算的竖线横坐标数组（毫米，左上原点，仅 style=\"grid\" 时输出）。 Optional precomputed vertical grid column X positions in millimetres (top-left origin, emitted only for style=\"grid\").",
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "type": "number",
+            "minimum": 0.0,
+            "maximum": 5000.0
+          }
+        },
         "reference_only": {
           "description": "固定为 true，表示辅助线严禁落笔。 Always true, indicating guide lines must never be plotted.",
           "const": true

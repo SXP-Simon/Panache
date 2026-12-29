@@ -1444,3 +1444,54 @@ fn hpgl_preflight_verifies_panache_exports_and_catches_carousel_hazards() {
     let summary_text = fs::read_to_string(&out_file).unwrap();
     assert!(summary_text.contains("HP-GL Preflight: PASS"));
 }
+
+#[test]
+fn squared_grid_plotter_json_validates_against_schema() {
+    let schema = load_schema();
+    let bin = env!("CARGO_BIN_EXE_panache-plot");
+    let font = repo_root().join("assets/font_assets/霞鹜文楷.ttf");
+    let mut child = Command::new(bin)
+        .args([
+            "--font",
+            font.to_str().unwrap(),
+            "--paper",
+            "a5",
+            "--grid",
+            "--grid-cell-mm",
+            "8",
+            "--margin-mm",
+            "14",
+            "--first-line-indent",
+            "--format",
+            "json",
+            "--seed",
+            "42",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn panache-plot --grid");
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all("方格稿纸排版".as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    validate(&schema, &schema, &doc, "$").unwrap();
+    assert_eq!(doc["pages"][0]["guide"]["style"], "grid");
+    assert_eq!(
+        doc["pages"][0]["guide"]["ruling_x_mm"]
+            .as_array()
+            .unwrap()
+            .len(),
+        16
+    );
+}

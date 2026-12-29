@@ -71,6 +71,8 @@ struct PlotterGuide {
     left_margin_mm: f64,
     right_margin_mm: f64,
     ruling_y_mm: Vec<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    ruling_x_mm: Vec<f64>,
     reference_only: bool,
 }
 
@@ -123,6 +125,7 @@ fn build_guide(project: &Project) -> PlotterGuide {
             left_margin_mm: 0.0,
             right_margin_mm: 0.0,
             ruling_y_mm: vec![],
+            ruling_x_mm: vec![],
             reference_only: true,
         };
     };
@@ -136,14 +139,25 @@ fn build_guide(project: &Project) -> PlotterGuide {
             y += g.line_spacing;
         }
     }
+    let cols = if ruling_y_mm.len() >= 2 {
+        super::page::grid_columns_top_left_mm(project.width_mm, meta)
+    } else {
+        Vec::new()
+    };
+    let (style, ruling_x_mm) = if meta.is_grid && cols.len() >= 2 {
+        ("grid", cols)
+    } else {
+        (g.style, Vec::new())
+    };
     PlotterGuide {
-        style: g.style,
+        style,
         line_spacing_mm: g.line_spacing,
         top_margin_mm: g.top_margin,
         bottom_margin_mm: g.bottom_margin,
         left_margin_mm: g.left_margin,
         right_margin_mm: g.right_margin,
         ruling_y_mm,
+        ruling_x_mm,
         reference_only: true,
     }
 }

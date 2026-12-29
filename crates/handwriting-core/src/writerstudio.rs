@@ -283,6 +283,21 @@ impl Project {
         (count > 0).then_some((round_mm(g.top_margin), round_mm(g.line_spacing), count))
     }
 
+    /// Vertical squared-grid column X positions in top-left mm coordinates.
+    /// Returns an empty vector for non-grid sheets or when fewer than 2 rows/columns fit.
+    pub fn grid_columns_top_left_mm(&self) -> Vec<f64> {
+        let Some(meta) = &self.page_meta else {
+            return Vec::new();
+        };
+        if self
+            .ruling_guide_top_left_mm()
+            .is_none_or(|(_, _, n)| n < 2)
+        {
+            return Vec::new();
+        }
+        page::grid_columns_top_left_mm(self.width_mm, meta)
+    }
+
     /// Compute effective `[pen_down_mm, air_travel_mm]` matching G-code emission
     /// (zero pen-down for framing, merged travel for `merge_gap_mm`, etc.).
     pub fn effective_travel_mm(&self, config: &GcodeConfig) -> [f64; 2] {
