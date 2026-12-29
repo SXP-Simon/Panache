@@ -965,4 +965,154 @@ fn gcode_preflight_verifies_profiles_and_catches_firmware_hazards() {
     assert_eq!(ok_warn.status.code(), Some(0));
     let strict_warn = run_preflight(&["-", "--strict", "--format", "json"], warn_gc);
     assert_eq!(strict_warn.status.code(), Some(2));
+
+    // 7. Round 12 audit regression cases.
+    // 7a. M5 after GrblM3 must NOT flip servo_kind to laser_m3 (subsequent M3 S110 stays pen-up).
+    let grbl_m5 =
+        b"G21\nG90\nM3 S110\nG0 X5 Y5\nM3 S45\nG1 X15 Y5 F1200\nM5\nM3 S110\nG0 X20 Y20\nM2\n";
+    let gm5_out = run_preflight(&["-", "--dialect", "grbl-1.1", "--format", "json"], grbl_m5);
+    assert_eq!(
+        gm5_out.status.code(),
+        Some(0),
+        "M5 after GrblM3 broke modal state: {}",
+        String::from_utf8_lossy(&gm5_out.stdout)
+    );
+    let gm5 = parse_json(&gm5_out);
+    assert_eq!(gm5["lift_mode"], "servo:grbl_m3");
+    assert_eq!(gm5["final_pen_state"], "up");
+    assert_eq!(gm5["strokes"], 1);
+
+    // 7b. LaserM3M5 & grblHAL M67 alias pass cleanly.
+    let laser_gc = b"G21\nG90\nM5\nG0 X5 Y5\nM3 S100\nG1 X15 Y5 F1200\nM5\nM2\n";
+    let laser_out = run_preflight(
+        &["-", "--dialect", "grbl-1.1", "--format", "json"],
+        laser_gc,
+    );
+    assert_eq!(laser_out.status.code(), Some(0));
+    assert_eq!(parse_json(&laser_out)["lift_mode"], "servo:laser_m3_m5");
+
+    let m67_gc = b"G21\nG90\nM67 E0 Q20\nG0 X5 Y5\nM67 E0 Q80\nG1 X15 Y5 F1200\nM67 E0 Q20\nM2\n";
+    let m67_out = run_preflight(&["-", "--dialect", "grblhal", "--format", "json"], m67_gc);
+    assert_eq!(m67_out.status.code(), Some(0));
+    assert_eq!(parse_json(&m67_out)["lift_mode"], "servo:grblhal_m68");
+
+    // 7c. G4 P150 dwell unit trap: 0.15 s in Marlin vs 150 s in GRBL 1.1.
+    let g4_gc = b"G21\nG90\nG4 P150\nM2\n";
+    let g4_marlin = parse_json(&run_preflight(
+        &["-", "--dialect", "marlin", "--format", "json"],
+        g4_gc,
+    ));
+    let g4_grbl = parse_json(&run_preflight(
+        &["-", "--dialect", "grbl-1.1", "--format", "json"],
+        g4_gc,
+    ));
+    assert!(
+        (g4_marlin["estimated_seconds"].as_f64().unwrap() - 0.2).abs() <= 0.1,
+        "{g4_marlin}"
+    );
+    assert!(
+        (g4_grbl["estimated_seconds"].as_f64().unwrap() - 150.0).abs() <= 0.1,
+        "{g4_grbl}"
+    );
+
+    // 7d. Malformed WORD_RE tails (`Y1..2`), duplicate params, fractional M-code, diagonal rapid lift,
+    //     non-finite word, and out-of-range M280/M68 servo values all exit 2 with E_BAD_NUMBER / E_DRAG_RAPID.
+    let extra_errs: &[(&[&str], &str, &str)] = &[
+        (
+            &["-", "--format", "json"],
+            "G21\nG90\nG0 Z3\nG0 X10 Y1..2 Z0\nM2\n",
+            "E_BAD_NUMBER",
+        ),
+        (
+            &["-", "--format", "json"],
+            "G21\nG90\nG0 Z3\nG1 X1000000 X10 F1200\nM2\n",
+            "E_BAD_NUMBER",
+        ),
+        (
+            &["-", "--format", "json"],
+            "G21\nG90\nM3.4\nM2\n",
+            "E_BAD_NUMBER",
+        ),
+        (
+            &["-", "--format", "json"],
+            "G21\nG90\nG1 X1e999 Y10 F1200\nM2\n",
+            "E_BAD_NUMBER",
+        ),
+        (
+            &["-", "--format", "json"],
+            "G21\nG90\nG0 Z0\nG0 Z3 X20 Y20\nM2\n",
+            "E_DRAG_RAPID",
+        ),
+        (
+            &["-", "--dialect", "marlin", "--format", "json"],
+            "G21\nG90\nM280 P0 S210\nM2\n",
+            "E_BAD_NUMBER",
+        ),
+        (
+            &["-", "--dialect", "grblhal", "--format", "json"],
+            "G21\nG90\nM68 E0 Q120\nM2\n",
+            "E_BAD_NUMBER",
+        ),
+        (
+            &["-", "--format", "json"],
+            "G21\nG90\nG1 Z0\nM2\n",
+            "E_NO_FEEDRATE",
+        ),
+    ];
+    for (args, sample, expected_code) in extra_errs {
+        let out = run_preflight(args, sample.as_bytes());
+        assert_eq!(out.status.code(), Some(2), "case {expected_code}: {sample}");
+        let parsed = parse_json(&out);
+        assert!(
+            parsed["errors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["code"] == *expected_code),
+            "case {expected_code} missing in {parsed}"
+        );
+    }
+
+    // 7e. G2 arc warning, G91 relative travel, `(a;b)` comment, and M730 not misdetected as marlin.
+    let arc_rel =
+        b"G21\nG91\nG0 Z3\nG0 X10 Y0\nG1 Z-3 F600\nG2 X10 Y0 I5 J0 F1200\nG0 Z3\nM730\nM2\n";
+    let ar_out = run_preflight(&["-", "--format", "json"], arc_rel);
+    assert_eq!(ar_out.status.code(), Some(0));
+    let ar_json = parse_json(&ar_out);
+    assert_eq!(ar_json["dialect"], "grbl-1.1");
+    assert_eq!(ar_json["final_xy_mm"], json!([20.0, 0.0]));
+    assert!(
+        ar_json["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["code"] == "W_ARC_APPROX")
+    );
+    let paren_semi = b"G21\nG90\nG0 Z3\nG1 Z0 (note;keep) F600\nG1 X10 Y0\nG0 Z3\nM2\n";
+    let ps_out = run_preflight(&["-", "--format", "json"], paren_semi);
+    assert_eq!(ps_out.status.code(), Some(0));
+    assert_eq!(parse_json(&ps_out)["pen_down_mm"], 10.0);
+
+    // 7f. Summary `-o`, missing file, and invalid UTF-8 handling (zero traceback).
+    let tmp = tempfile::tempdir().unwrap();
+    let out_file = tmp.path().join("report.txt");
+    let sum_out = run_preflight(
+        &["-", "--format", "summary", "-o", out_file.to_str().unwrap()],
+        grbl_m5,
+    );
+    assert_eq!(sum_out.status.code(), Some(0));
+    let summary_text = std::fs::read_to_string(&out_file).unwrap();
+    assert!(summary_text.contains("Preflight: PASS"));
+
+    let missing = Command::new("python3")
+        .arg(&script)
+        .arg(tmp.path().join("missing.gcode"))
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&missing.stderr).contains("Traceback"));
+
+    let bad_utf8 = run_preflight(&["-"], &[0xff, 0xfe]);
+    assert_eq!(bad_utf8.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&bad_utf8.stderr).contains("Traceback"));
 }

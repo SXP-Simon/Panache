@@ -26,7 +26,6 @@ MAX_FEED_MM_MIN = 100_000.0
 GRBL_LINE_LIMIT = 80
 EPS_MM = 1e-3
 
-PAREN_COMMENT_RE = re.compile(r"\([^)]*\)")
 WORD_RE = re.compile(r"([A-Za-z])([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)")
 KV_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)=([^\s]+)")
 LIFT_HINT_RE = re.compile(r";\s*Lift:\s*([A-Za-z0-9_:-]+)")
@@ -61,22 +60,30 @@ def _trapezoid_seconds(dist_mm: float, feed_mm_min: float, accel_mm_s2: float) -
 
 def _strip_comments(raw_line: str) -> tuple[str, str | None, bool]:
     """Return `(active_command, semicolon_comment, unclosed_paren)`."""
+    out: list[str] = []
     semi_comment: str | None = None
-    if ";" in raw_line:
-        body, semi_comment = raw_line.split(";", 1)
-    else:
-        body = raw_line
     unclosed = False
-    if "(" in body:
-        # Remove balanced inline parenthetical comments.
-        cleaned = PAREN_COMMENT_RE.sub("", body)
-        if "(" in cleaned or ")" in cleaned:
+    i = 0
+    n = len(raw_line)
+    while i < n:
+        ch = raw_line[i]
+        if ch == ";":
+            semi_comment = raw_line[i + 1 :]
+            break
+        if ch == "(":
+            close = raw_line.find(")", i + 1)
+            if close == -1:
+                unclosed = True
+                break
+            i = close + 1
+            continue
+        if ch == ")":
             unclosed = True
-            cleaned = cleaned.split("(", 1)[0]
-        body = cleaned
-    elif ")" in body:
-        unclosed = True
-    return body.strip(), semi_comment, unclosed
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out).strip(), semi_comment, unclosed
 
 
 def _round4(val: float) -> float:
@@ -94,6 +101,8 @@ def _detect_dialect(requested: str, lift_hint: str | None, has_m73: bool, has_m1
         return "marlin"
     if has_m68 or (lift_hint and "grblhal" in lift_hint):
         return "grblhal"
+    if lift_hint and ("grbl" in lift_hint or "laser" in lift_hint or "z" == lift_hint):
+        return "grbl-1.1"
     if has_m73 or has_m117:
         return "marlin"
     return "grbl-1.1"
@@ -125,27 +134,26 @@ def analyze_gcode(
     lift_hint: str | None = None
     has_m73 = has_m117 = has_m280 = has_set_servo = has_pause = has_m68 = False
     for raw in lines:
-        _, semi, _ = _strip_comments(raw)
+        active, semi, _ = _strip_comments(raw)
         if semi and lift_hint is None:
             m = LIFT_HINT_RE.search(";" + semi)
             if m:
                 lift_hint = m.group(1).lower()
-        active, _, _ = _strip_comments(raw)
         if not active:
             continue
         upper = active.upper()
         head = upper.split()[0]
-        if re.match(r"^M73(?:\b|[A-Z0-9])", upper):
+        if re.match(r"^M73(?![0-9.])", upper):
             has_m73 = True
         elif upper == "M117" or upper.startswith("M117 "):
             has_m117 = True
-        elif re.match(r"^M280(?:\b|[A-Z0-9])", upper):
+        elif re.match(r"^M280(?![0-9.])", upper):
             has_m280 = True
         elif head == "SET_SERVO":
             has_set_servo = True
         elif head == "PAUSE":
             has_pause = True
-        elif re.match(r"^M6[78](?:\b|[A-Z0-9])", upper):
+        elif re.match(r"^M6[78](?![0-9.])", upper):
             has_m68 = True
 
     eff_dialect = _detect_dialect(
@@ -198,8 +206,16 @@ def analyze_gcode(
 
     def handle_servo_val(line_no: int, kind: str, val: float) -> None:
         nonlocal lift_mode, servo_kind, servo_up_val
-        if not (math.isfinite(val) and -1000.0 <= val <= 10_000.0):
-            add_err(line_no, "E_BAD_NUMBER", f"Invalid servo value {val!r} for {kind}")
+        if kind == "marlin_m280":
+            lo, hi = 0.0, 180.0
+        elif kind == "klipper_set_servo":
+            lo, hi = 0.0, 180.0
+        elif kind == "grblhal_m68":
+            lo, hi = 0.0, 100.0
+        else:
+            lo, hi = 0.0, 10_000.0
+        if not (math.isfinite(val) and lo <= val <= hi):
+            add_err(line_no, "E_BAD_NUMBER", f"Servo value {val!r} out of [{lo:g}, {hi:g}] for {kind}")
             return
         if lift_mode == "unknown":
             lift_mode = f"servo:{kind}"
@@ -256,12 +272,33 @@ def analyze_gcode(
             if eff_dialect in ("grbl-1.1", "grblhal", "marlin"):
                 add_err(line_no, "E_DIALECT_INCOMPAT", f"SET_SERVO is incompatible with dialect {eff_dialect}")
             kv = {m.group(1): m.group(2) for m in KV_RE.finditer(upper)}
+            is_width = "ANGLE" not in kv and "WIDTH" in kv
             raw_ang = kv.get("ANGLE") or kv.get("WIDTH")
             if raw_ang is not None:
                 try:
-                    handle_servo_val(line_no, "klipper_set_servo", float(raw_ang))
+                    ang_val = float(raw_ang)
                 except ValueError:
                     add_err(line_no, "E_BAD_NUMBER", f"Invalid SET_SERVO angle: {raw_ang!r}")
+                else:
+                    if is_width:
+                        if not (math.isfinite(ang_val) and 0.0 <= ang_val <= 0.01):
+                            add_err(line_no, "E_BAD_NUMBER", f"SET_SERVO WIDTH={ang_val!r} out of [0, 0.01] s")
+                        else:
+                            if lift_mode == "unknown":
+                                lift_mode = "servo:klipper_set_servo"
+                            if servo_kind is None:
+                                servo_kind = "klipper_set_servo"
+                            if servo_up_val is None:
+                                if not seen_xy_move:
+                                    servo_up_val = ang_val
+                                    set_pen(line_no, False)
+                                else:
+                                    add_warn(line_no, "W_NO_INITIAL_LIFT", "klipper_set_servo set after XY move with no prior pen-up reference")
+                                    set_pen(line_no, True)
+                            else:
+                                set_pen(line_no, abs(ang_val - servo_up_val) > 1e-9)
+                    else:
+                        handle_servo_val(line_no, "klipper_set_servo", ang_val)
             else:
                 add_warn(line_no, "W_INCOMPLETE_SERVO", "SET_SERVO missing ANGLE=/WIDTH= parameter")
             continue
@@ -281,7 +318,8 @@ def analyze_gcode(
             continue
 
         # Generic RS-274 word parsing (G/M/X/Y/Z/F/S/P/E/Q/...).
-        words: list[tuple[str, float]] = []
+        words: list[tuple[str, float, str]] = []
+        bad_num = False
         pos = 0
         stripped_ws = re.sub(r"\s+", "", upper)
         while pos < len(stripped_ws):
@@ -289,8 +327,9 @@ def analyze_gcode(
             if not m:
                 ch = stripped_ws[pos]
                 tail = stripped_ws[pos:pos + 16]
-                if ch in "XYZFSPQRIEJK":
+                if ch in "XYZFSPQRIEJK.+-0123456789":
                     add_err(line_no, "E_BAD_NUMBER", f"Malformed numeric word near {tail!r}")
+                    bad_num = True
                 else:
                     add_warn(line_no, "W_UNKNOWN_TOKEN", f"Unparsed token near {tail!r}")
                 break
@@ -301,28 +340,39 @@ def analyze_gcode(
                 val = float(val_str)
             except ValueError:
                 add_err(line_no, "E_BAD_NUMBER", f"Invalid numeric value for {letter}: {val_str!r}")
-                val = math.nan
+                bad_num = True
+                continue
             if not math.isfinite(val):
                 add_err(line_no, "E_BAD_NUMBER", f"Non-finite value for {letter}: {val_str!r}")
+                bad_num = True
                 continue
-            words.append((letter, val))
+            words.append((letter, val, val_str))
 
-        if not words:
+        if bad_num or not words:
             continue
 
         g_codes: list[int] = []
         m_codes: list[int] = []
         params: dict[str, float] = {}
-        for letter, val in words:
+        for letter, val, val_str in words:
             if letter == "G":
-                g_codes.append(int(round(val)))
+                if abs(val - round(val)) > 1e-9:
+                    add_warn(line_no, "W_UNKNOWN_TOKEN", f"Unsupported fractional G-code G{val_str}")
+                else:
+                    g_codes.append(int(round(val)))
             elif letter == "M":
-                m_codes.append(int(round(val)))
+                if abs(val - round(val)) > 1e-9:
+                    add_err(line_no, "E_BAD_NUMBER", f"Non-integer M-code M{val_str}")
+                    bad_num = True
+                else:
+                    m_codes.append(int(round(val)))
             else:
+                if letter in params and letter in "XYZFSPQER":
+                    add_err(line_no, "E_BAD_NUMBER", f"Duplicate parameter {letter} on the same line")
+                    bad_num = True
                 params[letter] = val
 
         # Validate numeric bounds on motion/feed words.
-        bad_num = False
         for axis in ("X", "Y", "Z"):
             if axis in params and abs(params[axis]) > MAX_COORD_ABS:
                 add_err(line_no, "E_BAD_NUMBER", f"{axis}{params[axis]} exceeds safe limit ±{MAX_COORD_ABS:g} mm")
@@ -380,7 +430,8 @@ def analyze_gcode(
             elif mc == 5:
                 if lift_mode == "unknown":
                     lift_mode = "servo:laser_m3_m5"
-                servo_kind = "laser_m3"
+                if servo_kind is None:
+                    servo_kind = "laser_m3"
                 set_pen(line_no, False)
             elif mc == 3:
                 if "S" in params:
@@ -414,15 +465,16 @@ def analyze_gcode(
         scale = 1.0 if units_mm else 25.4
         nx = (params["X"] * scale if abs_mode else cur_x + params["X"] * scale) if "X" in params else cur_x
         ny = (params["Y"] * scale if abs_mode else cur_y + params["Y"] * scale) if "Y" in params else cur_y
+        prev_pen_down = pen_down
         if "Z" in params:
             nz = params["Z"] * scale if abs_mode else (cur_z or 0.0) + params["Z"] * scale
             if lift_mode == "unknown":
                 lift_mode = "z_axis"
             dz = 0.0 if cur_z is None else abs(nz - cur_z)
+            if motion_mode != "G0" and feed_mm_min is None and (dz > 0.0 or cur_z is None):
+                add_err(line_no, "E_NO_FEEDRATE", f"{motion_mode} Z move executed before positive F feedrate was set")
             cur_z = nz
             if dz > 0.0:
-                if motion_mode != "G0" and feed_mm_min is None:
-                    add_err(line_no, "E_NO_FEEDRATE", f"{motion_mode} Z move executed before positive F feedrate was set")
                 z_feed = 3000.0 if motion_mode == "G0" else (feed_mm_min or 600.0)
                 est_seconds += _trapezoid_seconds(dz, z_feed, accel_mm_s2)
             set_pen(line_no, nz <= z_down_max_mm)
@@ -436,7 +488,7 @@ def analyze_gcode(
 
             if motion_mode == "G0":
                 if xy_dist > EPS_MM:
-                    if pen_down is True:
+                    if prev_pen_down is True:
                         add_err(
                             line_no,
                             "E_DRAG_RAPID",
