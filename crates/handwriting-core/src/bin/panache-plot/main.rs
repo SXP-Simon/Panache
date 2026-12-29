@@ -999,18 +999,27 @@ fn resolve_physical_layout(
         .margin_mm
         .unwrap_or([72.0, 60.0, 60.0, 60.0].map(|p| p / base_px_per_mm));
     if let Some(y1) = cli.first_line_y_mm {
-        if y1 < ls_mm {
-            return Err(format!(
-                "--first-line-y-mm（{y1} mm）不能小于有效行距（{ls_mm:.2} mm）"
-            ));
+        if grid_active {
+            if y1 > 200.0 {
+                return Err(format!(
+                    "方格稿纸模式下 --first-line-y-mm（{y1} mm）即第 1 条顶横线上边距，须不超过 200 mm"
+                ));
+            }
+            margins_mm[0] = y1;
+        } else {
+            if y1 < ls_mm {
+                return Err(format!(
+                    "--first-line-y-mm（{y1} mm）不能小于有效行距（{ls_mm:.2} mm）"
+                ));
+            }
+            let top_mm = (y1 - ls_mm).max(0.0);
+            if top_mm > 200.0 {
+                return Err(format!(
+                    "推导得到的上边距（{top_mm:.2} mm）超出 200 mm 上限"
+                ));
+            }
+            margins_mm[0] = top_mm;
         }
-        let top_mm = (y1 - ls_mm).max(0.0);
-        if top_mm > 200.0 {
-            return Err(format!(
-                "推导得到的上边距（{top_mm:.2} mm）超出 200 mm 上限"
-            ));
-        }
-        margins_mm[0] = top_mm;
     }
 
     let [top_mm, right_mm, bottom_mm, left_mm] = margins_mm;

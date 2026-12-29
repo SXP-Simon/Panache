@@ -4323,4 +4323,36 @@ fn squared_grid_manuscript_cli_aligns_cells_indent_and_guides() {
     assert!(ws_out.status.success());
     let ws: serde_json::Value = serde_json::from_slice(&ws_out.stdout).unwrap();
     assert_eq!(ws["doc"]["page"]["guide"]["style"], "lines");
+
+    // 7. Audit regressions: `--grid --calibration` rejected (exit 2) and `--grid --first-line-y-mm 20`
+    //    aligns `ruling_y_mm[0]` literally to `20.0 mm` (no extra `- cell_mm` shift).
+    let cal_grid = Command::new(bin)
+        .args(["--calibration", "--grid", "-f", "json"])
+        .output()
+        .expect("run --calibration --grid");
+    assert_eq!(cal_grid.status.code(), Some(2));
+    assert!(cal_grid.stdout.is_empty());
+
+    let fy_out = run(
+        &[
+            "--grid",
+            "--grid-cell-mm",
+            "8",
+            "--margin-mm",
+            "14",
+            "--first-line-y-mm",
+            "20",
+            "--inspect",
+        ],
+        sample,
+    );
+    assert!(fy_out.status.success());
+    let fy: serde_json::Value = serde_json::from_slice(&fy_out.stdout).unwrap();
+    let fy0 = fy["pages"][0]["ruling_mm"]["first_line_y_mm"]
+        .as_f64()
+        .unwrap();
+    assert!(
+        (fy0 - 20.0).abs() <= 0.15,
+        "expected --grid --first-line-y-mm 20 -> ~20.0 mm, got {fy0}"
+    );
 }

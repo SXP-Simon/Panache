@@ -133,10 +133,12 @@ fn build_guide(project: &Project) -> PlotterGuide {
     let mut ruling_y_mm = Vec::new();
     if g.style == "lines" && g.line_spacing > 0.0 {
         let max_y = project.height_mm - g.bottom_margin + 1e-6;
-        let mut y = g.top_margin;
-        while y <= max_y && ruling_y_mm.len() < 2000 {
+        for k in 0u32..2000 {
+            let y = g.top_margin + f64::from(k) * g.line_spacing;
+            if y > max_y {
+                break;
+            }
             ruling_y_mm.push(round_mm(y));
-            y += g.line_spacing;
         }
     }
     let cols = if ruling_y_mm.len() >= 2 {
