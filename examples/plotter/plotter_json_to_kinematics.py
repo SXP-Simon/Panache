@@ -18,6 +18,7 @@ from typing import Any
 
 MAX_INPUT_BYTES = 24 * 1024 * 1024
 MAX_COORD_MM = 5000.0
+MAX_PARAM_MM = 100_000.0
 MAX_STROKES = 25000
 HEX_COLOR_RE = re.compile(r"^#[0-9a-f]{6}$")
 BLOCK_ID_RE = re.compile(r"^panache(-[1-9][0-9]*)?$")
@@ -260,6 +261,8 @@ def parse_offset(raw: str) -> tuple[float, float]:
         raise InputError(f"Invalid --offset-mm: {raw!r}") from exc
     if not (math.isfinite(ox) and math.isfinite(oy)):
         raise InputError(f"--offset-mm must be finite, got {raw!r}")
+    if abs(ox) > MAX_PARAM_MM or abs(oy) > MAX_PARAM_MM:
+        raise InputError(f"--offset-mm magnitudes must be <= {MAX_PARAM_MM}, got {raw!r}")
     return ox, oy
 
 
@@ -286,8 +289,8 @@ def scara_fk(t1: float, t2: float, l1: float, l2: float) -> tuple[float, float]:
 
 
 def polargraph_ik(x: float, y: float, span: float) -> tuple[float, float, float, float]:
-    if not (math.isfinite(span) and span > 2e-3):
-        raise InputError(f"motor_span_mm must be > 0.002 mm, got {span!r}")
+    if not (math.isfinite(span) and 2e-3 < span <= MAX_PARAM_MM):
+        raise InputError(f"motor_span_mm must be in (0.002, {MAX_PARAM_MM}] mm, got {span!r}")
     if not (1e-3 < x < span - 1e-3 and y >= 1e-3):
         raise InputError(
             f"Point ({x:.3f}, {y:.3f}) mm is outside polargraph top-beam workspace "
@@ -308,6 +311,8 @@ def polargraph_ik(x: float, y: float, span: float) -> tuple[float, float, float,
 
 
 def polargraph_fk(l_left: float, l_right: float, span: float) -> tuple[float, float]:
+    if not (math.isfinite(span) and 0.0 < span <= MAX_PARAM_MM):
+        raise InputError(f"motor_span_mm must be in (0, {MAX_PARAM_MM}] mm, got {span!r}")
     fx = (l_left * l_left - l_right * l_right + span * span) / (2.0 * span)
     fy_sq = l_left * l_left - fx * fx
     if fy_sq < -1e-6:
@@ -318,15 +323,16 @@ def polargraph_fk(l_left: float, l_right: float, span: float) -> tuple[float, fl
 
 
 def fivebar_ik(x: float, y: float, base_span: float, l1: float, l2: float) -> tuple[float, float, float]:
+    """Outward symmetric 5-bar parallel IK (allows both y > 0 and y < 0 for 360-deg shoulders)."""
     if not (
         math.isfinite(base_span)
-        and base_span > 0.0
+        and 0.0 < base_span <= MAX_PARAM_MM
         and math.isfinite(l1)
-        and l1 > 0.0
+        and 0.0 < l1 <= MAX_PARAM_MM
         and math.isfinite(l2)
-        and l2 > 0.0
+        and 0.0 < l2 <= MAX_PARAM_MM
     ):
-        raise InputError("base_span_mm, l1_mm, and l2_mm must be finite and > 0")
+        raise InputError(f"base_span_mm, l1_mm, and l2_mm must be in (0, {MAX_PARAM_MM}]")
     half_c = 0.5 * base_span
     xl, xr = x + half_c, x - half_c
     dl = math.hypot(xl, y)
@@ -725,12 +731,12 @@ def main(argv: list[str] | None = None) -> int:
         target = next((p for p in doc["pages"] if p["page"] == args.page), None)
         if target is None:
             raise InputError(f"Page {args.page} not found in document")
-        if not (math.isfinite(args.steps_per_mm) and args.steps_per_mm > 0.0):
-            raise InputError("--steps-per-mm must be > 0")
-        if not (math.isfinite(args.motor_span_mm) and args.motor_span_mm > 2e-3):
-            raise InputError("--motor-span-mm must be > 0.002")
-        if not (math.isfinite(args.base_span_mm) and args.base_span_mm > 0.0):
-            raise InputError("--base-span-mm must be > 0")
+        if not (math.isfinite(args.steps_per_mm) and 0.0 < args.steps_per_mm <= MAX_PARAM_MM):
+            raise InputError(f"--steps-per-mm must be in (0, {MAX_PARAM_MM}]")
+        if not (math.isfinite(args.motor_span_mm) and 2e-3 < args.motor_span_mm <= MAX_PARAM_MM):
+            raise InputError(f"--motor-span-mm must be in (0.002, {MAX_PARAM_MM}]")
+        if not (math.isfinite(args.base_span_mm) and 0.0 < args.base_span_mm <= MAX_PARAM_MM):
+            raise InputError(f"--base-span-mm must be in (0, {MAX_PARAM_MM}]")
         l1 = (
             args.l1_mm
             if args.l1_mm is not None
@@ -741,8 +747,13 @@ def main(argv: list[str] | None = None) -> int:
             if args.l2_mm is not None
             else (200.0 if args.kinematics == "fivebar" else 150.0)
         )
-        if not (math.isfinite(l1) and l1 > 0.0 and math.isfinite(l2) and l2 > 0.0):
-            raise InputError("--l1-mm and --l2-mm must be > 0")
+        if not (
+            math.isfinite(l1)
+            and 0.0 < l1 <= MAX_PARAM_MM
+            and math.isfinite(l2)
+            and 0.0 < l2 <= MAX_PARAM_MM
+        ):
+            raise InputError(f"--l1-mm and --l2-mm must be in (0, {MAX_PARAM_MM}]")
         if args.offset_mm is not None:
             offset = parse_offset(args.offset_mm)
         elif args.kinematics == "corexy":

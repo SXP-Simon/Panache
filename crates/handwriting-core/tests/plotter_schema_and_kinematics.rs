@@ -550,24 +550,55 @@ fn exported_plotter_json_matches_schema_and_drives_python_kinematics_kit() {
         let y = row["y_mm"].as_f64().unwrap();
         let ll = row["left_mm"].as_f64().unwrap();
         let lr = row["right_mm"].as_f64().unwrap();
+        let tl = row["left_tension_ratio"].as_f64().unwrap();
+        let tr = row["right_tension_ratio"].as_f64().unwrap();
         assert!((ll - x.hypot(y)).abs() < 1e-3);
         assert!((lr - (pg_span - x).hypot(y)).abs() < 1e-3);
+        // Unit-weight static equilibrium: horizontal cancels, vertical sums to 1.
+        let fx = tr * ((pg_span - x) / lr) - tl * (x / ll);
+        let fy = tl * (y / ll) + tr * (y / lr);
+        assert!(fx.abs() < 2e-3, "horizontal tension imbalance: {fx}");
+        assert!((fy - 1.0).abs() < 2e-3, "vertical tension imbalance: {fy}");
     }
-    for bad_off in ["-50,10", "10,-20"] {
+    for bad_off in ["-50,10", "10,-20", "1e200,10"] {
+        let off_arg = format!("--offset-mm={bad_off}");
         let pg_oob = run_py(&[
             raw_path.to_str().unwrap(),
             "--kinematics",
             "polargraph",
-            "--offset-mm",
-            bad_off,
+            &off_arg,
         ]);
         assert_eq!(
             pg_oob.status.code(),
             Some(2),
             "polargraph out-of-bounds offset {bad_off} must exit with 2"
         );
+        let pg_err = String::from_utf8_lossy(&pg_oob.stderr);
         assert!(
-            !String::from_utf8_lossy(&pg_oob.stderr).contains("Traceback"),
+            !pg_err.contains("Traceback"),
+            "must not emit Python traceback"
+        );
+        assert!(
+            pg_err.contains("outside polargraph") || pg_err.contains("magnitudes must be"),
+            "unexpected polargraph failure message for {bad_off}: {pg_err}"
+        );
+    }
+    for bad_args in [
+        &["--kinematics", "polargraph", "--motor-span-mm", "nan"][..],
+        &["--kinematics", "polargraph", "--motor-span-mm", "1e200"][..],
+        &["--kinematics", "fivebar", "--base-span-mm", "0"][..],
+        &["--kinematics", "fivebar", "--l1-mm", "1e200"][..],
+    ] {
+        let mut argv = vec![raw_path.to_str().unwrap()];
+        argv.extend_from_slice(bad_args);
+        let bad = run_py(&argv);
+        assert_eq!(
+            bad.status.code(),
+            Some(2),
+            "bad args {bad_args:?} must exit 2"
+        );
+        assert!(
+            !String::from_utf8_lossy(&bad.stderr).contains("Traceback"),
             "must not emit Python traceback"
         );
     }
@@ -594,9 +625,19 @@ fn exported_plotter_json_matches_schema_and_drives_python_kinematics_kit() {
         "--output-format",
         "jsonl",
     ]);
+    let fb_csv = run_py_stdin(
+        &["-", "--kinematics", "fivebar", "--output-format", "csv"],
+        &raw_buf,
+    );
     assert!(fb_raw.status.success(), "{fb_raw:?}");
     assert!(fb_sub.status.success(), "{fb_sub:?}");
     assert!(fb_jsonl.status.success(), "{fb_jsonl:?}");
+    assert!(fb_csv.status.success(), "{fb_csv:?}");
+    assert!(
+        String::from_utf8(fb_csv.stdout)
+            .unwrap()
+            .starts_with("block_id,")
+    );
     let fb_raw_sum: Value = serde_json::from_slice(&fb_raw.stdout).unwrap();
     let fb_sub_sum: Value = serde_json::from_slice(&fb_sub.stdout).unwrap();
     assert_eq!(fb_raw_sum["frame"], "base_center_up");
@@ -615,15 +656,29 @@ fn exported_plotter_json_matches_schema_and_drives_python_kinematics_kit() {
         g_rng[0].as_f64().unwrap() >= 12.0 && g_rng[1].as_f64().unwrap() <= 168.0,
         "transmission angle out of safe band: {fb_raw_sum}"
     );
-    let fb_first: Value = serde_json::from_str(
-        String::from_utf8(fb_jsonl.stdout)
-            .unwrap()
-            .lines()
-            .next()
-            .unwrap(),
-    )
-    .unwrap();
-    assert!(fb_first.get("transmission_deg").is_some());
+    let half_c = 0.5 * fb_raw_sum["base_span_mm"].as_f64().unwrap();
+    let fb_l1 = fb_raw_sum["l1_mm"].as_f64().unwrap();
+    let fb_l2 = fb_raw_sum["l2_mm"].as_f64().unwrap();
+    for line in String::from_utf8(fb_jsonl.stdout).unwrap().lines().take(32) {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let x = row["x_mm"].as_f64().unwrap();
+        let y = row["y_mm"].as_f64().unwrap();
+        let tl = row["theta_left_rad"].as_f64().unwrap();
+        let tr = row["theta_right_rad"].as_f64().unwrap();
+        let gamma = row["transmission_deg"].as_f64().unwrap();
+        let el_x = -half_c + fb_l1 * tl.cos();
+        let el_y = fb_l1 * tl.sin();
+        let er_x = half_c + fb_l1 * tr.cos();
+        let er_y = fb_l1 * tr.sin();
+        assert!(((x - el_x).hypot(y - el_y) - fb_l2).abs() < 1e-2);
+        assert!(((x - er_x).hypot(y - er_y) - fb_l2).abs() < 1e-2);
+        let e_dist = (er_x - el_x).hypot(er_y - el_y);
+        let exp_g = ((2.0 * fb_l2 * fb_l2 - e_dist * e_dist) / (2.0 * fb_l2 * fb_l2))
+            .clamp(-1.0, 1.0)
+            .acos()
+            .to_degrees();
+        assert!((gamma - exp_g).abs() < 0.05, "gamma={gamma} vs exp={exp_g}");
+    }
     let fb_bad = run_py(&[
         raw_path.to_str().unwrap(),
         "--kinematics",
@@ -632,16 +687,20 @@ fn exported_plotter_json_matches_schema_and_drives_python_kinematics_kit() {
         "150",
         "--l2-mm",
         "150",
-        "--offset-mm",
-        "-74,10",
+        "--offset-mm=-74,-140",
     ]);
     assert_eq!(
         fb_bad.status.code(),
         Some(2),
         "fivebar foldover/singularity must exit with 2"
     );
+    let fb_bad_err = String::from_utf8_lossy(&fb_bad.stderr);
     assert!(
-        !String::from_utf8_lossy(&fb_bad.stderr).contains("Traceback"),
+        !fb_bad_err.contains("Traceback"),
         "must not emit Python traceback"
+    );
+    assert!(
+        fb_bad_err.contains("elbow chord"),
+        "unexpected fivebar failure message: {fb_bad_err}"
     );
 }
