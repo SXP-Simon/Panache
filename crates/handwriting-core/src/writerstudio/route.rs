@@ -1468,6 +1468,157 @@ fn emit_cell_recursive(
                     }
                 }
             }
+
+            // 0a-6. `方`/`方字旁`/`万` tucked `横折钩` before full-height left `撇` (`先横折钩后撇`):
+            // handles intact 1-batch `横折钩` (`方 64px`, `万 80px`, `放`/`防`/`访`/`施`/`旅`/`迈`/`厉`)
+            // and 2-piece corner-split `横 + 竖钩` (`万 64px`, `方 80px`).
+            // Excludes `勹` (`勺`/`勿`/`包`/`勾`/`句`), `夕`/`久`/`欠`, `九`/`几`/`凡`, `及`, `乃`, `力`, `刀`.
+            if (2..=3).contains(&cell.len()) {
+                let pie_ids: Vec<usize> = cell
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, pb)| {
+                        let pp0 = p_start(pb);
+                        let pp1 = p_end(pb);
+                        let ok = pb.left <= c_left + 0.06 * cw
+                            && pb.top <= c_top + 0.06 * ch
+                            && pb.bottom >= c_top + 0.88 * ch
+                            && pb.right >= c_left + 0.34 * cw
+                            && pb.right <= c_left + 0.76 * cw
+                            && pp0[0] >= pb.right - 0.16 * cw
+                            && pp0[1] <= pb.top + 0.12 * ch
+                            && pp1[0] <= pb.left + 0.16 * cw
+                            && pp1[1] >= pb.bottom - 0.12 * ch;
+                        ok.then_some(i)
+                    })
+                    .collect();
+                if pie_ids.len() == 1 {
+                    let pie_id = pie_ids[0];
+                    let pb = &cell[pie_id];
+                    let rem: Vec<usize> = (0..cell.len()).filter(|&i| i != pie_id).collect();
+                    let hk_min_l = rem
+                        .iter()
+                        .map(|&i| cell[i].left)
+                        .fold(f64::INFINITY, f64::min);
+                    let hk_max_r = rem
+                        .iter()
+                        .map(|&i| cell[i].right)
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    let hk_min_t = rem
+                        .iter()
+                        .map(|&i| cell[i].top)
+                        .fold(f64::INFINITY, f64::min);
+                    let hk_max_b = rem
+                        .iter()
+                        .map(|&i| cell[i].bottom)
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    let hook_box_ok = hk_min_l >= pb.right - 0.38 * cw
+                        && hk_min_l <= pb.right + 0.12 * cw
+                        && hk_max_r >= c_right - 0.05 * cw
+                        && hk_min_t >= c_top + 0.18 * ch
+                        && hk_min_t <= c_top + 0.58 * ch
+                        && hk_max_b >= c_top + 0.88 * ch;
+                    if hook_box_ok {
+                        if rem.len() == 1 {
+                            let hb_id = rem[0];
+                            let hb = &cell[hb_id];
+                            let hp0 = p_start(hb);
+                            let hp1 = p_end(hb);
+                            let hh = hb.h();
+                            let hw = hb.w();
+                            let top_max_x = hb
+                                .indices
+                                .iter()
+                                .filter(|&&idx| strokes[idx].kind != Kind::Extra)
+                                .flat_map(|&idx| &strokes[idx].pts)
+                                .filter(|p| height_mm - p[1] <= hb.top + 0.30 * hh)
+                                .map(|p| p[0])
+                                .fold(f64::NEG_INFINITY, f64::max);
+                            let intact_ok = hw >= 0.24 * cw
+                                && hh >= 0.50 * ch
+                                && hp0[0] <= hb.left + 0.48 * hw
+                                && hp0[1] <= hb.top + 0.20 * ch
+                                && top_max_x >= hb.right - 0.10 * cw
+                                && hp1[1] >= hb.top + 0.45 * hh
+                                && hp1[0] <= hp0[0] + 0.15 * hw
+                                && hp1[0] <= hb.left + 0.18 * hw
+                                && hp1[0] >= c_left + 0.20 * cw
+                                && hp1[0] <= hk_max_r - 0.20 * cw;
+                            if intact_ok {
+                                let mut slots: Vec<Option<BatchBox>> =
+                                    cell.into_iter().map(Some).collect();
+                                let hook_box = slots[hb_id].take().unwrap();
+                                let pie_box = slots[pie_id].take().unwrap();
+                                mark_canonical(
+                                    &[
+                                        std::slice::from_ref(&hook_box),
+                                        std::slice::from_ref(&pie_box),
+                                    ],
+                                    strokes,
+                                    cell_canonical,
+                                );
+                                for batch in [hook_box, pie_box] {
+                                    *cursor = *strokes[*batch.indices.last().unwrap()]
+                                        .pts
+                                        .last()
+                                        .unwrap();
+                                    order.extend(batch.indices);
+                                }
+                                return;
+                            }
+                        } else if rem.len() == 2 {
+                            let (arm_id, leg_id) = if cell[rem[0]].h() <= cell[rem[1]].h() {
+                                (rem[0], rem[1])
+                            } else {
+                                (rem[1], rem[0])
+                            };
+                            let arm = &cell[arm_id];
+                            let leg = &cell[leg_id];
+                            let ap0 = p_start(arm);
+                            let ap1 = p_end(arm);
+                            let lp0 = p_start(leg);
+                            let lp1 = p_end(leg);
+                            let hook_w = hk_max_r - hk_min_l;
+                            let arm_ok = arm.h() <= 0.24 * ch
+                                && arm.w() >= 0.25 * cw
+                                && ap1[0] > ap0[0]
+                                && (arm.top - hk_min_t).abs() <= 0.08 * ch;
+                            let leg_ok = leg.h() >= 0.34 * ch
+                                && (lp0[0] - ap1[0]).abs() <= 0.16 * cw
+                                && (lp0[1] - ap1[1]).abs() <= 0.18 * ch
+                                && lp1[1] >= lp0[1] + 0.30 * ch
+                                && lp1[0] <= ap0[0] + 0.15 * hook_w
+                                && lp1[0] <= hk_min_l + 0.18 * hook_w
+                                && lp1[0] >= c_left + 0.20 * cw
+                                && lp1[0] <= hk_max_r - 0.20 * cw;
+                            if arm_ok && leg_ok {
+                                let mut slots: Vec<Option<BatchBox>> =
+                                    cell.into_iter().map(Some).collect();
+                                let arm_box = slots[arm_id].take().unwrap();
+                                let leg_box = slots[leg_id].take().unwrap();
+                                let pie_box = slots[pie_id].take().unwrap();
+                                mark_canonical(
+                                    &[
+                                        std::slice::from_ref(&arm_box),
+                                        std::slice::from_ref(&leg_box),
+                                        std::slice::from_ref(&pie_box),
+                                    ],
+                                    strokes,
+                                    cell_canonical,
+                                );
+                                for batch in [arm_box, leg_box, pie_box] {
+                                    *cursor = *strokes[*batch.indices.last().unwrap()]
+                                        .pts
+                                        .last()
+                                        .unwrap();
+                                    order.extend(batch.indices);
+                                }
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -9408,6 +9559,105 @@ mod tests {
         assert!(
             bot_y(&shan_like[0]) >= 19.4,
             "山-like right vertical must block Rule 0a-5"
+        );
+    }
+
+    #[test]
+    fn rule_0a6_fang_wan_tucked_hook_before_pie_and_guards() {
+        let cancel = Cancellation::default();
+        let mk = |pts: Vec<[f64; 2]>| Stroke {
+            pts,
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+            is_dot_dab: false,
+        };
+        let run = |strokes: Vec<Stroke>| {
+            let mut p = Project {
+                width_mm: 60.0,
+                height_mm: 60.0,
+                strokes,
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            p.arrange(&cancel).unwrap();
+            p.strokes
+        };
+        let left_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+        let right_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+
+        // 1. Intact 2-batch `方`/`万` lower sub-cell (fed [pie, hb] -> [hb, pie]).
+        let fang = run(vec![
+            mk(vec![[15.0, 50.0], [10.0, 40.0]]), // full-height left 撇 (yd: 10..20)
+            mk(vec![[14.8, 46.8], [19.8, 46.6], [19.2, 40.2], [14.4, 41.8]]), // tucked 横折钩 (yd: 13.2..19.8)
+        ]);
+        assert_eq!(fang.len(), 2);
+        assert!(
+            right_x(&fang[0]) >= 19.5 && left_x(&fang[1]) <= 10.2,
+            "intact 方/万 must emit 横折钩 before 撇"
+        );
+
+        // 2. Corner-split 3-batch `万 64px`/`方 80px` lower sub-cell (fed [pie, arm, leg] -> [arm, leg, pie]).
+        let wan_split = run(vec![
+            mk(vec![[15.0, 50.0], [10.0, 40.0]]),               // 撇
+            mk(vec![[14.6, 46.8], [20.0, 46.8]]),               // arm
+            mk(vec![[19.8, 46.8], [19.0, 40.2], [14.5, 41.8]]), // leg
+        ]);
+        assert_eq!(wan_split.len(), 3);
+        assert!(
+            left_x(&wan_split[0]) >= 14.4 && right_x(&wan_split[0]) >= 19.6,
+            "split arm first"
+        );
+        assert!(
+            left_x(&wan_split[1]) >= 14.2 && right_x(&wan_split[1]) >= 19.5,
+            "split leg second"
+        );
+        assert!(left_x(&wan_split[2]) <= 10.2, "full-height 撇 last");
+
+        // 3. Inward-extended hook tip (`放 64px`/`施 64px`: hb.left < hp0[0] with (hp0-left)/hw ~ 0.40).
+        let fang_inward = run(vec![
+            mk(vec![[15.2, 50.0], [10.0, 40.0]]), // 撇 (right = 15.2)
+            mk(vec![[15.4, 46.8], [20.0, 46.6], [19.2, 40.2], [13.0, 41.6]]), // hook tip extends left to 13.0 -> (15.4-13.0)/7.0 = 0.34
+        ]);
+        assert_eq!(fang_inward.len(), 2);
+        assert!(
+            right_x(&fang_inward[0]) >= 19.5 && left_x(&fang_inward[1]) <= 10.2,
+            "inward-extended hook tip must emit 横折钩 before 撇"
+        );
+
+        // 4. Negative guard: all-`Kind::Native` bypasses Rule 0a-6 (raw travel stays [pie, hb]).
+        let mut fang_native = vec![
+            mk(vec![[15.0, 50.0], [10.0, 40.0]]),
+            mk(vec![[14.8, 46.8], [19.8, 46.6], [19.2, 40.2], [14.4, 41.8]]),
+        ];
+        for s in &mut fang_native {
+            s.kind = Kind::Native;
+        }
+        let native_out = run(fang_native);
+        assert!(
+            left_x(&native_out[0]) <= 10.2,
+            "Kind::Native must bypass Rule 0a-6"
+        );
+
+        // 5. Negative guard: `勹`-like full-width top hook (`hk_min_t <= 0.08 * ch`) rejected.
+        let bao_like = run(vec![
+            mk(vec![[13.4, 50.0], [10.0, 44.0]]), // short upper 撇
+            mk(vec![[13.2, 49.6], [20.0, 49.2], [19.2, 40.0], [15.0, 41.4]]), // top hook starting near y=0
+        ]);
+        assert!(
+            left_x(&bao_like[0]) <= 10.2,
+            "勹-like top hook must keep 撇 first"
+        );
+
+        // 6. Negative guard: `饣`-like shallow `横钩` (`饮`: hh ~ 0.45 * ch, hp1[0] = hb.left + 0.47 * hw).
+        let shi_rad = run(vec![
+            mk(vec![[14.2, 50.0], [10.0, 40.8]]), // 撇 (yd: 10..19.2)
+            mk(vec![[13.8, 46.2], [18.0, 46.0], [15.8, 42.0]]), // shallow 横钩 ending at +0.47 * hw
+        ]);
+        assert!(
+            left_x(&shi_rad[0]) <= 10.2 && right_x(&shi_rad[1]) >= 17.8,
+            "饣-like shallow 横钩 must keep 撇 before 横钩"
         );
     }
 }

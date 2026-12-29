@@ -3799,3 +3799,212 @@ fn rule_0a5_qi_bi_er_mao_tun_real_font_order() {
         );
     }
 }
+
+#[test]
+fn rule_0a6_fang_wan_fang_compounds_real_font_order() {
+    use handwriting_core::writerstudio::{Compensation, Mode, Options, generate};
+    use handwriting_core::{
+        Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest,
+    };
+    use serde_json::Value;
+    use std::path::Path;
+
+    let font_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("bundled LXGW WenKai font");
+    let fonts = FontBook::new(&font_bytes, &[]).expect("load FontBook");
+
+    let run_pages = |text: String, font_size: f32, seed: u64| -> Vec<Vec<Vec<[f64; 2]>>> {
+        let params = Parameters {
+            width: Some(1000),
+            height: Some(405),
+            font_size,
+            line_spacing: (font_size * 1.9).round(),
+            layout_style: LayoutStyle::Homework,
+            strikethrough_probability: 0.0,
+            seed,
+            preview: false,
+            ..Parameters::default()
+        };
+        let options = Options {
+            width_mm: 148.0,
+            pen_mm: 0.35,
+            compensation: Compensation::Off,
+            mode: Mode::Hybrid,
+            dot_dab: false,
+            page: None,
+        };
+        let req = RenderRequest {
+            text,
+            params,
+            fonts: fonts.clone(),
+            limits: Limits::default(),
+            background: None,
+            extra_backgrounds: Vec::new(),
+        };
+        let book = generate(&req, options, &Cancellation::default(), |_| Ok(())).unwrap();
+        let mut buf = Vec::new();
+        book.write_plotter_json(&mut buf, &Cancellation::default())
+            .unwrap();
+        let parsed: Value = serde_json::from_slice(&buf).unwrap();
+        parsed["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|page| {
+                page["blocks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .flat_map(|blk| blk["strokes"].as_array().unwrap().iter())
+                    .filter(|s| s["kind"] != "extra")
+                    .map(|s| {
+                        s["pts"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                            .collect::<Vec<_>>()
+                    })
+                    .filter(|pts| pts.len() >= 2)
+                    .collect()
+            })
+            .collect()
+    };
+
+    let norm_box = |sts: &[Vec<[f64; 2]>]| {
+        let (mut l, mut t, mut r, mut b) = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for p in sts.iter().flat_map(|s| s.iter()) {
+            l = l.min(p[0]);
+            t = t.min(p[1]);
+            r = r.max(p[0]);
+            b = b.max(p[1]);
+        }
+        (l, t, (r - l).max(1e-6), (b - t).max(1e-6))
+    };
+    let sbox = |s: &[[f64; 2]], (cl, ct, cw, ch): (f64, f64, f64, f64)| {
+        let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+        let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+        let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch;
+        let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch;
+        (l, t, r, b)
+    };
+
+    let targets: Vec<char> = "方万放防旁访施旅迈厉勺包夕欠饮九".chars().collect();
+    let batch_text = targets
+        .iter()
+        .map(char::to_string)
+        .collect::<Vec<_>>()
+        .join("\n---\n");
+
+    for px in [64.0f32, 80.0f32] {
+        let pages = run_pages(batch_text.clone(), px, 7);
+        assert_eq!(pages.len(), targets.len());
+        let by_ch = |c: char| &pages[targets.iter().position(|&x| x == c).unwrap()];
+
+        if px == 64.0 {
+            let fang = by_ch('方');
+            let fb = norm_box(fang);
+            assert_eq!(fang.len(), 4);
+            assert!(
+                sbox(&fang[2], fb).0 >= 0.30 && sbox(&fang[3], fb).0 <= 0.08,
+                "方 (64px) expected 横折钩 before 撇"
+            );
+        }
+
+        // `万`: top bar first, full-height left `撇` last.
+        let wan = by_ch('万');
+        let wb = norm_box(wan);
+        assert_eq!(wan.len(), if px == 64.0 { 4 } else { 3 });
+        let (wl_last, _, _, wb_last) = sbox(wan.last().unwrap(), wb);
+        assert!(
+            sbox(&wan[0], wb).3 <= 0.12 && wl_last <= 0.06 && wb_last >= 0.90,
+            "万 ({px}px) expected top bar first and full-height 撇 last"
+        );
+
+        // `放`: left `方` emits `横折钩` (#2) before `撇` (#3).
+        let fang2 = by_ch('放');
+        let f2b = norm_box(fang2);
+        assert!(
+            sbox(&fang2[2], f2b).0 >= 0.08 && sbox(&fang2[3], f2b).0 <= 0.05,
+            "放 ({px}px) expected left 方 横折钩 before 撇"
+        );
+
+        // `施`: left `方` emits `横折钩` (#2) before `撇` (#3).
+        let shi = by_ch('施');
+        let sb = norm_box(shi);
+        let shi_boxes: Vec<_> = shi.iter().map(|s| sbox(s, sb)).collect();
+        assert!(
+            shi_boxes[2].0 >= 0.05 && shi_boxes[3].0 <= 0.05,
+            "施 ({px}px) expected left 方 横折钩 before 撇, got {shi_boxes:?}"
+        );
+
+        // `厉`: inner `万` emits `横折钩` before `撇` (last stroke).
+        let li = by_ch('厉');
+        let lb = norm_box(li);
+        let (ll_last, _, lr_last, _) = sbox(li.last().unwrap(), lb);
+        assert!(
+            sbox(&li[li.len() - 2], lb).0 >= 0.50 && ll_last <= 0.36 && lr_last <= 0.65,
+            "厉 ({px}px) expected inner 万 横折钩 before 撇"
+        );
+
+        if px == 80.0 {
+            let mai = by_ch('迈');
+            let mb = norm_box(mai);
+            assert!(
+                sbox(&mai[1], mb).0 >= 0.58 && sbox(&mai[2], mb).0 <= 0.45,
+                "迈 (80px) expected inner 万 横折钩 before 撇"
+            );
+        }
+
+        // Negative controls keep canonical 撇-first order (`勹`, `夕`, `欠`, `饣`, `九`).
+        for neg in ['勺', '包', '夕', '欠', '九'] {
+            let st = by_ch(neg);
+            let nb = norm_box(st);
+            let b0 = sbox(&st[0], nb);
+            let b1 = sbox(&st[1], nb);
+            assert!(
+                b0.0 <= 0.20 && b0.1 <= 0.05 && b0.2 < b1.2,
+                "{neg} ({px}px) must keep left 撇 first (b0={b0:?}, b1={b1:?})"
+            );
+        }
+        if px == 64.0 {
+            let yin = by_ch('饮');
+            let yb = norm_box(yin);
+            assert!(
+                sbox(&yin[0], yb).0 <= 0.05 && sbox(&yin[1], yb).0 >= 0.15,
+                "饮 (64px) 饣 must keep 撇 before 横钩"
+            );
+        }
+    }
+
+    // Standalone `饮` (80px, seed=7): `饣` keeps `撇` (#0) before `横钩` (#1).
+    let yin80 = run_pages("饮".to_owned(), 80.0, 7);
+    let yb80 = norm_box(&yin80[0]);
+    assert!(
+        sbox(&yin80[0][0], yb80).0 <= 0.05 && sbox(&yin80[0][1], yb80).0 >= 0.15,
+        "饮 (80px, standalone seed=7) 饣 must keep 撇 before 横钩"
+    );
+
+    // `方` (80px, seed=42): intact 4-stroke or corner-split 5-stroke `[丶, 一, 横折钩..., 撇]`.
+    let fang80 = run_pages("方".to_owned(), 80.0, 42);
+    let f80 = &fang80[0];
+    let f80b = norm_box(f80);
+    assert!(
+        f80.len() == 4 || f80.len() == 5,
+        "unexpected 方 80px len={}",
+        f80.len()
+    );
+    assert!(
+        f80[2..f80.len() - 1]
+            .iter()
+            .all(|s| sbox(s, f80b).0 >= 0.35)
+            && sbox(f80.last().unwrap(), f80b).0 <= 0.10,
+        "方 (80px, seed=42) expected 横折钩 before 撇"
+    );
+}
