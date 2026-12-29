@@ -159,7 +159,9 @@ def _split_commands(text: str) -> list[tuple[int, str, str]]:
                 label = text[start:i]
                 if i < n and text[i] == "\x03":
                     i += 1
-                cmds.append((cmd_line, mnem, label))
+                    cmds.append((cmd_line, mnem, label))
+                else:
+                    cmds.append((cmd_line, "LB_UNTERM", label))
                 continue
             start = i
             while i < n and text[i] != ";":
@@ -171,11 +173,8 @@ def _split_commands(text: str) -> list[tuple[int, str, str]]:
                     if nxt < n and text[nxt].isalpha() and nxt + 1 < n and text[nxt + 1].isalpha():
                         break
                     line_no += 1
-                elif text[i].isalpha() and i + 1 < n and text[i + 1].isalpha():
-                    # Ignore `E` inside numeric exponent strings like `1e3`.
-                    prev = text[i - 1] if i > start else ""
-                    if not (prev.isdigit() or prev == "."):
-                        break
+                elif text[i].isascii() and text[i].isalpha() and i + 1 < n and text[i + 1].isascii() and text[i + 1].isalpha():
+                    break
                 i += 1
             args = text[start:i].strip()
             if i < n and text[i] == ";":
@@ -199,6 +198,16 @@ def _parse_arg_tokens(raw_args: str) -> list[str]:
     if not stripped:
         return []
     return [tok for tok in TOKEN_SPLIT_RE.split(stripped) if tok]
+
+
+def _safe_int(tok: str) -> int | None:
+    """Parse an integer token without triggering Python's 4300-digit `int()` limit."""
+    digits = tok.lstrip("+-0")
+    if not digits:
+        return 0
+    if len(digits) > 18:
+        return None
+    return -int(digits) if tok.lstrip().startswith("-") else int(digits)
 
 
 def analyze_hpgl(
@@ -334,12 +343,12 @@ def analyze_hpgl(
                 vals.append(0)
                 continue
             if INT_RE.match(tok):
-                v = int(tok)
-                if abs(v) > MAX_COORD_UNITS:
+                v = _safe_int(tok)
+                if v is None or abs(v) > MAX_COORD_UNITS:
                     err(
                         line,
                         "E_COORD_OVERFLOW",
-                        f"Coordinate {v} in {mnem} exceeds safety limit ±{MAX_COORD_UNITS} units",
+                        f"Coordinate in {mnem} exceeds safety limit ±{MAX_COORD_UNITS} units",
                     )
                     had_bad = True
                     continue
@@ -426,7 +435,15 @@ def analyze_hpgl(
                 warn(line_no, "W_NEG_ZERO", f"Negative zero token {tokens[0]!r} in SP")
                 slot = 0
             elif INT_RE.match(tokens[0]):
-                slot = int(tokens[0])
+                parsed = _safe_int(tokens[0])
+                if parsed is None:
+                    err(
+                        line_no,
+                        "E_INVALID_CAROUSEL_SLOT",
+                        f"SP slot exceeds carousel range 0..={max_pens}",
+                    )
+                    continue
+                slot = parsed
             else:
                 err(line_no, "E_BAD_NUMBER", f"SP slot must be an integer, got {tokens[0]!r}")
                 continue
@@ -470,9 +487,9 @@ def analyze_hpgl(
             if not INT_RE.match(tokens[0]):
                 err(line_no, "E_BAD_NUMBER", f"FS force must be an integer, got {tokens[0]!r}")
                 continue
-            fval = int(tokens[0])
-            if not (1 <= fval <= 8):
-                err(line_no, "E_PARAM_RANGE", f"FS force {fval} outside 1..=8")
+            fval = _safe_int(tokens[0])
+            if fval is None or not (1 <= fval <= 8):
+                err(line_no, "E_PARAM_RANGE", "FS force outside 1..=8")
                 continue
             force = fval
             continue
@@ -551,7 +568,20 @@ def analyze_hpgl(
                 transform_warned.add(mnem)
             continue
 
-        if mnem in ("LB",) or mnem in KNOWN_PASSIVE_CMDS:
+        if mnem == "LB_UNTERM":
+            ensure_init(line_no, "LB")
+            err(
+                line_no,
+                "E_UNTERMINATED_LABEL",
+                "LB label missing ETX (\\x03) terminator before EOF; trailing commands may be swallowed",
+            )
+            continue
+
+        if mnem == "LB":
+            ensure_init(line_no, "LB")
+            continue
+
+        if mnem in KNOWN_PASSIVE_CMDS:
             continue
 
         if mnem not in unknown_warned:

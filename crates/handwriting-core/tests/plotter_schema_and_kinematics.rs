@@ -1352,6 +1352,76 @@ fn hpgl_preflight_verifies_panache_exports_and_catches_carousel_hazards() {
     let strict_out = run_preflight(&["-", "--strict", "--format", "json"], warn_hpgl);
     assert_eq!(strict_out.status.code(), Some(2));
 
+    // 6. Audit regression cases: 5000-digit int (zero traceback), unterminated LB, semicolon-free PA/PD,
+    //    E_NON_ASCII, and >80-char W_LINE_LEN.
+    let huge_int = format!("IN;SP1;PD{},100;PU;SP0;\n", "9".repeat(5000));
+    let huge_out = run_preflight(&["-", "--format", "json"], huge_int.as_bytes());
+    assert_eq!(huge_out.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&huge_out.stderr).contains("Traceback"));
+    let huge_json = parse_json(&huge_out);
+    assert!(
+        huge_json["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["code"] == "E_COORD_OVERFLOW")
+    );
+
+    let leading_zeros = format!("IN;SP1;PD{}100,100;PU;SP0;\n", "0".repeat(5000));
+    let lz_out = run_preflight(&["-", "--format", "json"], leading_zeros.as_bytes());
+    assert_eq!(lz_out.status.code(), Some(0));
+    assert!(!String::from_utf8_lossy(&lz_out.stderr).contains("Traceback"));
+
+    let unterm_lb = b"IN;SP1;LBhello without etx\n";
+    let lb_out = run_preflight(&["-", "--format", "json"], unterm_lb);
+    assert_eq!(lb_out.status.code(), Some(2));
+    assert!(
+        parse_json(&lb_out)["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["code"] == "E_UNTERMINATED_LABEL")
+    );
+
+    let no_semi = b"IN;SP1;PA100,200PD300,400PU;SP0;\n";
+    let ns_out = run_preflight(&["-", "--strict", "--format", "json"], no_semi);
+    assert_eq!(
+        ns_out.status.code(),
+        Some(0),
+        "semicolon-free HP-GL failed: {}",
+        String::from_utf8_lossy(&ns_out.stdout)
+    );
+    assert_eq!(parse_json(&ns_out)["strokes"], 1);
+
+    let non_ascii = "IN;SP1;LB中文\x03PU;SP0;\n";
+    let na_out = run_preflight(&["-", "--format", "json"], non_ascii.as_bytes());
+    assert_eq!(na_out.status.code(), Some(2));
+    assert!(
+        parse_json(&na_out)["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["code"] == "E_NON_ASCII")
+    );
+
+    let long_line = format!(
+        "IN;SP1;PU0,0;PD{};PU;SP0;\n",
+        (1..=14)
+            .map(|i| format!("{},{}", i * 10, i * 10))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    assert!(long_line.len() > 80);
+    let ll_out = run_preflight(&["-", "--format", "json"], long_line.as_bytes());
+    assert_eq!(ll_out.status.code(), Some(0));
+    assert!(
+        parse_json(&ll_out)["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["code"] == "W_LINE_LEN")
+    );
+
     let bad_utf8 = run_preflight(&["-"], &[0xff, 0xfe]);
     assert_eq!(bad_utf8.status.code(), Some(2));
     assert!(!String::from_utf8_lossy(&bad_utf8.stderr).contains("Traceback"));
