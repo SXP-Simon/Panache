@@ -1651,6 +1651,44 @@ fn svg_preflight_verifies_panache_svg_modes_and_catches_plotter_traps() {
             .any(|e| e["code"] == "E_INVALID_COORD")
     );
 
+    // Audit regressions: 1500-deep `<g>` nesting (`E_MALFORMED_XML`), 5000-digit layer label, and `1e308` hypot overflow.
+    let deep_g = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 50 50">{}<path d="M1 1 L2 2"/>{}</svg>"#,
+        "<g>".repeat(1500),
+        "</g>".repeat(1500)
+    );
+    let deep_out = run_preflight(&["-", "--format", "json"], deep_g.as_bytes());
+    assert_eq!(deep_out.status.code(), Some(2));
+    assert!(
+        parse_json(&deep_out)["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["code"] == "E_MALFORMED_XML")
+    );
+
+    let huge_layer = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="50mm" height="50mm" viewBox="0 0 50 50"><g inkscape:groupmode="layer" inkscape:label="{}-pen" fill="none"><path d="M5 5 L15 15"/></g></svg>"#,
+        "9".repeat(5000)
+    );
+    let layer_out = run_preflight(&["-", "--format", "json"], huge_layer.as_bytes());
+    assert_eq!(layer_out.status.code(), Some(0));
+    let layer_rep = parse_json(&layer_out);
+    assert_eq!(layer_rep["stroke_count"], 1);
+    assert_eq!(layer_rep["pen_layers"][0]["number"], Value::Null);
+
+    let ovf_svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 50 50"><g fill="none"><path d="M-1e308 0 L1e308 0"/></g></svg>"#;
+    let ovf_out = run_preflight(&["-", "--format", "json"], ovf_svg);
+    assert_eq!(ovf_out.status.code(), Some(2));
+    let ovf_rep = parse_json(&ovf_out);
+    assert!(
+        ovf_rep["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["code"] == "E_INVALID_COORD")
+    );
+
     // 3. Plotter hazard traps: unconverted text, embedded raster, viewBox mismatch, implicit fill, bed bounds.
     let traps = [
         (

@@ -385,9 +385,11 @@ def _sample_arc(
 
 
 def _parse_path_d(d: str) -> list[list[tuple[float, float]]]:
-    tokens = PATH_TOKEN_RE.findall(d)
-    if len(tokens) > MAX_PATH_COMMANDS:
-        raise CoordError(f"path exceeds {MAX_PATH_COMMANDS} token safety limit")
+    tokens: list[str] = []
+    for match in PATH_TOKEN_RE.finditer(d):
+        if len(tokens) >= MAX_PATH_COMMANDS:
+            raise CoordError(f"path exceeds {MAX_PATH_COMMANDS} token safety limit")
+        tokens.append(match.group(0))
     polylines: list[list[tuple[float, float]]] = []
     cur: list[tuple[float, float]] = []
     cx = cy = sx = sy = 0.0
@@ -749,13 +751,23 @@ def analyze_svg(
                     )
                     bed_violation_reported = True
         air = math.hypot(tpts[0][0] - cursor[0], tpts[0][1] - cursor[1])
-        pen_up_mm += air
-        est_seconds += _trapezoid_seconds(air, rapid_mm_s, accel_mm_s2)
+        if not math.isfinite(air):
+            add_err("E_INVALID_COORD", "pen-up travel distance overflowed to non-finite value")
+            return
         seg_sum = 0.0
+        seg_secs = 0.0
         for a, b in zip(tpts, tpts[1:]):
             seg = math.hypot(b[0] - a[0], b[1] - a[1])
+            if not (math.isfinite(seg) and math.isfinite(seg_sum + seg)):
+                add_err("E_INVALID_COORD", "pen-down stroke length overflowed to non-finite value")
+                return
             seg_sum += seg
-            est_seconds += _trapezoid_seconds(seg, draw_mm_s, accel_mm_s2)
+            seg_secs += _trapezoid_seconds(seg, draw_mm_s, accel_mm_s2)
+        if not (math.isfinite(pen_up_mm + air) and math.isfinite(pen_down_mm + seg_sum)):
+            add_err("E_INVALID_COORD", "cumulative travel length overflowed to non-finite value")
+            return
+        pen_up_mm += air
+        est_seconds += _trapezoid_seconds(air, rapid_mm_s, accel_mm_s2) + seg_secs
         pen_down_mm += seg_sum
         stroke_count += 1
         cursor = tpts[-1]
@@ -763,12 +775,21 @@ def analyze_svg(
             cur_layer["strokes"] += 1
             cur_layer["pen_down_mm"] += seg_sum
 
+    max_depth = 256
+    depth_violation_reported = False
+
     def _walk(
         elem: ET.Element,
         parent_mat: tuple[float, float, float, float, float, float],
         parent_props: dict[str, str],
+        depth: int,
     ) -> None:
-        nonlocal cur_layer, filled_warned
+        nonlocal cur_layer, filled_warned, depth_violation_reported
+        if depth > max_depth:
+            if not depth_violation_reported:
+                add_err("E_MALFORMED_XML", f"SVG element nesting exceeds {max_depth} level safety limit")
+                depth_violation_reported = True
+            return
         tag = _local_name(elem.tag)
         if tag in SKIP_CONTAINERS:
             return
@@ -803,9 +824,16 @@ def analyze_svg(
                 else:
                     lm = LEAD_INT_RE.match(lbl)
                     if lm:
+                        digits = lm.group(1).lstrip("0")
+                        if not digits:
+                            layer_num: int | None = 0
+                        elif len(digits) <= 18:
+                            layer_num = int(digits)
+                        else:
+                            layer_num = None
                         layer_info = {
-                            "label": lbl,
-                            "number": int(lm.group(1)),
+                            "label": lbl[:120] + ("..." if len(lbl) > 120 else ""),
+                            "number": layer_num,
                             "strokes": 0,
                             "pen_down_mm": 0.0,
                         }
@@ -881,10 +909,10 @@ def analyze_svg(
             return
 
         for child in elem:
-            _walk(child, mat, props)
+            _walk(child, mat, props, depth + 1)
         cur_layer = prev_layer
 
-    _walk(root, root_mat, {})
+    _walk(root, root_mat, {}, 0)
 
     if stroke_count == 0 and not errors:
         add_warn("W_EMPTY_PLOT", "no plottable vector strokes remained after filtering non-plotting layers")
@@ -997,7 +1025,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     rendered = (
-        json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+        json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
         if args.format == "json"
         else _format_summary(report)
     )
