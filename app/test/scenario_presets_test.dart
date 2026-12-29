@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:handwriting_app/l10n/app_localizations.dart';
 import 'package:handwriting_app/models/settings.dart';
 import 'package:handwriting_app/theme/handwriting_theme.dart';
+import 'package:handwriting_app/widgets/app_notice.dart';
 import 'package:handwriting_app/widgets/settings/scenario_preset_cards.dart';
 import 'package:handwriting_app/widgets/workbench_settings.dart';
 
@@ -88,22 +89,20 @@ Widget _buildPresetsHarness({
                 availableFonts: _bundledFonts,
               );
               setState(() {});
-              ScaffoldMessenger.of(context)
-                ..hideCurrentSnackBar()
-                ..showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      l.scenarioPresetApplied(scenarioPresetTitle(l, preset)),
-                    ),
-                    action: SnackBarAction(
-                      label: l.photoWorkflowAppliedUndo,
-                      onPressed: () {
-                        settings.restoreScenarioPresetSnapshot(prev);
-                        setState(() {});
-                      },
-                    ),
-                  ),
-                );
+              AppNotice.show(
+                context,
+                l.scenarioPresetApplied(scenarioPresetTitle(l, preset)),
+                detail: l.scenarioPresetKept,
+                kind: NoticeKind.success,
+                action: (
+                  icon: Icons.undo_rounded,
+                  label: l.undo,
+                  onPressed: () {
+                    settings.restoreScenarioPresetSnapshot(prev);
+                    setState(() {});
+                  },
+                ),
+              );
             },
             onSavePreset: () {},
             onLoadPreset: () {},

@@ -24,11 +24,9 @@ Future<void> showTexPackagesGuideDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 820, maxHeight: 760),
-        child: ScaffoldMessenger(
-          child: Scaffold(
-            backgroundColor: Theme.of(context).colorScheme.surface,
-            body: _Guide(prompt),
-          ),
+        child: Scaffold(
+          backgroundColor: Theme.of(context).colorScheme.surface,
+          body: _Guide(prompt),
         ),
       ),
     ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../l10n/app_localizations.dart';
+import 'app_notice.dart';
 
 Widget mcpConnectionTile(
   BuildContext context,
@@ -15,18 +16,17 @@ Widget mcpConnectionTile(
   subtitle: Text(l.copyMcpConfig),
   trailing: const Icon(Icons.copy_outlined),
   onTap: () async {
-    final messenger = ScaffoldMessenger.of(context);
     try {
       await Clipboard.setData(ClipboardData(text: mcpConfig));
     } on PlatformException {
-      if (messenger.mounted) {
-        messenger.showSnackBar(SnackBar(content: Text(l.mcpCopyFailed)));
+      if (sheetContext.mounted) {
+        AppNotice.show(sheetContext, l.mcpCopyFailed, kind: NoticeKind.error);
       }
       return;
     }
-    if (!sheetContext.mounted) return;
+    if (!sheetContext.mounted || !context.mounted) return;
     Navigator.pop(sheetContext);
-    messenger.showSnackBar(SnackBar(content: Text(l.mcpConfigCopied)));
+    AppNotice.show(context, l.mcpConfigCopied, kind: NoticeKind.success);
   },
 );
 

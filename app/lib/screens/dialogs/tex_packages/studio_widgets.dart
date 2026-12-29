@@ -8,6 +8,7 @@ import '../../../tex_packages/tex_package.dart';
 import '../../../tex_packages/tex_package_engine.dart';
 import '../../../utils/latex.dart';
 import '../../../utils/math_segments.dart';
+import '../../../widgets/app_notice.dart';
 import 'package_display.dart';
 
 const mono = TextStyle(fontFamily: 'monospace', fontSize: 13);
@@ -18,13 +19,11 @@ Future<void> copyStudioText(
 }) async {
   await Clipboard.setData(ClipboardData(text: text));
   if (context.mounted) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(feedback ?? AppLocalizations.of(context)!.texCopied),
-        ),
-      );
+    AppNotice.show(
+      context,
+      feedback ?? AppLocalizations.of(context)!.texCopied,
+      kind: NoticeKind.success,
+    );
   }
 }
 

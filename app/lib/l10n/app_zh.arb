@@ -728,8 +728,8 @@
   "photoWorkflowTitle": "让字更像写在纸上",
   "photoWorkflowSummary": "横线对齐后，可以把字调淡一点、加点手写变化，就不会像硬贴上去的。",
   "photoWorkflowApply": "一键调自然",
-  "photoWorkflowApplied": "已帮你调好（作业笔记、浓淡 82%、边缘柔化 0.6 px、书写节奏 40%、光学字距 50%、字形变化 55%），你对齐的横线和字体都没动。",
-  "photoWorkflowAppliedUndo": "撤销",
+  "photoWorkflowApplied": "已调成自然手写",
+  "photoWorkflowKept": "横线位置和字体未变",
   "photoWorkflowRestored": "已还原刚才的排版和笔迹设置。",
   "photoWorkflowGoFonts": "换字体",
   "photoWorkflowGoLayout": "调排版",
@@ -757,7 +757,8 @@
   "scenarioGridNotesTitle": "方格工整笔记",
   "scenarioGridNotesDesc": "适合方格本抄笔记，一字一格更清秀整齐（没传底图时切方格纸）。",
   "scenarioGridNotesTags": "等宽对齐 · 方格纸 · 浓淡 90% · 节奏 20%",
-  "scenarioPresetApplied": "已切换为「{name}」预设，对齐好的横线和尺寸都没动。",
+  "scenarioPresetApplied": "已应用{name}",
   "@scenarioPresetApplied": {"placeholders": {"name": {"type": "String"}}},
+  "scenarioPresetKept": "横线和纸张尺寸未变",
   "scenarioPresetRestored": "已还原切换前的字体与预设参数。"
 }

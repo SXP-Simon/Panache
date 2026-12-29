@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
 import '../theme/handwriting_theme.dart';
 import '../theme/nouveau_ornament.dart';
+import 'app_notice.dart';
 import 'atelier_ornament.dart';
 import 'fine_preview.dart';
 import 'workbench_motion.dart';
@@ -116,7 +117,26 @@ class WorkbenchLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final content = Column(
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final scrolls = !wide && !fineFullscreen && bounds.maxHeight < 450;
+        final content = _content(context, scrolls: scrolls);
+        if (wide) return content;
+        // Keep the editor's element ancestry stable while the keyboard changes
+        // available height, otherwise EditableText is disposed mid-composition.
+        return SingleChildScrollView(
+          physics: fineFullscreen ? const NeverScrollableScrollPhysics() : null,
+          child: SizedBox(
+            height: scrolls ? 540 : bounds.maxHeight,
+            child: content,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _content(BuildContext context, {required bool scrolls}) {
+    return Column(
       children: [
         if (!fineFullscreen)
           ...workbenchTaskStatus(
@@ -148,36 +168,34 @@ class WorkbenchLayout extends StatelessWidget {
                   ),
           ),
         ),
-        if (!wide && !keyboardVisible && !fineFullscreen) ...[
-          if (mobileTab != 1)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: previewActions(context, mobile: true),
-            ),
-          const NouveauWaveDivider(height: 6),
-          mobilePaneNavigation(
-            context,
-            selected: mobileTab,
-            onSelected: onTabChanged,
-          ),
-        ],
+        if (!wide && !keyboardVisible && !fineFullscreen)
+          _mobileControls(context, scrolls: scrolls),
       ],
     );
-    return LayoutBuilder(
-      builder: (context, bounds) {
-        if (wide) return content;
-        // Keep the editor's element ancestry stable while the keyboard changes
-        // available height, otherwise EditableText is disposed mid-composition.
-        return SingleChildScrollView(
-          physics: fineFullscreen ? const NeverScrollableScrollPhysics() : null,
-          child: SizedBox(
-            height: !fineFullscreen && bounds.maxHeight < 450
-                ? 540
-                : bounds.maxHeight,
-            child: content,
+  }
+
+  Widget _mobileControls(BuildContext context, {required bool scrolls}) {
+    final controls = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (mobileTab != 1)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: previewActions(context, mobile: true),
           ),
-        );
-      },
+        const NouveauWaveDivider(height: 6),
+        mobilePaneNavigation(
+          context,
+          selected: mobileTab,
+          onSelected: onTabChanged,
+        ),
+      ],
+    );
+    // In short landscape windows these controls scroll off screen.
+    if (scrolls) return controls;
+    return CompositedTransformTarget(
+      link: AppNotice.anchorOf(context),
+      child: controls,
     );
   }
 

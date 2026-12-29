@@ -40,6 +40,7 @@ import '../services/workspace_documents.dart';
 import '../utils/text_tools.dart';
 import 'editor_preparation.dart';
 import 'live_preview_scheduler.dart';
+import '../widgets/app_notice.dart';
 import '../widgets/workbench_controls.dart';
 import '../widgets/fine_preview.dart';
 import '../widgets/workbench_editor.dart';
@@ -147,7 +148,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     preparation = EditorPreparation(
       readText: () => w.text,
       applyText: (text) => replace(text, keepPreparation: true),
-      onFailure: () => notify(l.prepareTextFailed),
+      onFailure: () => notify(l.prepareTextFailed, kind: NoticeKind.error),
     )..addListener(refreshPreparation);
     livePreview = LivePreviewScheduler(
       canSubmit: () => w.generation.available,
@@ -287,11 +288,34 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  void notify(String message) {
-    if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
-    }
+  void notify(String message, {NoticeKind kind = NoticeKind.info}) {
+    if (mounted) AppNotice.show(context, message, kind: kind);
+  }
+
+  void notifyPreset(
+    String title,
+    String detail, {
+    required String restored,
+    required VoidCallback restore,
+  }) {
+    if (!mounted) return;
+    AppNotice.show(
+      context,
+      title,
+      detail: detail,
+      kind: NoticeKind.success,
+      action: (
+        icon: Icons.undo_rounded,
+        label: l.undo,
+        onPressed: () {
+          if (!mounted) return;
+          restore();
+          settingsRevision++;
+          w.edit();
+          notify(restored, kind: NoticeKind.success);
+        },
+      ),
+    );
   }
 
   Future<void> action(
@@ -303,7 +327,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     try {
       await work();
     } catch (e) {
-      notify('${l.errorTitle}: $e');
+      notify('${l.errorTitle}: $e', kind: NoticeKind.error);
     } finally {
       if (mounted) {
         setState(() => operation = false);
@@ -328,7 +352,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     } on PlatformException {
       // Keep provider paths and platform diagnostics out of the UI.
     }
-    if (mounted) notify(l.documentReadFailed);
+    if (mounted) notify(l.documentReadFailed, kind: NoticeKind.error);
     return null;
   }
 
@@ -351,9 +375,9 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       }
     } on EngineFailure catch (error) {
       if (error.code != 'image_limit') rethrow;
-      if (mounted) notify(l.paperImageTooLarge);
+      if (mounted) notify(l.paperImageTooLarge, kind: NoticeKind.error);
     } catch (_) {
-      if (mounted) notify(l.imagePickFailed);
+      if (mounted) notify(l.imagePickFailed, kind: NoticeKind.error);
     }
   });
 
@@ -520,7 +544,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       if (mounted && w.api.usesMobilePaperLimits) {
         final message = mobileDocumentLimitMessage(l, error.code);
         if (message != null) {
-          notify(message);
+          notify(message, kind: NoticeKind.error);
           return;
         }
       }
@@ -541,7 +565,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     } on DocumentPickerException catch (error) {
       if (!mounted) return null;
       if (error.code != 'document_picker_recoverable') {
-        notify(documentPickerMessage(error));
+        notify(documentPickerMessage(error), kind: NoticeKind.error);
         return null;
       }
       final retry = await confirmDocumentImport(
@@ -555,7 +579,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     try {
       return await recoverAndroidDocument();
     } on DocumentPickerException catch (error) {
-      if (mounted) notify(documentPickerMessage(error));
+      if (mounted) notify(documentPickerMessage(error), kind: NoticeKind.error);
       return null;
     }
   }
@@ -607,7 +631,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       if (file == null || !mounted) return;
       source = await prepareIllustration(file.bytes);
     } catch (_) {
-      if (mounted) notify(l.invalidIllustration);
+      if (mounted) notify(l.invalidIllustration, kind: NoticeKind.error);
       return;
     }
     if (!mounted) return;
@@ -664,6 +688,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
                 Localizations.localeOf(context).languageCode,
                 issue,
               ),
+        kind: NoticeKind.error,
       );
       return;
     }
@@ -765,24 +790,12 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       navigationRevision++;
     }
     w.edit();
-    if (!mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(l.photoWorkflowApplied),
-          action: SnackBarAction(
-            label: l.photoWorkflowAppliedUndo,
-            onPressed: () {
-              w.settings.restorePhotoHomeworkSnapshot(previous);
-              settingsRevision++;
-              w.edit();
-              if (mounted) notify(l.photoWorkflowRestored);
-            },
-          ),
-        ),
-      );
+    notifyPreset(
+      l.photoWorkflowApplied,
+      l.photoWorkflowKept,
+      restored: l.photoWorkflowRestored,
+      restore: () => w.settings.restorePhotoHomeworkSnapshot(previous),
+    );
   }
 
   void applyScenarioPreset(ScenarioPreset preset) {
@@ -799,27 +812,15 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     );
     settingsRevision++;
     w.edit();
-    if (!mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            l.scenarioPresetApplied(scenarioPresetTitle(l, preset)),
-          ),
-          action: SnackBarAction(
-            label: l.photoWorkflowAppliedUndo,
-            onPressed: () {
-              w.settings.restoreScenarioPresetSnapshot(previous);
-              w.fontFile = previousFontFile;
-              settingsRevision++;
-              w.edit();
-              if (mounted) notify(l.scenarioPresetRestored);
-            },
-          ),
-        ),
-      );
+    notifyPreset(
+      l.scenarioPresetApplied(scenarioPresetTitle(l, preset)),
+      l.scenarioPresetKept,
+      restored: l.scenarioPresetRestored,
+      restore: () {
+        w.settings.restoreScenarioPresetSnapshot(previous);
+        w.fontFile = previousFontFile;
+      },
+    );
   }
 
   void openPaperAreaFromGuide() {
@@ -984,7 +985,9 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       );
       unawaited(
         Clipboard.setData(ClipboardData(text: prompt)).then((_) {
-          if (mounted) notify(l.unconvertedTexAiPromptCopied);
+          if (mounted) {
+            notify(l.unconvertedTexAiPromptCopied, kind: NoticeKind.success);
+          }
         }),
       );
     },
@@ -1077,12 +1080,12 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
         buffer.dispose();
       }
     } catch (_) {
-      if (mounted) notify(l.paperAreaLoadFailed);
+      if (mounted) notify(l.paperAreaLoadFailed, kind: NoticeKind.error);
       return;
     }
     if (!mounted || locked || !identical(w.background, paper)) return;
     if (size.shortestSide < 16) {
-      notify(l.paperAreaLoadFailed);
+      notify(l.paperAreaLoadFailed, kind: NoticeKind.error);
       return;
     }
     final layout = await showDialog<Map<String, String>>(
@@ -1100,24 +1103,26 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       return;
     }
     settingsRevision++;
-    if (documents.applyPaperArea(paper, layout)) notify(l.paperAreaApplied);
+    if (documents.applyPaperArea(paper, layout)) {
+      notify(l.paperAreaApplied, kind: NoticeKind.success);
+    }
   }
 
   Future<void> detectPaper() async {
     try {
       if (await documents.detectBackground() && mounted) {
         setState(() => settingsRevision++);
-        notify(l.paperIdentificationDone);
+        notify(l.paperIdentificationDone, kind: NoticeKind.success);
       }
     } on EngineFailure catch (error) {
       if (mounted) {
         notify(switch (error.code) {
           'image_limit' || 'upload_limit' => l.paperImageTooLarge,
           _ => l.paperIdentificationFailed,
-        });
+        }, kind: NoticeKind.error);
       }
     } catch (_) {
-      if (mounted) notify(l.paperIdentificationFailed);
+      if (mounted) notify(l.paperIdentificationFailed, kind: NoticeKind.error);
     }
   }
 
@@ -1208,7 +1213,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     onApplyScenarioRecommendedFontChanged: (value) =>
         setState(() => applyScenarioRecommendedFont = value),
     onSavePreset: () => action(() async {
-      if (await w.savePreset()) notify(l.saved);
+      if (await w.savePreset()) notify(l.saved, kind: NoticeKind.success);
     }),
     onLoadPreset: () {
       settingsRevision++;
@@ -1405,11 +1410,11 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     if (confirmed != true || !mounted) return;
     try {
       if (!await w.persistDraft()) {
-        if (mounted) notify(l.updateSaveFailed);
+        if (mounted) notify(l.updateSaveFailed, kind: NoticeKind.error);
         return;
       }
     } catch (_) {
-      if (mounted) notify(l.updateSaveFailed);
+      if (mounted) notify(l.updateSaveFailed, kind: NoticeKind.error);
       return;
     }
     widget.updates?.host.reload();
