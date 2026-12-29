@@ -8035,13 +8035,15 @@ mod tests {
         );
 
         // 5. Upper-to-bottom-left stem fused with leftmost dot (`焦`-64px-like):
-        //    fused upper+d1 stem precedes `[d2, d3, d4]` strictly left-to-right.
+        //    upper bar spans `[10.0, 18.5]` (`c_left = 10.0`, `cw = 10.0`) while the fused stem
+        //    sits at `x = 11.0` (`0.10 * cw`), genuinely exercising both `is_center_hook == true`
+        //    and the `is_upper_fused_left_dot == true` exemption.
         let jiao_fused = run(vec![
             mk(vec![[18.2, 18.0], [20.0, 19.8]]), // d4 (scrambled #0)
             mk(vec![[15.8, 17.8], [17.0, 19.2]]), // d3
             mk(vec![[13.6, 18.0], [14.7, 19.3]]), // d2
-            mk(vec![[11.5, 10.0], [18.5, 10.0]]), // upper bar
-            mk(vec![[15.0, 10.2], [11.0, 19.4]]), // upper stem fused into d1 at bottom-left
+            mk(vec![[10.0, 10.0], [18.5, 10.0]]), // upper bar establishing c_left = 10.0
+            mk(vec![[15.0, 10.2], [11.0, 19.4]]), // upper stem fused into d1 (left/p1.x = 11.0)
         ]);
         assert_eq!(jiao_fused.len(), 5);
         assert!(

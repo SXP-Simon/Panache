@@ -2971,7 +2971,8 @@ fn rule_0k_fire_four_dots_real_font_order() {
             let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
             let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
             let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch_h;
-            t >= 0.76 && (r - l) <= 0.09
+            let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch_h;
+            t >= 0.76 && (r - l) <= 0.09 && (b - t) <= 0.09
         };
         let dots: Vec<(usize, f64)> = sts
             .iter()
@@ -3000,6 +3001,9 @@ fn rule_0k_fire_four_dots_real_font_order() {
 
     // Use the exact 10-character page sequence so per-page Homework RNG jitter stays identical
     // to the verified corpus probe (`panache-plot --all-pages --seed 7`).
+    // Under this 10-page Homework layout, `焦`/`熟`/`烈`/`黑` (64px) and `焦`/`熟`/`黑` (80px)
+    // either split across `CharCell` (`comb_w > 1.18 * rh`) or fuse bottom dots outside the strict
+    // single-cell `3..=4` batch check; verify them via `bench_fire_dots_r8.py` instead.
     let all_chars = ['点', '热', '然', '照', '焦', '熟', '熊', '烈', '燕', '黑'];
     let check_64 = ['点', '热', '然', '照', '熊', '燕'];
     for (&ch, sts) in all_chars.iter().zip(run_chars(&all_chars, 64.0).iter()) {
@@ -3037,15 +3041,46 @@ fn rule_0k_fire_four_dots_real_font_order() {
                 sts.len()
             );
         } else if ch == '恭' || ch == '慕' {
-            // Confirm a central vertical/hook stem reaching the bottom is preserved (not classified as fire dots).
-            assert!(
-                sts.iter().any(|s| {
+            // Confirm a central vertical/hook stem reaching the bottom is preserved AND not pushed
+            // into a synthetic 3..=4 dot left-to-right `四点底` tail.
+            let hook_i = sts
+                .iter()
+                .position(|s| {
                     let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
                     let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
                     let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch_h;
                     l > 0.08 && r < 0.92 && b >= 0.92
-                }),
-                "{ch} (80px) expected ⺗ central vertical hook reaching bottom"
+                })
+                .unwrap_or_else(|| {
+                    panic!("{ch} (80px) expected ⺗ central vertical hook reaching bottom")
+                });
+            let dots: Vec<(usize, f64)> = sts
+                .iter()
+                .enumerate()
+                .filter_map(|(i, s)| {
+                    let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+                    let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+                    let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch_h;
+                    let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch_h;
+                    (t >= 0.66 && b >= 0.80 && (r - l) <= 0.30 && (0.08..=0.25).contains(&(b - t)))
+                        .then_some((i, 0.5 * (l + r)))
+                })
+                .collect();
+            let is_clean_lr_tail = (3..=4).contains(&dots.len())
+                && dots.iter().all(|&(i, _)| i > hook_i)
+                && dots.windows(2).all(|w| w[0].1 < w[1].1)
+                && sts[dots[0].0..].iter().all(|s| {
+                    let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+                    let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+                    let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch_h;
+                    let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch_h;
+                    (t >= 0.66 && b >= 0.80 && (r - l) <= 0.30 && (0.08..=0.25).contains(&(b - t)))
+                        || (t >= 0.76 && (r - l) <= 0.09 && (b - t) <= 0.09)
+                });
+            assert!(
+                !is_clean_lr_tail && hook_i < sts.len() - 1,
+                "{ch} (80px) ⺗ must not become a clean Rule 0k fire tail (hook_i={hook_i}/{}, dots={dots:?})",
+                sts.len()
             );
         } else if ch == '小' {
             let first = &sts[0];
