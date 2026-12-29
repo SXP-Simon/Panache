@@ -357,6 +357,7 @@ fn trailing_backslashes(s: &str) -> usize {
 fn has_top_level_pipe(line: &str) -> bool {
     let chars: Vec<char> = line.chars().collect();
     let struct_pairs = pair_delims(&chars, '⟦', '⟧', true);
+    let brace_pairs = pair_braces(&chars);
     let mut i = 0;
     let mut in_bt: usize = 0;
     while i < chars.len() {
@@ -379,7 +380,7 @@ fn has_top_level_pipe(line: &str) -> bool {
                 i = end + 2;
                 continue;
             }
-            if let Some(end) = match_inline_dollar(&chars, i) {
+            if let Some(end) = match_inline_dollar(&chars, &brace_pairs, i) {
                 i = end + 1;
                 continue;
             }
@@ -425,6 +426,7 @@ fn split_pipe_row(line: &str) -> Vec<String> {
     }
     let chars: Vec<char> = s.chars().collect();
     let struct_pairs = pair_delims(&chars, '⟦', '⟧', true);
+    let brace_pairs = pair_braces(&chars);
     let mut cells = Vec::new();
     let mut cur = String::new();
     let mut i = 0;
@@ -479,7 +481,7 @@ fn split_pipe_row(line: &str) -> Vec<String> {
                 i = end + 2;
                 continue;
             }
-            if let Some(end) = match_inline_dollar(&chars, i) {
+            if let Some(end) = match_inline_dollar(&chars, &brace_pairs, i) {
                 for &ch in &chars[i..=end] {
                     cur.push(ch);
                 }
@@ -609,6 +611,56 @@ fn parse_textcolor_at(chars: &[char], start: usize) -> Option<(String, String, u
     Some((color, body, end))
 }
 
+fn consume_optional_empty_braces(chars: &[char], pos: usize) -> usize {
+    if chars.get(pos) == Some(&'{') && chars.get(pos + 1) == Some(&'}') {
+        pos + 2
+    } else {
+        pos
+    }
+}
+
+fn parse_prose_tex_cmd_at(chars: &[char], start: usize, depth: usize) -> Option<(String, usize)> {
+    if chars.get(start) != Some(&'\\') {
+        return None;
+    }
+    let cmd_start = start + 1;
+    let mut cmd_end = cmd_start;
+    while cmd_end < chars.len() && chars[cmd_end].is_ascii_alphabetic() {
+        cmd_end += 1;
+    }
+    if cmd_end == cmd_start {
+        return None;
+    }
+    let cmd: String = chars[cmd_start..cmd_end].iter().collect();
+    match cmd.as_str() {
+        "textunderscore" => Some((
+            "_".to_owned(),
+            consume_optional_empty_braces(chars, cmd_end),
+        )),
+        "textbackslash" => Some((
+            "\\".to_owned(),
+            consume_optional_empty_braces(chars, cmd_end),
+        )),
+        "textasciitilde" => Some((
+            "~".to_owned(),
+            consume_optional_empty_braces(chars, cmd_end),
+        )),
+        "textasciicircum" => Some((
+            "^".to_owned(),
+            consume_optional_empty_braces(chars, cmd_end),
+        )),
+        "textbf" | "textit" | "emph" | "textrm" | "textsf" | "text" | "mbox" | "hbox" => {
+            let (body, end) = take_braced(chars, cmd_end)?;
+            Some((prepare_inline_at(&body, depth + 1), end))
+        }
+        "texttt" => {
+            let (body, end) = take_braced(chars, cmd_end)?;
+            Some((convert_tex_text(&body, depth + 1), end))
+        }
+        _ => None,
+    }
+}
+
 fn prepare_inline(line: &str) -> String {
     prepare_inline_at(line, 0)
 }
@@ -620,6 +672,7 @@ fn prepare_inline_at(line: &str, depth: usize) -> String {
     let chars: Vec<char> = line.chars().collect();
     let struct_pairs = pair_delims(&chars, '⟦', '⟧', true);
     let paren_pairs = pair_delims(&chars, '(', ')', false);
+    let brace_pairs = pair_braces(&chars);
     let mut out = String::with_capacity(line.len());
     let mut i = 0;
 
@@ -669,19 +722,21 @@ fn prepare_inline_at(line: &str, depth: usize) -> String {
             }
         }
 
-        // Escaped `\$` in prose.
-        if chars[i] == '\\' && chars.get(i + 1) == Some(&'$') {
-            out.push('$');
-            i += 2;
-            continue;
-        }
-
         // Inline `\textcolor{<color>}{<body>}` multi-pen markup.
         if chars[i] == '\\'
             && let Some((color_raw, body_raw, after)) = parse_textcolor_at(&chars, i)
         {
             let body = prepare_inline_at(&body_raw, depth + 1);
             wrap_color(&mut out, &color_raw, &body);
+            i = after;
+            continue;
+        }
+
+        // Prose LaTeX text wrappers and symbol commands (e.g. `\textbf{...}`, `\textunderscore`).
+        if chars[i] == '\\'
+            && let Some((rendered, after)) = parse_prose_tex_cmd_at(&chars, i, depth)
+        {
+            out.push_str(&rendered);
             i = after;
             continue;
         }
@@ -708,6 +763,24 @@ fn prepare_inline_at(line: &str, depth: usize) -> String {
             continue;
         }
 
+        // Preserve doubled backslashes (e.g. `\\server\share`, `| x\\ |`) so the second `\`
+        // cannot falsely escape a following `$`, `*`, or `_`.
+        if chars[i] == '\\' && chars.get(i + 1) == Some(&'\\') {
+            out.push('\\');
+            out.push('\\');
+            i += 2;
+            continue;
+        }
+
+        // Unescape LaTeX / Markdown text-mode escaped punctuation outside math and code.
+        if chars[i] == '\\'
+            && let Some(&esc @ ('$' | '_' | '%' | '&' | '#' | '{' | '}' | '*')) = chars.get(i + 1)
+        {
+            out.push(esc);
+            i += 2;
+            continue;
+        }
+
         // Inline `$$...$$` display math.
         if chars[i] == '$'
             && chars.get(i + 1) == Some(&'$')
@@ -720,7 +793,7 @@ fn prepare_inline_at(line: &str, depth: usize) -> String {
         }
 
         // Inline `$...$` math (skip currency pairs like `$5 and $10` or `$5,$10`).
-        if let Some(end) = match_inline_dollar(&chars, i) {
+        if let Some(end) = match_inline_dollar(&chars, &brace_pairs, i) {
             let inner: String = chars[i + 1..end].iter().collect();
             out.push_str(&convert_math(&inner, 0));
             i = end + 1;
@@ -733,7 +806,7 @@ fn prepare_inline_at(line: &str, depth: usize) -> String {
             && chars
                 .get(i + 2)
                 .is_some_and(|&c| c != ' ' && c != '\t' && c != '*')
-            && let Some(end) = find_emphasis_end(&chars, i + 2, 2)
+            && let Some(end) = find_emphasis_end(&chars, &brace_pairs, i + 2, 2)
         {
             let inner: String = chars[i + 2..end].iter().collect();
             out.push_str(&prepare_inline_at(&inner, depth + 1));
@@ -747,7 +820,7 @@ fn prepare_inline_at(line: &str, depth: usize) -> String {
             && chars
                 .get(i + 1)
                 .is_some_and(|&c| c != '*' && c != ' ' && c != '\t')
-            && let Some(end) = find_emphasis_end(&chars, i + 1, 1)
+            && let Some(end) = find_emphasis_end(&chars, &brace_pairs, i + 1, 1)
             && chars
                 .get(end + 1)
                 .is_none_or(|&c| !c.is_ascii_alphanumeric())
@@ -850,11 +923,21 @@ fn find_str_end(chars: &[char], start: usize, needle: &[char]) -> Option<usize> 
     None
 }
 
-fn find_single_dollar_end(chars: &[char], start: usize) -> Option<usize> {
+fn find_single_dollar_end(
+    chars: &[char],
+    brace_pairs: &[Option<usize>],
+    start: usize,
+) -> Option<usize> {
     let mut i = start;
     while i < chars.len() {
         if chars[i] == '\\' {
             i += 2;
+            continue;
+        }
+        if chars[i] == '{'
+            && let Some(end) = brace_pairs[i]
+        {
+            i = end + 1;
             continue;
         }
         if chars[i] == '$' && chars.get(i + 1) != Some(&'$') {
@@ -865,17 +948,24 @@ fn find_single_dollar_end(chars: &[char], start: usize) -> Option<usize> {
     None
 }
 
-fn match_inline_dollar(chars: &[char], dollar_idx: usize) -> Option<usize> {
+fn match_inline_dollar(
+    chars: &[char],
+    brace_pairs: &[Option<usize>],
+    dollar_idx: usize,
+) -> Option<usize> {
     if chars.get(dollar_idx) != Some(&'$') || chars.get(dollar_idx + 1) == Some(&'$') {
         return None;
     }
-    let end = find_single_dollar_end(chars, dollar_idx + 1)?;
+    let &first = chars.get(dollar_idx + 1)?;
+    if first == '$' || first.is_whitespace() {
+        return None;
+    }
+    let end = find_single_dollar_end(chars, brace_pairs, dollar_idx + 1)?;
     if end <= dollar_idx + 1 {
         return None;
     }
-    let first = chars[dollar_idx + 1];
     let last = chars[end - 1];
-    if first.is_whitespace() || last.is_whitespace() {
+    if last.is_whitespace() {
         return None;
     }
     // Skip prose currency lists like `Save $5,$10` or `$5;$10`.
@@ -885,14 +975,19 @@ fn match_inline_dollar(chars: &[char], dollar_idx: usize) -> Option<usize> {
     Some(end)
 }
 
-fn find_emphasis_end(chars: &[char], start: usize, width: usize) -> Option<usize> {
+fn find_emphasis_end(
+    chars: &[char],
+    brace_pairs: &[Option<usize>],
+    start: usize,
+    width: usize,
+) -> Option<usize> {
     let mut i = start;
     while i + width <= chars.len() {
         if chars[i] == '\\' {
             i += 2;
             continue;
         }
-        if let Some(end) = match_inline_dollar(chars, i) {
+        if let Some(end) = match_inline_dollar(chars, brace_pairs, i) {
             i = end + 1;
             continue;
         }
@@ -910,6 +1005,138 @@ fn find_emphasis_end(chars: &[char], start: usize, width: usize) -> Option<usize
         i += 1;
     }
     None
+}
+
+fn convert_tex_text(tex: &str, depth: usize) -> String {
+    if depth >= MAX_DEPTH {
+        return tex.to_owned();
+    }
+    let chars: Vec<char> = tex.chars().collect();
+    let brace_pairs = pair_braces(&chars);
+    let square_pairs = pair_delims(&chars, '[', ']', false);
+    let mut out = String::with_capacity(tex.len());
+    let mut i = 0;
+
+    while i < chars.len() {
+        let c = chars[i];
+
+        // Unwrap bare `{...}` groups in text mode.
+        if c == '{' {
+            if let Some(end) = brace_pairs[i] {
+                let inner: String = chars[i + 1..end].iter().collect();
+                out.push_str(&convert_tex_text(&inner, depth + 1));
+                i = end + 1;
+                continue;
+            }
+            out.push(c);
+            i += 1;
+            continue;
+        }
+
+        // Nested inline math `\(...\)`, `$$...$$`, `$...$` inside `\text{...}`.
+        if c == '\\'
+            && chars.get(i + 1) == Some(&'(')
+            && let Some(end) = find_str_end(&chars, i + 2, &['\\', ')'])
+        {
+            let inner: String = chars[i + 2..end].iter().collect();
+            out.push_str(&convert_math(inner.trim(), depth + 1));
+            i = end + 2;
+            continue;
+        }
+        if c == '$'
+            && chars.get(i + 1) == Some(&'$')
+            && let Some(end) = find_str_end(&chars, i + 2, &['$', '$'])
+        {
+            let inner: String = chars[i + 2..end].iter().collect();
+            out.push_str(&convert_math(inner.trim(), depth + 1));
+            i = end + 2;
+            continue;
+        }
+        if let Some(end) = match_inline_dollar(&chars, &brace_pairs, i) {
+            let inner: String = chars[i + 1..end].iter().collect();
+            out.push_str(&convert_math(&inner, depth + 1));
+            i = end + 1;
+            continue;
+        }
+
+        if c == '\\' {
+            let Some(&next_ch) = chars.get(i + 1) else {
+                out.push('\\');
+                i += 1;
+                continue;
+            };
+            if !next_ch.is_ascii_alphabetic() {
+                match next_ch {
+                    ',' | ';' | ':' | ' ' => out.push(' '),
+                    '!' => {}
+                    '{' | '}' | '%' | '$' | '_' | '&' | '#' | '*' => out.push(next_ch),
+                    _ => {
+                        out.push('\\');
+                        out.push(next_ch);
+                    }
+                }
+                i += 2;
+                continue;
+            }
+            let cmd_start = i + 1;
+            let mut cmd_end = cmd_start;
+            while cmd_end < chars.len() && chars[cmd_end].is_ascii_alphabetic() {
+                cmd_end += 1;
+            }
+            let cmd: String = chars[cmd_start..cmd_end].iter().collect();
+            i = cmd_end;
+            match cmd.as_str() {
+                "textcolor" => {
+                    let (color_raw, mid) =
+                        take_math_arg(&chars, &brace_pairs, &square_pairs, i, depth + 1);
+                    let (body_raw, after) =
+                        take_math_arg(&chars, &brace_pairs, &square_pairs, mid, depth + 1);
+                    let inner = convert_tex_text(&body_raw, depth + 1);
+                    wrap_color(&mut out, &color_raw, &inner);
+                    i = after;
+                }
+                "text" | "textrm" | "textbf" | "textit" | "textsf" | "texttt" | "emph" | "mbox"
+                | "hbox" => {
+                    let (body_raw, after) =
+                        take_math_arg(&chars, &brace_pairs, &square_pairs, i, depth + 1);
+                    out.push_str(&convert_tex_text(&body_raw, depth + 1));
+                    i = after;
+                }
+                "mathrm" | "mathbf" | "mathit" | "operatorname" | "mathsf" | "mathtt" => {
+                    let (body_raw, after) =
+                        take_math_arg(&chars, &brace_pairs, &square_pairs, i, depth + 1);
+                    out.push_str(&convert_math(&body_raw, depth + 1));
+                    i = after;
+                }
+                "textunderscore" => {
+                    out.push('_');
+                    i = consume_optional_empty_braces(&chars, i);
+                }
+                "textbackslash" | "backslash" => {
+                    out.push('\\');
+                    i = consume_optional_empty_braces(&chars, i);
+                }
+                "textasciitilde" => {
+                    out.push('~');
+                    i = consume_optional_empty_braces(&chars, i);
+                }
+                "textasciicircum" => {
+                    out.push('^');
+                    i = consume_optional_empty_braces(&chars, i);
+                }
+                _ => {
+                    out.push('\\');
+                    out.push_str(&cmd);
+                }
+            }
+            continue;
+        }
+
+        out.push(c);
+        i += 1;
+    }
+
+    out
 }
 
 fn convert_math(tex: &str, depth: usize) -> String {
@@ -1137,15 +1364,29 @@ fn convert_math(tex: &str, depth: usize) -> String {
             }
             if matches!(
                 cmd.as_str(),
-                "text" | "mathrm" | "mathbf" | "mathit" | "operatorname" | "mathsf" | "mathtt"
+                "text"
+                    | "textrm"
+                    | "textbf"
+                    | "textit"
+                    | "textsf"
+                    | "texttt"
+                    | "emph"
+                    | "mbox"
+                    | "hbox"
             ) {
                 let (body_raw, after) =
                     take_math_arg(&chars, &brace_pairs, &square_pairs, i, depth + 1);
-                if cmd == "text" {
-                    out.push_str(&body_raw);
-                } else {
-                    out.push_str(&convert_math(&body_raw, depth + 1));
-                }
+                out.push_str(&convert_tex_text(&body_raw, depth + 1));
+                i = after;
+                continue;
+            }
+            if matches!(
+                cmd.as_str(),
+                "mathrm" | "mathbf" | "mathit" | "operatorname" | "mathsf" | "mathtt"
+            ) {
+                let (body_raw, after) =
+                    take_math_arg(&chars, &brace_pairs, &square_pairs, i, depth + 1);
+                out.push_str(&convert_math(&body_raw, depth + 1));
                 i = after;
                 continue;
             }
@@ -1216,6 +1457,26 @@ fn convert_math(tex: &str, depth: usize) -> String {
             }
             if cmd == "backslash" {
                 out.push('\\');
+                continue;
+            }
+            if cmd == "textunderscore" {
+                out.push('_');
+                i = consume_optional_empty_braces(&chars, i);
+                continue;
+            }
+            if cmd == "textbackslash" {
+                out.push('\\');
+                i = consume_optional_empty_braces(&chars, i);
+                continue;
+            }
+            if cmd == "textasciitilde" {
+                out.push('~');
+                i = consume_optional_empty_braces(&chars, i);
+                continue;
+            }
+            if cmd == "textasciicircum" {
+                out.push('^');
+                i = consume_optional_empty_braces(&chars, i);
                 continue;
             }
 
@@ -1319,15 +1580,24 @@ fn split_env_rows(body: &str) -> Vec<String> {
     let mut depth = 0usize;
     let mut i = 0;
     while i < chars.len() {
-        if chars[i] == '{' {
-            depth += 1;
-        } else if chars[i] == '}' {
-            depth = depth.saturating_sub(1);
-        } else if depth == 0 && chars[i] == '\\' && chars.get(i + 1) == Some(&'\\') {
+        if depth == 0 && chars[i] == '\\' && chars.get(i + 1) == Some(&'\\') {
             rows.push(cur.trim().to_owned());
             cur.clear();
             i += 2;
             continue;
+        }
+        if chars[i] == '\\'
+            && let Some(&next) = chars.get(i + 1)
+        {
+            cur.push('\\');
+            cur.push(next);
+            i += 2;
+            continue;
+        }
+        if chars[i] == '{' {
+            depth += 1;
+        } else if chars[i] == '}' {
+            depth = depth.saturating_sub(1);
         }
         cur.push(chars[i]);
         i += 1;
@@ -1346,8 +1616,11 @@ fn split_env_cells(row: &str) -> Vec<String> {
     let mut depth = 0usize;
     let mut i = 0;
     while i < chars.len() {
-        if chars[i] == '\\' && chars.get(i + 1) == Some(&'&') {
-            cur.push_str("\\&");
+        if chars[i] == '\\'
+            && let Some(&next) = chars.get(i + 1)
+        {
+            cur.push('\\');
+            cur.push(next);
             i += 2;
             continue;
         }
@@ -1383,6 +1656,14 @@ fn is_unary_math_cmd(cmd: &str) -> bool {
             | "mathscr"
             | "mathfrak"
             | "text"
+            | "textrm"
+            | "textbf"
+            | "textit"
+            | "textsf"
+            | "texttt"
+            | "emph"
+            | "mbox"
+            | "hbox"
             | "mathrm"
             | "mathbf"
             | "mathit"
@@ -1922,5 +2203,72 @@ $E = mc^2$"#;
             2,
             "multi_out={multi_out}"
         );
+    }
+
+    #[test]
+    fn text_mode_latex_escapes_and_text_boxes() {
+        // Prose escaped punctuation and doubled backslashes.
+        assert_eq!(
+            prepare(r"PEN\_3, 98.5\%, CAD \& CAM, \#1, \$5, \{a, b\}, 2 \* 3, *a \* b*"),
+            "PEN_3, 98.5%, CAD & CAM, #1, $5, {a, b}, 2 * 3, a * b"
+        );
+        assert_eq!(prepare(r"\\$x^2$"), r"\\x^{2}");
+        assert_eq!(prepare(r"\\*bold*"), r"\\bold");
+        assert_eq!(prepare(r"C:\text\foo"), r"C:\text\foo");
+        assert_eq!(prepare(r"`PEN\_3`"), r"`PEN\_3`");
+        assert_eq!(prepare("```\nPEN\\_3\n```"), "```\nPEN\\_3\n```");
+
+        // Prose \textcolor + text wrappers + symbol commands.
+        let (col_clean, col_spans) = prepare_with_colors(r"\textcolor{blue}{蓝色图层：PEN\_3}");
+        assert_eq!(col_clean, "蓝色图层：PEN_3");
+        assert_eq!(col_spans.len(), 1);
+        assert_eq!(col_spans[0].rgb, [29, 95, 167]);
+        assert_eq!(
+            prepare(
+                r"\textbf{重点} \textit{斜} \emph{强} \textrm{正} \textsf{无} \text{本} \mbox{盒} \hbox{H}"
+            ),
+            "重点 斜 强 正 无 本 盒 H"
+        );
+        assert_eq!(prepare(r"\texttt{a\_b * c}"), "a_b * c");
+        assert_eq!(
+            prepare(r"\textunderscore{} \textbackslash{} \textasciitilde{} \textasciicircum{}"),
+            "_ \\ ~ ^"
+        );
+        assert_eq!(
+            prepare(r"\textunderscore x \textbackslash y \textasciitilde z \textasciicircum w"),
+            "_ x \\ y ~ z ^ w"
+        );
+
+        // GFM table cells with escaped punctuation and braces.
+        let tbl = "| Layer | Ratio |\n|---|---|\n| PEN\\_1 | 98.5\\% \\{1, 2\\} |\n";
+        assert_eq!(
+            prepare(tbl),
+            "⟦ ── ; | Layer | Ratio | ; ── ; | PEN_1 | 98.5% {1, 2} | ; ── ⟧\n"
+        );
+
+        // Math \text* / \mbox boxes, nested math, unclosed $, symbol commands, and escaped braces in cases.
+        assert_eq!(
+            prepare(r"$\text{PEN\_3: 98.5\%} + x_{\text{max\_1}}$"),
+            "PEN_3: 98.5% + x_{max_1}"
+        );
+        assert_eq!(prepare(r"$\text{当 $x^2 > 0$ 时}$"), "当 x^{2} > 0 时");
+        assert_eq!(prepare(r"$\text{cost $5}$"), "cost $5");
+        assert_eq!(prepare(r"$\textbf{F} = m\textbf{a}$"), "F = ma");
+        assert_eq!(
+            prepare(
+                r"$\text{a \textunderscore{} b \textbackslash{} c \textasciitilde{} \textasciicircum{}}$"
+            ),
+            "a _ b \\ c ~ ^"
+        );
+        assert_eq!(
+            prepare(r"$a \textunderscore b + \textbackslash + \textasciitilde + \textasciicircum$"),
+            "a _ b + \\ + ~ + ^"
+        );
+        assert_eq!(
+            prepare(r"$\begin{cases} \{a & \text{if } x > 0 \\ b & \text{otherwise} \end{cases}$"),
+            r#"⟦ cases: "{a"  "if  x > 0" ; b  otherwise ⟧"#
+        );
+        let deep_bf = format!("{}ok{}", "\\textbf{".repeat(120), "}".repeat(120));
+        assert!(prepare(&deep_bf).contains("ok"));
     }
 }

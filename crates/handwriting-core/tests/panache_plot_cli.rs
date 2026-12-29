@@ -4044,3 +4044,105 @@ fn dxf_r12_export_layers_guides_subdivision_stroke_range_and_guards() {
     assert!(align_layers.contains(&"0_GUIDE".to_owned()));
     assert!(align_polys >= 20);
 }
+
+#[test]
+fn text_mode_latex_escapes_match_unescaped_stroke_count_and_compile_tikz() {
+    let font = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let run_json = |input: &str, extra_args: &[&str]| -> serde_json::Value {
+        let mut cmd = Command::new(BIN);
+        cmd.args([
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "json",
+            "--paper",
+            "a5",
+            "--seed",
+            "7",
+        ])
+        .args(extra_args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let total_strokes = |v: &serde_json::Value| -> usize {
+        v["pages"][0]["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["strokes"].as_array().unwrap().len())
+            .sum()
+    };
+
+    // Escaped prose + wrappers + math `\text` must match clean `--raw` output identically.
+    let esc_j = run_json(
+        "正文：\\textbf{重点} PEN\\_3 98.5\\% CAD \\& CAM \\#1 \\{a, b\\}\n数学：$x_{\\text{max\\_1}}$\n",
+        &[],
+    );
+    let raw_j = run_json(
+        "正文：重点 PEN_3 98.5% CAD & CAM #1 {a, b}\n数学：x_{max_1}\n",
+        &["--raw"],
+    );
+    assert_eq!(total_strokes(&esc_j), total_strokes(&raw_j));
+    assert_eq!(
+        esc_j["pages"][0]["stats"]["pen_down_mm"],
+        raw_j["pages"][0]["stats"]["pen_down_mm"]
+    );
+
+    // Compiled tikzpicture with escaped `{PEN\_3 (98\%)}` emits native vector diagram strokes,
+    // whereas bare unescaped `{PEN_3}` is rejected to raw TeX fallback (0 native strokes).
+    let escaped_tikz = concat!(
+        "$$\n",
+        "\\begin{tikzpicture}[scale=1.5]\n",
+        "\\node (a) at (0,0) {$q_0$};\n",
+        "\\node (b) at (2.4,0) {PEN\\_3 (98\\%)};\n",
+        "\\draw[->] (a) edge node[above] {ok} (b);\n",
+        "\\end{tikzpicture}\n",
+        "$$\n",
+    );
+    let bare_tikz = concat!(
+        "$$\n",
+        "\\begin{tikzpicture}[scale=1.5]\n",
+        "\\node (a) at (0,0) {$q_0$};\n",
+        "\\node (b) at (2.4,0) {PEN_3};\n",
+        "\\draw[->] (a) edge node[above] {ok} (b);\n",
+        "\\end{tikzpicture}\n",
+        "$$\n",
+    );
+    let esc_tikz_j = run_json(escaped_tikz, &[]);
+    let bare_tikz_j = run_json(bare_tikz, &[]);
+    let esc_native = esc_tikz_j["pages"][0]["stats"]["native_strokes"]
+        .as_u64()
+        .unwrap();
+    let bare_native = bare_tikz_j["pages"][0]["stats"]["native_strokes"]
+        .as_u64()
+        .unwrap();
+    assert!(
+        esc_native >= 2,
+        "expected compiled tikzpicture native strokes >= 2, got {esc_native}"
+    );
+    assert_eq!(
+        bare_native, 0,
+        "expected bare unescaped PEN_3 tikzpicture to fall back with 0 native strokes, got {bare_native}"
+    );
+    assert!(
+        bare_tikz_j["pages"][0]["blocks"].as_array().unwrap().len()
+            > esc_tikz_j["pages"][0]["blocks"].as_array().unwrap().len(),
+        "raw TeX fallback should produce more text blocks than compiled diagram"
+    );
+}

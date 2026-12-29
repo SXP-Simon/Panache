@@ -1117,17 +1117,33 @@ fn read_picture_node(
     Some(())
 }
 
+fn is_valid_plain_tikz_text(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => {
+                if !matches!(
+                    chars.get(i + 1),
+                    Some('_' | '%' | '&' | '#' | '$' | '{' | '}')
+                ) {
+                    return false;
+                }
+                i += 2;
+            }
+            '$' | '&' | '%' | '#' | '_' | '^' | '{' | '}' | '~' => return false,
+            _ => i += 1,
+        }
+    }
+    true
+}
+
 fn node_text(source: &str) -> Option<String> {
     let text = source.trim();
     if let Some(inner) = strip_single_dollar_math(text) {
         return Some(inner.to_owned());
     }
-    if text.chars().any(|c| {
-        matches!(
-            c,
-            '\\' | '$' | '&' | '%' | '#' | '_' | '^' | '{' | '}' | '~'
-        )
-    }) {
+    if !is_valid_plain_tikz_text(text) {
         return None;
     }
     Some(if text.is_empty() {
@@ -1827,6 +1843,17 @@ C \rar["k", dashed] & D
         let huge_label = "x".repeat(MAX_BLOCK_BYTES);
         assert!(compile_env("tikzcd", "A \\rar & B", &|_| huge_label.clone()).is_none());
         // Deeply nested unclosed delimiters terminate quickly without stack overflow.
+        // Audit Low-5: unclosed delimiters (also verify Round 13 escaped punctuation in node_text).
+        assert!(
+            compile_env(
+                "tikzpicture",
+                r"\node (a) at (0,0) {PEN\_3 (98\%)};",
+                &id_formula
+            )
+            .is_some_and(|out| out.contains(r"\\text{PEN\\_3 (98\\%)}"))
+        );
+        assert!(compile_env("tikzpicture", r"\node (a) at (0,0) {PEN_3};", &id_formula).is_none());
+        assert!(compile_env("tikzpicture", r"\node (a) at (0,0) {\alpha};", &id_formula).is_none());
         let t0 = std::time::Instant::now();
         let unclosed_braces = "{".repeat(20_000);
         let unclosed_brackets = "[".repeat(20_000);
