@@ -281,6 +281,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --dot-dwell-ms <u16>               短点额外驻留 ms（0..=2000，默认 0）
   --dot-dab                          开放极短点画展开为 7 顶点微旋滚珠润墨轨迹（五格式通用）
   --pause-on-color                   G-code 多色分组并插入 M0 换笔暂停
+  --no-pause-on-color                关闭 G-code 换笔暂停（覆盖预设默认的 --pause-on-color，恢复单笔连续输出）
   --bed-mm <W,H>                     机床行程前检上限 mm（如 210,297）
   --velocity-cm-s <u8>               HP-GL 笔速 VS 参数（1..=120 cm/s）
   --hpgl-force <u8>                  HP-GL 笔压 FS 参数（1..=8）
@@ -400,6 +401,10 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
             "--dot-dab" => cli.dot_dab = true,
             "--pause-on-color" => {
                 cli.pause_on_color = true;
+                cli.pause_on_color_set = true;
+            }
+            "--no-pause-on-color" => {
+                cli.pause_on_color = false;
                 cli.pause_on_color_set = true;
             }
             "--no-corner-slowdown" => cli.no_corner_slowdown = true,
@@ -742,6 +747,11 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
     if cli.list_profiles {
         if cli.format_set && cli.format != OutputFormat::Json {
             return Err("--list-profiles 仅支持默认表格输出或 --format json".to_owned());
+        }
+        if let Some(raw) = &cli.profile {
+            profiles::resolve_profile(raw).ok_or_else(|| {
+                format!("未知机型预设: {raw}（运行 panache-plot --list-profiles 查看可选机型）")
+            })?;
         }
         return Ok(cli);
     }

@@ -3220,6 +3220,18 @@ fn list_profiles_and_profile_defaults_with_explicit_flag_overrides() {
         .unwrap();
     assert_eq!(bad_list.status.code(), Some(2));
 
+    let bad_list_profile = Command::new(BIN)
+        .args(["--list-profiles", "--profile", "unknown-bot"])
+        .output()
+        .unwrap();
+    assert_eq!(bad_list_profile.status.code(), Some(2));
+
+    let bad_list_unknown = Command::new(BIN)
+        .args(["--list-profiles", "--unknown"])
+        .output()
+        .unwrap();
+    assert_eq!(bad_list_unknown.status.code(), Some(2));
+
     let bad_profile = Command::new(BIN)
         .args(["--calibration", "--profile", "unknown-bot"])
         .output()
@@ -3251,6 +3263,26 @@ fn list_profiles_and_profile_defaults_with_explicit_flag_overrides() {
     let marlin = run_ok(&["--calibration", "--profile", "corexy-marlin"]);
     assert!(marlin.contains("M280 P0 S45") && marlin.contains("M280 P0 S110"));
     assert!(marlin.contains("M73 P"));
+
+    let marlin_no_prog = run_ok(&[
+        "--calibration",
+        "--profile",
+        "corexy-marlin",
+        "--gcode-progress",
+        "off",
+    ]);
+    assert!(marlin_no_prog.contains("M280 P0 S45") && !marlin_no_prog.contains("M73 P"));
+
+    let eleks_z = run_ok(&[
+        "--calibration",
+        "--profile",
+        "eleksdraw-servo",
+        "--pen-up",
+        "50",
+        "--lift",
+        "z",
+    ]);
+    assert!(eleks_z.contains("G0 Z50") && !eleks_z.contains("M3 S"));
 
     let klipper = run_ok(&["--calibration", "--profile", "klipper-pen"]);
     assert!(klipper.contains("SET_SERVO SERVO=pen ANGLE=35"));
@@ -3287,6 +3319,64 @@ fn list_profiles_and_profile_defaults_with_explicit_flag_overrides() {
         assert!(gcode.contains("M3 S90"));
     }
 
+    // `--no-pause-on-color` disables profile's default M0 pen-swap pauses regardless of order.
+    let font = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let run_stdin = |args: &[&str], input: &str| -> String {
+        let mut child = Command::new(BIN)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "args={args:?} stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let multi = "黑\\textcolor{red}{红}\n";
+    let with_pause = run_stdin(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--profile",
+            "eleksdraw-servo",
+        ],
+        multi,
+    );
+    assert!(with_pause.contains("\nM0\n") || with_pause.contains("M0 "));
+    let no_pause_pre = run_stdin(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--no-pause-on-color",
+            "--profile",
+            "eleksdraw-servo",
+        ],
+        multi,
+    );
+    let no_pause_post = run_stdin(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--profile",
+            "eleksdraw-servo",
+            "--no-pause-on-color",
+        ],
+        multi,
+    );
+    assert_eq!(no_pause_pre, no_pause_post);
+    assert!(!no_pause_pre.contains("\nM0\n") && !no_pause_pre.contains("M0 "));
+
     // `--inspect` includes canonical `profile` only when `--profile` is active.
     let inspect_with: Value = serde_json::from_str(&run_ok(&[
         "--calibration",
@@ -3304,7 +3394,12 @@ fn list_profiles_and_profile_defaults_with_explicit_flag_overrides() {
     // `--out-dir` manifest records `profile` when active and omits it otherwise.
     let tmp_dir =
         std::env::temp_dir().join(format!("panache-plot-profile-test-{}", std::process::id()));
+    let tmp_dir_plain = std::env::temp_dir().join(format!(
+        "panache-plot-profile-plain-test-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&tmp_dir);
+    let _ = std::fs::remove_dir_all(&tmp_dir_plain);
     let _ = run_ok(&[
         "--calibration",
         "--profile",
@@ -3315,5 +3410,17 @@ fn list_profiles_and_profile_defaults_with_explicit_flag_overrides() {
     let manifest: Value =
         serde_json::from_slice(&std::fs::read(tmp_dir.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest["profile"], "eleksdraw-servo");
+    let _ = run_ok(&[
+        "--calibration",
+        "--format",
+        "gcode",
+        "--out-dir",
+        tmp_dir_plain.to_str().unwrap(),
+    ]);
+    let manifest_plain: Value =
+        serde_json::from_slice(&std::fs::read(tmp_dir_plain.join("manifest.json")).unwrap())
+            .unwrap();
+    assert!(manifest_plain.get("profile").is_none());
     let _ = std::fs::remove_dir_all(&tmp_dir);
+    let _ = std::fs::remove_dir_all(&tmp_dir_plain);
 }

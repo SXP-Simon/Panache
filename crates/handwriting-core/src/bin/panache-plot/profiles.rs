@@ -334,11 +334,13 @@ pub(crate) fn apply_profile(cli: &mut Cli, profile: &'static MachineProfile) {
                         if !cli.servo_dialect_set {
                             cli.servo_dialect = dialect;
                         }
-                        if cli.pen_up.is_none() {
-                            cli.pen_up = Some(pen_up_pwm);
-                        }
-                        if cli.pen_down.is_none() {
-                            cli.pen_down = Some(pen_down_pwm);
+                        if !cli.servo_dialect_set || cli.servo_dialect == dialect {
+                            if cli.pen_up.is_none() {
+                                cli.pen_up = Some(pen_up_pwm);
+                            }
+                            if cli.pen_down.is_none() {
+                                cli.pen_down = Some(pen_down_pwm);
+                            }
                         }
                         if cli.servo_dwell_ms.is_none() {
                             cli.servo_dwell_ms = Some(dwell_ms);
@@ -607,6 +609,47 @@ mod tests {
         .unwrap();
         assert_eq!(frame_override.format, OutputFormat::FrameGcode);
         assert_eq!(frame_override.gcode_progress, GcodeProgress::Off);
+
+        let no_pause_before = parse_args(
+            [
+                "--calibration",
+                "--no-pause-on-color",
+                "--profile",
+                "eleksdraw-servo",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        )
+        .unwrap();
+        let no_pause_after = parse_args(
+            [
+                "--calibration",
+                "--profile",
+                "eleksdraw-servo",
+                "--no-pause-on-color",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        )
+        .unwrap();
+        assert!(!no_pause_before.pause_on_color);
+        assert!(!no_pause_after.pause_on_color);
+
+        let dialect_override = parse_args(
+            [
+                "--calibration",
+                "--profile",
+                "corexy-marlin",
+                "--servo-dialect",
+                "grblhal-m68",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        )
+        .unwrap();
+        assert_eq!(dialect_override.servo_dialect, ServoDialect::GrblHalM68);
+        assert!(dialect_override.pen_up.is_none());
+        assert!(dialect_override.pen_down.is_none());
     }
 
     #[test]
