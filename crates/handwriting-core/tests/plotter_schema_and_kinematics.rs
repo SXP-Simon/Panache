@@ -704,3 +704,265 @@ fn exported_plotter_json_matches_schema_and_drives_python_kinematics_kit() {
         "unexpected fivebar failure message: {fb_bad_err}"
     );
 }
+
+#[test]
+fn gcode_preflight_verifies_profiles_and_catches_firmware_hazards() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let script = repo_root.join("examples/plotter/plotter_gcode_preflight.py");
+    assert!(script.is_file(), "missing {}", script.display());
+    let font = repo_root.join("assets/font_assets/霞鹜文楷.ttf");
+    let bin = env!("CARGO_BIN_EXE_panache-plot");
+
+    let run_plot = |args: &[&str], input: Option<&str>| -> Vec<u8> {
+        let mut cmd = Command::new(bin);
+        cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+        if input.is_some() {
+            cmd.stdin(Stdio::piped());
+        } else {
+            cmd.stdin(Stdio::null());
+        }
+        let mut child = cmd.spawn().unwrap();
+        if let Some(text) = input {
+            child
+                .stdin
+                .as_mut()
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        }
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "panache-plot failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+
+    let run_preflight = |args: &[&str], gcode: &[u8]| -> std::process::Output {
+        let mut child = Command::new("python3")
+            .arg(&script)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.as_mut().unwrap().write_all(gcode).unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    let parse_json = |out: &std::process::Output| -> Value {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !stderr.contains("Traceback"),
+            "unexpected Python traceback: {stderr}"
+        );
+        serde_json::from_slice(&out.stdout).expect("valid preflight JSON")
+    };
+
+    // 1. All 5 real machine profiles pass with identical calibration geometry.
+    for (profile, expect_dialect, expect_lift) in [
+        ("writerstudio-z", "grbl-1.1", "z_axis"),
+        ("eleksdraw-servo", "grbl-1.1", "servo:grbl_m3"),
+        ("idraw-grbl", "grbl-1.1", "servo:grbl_m3"),
+        ("corexy-marlin", "marlin", "servo:marlin_m280"),
+        ("klipper-pen", "klipper", "servo:klipper_set_servo"),
+    ] {
+        let gc = run_plot(&["--calibration", "--profile", profile], None);
+        let out = run_preflight(&["-", "--bed-mm", "220,297", "--format", "json"], &gc);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{profile} failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let r = parse_json(&out);
+        assert_eq!(r["ok"], true);
+        assert_eq!(r["dialect"], expect_dialect);
+        assert_eq!(r["lift_mode"], expect_lift);
+        assert_eq!(r["strokes"], 102);
+        assert_eq!(r["pen_lifts"], 102);
+        assert_eq!(r["final_pen_state"], "up");
+        assert!((r["pen_down_mm"].as_f64().unwrap() - 1310.73).abs() < 0.2);
+    }
+
+    // 2. Reversed servo linkage (`pen_up=110 > pen_down=45`) and grblHAL M68 dialect.
+    let rev_gc = run_plot(
+        &[
+            "--calibration",
+            "-f",
+            "gcode",
+            "--lift",
+            "servo",
+            "--pen-up",
+            "110",
+            "--pen-down",
+            "45",
+        ],
+        None,
+    );
+    let rev_out = run_preflight(&["-", "--dialect", "grbl-1.1", "--format", "json"], &rev_gc);
+    assert_eq!(rev_out.status.code(), Some(0));
+    let rev_json = parse_json(&rev_out);
+    assert_eq!(rev_json["strokes"], 102);
+    assert_eq!(rev_json["final_pen_state"], "up");
+
+    let hal_gc = run_plot(
+        &[
+            "--calibration",
+            "-f",
+            "gcode",
+            "--lift",
+            "servo",
+            "--servo-dialect",
+            "grblhal-m68",
+            "--pen-up",
+            "20",
+            "--pen-down",
+            "80",
+        ],
+        None,
+    );
+    let hal_ok = run_preflight(&["-", "--dialect", "grblhal", "--format", "json"], &hal_gc);
+    assert_eq!(hal_ok.status.code(), Some(0));
+    assert_eq!(parse_json(&hal_ok)["lift_mode"], "servo:grblhal_m68");
+    let hal_bad = run_preflight(&["-", "--dialect", "marlin", "--format", "json"], &hal_gc);
+    assert_eq!(hal_bad.status.code(), Some(2));
+    assert!(
+        parse_json(&hal_bad)["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["code"] == "E_DIALECT_INCOMPAT")
+    );
+
+    // 3. `corexy-marlin` M280/M73 must fail under `--dialect grbl-1.1`.
+    let marlin_gc = run_plot(&["--calibration", "--profile", "corexy-marlin"], None);
+    let marlin_on_grbl = run_preflight(
+        &["-", "--dialect", "grbl-1.1", "--format", "json"],
+        &marlin_gc,
+    );
+    assert_eq!(marlin_on_grbl.status.code(), Some(2));
+    let mog = parse_json(&marlin_on_grbl);
+    assert_eq!(mog["ok"], false);
+    assert!(
+        mog["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["code"] == "E_DIALECT_INCOMPAT")
+    );
+
+    // 4. Multi-color manuscript with `--pause-on-color` counts pen swaps & matches `--inspect`.
+    let text = "黑\\textcolor{red}{红}\n";
+    let inspect_bytes = run_plot(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--profile",
+            "writerstudio-z",
+            "--seed",
+            "7",
+            "--inspect",
+        ],
+        Some(text),
+    );
+    let inspect_json: Value = serde_json::from_slice(&inspect_bytes).unwrap();
+    let expected_strokes = inspect_json["totals"]["strokes"].as_u64().unwrap();
+    let multi_gc = run_plot(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--profile",
+            "writerstudio-z",
+            "--seed",
+            "7",
+        ],
+        Some(text),
+    );
+    let multi_out = run_preflight(&["-", "--format", "json"], &multi_gc);
+    assert_eq!(multi_out.status.code(), Some(0));
+    let multi_json = parse_json(&multi_out);
+    assert_eq!(multi_json["strokes"].as_u64().unwrap(), expected_strokes);
+    assert!(multi_json["pen_swaps"].as_u64().unwrap() >= 1);
+
+    // 5. Synthetic firmware hazards (all exit 2, zero traceback).
+    let long_line = format!("G1 X10 Y10 F1200 {}\n", "X10 ".repeat(22));
+    let cases: &[(&[&str], &str, &str)] = &[
+        (
+            &["-", "--format", "json"],
+            "G21\nG90\nG0 Z0\nG0 X20 Y20\nG0 Z3\nM2\n",
+            "E_DRAG_RAPID",
+        ),
+        (
+            &["-", "--format", "json"],
+            "G21\nG90\nG0 Z3\nG0 X10 Y10\nG1 Z0\nG1 X20 Y10\nG0 Z3\nM2\n",
+            "E_NO_FEEDRATE",
+        ),
+        (
+            &["-", "--format", "json"],
+            "G20\nG90\nG0 Z3\nM2\n",
+            "E_NON_METRIC",
+        ),
+        (
+            &["-", "--bed-mm", "100,100", "--format", "json"],
+            "G21\nG90\nG0 Z3\nG0 X120 Y10\nM2\n",
+            "E_BED_BOUNDS",
+        ),
+        (
+            &["-", "--format", "json"],
+            "G21\nG90\nG0 Z3\nG1 Z0 F600\nG1 X10 Y10 F1200\nM2\n",
+            "E_END_PEN_DOWN",
+        ),
+        (
+            &["-", "--format", "json"],
+            "G21\nG90\nG0 XNaN Y0\nM2\n",
+            "E_BAD_NUMBER",
+        ),
+        (
+            &["-", "--format", "json"],
+            "G21\nG90\nG4 P-1\nM2\n",
+            "E_BAD_NUMBER",
+        ),
+        (
+            &["-", "--dialect", "grbl-1.1", "--format", "json"],
+            "G21\nG90\nM73P50R2\nM2\n",
+            "E_DIALECT_INCOMPAT",
+        ),
+        (
+            &["-", "--dialect", "grbl-1.1", "--format", "json"],
+            &long_line,
+            "E_DIALECT_INCOMPAT",
+        ),
+    ];
+    for (args, sample, expected_code) in cases {
+        let out = run_preflight(args, sample.as_bytes());
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "case {expected_code} expected exit 2, got {:?}: stdout={} stderr={}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let parsed = parse_json(&out);
+        assert!(
+            parsed["errors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["code"] == *expected_code),
+            "case {expected_code} missing error code in {parsed}"
+        );
+    }
+
+    // 6. `--strict` promotes warnings (unlifted rapid) to exit 2.
+    let warn_gc = b"G21\nG90\nG0 X10 Y10\nM2\n";
+    let ok_warn = run_preflight(&["-", "--format", "json"], warn_gc);
+    assert_eq!(ok_warn.status.code(), Some(0));
+    let strict_warn = run_preflight(&["-", "--strict", "--format", "json"], warn_gc);
+    assert_eq!(strict_warn.status.code(), Some(2));
+}
