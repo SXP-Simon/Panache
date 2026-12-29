@@ -178,10 +178,10 @@ def _sample_arc(
         raise CoordError(f"invalid arc/circle radius: {radius}")
     if not (math.isfinite(start_deg) and math.isfinite(end_deg) and abs(start_deg) <= 1e6 and abs(end_deg) <= 1e6):
         raise CoordError("arc start/end angle out of supported range")
-    sweep = end_deg - start_deg
-    if sweep <= 0.0:
-        sweep += 360.0
-    if not math.isfinite(sweep) or sweep > 720.0:
+    sweep = (end_deg - start_deg) % 360.0
+    if sweep <= 1e-9:
+        sweep = 360.0
+    if not math.isfinite(sweep):
         raise CoordError("invalid arc sweep angle")
     steps = max(4, min(max_steps, int(math.ceil(sweep / 11.25))))
     pts: list[tuple[float, float]] = []
@@ -621,7 +621,7 @@ def analyze_dxf(
         meta = layers_meta.get(layer_name.upper())
         aci = meta["aci"] if meta is not None else 7
         bucket = pen_layer_stats.setdefault(
-            short, {"name": short, "aci": aci, "strokes": 0, "pen_down_mm": 0.0}
+            layer_name.upper(), {"name": short, "aci": aci, "strokes": 0, "pen_down_mm": 0.0}
         )
         bucket["strokes"] += 1
         bucket["pen_down_mm"] += down
@@ -714,8 +714,9 @@ def analyze_dxf(
                         raw_verts.append((vx, vy, bulge))
                     elif coord_ok:
                         add_warn("W_DEGENERATE_ENTITY", "VERTEX missing X or Y coordinate")
-                    if len(raw_verts) > MAX_VERTICES:
-                        add_err("E_INVALID_COORD", "POLYLINE vertex count exceeds safety limit")
+                    if total_vertices_seen + len(raw_verts) > MAX_VERTICES:
+                        vertex_limit_hit = True
+                        add_err("E_INVALID_COORD", f"vertex count exceeds safety limit ({MAX_VERTICES})")
                         break
                     continue
                 if sub == "SEQEND":
@@ -724,6 +725,8 @@ def analyze_dxf(
                     while j < len(entity_pairs) and entity_pairs[j][0] != 0:
                         j += 1
                     break
+                break
+            if vertex_limit_hit:
                 break
             if not found_seqend:
                 add_err("E_UNCLOSED_POLYLINE", f"POLYLINE on layer {_trunc(layer)!r} missing SEQEND")
@@ -738,6 +741,9 @@ def analyze_dxf(
                     p0 = (raw_verts[k][0], raw_verts[k][1])
                     p1 = (raw_verts[k + 1][0], raw_verts[k + 1][1])
                     pts.extend(_bulge_arc_points(p0, p1, raw_verts[k][2]))
+                    if total_vertices_seen + len(pts) > MAX_VERTICES:
+                        vertex_limit_hit = True
+                        raise CoordError(f"expanded bulge polyline exceeds safety limit ({MAX_VERTICES} vertices)")
                 if closed and abs(raw_verts[-1][2]) >= 1e-9:
                     pts.extend(
                         _bulge_arc_points(
@@ -746,6 +752,9 @@ def analyze_dxf(
                             raw_verts[-1][2],
                         )
                     )
+                    if total_vertices_seen + len(pts) > MAX_VERTICES:
+                        vertex_limit_hit = True
+                        raise CoordError(f"expanded bulge polyline exceeds safety limit ({MAX_VERTICES} vertices)")
                     closed = False
             except CoordError as exc:
                 add_err("E_INVALID_COORD", f"POLYLINE bulge error: {exc}")

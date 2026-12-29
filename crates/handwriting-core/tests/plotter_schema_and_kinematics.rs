@@ -2196,4 +2196,41 @@ fn dxf_preflight_verifies_panache_r12_exports_and_catches_cad_hazards() {
             .unwrap()
             .contains("DXF Preflight: PASS")
     );
+
+    // Audit regressions: unclosed SECTION, orphan SEQEND, cross-turn ARC (`500 -> 0`),
+    // case-folded layer aggregation, and invalid UTF-8 bytes.
+    let unclosed_sec = b"  0\nSECTION\n  2\nHEADER\n  9\n$ACADVER\n  1\nAC1009\n  0\nEOF\n";
+    let us_out = run_preflight(&["-", "--format", "json"], unclosed_sec);
+    assert_eq!(us_out.status.code(), Some(2));
+    assert!(
+        parse_json(&us_out)["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["code"] == "E_UNCLOSED_SECTION")
+    );
+
+    let orphan_seq = wrap_ent("  0\nSEQEND\n  8\n0\n", valid_hdr);
+    let os_out = run_preflight(&["-", "--format", "json"], &orphan_seq);
+    assert_eq!(os_out.status.code(), Some(2));
+    assert!(
+        parse_json(&os_out)["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["code"] == "E_UNCLOSED_POLYLINE")
+    );
+
+    let cross_arc = wrap_ent(
+        "  0\nARC\n  8\nPEN_1\n 10\n40\n 20\n40\n 40\n5\n 50\n500\n 51\n0\n  0\nLINE\n  8\npen_1\n 10\n10\n 20\n10\n 11\n20\n 21\n10\n",
+        valid_hdr,
+    );
+    let ca_out = run_preflight(&["-", "--format", "json"], &cross_arc);
+    assert_eq!(ca_out.status.code(), Some(0));
+    let ca_rep = parse_json(&ca_out);
+    assert_eq!(ca_rep["stroke_count"], 2);
+    assert_eq!(ca_rep["pen_layers"].as_array().unwrap().len(), 1);
+
+    let bad_utf8 = run_preflight(&["-"], &[0xff, 0xfe]);
+    assert_eq!(bad_utf8.status.code(), Some(2));
 }
