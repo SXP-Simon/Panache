@@ -1619,6 +1619,145 @@ fn emit_cell_recursive(
                     }
                 }
             }
+
+            // 0a-7. `长` and right-side `长` (`张`/`账`/`胀`/`怅`):
+            // canonical order `右上短撇 -> 中横 -> 左竖(+提) -> 右下捺`.
+            // Handles 4-batch (fused `竖提`) and 5-batch (separate `竖 + 提`, incl. right-to-left
+            // traced `提` in `账`), strictly bypassing `Kind::Native`.
+            // Requiring `ur_pie.bottom <= bar.top + 0.05*ch` and `stem.top <= bar.top - 0.22*ch`
+            // excludes `衣`/`表`/`展`/`农`/`旅`/`良`/`食` bottom-half sub-cells.
+            if (4..=5).contains(&cell.len()) {
+                let ur_ids: Vec<usize> = cell
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, ub)| {
+                        let up0 = p_start(ub);
+                        let up1 = p_end(ub);
+                        let ok = ub.left >= c_left + 0.22 * cw
+                            && ub.right >= c_left + 0.62 * cw
+                            && ub.top <= c_top + 0.14 * ch
+                            && ub.bottom <= c_top + 0.42 * ch
+                            && ub.w() >= 0.20 * cw
+                            && up0[0] > up1[0] + 0.14 * cw
+                            && up1[1] > up0[1] + 0.08 * ch;
+                        ok.then_some(i)
+                    })
+                    .collect();
+                let bar_ids: Vec<usize> = cell
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, bb)| {
+                        let bp0 = p_start(bb);
+                        let bp1 = p_end(bb);
+                        let ok = bb.left <= c_left + 0.12 * cw
+                            && bb.right >= c_right - 0.10 * cw
+                            && bb.w() >= 0.78 * cw
+                            && bb.h() <= 0.18 * ch
+                            && bb.top >= c_top + 0.32 * ch
+                            && bb.bottom <= c_top + 0.60 * ch
+                            && bp1[0] > bp0[0];
+                        ok.then_some(i)
+                    })
+                    .collect();
+                if ur_ids.len() == 1 && bar_ids.len() == 1 && ur_ids[0] != bar_ids[0] {
+                    let ur_id = ur_ids[0];
+                    let bar_id = bar_ids[0];
+                    let ub = &cell[ur_id];
+                    let bb = &cell[bar_id];
+                    if ub.bottom <= bb.top + 0.05 * ch {
+                        let na_ids: Vec<usize> = cell
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, nb)| {
+                                if i == ur_id || i == bar_id {
+                                    return None;
+                                }
+                                let np0 = p_start(nb);
+                                let np1 = p_end(nb);
+                                let ok = nb.left >= c_left + 0.38 * cw
+                                    && nb.right >= c_right - 0.10 * cw
+                                    && nb.top >= bb.top - 0.06 * ch
+                                    && nb.top <= bb.bottom + 0.14 * ch
+                                    && nb.bottom >= c_top + 0.84 * ch
+                                    && nb.w() >= 0.34 * cw
+                                    && nb.h() >= 0.32 * ch
+                                    && np1[0] > np0[0] + 0.26 * cw
+                                    && np1[1] > np0[1] + 0.24 * ch;
+                                ok.then_some(i)
+                            })
+                            .collect();
+                        if na_ids.len() == 1 {
+                            let na_id = na_ids[0];
+                            let rem: Vec<usize> = (0..cell.len())
+                                .filter(|&i| i != ur_id && i != bar_id && i != na_id)
+                                .collect();
+                            let emit_seq: Option<Vec<usize>> = if rem.len() == 1 {
+                                let st_id = rem[0];
+                                let sb = &cell[st_id];
+                                let sp0 = p_start(sb);
+                                let sp1 = p_end(sb);
+                                let fused_ok = sb.top <= c_top + 0.10 * ch
+                                    && sb.top <= bb.top - 0.22 * ch
+                                    && sb.bottom >= c_top + 0.82 * ch
+                                    && sb.left <= c_left + 0.38 * cw
+                                    && sb.right <= c_left + 0.68 * cw
+                                    && sp0[1] <= sb.top + 0.12 * ch
+                                    && sp1[0] >= sb.left + 0.18 * cw
+                                    && sp1[1] >= c_top + 0.65 * ch;
+                                fused_ok.then(|| vec![ur_id, bar_id, st_id, na_id])
+                            } else if rem.len() == 2 {
+                                let (stem_id, ti_id) = if cell[rem[0]].h() >= cell[rem[1]].h() {
+                                    (rem[0], rem[1])
+                                } else {
+                                    (rem[1], rem[0])
+                                };
+                                let sb = &cell[stem_id];
+                                let tb = &cell[ti_id];
+                                let sp0 = p_start(sb);
+                                let sp1 = p_end(sb);
+                                let tp0 = p_start(tb);
+                                let tp1 = p_end(tb);
+                                let stem_ok = sb.top <= c_top + 0.10 * ch
+                                    && sb.top <= bb.top - 0.22 * ch
+                                    && sb.bottom >= c_top + 0.82 * ch
+                                    && sb.right <= c_left + 0.42 * cw
+                                    && sb.w() <= 0.32 * cw
+                                    && sp1[1] > sp0[1];
+                                let ti_slash = (tp1[0] > tp0[0] + 0.12 * cw
+                                    && tp0[1] > tp1[1] + 0.06 * ch)
+                                    || (tp0[0] > tp1[0] + 0.12 * cw && tp1[1] > tp0[1] + 0.06 * ch);
+                                let ti_ok = tb.top >= c_top + 0.68 * ch
+                                    && tb.bottom >= c_top + 0.90 * ch
+                                    && tb.left <= sb.right + 0.08 * cw
+                                    && tb.right >= sb.right + 0.14 * cw
+                                    && tb.right <= c_left + 0.68 * cw
+                                    && ti_slash;
+                                (stem_ok && ti_ok)
+                                    .then(|| vec![ur_id, bar_id, stem_id, ti_id, na_id])
+                            } else {
+                                None
+                            };
+                            if let Some(seq) = emit_seq {
+                                let mut slots: Vec<Option<BatchBox>> =
+                                    cell.into_iter().map(Some).collect();
+                                let batches: Vec<BatchBox> =
+                                    seq.into_iter().map(|i| slots[i].take().unwrap()).collect();
+                                let refs: Vec<&[BatchBox]> =
+                                    batches.iter().map(std::slice::from_ref).collect();
+                                mark_canonical(&refs, strokes, cell_canonical);
+                                for batch in batches {
+                                    *cursor = *strokes[*batch.indices.last().unwrap()]
+                                        .pts
+                                        .last()
+                                        .unwrap();
+                                    order.extend(batch.indices);
+                                }
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -9658,6 +9797,134 @@ mod tests {
         assert!(
             left_x(&shi_rad[0]) <= 10.2 && right_x(&shi_rad[1]) >= 17.8,
             "饣-like shallow 横钩 must keep 撇 before 横钩"
+        );
+    }
+
+    #[test]
+    fn rule_0a7_chang_order_and_guards() {
+        let cancel = Cancellation::default();
+        let mk = |pts: Vec<[f64; 2]>| Stroke {
+            pts,
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+            is_dot_dab: false,
+        };
+        let run = |strokes: Vec<Stroke>| {
+            let mut p = Project {
+                width_mm: 60.0,
+                height_mm: 60.0,
+                strokes,
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            p.arrange(&cancel).unwrap();
+            p.strokes
+        };
+        // Convert y-down normalized [0..1]x[0..1] into project y-up coords in [10..20]x[40..50].
+        let pt = |x: f64, yd: f64| [10.0 + x * 10.0, 50.0 - yd * 10.0];
+        let min_y_down = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 50.0 - p[1])
+                .fold(f64::INFINITY, f64::min)
+        };
+        let max_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+        let min_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+
+        // 1. Standard 5-stroke `长` (fed [ur_pie, na, bar, stem, ti] -> [ur_pie, bar, stem, ti, na]).
+        let chang = run(vec![
+            mk(vec![pt(0.77, 0.03), pt(0.39, 0.35)]), // ur_pie
+            mk(vec![pt(0.46, 0.47), pt(1.00, 0.91)]), // na (wrongly 2nd)
+            mk(vec![pt(0.00, 0.48), pt(0.96, 0.39)]), // bar
+            mk(vec![pt(0.20, 0.00), pt(0.31, 0.92)]), // stem
+            mk(vec![pt(0.17, 1.00), pt(0.54, 0.77)]), // ti
+        ]);
+        assert_eq!(chang.len(), 5);
+        assert!(
+            min_y_down(&chang[0]) <= 0.6 && min_x(&chang[0]) >= 13.5,
+            "ur_pie first"
+        );
+        assert!(
+            min_x(&chang[1]) <= 10.2 && max_x(&chang[1]) >= 19.4,
+            "bar second"
+        );
+        assert!(
+            min_y_down(&chang[2]) <= 0.2 && max_x(&chang[2]) <= 13.5,
+            "stem third"
+        );
+        assert!(
+            min_y_down(&chang[3]) >= 7.0 && max_x(&chang[3]) <= 16.0,
+            "ti fourth"
+        );
+        assert!(
+            min_x(&chang[4]) >= 14.2 && max_x(&chang[4]) >= 19.8,
+            "na last"
+        );
+
+        // 2. Fused 4-stroke `长` (`竖提` as one batch).
+        let chang_fused = run(vec![
+            mk(vec![pt(0.77, 0.03), pt(0.39, 0.35)]),
+            mk(vec![pt(0.46, 0.47), pt(1.00, 0.91)]),
+            mk(vec![pt(0.00, 0.48), pt(0.96, 0.39)]),
+            mk(vec![pt(0.22, 0.00), pt(0.24, 0.96), pt(0.54, 0.78)]), // fused 竖提
+        ]);
+        assert_eq!(chang_fused.len(), 4);
+        assert!(min_x(&chang_fused[1]) <= 10.2 && max_x(&chang_fused[1]) >= 19.4);
+        assert!(min_y_down(&chang_fused[2]) <= 0.2 && max_x(&chang_fused[2]) <= 15.6);
+        assert!(min_x(&chang_fused[3]) >= 14.2 && max_x(&chang_fused[3]) >= 19.8);
+
+        // 3. `账`-like right-to-left traced `提` with `stem.left` at `c_left`.
+        let zhang = run(vec![
+            mk(vec![pt(0.00, 0.46), pt(1.00, 0.48)]), // bar
+            mk(vec![pt(0.85, 0.06), pt(0.45, 0.30)]), // ur_pie
+            mk(vec![pt(0.15, 0.00), pt(0.18, 0.94)]), // stem
+            mk(vec![pt(0.45, 0.49), pt(0.92, 1.00)]), // na (right=0.92)
+            mk(vec![pt(0.50, 0.83), pt(0.05, 0.95)]), // right-to-left ti
+        ]);
+        assert_eq!(zhang.len(), 5);
+        assert!(
+            min_y_down(&zhang[0]) <= 0.8 && min_x(&zhang[0]) >= 14.0,
+            "账 ur_pie first"
+        );
+        assert!(
+            min_x(&zhang[1]) <= 10.2 && max_x(&zhang[1]) >= 19.8,
+            "账 bar second"
+        );
+        assert!(
+            min_x(&zhang[4]) >= 14.2 && max_x(&zhang[4]) >= 19.0,
+            "账 na last"
+        );
+
+        // 4. Negative guard: all-`Kind::Native` bypasses Rule 0a-7.
+        let mut native_chang = vec![
+            mk(vec![pt(0.00, 0.48), pt(0.96, 0.39)]),
+            mk(vec![pt(0.77, 0.03), pt(0.39, 0.35)]),
+            mk(vec![pt(0.46, 0.47), pt(1.00, 0.91)]),
+            mk(vec![pt(0.20, 0.00), pt(0.31, 0.92)]),
+            mk(vec![pt(0.17, 1.00), pt(0.54, 0.77)]),
+        ];
+        for s in &mut native_chang {
+            s.kind = Kind::Native;
+        }
+        let native_out = run(native_chang);
+        assert!(
+            min_y_down(&native_out[0]) >= 3.5 && max_x(&native_out[0]) >= 19.4,
+            "Kind::Native must bypass Rule 0a-7 (bar stays first)"
+        );
+
+        // 5. Negative guard: `衣`/`表`-like layout where `ur_pie` starts below `bar` is rejected.
+        let yi_like = run(vec![
+            mk(vec![pt(0.00, 0.38), pt(0.96, 0.40)]), // top bar
+            mk(vec![pt(0.80, 0.40), pt(0.50, 0.65)]), // pie below bar (violates ur_pie.bottom <= bar.top + 0.05)
+            mk(vec![pt(0.48, 0.42), pt(1.00, 0.96)]), // na
+            mk(vec![pt(0.20, 0.42), pt(0.24, 0.94)]), // stem starting below bar
+            mk(vec![pt(0.14, 0.98), pt(0.52, 0.80)]), // ti
+        ]);
+        assert!(
+            min_x(&yi_like[0]) <= 10.2 && max_x(&yi_like[0]) >= 19.4,
+            "衣/表-like sub-cell must not trigger Rule 0a-7"
         );
     }
 }

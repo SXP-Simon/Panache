@@ -4008,3 +4008,179 @@ fn rule_0a6_fang_wan_fang_compounds_real_font_order() {
         "方 (80px, seed=42) expected 横折钩 before 撇"
     );
 }
+
+#[test]
+fn rule_0a7_chang_compounds_real_font_order() {
+    use handwriting_core::writerstudio::{Compensation, Mode, Options, generate};
+    use handwriting_core::{
+        Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest,
+    };
+    use serde_json::Value;
+    use std::path::Path;
+
+    let font_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("bundled LXGW WenKai font");
+    let fonts = FontBook::new(&font_bytes, &[]).expect("load FontBook");
+
+    let run_pages = |text: String, font_size: f32, seed: u64| -> Vec<Vec<Vec<[f64; 2]>>> {
+        let params = Parameters {
+            width: Some(1000),
+            height: Some(405),
+            font_size,
+            line_spacing: (font_size * 1.9).round(),
+            layout_style: LayoutStyle::Homework,
+            strikethrough_probability: 0.0,
+            seed,
+            preview: false,
+            ..Parameters::default()
+        };
+        let options = Options {
+            width_mm: 148.0,
+            pen_mm: 0.35,
+            compensation: Compensation::Off,
+            mode: Mode::Hybrid,
+            dot_dab: false,
+            page: None,
+        };
+        let req = RenderRequest {
+            text,
+            params,
+            fonts: fonts.clone(),
+            limits: Limits::default(),
+            background: None,
+            extra_backgrounds: Vec::new(),
+        };
+        let book = generate(&req, options, &Cancellation::default(), |_| Ok(())).unwrap();
+        let mut buf = Vec::new();
+        book.write_plotter_json(&mut buf, &Cancellation::default())
+            .unwrap();
+        let parsed: Value = serde_json::from_slice(&buf).unwrap();
+        parsed["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|page| {
+                page["blocks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .flat_map(|blk| blk["strokes"].as_array().unwrap().iter())
+                    .filter(|s| s["kind"] != "extra")
+                    .map(|s| {
+                        s["pts"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                            .collect::<Vec<_>>()
+                    })
+                    .filter(|pts| pts.len() >= 2)
+                    .collect()
+            })
+            .collect()
+    };
+
+    let norm_box = |sts: &[Vec<[f64; 2]>]| {
+        let (mut l, mut t, mut r, mut b) = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for p in sts.iter().flat_map(|s| s.iter()) {
+            l = l.min(p[0]);
+            t = t.min(p[1]);
+            r = r.max(p[0]);
+            b = b.max(p[1]);
+        }
+        (l, t, (r - l).max(1e-6), (b - t).max(1e-6))
+    };
+    let sbox = |s: &[[f64; 2]], (cl, ct, cw, ch): (f64, f64, f64, f64)| {
+        let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+        let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+        let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch;
+        let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch;
+        (l, t, r, b)
+    };
+
+    let targets: Vec<char> = "长张账胀衣表展农旅良食".chars().collect();
+    let batch_text = targets
+        .iter()
+        .map(char::to_string)
+        .collect::<Vec<_>>()
+        .join("\n---\n");
+
+    for px in [64.0f32, 80.0f32] {
+        let pages = run_pages(batch_text.clone(), px, 7);
+        assert_eq!(pages.len(), targets.len());
+        let by_ch = |c: char| &pages[targets.iter().position(|&x| x == c).unwrap()];
+
+        // Standalone `长` (5 strokes): [ur_pie, bar, stem, ti, na].
+        let chang = by_ch('长');
+        let cb = norm_box(chang);
+        assert_eq!(chang.len(), 5, "长 ({px}px) expected 5 strokes");
+        let b0 = sbox(&chang[0], cb);
+        let b1 = sbox(&chang[1], cb);
+        let b2 = sbox(&chang[2], cb);
+        let b3 = sbox(&chang[3], cb);
+        let b4 = sbox(&chang[4], cb);
+        assert!(
+            b0.0 >= 0.30 && b0.3 <= 0.42,
+            "长 ({px}px) #0 ur_pie, got {b0:?}"
+        );
+        assert!(
+            b1.0 <= 0.08 && b1.2 >= 0.90,
+            "长 ({px}px) #1 bar, got {b1:?}"
+        );
+        assert!(
+            b2.1 <= 0.05 && b2.3 >= 0.85,
+            "长 ({px}px) #2 stem, got {b2:?}"
+        );
+        assert!(
+            b3.1 >= 0.70 && b3.2 <= 0.62,
+            "长 ({px}px) #3 ti, got {b3:?}"
+        );
+        assert!(
+            b4.0 >= 0.40 && b4.2 >= 0.95 && b4.3 >= 0.85,
+            "长 ({px}px) #4 na, got {b4:?}"
+        );
+
+        // Right-side `长` compounds (`张`, `账`, `胀`): last 5 strokes follow canonical order.
+        for ch in ['张', '账', '胀'] {
+            let st = by_ch(ch);
+            assert!(
+                st.len() >= 7,
+                "{ch} ({px}px) expected >= 7 strokes, got {}",
+                st.len()
+            );
+            let nb = norm_box(st);
+            let tail: Vec<_> = st[st.len() - 5..].iter().map(|s| sbox(s, nb)).collect();
+            let ur = tail[0];
+            let bar = tail[1];
+            let stem = tail[2];
+            let ti = tail[3];
+            let na = tail[4];
+            assert!(
+                (bar.2 - bar.0) > (ur.2 - ur.0)
+                    && bar.3 > ur.3
+                    && stem.1 <= 0.08
+                    && ti.2 <= 0.78
+                    && na.2 >= 0.92,
+                "{ch} ({px}px) expected [ur_pie, bar, stem, ti, na], got {tail:?}"
+            );
+        }
+
+        // Negative controls keep upper radical strokes first (`t <= 0.36`).
+        for neg in ['衣', '表', '展', '农', '旅', '良', '食'] {
+            let st = by_ch(neg);
+            assert!(st.len() >= 6, "{neg} ({px}px) unexpected len={}", st.len());
+            let nb = norm_box(st);
+            let first = sbox(&st[0], nb);
+            assert!(
+                first.1 <= 0.36,
+                "{neg} ({px}px) negative control #0 should start in upper body, got {first:?}"
+            );
+        }
+    }
+}
