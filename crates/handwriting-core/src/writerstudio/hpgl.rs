@@ -296,6 +296,9 @@ pub(super) fn write_hpgl(
             let slot = (color_idx % MAX_CAROUSEL_PENS) + 1;
             if active_slot != Some(slot) {
                 flush_pd_line(&mut out, &mut line)?;
+                if active_slot.is_some() {
+                    writeln!(out, "PU;")?;
+                }
                 writeln!(out, "SP{slot};")?;
                 active_slot = Some(slot);
                 slot_changed = true;
@@ -374,8 +377,8 @@ mod tests {
         assert!(text.lines().all(|l| l.len() < 72));
         assert!(!text.contains("-0"));
         assert!(text.starts_with("IN;\nVS18;\nSP1;\nPU400,800;\nPD820,800;\n"));
-        // Second black stroke is grouped before switching to red SP2.
-        assert!(text.contains("PU480,880;\nPD720,880;\nSP2;\nPU1200,1600;\nPD1400,1800;\n"));
+        // Second black stroke is grouped before lifting and switching to red SP2.
+        assert!(text.contains("PU480,880;\nPD720,880;\nPU;\nSP2;\nPU1200,1600;\nPD1400,1800;\n"));
         assert!(text.ends_with("PU0,0;\nSP0;\n"));
     }
 
@@ -525,7 +528,7 @@ mod tests {
         let mut base = Vec::new();
         write_hpgl(&proj, &HpglConfig::default(), &mut base).unwrap();
         let base_text = String::from_utf8(base).unwrap();
-        assert_eq!(base_text.matches("PU").count(), 5); // 4 strokes + final PU0,0;
+        assert_eq!(base_text.matches("PU").count(), 6); // 4 strokes + PU; before SP2 + final PU0,0;
 
         let cfg = HpglConfig {
             merge_gap_mm: 0.20,
@@ -534,8 +537,10 @@ mod tests {
         let mut merged = Vec::new();
         write_hpgl(&proj, &cfg, &mut merged).unwrap();
         let merged_text = String::from_utf8(merged).unwrap();
-        assert_eq!(merged_text.matches("PU").count(), 3); // SP1 start + SP2 start + final PU0,0;
-        assert!(merged_text.contains("PD800,800,800,400,806,400,400,400;\nSP2;\nPU400,400;\n"));
+        assert_eq!(merged_text.matches("PU").count(), 4); // SP1 start + PU; before SP2 + SP2 start + final PU0,0;
+        assert!(
+            merged_text.contains("PD800,800,800,400,806,400,400,400;\nPU;\nSP2;\nPU400,400;\n")
+        );
         assert!(
             merged_text
                 .lines()

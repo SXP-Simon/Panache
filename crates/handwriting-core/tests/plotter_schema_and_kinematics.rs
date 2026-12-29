@@ -1116,3 +1116,261 @@ fn gcode_preflight_verifies_profiles_and_catches_firmware_hazards() {
     assert_eq!(bad_utf8.status.code(), Some(2));
     assert!(!String::from_utf8_lossy(&bad_utf8.stderr).contains("Traceback"));
 }
+
+#[test]
+fn hpgl_preflight_verifies_panache_exports_and_catches_carousel_hazards() {
+    let script = repo_root().join("examples/plotter/plotter_hpgl_preflight.py");
+    assert!(script.is_file(), "missing {}", script.display());
+
+    let run_preflight = |args: &[&str], stdin_bytes: &[u8]| {
+        let mut child = Command::new("python3")
+            .env("PYTHONUTF8", "1")
+            .env("PYTHONIOENCODING", "utf-8")
+            .arg(&script)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn plotter_hpgl_preflight.py");
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(stdin_bytes)
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    let parse_json = |out: &std::process::Output| -> Value {
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+            panic!(
+                "invalid json stdout ({e}): {}\nstderr: {}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+        })
+    };
+
+    // 1. Real Panache multi-color carousel HP-GL export passes --strict cleanly (including explicit PU; before SP2;).
+    let cal = writerstudio::calibration_book(writerstudio::CalibrationSpec {
+        width_mm: 148.0,
+        height_mm: 210.0,
+        pen_mm: 0.35,
+    })
+    .unwrap();
+    let cancel = Cancellation::default();
+    let mut hpgl_carousel = Vec::new();
+    cal.write_hpgl(
+        0,
+        &writerstudio::HpglConfig {
+            velocity_cm_s: Some(18),
+            force: Some(3),
+            pen_carousel: true,
+            bed_mm: Some([148.0, 210.0]),
+            ..writerstudio::HpglConfig::default()
+        },
+        &mut hpgl_carousel,
+        &cancel,
+    )
+    .unwrap();
+    let out_carousel = run_preflight(
+        &["-", "--bed-mm", "148,210", "--strict", "--format", "json"],
+        &hpgl_carousel,
+    );
+    assert_eq!(
+        out_carousel.status.code(),
+        Some(0),
+        "carousel hpgl failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&out_carousel.stdout),
+        String::from_utf8_lossy(&out_carousel.stderr)
+    );
+    let rep_carousel = parse_json(&out_carousel);
+    assert_eq!(rep_carousel["ok"], true);
+    assert_eq!(rep_carousel["error_count"], 0);
+    assert_eq!(rep_carousel["warning_count"], 0);
+    assert_eq!(rep_carousel["is_framing_only"], false);
+    assert!(rep_carousel["strokes"].as_u64().unwrap() > 0);
+    assert_eq!(rep_carousel["final_pen_state"], "up");
+    assert_eq!(rep_carousel["final_pen_slot"], 0);
+
+    // 2. Single-pen HP-GL and frame-hpgl (`is_framing_only: true`) pass --strict cleanly.
+    let mut hpgl_single = Vec::new();
+    cal.write_hpgl(
+        0,
+        &writerstudio::HpglConfig {
+            pen_carousel: false,
+            bed_mm: Some([148.0, 210.0]),
+            ..writerstudio::HpglConfig::default()
+        },
+        &mut hpgl_single,
+        &cancel,
+    )
+    .unwrap();
+    let out_single = run_preflight(
+        &["-", "--bed-mm", "148,210", "--strict", "--format", "json"],
+        &hpgl_single,
+    );
+    assert_eq!(out_single.status.code(), Some(0));
+    assert_eq!(parse_json(&out_single)["warning_count"], 0);
+
+    let mut hpgl_frame = Vec::new();
+    cal.write_hpgl(
+        0,
+        &writerstudio::HpglConfig {
+            frame_only: true,
+            bed_mm: Some([148.0, 210.0]),
+            ..writerstudio::HpglConfig::default()
+        },
+        &mut hpgl_frame,
+        &cancel,
+    )
+    .unwrap();
+    let out_frame = run_preflight(
+        &["-", "--bed-mm", "148,210", "--strict", "--format", "json"],
+        &hpgl_frame,
+    );
+    assert_eq!(out_frame.status.code(), Some(0));
+    let rep_frame = parse_json(&out_frame);
+    assert_eq!(rep_frame["is_framing_only"], true);
+    assert_eq!(rep_frame["error_count"], 0);
+    assert_eq!(rep_frame["warning_count"], 0);
+
+    // 3. `panache-plot --profile hp7475a --format hpgl` passes with `--max-pens 6` under --strict.
+    let bin = env!("CARGO_BIN_EXE_panache-plot");
+    let cli_hpgl = Command::new(bin)
+        .args([
+            "--calibration",
+            "--profile",
+            "hp7475a",
+            "--paper",
+            "a5",
+            "--format",
+            "hpgl",
+            "--bed-mm",
+            "148,210",
+        ])
+        .output()
+        .expect("run panache-plot --profile hp7475a");
+    assert!(
+        cli_hpgl.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&cli_hpgl.stderr)
+    );
+    let out_cli = run_preflight(
+        &[
+            "-",
+            "--bed-mm",
+            "148,210",
+            "--max-pens",
+            "6",
+            "--strict",
+            "--format",
+            "json",
+        ],
+        &cli_hpgl.stdout,
+    );
+    assert_eq!(
+        out_cli.status.code(),
+        Some(0),
+        "hp7475a profile output failed strict check: {}",
+        String::from_utf8_lossy(&out_cli.stdout)
+    );
+
+    // 4. Synthetic hazard cases catch every critical HP-GL carousel & protocol mistake.
+    let hazards: &[(&[&str], &str, &[&str])] = &[
+        (
+            &["-", "--max-pens", "6", "--format", "json"],
+            "IN;SP7;PU100,100;PD200,200;PU;SP0;\n",
+            &["E_INVALID_CAROUSEL_SLOT"],
+        ),
+        (
+            &["-", "--format", "json"],
+            "IN;SP1;PU100,100;PD200,200;SP2;PU;SP0;\n",
+            &["E_PEN_SWAP_DOWN"],
+        ),
+        (
+            &["-", "--format", "json"],
+            "IN;SP0;PD100,100;PU;SP0;\n",
+            &["E_DRAW_WITHOUT_PEN"],
+        ),
+        (
+            &["-", "--format", "json"],
+            "IN;SP1;PA120.5,200;PU;SP0;\n",
+            &["E_FLOAT_COORD"],
+        ),
+        (
+            &["-", "--format", "json"],
+            "IN;SP1;PA100,200,300;PU;SP0;\n",
+            &["E_ODD_COORD_COUNT"],
+        ),
+        (
+            &["-", "--format", "json"],
+            "IN;SP1;VS150;FS9;PU;SP0;\n",
+            &["E_PARAM_RANGE"],
+        ),
+        (
+            &["-", "--bed-mm", "297,210", "--format", "json"],
+            "IN;SP1;PD20000,100;\n",
+            &["E_BED_BOUNDS", "E_END_PEN_DOWN"],
+        ),
+    ];
+    for (args, sample, expected) in hazards {
+        let out = run_preflight(args, sample.as_bytes());
+        assert_eq!(out.status.code(), Some(2), "expected exit 2 for {sample:?}");
+        let parsed = parse_json(&out);
+        assert_eq!(parsed["ok"], false);
+        let codes: Vec<&str> = parsed["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["code"].as_str().unwrap())
+            .collect();
+        for exp in *expected {
+            assert!(
+                codes.contains(exp),
+                "missing {exp} in {codes:?} for {sample:?}"
+            );
+        }
+    }
+
+    // 5. Warnings (uncapped SP1, missing IN, >80 char line, -0, LB...ETX safety, non-UTF8 / missing file).
+    let warn_hpgl = b"SP1;PU-0,0;LBSP9;PD9999,9999;\x03PU100,100;\n";
+    let warn_out = run_preflight(&["-", "--format", "json"], warn_hpgl);
+    assert_eq!(warn_out.status.code(), Some(0));
+    let wjson = parse_json(&warn_out);
+    assert_eq!(wjson["error_count"], 0);
+    let wcodes: Vec<&str> = wjson["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["code"].as_str().unwrap())
+        .collect();
+    assert!(wcodes.contains(&"W_MISSING_INIT"), "{wcodes:?}");
+    assert!(wcodes.contains(&"W_NEG_ZERO"), "{wcodes:?}");
+    assert!(wcodes.contains(&"W_END_PEN_UNCAPPED"), "{wcodes:?}");
+    let strict_out = run_preflight(&["-", "--strict", "--format", "json"], warn_hpgl);
+    assert_eq!(strict_out.status.code(), Some(2));
+
+    let bad_utf8 = run_preflight(&["-"], &[0xff, 0xfe]);
+    assert_eq!(bad_utf8.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&bad_utf8.stderr).contains("Traceback"));
+
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = Command::new("python3")
+        .arg(&script)
+        .arg(tmp.path().join("missing.hpgl"))
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&missing.stderr).contains("Traceback"));
+
+    let out_file = tmp.path().join("hpgl_report.txt");
+    let sum_out = run_preflight(
+        &["-", "--format", "summary", "-o", out_file.to_str().unwrap()],
+        &hpgl_carousel,
+    );
+    assert_eq!(sum_out.status.code(), Some(0));
+    let summary_text = fs::read_to_string(&out_file).unwrap();
+    assert!(summary_text.contains("HP-GL Preflight: PASS"));
+}
