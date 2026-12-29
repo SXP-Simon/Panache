@@ -4,9 +4,24 @@
 
 [▶ Watch the demo (72 s, in Chinese)](https://heliannuits.me/Panache/assets/panache-promo-6757a4fb253766.mp4) · [Download Panache](https://github.com/SXP-Simon/Panache/releases/latest) · [Write your first page](https://heliannuits.me/Panache/en/guide/getting-started/) · [Self-host the web app](https://heliannuits.me/Panache/en/self-hosting/docker/) · [简体中文](README.zh-CN.md)
 
+<p>
+  <a href="https://trendshift.io/repositories/374625?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-374625" target="_blank" rel="noopener noreferrer">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/374625/weekly?language=Dart&amp;theme=dark"/>
+      <img src="https://trendshift.io/api/badge/trendshift/repositories/374625/weekly?language=Dart" alt="SXP-Simon/Panache | Trendshift" width="250" height="55"/>
+    </picture>
+  </a>
+  <a href="https://trendshift.io/repositories/374625?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-374625" target="_blank" rel="noopener noreferrer">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/374625/daily?language=Dart&amp;theme=dark"/>
+      <img src="https://trendshift.io/api/badge/trendshift/repositories/374625/daily?language=Dart" alt="SXP-Simon/Panache | Trendshift" width="250" height="55"/>
+    </picture>
+  </a>
+</p>
+
 | Light | Dark |
 | --- | --- |
-| [![The Iris, Celadon and Coral Rose workbenches in light mode](docs/assets/images/panache-themes-light-d13d5ad454b9.webp)](docs/assets/images/panache-themes-light-d13d5ad454b9.webp) | [![The same three themes and manuscript in dark mode](docs/assets/images/panache-themes-dark-138a044cb61a.webp)](docs/assets/images/panache-themes-dark-138a044cb61a.webp) |
+| [![The Iris, Celadon and Coral Rose workbenches in light mode](docs/assets/images/panache-themes-light-5f537dba71a4.webp)](docs/assets/images/panache-themes-light-5f537dba71a4.webp) | [![The same three themes and manuscript in dark mode](docs/assets/images/panache-themes-dark-ff76054b9ae5.webp)](docs/assets/images/panache-themes-dark-ff76054b9ae5.webp) |
 
 The Art Nouveau workbench comes in Iris, Celadon, and Coral Rose, each in light and dark. On desktop, choose fonts, layout, paper and ink from the left sidebar while previewing the page on the right. On a phone, open **Settings** for the same groups.
 

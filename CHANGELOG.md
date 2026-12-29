@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 重绘了预览空白页的插画。鸢尾花随主题变色，羽毛笔在深色模式下也保持白色。
 - 新增「写字机」导出。可以把一页或整篇手稿保存为 WriterStudio 工程，也可以把当前页导出为原尺寸单线 SVG，插入已有工程。
 - 写字机导出新增「更多格式」菜单，支持直导本页离线 GRBL 1.1 / grblHAL / Marlin / Klipper G-code（Z 轴抬笔 / `GrblM3`·`LaserM3M5`·`MarlinM280`·`KlipperSetServo`·`GrblHalM68` 五种舵机/即时模拟输出方言、自定义停靠/换笔坐标 `park_mm`、随旋转/两点对齐同步偏转的空走框定 `frame` / `frame_then_pause`、准确反映框定与 `merge_gap_mm` 的 `; Travel:` 统计、斜纸两点刚体对齐、工作台 `bed_mm` 越界前检、多色 `M0` / Klipper `PAUSE` 换笔暂停、短点驻留 `dot_dwell_ms`、微间隙接笔 `merge_gap_mm`、可选进度与断点续写标记 `progress`（`off`/`comments`/`m73`/`lcd`，默认 `off` 逐字节不变，拒绝 `mode: "frame"`，`m73`/`lcd` 勿发给原版 8 位 GRBL 1.1）、耗时预估与转角减速）、经典 HP-GL `.hpgl`（`40` 整数单位/mm、可选笔速 `VS`、可选笔压 `FS1..FS8`、自定义停靠坐标 `park_mm`、无落笔旋转空走框定 `frame_only` / `frame-hpgl`、`SP1..SP8` 笔轮映射、微间隙 `PD` 接笔、刚体平移/旋转/两点斜纸对齐与床尺寸预检）和开放的 `panache-plotter` v1 轨迹 JSON（左上原点毫米坐标、参考横线、分块及墨迹包围盒、笔色表、可选 SCARA 等弧长细分与引擎侧局部压感采样），并配套正式 JSON Schema（`docs/schemas/panache-plotter.v1.schema.json`，Draft 2020-12）与零依赖离线 Python 运动学参考套件（`examples/plotter/plotter_json_to_kinematics.py`，支持 CoreXY `A/B` 步进脉冲解算及 2 连杆 SCARA 逆解/正解自检与弦高误差评估）；核心、HTTP 服务、移动端桥接与 MCP 已统一打通五类格式。
 - 单线 SVG 导出支持按需选择 AxiDraw / `vpype` 兼容的 Inkscape 分层（按笔色 `by_color`、按笔路来源 `by_kind`、遵循 AxiDraw 图层控制规范的 `axidraw`：含不落笔 `%0-guide` 纸框/横线/墨迹包围盒/四角 L 型套准参考层及多色间 `!pause-pen-*` 自动换笔暂停层，或 `preview`：在 `axidraw` 之上追加同样被 AxiDraw 跳过的不落笔 `%0-travel` 抬笔/换笔虚线层与 `%0-direction` 起笔圆点/中点运笔箭头诊断层），默认仍保持 `Blocks` 分块且既有模式逐字节不变。
