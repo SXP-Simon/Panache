@@ -14,6 +14,7 @@ class _Api extends HandwritingApi {
   _Api() : super('http://example.invalid');
 
   bool advertised = true, offline = false;
+  List<String> fontList = ['sample.ttf'];
   Uint8List output = utf8.encode('{"format":"writerstudio-project"}');
   final submissions = <Map<String, String>>[];
   final cancelled = <String>[];
@@ -24,7 +25,7 @@ class _Api extends HandwritingApi {
 
   @override
   Future<dynamic> getJson(String path) async {
-    if (path == '/api/fonts_info') return ['sample.ttf'];
+    if (path == '/api/fonts_info') return fontList;
     if (offline) throw ApiException('offline');
     return {
       'version': 'test',
@@ -229,6 +230,45 @@ void main() {
       expect(api.cancelled, ['queued']);
       expect(w.phase, 'cancelled');
       expect(w.busy, isFalse);
+    },
+  );
+
+  test(
+    'connect skips leading single-line SVG plotter fonts unless no outline font exists',
+    () async {
+      api.fontList = ['AVHershey.svg', 'EMSReadability.svg', 'sample.ttf'];
+      w.settings.font = null;
+      await w.connect();
+      expect(w.settings.font, 'sample.ttf');
+
+      api.fontList = ['AVHershey.svg', 'EMSReadability.svg'];
+      w.settings.font = null;
+      await w.connect();
+      expect(w.settings.font, 'AVHershey.svg');
+    },
+  );
+
+  test(
+    'generation.plotting is true only while a WriterStudio export runs',
+    () async {
+      api.submission = Completer<String>();
+      expect(w.generation.plotting, isFalse);
+      final pendingPlot = _plot(w);
+      expect(w.busy, isTrue);
+      expect(w.generation.plotting, isTrue);
+      api.submission!.complete('plot-job');
+      expect(await pendingPlot, orderedEquals(api.output));
+      expect(w.busy, isFalse);
+      expect(w.generation.plotting, isFalse);
+
+      api.submission = Completer<String>();
+      final pendingPdf = w.generate(preview: false, pdf: true);
+      expect(w.busy, isTrue);
+      expect(w.generation.plotting, isFalse);
+      api.submission!.complete('pdf-job');
+      expect(await pendingPdf, isTrue);
+      expect(w.busy, isFalse);
+      expect(w.generation.plotting, isFalse);
     },
   );
 }

@@ -11,8 +11,9 @@ class _GenerationOperation {
     this.engine, {
     required this.sampling,
     required this.livePreview,
+    this.plotting = false,
   });
-  final bool sampling, livePreview;
+  final bool sampling, livePreview, plotting;
   final EngineGateway engine;
   final _submitted = Completer<String?>();
   bool cancelled = false;
@@ -47,6 +48,7 @@ class GenerationViewModel extends ChangeNotifier {
   _GenerationOperation? _operation;
   bool get livePreviewRunning => _operation?.livePreview == true;
   bool get sampling => _operation?.sampling == true;
+  bool get plotting => _operation?.plotting == true;
   bool get stopping => _operation?.stopping != null;
   bool get available =>
       !disposed &&
@@ -72,6 +74,7 @@ class GenerationViewModel extends ChangeNotifier {
       engine,
       sampling: samplePage != null,
       livePreview: preview && livePreview,
+      plotting: deliverExport != null,
     );
     _operation = operation;
     bool current() =>

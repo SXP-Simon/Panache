@@ -957,7 +957,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     error: _resolvedError(),
     queueWaitSeconds: w.generation.queueWaitSeconds,
     busy: editingLocked || !w.generation.available,
-    generating: w.busy && !w.generation.sampling,
+    generating: w.busy && !w.generation.sampling && !w.generation.plotting,
     progress: w.progress,
     phase: w.phase,
     stage: w.generation.stage,

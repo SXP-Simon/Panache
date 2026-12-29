@@ -15,6 +15,7 @@ import '../utils/image_data.dart';
 import 'api.dart';
 import 'engine_gateway.dart';
 import 'fine_draft.dart';
+import 'font_preview_loader.dart';
 import '../view_models/generation_view_model.dart';
 import '../tex_packages/tex_package.dart';
 import '../tex_packages/tex_package_engine.dart';
@@ -410,7 +411,11 @@ class Workspace extends ChangeNotifier {
         settings.font = fonts[legacyFontIndex! - 1];
         legacyFontIndex = null;
       }
-      if (!fonts.contains(settings.font)) settings.font = fonts.firstOrNull;
+      if (!fonts.contains(settings.font)) {
+        settings.font =
+            fonts.where((f) => !isSingleLineSvgFont(fontName: f)).firstOrNull ??
+            fonts.firstOrNull;
+      }
       connected = true;
       try {
         final info = await engine.loadInfo();

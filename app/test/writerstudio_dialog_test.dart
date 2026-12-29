@@ -12,8 +12,11 @@ import 'package:handwriting_app/l10n/app_localizations.dart';
 import 'package:handwriting_app/models/writerstudio_project.dart';
 import 'package:handwriting_app/screens/dialogs/writerstudio_dialog.dart';
 import 'package:handwriting_app/screens/workbench.dart';
+import 'package:handwriting_app/services/api.dart';
 import 'package:handwriting_app/services/workspace.dart';
 import 'package:handwriting_app/theme/handwriting_theme.dart';
+import 'package:handwriting_app/widgets/workbench_layout.dart';
+import 'package:http/http.dart' as http;
 
 import 'support/writerstudio_sample.dart';
 
@@ -71,6 +74,52 @@ class _PlotWorkspace extends Workspace {
     }
     return received = buildFile(request);
   }
+}
+
+class _PendingPlotApi extends HandwritingApi {
+  _PendingPlotApi() : super('http://example.invalid');
+
+  final gate = Completer<String>();
+
+  @override
+  Future<dynamic> getJson(String path) async {
+    if (path == '/api/fonts_info') return ['test.ttf'];
+    return {
+      'version': 'test',
+      'capabilities': {
+        'writerstudio': true,
+        'fine_edit': true,
+        'preview_page': true,
+        'export_blur': true,
+        'task_cancellation': true,
+      },
+    };
+  }
+
+  @override
+  Future<String> submit(
+    Map<String, String> fields,
+    Map<String, Upload> files, {
+    String? taskId,
+  }) => gate.future;
+
+  @override
+  Future<Map<String, dynamic>> status(String id) async => {
+    'task_status': 'completed',
+    'pages_completed': 1,
+  };
+
+  @override
+  Future<http.Response> result(String id) async => http.Response.bytes(
+    projectBytes((
+      widthMm: 210,
+      penMm: 0.35,
+      compensation: 'off',
+      mode: 'hybrid',
+      page: 1,
+    )),
+    200,
+  );
 }
 
 Uint8List _taggedBytes(WriterStudioRequest request) {
@@ -956,6 +1005,48 @@ void main() {
       expect(t.takeException(), isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'background workbench preview does not pulse generating while plotting',
+    (t) async {
+      final api = _PendingPlotApi();
+      final w = Workspace(api: api)
+        ..text = '伏安法测电阻'
+        ..initialized = true;
+      await w.connect();
+      addTearDown(w.dispose);
+
+      t.view.physicalSize = const Size(1270, 860);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      await t.pumpWidget(
+        MaterialApp(
+          theme: handwritingTheme(Brightness.light),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('zh'),
+          home: Workbench(workspace: w, toggleLocale: () {}, toggleTheme: () {}),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(_key('export-writerstudio'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 50));
+
+      expect(w.busy, isTrue);
+      expect(w.generation.plotting, isTrue);
+      final layout = t.widget<WorkbenchLayout>(find.byType(WorkbenchLayout));
+      expect(layout.busy, isTrue);
+      expect(layout.generating, isFalse);
+
+      api.gate.complete('plot-task');
+      await t.pumpAndSettle();
+      expect(w.busy, isFalse);
+      expect(w.generation.plotting, isFalse);
+      expect(t.takeException(), isNull);
+    },
   );
 
   // Optional visual regression run against a real, generated .wsproj.
