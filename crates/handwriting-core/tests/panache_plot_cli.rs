@@ -3939,6 +3939,10 @@ fn dxf_r12_export_layers_guides_subdivision_stroke_range_and_guards() {
         sliced_layers.contains(&format!("PEN_2_{red_hex}")),
         "expected PEN_2_{red_hex} in {sliced_layers:?}"
     );
+    assert!(
+        !sliced_layers.iter().any(|l| l.starts_with("PEN_1_")),
+        "red-only slice must not declare PEN_1_ layer: {sliced_layers:?}"
+    );
     assert!(sliced_polys > 0);
 
     // 4. --out-dir --pen-layers exports separate single-pen .dxf files + manifest.json.
@@ -4013,4 +4017,30 @@ fn dxf_r12_export_layers_guides_subdivision_stroke_range_and_guards() {
         String::from_utf8_lossy(&prof_out.stderr)
     );
     assert_r12_basic(&String::from_utf8(prof_out.stdout).unwrap());
+
+    // 7. --two-point-align rotates/shifts DXF entities cleanly end-to-end.
+    let align_out = run_raw(
+        &[
+            "--calibration",
+            "-f",
+            "dxf",
+            "--paper",
+            "a5",
+            "--dxf-guides",
+            "--two-point-align",
+            "11.840,198.160,136.160,11.840,51.840,208.160,176.160,21.840",
+            "--bed-mm",
+            "200,260",
+        ],
+        None,
+    );
+    assert!(
+        align_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&align_out.stderr)
+    );
+    let (align_layers, align_polys, _) =
+        assert_r12_basic(&String::from_utf8(align_out.stdout).unwrap());
+    assert!(align_layers.contains(&"0_GUIDE".to_owned()));
+    assert!(align_polys >= 20);
 }

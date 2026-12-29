@@ -331,7 +331,7 @@ fn prepare_entities(
             cancel,
         )?;
         pts.dedup();
-        if want_closed && pts.len() >= 4 && dist(pts[0], *pts.last().unwrap()) <= 1e-5 {
+        if want_closed && pts.len() >= 3 && dist(pts[0], *pts.last().unwrap()) <= 1e-5 {
             pts.pop();
         }
         if pts.len() < 2 {
@@ -373,17 +373,20 @@ fn prepare_entities(
             &mut remaining_pts,
             cancel,
         )?;
-        if sheet_pts.len() >= 4 && dist(sheet_pts[0], *sheet_pts.last().unwrap()) <= 1e-5 {
+        sheet_pts.dedup();
+        if sheet_pts.len() >= 3 && dist(sheet_pts[0], *sheet_pts.last().unwrap()) <= 1e-5 {
             sheet_pts.pop();
         }
-        for &p in &sheet_pts {
-            touch_ext(p);
+        if sheet_pts.len() >= 2 {
+            for &p in &sheet_pts {
+                touch_ext(p);
+            }
+            entities.push(DxfEntity::Polyline {
+                layer: GUIDE_LAYER.to_owned(),
+                closed: sheet_pts.len() >= 3,
+                pts: sheet_pts,
+            });
         }
-        entities.push(DxfEntity::Polyline {
-            layer: GUIDE_LAYER.to_owned(),
-            closed: sheet_pts.len() >= 3,
-            pts: sheet_pts,
-        });
 
         if let Some(meta) = &project.page_meta
             && meta.guide.style == "lines"
@@ -406,14 +409,21 @@ fn prepare_entities(
                     }
                     let a = transform_pt(&tf, [x0, y_bl], project.height_mm, config.origin)?;
                     let b = transform_pt(&tf, [x1, y_bl], project.height_mm, config.origin)?;
+                    if a == b {
+                        continue;
+                    }
                     if config.max_segment_mm.is_some() {
-                        let (pts, _) = subdivide_stroke(
+                        let (mut pts, _) = subdivide_stroke(
                             vec![a, b],
                             vec![0.0, 0.0],
                             config.max_segment_mm,
                             &mut remaining_pts,
                             cancel,
                         )?;
+                        pts.dedup();
+                        if pts.len() < 2 {
+                            continue;
+                        }
                         for &p in &pts {
                             touch_ext(p);
                         }
@@ -969,5 +979,126 @@ mod tests {
         let s_parsed = parse_strict_r12(&String::from_utf8(s_buf).unwrap());
         assert!(s_parsed.layers.contains_key("PEN_2_DC2626"));
         assert!(!s_parsed.layers.contains_key("PEN_1_162F45"));
+    }
+
+    #[test]
+    fn handles_dedup_degenerate_three_vertex_ring_cancellation_and_point_budget() {
+        // 1. Consecutive duplicate points collapse; `[A, A, A]` is skipped; 3-vertex `[A, B, A]`
+        // becomes a 2-vertex open polyline (`70 = 0`) without a duplicate closing point.
+        let proj = Project {
+            width_mm: 100.0,
+            height_mm: 50.0,
+            strokes: vec![
+                mk_stroke(
+                    vec![[5.0, 5.0], [5.0, 5.0], [20.0, 5.0], [20.0, 5.0]],
+                    [0, 0, 0],
+                    false,
+                ),
+                mk_stroke(vec![[7.0, 7.0], [7.0, 7.0], [7.0, 7.0]], [0, 0, 0], false),
+                mk_stroke(
+                    vec![[0.0, 0.0], [10.0, 0.0], [0.0, 0.0]],
+                    [200, 35, 45],
+                    true,
+                ),
+            ],
+            blocks: vec![3],
+            page_meta: Some(PageMeta {
+                preset_name: None,
+                guide: Guide {
+                    style: "lines",
+                    grid_x: 10.0,
+                    grid_y: 10.0,
+                    line_spacing: 10.0,
+                    double_gap: 2.0,
+                    top_margin: 10.0,
+                    bottom_margin: 10.0,
+                    left_margin: 50.0,
+                    right_margin: 50.0, // x1 == x0, zero-length ruling lines skipped
+                    baseline_offset: 0.0,
+                    line_width: 1.2,
+                    color: "",
+                    rotation: 0,
+                },
+                pen_palette: Vec::new(),
+                stroke_range: None,
+            }),
+        };
+        let mut buf = Vec::new();
+        proj.write_dxf(
+            &DxfConfig {
+                include_guides: true,
+                ..DxfConfig::default()
+            },
+            &mut buf,
+        )
+        .unwrap();
+        let parsed = parse_strict_r12(&String::from_utf8(buf).unwrap());
+        assert!(parsed.lines.is_empty(), "zero-length ruling lines skipped");
+        assert_eq!(parsed.polylines.len(), 3); // 2 ink + 1 sheet frame
+        assert_eq!(parsed.polylines[0].2, vec![[5.0, 5.0], [20.0, 5.0]]);
+        assert_eq!(parsed.polylines[1].1, 0, "degenerate ring emitted open");
+        assert_eq!(parsed.polylines[1].2, vec![[0.0, 0.0], [10.0, 0.0]]);
+
+        // 2. Invalid project dimensions fail cleanly.
+        let mut bad_dim = proj.clone_empty_meta(0.0, 50.0);
+        let mut out = Vec::new();
+        assert_eq!(
+            bad_dim
+                .write_dxf(&DxfConfig::default(), &mut out)
+                .unwrap_err()
+                .code,
+            "writerstudio"
+        );
+        bad_dim.width_mm = f64::NAN;
+        assert_eq!(
+            bad_dim
+                .write_dxf(&DxfConfig::default(), &mut out)
+                .unwrap_err()
+                .code,
+            "writerstudio"
+        );
+
+        // 3. Pre-cancelled token aborts before emitting bytes.
+        let cancel = Cancellation::default();
+        cancel.cancel();
+        let err = write_dxf(&proj, &DxfConfig::default(), &mut out, &cancel).unwrap_err();
+        assert_eq!(err.code, "cancelled");
+        assert!(out.is_empty());
+
+        // 4. Subdivision over MAX_SUBDIVIDED_POINTS fails before huge allocation.
+        let huge = Project {
+            width_mm: 500_000.0,
+            height_mm: 100.0,
+            strokes: vec![mk_stroke(
+                vec![[0.0, 10.0], [250_000.0, 10.0]],
+                [0, 0, 0],
+                false,
+            )],
+            blocks: vec![1],
+            page_meta: None,
+        };
+        let err = huge
+            .write_dxf(
+                &DxfConfig {
+                    max_segment_mm: Some(0.1),
+                    ..DxfConfig::default()
+                },
+                &mut out,
+            )
+            .unwrap_err();
+        assert_eq!(err.code, "writerstudio_limit");
+        assert!(out.is_empty());
+    }
+
+    impl Project {
+        fn clone_empty_meta(&self, width_mm: f64, height_mm: f64) -> Self {
+            Self {
+                width_mm,
+                height_mm,
+                strokes: Vec::new(),
+                blocks: Vec::new(),
+                page_meta: None,
+            }
+        }
     }
 }

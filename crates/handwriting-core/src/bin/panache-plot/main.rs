@@ -263,7 +263,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
 
 格式与机床选项:
   --svg-grouping <g>                 blocks | by-color | by-kind | axidraw | preview（默认 blocks）
-  --dxf-guides                       在 DXF R12 的 0_GUIDE（ACI 8）层附加纸张外框与参考横线（仅 dxf）
+  --dxf-guides                       在 DXF R12 的 0_GUIDE（ACI 8）层附加纸张外框与参考横线（仅 dxf；配合 --pen-layers 时每份单笔 .dxf 均附带）
   --max-segment-mm <f64>             JSON/DXF 等弧长细分步长 mm（0.1..=50，适配 SCARA/连杆臂）
   --origin <bottom-left|top-left>    G-code/HP-GL/DXF 坐标原点（默认 bottom-left）
   --offset-mm <dx,dy>                G-code/HP-GL/DXF 平移偏移 mm（默认 0,0）
