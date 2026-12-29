@@ -2293,3 +2293,129 @@ fn rule_0h_roof_enclosures_real_font_order() {
         }
     }
 }
+
+#[test]
+fn rule_0i_ge_diagonal_hook_real_font_order() {
+    use handwriting_core::writerstudio::{Compensation::Off, Pen, trace_with_pen};
+    use std::path::Path;
+
+    let font_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("LXGW WenKai font available");
+    let font = fontdue::Font::from_bytes(font_bytes, fontdue::FontSettings::default()).unwrap();
+    let render_char = |ch: char, px: f32, side_h: u32| -> Vec<Vec<[f64; 2]>> {
+        let (m, bmp) = font.rasterize(ch, px);
+        let gap = 24_i32;
+        let total_w = m.width as i32 + gap;
+        let side_w = (total_w.max(side_h as i32) + gap) as u32;
+        let mut img = RgbaImage::new(side_w, side_h);
+        let cur_x = ((side_w as i32 - total_w) / 2).max(12);
+        let oy = ((side_h as i32 - m.height as i32) / 2).max(0);
+        for y in 0..m.height {
+            for x in 0..m.width {
+                let a = bmp[y * m.width + x];
+                if a >= 96 {
+                    img.put_pixel(
+                        (cur_x + x as i32) as u32,
+                        (oy + y as i32) as u32,
+                        Rgba([28, 40, 68, a]),
+                    );
+                }
+            }
+        }
+        let width_mm = side_w as f64 * 0.148;
+        let height_mm = side_h as f64 * 0.148;
+        let pen = Pen {
+            diameter_mm: 0.35,
+            compensation: Off,
+        };
+        let mut out = Vec::new();
+        trace_with_pen(&img, width_mm, pen, &Cancellation::default())
+            .unwrap()
+            .write(&mut out)
+            .unwrap();
+        let doc: Value = serde_json::from_slice(&out).unwrap();
+        doc["doc"]["objects"][0]["strokes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                s["pts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| [p[0].as_f64().unwrap(), height_mm - p[1].as_f64().unwrap()])
+                    .collect()
+            })
+            .filter(|pts: &Vec<[f64; 2]>| pts.len() >= 2)
+            .collect()
+    };
+
+    for (ch, px, side_h, has_pie) in [
+        ('弋', 64.0f32, 96_u32, false),
+        ('戈', 64.0f32, 96_u32, true),
+        ('式', 64.0f32, 96_u32, false),
+        ('弋', 80.0f32, 120_u32, false),
+        ('戈', 80.0f32, 120_u32, true),
+        ('式', 80.0f32, 120_u32, false),
+        ('武', 80.0f32, 120_u32, false),
+        ('戊', 80.0f32, 120_u32, true),
+        ('戒', 80.0f32, 120_u32, true),
+        ('战', 80.0f32, 120_u32, true),
+        ('或', 80.0f32, 120_u32, true),
+    ] {
+        let sts = render_char(ch, px, side_h);
+        let cl = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::INFINITY, f64::min);
+        let cr = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let ct = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::INFINITY, f64::min);
+        let cb = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let (cw, ch_h) = ((cr - cl).max(0.01), (cb - ct).max(0.01));
+        let last = sts.last().unwrap();
+        let lt = (last.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch_h;
+        let lb = (last.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch_h;
+        let ll = (last.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+        assert!(
+            ll >= 0.46 && lt <= 0.25 && lb <= 0.38,
+            "{ch} ({px}px) expected top-right dot last, got l={ll:.2} t={lt:.2} b={lb:.2}"
+        );
+        let hook_i = sts
+            .iter()
+            .position(|s| {
+                let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+                let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+                let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch_h;
+                let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch_h;
+                let p1y = (s.last().unwrap()[1] - ct) / ch_h;
+                t <= 0.18 && b >= 0.85 && r >= 0.90 && (0.24..=0.68).contains(&l) && p1y < b - 0.10
+            })
+            .unwrap_or_else(|| panic!("{ch} ({px}px) missing 斜钩"));
+        assert!(
+            hook_i > 0 && hook_i < sts.len() - 1,
+            "{ch} ({px}px) 斜钩 must follow core and precede dot; hook_i={hook_i}/{}",
+            sts.len()
+        );
+        if has_pie {
+            assert!(
+                hook_i <= sts.len() - 3,
+                "{ch} ({px}px) expected 斜撇 between 斜钩 ({hook_i}) and final dot ({})",
+                sts.len() - 1
+            );
+        }
+    }
+}

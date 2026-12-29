@@ -2704,6 +2704,181 @@ fn emit_cell_recursive(
             cell = restored;
         }
 
+        // 0i. `弋`/`戈`/`氐` diagonal-hook (`斜钩`) and final dot (`丶`) ahead of Left-Right
+        // `Rule 1`: `式`/`武`/`贰`/`弋` emit `[core] -> 斜钩 -> 右上末点`; `戈`/`戊`/`戌`/`戍`/`成`/
+        // `我`/`戒`/`战`/`或`/`栽`/`载`/`找`/`浅`/`线`/`残` emit `[core] -> 斜钩 -> [斜撇] -> [右上末点]`;
+        // `氏`/`纸`/`低`/`底` emit `[core] -> 斜钩 -> [底点]`.
+        if cw >= 2.0 && ch >= 2.0 {
+            let emit_ordered =
+                |items: Vec<BatchBox>, cursor: &mut Point, order: &mut Vec<usize>| {
+                    for batch in items {
+                        *cursor = *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+                        order.extend(batch.indices);
+                    }
+                };
+            let hook_candidates: Vec<usize> = cell
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| {
+                    let p0 = p_start(b);
+                    let p1 = p_end(b);
+                    let (mut v_sum, mut v_cnt) = (0.0, 0usize);
+                    let mut up_max_x = b.left;
+                    let mut saw_primary = false;
+                    for &idx in &b.indices {
+                        if strokes[idx].kind != Kind::Extra {
+                            saw_primary = true;
+                            for p in &strokes[idx].pts {
+                                let yd = height_mm - p[1];
+                                if yd >= b.bottom - 0.06 * ch {
+                                    v_sum += p[0];
+                                    v_cnt += 1;
+                                }
+                                if yd <= b.top + 0.18 * ch && p[0] > up_max_x {
+                                    up_max_x = p[0];
+                                }
+                            }
+                        }
+                    }
+                    if !saw_primary {
+                        for &idx in &b.indices {
+                            for p in &strokes[idx].pts {
+                                let yd = height_mm - p[1];
+                                if yd >= b.bottom - 0.06 * ch {
+                                    v_sum += p[0];
+                                    v_cnt += 1;
+                                }
+                                if yd <= b.top + 0.18 * ch && p[0] > up_max_x {
+                                    up_max_x = p[0];
+                                }
+                            }
+                        }
+                    }
+                    let valley_ok = v_cnt > 0 && (v_sum / v_cnt as f64) >= c_left + 0.86 * cw;
+                    let no_top_shelf = up_max_x <= b.left + 0.22 * cw;
+                    b.top <= c_top + 0.18 * ch
+                        && b.bottom >= c_top + 0.85 * ch
+                        && b.right >= c_left + 0.90 * cw
+                        && b.left >= c_left + 0.24 * cw
+                        && b.left <= c_left + 0.68 * cw
+                        && p0[0] <= b.left + 0.12 * cw
+                        && p0[1] <= c_top + 0.18 * ch
+                        && p1[0] >= c_left + 0.88 * cw
+                        && p1[1] < b.bottom - 0.10 * ch
+                        && valley_ok
+                        && no_top_shelf
+                })
+                .map(|(i, _)| i)
+                .collect();
+            if hook_candidates.len() == 1 {
+                let h_idx = hook_candidates[0];
+                let hook_left = cell[h_idx].left;
+                let mut ge_hook = Vec::new();
+                let mut ge_dot = Vec::new();
+                let mut ge_pie = Vec::new();
+                let mut ge_before = Vec::new();
+                for (i, b) in cell.into_iter().enumerate() {
+                    if i == h_idx {
+                        ge_hook.push(b);
+                        continue;
+                    }
+                    let p0 = p_start(&b);
+                    let p1 = p_end(&b);
+                    let is_dot = b.left >= c_left + 0.46 * cw
+                        && b.left >= hook_left - 0.05 * cw
+                        && b.right >= hook_left + 0.06 * cw
+                        && b.top <= c_top + 0.25 * ch
+                        && b.bottom <= c_top + 0.38 * ch
+                        && b.w() <= 0.36 * cw
+                        && b.h() <= 0.25 * ch
+                        && p1[1] >= p0[1] + 0.03 * ch
+                        && p1[0] >= p0[0] - 0.02 * cw;
+                    let is_pie = p0[0] >= c_left + 0.50 * cw
+                        && p0[0] >= hook_left + 0.08 * cw
+                        && b.top >= c_top + 0.28 * ch
+                        && b.top <= c_top + 0.72 * ch
+                        && p1[0] < p0[0] - 0.10 * cw
+                        && p1[1] > p0[1] + 0.15 * ch;
+                    if is_dot {
+                        ge_dot.push(b);
+                    } else if is_pie {
+                        ge_pie.push(b);
+                    } else {
+                        ge_before.push(b);
+                    }
+                }
+                let has_xbar = ge_before.iter().any(|b| {
+                    b.left <= hook_left - 0.06 * cw
+                        && b.right >= hook_left + 0.10 * cw
+                        && b.w() >= 0.24 * cw
+                        && b.w() >= 1.8 * b.h().max(0.01)
+                        && b.top <= c_top + 0.58 * ch
+                });
+                let has_ge_witness = !ge_dot.is_empty() || !ge_pie.is_empty() || has_xbar;
+                if ge_dot.is_empty() && ge_pie.is_empty() && has_xbar {
+                    let mut di_dots = Vec::new();
+                    let mut kept = Vec::new();
+                    for b in ge_before {
+                        let p0 = p_start(&b);
+                        let p1 = p_end(&b);
+                        let is_di_dot = b.top >= c_top + 0.68 * ch
+                            && b.left >= hook_left - 0.12 * cw
+                            && b.right <= c_left + 0.86 * cw
+                            && b.w() <= 0.26 * cw
+                            && b.h() <= 0.24 * ch
+                            && p1[1] >= p0[1] + 0.03 * ch
+                            && p1[0] >= p0[0] - 0.02 * cw;
+                        if is_di_dot {
+                            di_dots.push(b);
+                        } else {
+                            kept.push(b);
+                        }
+                    }
+                    if di_dots.len() == 1 && !kept.is_empty() {
+                        ge_dot = di_dots;
+                        ge_before = kept;
+                    } else {
+                        kept.extend(di_dots);
+                        ge_before = kept;
+                    }
+                }
+                let has_cross_or_left = ge_before
+                    .iter()
+                    .any(|b| b.left <= hook_left - 0.08 * cw && b.top <= c_top + 0.55 * ch);
+                if ge_dot.len() <= 1 && !ge_before.is_empty() && has_cross_or_left && has_ge_witness
+                {
+                    ge_pie.sort_by(|a, b| {
+                        a.top
+                            .total_cmp(&b.top)
+                            .then_with(|| a.left.total_cmp(&b.left))
+                    });
+                    mark_canonical(
+                        &[&ge_before, &ge_hook, &ge_pie, &ge_dot],
+                        strokes,
+                        cell_canonical,
+                    );
+                    emit_cell_recursive(
+                        ge_before,
+                        strokes,
+                        height_mm,
+                        cursor,
+                        order,
+                        depth + 1,
+                        cell_canonical,
+                    );
+                    emit_ordered(ge_hook, cursor, order);
+                    emit_ordered(ge_pie, cursor, order);
+                    emit_ordered(ge_dot, cursor, order);
+                    return;
+                }
+                let mut restored = ge_before;
+                restored.extend(ge_hook);
+                restored.extend(ge_pie);
+                restored.extend(ge_dot);
+                cell = restored;
+            }
+        }
+
         // 1. Left-Right radical split (左右结构): finish left component completely first.
         // Use the upper-body left edge for right-radical `竖撇` and overhanging diagonal `撇`
         // strokes (including multi-stroke batches such as `月` in `明`) whose bottom-left tail
@@ -6659,6 +6834,195 @@ mod tests {
         assert!(
             left_x(&native_bao[0]) >= 11.0 && right_x(&native_bao[0]) >= 18.5,
             "all-Native roof must keep shorter raw travel order [bar_hook, crown, ...] rather than hoisting crown"
+        );
+    }
+
+    #[test]
+    fn rule_0i_ge_diagonal_hook_and_dot_order_and_guards() {
+        let cancel = Cancellation::default();
+        let h_mm = 30.0;
+        let mk = |pts: Vec<[f64; 2]>| Stroke {
+            kind: Kind::Centerline,
+            pressure: vec![128; pts.len()],
+            color: [0, 0, 0],
+            is_dot_dab: false,
+            pts: pts.into_iter().map(|[x, y]| [x, h_mm - y]).collect(),
+            closed: false,
+        };
+        let mk_extra = |pts: Vec<[f64; 2]>| Stroke {
+            kind: Kind::Extra,
+            pressure: vec![128; pts.len()],
+            color: [0, 0, 0],
+            is_dot_dab: false,
+            pts: pts.into_iter().map(|[x, y]| [x, h_mm - y]).collect(),
+            closed: false,
+        };
+        let mk_native = |pts: Vec<[f64; 2]>| Stroke {
+            kind: Kind::Native,
+            pressure: vec![128; pts.len()],
+            color: [0, 0, 0],
+            is_dot_dab: false,
+            pts: pts.into_iter().map(|[x, y]| [x, h_mm - y]).collect(),
+            closed: false,
+        };
+        let run = |strokes: Vec<Stroke>| -> Vec<Stroke> {
+            let n = strokes.len();
+            let mut proj = Project {
+                width_mm: 40.0,
+                height_mm: h_mm,
+                strokes,
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            proj.arrange(&cancel).unwrap();
+            assert_eq!(proj.strokes.len(), n, "stroke conservation violated");
+            proj.strokes
+        };
+        let top_y = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| h_mm - p[1])
+                .fold(f64::INFINITY, f64::min)
+        };
+        let bot_y = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| h_mm - p[1])
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        let left_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+        let right_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+
+        // 1. `戈` scrambled: [斜钩, 撇, 横, 点] -> [横, 斜钩, 撇, 点].
+        let ge = run(vec![
+            mk(vec![[13.0, 10.0], [16.5, 17.5], [19.0, 19.6], [19.8, 16.8]]), // 斜钩
+            mk(vec![[17.6, 14.0], [14.0, 17.0], [10.4, 19.4]]),               // 撇
+            mk(vec![[10.0, 13.6], [18.2, 13.0]]),                             // 横
+            mk(vec![[15.2, 10.8], [16.6, 12.0]]),                             // 右上末点
+        ]);
+        assert!(left_x(&ge[0]) <= 10.2 && bot_y(&ge[0]) <= 14.0, "ge bar #0");
+        assert!(
+            right_x(&ge[1]) >= 19.5 && bot_y(&ge[1]) >= 19.2,
+            "ge hook #1"
+        );
+        assert!(
+            left_x(&ge[2]) <= 10.6 && bot_y(&ge[2]) >= 19.0 && top_y(&ge[2]) >= 13.8,
+            "ge pie #2"
+        );
+        assert!(
+            top_y(&ge[3]) <= 11.0 && bot_y(&ge[3]) <= 12.5 && left_x(&ge[3]) >= 15.0,
+            "ge final dot #3"
+        );
+
+        // 2. `弋` with `Kind::Extra` on bar and dot fed first: [横, Extra, 斜钩, 点].
+        let yi = run(vec![
+            mk(vec![[15.8, 10.8], [17.4, 12.4]]),
+            mk(vec![[13.2, 10.0], [16.8, 17.5], [19.2, 19.6], [19.8, 16.8]]),
+            mk(vec![[10.0, 13.8], [18.2, 13.0]]),
+            mk_extra(vec![[10.1, 13.9], [18.1, 13.1]]),
+        ]);
+        assert_eq!(yi.len(), 4);
+        assert!(left_x(&yi[0]) <= 10.2, "yi bar #0");
+        assert_eq!(yi[1].kind, Kind::Extra, "yi Extra stays paired after bar");
+        assert!(right_x(&yi[2]) >= 19.5, "yi hook #2");
+        assert!(top_y(&yi[3]) <= 11.0 && bot_y(&yi[3]) <= 12.8, "yi dot #3");
+
+        // 3. `戊`-like split `斜撇` sorted top-to-bottom between `斜钩` and `右上末点`.
+        let wu_split = run(vec![
+            mk(vec![[16.0, 10.6], [17.2, 11.8]]), // dot
+            mk(vec![[15.8, 16.6], [12.4, 19.0]]), // lower pie
+            mk(vec![[18.0, 13.8], [16.2, 16.0]]), // upper pie
+            mk(vec![[14.2, 10.0], [17.2, 17.5], [19.4, 19.6], [19.8, 16.8]]), // 斜钩
+            mk(vec![[10.0, 13.2], [18.2, 12.8]]), // 横
+        ]);
+        assert!(left_x(&wu_split[0]) <= 10.2, "wu bar #0");
+        assert!(right_x(&wu_split[1]) >= 19.5, "wu hook #1");
+        assert!(top_y(&wu_split[2]) <= 14.2, "wu upper pie #2");
+        assert!(top_y(&wu_split[3]) >= 16.2, "wu lower pie #3");
+        assert!(
+            top_y(&wu_split[4]) <= 11.0 && bot_y(&wu_split[4]) <= 12.2,
+            "wu dot #4"
+        );
+
+        // 4. Negative `犬`-like (`捺` does not curl upward: p1.y == b.bottom) must not match.
+        let quan = run(vec![
+            mk(vec![[16.2, 10.4], [17.4, 11.6]]),               // dot
+            mk(vec![[14.0, 13.6], [19.6, 19.6]]),               // flat 捺 (no upward hook curl)
+            mk(vec![[10.0, 13.6], [18.8, 13.4]]),               // bar
+            mk(vec![[14.0, 10.0], [13.2, 15.0], [10.2, 19.6]]), // pie
+        ]);
+        assert_eq!(quan.len(), 4);
+        assert!(
+            top_y(&quan[0]) <= 10.6 && bot_y(&quan[0]) <= 12.0,
+            "犬-like dot must not be moved to end by Rule 0i"
+        );
+
+        // 5. All-`Kind::Native` `戈` keeps shorter raw travel order (zero canonical allowance).
+        // Raw [hook, dot, bar, pie]:
+        //   (19.8,16.8)->(15.2,10.8)=7.57 + (16.6,12.0)->(10.0,13.6)=6.79 + (18.2,13.0)->(17.6,14.0)=1.17 = 15.53 mm
+        // Canonical [bar, hook, pie, dot]:
+        //   (18.2,13.0)->(13.0,10.0)=6.00 + (19.8,16.8)->(17.6,14.0)=3.56 + (10.4,19.4)->(15.2,10.8)=9.85 = 19.41 mm
+        let native_ge = run(vec![
+            mk_native(vec![[13.0, 10.0], [16.5, 17.5], [19.0, 19.6], [19.8, 16.8]]),
+            mk_native(vec![[15.2, 10.8], [16.6, 12.0]]),
+            mk_native(vec![[10.0, 13.6], [18.2, 13.0]]),
+            mk_native(vec![[17.6, 14.0], [14.0, 17.0], [10.4, 19.4]]),
+        ]);
+        assert!(
+            right_x(&native_ge[0]) >= 19.5 && bot_y(&native_ge[0]) >= 19.2,
+            "all-Native 戈 must keep shorter raw travel order [hook, dot, bar, pie]"
+        );
+
+        // 6. Negative `电`/`屯`-like `竖弯钩`: bottom valley sits near `16.8` (< `c_left + 0.86*cw = 18.43`),
+        //    so `Rule 0i` must not treat it as `斜钩` or push a top-right dot past it.
+        let dian_like = run(vec![
+            mk(vec![
+                [14.0, 10.0],
+                [14.0, 19.2],
+                [17.0, 19.6],
+                [19.6, 19.2],
+                [19.8, 16.8],
+            ]), // 竖弯钩 (valley avg x ≈ 16.87 < 18.43)
+            mk(vec![[16.0, 10.8], [17.4, 12.2]]), // top-right dot
+            mk(vec![[10.0, 13.2], [17.6, 13.2]]), // inner bar
+            mk(vec![[10.0, 13.2], [10.0, 16.6]]), // inner left stem
+        ]);
+        assert_eq!(dian_like.len(), 4);
+        assert!(
+            bot_y(&dian_like[0]) >= 19.2 && right_x(&dian_like[0]) >= 19.5,
+            "竖弯钩 must not be delayed behind inner bar by Rule 0i"
+        );
+
+        // 7. Negative `凤`-like `横斜钩` (`⺄`): upper shelf reaches far right (`up_max_x - b.left ≈ 0.53*cw > 0.22*cw`),
+        //    so `Rule 0i` must keep `横斜钩` ahead of inner `又`.
+        let feng_like = run(vec![
+            mk(vec![[10.0, 10.0], [9.6, 19.6]]),
+            mk(vec![[12.5, 10.4], [17.8, 10.4], [18.6, 19.4], [19.8, 17.0]]),
+            mk(vec![[12.6, 13.5], [16.2, 13.5], [13.0, 19.0]]),
+        ]);
+        assert_eq!(feng_like.len(), 3);
+        assert!(
+            right_x(&feng_like[1]) >= 19.5 && top_y(&feng_like[1]) <= 10.6,
+            "凤-like 横斜钩 must stay #1 ahead of inner 又"
+        );
+
+        // 8. Positive `低`-like `氐` with bottom dot fed before `斜钩` -> `[core+bar] -> 斜钩 -> 底点`.
+        let di_like = run(vec![
+            mk(vec![[15.4, 17.8], [16.8, 19.4]]), // bottom dot (scrambled #0)
+            mk(vec![[15.2, 10.8], [17.8, 17.8], [19.2, 19.6], [19.8, 17.0]]), // 斜钩
+            mk(vec![[10.0, 10.6], [9.6, 19.2]]),  // left 亻
+            mk(vec![[12.2, 13.6], [18.6, 13.2]]), // crossing horizontal bar
+        ]);
+        assert_eq!(di_like.len(), 4);
+        assert!(
+            right_x(&di_like[2]) >= 19.5 && bot_y(&di_like[2]) >= 19.2,
+            "低-like 斜钩 must be #2 (second-to-last)"
+        );
+        assert!(
+            top_y(&di_like[3]) >= 17.5
+                && left_x(&di_like[3]) >= 15.0
+                && right_x(&di_like[3]) <= 17.2,
+            "低-like bottom dot must be #3 (last)"
         );
     }
 }
