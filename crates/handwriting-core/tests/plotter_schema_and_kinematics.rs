@@ -1761,3 +1761,439 @@ fn svg_preflight_verifies_panache_svg_modes_and_catches_plotter_traps() {
             .contains("SVG Preflight: PASS")
     );
 }
+
+#[test]
+fn dxf_preflight_verifies_panache_r12_exports_and_catches_cad_hazards() {
+    let script = repo_root().join("examples/plotter/plotter_dxf_preflight.py");
+    assert!(script.is_file(), "missing {}", script.display());
+    let bin = env!("CARGO_BIN_EXE_panache-plot");
+    let font = repo_root().join("assets/font_assets/霞鹜文楷.ttf");
+
+    let run_panache = |args: &[&str], stdin_text: &str| {
+        let mut child = Command::new(bin)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn panache-plot");
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(stdin_text.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "panache-plot {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+
+    let run_preflight = |args: &[&str], input: &[u8]| {
+        let mut child = Command::new("python3")
+            .env("PYTHONUTF8", "1")
+            .env("PYTHONIOENCODING", "utf-8")
+            .arg(&script)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn plotter_dxf_preflight.py");
+        child.stdin.as_mut().unwrap().write_all(input).unwrap();
+        let out = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !stderr.contains("Traceback"),
+            "unexpected Python traceback: {stderr}"
+        );
+        out
+    };
+    let parse_json = |out: &std::process::Output| -> Value {
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+            panic!(
+                "invalid JSON ({e}): stdout={} stderr={}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+        })
+    };
+
+    let sample = "春眠不觉晓\n\\textcolor{red}{E = mc^2}";
+    let font_s = font.to_str().unwrap();
+
+    // 1. Calibration sheet A5 DXF R12 passes `--require-r12 --require-mm-units --strict`.
+    let cal_dxf = run_panache(&["--calibration", "--paper", "a5", "-f", "dxf"], "");
+    let cal_pf = run_preflight(
+        &[
+            "-",
+            "--bed-mm",
+            "148,210",
+            "--require-r12",
+            "--require-mm-units",
+            "--strict",
+            "--format",
+            "json",
+        ],
+        &cal_dxf,
+    );
+    assert_eq!(
+        cal_pf.status.code(),
+        Some(0),
+        "calibration dxf failed: {}",
+        String::from_utf8_lossy(&cal_pf.stdout)
+    );
+    let cal_rep = parse_json(&cal_pf);
+    assert_eq!(cal_rep["ok"], true);
+    assert_eq!(cal_rep["is_r12"], true);
+    assert_eq!(cal_rep["metric_mm_units"], true);
+    assert_eq!(cal_rep["errors"].as_array().unwrap().len(), 0);
+    assert_eq!(cal_rep["warnings"].as_array().unwrap().len(), 0);
+
+    // 2. Multi-color A5 `--grid --dxf-guides`: skips `0_GUIDE` by default, includes with `--include-guide-layer`.
+    let grid_dxf = run_panache(
+        &[
+            "--font",
+            font_s,
+            "--paper",
+            "a5",
+            "-f",
+            "dxf",
+            "--dxf-guides",
+            "--grid",
+            "--grid-cell-mm",
+            "8",
+            "--margin-mm",
+            "14",
+            "--seed",
+            "7",
+        ],
+        sample,
+    );
+    let grid_pf = run_preflight(
+        &[
+            "-",
+            "--bed-mm",
+            "148,210",
+            "--require-r12",
+            "--require-mm-units",
+            "--strict",
+            "--format",
+            "json",
+        ],
+        &grid_dxf,
+    );
+    assert_eq!(grid_pf.status.code(), Some(0));
+    let grid_rep = parse_json(&grid_pf);
+    assert_eq!(grid_rep["pen_layers"].as_array().unwrap().len(), 2);
+    assert!(
+        grid_rep["skipped_layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "0_GUIDE")
+    );
+    let ink_strokes = grid_rep["stroke_count"].as_u64().unwrap();
+
+    let grid_inc_pf = run_preflight(
+        &[
+            "-",
+            "--bed-mm",
+            "148,210",
+            "--require-r12",
+            "--require-mm-units",
+            "--include-guide-layer",
+            "--strict",
+            "--format",
+            "json",
+        ],
+        &grid_dxf,
+    );
+    assert_eq!(grid_inc_pf.status.code(), Some(0));
+    let grid_inc_rep = parse_json(&grid_inc_pf);
+    assert!(grid_inc_rep["stroke_count"].as_u64().unwrap() > ink_strokes);
+    assert!(
+        grid_inc_rep["skipped_layers"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // 3. Subdivided + top-left origin export passes `--strict`.
+    let sub_dxf = run_panache(
+        &[
+            "--font",
+            font_s,
+            "--paper",
+            "a5",
+            "-f",
+            "dxf",
+            "--max-segment-mm",
+            "2.5",
+            "--origin",
+            "top-left",
+            "--seed",
+            "7",
+        ],
+        sample,
+    );
+    let sub_pf = run_preflight(
+        &[
+            "-",
+            "--bed-mm",
+            "148,210",
+            "--require-r12",
+            "--require-mm-units",
+            "--strict",
+            "--format",
+            "json",
+        ],
+        &sub_dxf,
+    );
+    assert_eq!(sub_pf.status.code(), Some(0));
+
+    // 4. `--out-dir` + `--pen-layers -f dxf --dxf-guides`: every per-pen DXF passes `--strict`.
+    let tmp = tempfile::tempdir().unwrap();
+    let batch_dir = tmp.path().join("dxf_layers");
+    let _ = run_panache(
+        &[
+            "--font",
+            font_s,
+            "--paper",
+            "a5",
+            "-f",
+            "dxf",
+            "--dxf-guides",
+            "--out-dir",
+            batch_dir.to_str().unwrap(),
+            "--pen-layers",
+            "--seed",
+            "7",
+        ],
+        sample,
+    );
+    let mut pen_dxf_count = 0usize;
+    for entry in fs::read_dir(&batch_dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) == Some("dxf") {
+            pen_dxf_count += 1;
+            let pf = Command::new("python3")
+                .arg(&script)
+                .args([
+                    path.to_str().unwrap(),
+                    "--bed-mm",
+                    "148,210",
+                    "--require-r12",
+                    "--require-mm-units",
+                    "--strict",
+                    "--format",
+                    "json",
+                ])
+                .output()
+                .unwrap();
+            assert_eq!(
+                pf.status.code(),
+                Some(0),
+                "per-pen DXF {} failed: {}",
+                path.display(),
+                String::from_utf8_lossy(&pf.stdout)
+            );
+        }
+    }
+    assert!(pen_dxf_count >= 2);
+
+    // 5. CAD & adversarial hazards (all exit 2, zero Python traceback).
+    let valid_hdr = "  0\nSECTION\n  2\nHEADER\n  9\n$ACADVER\n  1\nAC1009\n  9\n$INSUNITS\n 70\n4\n  9\n$MEASUREMENT\n 70\n1\n  0\nENDSEC\n";
+    let wrap_ent = |body: &str, hdr: &str| -> Vec<u8> {
+        format!("{hdr}  0\nSECTION\n  2\nENTITIES\n{body}  0\nENDSEC\n  0\nEOF\n").into_bytes()
+    };
+
+    let huge_coord = wrap_ent(
+        &format!(
+            "  0\nLINE\n  8\n0\n 10\n{}\n 20\n1\n 11\n5\n 21\n5\n",
+            "9".repeat(5000)
+        ),
+        valid_hdr,
+    );
+    let huge_code = format!("{}\nSECTION\n  0\nEOF\n", "9".repeat(5000)).into_bytes();
+    let ovf_line = wrap_ent(
+        "  0\nLINE\n  8\n0\n 10\n-1e308\n 20\n0\n 11\n1e308\n 21\n0\n",
+        valid_hdr,
+    );
+    let inch_hdr = "  0\nSECTION\n  2\nHEADER\n  9\n$ACADVER\n  1\nAC1009\n  9\n$INSUNITS\n 70\n1\n  9\n$MEASUREMENT\n 70\n0\n  0\nENDSEC\n";
+    let bad_aci = format!(
+        "{valid_hdr}  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n  0\nLAYER\n  2\nBAD\n 62\n999\n  0\nENDTAB\n  0\nENDSEC\n  0\nSECTION\n  2\nENTITIES\n  0\nENDSEC\n  0\nEOF\n"
+    )
+    .into_bytes();
+
+    let err_cases: &[(&[&str], Vec<u8>, &str)] = &[
+        (
+            &["-", "--format", "json"],
+            b"AutoCAD Binary DXF\r\n\x1a\x00".to_vec(),
+            "E_BINARY_DXF",
+        ),
+        (
+            &["-", "--format", "json"],
+            b"  0\nSECTION\n  2\n".to_vec(),
+            "E_ODD_PAIR_STREAM",
+        ),
+        (
+            &["-", "--format", "json"],
+            b"  0\nSECTION\n  2\nHEADER\n  0\nENDSEC\n".to_vec(),
+            "E_MISSING_EOF",
+        ),
+        (
+            &["-", "--format", "json"],
+            wrap_ent(
+                "  0\nPOLYLINE\n  8\n0\n 66\n1\n  0\nVERTEX\n  8\n0\n 10\n1\n 20\n1\n  0\nVERTEX\n  8\n0\n 10\n5\n 20\n5\n",
+                valid_hdr,
+            ),
+            "E_UNCLOSED_POLYLINE",
+        ),
+        (
+            &["-", "--require-r12", "--format", "json"],
+            wrap_ent(
+                "  0\nLINE\n100\nAcDbEntity\n  8\n0\n 10\n1\n 20\n1\n 11\n5\n 21\n5\n",
+                valid_hdr,
+            ),
+            "E_R12_VIOLATION",
+        ),
+        (
+            &["-", "--require-r12", "--format", "json"],
+            wrap_ent(
+                "  0\nLWPOLYLINE\n  8\n0\n 90\n2\n 10\n1\n 20\n1\n 10\n5\n 20\n5\n",
+                valid_hdr,
+            ),
+            "E_R12_VIOLATION",
+        ),
+        (
+            &["-", "--require-r12", "--format", "json"],
+            wrap_ent("  0\nSPLINE\n  8\n0\n", valid_hdr),
+            "E_R12_VIOLATION",
+        ),
+        (
+            &["-", "--format", "json"],
+            wrap_ent("  0\nTEXT\n  8\n0\n 10\n1\n 20\n1\n  1\nhi\n", valid_hdr),
+            "E_UNCONVERTED_TEXT",
+        ),
+        (
+            &["-", "--require-mm-units", "--format", "json"],
+            wrap_ent(
+                "  0\nLINE\n  8\n0\n 10\n1\n 20\n1\n 11\n5\n 21\n5\n",
+                inch_hdr,
+            ),
+            "E_NON_MM_UNITS",
+        ),
+        (&["-", "--format", "json"], bad_aci, "E_INVALID_ACI"),
+        (
+            &["-", "--bed-mm", "148,210", "--format", "json"],
+            wrap_ent(
+                "  0\nLINE\n  8\n0\n 10\n1\n 20\n1\n 11\n300\n 21\n5\n",
+                valid_hdr,
+            ),
+            "E_BED_BOUNDS",
+        ),
+        (&["-", "--format", "json"], huge_coord, "E_INVALID_COORD"),
+        (
+            &["-", "--format", "json"],
+            huge_code,
+            "E_INVALID_GROUP_CODE",
+        ),
+        (&["-", "--format", "json"], ovf_line, "E_INVALID_COORD"),
+    ];
+    for (args, payload, expected) in err_cases {
+        let out = run_preflight(args, payload);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for {expected}, stdout={}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert!(
+            parse_json(&out)["errors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["code"] == *expected),
+            "missing {expected} in {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+
+    // Warning semantics: non-mm units without flag, turned-off negative ACI layer, `-0.0000` under `--strict`.
+    let inch_warn = run_preflight(
+        &["-", "--format", "json"],
+        &wrap_ent(
+            "  0\nLINE\n  8\n0\n 10\n1\n 20\n1\n 11\n5\n 21\n5\n",
+            inch_hdr,
+        ),
+    );
+    assert_eq!(inch_warn.status.code(), Some(0));
+    assert!(
+        parse_json(&inch_warn)["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["code"] == "W_NON_MM_UNITS")
+    );
+
+    let off_layer = format!(
+        "{valid_hdr}  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n  0\nLAYER\n  2\nOFFL\n 62\n-1\n  0\nENDTAB\n  0\nENDSEC\n  0\nSECTION\n  2\nENTITIES\n  0\nLINE\n  8\noffL\n 10\n1\n 20\n1\n 11\n5\n 21\n5\n  0\nENDSEC\n  0\nEOF\n"
+    );
+    let off_out = run_preflight(&["-", "--format", "json"], off_layer.as_bytes());
+    assert_eq!(off_out.status.code(), Some(0));
+    let off_rep = parse_json(&off_out);
+    assert_eq!(off_rep["stroke_count"], 0);
+    assert!(
+        off_rep["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["code"] == "W_EMPTY_PLOT")
+    );
+
+    let neg_zero = wrap_ent(
+        "  0\nLINE\n  8\n0\n 10\n-0.0000\n 20\n1\n 11\n5\n 21\n5\n",
+        valid_hdr,
+    );
+    let nz_strict = run_preflight(&["-", "--strict", "--format", "json"], &neg_zero);
+    assert_eq!(nz_strict.status.code(), Some(2));
+    assert!(
+        parse_json(&nz_strict)["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["code"] == "W_NEGATIVE_ZERO")
+    );
+
+    // Invalid `--draw-mm-s 0` fails cleanly with exit 2.
+    let bad_speed = run_preflight(&["-", "--draw-mm-s", "0"], &cal_dxf);
+    assert_eq!(bad_speed.status.code(), Some(2));
+
+    // Bulge polyline + CIRCLE + ARC + summary file output (`-o`).
+    let shapes = wrap_ent(
+        "  0\nPOLYLINE\n  8\n0\n 66\n1\n 70\n0\n  0\nVERTEX\n  8\n0\n 10\n10\n 20\n10\n 42\n1.0\n  0\nVERTEX\n  8\n0\n 10\n20\n 20\n10\n  0\nSEQEND\n  8\n0\n  0\nCIRCLE\n  8\n0\n 10\n40\n 20\n40\n 40\n5\n  0\nARC\n  8\n0\n 10\n60\n 20\n40\n 40\n5\n 50\n0\n 51\n90\n",
+        valid_hdr,
+    );
+    let report_path = tmp.path().join("dxf_report.txt");
+    let shape_out = run_preflight(
+        &[
+            "-",
+            "--strict",
+            "--format",
+            "summary",
+            "-o",
+            report_path.to_str().unwrap(),
+        ],
+        &shapes,
+    );
+    assert_eq!(shape_out.status.code(), Some(0));
+    assert!(
+        fs::read_to_string(&report_path)
+            .unwrap()
+            .contains("DXF Preflight: PASS")
+    );
+}
