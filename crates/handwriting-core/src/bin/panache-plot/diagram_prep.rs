@@ -1125,7 +1125,7 @@ fn is_valid_plain_tikz_text(text: &str) -> bool {
             '\\' => {
                 if !matches!(
                     chars.get(i + 1),
-                    Some('_' | '%' | '&' | '#' | '$' | '{' | '}')
+                    Some('_' | '%' | '&' | '#' | '$' | '{' | '}' | '*')
                 ) {
                     return false;
                 }
@@ -1854,6 +1854,15 @@ C \rar["k", dashed] & D
         );
         assert!(compile_env("tikzpicture", r"\node (a) at (0,0) {PEN_3};", &id_formula).is_none());
         assert!(compile_env("tikzpicture", r"\node (a) at (0,0) {\alpha};", &id_formula).is_none());
+        assert!(
+            compile_env(
+                "tikzpicture",
+                r"\node (a) at (0,0) {\$5 \{A \& B\} \#1 2\*3};",
+                &id_formula
+            )
+            .is_some()
+        );
+        assert!(compile_env("tikzpicture", r"\node (a) at (0,0) {\$a$};", &id_formula).is_none());
         let t0 = std::time::Instant::now();
         let unclosed_braces = "{".repeat(20_000);
         let unclosed_brackets = "[".repeat(20_000);

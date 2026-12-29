@@ -1563,7 +1563,7 @@ fn convert_env(env: &str, body: &str, depth: usize) -> String {
         return rows
             .into_iter()
             .map(|r| {
-                convert_math(&r.replace('&', " "), depth + 1)
+                convert_math(&split_env_cells(&r).join(" "), depth + 1)
                     .trim()
                     .to_owned()
             })
@@ -2270,5 +2270,17 @@ $E = mc^2$"#;
         );
         let deep_bf = format!("{}ok{}", "\\textbf{".repeat(120), "}".repeat(120));
         assert!(prepare(&deep_bf).contains("ok"));
+
+        // Round 13 audit Low-1/Low-5 regressions.
+        assert_eq!(
+            prepare(r"$$\begin{aligned} \text{A \& B} &= 1 \end{aligned}$$"),
+            "A & B = 1"
+        );
+        assert_eq!(prepare(r"\\textbf{foo}"), r"\\textbf{foo}");
+        assert_eq!(prepare(r"\\(x^2\)"), r"\\(x^2\)");
+        assert_eq!(
+            prepare(r"$\begin{cases} {a \\ b} & 1 \\ c & 2 \end{cases}$"),
+            r#"⟦ cases: "a   b"  1 ; c  2 ⟧"#
+        );
     }
 }
