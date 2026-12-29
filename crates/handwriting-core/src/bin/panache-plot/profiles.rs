@@ -211,6 +211,7 @@ fn format_name(fmt: OutputFormat) -> &'static str {
         OutputFormat::FrameHpgl => "frame-hpgl",
         OutputFormat::Svg => "svg",
         OutputFormat::Wsproj => "wsproj",
+        OutputFormat::Html => "html",
     }
 }
 
@@ -288,23 +289,25 @@ pub(crate) fn apply_profile(cli: &mut Cli, profile: &'static MachineProfile) {
         OutputFormat::Gcode | OutputFormat::FrameGcode | OutputFormat::FramePauseGcode
     );
     let is_hpgl = matches!(cli.format, OutputFormat::Hpgl | OutputFormat::FrameHpgl);
+    let is_html = cli.format == OutputFormat::Html;
     let is_machine = is_gcode || is_hpgl;
 
-    if is_machine {
-        if !cli.origin_set
-            && let Some(origin) = profile.origin
-        {
-            cli.origin = origin;
-        }
-        if cli.bed_mm.is_none() {
-            cli.bed_mm = profile.bed_mm;
-        }
+    if is_machine
+        && !cli.origin_set
+        && let Some(origin) = profile.origin
+    {
+        cli.origin = origin;
+    }
+    if (is_machine || is_html) && cli.bed_mm.is_none() {
+        cli.bed_mm = profile.bed_mm;
     }
 
-    if is_gcode {
+    if is_gcode || is_html {
         if let Some(lift) = profile.lift {
             let profile_is_servo = matches!(lift, ProfileLift::Servo { .. });
-            if !cli.lift_set {
+            let has_z_only_flags =
+                cli.z_feed.is_some() || cli.z_pressure_mm.is_some() || cli.taper_mm.is_some();
+            if !(cli.lift_set || is_html && profile_is_servo && has_z_only_flags) {
                 cli.servo_lift = profile_is_servo;
             }
             if cli.servo_lift == profile_is_servo {
@@ -366,7 +369,8 @@ pub(crate) fn apply_profile(cli: &mut Cli, profile: &'static MachineProfile) {
         {
             cli.pause_on_color = pause;
         }
-        if !cli.gcode_progress_set
+        if is_gcode
+            && !cli.gcode_progress_set
             && matches!(
                 cli.format,
                 OutputFormat::Gcode | OutputFormat::FramePauseGcode

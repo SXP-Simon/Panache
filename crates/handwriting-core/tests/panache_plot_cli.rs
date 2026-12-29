@@ -3424,3 +3424,225 @@ fn list_profiles_and_profile_defaults_with_explicit_flag_overrides() {
     let _ = std::fs::remove_dir_all(&tmp_dir);
     let _ = std::fs::remove_dir_all(&tmp_dir_plain);
 }
+
+#[test]
+fn html_preview_single_multi_page_profile_stroke_range_and_out_dir() {
+    let font = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let extract_payload = |html: &str| -> Value {
+        let marker = r#"<script id="panache-plotter-data" type="application/json">"#;
+        let start = html
+            .find(marker)
+            .expect("embedded plotter JSON script block")
+            + marker.len();
+        let end = html[start..].find("</script>").expect("script close") + start;
+        serde_json::from_str(&html[start..end]).expect("valid embedded JSON")
+    };
+    let run_stdin = |args: &[&str], input: &str| -> String {
+        let mut child = Command::new(BIN)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "args={args:?} stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    // 1. Single-page HTML stroke count matches `--format json`, strictly offline CSP.
+    let json_raw = run_stdin(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--width-mm",
+            "100",
+            "--seed",
+            "7",
+            "-f",
+            "json",
+        ],
+        "你好\\textcolor{red}{世界}\n",
+    );
+    let json_doc: Value = serde_json::from_str(&json_raw).unwrap();
+    let html_raw = run_stdin(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--width-mm",
+            "100",
+            "--seed",
+            "7",
+            "-f",
+            "html",
+        ],
+        "你好\\textcolor{red}{世界}\n",
+    );
+    assert!(html_raw.contains("default-src 'none'"));
+    assert!(!html_raw.contains("http://"));
+    assert!(!html_raw.contains("https://"));
+    let html_doc = extract_payload(&html_raw);
+    assert_eq!(html_doc["plotter"], json_doc);
+    assert_eq!(html_doc["viewer"]["pause_on_color"], false);
+    assert!(html_doc["viewer"]["profile"].is_null());
+
+    // 2. Multi-page `--all-pages --format html` embeds all pages cleanly.
+    let multi_html = run_stdin(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--width-mm",
+            "100",
+            "--all-pages",
+            "--seed",
+            "7",
+            "-f",
+            "html",
+        ],
+        "第一页\n---\n第二页\n",
+    );
+    let multi_doc = extract_payload(&multi_html);
+    assert_eq!(multi_doc["plotter"]["pages"].as_array().unwrap().len(), 2);
+    assert_eq!(multi_doc["viewer"]["pages_meta"][0]["page_number"], 1);
+    assert_eq!(multi_doc["viewer"]["pages_meta"][1]["page_number"], 2);
+
+    // 3. `--profile klipper-pen --format html` inherits bed_mm, pause_on_color, and faster timing.
+    let default_cal = Command::new(BIN)
+        .args(["--calibration", "-f", "html"])
+        .output()
+        .unwrap();
+    assert!(default_cal.status.success());
+    let default_doc = extract_payload(&String::from_utf8(default_cal.stdout).unwrap());
+
+    let klipper_cal = Command::new(BIN)
+        .args(["--calibration", "--profile", "klipper-pen", "-f", "html"])
+        .output()
+        .unwrap();
+    assert!(
+        klipper_cal.status.success(),
+        "{}",
+        String::from_utf8_lossy(&klipper_cal.stderr)
+    );
+    let klipper_doc = extract_payload(&String::from_utf8(klipper_cal.stdout).unwrap());
+    assert_eq!(klipper_doc["viewer"]["profile"], "klipper-pen");
+    assert_eq!(
+        klipper_doc["viewer"]["bed_mm"],
+        serde_json::json!([220.0, 220.0])
+    );
+    assert_eq!(klipper_doc["viewer"]["pause_on_color"], true);
+    let d_sec = default_doc["viewer"]["pages_meta"][0]["estimated_seconds"]
+        .as_f64()
+        .unwrap();
+    let k_sec = klipper_doc["viewer"]["pages_meta"][0]["estimated_seconds"]
+        .as_f64()
+        .unwrap();
+    assert!(
+        k_sec < d_sec,
+        "klipper-pen html estimate ({k_sec}s) should be faster than default ({d_sec}s)"
+    );
+
+    // 4. `--stroke-range 5..10 --format html` embeds slice metadata for resume locator offset.
+    let sliced = Command::new(BIN)
+        .args([
+            "--calibration",
+            "--profile",
+            "klipper-pen",
+            "--stroke-range",
+            "5..10",
+            "-f",
+            "html",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        sliced.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sliced.stderr)
+    );
+    let sliced_doc = extract_payload(&String::from_utf8(sliced.stdout).unwrap());
+    assert_eq!(
+        sliced_doc["viewer"]["pages_meta"][0]["stroke_range"]["start"],
+        5
+    );
+    assert_eq!(
+        sliced_doc["viewer"]["pages_meta"][0]["stroke_range"]["end"],
+        10
+    );
+
+    // 5. `--out-dir` writes `book.preview.html` + `manifest.json` (`format: "html"`).
+    let out_dir =
+        std::env::temp_dir().join(format!("panache-plot-html-outdir-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out_dir);
+    let batch = Command::new(BIN)
+        .args([
+            "--calibration",
+            "--profile",
+            "klipper-pen",
+            "-f",
+            "html",
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        batch.status.success(),
+        "{}",
+        String::from_utf8_lossy(&batch.stderr)
+    );
+    assert!(out_dir.join("book.preview.html").exists());
+    let manifest: Value =
+        serde_json::from_slice(&std::fs::read(out_dir.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["format"], "html");
+    assert_eq!(manifest["profile"], "klipper-pen");
+    assert_eq!(manifest["files"][0]["file"], "book.preview.html");
+
+    // 6. `--pen-layers --format html` fails cleanly with exit code 2.
+    let bad = Command::new(BIN)
+        .args([
+            "--calibration",
+            "-f",
+            "html",
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+            "--pen-layers",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&bad.stderr).contains("--pen-layers"),
+        "{}",
+        String::from_utf8_lossy(&bad.stderr)
+    );
+
+    // 7. `--format html` with explicit `--z-feed` on servo profile keeps Z lift cleanly without conflict.
+    let z_override = Command::new(BIN)
+        .args([
+            "--calibration",
+            "--profile",
+            "eleksdraw-servo",
+            "-f",
+            "html",
+            "--z-feed",
+            "900",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        z_override.status.success(),
+        "{}",
+        String::from_utf8_lossy(&z_override.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&out_dir);
+}

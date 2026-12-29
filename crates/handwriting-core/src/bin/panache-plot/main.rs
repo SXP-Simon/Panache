@@ -6,6 +6,7 @@
 //! starting a GUI, HTTP daemon, or touching serial/USB hardware.
 
 mod diagram_prep;
+mod html_preview;
 mod prep;
 mod profiles;
 
@@ -39,6 +40,7 @@ enum OutputFormat {
     FrameHpgl,
     Svg,
     Wsproj,
+    Html,
 }
 
 #[derive(Debug)]
@@ -232,7 +234,8 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --stats                            将笔画数、预估耗时及标定靶标坐标输出至 stderr
 
 版面与轨迹:
-  -f, --format <fmt>                 json | gcode | frame-gcode | frame-pause-gcode | hpgl | frame-hpgl | svg | wsproj
+  -f, --format <fmt>                 json | gcode | frame-gcode | frame-pause-gcode | hpgl | frame-hpgl | svg | wsproj | html
+                                     （html 为零外部依赖离线 HTML5 交互回放与 --stroke-range 断点续写定位器）
   --profile <preset>                 内置机型预设（writerstudio-z | eleksdraw-servo | idraw-grbl | corexy-marlin | klipper-pen | axidraw-svg | hp7475a；显式参数始终优先）
   --paper <preset>                   标准纸张预设（如 a4、a5、a5-landscape、letter；显式宽高优先）
   --width-mm <f64>                   纸张物理宽度 mm（默认 148）
@@ -421,9 +424,10 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                     "frame-hpgl" => OutputFormat::FrameHpgl,
                     "svg" => OutputFormat::Svg,
                     "wsproj" => OutputFormat::Wsproj,
+                    "html" => OutputFormat::Html,
                     _ => {
                         return Err(format!(
-                            "不支持的输出格式: {v}（可选: json, gcode, frame-gcode, frame-pause-gcode, hpgl, frame-hpgl, svg, wsproj）"
+                            "不支持的输出格式: {v}（可选: json, gcode, frame-gcode, frame-pause-gcode, hpgl, frame-hpgl, svg, wsproj, html）"
                         ));
                     }
                 };
@@ -1113,7 +1117,7 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
     );
     if cli.all_pages && cli.out_dir.is_none() && !cli.inspect && single_page_format {
         return Err(
-            "单页格式（svg / gcode / frame-gcode / frame-pause-gcode / hpgl / frame-hpgl）不支持 --all-pages，请改用 --page <N>、--out-dir <dir> 或切换为 json / wsproj"
+            "单页格式（svg / gcode / frame-gcode / frame-pause-gcode / hpgl / frame-hpgl）不支持 --all-pages，请改用 --page <N>、--out-dir <dir> 或切换为 json / wsproj / html"
                 .to_owned(),
         );
     }
@@ -1346,7 +1350,10 @@ fn fiducial_stats_suffix(
     let Some(spec) = spec else {
         return String::new();
     };
-    let (fa, fb) = if matches!(format, OutputFormat::Svg | OutputFormat::Json) {
+    let (fa, fb) = if matches!(
+        format,
+        OutputFormat::Svg | OutputFormat::Json | OutputFormat::Html
+    ) {
         spec.fiducials_top_left_mm()
     } else {
         match origin {
@@ -1550,6 +1557,9 @@ fn is_color_grouped_execution(cli: &Cli) -> bool {
     ) && cli.pause_on_color)
         || (matches!(cli.format, OutputFormat::Hpgl | OutputFormat::FrameHpgl)
             && !cli.no_pen_carousel)
+        || (cli.format == OutputFormat::Html
+            && (cli.pause_on_color
+                || (cli.resolved_profile == Some("hp7475a") && !cli.no_pen_carousel)))
 }
 
 fn stroke_range_stats_suffix(book: &writerstudio::Book) -> String {
@@ -1578,6 +1588,7 @@ fn build_inspect_payload(
             | OutputFormat::FramePauseGcode
             | OutputFormat::Hpgl
             | OutputFormat::FrameHpgl
+            | OutputFormat::Html
     );
     let default_gcode = GcodeConfig::default();
     let est_cfg = if machine_format {
@@ -1782,7 +1793,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             match cli.format {
                 OutputFormat::Wsproj => writerstudio::PlotterFormat::Wsproj,
                 OutputFormat::Svg => writerstudio::PlotterFormat::Svg,
-                OutputFormat::Json => writerstudio::PlotterFormat::Json,
+                OutputFormat::Json | OutputFormat::Html => writerstudio::PlotterFormat::Json,
                 OutputFormat::Gcode | OutputFormat::FrameGcode | OutputFormat::FramePauseGcode => {
                     writerstudio::PlotterFormat::Gcode
                 }
@@ -1853,6 +1864,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                     | OutputFormat::FramePauseGcode
                     | OutputFormat::Hpgl
                     | OutputFormat::FrameHpgl
+                    | OutputFormat::Html
             ) {
                 &gcode_cfg
             } else {
@@ -1887,6 +1899,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             OutputFormat::FrameHpgl => "frame-hpgl",
             OutputFormat::Svg => "svg",
             OutputFormat::Wsproj => "wsproj",
+            OutputFormat::Html => "html",
         };
         let round4 = |v: f64| (v * 10000.0).round() / 10000.0;
         let round1 = |v: f64| (v * 10.0).round() / 10.0;
@@ -1902,16 +1915,29 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         let mut total_bytes = 0usize;
         let mut total_est_s = 0.0f64;
         match cli.format {
-            OutputFormat::Json | OutputFormat::Wsproj => {
+            OutputFormat::Json | OutputFormat::Wsproj | OutputFormat::Html => {
                 let mut buf = Vec::new();
-                let filename = if cli.format == OutputFormat::Json {
-                    book.write_plotter_json_with_max_segment(cli.max_segment_mm, &mut buf, &cancel)
+                let filename = match cli.format {
+                    OutputFormat::Json => {
+                        book.write_plotter_json_with_max_segment(
+                            cli.max_segment_mm,
+                            &mut buf,
+                            &cancel,
+                        )
                         .map_err(|e| (1, e.to_string()))?;
-                    "book.plotter.json"
-                } else {
-                    book.write(&mut buf, &cancel)
-                        .map_err(|e| (1, e.to_string()))?;
-                    "book.wsproj"
+                        "book.plotter.json"
+                    }
+                    OutputFormat::Wsproj => {
+                        book.write(&mut buf, &cancel)
+                            .map_err(|e| (1, e.to_string()))?;
+                        "book.wsproj"
+                    }
+                    _ => {
+                        html_preview::write_html_preview(
+                            cli, &book, &gcode_cfg, cal_spec, &mut buf, &cancel,
+                        )?;
+                        "book.preview.html"
+                    }
                 };
                 total_bytes += buf.len();
                 let strokes: usize = pages.iter().map(|p| p.stroke_count()).sum();
@@ -2094,6 +2120,9 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         OutputFormat::Json => book
             .write_plotter_json_with_max_segment(cli.max_segment_mm, &mut out, &cancel)
             .map_err(|e| (1, e.to_string()))?,
+        OutputFormat::Html => {
+            html_preview::write_html_preview(cli, &book, &gcode_cfg, cal_spec, &mut out, &cancel)?
+        }
         OutputFormat::Gcode | OutputFormat::FrameGcode | OutputFormat::FramePauseGcode => book
             .write_gcode(0, &gcode_cfg, &mut out, &cancel)
             .map_err(|e| (1, e.to_string()))?,
