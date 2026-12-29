@@ -3095,3 +3095,252 @@ fn rule_0k_fire_four_dots_real_font_order() {
         }
     }
 }
+
+#[test]
+fn rule_0a_nv_and_zi_real_font_order() {
+    use handwriting_core::{
+        FontBook, LayoutStyle, Limits, Parameters, RenderRequest,
+        writerstudio::{self, Compensation::Off, Mode, Options},
+    };
+    use serde_json::Value;
+
+    let font_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("LXGW WenKai font available");
+
+    let run_chars = |chars: &[char], font_size: f32| -> Vec<Vec<Vec<[f64; 2]>>> {
+        let fonts = FontBook::new(font_bytes.as_slice(), &[]).expect("parse LXGW WenKai");
+        let text = chars
+            .iter()
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>()
+            .join("\n---\n");
+        let opts = Options {
+            width_mm: 100.0,
+            pen_mm: 0.35,
+            mode: Mode::Hybrid,
+            compensation: Off,
+            dot_dab: false,
+            page: None,
+        };
+        let req = RenderRequest {
+            text,
+            fonts,
+            params: Parameters {
+                width: Some(1000),
+                height: Some(600),
+                left_margin: 60.0,
+                right_margin: 60.0,
+                top_margin: 72.0,
+                bottom_margin: 60.0,
+                font_size,
+                line_spacing: (font_size * 1.9).round(),
+                layout_style: LayoutStyle::Homework,
+                seed: 7,
+                preview: false,
+                strikethrough_probability: 0.0,
+                ..Parameters::default()
+            },
+            limits: Limits::default(),
+            background: None,
+            extra_backgrounds: vec![],
+        };
+        let book = writerstudio::generate(&req, opts, &Cancellation::default(), |_| Ok(()))
+            .expect("generate 女/子 pages");
+        let mut buf = Vec::new();
+        book.write_plotter_json(&mut buf, &Cancellation::default())
+            .expect("serialize plotter json");
+        let parsed: Value = serde_json::from_slice(&buf).expect("parse plotter json");
+        let pages = parsed["pages"].as_array().expect("pages array");
+        assert_eq!(pages.len(), chars.len());
+        pages
+            .iter()
+            .map(|page| {
+                page["blocks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .flat_map(|blk| blk["strokes"].as_array().unwrap().iter())
+                    .map(|s| {
+                        s["pts"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                            .collect::<Vec<_>>()
+                    })
+                    .filter(|pts| pts.len() >= 2)
+                    .collect()
+            })
+            .collect()
+    };
+
+    let norm_box = |sts: &[Vec<[f64; 2]>]| {
+        let cl = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::INFINITY, f64::min);
+        let cr = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let ct = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::INFINITY, f64::min);
+        let cb = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::NEG_INFINITY, f64::max);
+        (cl, ct, (cr - cl).max(0.01), (cb - ct).max(0.01))
+    };
+
+    let sub_norm = |sts: &[Vec<[f64; 2]>], keep: &dyn Fn(f64, f64, f64, f64) -> bool| {
+        let (cl, ct, cw, ch_h) = norm_box(sts);
+        sts.iter()
+            .filter(|s| {
+                let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+                let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+                let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch_h;
+                let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch_h;
+                keep(l, t, r, b)
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+
+    let assert_nv_last = |ch: char, px: f64, sts: &[Vec<[f64; 2]>]| {
+        let (cl, ct, cw, ch_h) = norm_box(sts);
+        let mut bars = Vec::new();
+        let mut bodies = Vec::new();
+        for (i, s) in sts.iter().enumerate() {
+            let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+            let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+            let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch_h;
+            let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch_h;
+            let p0 = ((s[0][0] - cl) / cw, (s[0][1] - ct) / ch_h);
+            let p1 = (
+                (s.last().unwrap()[0] - cl) / cw,
+                (s.last().unwrap()[1] - ct) / ch_h,
+            );
+            let is_bar = t >= 0.18
+                && b <= 0.62
+                && (b - t) <= 0.26
+                && (r - l) >= 0.14
+                && (r - l) >= (b - t) * 1.4
+                && p1.0 >= p0.0 + 0.12
+                && p1.1 <= p0.1 + 0.06;
+            if is_bar {
+                bars.push(i);
+            } else if b >= 0.65 {
+                bodies.push(i);
+            }
+        }
+        assert!(
+            !bars.is_empty() && !bodies.is_empty() && bars[0] > *bodies.last().unwrap(),
+            "{ch} ({px}px) 女 waist bar must emit after body strokes: bars={bars:?}, bodies={bodies:?}"
+        );
+    };
+
+    let assert_zi_last = |ch: char, px: f64, sts: &[Vec<[f64; 2]>]| {
+        let (cl, ct, cw, ch_h) = norm_box(sts);
+        let mut bars = Vec::new();
+        let mut hooks = Vec::new();
+        for (i, s) in sts.iter().enumerate() {
+            let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+            let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+            let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch_h;
+            let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch_h;
+            let p0 = ((s[0][0] - cl) / cw, (s[0][1] - ct) / ch_h);
+            let p1 = (
+                (s.last().unwrap()[0] - cl) / cw,
+                (s.last().unwrap()[1] - ct) / ch_h,
+            );
+            let is_bar = t >= 0.24
+                && b <= 0.74
+                && (b - t) <= 0.34
+                && (r - l) >= 0.16
+                && (r - l) >= (b - t) * 1.25
+                && p1.0 >= p0.0 + 0.14
+                && p1.1 <= p0.1 + 0.05;
+            if is_bar {
+                bars.push(i);
+            } else if b >= 0.85 {
+                hooks.push(i);
+            }
+        }
+        assert!(
+            !bars.is_empty() && !hooks.is_empty() && bars[0] > *hooks.last().unwrap(),
+            "{ch} ({px}px) 子 waist bar must emit after hook: bars={bars:?}, hooks={hooks:?}"
+        );
+    };
+
+    // Keep the exact 27-page sequence from `bench_nv_zi_r10.py` so per-page Homework RNG matches.
+    let all_chars: Vec<char> = "女安要妥姿婆耍好如妇妈姓姐妹姑娘婚嫁子字学孟季孝孩孙孤"
+        .chars()
+        .collect();
+    let pages_64 = run_chars(&all_chars, 64.0);
+    for (&ch, sts) in all_chars.iter().zip(pages_64.iter()) {
+        match ch {
+            '安' => assert_nv_last(ch, 64.0, sts),
+            '好' | '姑' => {
+                let left = sub_norm(sts, &|_, _, r, _| r <= 0.56);
+                assert_nv_last(ch, 64.0, &left);
+            }
+            _ => {}
+        }
+    }
+
+    let pages_80 = run_chars(&all_chars, 80.0);
+    for (&ch, sts) in all_chars.iter().zip(pages_80.iter()) {
+        match ch {
+            '女' | '安' => assert_nv_last(ch, 80.0, sts),
+            '好' => {
+                let left = sub_norm(sts, &|_, _, r, _| r <= 0.56);
+                let right = sub_norm(sts, &|l, _, _, _| l >= 0.42);
+                assert_nv_last(ch, 80.0, &left);
+                assert_zi_last(ch, 80.0, &right);
+            }
+            '子' => assert_zi_last(ch, 80.0, sts),
+            '字' => {
+                let bot = sub_norm(sts, &|_, t, _, _| t >= 0.30);
+                assert_zi_last(ch, 80.0, &bot);
+            }
+            _ => {}
+        }
+    }
+
+    // Negative controls: `于`, `干`, and `平` must keep horizontal bars BEFORE their final stem/hook.
+    // (`七` at 80px already emits `竖弯钩` ahead of its bar pre-Round-10; `bench_nv_zi_r10.py` verifies
+    // zero change on real `七`, and synthetic `qi_like` in `route.rs` guards `Rule 0a-4` against `七`.)
+    let neg_chars = ['于', '干', '平'];
+    for (&ch, sts) in neg_chars.iter().zip(run_chars(&neg_chars, 80.0).iter()) {
+        let (cl, ct, cw, ch_h) = norm_box(sts);
+        let wide_bar_i = sts
+            .iter()
+            .position(|s| {
+                let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+                let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+                let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch_h;
+                let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch_h;
+                (r - l) >= 0.70 && (b - t) <= 0.20 && t >= 0.22
+            })
+            .unwrap_or_else(|| panic!("{ch} (80px) missing wide waist horizontal bar"));
+        let stem_i = sts
+            .iter()
+            .position(|s| {
+                let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch_h;
+                let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch_h;
+                b >= 0.90 && (b - t) >= 0.70
+            })
+            .unwrap_or_else(|| panic!("{ch} (80px) missing full-height vertical/hook stem"));
+        assert!(
+            wide_bar_i < stem_i,
+            "{ch} (80px) negative control must keep horizontal bar #{wide_bar_i} before stem #{stem_i}"
+        );
+    }
+}

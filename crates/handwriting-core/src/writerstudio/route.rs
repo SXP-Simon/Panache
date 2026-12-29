@@ -666,6 +666,513 @@ fn emit_cell_recursive(
         }
     }
 
+    // 0a-3 (`女`/`女字旁`/`女字底`: 撇点 ㄑ -> 撇 丿 -> [微碎笔] -> 横/提 一) and
+    // 0a-4 (`子`/`子字旁`/`子字底`: 横撇 乛 -> 弯钩 亅 -> [微碎笔] -> 横/提 一).
+    // Both write their crossing waist horizontal bar or upward `提` LAST, overriding
+    // `emit_cell_flat`'s "先横后竖" heuristic and setting `cell_canonical` so narrow
+    // sub-cells (e.g. `好` split by `CharCell`) never fall back to raster interleaving.
+    if depth < 6 && (2..=6).contains(&cell.len()) {
+        let mut c_left = f64::INFINITY;
+        let mut c_top = f64::INFINITY;
+        let mut c_right = f64::NEG_INFINITY;
+        let mut c_bottom = f64::NEG_INFINITY;
+        for b in &cell {
+            c_left = c_left.min(b.left);
+            c_top = c_top.min(b.top);
+            c_right = c_right.max(b.right);
+            c_bottom = c_bottom.max(b.bottom);
+        }
+        let cw = (c_right - c_left).max(0.0);
+        let ch = (c_bottom - c_top).max(0.0);
+        let all_centerline = cell.iter().all(|b| {
+            b.indices
+                .iter()
+                .any(|&i| strokes[i].kind == Kind::Centerline)
+        });
+        if cw >= 1.4 && ch >= 2.0 && ch >= 0.48 * cw && all_centerline {
+            let p_start = |b: &BatchBox| -> [f64; 2] {
+                let idx = b
+                    .indices
+                    .iter()
+                    .copied()
+                    .find(|&i| strokes[i].kind != Kind::Extra)
+                    .unwrap_or(b.indices[0]);
+                let p = strokes[idx].pts[0];
+                [p[0], height_mm - p[1]]
+            };
+            let p_end = |b: &BatchBox| -> [f64; 2] {
+                let idx = b
+                    .indices
+                    .iter()
+                    .copied()
+                    .rfind(|&i| strokes[i].kind != Kind::Extra)
+                    .unwrap_or(*b.indices.last().unwrap());
+                let p = *strokes[idx].pts.last().unwrap();
+                [p[0], height_mm - p[1]]
+            };
+
+            // 0a-3. `女` / `女字旁` / `女字底`: `撇点 ㄑ -> 撇 丿 -> [微碎笔] -> 横/提 一`.
+            if cell.len() >= 3 {
+                let stub_ids: Vec<usize> = cell
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, b)| {
+                        b.w() <= 0.10 * cw
+                            && b.h() <= 0.10 * ch
+                            && b.top >= c_top + 0.18 * ch
+                            && b.bottom <= c_top + 0.72 * ch
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                if stub_ids.len() <= 1 {
+                    let mut bar_ids: Vec<usize> = cell
+                        .iter()
+                        .enumerate()
+                        .filter(|&(i, b)| {
+                            if stub_ids.contains(&i) {
+                                return false;
+                            }
+                            let p0 = p_start(b);
+                            let p1 = p_end(b);
+                            b.top >= c_top + 0.18 * ch
+                                && b.bottom <= c_top + 0.62 * ch
+                                && b.h() <= 0.26 * ch
+                                && b.w() >= 0.14 * cw
+                                && b.w() >= b.h() * 1.4
+                                && p1[0] >= p0[0] + 0.12 * cw
+                                && p1[1] <= p0[1] + 0.06 * ch
+                                && p0[1] - p1[1] <= 0.26 * ch
+                        })
+                        .map(|(i, _)| i)
+                        .collect();
+                    bar_ids.sort_by(|&a, &b| cell[a].left.total_cmp(&cell[b].left));
+                    let bar_ok = if (1..=2).contains(&bar_ids.len()) {
+                        let b_min_l = bar_ids
+                            .iter()
+                            .map(|&i| cell[i].left)
+                            .fold(f64::INFINITY, f64::min);
+                        let b_max_r = bar_ids
+                            .iter()
+                            .map(|&i| cell[i].right)
+                            .fold(f64::NEG_INFINITY, f64::max);
+                        let b_min_t = bar_ids
+                            .iter()
+                            .map(|&i| cell[i].top)
+                            .fold(f64::INFINITY, f64::min);
+                        let b_max_b = bar_ids
+                            .iter()
+                            .map(|&i| cell[i].bottom)
+                            .fold(f64::NEG_INFINITY, f64::max);
+                        let split_ok = bar_ids.len() == 1
+                            || cell[bar_ids[1]].left >= cell[bar_ids[0]].right - 0.08 * cw;
+                        b_min_l <= c_left + 0.08 * cw
+                            && b_max_r >= c_right - 0.14 * cw
+                            && b_max_r - b_min_l >= 0.76 * cw
+                            && b_max_b - b_min_t <= 0.28 * ch
+                            && split_ok
+                    } else {
+                        false
+                    };
+                    if bar_ok {
+                        let mut pie_ids: Vec<usize> = cell
+                            .iter()
+                            .enumerate()
+                            .filter(|&(i, b)| {
+                                if stub_ids.contains(&i) || bar_ids.contains(&i) {
+                                    return false;
+                                }
+                                let p0 = p_start(b);
+                                let p1 = p_end(b);
+                                b.top >= c_top + 0.14 * ch
+                                    && p1[0] <= p0[0] - 0.06 * cw
+                                    && p1[1] >= p0[1] + 0.12 * ch
+                                    && p1[0] <= b.left + 0.12 * cw
+                            })
+                            .map(|(i, _)| i)
+                            .collect();
+                        pie_ids.sort_by(|&a, &b| cell[a].top.total_cmp(&cell[b].top));
+                        let (pie_ok, pie_min_top) = if (1..=2).contains(&pie_ids.len()) {
+                            let p_min_t = pie_ids
+                                .iter()
+                                .map(|&i| cell[i].top)
+                                .fold(f64::INFINITY, f64::min);
+                            let p_max_b = pie_ids
+                                .iter()
+                                .map(|&i| cell[i].bottom)
+                                .fold(f64::NEG_INFINITY, f64::max);
+                            let p_min_l = pie_ids
+                                .iter()
+                                .map(|&i| cell[i].left)
+                                .fold(f64::INFINITY, f64::min);
+                            let p_max_r = pie_ids
+                                .iter()
+                                .map(|&i| cell[i].right)
+                                .fold(f64::NEG_INFINITY, f64::max);
+                            let ok = p_min_t >= c_top + 0.14 * ch
+                                && p_min_t <= c_top + 0.56 * ch
+                                && p_max_b >= c_top + 0.85 * ch
+                                && p_min_l <= c_left + 0.18 * cw
+                                && p_max_r >= c_left + 0.52 * cw;
+                            (ok, p_min_t)
+                        } else {
+                            (false, f64::INFINITY)
+                        };
+                        if pie_ok {
+                            let mut pd_ids: Vec<usize> = (0..cell.len())
+                                .filter(|i| {
+                                    !stub_ids.contains(i)
+                                        && !bar_ids.contains(i)
+                                        && !pie_ids.contains(i)
+                                })
+                                .collect();
+                            pd_ids.sort_by(|&a, &b| cell[a].top.total_cmp(&cell[b].top));
+                            let pd_ok = if (1..=2).contains(&pd_ids.len()) {
+                                let pd_min_t = pd_ids
+                                    .iter()
+                                    .map(|&i| cell[i].top)
+                                    .fold(f64::INFINITY, f64::min);
+                                let pd_max_b = pd_ids
+                                    .iter()
+                                    .map(|&i| cell[i].bottom)
+                                    .fold(f64::NEG_INFINITY, f64::max);
+                                let pd_max_r = pd_ids
+                                    .iter()
+                                    .map(|&i| cell[i].right)
+                                    .fold(f64::NEG_INFINITY, f64::max);
+                                let base_ok = pd_min_t <= c_top + 0.08 * ch
+                                    && pd_min_t + 0.10 * ch <= pie_min_top
+                                    && pd_max_b >= c_top + 0.76 * ch
+                                    && pd_max_r >= c_left + 0.56 * cw
+                                    && pd_ids.iter().all(|&i| cell[i].h() >= 0.12 * ch);
+                                if !base_ok {
+                                    false
+                                } else if pd_ids.len() == 1 {
+                                    let b = &cell[pd_ids[0]];
+                                    let p0 = p_start(b);
+                                    let p1 = p_end(b);
+                                    let min_pt_x = b
+                                        .indices
+                                        .iter()
+                                        .filter(|&&idx| strokes[idx].kind != Kind::Extra)
+                                        .flat_map(|&idx| &strokes[idx].pts)
+                                        .map(|p| p[0])
+                                        .fold(f64::INFINITY, f64::min);
+                                    p0[1] <= c_top + 0.10 * ch
+                                        && (c_left + 0.12 * cw..=c_left + 0.68 * cw)
+                                            .contains(&p0[0])
+                                        && p1[1] >= c_top + 0.74 * ch
+                                        && min_pt_x <= p0[0] + 0.02 * cw
+                                        && p1[0] >= min_pt_x + 0.14 * cw
+                                } else {
+                                    let bu = &cell[pd_ids[0]];
+                                    let bl = &cell[pd_ids[1]];
+                                    let pu0 = p_start(bu);
+                                    let pu1 = p_end(bu);
+                                    let pl0 = p_start(bl);
+                                    let pl1 = p_end(bl);
+                                    bu.top <= c_top + 0.08 * ch
+                                        && bu.bottom >= c_top + 0.40 * ch
+                                        && bu.bottom <= c_top + 0.88 * ch
+                                        && pu1[1] >= pu0[1] + 0.20 * ch
+                                        && bl.top >= c_top + 0.36 * ch
+                                        && bl.bottom >= c_top + 0.76 * ch
+                                        && pl1[0] >= pl0[0] + 0.12 * cw
+                                        && pl1[1] >= pl0[1] + 0.08 * ch
+                                }
+                            } else {
+                                false
+                            };
+                            if pd_ok {
+                                let mut ordered_stubs = stub_ids;
+                                ordered_stubs.sort_by(|&a, &b| cell[a].top.total_cmp(&cell[b].top));
+                                let mut slots: Vec<Option<BatchBox>> =
+                                    cell.into_iter().map(Some).collect();
+                                let pd_boxes: Vec<BatchBox> = pd_ids
+                                    .into_iter()
+                                    .map(|i| slots[i].take().unwrap())
+                                    .collect();
+                                let pie_boxes: Vec<BatchBox> = pie_ids
+                                    .into_iter()
+                                    .map(|i| slots[i].take().unwrap())
+                                    .collect();
+                                let stub_boxes: Vec<BatchBox> = ordered_stubs
+                                    .into_iter()
+                                    .map(|i| slots[i].take().unwrap())
+                                    .collect();
+                                let bar_boxes: Vec<BatchBox> = bar_ids
+                                    .into_iter()
+                                    .map(|i| slots[i].take().unwrap())
+                                    .collect();
+                                mark_canonical(
+                                    &[&pd_boxes, &pie_boxes, &stub_boxes, &bar_boxes],
+                                    strokes,
+                                    cell_canonical,
+                                );
+                                for batch in pd_boxes
+                                    .into_iter()
+                                    .chain(pie_boxes)
+                                    .chain(stub_boxes)
+                                    .chain(bar_boxes)
+                                {
+                                    *cursor = *strokes[*batch.indices.last().unwrap()]
+                                        .pts
+                                        .last()
+                                        .unwrap();
+                                    order.extend(batch.indices);
+                                }
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 0a-4. `子` / `子字旁` / `子字底`: `横撇 乛 -> 弯钩 亅 -> [微碎笔] -> 横/提 一`.
+            // Supports `cell.len() >= 2` so fused 2-batch `子` sub-cells (e.g. `好 64px` right half)
+            // still emit `横撇弯钩` before the crossing waist bar, while excluding `于`/`干`/`七`/`十`/`寸`/`才`.
+            let z_stub_ids: Vec<usize> = cell
+                .iter()
+                .enumerate()
+                .filter(|&(_, b)| {
+                    b.w() <= 0.12 * cw
+                        && b.h() <= 0.10 * ch
+                        && b.top >= c_top + 0.15 * ch
+                        && b.bottom <= c_top + 0.72 * ch
+                })
+                .map(|(i, _)| i)
+                .collect();
+            if z_stub_ids.len() <= 1 {
+                let mut z_bar_ids: Vec<usize> = cell
+                    .iter()
+                    .enumerate()
+                    .filter(|&(i, b)| {
+                        if z_stub_ids.contains(&i) {
+                            return false;
+                        }
+                        let p0 = p_start(b);
+                        let p1 = p_end(b);
+                        b.top >= c_top + 0.24 * ch
+                            && b.bottom <= c_top + 0.74 * ch
+                            && b.h() <= 0.34 * ch
+                            && b.w() >= 0.16 * cw
+                            && b.w() >= b.h() * 1.25
+                            && p1[0] >= p0[0] + 0.14 * cw
+                            && p1[1] <= p0[1] + 0.05 * ch
+                            && p0[1] - p1[1] <= 0.32 * ch
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                z_bar_ids.sort_by(|&a, &b| cell[a].left.total_cmp(&cell[b].left));
+                let (z_bar_ok, bar_max_b) = if (1..=2).contains(&z_bar_ids.len()) {
+                    let b_min_l = z_bar_ids
+                        .iter()
+                        .map(|&i| cell[i].left)
+                        .fold(f64::INFINITY, f64::min);
+                    let b_max_r = z_bar_ids
+                        .iter()
+                        .map(|&i| cell[i].right)
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    let b_min_t = z_bar_ids
+                        .iter()
+                        .map(|&i| cell[i].top)
+                        .fold(f64::INFINITY, f64::min);
+                    let b_max_b = z_bar_ids
+                        .iter()
+                        .map(|&i| cell[i].bottom)
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    let split_ok = z_bar_ids.len() == 1
+                        || cell[z_bar_ids[1]].left >= cell[z_bar_ids[0]].right - 0.08 * cw;
+                    let ok = b_min_l <= c_left + 0.08 * cw
+                        && b_max_r >= c_right - 0.14 * cw
+                        && b_max_r - b_min_l >= 0.76 * cw
+                        && b_max_b - b_min_t <= 0.34 * ch
+                        && split_ok;
+                    (ok, b_max_b)
+                } else {
+                    (false, f64::NEG_INFINITY)
+                };
+                if z_bar_ok {
+                    let mut core_ids: Vec<usize> = (0..cell.len())
+                        .filter(|i| !z_stub_ids.contains(i) && !z_bar_ids.contains(i))
+                        .collect();
+                    if (1..=3).contains(&core_ids.len()) {
+                        let core_min_t = core_ids
+                            .iter()
+                            .map(|&i| cell[i].top)
+                            .fold(f64::INFINITY, f64::min);
+                        let core_max_b = core_ids
+                            .iter()
+                            .map(|&i| cell[i].bottom)
+                            .fold(f64::NEG_INFINITY, f64::max);
+                        let bot_reach: Vec<usize> = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|&i| cell[i].bottom >= c_top + 0.84 * ch)
+                            .collect();
+                        if core_min_t <= c_top + 0.12 * ch
+                            && core_max_b >= c_top + 0.88 * ch
+                            && bot_reach.len() == 1
+                        {
+                            let hook_id = bot_reach[0];
+                            let hb = &cell[hook_id];
+                            let hp1 = p_end(hb);
+                            let no_right_lower_foot = !hb
+                                .indices
+                                .iter()
+                                .filter(|&&idx| strokes[idx].kind != Kind::Extra)
+                                .flat_map(|&idx| &strokes[idx].pts)
+                                .any(|p| {
+                                    p[0] >= c_right - 0.08 * cw && height_mm - p[1] >= bar_max_b
+                                });
+                            let hook_ok = hp1[1] >= c_top + 0.82 * ch
+                                && hp1[0] <= c_left + 0.68 * cw
+                                && no_right_lower_foot;
+                            let top_id = *core_ids
+                                .iter()
+                                .min_by(|&&a, &&b| cell[a].top.total_cmp(&cell[b].top))
+                                .unwrap();
+                            let tb = &cell[top_id];
+                            let tp0 = p_start(tb);
+                            let (mut ut_min_x, mut ut_max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+                            for p in tb
+                                .indices
+                                .iter()
+                                .filter(|&&idx| strokes[idx].kind != Kind::Extra)
+                                .flat_map(|&idx| &strokes[idx].pts)
+                            {
+                                if height_mm - p[1] <= c_top + 0.22 * ch {
+                                    ut_min_x = ut_min_x.min(p[0]);
+                                    ut_max_x = ut_max_x.max(p[0]);
+                                }
+                            }
+                            let top_ok = tb.top <= c_top + 0.12 * ch
+                                && ut_min_x.is_finite()
+                                && ut_max_x - ut_min_x >= 0.26 * cw
+                                && ut_max_x >= c_left + 0.58 * cw
+                                && tp0[0] <= ut_max_x - 0.20 * cw
+                                && tp0[1] <= c_top + 0.16 * ch;
+                            let no_inner_mid_bar = core_ids.iter().all(|&ci| {
+                                let b = &cell[ci];
+                                !(ci != top_id
+                                    && b.w() >= 0.30 * cw
+                                    && b.h() <= 0.12 * ch
+                                    && b.top >= c_top + 0.14 * ch
+                                    && b.bottom <= bar_max_b)
+                            });
+                            let no_opposing_upper_dots = {
+                                let upper_other: Vec<usize> = core_ids
+                                    .iter()
+                                    .copied()
+                                    .filter(|&ci| {
+                                        ci != top_id
+                                            && ci != hook_id
+                                            && cell[ci].bottom <= bar_max_b + 0.04 * ch
+                                    })
+                                    .collect();
+                                if upper_other.len() >= 2 {
+                                    let has_left = upper_other
+                                        .iter()
+                                        .any(|&ci| cell[ci].right <= c_left + 0.48 * cw);
+                                    let has_right = upper_other
+                                        .iter()
+                                        .any(|&ci| cell[ci].left >= c_left + 0.52 * cw);
+                                    !(has_left && has_right)
+                                } else {
+                                    true
+                                }
+                            };
+                            let is_steep_ti = z_bar_ids.len() == 1
+                                && p_start(&cell[z_bar_ids[0]])[1] - p_end(&cell[z_bar_ids[0]])[1]
+                                    >= 0.15 * ch;
+                            let has_hengpie_turn = {
+                                // Inspect only points strictly below the top bar (`yd >= 0.12 * ch`)
+                                // so fused `横撇+弯钩` batches (e.g. `好 80px`) do not pollute
+                                // `s_min_x` with the top bar's left start, while `平`'s left dot and
+                                // `早`'s `日` left wall stay cleanly rejected.
+                                let (mut s_min_x, mut s_max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+                                let mut has_corner_link = false;
+                                let mut has_left_wall_drop = false;
+                                for &ci in &core_ids {
+                                    for p in cell[ci]
+                                        .indices
+                                        .iter()
+                                        .filter(|&&idx| strokes[idx].kind != Kind::Extra)
+                                        .flat_map(|&idx| &strokes[idx].pts)
+                                    {
+                                        let yd = height_mm - p[1];
+                                        if yd >= c_top + 0.08 * ch
+                                            && yd <= c_top + 0.16 * ch
+                                            && p[0] >= ut_max_x - 0.14 * cw
+                                        {
+                                            has_corner_link = true;
+                                        }
+                                        if yd >= c_top + 0.075 * ch && yd <= bar_max_b - 0.02 * ch {
+                                            if p[0] < c_left + 0.24 * cw {
+                                                has_left_wall_drop = true;
+                                            }
+                                            s_min_x = s_min_x.min(p[0]);
+                                            s_max_x = s_max_x.max(p[0]);
+                                        }
+                                    }
+                                }
+                                has_corner_link
+                                    && !has_left_wall_drop
+                                    && s_min_x.is_finite()
+                                    && s_max_x >= ut_max_x - 0.10 * cw
+                                    && s_max_x - s_min_x >= 0.16 * cw
+                                    && s_max_x <= c_right - 0.04 * cw
+                            };
+                            if hook_ok
+                                && top_ok
+                                && no_inner_mid_bar
+                                && no_opposing_upper_dots
+                                && (is_steep_ti || has_hengpie_turn)
+                            {
+                                core_ids.sort_by(|&a, &b| {
+                                    (a == hook_id)
+                                        .cmp(&(b == hook_id))
+                                        .then_with(|| cell[a].top.total_cmp(&cell[b].top))
+                                        .then_with(|| cell[a].bottom.total_cmp(&cell[b].bottom))
+                                });
+                                let mut ordered_stubs = z_stub_ids;
+                                ordered_stubs.sort_by(|&a, &b| cell[a].top.total_cmp(&cell[b].top));
+                                let mut slots: Vec<Option<BatchBox>> =
+                                    cell.into_iter().map(Some).collect();
+                                let core_boxes: Vec<BatchBox> = core_ids
+                                    .into_iter()
+                                    .map(|i| slots[i].take().unwrap())
+                                    .collect();
+                                let stub_boxes: Vec<BatchBox> = ordered_stubs
+                                    .into_iter()
+                                    .map(|i| slots[i].take().unwrap())
+                                    .collect();
+                                let bar_boxes: Vec<BatchBox> = z_bar_ids
+                                    .into_iter()
+                                    .map(|i| slots[i].take().unwrap())
+                                    .collect();
+                                mark_canonical(
+                                    &[&core_boxes, &stub_boxes, &bar_boxes],
+                                    strokes,
+                                    cell_canonical,
+                                );
+                                for batch in
+                                    core_boxes.into_iter().chain(stub_boxes).chain(bar_boxes)
+                                {
+                                    *cursor = *strokes[*batch.indices.last().unwrap()]
+                                        .pts
+                                        .last()
+                                        .unwrap();
+                                    order.extend(batch.indices);
+                                }
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if depth < 6 && cell.len() >= 3 {
         let mut c_left = f64::INFINITY;
         let mut c_top = f64::INFINITY;
@@ -8057,5 +8564,172 @@ mod tests {
             );
         }
         assert!(left_x(&jiao_fused[4]) >= 18.0, "d4 must be emitted last");
+    }
+
+    #[test]
+    fn rule_0a_nv_and_zi_waist_bar_last_and_guards() {
+        let height_mm = 40.0;
+        let mk = |pts_down: Vec<[f64; 2]>| Stroke {
+            pts: pts_down
+                .into_iter()
+                .map(|[x, y]| [x, height_mm - y])
+                .collect(),
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            is_dot_dab: false,
+            color: [0, 0, 0],
+        };
+        let run = |strokes: Vec<Stroke>| -> Vec<Stroke> {
+            let mut page = Project {
+                width_mm: 40.0,
+                height_mm,
+                strokes,
+                blocks: vec![],
+                page_meta: None,
+            };
+            page.arrange(&Cancellation::default()).unwrap();
+            page.strokes
+        };
+        let left_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+        let right_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+        let top_y = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| height_mm - p[1])
+                .fold(f64::INFINITY, f64::min)
+        };
+        let bot_y = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| height_mm - p[1])
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+
+        // 1. 3-batch standalone `女` fed as [waist_bar, pie, piedian] -> [piedian, pie, waist_bar].
+        let nv3 = run(vec![
+            mk(vec![[10.0, 14.0], [20.0, 13.6]]),               // waist bar
+            mk(vec![[17.6, 12.6], [11.2, 20.0]]),               // pie
+            mk(vec![[14.2, 10.0], [12.0, 16.0], [18.4, 19.2]]), // piedian ㄑ
+        ]);
+        assert_eq!(nv3.len(), 3);
+        assert!(top_y(&nv3[0]) <= 10.2, "piedian ㄑ must emit first");
+        assert!(
+            top_y(&nv3[1]) >= 12.4 && bot_y(&nv3[1]) >= 19.8,
+            "pie 丿 must emit second"
+        );
+        assert!(
+            left_x(&nv3[2]) <= 10.2 && right_x(&nv3[2]) >= 19.8,
+            "waist bar must emit last in 女"
+        );
+
+        // 2. 5-batch split `女`: [bar_l, pd_u, pd_l, pie, bar_r] -> [pd_u, pd_l, pie, bar_l, bar_r].
+        let nv5 = run(vec![
+            mk(vec![[10.0, 14.0], [13.2, 13.8]]), // bar_l
+            mk(vec![[14.2, 10.0], [12.2, 15.8]]), // pd_u
+            mk(vec![[13.4, 16.4], [18.2, 19.2]]), // pd_l
+            mk(vec![[17.4, 12.4], [11.0, 20.0]]), // pie
+            mk(vec![[14.6, 13.7], [20.0, 13.4]]), // bar_r
+        ]);
+        assert_eq!(nv5.len(), 5);
+        assert!(top_y(&nv5[0]) <= 10.2, "pd_u first");
+        assert!(top_y(&nv5[1]) >= 16.0, "pd_l second");
+        assert!(bot_y(&nv5[2]) >= 19.8, "pie third");
+        assert!(
+            left_x(&nv5[3]) <= 10.2 && right_x(&nv5[3]) <= 13.4,
+            "bar_l fourth"
+        );
+        assert!(
+            left_x(&nv5[4]) >= 14.4 && right_x(&nv5[4]) >= 19.8,
+            "bar_r last"
+        );
+
+        // 3. 4-batch standalone `子`: [top_bar, slant, waist_bar, hook] -> [top_bar, slant, hook, waist_bar].
+        let zi4 = run(vec![
+            mk(vec![[12.0, 10.2], [17.6, 10.0]]),               // top_bar
+            mk(vec![[17.2, 10.9], [16.4, 11.4], [14.8, 12.8]]), // slant (yd >= 0.075*ch)
+            mk(vec![[10.0, 14.5], [20.0, 14.2]]),               // waist_bar
+            mk(vec![[14.4, 13.4], [15.0, 17.5], [14.6, 20.0], [12.4, 19.0]]), // 弯钩 亅
+        ]);
+        assert_eq!(zi4.len(), 4);
+        assert!(top_y(&zi4[0]) <= 10.4, "top_bar first");
+        assert!(bot_y(&zi4[1]) <= 13.2, "slant second");
+        assert!(bot_y(&zi4[2]) >= 19.8, "弯钩 亅 third");
+        assert!(
+            left_x(&zi4[3]) <= 10.2 && right_x(&zi4[3]) >= 19.8,
+            "waist bar must emit last in 子"
+        );
+
+        // 4. 2-batch fused `子` (`好 80px`-style right sub-cell).
+        let zi2 = run(vec![
+            mk(vec![[10.0, 14.6], [20.0, 14.2]]), // waist_bar
+            mk(vec![
+                [11.0, 10.4],
+                [17.6, 10.1],
+                [16.8, 11.0],
+                [14.8, 12.6],
+                [15.2, 16.5],
+                [14.8, 20.0],
+                [12.4, 19.2],
+            ]),
+        ]);
+        assert_eq!(zi2.len(), 2);
+        assert!(bot_y(&zi2[0]) >= 19.8, "fused 横撇弯钩 must emit first");
+        assert!(
+            left_x(&zi2[1]) <= 10.2 && right_x(&zi2[1]) >= 19.8,
+            "waist bar must emit last in fused 子"
+        );
+
+        // 5. Negative controls: `于`, `平`, `七`, and all-`Kind::Native` `女`-like strokes.
+        let yu_like = run(vec![
+            mk(vec![[11.8, 10.2], [18.2, 10.0]]),               // top bar
+            mk(vec![[10.0, 14.4], [20.0, 14.2]]), // waist bar (written BEFORE stem in 于)
+            mk(vec![[15.0, 10.6], [15.0, 19.8], [13.2, 19.0]]), // center vertical hook
+        ]);
+        assert_eq!(yu_like.len(), 3);
+        assert!(
+            !(bot_y(&yu_like[1]) >= 19.5 && left_x(&yu_like[2]) <= 10.2),
+            "于 must NOT move waist bar after center vertical hook"
+        );
+
+        let ping_like = run(vec![
+            mk(vec![[11.2, 10.2], [18.4, 10.0]]), // top bar
+            mk(vec![[17.2, 11.8], [16.0, 13.6]]), // right detached dot
+            mk(vec![[12.0, 11.9], [13.2, 13.4]]), // left detached dot
+            mk(vec![[10.0, 15.0], [20.0, 14.8]]), // waist bar
+            mk(vec![[15.0, 10.8], [15.0, 20.0]]), // center vertical stem
+        ]);
+        assert_eq!(ping_like.len(), 5);
+        assert!(
+            !(bot_y(&ping_like[3]) >= 19.8 && left_x(&ping_like[4]) <= 10.2),
+            "平-like opposing upper dots must NOT trigger Rule 0a-4"
+        );
+
+        let qi_like = run(vec![
+            mk(vec![[10.0, 14.4], [20.0, 13.8]]), // horizontal bar FIRST in 七
+            mk(vec![[14.2, 10.0], [14.2, 19.4], [19.4, 19.6], [19.8, 17.6]]), // 竖弯钩
+        ]);
+        assert_eq!(qi_like.len(), 2);
+        assert!(
+            left_x(&qi_like[0]) <= 10.2 && right_x(&qi_like[0]) >= 19.8,
+            "七 must NOT move its first horizontal bar after 竖弯钩"
+        );
+
+        // Feeding `[piedian, waist_bar, pie]` has strictly shorter raw travel (12.48 mm) than
+        // Rule 0a-3's `[piedian, pie, waist_bar]` (12.77 mm), so `Kind::Native` keeps `waist_bar` at #1.
+        let mut native_nv = vec![
+            mk(vec![[14.2, 10.0], [12.0, 16.0], [18.4, 19.2]]),
+            mk(vec![[10.0, 14.0], [20.0, 13.6]]),
+            mk(vec![[17.6, 12.6], [11.2, 20.0]]),
+        ];
+        for s in &mut native_nv {
+            s.kind = Kind::Native;
+        }
+        let native_out = run(native_nv);
+        assert_eq!(native_out.len(), 3);
+        assert!(
+            left_x(&native_out[1]) <= 10.2 && right_x(&native_out[1]) >= 19.8,
+            "all-Kind::Native geometry must bypass Rule 0a-3 and keep shorter raw travel"
+        );
     }
 }
