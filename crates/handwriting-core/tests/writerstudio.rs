@@ -2851,3 +2851,212 @@ fn rule_0j_min_and_xin_real_font_order() {
         );
     }
 }
+
+#[test]
+fn rule_0k_fire_four_dots_real_font_order() {
+    use handwriting_core::{
+        FontBook, LayoutStyle, Limits, Parameters, RenderRequest,
+        writerstudio::{self, Compensation::Off, Mode, Options},
+    };
+    use serde_json::Value;
+
+    let font_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("LXGW WenKai font available");
+
+    let run_chars = |chars: &[char], font_size: f32| -> Vec<Vec<Vec<[f64; 2]>>> {
+        let fonts = FontBook::new(font_bytes.as_slice(), &[]).expect("parse LXGW WenKai");
+        let text = chars
+            .iter()
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>()
+            .join("\n---\n");
+        let opts = Options {
+            width_mm: 100.0,
+            pen_mm: 0.35,
+            mode: Mode::Hybrid,
+            compensation: Off,
+            dot_dab: false,
+            page: None,
+        };
+        let req = RenderRequest {
+            text,
+            fonts,
+            params: Parameters {
+                width: Some(1000),
+                height: Some(600),
+                left_margin: 60.0,
+                right_margin: 60.0,
+                top_margin: 72.0,
+                bottom_margin: 60.0,
+                font_size,
+                line_spacing: (font_size * 1.9).round(),
+                layout_style: LayoutStyle::Homework,
+                seed: 7,
+                preview: false,
+                strikethrough_probability: 0.0,
+                ..Parameters::default()
+            },
+            limits: Limits::default(),
+            background: None,
+            extra_backgrounds: vec![],
+        };
+        let book = writerstudio::generate(&req, opts, &Cancellation::default(), |_| Ok(()))
+            .expect("generate 四点底 pages");
+        let mut buf = Vec::new();
+        book.write_plotter_json(&mut buf, &Cancellation::default())
+            .expect("serialize plotter json");
+        let parsed: Value = serde_json::from_slice(&buf).expect("parse plotter json");
+        let pages = parsed["pages"].as_array().expect("pages array");
+        assert_eq!(pages.len(), chars.len());
+        pages
+            .iter()
+            .map(|page| {
+                page["blocks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .flat_map(|blk| blk["strokes"].as_array().unwrap().iter())
+                    .map(|s| {
+                        s["pts"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                            .collect::<Vec<_>>()
+                    })
+                    .filter(|pts| pts.len() >= 2)
+                    .collect()
+            })
+            .collect()
+    };
+
+    let norm_box = |sts: &[Vec<[f64; 2]>]| {
+        let cl = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::INFINITY, f64::min);
+        let cr = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[0])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let ct = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::INFINITY, f64::min);
+        let cb = sts
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|p| p[1])
+            .fold(f64::NEG_INFINITY, f64::max);
+        (cl, ct, (cr - cl).max(0.01), (cb - ct).max(0.01))
+    };
+
+    let check_fire_tail = |ch: char, px: f64, sts: &[Vec<[f64; 2]>]| {
+        let (cl, ct, cw, ch_h) = norm_box(sts);
+        let is_primary_dot = |s: &Vec<[f64; 2]>| -> Option<f64> {
+            let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+            let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+            let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch_h;
+            let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch_h;
+            let w = r - l;
+            let h = b - t;
+            (t >= 0.66 && b >= 0.80 && w <= 0.30 && (0.08..=0.25).contains(&h))
+                .then_some(0.5 * (l + r))
+        };
+        let is_micro_stub = |s: &Vec<[f64; 2]>| -> bool {
+            let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+            let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+            let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch_h;
+            t >= 0.76 && (r - l) <= 0.09
+        };
+        let dots: Vec<(usize, f64)> = sts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| is_primary_dot(s).map(|cx| (i, cx)))
+            .collect();
+        assert!(
+            (3..=4).contains(&dots.len()),
+            "{ch} ({px}px) expected 3..=4 bottom fire dot batches, got {dots:?}"
+        );
+        let first_dot_idx = dots[0].0;
+        for (i, s) in sts[first_dot_idx..].iter().enumerate() {
+            let abs_i = first_dot_idx + i;
+            assert!(
+                is_primary_dot(s).is_some() || is_micro_stub(s),
+                "{ch} ({px}px) non-fire stroke #{abs_i} emitted after first fire dot #{first_dot_idx}"
+            );
+        }
+        for w in dots.windows(2) {
+            assert!(
+                w[0].1 < w[1].1,
+                "{ch} ({px}px) bottom fire dots must emit strictly left-to-right, got {dots:?}"
+            );
+        }
+    };
+
+    // Use the exact 10-character page sequence so per-page Homework RNG jitter stays identical
+    // to the verified corpus probe (`panache-plot --all-pages --seed 7`).
+    let all_chars = ['点', '热', '然', '照', '焦', '熟', '熊', '烈', '燕', '黑'];
+    let check_64 = ['点', '热', '然', '照', '熊', '燕'];
+    for (&ch, sts) in all_chars.iter().zip(run_chars(&all_chars, 64.0).iter()) {
+        if check_64.contains(&ch) {
+            check_fire_tail(ch, 64.0, sts);
+        }
+    }
+
+    let check_80 = ['点', '热', '然', '照', '熊', '烈', '燕'];
+    for (&ch, sts) in all_chars.iter().zip(run_chars(&all_chars, 80.0).iter()) {
+        if check_80.contains(&ch) {
+            check_fire_tail(ch, 80.0, sts);
+        }
+    }
+
+    // Negative controls: `恭`/`慕` (`⺗`), `想` (`心字底`), and `小` must keep their canonical strokes intact
+    // and never emit a wide `卧钩` or central vertical hook as part of a `四点底` tail.
+    let neg_chars = ['恭', '慕', '想', '小'];
+    for (&ch, sts) in neg_chars.iter().zip(run_chars(&neg_chars, 80.0).iter()) {
+        let (cl, ct, cw, ch_h) = norm_box(sts);
+        assert!(sts.len() >= 3, "{ch} (80px) lost strokes: {}", sts.len());
+        if ch == '想' {
+            let hook_i = sts
+                .iter()
+                .position(|s| {
+                    let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+                    let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+                    let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch_h;
+                    b >= 0.90 && r - l >= 0.44 && r - l <= 0.82
+                })
+                .expect("想 (80px) must retain 心字底 卧钩");
+            assert!(
+                hook_i >= 1 && hook_i < sts.len() - 1,
+                "想 (80px) 卧钩 should sit between left dot and trailing dots, got {hook_i}/{}",
+                sts.len()
+            );
+        } else if ch == '恭' || ch == '慕' {
+            // Confirm a central vertical/hook stem reaching the bottom is preserved (not classified as fire dots).
+            assert!(
+                sts.iter().any(|s| {
+                    let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+                    let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+                    let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch_h;
+                    l > 0.08 && r < 0.92 && b >= 0.92
+                }),
+                "{ch} (80px) expected ⺗ central vertical hook reaching bottom"
+            );
+        } else if ch == '小' {
+            let first = &sts[0];
+            let fcx = (first.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min)
+                + first.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max))
+                * 0.5;
+            let fcx_n = (fcx - cl) / cw;
+            assert!(
+                (0.35..=0.65).contains(&fcx_n),
+                "小 (80px) must keep middle-first stroke order, got cx={fcx_n:.2}"
+            );
+        }
+    }
+}

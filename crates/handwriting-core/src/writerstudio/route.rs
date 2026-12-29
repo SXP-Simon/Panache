@@ -3313,6 +3313,128 @@ fn emit_cell_recursive(
             }
         }
 
+        // 0k. Bottom four-dot fire radical (`四点底 灬`, e.g. `点`/`热`/`然`/`照`/`焦`/`熟`/`熊`/`烈`/`燕`/`黑`):
+        // Placed after `Rule 0j-2` (`心字底`) and ahead of `Rule 1` so scattered bottom fire dots are
+        // never interleaved with the upper component or hijacked by a left-right split. Emit the
+        // entire upper component first, then the bottom fire dots (including adjacent micro-stubs)
+        // strictly left-to-right. Tolerates an upper stem fusing into the leftmost dot (e.g. `焦` at
+        // 64px), while excluding `心字底` wide `卧钩` bases and `⺗` (`恭`/`慕`) central hooks.
+        if cw >= 2.0 && ch >= 2.0 && cell.len() >= 5 {
+            let has_wide_bottom = cell.iter().any(|b| {
+                b.bottom >= c_top + 0.85 * ch && b.w() >= 0.42 * cw && b.top >= c_top + 0.55 * ch
+            });
+            if !has_wide_bottom {
+                let mut dot_ids: Vec<usize> = cell
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, b)| {
+                        let p0 = p_start(b);
+                        let p1 = p_end(b);
+                        let downward_dot = p1[1] >= p0[1] + 0.03 * ch;
+                        let fused_left_pair = b.left <= c_left + 0.05 * cw
+                            && b.w() >= 0.22 * cw
+                            && b.top >= c_top + 0.76 * ch
+                            && b.bottom >= c_top + 0.94 * ch;
+                        b.top >= c_top + 0.66 * ch
+                            && b.bottom >= c_top + 0.80 * ch
+                            && b.w() <= 0.30 * cw
+                            && b.h() >= 0.08 * ch
+                            && b.h() <= 0.25 * ch
+                            && (downward_dot || fused_left_pair)
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                dot_ids.sort_by(|&a, &b| cell[a].cx().total_cmp(&cell[b].cx()));
+                if (3..=4).contains(&dot_ids.len()) {
+                    let first = &cell[dot_ids[0]];
+                    let last = &cell[*dot_ids.last().unwrap()];
+                    let first_ok = if first.left <= c_left + 0.12 * cw && first.w() <= 0.20 * cw {
+                        p_end(first)[0] <= p_start(first)[0] - 0.02 * cw
+                    } else {
+                        true
+                    };
+                    let spacing_ok = dot_ids
+                        .windows(2)
+                        .all(|w| cell[w[1]].cx() - cell[w[0]].cx() >= 0.10 * cw);
+                    let max_bottom = dot_ids
+                        .iter()
+                        .map(|&i| cell[i].bottom)
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    if first.left <= c_left + 0.38 * cw
+                        && last.right >= c_left + 0.84 * cw
+                        && last.right - first.left >= 0.56 * cw
+                        && p_end(last)[0] >= p_start(last)[0] + 0.05 * cw
+                        && first_ok
+                        && spacing_ok
+                        && max_bottom >= c_top + 0.94 * ch
+                    {
+                        let stub_ids: Vec<usize> = cell
+                            .iter()
+                            .enumerate()
+                            .filter(|&(i, b)| {
+                                !dot_ids.contains(&i)
+                                    && b.top >= c_top + 0.76 * ch
+                                    && b.w() <= 0.09 * cw
+                                    && b.h() <= 0.09 * ch
+                                    && dot_ids.iter().any(|&di| {
+                                        let db = &cell[di];
+                                        b.right >= db.left - 0.06 * cw
+                                            && b.left <= db.right + 0.06 * cw
+                                    })
+                            })
+                            .map(|(i, _)| i)
+                            .collect();
+                        let used_len = dot_ids.len() + stub_ids.len();
+                        let upper_ok = cell.len() >= used_len + 2
+                            && cell.iter().enumerate().all(|(i, b)| {
+                                if dot_ids.contains(&i) || stub_ids.contains(&i) {
+                                    return true;
+                                }
+                                let p1 = p_end(b);
+                                let is_center_hook = b.left > c_left + 0.08 * cw
+                                    && b.right < c_left + 0.92 * cw
+                                    && b.bottom >= c_top + 0.92 * ch;
+                                let is_upper_fused_left_dot = dot_ids.len() == 3
+                                    && b.top <= c_top + 0.20 * ch
+                                    && b.left <= c_left + 0.14 * cw
+                                    && p1[0] <= c_left + 0.14 * cw
+                                    && p1[1] >= c_top + 0.90 * ch;
+                                (!is_center_hook || is_upper_fused_left_dot)
+                                    && b.top < c_top + 0.78 * ch
+                            });
+                        if upper_ok {
+                            let mut fire_ids = dot_ids;
+                            fire_ids.extend(stub_ids);
+                            fire_ids.sort_by(|&a, &b| cell[a].cx().total_cmp(&cell[b].cx()));
+                            let mut slots: Vec<Option<BatchBox>> =
+                                cell.into_iter().map(Some).collect();
+                            let fire_boxes: Vec<BatchBox> = fire_ids
+                                .into_iter()
+                                .map(|i| slots[i].take().unwrap())
+                                .collect();
+                            let upper_boxes: Vec<BatchBox> = slots.into_iter().flatten().collect();
+                            mark_canonical(&[&upper_boxes, &fire_boxes], strokes, cell_canonical);
+                            emit_cell_recursive(
+                                upper_boxes,
+                                strokes,
+                                height_mm,
+                                cursor,
+                                order,
+                                depth + 1,
+                                cell_canonical,
+                            );
+                            for batch in fire_boxes {
+                                *cursor =
+                                    *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+                                order.extend(batch.indices);
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
         // 1. Left-Right radical split (左右结构): finish left component completely first.
         // Use the upper-body left edge for right-radical `竖撇` and overhanging diagonal `撇`
         // strokes (including multi-stroke batches such as `月` in `明`) whose bottom-left tail
@@ -7780,5 +7902,158 @@ mod tests {
                 && right_x(&bi_like[1]) <= 11.2),
             "必-like piercing pie must not trigger Rule 0j-2"
         );
+    }
+
+    #[test]
+    fn rule_0k_fire_four_dots_bottom_order_and_guards() {
+        let height_mm = 40.0;
+        let mk = |pts_down: Vec<[f64; 2]>| Stroke {
+            pts: pts_down
+                .into_iter()
+                .map(|[x, y]| [x, height_mm - y])
+                .collect(),
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            is_dot_dab: false,
+            color: [0, 0, 0],
+        };
+        let run = |strokes: Vec<Stroke>| -> Vec<Stroke> {
+            let mut page = Project {
+                width_mm: 40.0,
+                height_mm,
+                strokes,
+                blocks: vec![],
+                page_meta: None,
+            };
+            page.arrange(&Cancellation::default()).unwrap();
+            page.strokes
+        };
+        let left_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+        let right_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+        let top_y = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| height_mm - p[1])
+                .fold(f64::INFINITY, f64::min)
+        };
+        let bot_y = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| height_mm - p[1])
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        let cx = |s: &Stroke| 0.5 * (left_x(s) + right_x(s));
+
+        // 1. Standard 4-dot `照`-like compound with scrambled input order.
+        let zhao_like = run(vec![
+            mk(vec![[11.4, 17.6], [10.0, 19.4]]), // d1 (left dot, slanting down-left)
+            mk(vec![[18.2, 18.0], [20.0, 19.8]]), // d4 (right dot)
+            mk(vec![[15.8, 17.8], [17.0, 19.2]]), // d3
+            mk(vec![[13.6, 18.0], [14.7, 19.3]]), // d2
+            mk(vec![[11.5, 10.0], [18.5, 10.0]]), // upper bar
+            mk(vec![[15.0, 10.2], [15.0, 15.8]]), // upper stem
+        ]);
+        assert_eq!(zhao_like.len(), 6);
+        assert!(
+            bot_y(&zhao_like[0]) <= 16.0 && bot_y(&zhao_like[1]) <= 16.0,
+            "upper component must precede all four fire dots"
+        );
+        for w in zhao_like[2..6].windows(2) {
+            assert!(
+                cx(&w[0]) < cx(&w[1]),
+                "four fire dots must emit strictly left-to-right"
+            );
+        }
+        assert!(right_x(&zhao_like[2]) <= 11.6, "d1 must be #2");
+        assert!(left_x(&zhao_like[5]) >= 18.0, "d4 must be #5");
+
+        // 2. Fused left-pair (`熊`-64px-like 3 bottom batches) + `Kind::Extra` pass on d4.
+        let d4 = mk(vec![[17.6, 18.2], [19.8, 19.8]]);
+        let mut d4_extra = mk(vec![[17.7, 18.3], [19.7, 19.7]]);
+        d4_extra.kind = Kind::Extra;
+        let xiong_like = run(vec![
+            d4,
+            d4_extra,
+            mk(vec![[10.0, 19.4], [12.8, 18.0]]), // fused left pair (w=2.8>=2.2, upward end ok)
+            mk(vec![[14.8, 18.2], [16.4, 19.6]]), // d3
+            mk(vec![[11.8, 10.0], [18.2, 10.0]]), // upper bar
+            mk(vec![[15.0, 10.2], [15.0, 15.8]]), // upper stem
+        ]);
+        assert_eq!(xiong_like.len(), 6);
+        assert!(
+            bot_y(&xiong_like[0]) <= 16.0 && bot_y(&xiong_like[1]) <= 16.0,
+            "upper component first for fused-left-pair 四点底"
+        );
+        assert!(left_x(&xiong_like[2]) <= 10.2, "fused left pair at #2");
+        assert!(
+            cx(&xiong_like[2]) < cx(&xiong_like[3]) && cx(&xiong_like[3]) < cx(&xiong_like[4]),
+            "bottom fire batches must proceed left-to-right"
+        );
+        assert_eq!(xiong_like[4].kind, Kind::Centerline, "d4 primary at #4");
+        assert_eq!(
+            xiong_like[5].kind,
+            Kind::Extra,
+            "d4 Kind::Extra compensation pass must stay paired at #5"
+        );
+
+        // 3. All-`Kind::Native` input keeps raw travel order (zero canonical allowance):
+        //    upper stem ends directly above `d4`, so `[bar, stem, d4, d3, d2, d1]` is strictly
+        //    shorter than jumping back to `d1`.
+        let mut native_fire = vec![
+            mk(vec![[11.5, 10.0], [18.5, 10.0]]),
+            mk(vec![[18.5, 10.2], [18.5, 15.8]]),
+            mk(vec![[18.2, 18.0], [20.0, 19.8]]), // d4
+            mk(vec![[15.8, 17.8], [17.0, 19.2]]), // d3
+            mk(vec![[13.6, 18.0], [14.7, 19.3]]), // d2
+            mk(vec![[11.4, 17.6], [10.0, 19.4]]), // d1
+        ];
+        for s in &mut native_fire {
+            s.kind = Kind::Native;
+        }
+        let native_out = run(native_fire);
+        assert_eq!(native_out.len(), 6);
+        assert!(
+            cx(&native_out[2]) > cx(&native_out[5]),
+            "native-only fire-dot geometry must keep shorter right-to-left travel order"
+        );
+
+        // 4. Negative control: `⺗` (`慕`/`恭`-like) central vertical hook reaching bottom must be rejected.
+        let gong_like = run(vec![
+            mk(vec![[11.5, 10.0], [18.5, 10.0]]), // upper bar
+            mk(vec![[15.0, 10.2], [15.0, 19.8]]), // central vertical stem reaching bottom
+            mk(vec![[11.4, 17.6], [10.0, 19.4]]), // left dot
+            mk(vec![[13.6, 18.0], [14.2, 19.2]]), // inner-left dot
+            mk(vec![[18.2, 18.0], [20.0, 19.8]]), // right dot
+        ]);
+        assert_eq!(gong_like.len(), 5);
+        assert!(
+            !(top_y(&gong_like[0]) <= 10.4
+                && bot_y(&gong_like[1]) >= 19.6
+                && gong_like[2..5].windows(2).all(|w| cx(&w[0]) < cx(&w[1]))),
+            "⺗ central vertical hook reaching bottom must not trigger Rule 0k"
+        );
+
+        // 5. Upper-to-bottom-left stem fused with leftmost dot (`焦`-64px-like):
+        //    fused upper+d1 stem precedes `[d2, d3, d4]` strictly left-to-right.
+        let jiao_fused = run(vec![
+            mk(vec![[18.2, 18.0], [20.0, 19.8]]), // d4 (scrambled #0)
+            mk(vec![[15.8, 17.8], [17.0, 19.2]]), // d3
+            mk(vec![[13.6, 18.0], [14.7, 19.3]]), // d2
+            mk(vec![[11.5, 10.0], [18.5, 10.0]]), // upper bar
+            mk(vec![[15.0, 10.2], [11.0, 19.4]]), // upper stem fused into d1 at bottom-left
+        ]);
+        assert_eq!(jiao_fused.len(), 5);
+        assert!(
+            bot_y(&jiao_fused[0]) <= 19.6 && bot_y(&jiao_fused[1]) <= 19.6,
+            "upper bar and fused upper+d1 stem must precede remaining fire dots"
+        );
+        for w in jiao_fused[2..5].windows(2) {
+            assert!(
+                cx(&w[0]) < cx(&w[1]),
+                "remaining fire dots d2/d3/d4 must emit strictly left-to-right"
+            );
+        }
+        assert!(left_x(&jiao_fused[4]) >= 18.0, "d4 must be emitted last");
     }
 }
