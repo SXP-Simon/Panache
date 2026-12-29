@@ -491,4 +491,157 @@ fn exported_plotter_json_matches_schema_and_drives_python_kinematics_kit() {
         .code(),
         Some(2)
     );
+
+    // 5. Polargraph (V-plotter) IK/FK, cord-tension range, chord sag reduction & bounds checks.
+    let pg_raw = run_py(&[
+        raw_path.to_str().unwrap(),
+        "--kinematics",
+        "polargraph",
+        "--output-format",
+        "summary",
+    ]);
+    let pg_sub = run_py(&[
+        sub_path.to_str().unwrap(),
+        "--kinematics",
+        "polargraph",
+        "--output-format",
+        "summary",
+    ]);
+    let pg_jsonl = run_py(&[
+        raw_path.to_str().unwrap(),
+        "--kinematics",
+        "polargraph",
+        "--output-format",
+        "jsonl",
+    ]);
+    let pg_csv = run_py_stdin(
+        &["-", "--kinematics", "polargraph", "--output-format", "csv"],
+        &raw_buf,
+    );
+    assert!(pg_raw.status.success(), "{pg_raw:?}");
+    assert!(pg_sub.status.success(), "{pg_sub:?}");
+    assert!(pg_jsonl.status.success(), "{pg_jsonl:?}");
+    assert!(pg_csv.status.success(), "{pg_csv:?}");
+    assert!(
+        String::from_utf8(pg_csv.stdout)
+            .unwrap()
+            .starts_with("block_id,")
+    );
+    let pg_raw_sum: Value = serde_json::from_slice(&pg_raw.stdout).unwrap();
+    let pg_sub_sum: Value = serde_json::from_slice(&pg_sub.stdout).unwrap();
+    assert_eq!(pg_raw_sum["frame"], "top_beam_down");
+    assert!(pg_raw_sum["max_fk_error_mm"].as_f64().unwrap() < 1e-9);
+    assert!(pg_sub_sum["max_fk_error_mm"].as_f64().unwrap() < 1e-9);
+    assert!(
+        pg_sub_sum["max_chord_error_mm"].as_f64().unwrap()
+            < pg_raw_sum["max_chord_error_mm"].as_f64().unwrap(),
+        "subdivision must reduce polargraph chord sag: sub={pg_sub_sum} vs raw={pg_raw_sum}"
+    );
+    let t_rng = pg_raw_sum["tension_ratio_range"].as_array().unwrap();
+    let (t_min, t_max) = (t_rng[0].as_f64().unwrap(), t_rng[1].as_f64().unwrap());
+    assert!(
+        0.2 < t_min && t_min <= t_max && t_max < 2.5,
+        "unexpected polargraph tension range: {pg_raw_sum}"
+    );
+    let pg_span = pg_raw_sum["motor_span_mm"].as_f64().unwrap();
+    for line in String::from_utf8(pg_jsonl.stdout).unwrap().lines().take(32) {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let x = row["x_mm"].as_f64().unwrap();
+        let y = row["y_mm"].as_f64().unwrap();
+        let ll = row["left_mm"].as_f64().unwrap();
+        let lr = row["right_mm"].as_f64().unwrap();
+        assert!((ll - x.hypot(y)).abs() < 1e-3);
+        assert!((lr - (pg_span - x).hypot(y)).abs() < 1e-3);
+    }
+    for bad_off in ["-50,10", "10,-20"] {
+        let pg_oob = run_py(&[
+            raw_path.to_str().unwrap(),
+            "--kinematics",
+            "polargraph",
+            "--offset-mm",
+            bad_off,
+        ]);
+        assert_eq!(
+            pg_oob.status.code(),
+            Some(2),
+            "polargraph out-of-bounds offset {bad_off} must exit with 2"
+        );
+        assert!(
+            !String::from_utf8_lossy(&pg_oob.stderr).contains("Traceback"),
+            "must not emit Python traceback"
+        );
+    }
+
+    // 6. Five-bar parallel SCARA IK/FK, transmission angle guard, subdivision & Type-2 foldover check.
+    let fb_raw = run_py(&[
+        raw_path.to_str().unwrap(),
+        "--kinematics",
+        "fivebar",
+        "--output-format",
+        "summary",
+    ]);
+    let fb_sub = run_py(&[
+        sub_path.to_str().unwrap(),
+        "--kinematics",
+        "fivebar",
+        "--output-format",
+        "summary",
+    ]);
+    let fb_jsonl = run_py(&[
+        raw_path.to_str().unwrap(),
+        "--kinematics",
+        "fivebar",
+        "--output-format",
+        "jsonl",
+    ]);
+    assert!(fb_raw.status.success(), "{fb_raw:?}");
+    assert!(fb_sub.status.success(), "{fb_sub:?}");
+    assert!(fb_jsonl.status.success(), "{fb_jsonl:?}");
+    let fb_raw_sum: Value = serde_json::from_slice(&fb_raw.stdout).unwrap();
+    let fb_sub_sum: Value = serde_json::from_slice(&fb_sub.stdout).unwrap();
+    assert_eq!(fb_raw_sum["frame"], "base_center_up");
+    assert_eq!(fb_raw_sum["assembly"], "outward");
+    assert!(fb_raw_sum["max_fk_error_mm"].as_f64().unwrap() < 1e-9);
+    assert!(fb_sub_sum["max_fk_error_mm"].as_f64().unwrap() < 1e-9);
+    assert!(
+        fb_sub_sum["max_chord_error_mm"].as_f64().unwrap()
+            < fb_raw_sum["max_chord_error_mm"].as_f64().unwrap(),
+        "subdivision must reduce fivebar chord error: sub={fb_sub_sum} vs raw={fb_raw_sum}"
+    );
+    let g_rng = fb_raw_sum["transmission_angle_range_deg"]
+        .as_array()
+        .unwrap();
+    assert!(
+        g_rng[0].as_f64().unwrap() >= 12.0 && g_rng[1].as_f64().unwrap() <= 168.0,
+        "transmission angle out of safe band: {fb_raw_sum}"
+    );
+    let fb_first: Value = serde_json::from_str(
+        String::from_utf8(fb_jsonl.stdout)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(fb_first.get("transmission_deg").is_some());
+    let fb_bad = run_py(&[
+        raw_path.to_str().unwrap(),
+        "--kinematics",
+        "fivebar",
+        "--l1-mm",
+        "150",
+        "--l2-mm",
+        "150",
+        "--offset-mm",
+        "-74,10",
+    ]);
+    assert_eq!(
+        fb_bad.status.code(),
+        Some(2),
+        "fivebar foldover/singularity must exit with 2"
+    );
+    assert!(
+        !String::from_utf8_lossy(&fb_bad.stderr).contains("Traceback"),
+        "must not emit Python traceback"
+    );
 }
