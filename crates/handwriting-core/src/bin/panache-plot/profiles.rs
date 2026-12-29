@@ -307,8 +307,16 @@ pub(crate) fn apply_profile(cli: &mut Cli, profile: &'static MachineProfile) {
             let profile_is_servo = matches!(lift, ProfileLift::Servo { .. });
             let has_z_only_flags =
                 cli.z_feed.is_some() || cli.z_pressure_mm.is_some() || cli.taper_mm.is_some();
-            if !(cli.lift_set || is_html && profile_is_servo && has_z_only_flags) {
-                cli.servo_lift = profile_is_servo;
+            let has_servo_only_flags =
+                cli.servo_dialect_set || cli.servo_dwell_ms.is_some() || cli.servo_pin.is_some();
+            if !cli.lift_set {
+                if is_html && profile_is_servo && has_z_only_flags {
+                    cli.servo_lift = false;
+                } else if is_html && !profile_is_servo && has_servo_only_flags {
+                    cli.servo_lift = true;
+                } else {
+                    cli.servo_lift = profile_is_servo;
+                }
             }
             if cli.servo_lift == profile_is_servo {
                 match lift {

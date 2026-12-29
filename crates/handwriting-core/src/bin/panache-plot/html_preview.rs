@@ -66,14 +66,7 @@ fn build_embedded_payload(
     let plotter_doc: Value = serde_json::from_slice(&json_buf).map_err(|e| (1, e.to_string()))?;
     let pause_on_color =
         cli.pause_on_color || (cli.resolved_profile == Some("hp7475a") && !cli.no_pen_carousel);
-    let eff_cfg = GcodeConfig {
-        multi_pen: if pause_on_color {
-            writerstudio::MultiPenMode::PauseOnColor
-        } else {
-            gcode_cfg.multi_pen
-        },
-        ..*gcode_cfg
-    };
+    let eff_cfg = crate::effective_html_gcode_cfg(cli, gcode_cfg);
     let pages_meta: Vec<Value> = book
         .pages()
         .iter()
@@ -570,13 +563,27 @@ const HTML_TAIL: &str = r##"</script>
     const preset = pg.preset_name ? " · " + pg.preset_name : "";
     el("paperBadge").textContent = fmt(pg.width_mm, 1) + "×" + fmt(pg.height_mm, 1) + " mm" + preset;
     el("mDown").textContent = fmt(meta.pen_down_mm, 1);
-    el("mAir").textContent = fmt(meta.air_travel_mm, 1);
+    const sameOrderAsCli = state.colorGrouped === Boolean(VIEW.pause_on_color);
+    let airMm = meta.air_travel_mm;
+    if (!sameOrderAsCli) {
+      let sum = 0;
+      let prev = null;
+      for (const s of state.orderedStrokes) {
+        if (prev !== null) sum += Math.hypot(s.pts[0][0] - prev[0], s.pts[0][1] - prev[1]);
+        prev = s.pts[s.pts.length - 1];
+      }
+      airMm = sum;
+    }
+    el("mAir").textContent = fmt(airMm, 1);
     el("mStrokes").textContent = String(state.orderedStrokes.length);
-    el("mTime").textContent = fmt(meta.estimated_seconds, 1);
+    el("mTime").textContent = sameOrderAsCli
+      ? fmt(meta.estimated_seconds, 1)
+      : fmt(meta.estimated_seconds, 1) + "*";
     if (VIEW.kinematics) {
       el("mFeed").textContent =
         "绘制 " + Math.round(VIEW.kinematics.draw_feed_mm_min) +
-        " / 空走 " + Math.round(VIEW.kinematics.travel_feed_mm_min) + " mm/min";
+        " / 空走 " + Math.round(VIEW.kinematics.travel_feed_mm_min) + " mm/min" +
+        (sameOrderAsCli ? "" : " (*为初始导出预估)");
     }
     const warn = el("bedWarnBadge");
     let over = false;
@@ -584,7 +591,13 @@ const HTML_TAIL: &str = r##"</script>
       const [bw, bh] = VIEW.bed_mm;
       if (pg.width_mm > bw + 0.01 || pg.height_mm > bh + 0.01) over = true;
       const bb = pg.stats && pg.stats.ink_bbox_mm;
-      if (Array.isArray(bb) && bb.length === 4 && (bb[2] > bw + 0.01 || bb[3] > bh + 0.01)) over = true;
+      if (
+        Array.isArray(bb) &&
+        bb.length === 4 &&
+        (bb[0] < -0.01 || bb[1] < -0.01 || bb[2] > bw + 0.01 || bb[3] > bh + 0.01)
+      ) {
+        over = true;
+      }
     }
     warn.classList.toggle("hidden", !over);
   }
@@ -630,7 +643,11 @@ const HTML_TAIL: &str = r##"</script>
 
     const rm = el("resumeMeta");
     rm.innerHTML = "";
-    if (n === 0 || k === 0) {
+    if (n === 0) {
+      rm.textContent = "当前页无笔画";
+      return;
+    }
+    if (k === 0) {
       rm.textContent = "未落笔（准备从第 " + globalK + " / " + total + " 笔续写）";
       return;
     }
@@ -694,7 +711,9 @@ const HTML_TAIL: &str = r##"</script>
     const usePressure = state.showPressure && s.pressure.length === pts.length && limitT >= 1;
     if (usePressure && pts.length <= 256) {
       for (let i = 1; i < pts.length; i++) {
-        const p = 0.5 * ((s.pressure[i - 1] || 0.7) + (s.pressure[i] || 0.7));
+        const p0 = Number.isFinite(s.pressure[i - 1]) ? s.pressure[i - 1] : 0.7;
+        const p1 = Number.isFinite(s.pressure[i]) ? s.pressure[i] : 0.7;
+        const p = 0.5 * (p0 + p1);
         ctx.lineWidth = widthPx * (0.45 + 0.9 * p);
         ctx.beginPath();
         ctx.moveTo(pts[i - 1][0], pts[i - 1][1]);
@@ -702,7 +721,7 @@ const HTML_TAIL: &str = r##"</script>
         ctx.stroke();
       }
       ctx.restore();
-      return;
+      return pts[pts.length - 1];
     }
     ctx.lineWidth = widthPx;
     ctx.beginPath();
@@ -817,6 +836,7 @@ const HTML_TAIL: &str = r##"</script>
 
     // Air-travel dashed connectors up to current stroke.
     if (state.showAir && limit > 0) {
+      let hasPrev = false;
       let prevEnd = [0, 0];
       let prevColor = null;
       ctx.save();
@@ -825,7 +845,7 @@ const HTML_TAIL: &str = r##"</script>
         const s = strokes[i];
         if (state.hiddenPens.has(s.color)) continue;
         const p0 = s.pts[0];
-        if (i > 0 && Math.hypot(p0[0] - prevEnd[0], p0[1] - prevEnd[1]) > 0.15) {
+        if (hasPrev && Math.hypot(p0[0] - prevEnd[0], p0[1] - prevEnd[1]) > 0.15) {
           const isSwap = prevColor !== null && prevColor !== s.color;
           ctx.strokeStyle = isSwap ? "rgba(180, 105, 20, 0.65)" : "rgba(43, 95, 86, 0.32)";
           ctx.lineWidth = (isSwap ? 1.4 : 0.9) / z;
@@ -834,6 +854,7 @@ const HTML_TAIL: &str = r##"</script>
           ctx.lineTo(p0[0], p0[1]);
           ctx.stroke();
         }
+        hasPrev = true;
         prevEnd = s.pts[s.pts.length - 1];
         prevColor = s.color;
       }
@@ -905,7 +926,7 @@ const HTML_TAIL: &str = r##"</script>
   function stepFrame(ts) {
     if (!state.playing) return;
     if (!state.lastTs) state.lastTs = ts;
-    const dt = Math.min(0.1, (ts - state.lastTs) / 1000);
+    const dt = Math.max(0, Math.min(0.1, (ts - state.lastTs) / 1000));
     state.lastTs = ts;
     const feedMmPerSec = Math.max(5, ((VIEW.kinematics && VIEW.kinematics.draw_feed_mm_min) || 1800) / 60);
     let budgetMm = dt * feedMmPerSec * state.speed;
@@ -983,6 +1004,8 @@ const HTML_TAIL: &str = r##"</script>
     draw();
   });
   cv.addEventListener("pointerup", () => { dragging = false; });
+  cv.addEventListener("pointercancel", () => { dragging = false; });
+  cv.addEventListener("lostpointercapture", () => { dragging = false; });
   cv.addEventListener("wheel", (e) => {
     e.preventDefault();
     const rect = cv.getBoundingClientRect();
@@ -1009,6 +1032,7 @@ const HTML_TAIL: &str = r##"</script>
     state.partialT = 1;
     syncScrubber();
     renderPenPills();
+    updateHeader();
     updateResumeBar();
     draw();
   });
@@ -1051,8 +1075,9 @@ const HTML_TAIL: &str = r##"</script>
   });
 
   window.addEventListener("keydown", (e) => {
-    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT")) return;
-    if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+    const tag = e.target && e.target.tagName;
+    if (tag === "INPUT" || tag === "SELECT") return;
+    if (e.code === "Space" && tag !== "BUTTON") { e.preventDefault(); togglePlay(); }
     else if (e.code === "ArrowLeft") { e.preventDefault(); jumpTo(state.strokeIdx - 1); }
     else if (e.code === "ArrowRight") { e.preventDefault(); jumpTo(state.strokeIdx + 1); }
     else if (e.code === "Home") { e.preventDefault(); jumpTo(0); }

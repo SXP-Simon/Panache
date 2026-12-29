@@ -1562,6 +1562,19 @@ fn is_color_grouped_execution(cli: &Cli) -> bool {
                 || (cli.resolved_profile == Some("hp7475a") && !cli.no_pen_carousel)))
 }
 
+pub(crate) fn effective_html_gcode_cfg(cli: &Cli, gcode_cfg: &GcodeConfig) -> GcodeConfig {
+    let color_grouped =
+        cli.pause_on_color || (cli.resolved_profile == Some("hp7475a") && !cli.no_pen_carousel);
+    if cli.format == OutputFormat::Html && color_grouped {
+        GcodeConfig {
+            multi_pen: MultiPenMode::PauseOnColor,
+            ..*gcode_cfg
+        }
+    } else {
+        *gcode_cfg
+    }
+}
+
 fn stroke_range_stats_suffix(book: &writerstudio::Book) -> String {
     match book.pages().first().and_then(|p| p.stroke_range()) {
         Some(sr) => format!(
@@ -1591,8 +1604,9 @@ fn build_inspect_payload(
             | OutputFormat::Html
     );
     let default_gcode = GcodeConfig::default();
+    let eff_cfg = effective_html_gcode_cfg(cli, gcode_cfg);
     let est_cfg = if machine_format {
-        gcode_cfg
+        &eff_cfg
     } else {
         &default_gcode
     };
@@ -1609,7 +1623,7 @@ fn build_inspect_payload(
 
     for (idx, p) in pages.iter().enumerate() {
         let [pen_down_mm, air_travel_mm] = if machine_format {
-            p.effective_travel_mm(gcode_cfg)
+            p.effective_travel_mm(&eff_cfg)
         } else {
             [p.travel_mm(), p.air_travel_mm()]
         };
@@ -1857,6 +1871,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             let strokes: usize = pages.iter().map(|p| p.stroke_count()).sum();
             let native: usize = pages.iter().map(|p| p.native_strokes()).sum();
             let default_gcode = GcodeConfig::default();
+            let eff_cfg = effective_html_gcode_cfg(cli, &gcode_cfg);
             let est_cfg = if matches!(
                 cli.format,
                 OutputFormat::Gcode
@@ -1866,7 +1881,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                     | OutputFormat::FrameHpgl
                     | OutputFormat::Html
             ) {
-                &gcode_cfg
+                &eff_cfg
             } else {
                 &default_gcode
             };
@@ -1905,10 +1920,11 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         let round1 = |v: f64| (v * 10.0).round() / 10.0;
         let pages = book.pages();
         let default_gcode = GcodeConfig::default();
+        let eff_cfg = effective_html_gcode_cfg(cli, &gcode_cfg);
         let est_cfg = if matches!(cli.format, OutputFormat::Json | OutputFormat::Wsproj) {
             &default_gcode
         } else {
-            &gcode_cfg
+            &eff_cfg
         };
         let mut staged_files: Vec<(String, Vec<u8>)> = Vec::new();
         let mut files = Vec::new();
@@ -1942,8 +1958,17 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                 total_bytes += buf.len();
                 let strokes: usize = pages.iter().map(|p| p.stroke_count()).sum();
                 let native: usize = pages.iter().map(|p| p.native_strokes()).sum();
-                let pen_down_mm: f64 = pages.iter().map(|p| p.travel_mm()).sum();
-                let air_travel_mm: f64 = pages.iter().map(|p| p.air_travel_mm()).sum();
+                let (pen_down_mm, air_travel_mm) = if cli.format == OutputFormat::Html {
+                    pages.iter().fold((0.0, 0.0), |(d, a), p| {
+                        let [pd, pa] = p.effective_travel_mm(&eff_cfg);
+                        (d + pd, a + pa)
+                    })
+                } else {
+                    (
+                        pages.iter().map(|p| p.travel_mm()).sum(),
+                        pages.iter().map(|p| p.air_travel_mm()).sum(),
+                    )
+                };
                 let est_s: f64 = pages
                     .iter()
                     .map(|p| p.estimate_duration_seconds(est_cfg))
@@ -2137,9 +2162,10 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         let pages = book.pages();
         let strokes: usize = pages.iter().map(|p| p.stroke_count()).sum();
         let native: usize = pages.iter().map(|p| p.native_strokes()).sum();
+        let eff_cfg = effective_html_gcode_cfg(cli, &gcode_cfg);
         let est_s: f64 = pages
             .iter()
-            .map(|p| p.estimate_duration_seconds(&gcode_cfg))
+            .map(|p| p.estimate_duration_seconds(&eff_cfg))
             .sum();
         let sr_suffix = stroke_range_stats_suffix(&book);
         let suffix = fiducial_stats_suffix(cal_spec, cli.format, cli.origin);

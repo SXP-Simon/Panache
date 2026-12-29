@@ -3644,5 +3644,129 @@ fn html_preview_single_multi_page_profile_stroke_range_and_out_dir() {
         "{}",
         String::from_utf8_lossy(&z_override.stderr)
     );
+
+    // 8. Symmetric reverse override: Z profile + `--servo-dwell-ms` under `-f html` succeeds.
+    let servo_override = Command::new(BIN)
+        .args([
+            "--calibration",
+            "--profile",
+            "writerstudio-z",
+            "-f",
+            "html",
+            "--servo-dwell-ms",
+            "100",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        servo_override.status.success(),
+        "{}",
+        String::from_utf8_lossy(&servo_override.stderr)
+    );
+
+    // 9. `hp7475a` parity across HTML payload, `--inspect`, and `--out-dir` `manifest.json`
+    //    (with and without `--no-pen-carousel`).
+    let hp_html_on = run_stdin(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--profile",
+            "hp7475a",
+            "--seed",
+            "7",
+            "-f",
+            "html",
+        ],
+        "黑\\textcolor{red}{红}黑\n",
+    );
+    let hp_doc_on = extract_payload(&hp_html_on);
+    assert_eq!(hp_doc_on["viewer"]["pause_on_color"], true);
+    let hp_inspect_on: Value = serde_json::from_str(&run_stdin(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--profile",
+            "hp7475a",
+            "--seed",
+            "7",
+            "-f",
+            "html",
+            "--inspect",
+        ],
+        "黑\\textcolor{red}{红}黑\n",
+    ))
+    .unwrap();
+    assert_eq!(
+        hp_doc_on["viewer"]["pages_meta"][0]["air_travel_mm"],
+        hp_inspect_on["pages"][0]["air_travel_mm"]
+    );
+    assert_eq!(
+        hp_doc_on["viewer"]["pages_meta"][0]["estimated_seconds"],
+        hp_inspect_on["pages"][0]["estimated_seconds"]
+    );
+
+    let hp_dir =
+        std::env::temp_dir().join(format!("panache-plot-hp7475a-html-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&hp_dir);
+    let _ = run_stdin(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--profile",
+            "hp7475a",
+            "--seed",
+            "7",
+            "-f",
+            "html",
+            "--out-dir",
+            hp_dir.to_str().unwrap(),
+        ],
+        "黑\\textcolor{red}{红}黑\n",
+    );
+    let hp_manifest: Value =
+        serde_json::from_slice(&std::fs::read(hp_dir.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(
+        hp_doc_on["viewer"]["pages_meta"][0]["air_travel_mm"],
+        hp_manifest["files"][0]["air_travel_mm"]
+    );
+    assert_eq!(
+        hp_doc_on["viewer"]["pages_meta"][0]["estimated_seconds"],
+        hp_manifest["files"][0]["estimated_seconds"]
+    );
+    let _ = std::fs::remove_dir_all(&hp_dir);
+
+    let hp_html_off = run_stdin(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--profile",
+            "hp7475a",
+            "--no-pen-carousel",
+            "--seed",
+            "7",
+            "-f",
+            "html",
+        ],
+        "黑\\textcolor{red}{红}黑\n",
+    );
+    let hp_doc_off = extract_payload(&hp_html_off);
+    assert_eq!(hp_doc_off["viewer"]["pause_on_color"], false);
+
+    // 10. Literal `</script>` text inside input never breaks out of the embedded JSON script tag.
+    let xss_html = run_stdin(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "--width-mm",
+            "100",
+            "--seed",
+            "7",
+            "-f",
+            "html",
+        ],
+        "安全测试</script><script>alert(1)</script>\n",
+    );
+    assert_eq!(xss_html.matches("</script>").count(), 2);
+    let _ = extract_payload(&xss_html);
     let _ = std::fs::remove_dir_all(&out_dir);
 }
