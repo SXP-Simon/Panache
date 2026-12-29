@@ -1192,6 +1192,282 @@ fn emit_cell_recursive(
                     }
                 }
             }
+
+            // 0a-5. `竖弯钩 乚` final-stroke ductus (`七`/`匕`/`儿`/`毛`/`屯` and split right sub-cells
+            // of `比`/`北`/`化`): emit all crossing/left/inner strokes before the `乚` hook stroke.
+            // Excludes `尤`/`龙`/`山`/`出`/`凶`/`十`/`土`/`士`/`干`/`于`/`寸`/`才`/`九`/`力`/`弋`/`戈`/`心`/`乙`.
+            if (2..=5).contains(&cell.len()) {
+                // Case A: intact 1-batch `乚`.
+                let hook_candidates: Vec<(usize, f64, f64)> = cell
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, hb)| {
+                        let p0 = p_start(hb);
+                        let p1 = p_end(hb);
+                        let hh = hb.h();
+                        let hw = hb.w();
+                        if hb.top > c_top + 0.24 * ch
+                            || hb.bottom < c_top + 0.88 * ch
+                            || hb.right < c_right - 0.05 * cw
+                            || hw < 0.36 * cw
+                            || hh < 0.68 * ch
+                            || p0[1] > hb.top + 0.14 * ch
+                            || p0[0] > hb.left + 0.32 * hw
+                            || p1[0] < hb.right - 0.14 * cw
+                            || p1[1] < c_top + 0.48 * ch
+                            || p1[1] < p0[1] + 0.45 * ch
+                        {
+                            return None;
+                        }
+                        let (mut stem_min_x, mut stem_max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+                        let (mut bot_min_x, mut bot_max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+                        let mut pts_y_down: Vec<[f64; 2]> = Vec::new();
+                        for p in hb
+                            .indices
+                            .iter()
+                            .filter(|&&idx| strokes[idx].kind != Kind::Extra)
+                            .flat_map(|&idx| &strokes[idx].pts)
+                        {
+                            let yd = height_mm - p[1];
+                            pts_y_down.push([p[0], yd]);
+                            if yd <= hb.top + 0.42 * hh {
+                                stem_min_x = stem_min_x.min(p[0]);
+                                stem_max_x = stem_max_x.max(p[0]);
+                            }
+                            if yd >= hb.bottom - 0.22 * ch {
+                                bot_min_x = bot_min_x.min(p[0]);
+                                bot_max_x = bot_max_x.max(p[0]);
+                            }
+                        }
+                        if !stem_min_x.is_finite()
+                            || stem_max_x - stem_min_x > 0.26 * cw
+                            || stem_max_x > hb.right - 0.22 * cw
+                            || !bot_min_x.is_finite()
+                            || bot_max_x - bot_min_x < 0.26 * cw
+                        {
+                            return None;
+                        }
+                        let has_knee = pts_y_down
+                            .iter()
+                            .any(|p| p[1] >= hb.top + 0.60 * hh && p[0] <= stem_max_x + 0.10 * cw);
+                        if !has_knee {
+                            return None;
+                        }
+                        Some((i, stem_min_x, stem_max_x))
+                    })
+                    .collect();
+                if hook_candidates.len() == 1 {
+                    let (hook_id, stem_min_x, stem_max_x) = hook_candidates[0];
+                    let hb = &cell[hook_id];
+                    let is_er_pair = |other: &BatchBox| -> bool {
+                        let op0 = p_start(other);
+                        let op1 = p_end(other);
+                        other.right <= hb.left + 0.04 * cw
+                            && other.top <= c_top + 0.16 * ch
+                            && other.bottom >= c_top + 0.78 * ch
+                            && op0[1] < op1[1]
+                            && op1[0] < op0[0]
+                    };
+                    // Defer multi-batch left-right compounds (`比`/`北`/`化`/`切`/`礼`/`乱`/`札`/`孔`)
+                    // to Rule 1 so their right sub-cell triggers Rule 0a-5 on recursion; handle 2-batch `儿` directly.
+                    let lr_ok = hb.left < c_left + 0.46 * cw
+                        || (cell.len() == 2
+                            && cell
+                                .iter()
+                                .enumerate()
+                                .filter(|&(i, _)| i != hook_id)
+                                .all(|(_, b)| is_er_pair(b)));
+                    let others_ok = lr_ok && {
+                        let mut has_expected_relation = false;
+                        let mut reject = false;
+                        for (i, b) in cell.iter().enumerate() {
+                            if i == hook_id {
+                                continue;
+                            }
+                            if b.left >= stem_max_x + 0.05 * cw
+                                && b.bottom <= c_top + 0.52 * ch
+                                && b.w() <= 0.36 * cw
+                            {
+                                reject = true;
+                                break;
+                            }
+                            if b.left >= stem_max_x + 0.12 * cw
+                                && b.h() >= 0.32 * ch
+                                && b.h() >= b.w() * 1.3
+                                && (b.bottom >= c_top + 0.80 * ch || b.right >= c_right - 0.14 * cw)
+                            {
+                                reject = true;
+                                break;
+                            }
+                            let bp0 = p_start(b);
+                            let bp1 = p_end(b);
+                            let crosses_stem = b.left <= stem_max_x + 0.02 * cw
+                                && b.right >= stem_min_x - 0.02 * cw;
+                            let enters_stem = bp0[0] > bp1[0] && bp1[0] <= stem_max_x + 0.16 * cw;
+                            if crosses_stem || enters_stem || (cell.len() == 2 && is_er_pair(b)) {
+                                has_expected_relation = true;
+                            }
+                        }
+                        !reject && has_expected_relation
+                    };
+                    if others_ok {
+                        let mut slots: Vec<Option<BatchBox>> = cell.into_iter().map(Some).collect();
+                        let hook_box = slots[hook_id].take().unwrap();
+                        let other_boxes: Vec<BatchBox> = slots.into_iter().flatten().collect();
+                        let mut sub_canonical = false;
+                        // Refinement B: if the 2 remaining batches are a single diagonal `撇` split
+                        // across `乚`'s vertical stem (e.g. `化 64px`), emit top-right -> bottom-left.
+                        let mut fallback_boxes: Option<Vec<BatchBox>> = None;
+                        if other_boxes.len() == 2 {
+                            let (hi_idx, lo_idx) = if other_boxes[0].top <= other_boxes[1].top {
+                                (0, 1)
+                            } else {
+                                (1, 0)
+                            };
+                            let (hp0, hp1) =
+                                (p_start(&other_boxes[hi_idx]), p_end(&other_boxes[hi_idx]));
+                            let (lp0, lp1) =
+                                (p_start(&other_boxes[lo_idx]), p_end(&other_boxes[lo_idx]));
+                            let is_split_pie = other_boxes[hi_idx].top < other_boxes[lo_idx].top
+                                && other_boxes[hi_idx].bottom
+                                    <= other_boxes[lo_idx].top + 0.18 * ch
+                                && other_boxes[hi_idx].left >= stem_min_x - 0.04 * cw
+                                && other_boxes[lo_idx].right <= stem_max_x + 0.10 * cw
+                                && other_boxes[lo_idx].left < stem_min_x - 0.04 * cw
+                                && other_boxes[lo_idx].h() <= 0.30 * ch
+                                && hp1[0] < hp0[0]
+                                && hp1[1] > hp0[1]
+                                && ((lp1[0] < lp0[0] && lp1[1] >= lp0[1])
+                                    || (lp1[0] > lp0[0] && lp1[1] <= lp0[1]));
+                            if is_split_pie {
+                                let mut oslots: Vec<Option<BatchBox>> =
+                                    other_boxes.into_iter().map(Some).collect();
+                                let hi_box = oslots[hi_idx].take().unwrap();
+                                let lo_box = oslots[lo_idx].take().unwrap();
+                                for batch in [hi_box, lo_box] {
+                                    *cursor = *strokes[*batch.indices.last().unwrap()]
+                                        .pts
+                                        .last()
+                                        .unwrap();
+                                    order.extend(batch.indices);
+                                }
+                            } else {
+                                fallback_boxes = Some(other_boxes);
+                            }
+                        } else {
+                            fallback_boxes = Some(other_boxes);
+                        }
+                        if let Some(boxes) = fallback_boxes {
+                            emit_cell_recursive(
+                                boxes,
+                                strokes,
+                                height_mm,
+                                cursor,
+                                order,
+                                depth + 1,
+                                &mut sub_canonical,
+                            );
+                        }
+                        mark_canonical(&[std::slice::from_ref(&hook_box)], strokes, cell_canonical);
+                        *cursor = *strokes[*hook_box.indices.last().unwrap()]
+                            .pts
+                            .last()
+                            .unwrap();
+                        order.extend(hook_box.indices);
+                        return;
+                    }
+                }
+
+                // Case B: 2-piece split `乚` across a wide crossing horizontal (`七` at larger px)
+                // or across a stem-crossing diagonal `撇` (`匕`/`化` at 80px).
+                if cell.len() == 3 {
+                    let cross_ids: Vec<(usize, bool)> = cell
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, cb)| {
+                            let p0 = p_start(cb);
+                            let p1 = p_end(cb);
+                            let is_bar = cb.left <= c_left + 0.10 * cw
+                                && cb.right >= c_right - 0.10 * cw
+                                && cb.w() >= 0.78 * cw
+                                && cb.h() <= 0.34 * ch
+                                && cb.top >= c_top + 0.22 * ch
+                                && cb.bottom <= c_top + 0.72 * ch
+                                && p1[0] > p0[0];
+                            let is_pie = cb.left <= c_left + 0.08 * cw
+                                && cb.w() >= 0.56 * cw
+                                && cb.h() >= 0.24 * ch
+                                && cb.h() <= 0.68 * ch
+                                && cb.top >= c_top + 0.08 * ch
+                                && cb.bottom <= c_top + 0.78 * ch
+                                && p0[0] > p1[0] + 0.45 * cw
+                                && p1[1] > p0[1] + 0.18 * ch;
+                            if is_bar {
+                                Some((i, false))
+                            } else if is_pie {
+                                Some((i, true))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    if cross_ids.len() == 1 {
+                        let (cross_id, is_pie_cross) = cross_ids[0];
+                        let cb = &cell[cross_id];
+                        let cp0 = p_start(cb);
+                        let cp1 = p_end(cb);
+                        let rem: Vec<usize> = (0..3).filter(|&i| i != cross_id).collect();
+                        let (up_id, lo_id) = if cell[rem[0]].top <= cell[rem[1]].top {
+                            (rem[0], rem[1])
+                        } else {
+                            (rem[1], rem[0])
+                        };
+                        let up = &cell[up_id];
+                        let lo = &cell[lo_id];
+                        let up0 = p_start(up);
+                        let up1 = p_end(up);
+                        let lo0 = p_start(lo);
+                        let lo1 = p_end(lo);
+                        let cross_stem_ok = !is_pie_cross
+                            || (cp0[0] >= up.right + 0.08 * cw && cp1[0] <= up.left - 0.05 * cw);
+                        let up_ok = up.top <= c_top + 0.10 * ch
+                            && up.bottom >= cb.top - 0.04 * ch
+                            && up.bottom <= cb.bottom + 0.08 * ch
+                            && up.w() <= 0.22 * cw
+                            && up1[1] > up0[1];
+                        let lo_ok = lo.top >= cb.top - 0.04 * ch
+                            && lo.top <= cb.bottom + 0.10 * ch
+                            && lo.bottom >= c_top + 0.88 * ch
+                            && lo.right >= c_right - 0.05 * cw
+                            && lo.w() >= 0.42 * cw
+                            && (lo0[0] - up1[0]).abs() <= 0.16 * cw
+                            && (lo0[1] - up1[1]).abs() <= 0.18 * ch
+                            && lo1[0] >= lo.right - 0.14 * cw;
+                        if cross_stem_ok && up_ok && lo_ok {
+                            let mut slots: Vec<Option<BatchBox>> =
+                                cell.into_iter().map(Some).collect();
+                            let cross_box = slots[cross_id].take().unwrap();
+                            let up_box = slots[up_id].take().unwrap();
+                            let lo_box = slots[lo_id].take().unwrap();
+                            mark_canonical(
+                                &[
+                                    std::slice::from_ref(&cross_box),
+                                    std::slice::from_ref(&up_box),
+                                    std::slice::from_ref(&lo_box),
+                                ],
+                                strokes,
+                                cell_canonical,
+                            );
+                            for batch in [cross_box, up_box, lo_box] {
+                                *cursor =
+                                    *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+                                order.extend(batch.indices);
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -5251,9 +5527,53 @@ fn arrange_slice(
                     comb_w <= rh * 1.42
                 } else if b.left <= cell.right + 0.06 * rh {
                     comb_w <= rh * 1.18
-                } else if b.left <= cell.right + 0.14 * rh
+                } else if (b.left <= cell.right + 0.14 * rh
                     && cell_w >= 0.18 * rh
-                    && comb_w <= rh * 1.18
+                    && comb_w <= rh * 1.18)
+                    || (b.left <= cell.right + 0.34 * rh
+                        && comb_w <= rh * 1.18
+                        && cell.batches.len() == 1
+                        && cell.batches[0]
+                            .indices
+                            .iter()
+                            .any(|&i| strokes[i].kind == Kind::Centerline)
+                        && b.indices
+                            .iter()
+                            .any(|&i| strokes[i].kind == Kind::Centerline)
+                        && cell.batches[0].h() >= 0.70 * rh
+                        && cell.batches[0].w() <= 0.42 * rh
+                        && b.h() >= 0.70 * rh
+                        && b.w() >= 0.34 * rh
+                        && {
+                            let first_pt = |bx: &BatchBox| {
+                                let i = bx
+                                    .indices
+                                    .iter()
+                                    .copied()
+                                    .find(|&k| strokes[k].kind != Kind::Extra)
+                                    .unwrap_or(bx.indices[0]);
+                                let p = strokes[i].pts[0];
+                                [p[0], height_mm - p[1]]
+                            };
+                            let last_pt = |bx: &BatchBox| {
+                                let i = bx
+                                    .indices
+                                    .iter()
+                                    .copied()
+                                    .rfind(|&k| strokes[k].kind != Kind::Extra)
+                                    .unwrap_or(*bx.indices.last().unwrap());
+                                let p = *strokes[i].pts.last().unwrap();
+                                [p[0], height_mm - p[1]]
+                            };
+                            let (l0, l1) = (first_pt(&cell.batches[0]), last_pt(&cell.batches[0]));
+                            let (b0, b1) = (first_pt(b), last_pt(b));
+                            l1[0] < l0[0]
+                                && l1[1] > l0[1] + 0.50 * rh
+                                && b0[0] <= b.left + 0.35 * b.w()
+                                && b0[1] <= b.top + 0.18 * rh
+                                && b1[0] >= b.right - 0.16 * rh
+                                && b1[1] > b0[1] + 0.40 * rh
+                        })
                 {
                     true
                 } else if b.left <= cell.right + 0.20 * rh
@@ -8917,6 +9237,177 @@ mod tests {
         assert!(
             left_x(&p.strokes[6]) >= 14.0 && right_x(&p.strokes[6]) >= 19.8,
             "bar_r last"
+        );
+    }
+
+    #[test]
+    fn rule_0a5_shuwangou_final_order_and_guards() {
+        let cancel = Cancellation::default();
+        let mk = |pts: Vec<[f64; 2]>| Stroke {
+            pts,
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+            is_dot_dab: false,
+        };
+        let run = |strokes: Vec<Stroke>| {
+            let mut p = Project {
+                width_mm: 60.0,
+                height_mm: 60.0,
+                strokes,
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            p.arrange(&cancel).unwrap();
+            p.strokes
+        };
+        let left_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+        let right_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+        let top_y = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 60.0 - p[1])
+                .fold(f64::INFINITY, f64::min)
+        };
+        let bot_y = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 60.0 - p[1])
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+
+        // 1. Case A: intact `七` (`乚` emitted first in raw order must move after `一`).
+        let qi = run(vec![
+            mk(vec![[13.6, 50.0], [13.8, 42.0], [14.2, 40.4], [19.8, 40.4]]), // 乚 (yd: 10..19.6)
+            mk(vec![[10.0, 44.2], [20.0, 45.8]]),                             // 一 (yd: 14.2..15.8)
+        ]);
+        assert_eq!(qi.len(), 2);
+        assert!(left_x(&qi[0]) <= 10.2 && right_x(&qi[1]) >= 19.6 && bot_y(&qi[1]) >= 19.4);
+
+        // 2. Case A: wide-gap `儿` (`CharCell` join + `Rule 0a-5` -> `[left 撇, right 乚]`).
+        let er = run(vec![
+            mk(vec![
+                [15.8, 50.0],
+                [16.0, 42.0],
+                [16.4, 40.8],
+                [20.0, 41.2],
+                [19.9, 44.2],
+            ]), // right 乚 (gap = 2.7 mm = 0.27 * rh)
+            mk(vec![[13.1, 49.6], [10.0, 40.0]]), // left 撇
+        ]);
+        assert_eq!(er.len(), 2);
+        assert!(right_x(&er[0]) <= 13.3 && left_x(&er[1]) >= 15.6);
+
+        // 3. Case A Refinement B: 2-piece split diagonal `撇` across `乚`'s stem (`化 64px` right half).
+        let bi_split_pie = run(vec![
+            mk(vec![
+                [12.0, 50.0],
+                [12.1, 42.0],
+                [12.8, 40.4],
+                [19.8, 40.6],
+                [19.6, 43.2],
+            ]), // 乚 (stem x ~ 12.0..12.1)
+            mk(vec![[11.6, 44.4], [10.0, 43.6]]), // lower-left tail of `撇` (0.4 mm from stem x=12.0)
+            mk(vec![[17.6, 48.2], [13.0, 45.2]]), // upper-right head of `撇`
+        ]);
+        assert_eq!(bi_split_pie.len(), 3);
+        assert!(
+            top_y(&bi_split_pie[0]) <= 12.0 && left_x(&bi_split_pie[0]) >= 12.8,
+            "upper-right pie head first"
+        );
+        assert!(
+            left_x(&bi_split_pie[1]) <= 10.2 && right_x(&bi_split_pie[1]) <= 11.8,
+            "lower-left pie tail second"
+        );
+        assert!(bot_y(&bi_split_pie[2]) >= 19.4 && right_x(&bi_split_pie[2]) >= 19.6);
+
+        // 3b. Same split `撇` with lower-left tail traced bottom-left -> top-right (junction-anchored `化 80px`).
+        let bi_split_pie_rev = run(vec![
+            mk(vec![
+                [12.0, 50.0],
+                [12.1, 42.0],
+                [12.8, 40.4],
+                [19.8, 40.6],
+                [19.6, 43.2],
+            ]),
+            mk(vec![[10.0, 43.6], [11.6, 44.4]]),
+            mk(vec![[17.6, 48.2], [13.0, 45.2]]),
+        ]);
+        assert_eq!(bi_split_pie_rev.len(), 3);
+        assert!(
+            top_y(&bi_split_pie_rev[0]) <= 12.0 && left_x(&bi_split_pie_rev[0]) >= 12.8,
+            "reversed tail must still emit upper-right pie head first"
+        );
+        assert!(
+            left_x(&bi_split_pie_rev[1]) <= 10.2 && right_x(&bi_split_pie_rev[1]) <= 11.8,
+            "reversed lower-left pie tail second"
+        );
+        assert!(bot_y(&bi_split_pie_rev[2]) >= 19.4 && right_x(&bi_split_pie_rev[2]) >= 19.6);
+
+        // 4. Case B: 2-piece split `乚` across crossing horizontal (`七 80px`).
+        let qi_split = run(vec![
+            mk(vec![[13.6, 50.0], [13.8, 45.2]]), // upper stem
+            mk(vec![[10.0, 44.6], [20.0, 45.6]]), // crossing horizontal
+            mk(vec![[13.9, 44.3], [14.2, 40.4], [19.8, 40.5], [19.8, 42.6]]), // lower hook
+        ]);
+        assert_eq!(qi_split.len(), 3);
+        assert!(
+            left_x(&qi_split[0]) <= 10.2 && right_x(&qi_split[0]) >= 19.8,
+            "crossing bar first"
+        );
+        assert!(top_y(&qi_split[1]) <= 10.2, "upper stem second");
+        assert!(bot_y(&qi_split[2]) >= 19.4, "lower hook last");
+
+        // 5. Case B Refinement C: 2-piece split `乚` across stem-crossing diagonal `撇` (`匕`/`化 80px`).
+        let bi_split_hook = run(vec![
+            mk(vec![[13.4, 50.0], [13.6, 45.8]]), // upper stem
+            mk(vec![[17.4, 48.0], [10.0, 43.2]]), // crossing diagonal `撇`
+            mk(vec![[13.8, 44.6], [14.2, 40.4], [19.8, 40.6], [19.8, 43.0]]), // lower hook
+        ]);
+        assert_eq!(bi_split_hook.len(), 3);
+        assert!(
+            left_x(&bi_split_hook[0]) <= 10.2 && right_x(&bi_split_hook[0]) >= 17.2,
+            "crossing pie first"
+        );
+        assert!(top_y(&bi_split_hook[1]) <= 10.2, "upper stem second");
+        assert!(bot_y(&bi_split_hook[2]) >= 19.4, "lower hook last");
+
+        // 6. Negative guard: all-`Kind::Native` gets zero canonical travel allowance and keeps raw travel.
+        let mut qi_native = vec![
+            mk(vec![[13.6, 50.0], [13.8, 42.0], [14.2, 40.4], [19.8, 40.4]]),
+            mk(vec![[10.0, 44.2], [20.0, 45.8]]),
+            mk(vec![[26.0, 42.0], [34.0, 42.0]]),
+        ];
+        for s in &mut qi_native {
+            s.kind = Kind::Native;
+        }
+        let qi_native_out = run(qi_native);
+        assert!(
+            bot_y(&qi_native_out[0]) >= 19.4,
+            "Kind::Native must bypass Rule 0a-5 and keep shorter raw travel"
+        );
+
+        // 7. Negative guard: upper-right dot (`尤`-like) is rejected.
+        let you_like = run(vec![
+            mk(vec![[13.6, 50.0], [13.8, 42.0], [14.2, 40.4], [19.8, 40.4]]),
+            mk(vec![[10.0, 45.0], [19.0, 45.4]]),
+            mk(vec![[15.6, 49.0], [17.2, 47.6]]), // isolated upper-right dot
+        ]);
+        assert!(
+            bot_y(&you_like[0]) >= 19.4,
+            "尤-like upper-right dot must block Rule 0a-5"
+        );
+
+        // 8. Negative guard: right closing vertical (`山`-like) is rejected.
+        let shan_like = run(vec![
+            mk(vec![[13.6, 50.0], [13.8, 42.0], [14.2, 40.4], [19.8, 40.4]]),
+            mk(vec![[10.0, 45.0], [19.0, 45.4]]),
+            mk(vec![[19.2, 47.5], [19.4, 40.0]]), // full-height right vertical
+        ]);
+        assert!(
+            bot_y(&shan_like[0]) >= 19.4,
+            "山-like right vertical must block Rule 0a-5"
         );
     }
 }
