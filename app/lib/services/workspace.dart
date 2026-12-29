@@ -405,16 +405,18 @@ class Workspace extends ChangeNotifier {
       final loadedFonts = await engine.loadFonts();
       if (disposed || connection != _connection) return;
       fonts = loadedFonts;
-      if (legacyFontIndex != null &&
-          legacyFontIndex! > 0 &&
-          legacyFontIndex! <= fonts.length) {
-        settings.font = fonts[legacyFontIndex! - 1];
-        legacyFontIndex = null;
+      final outlineFonts = fonts
+          .where((f) => !isSingleLineSvgFont(fontName: f))
+          .toList(growable: false);
+      if (legacyFontIndex != null && legacyFontIndex! > 0) {
+        final legacyPool = outlineFonts.isNotEmpty ? outlineFonts : fonts;
+        if (legacyFontIndex! <= legacyPool.length) {
+          settings.font = legacyPool[legacyFontIndex! - 1];
+          legacyFontIndex = null;
+        }
       }
       if (!fonts.contains(settings.font)) {
-        settings.font =
-            fonts.where((f) => !isSingleLineSvgFont(fontName: f)).firstOrNull ??
-            fonts.firstOrNull;
+        settings.font = outlineFonts.firstOrNull ?? fonts.firstOrNull;
       }
       connected = true;
       try {

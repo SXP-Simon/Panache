@@ -678,6 +678,8 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     return true;
   }
 
+  bool _writerStudioOpen = false;
+
   Future<void> openWriterStudio() async {
     if (editingLocked || !w.generation.available || !w.supportsWriterStudio) {
       return;
@@ -685,18 +687,28 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     if (!_validateGeneration(pdf: true)) return;
     FocusScope.of(context).unfocus();
     await action(() async {
-      final location = await showDialog<String>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => WriterStudioDialog(
-          workspace: w,
-          save: (bytes) => _saveLocation(bytes, 'wsproj'),
-          saveSvg: (bytes, page) =>
-              _saveLocation(bytes, 'svg', name: 'Panache-p$page'),
-          saveExtra: (bytes, ext, name) =>
-              _saveLocation(bytes, ext, name: name),
-        ),
-      );
+      _writerStudioOpen = true;
+      final String? location;
+      try {
+        location = await showDialog<String>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => WriterStudioDialog(
+            workspace: w,
+            save: (bytes) => _saveLocation(bytes, 'wsproj'),
+            saveSvg: (bytes, page) =>
+                _saveLocation(bytes, 'svg', name: 'Panache-p$page'),
+            saveExtra: (bytes, ext, name) =>
+                _saveLocation(bytes, ext, name: name),
+          ),
+        );
+      } finally {
+        if (mounted) {
+          setState(() => _writerStudioOpen = false);
+        } else {
+          _writerStudioOpen = false;
+        }
+      }
       if (mounted && location != null) {
         showWriterStudioSaveNotice(context, location);
       }
@@ -957,7 +969,10 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     error: _resolvedError(),
     queueWaitSeconds: w.generation.queueWaitSeconds,
     busy: editingLocked || !w.generation.available,
-    generating: w.busy && !w.generation.sampling && !w.generation.plotting,
+    generating:
+        w.busy &&
+        !w.generation.sampling &&
+        !(w.generation.plotting && _writerStudioOpen),
     progress: w.progress,
     phase: w.phase,
     stage: w.generation.stage,

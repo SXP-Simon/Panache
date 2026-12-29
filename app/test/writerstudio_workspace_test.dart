@@ -245,6 +245,12 @@ void main() {
       w.settings.font = null;
       await w.connect();
       expect(w.settings.font, 'AVHershey.svg');
+
+      api.fontList = ['AVHershey.svg', 'sample.ttf'];
+      w.settings.font = null;
+      w.legacyFontIndex = 1;
+      await w.connect();
+      expect(w.settings.font, 'sample.ttf');
     },
   );
 

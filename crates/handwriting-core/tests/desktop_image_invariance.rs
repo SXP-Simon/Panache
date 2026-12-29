@@ -23,10 +23,9 @@ fn clone_req(req: &RenderRequest) -> RenderRequest {
 }
 
 fn base_request(fonts: FontBook, layout_style: LayoutStyle) -> RenderRequest {
+    // Use Panache's native `⟦ ... ⟧` table syntax so `Node::Table` actually renders.
     let text = "桌面体验零回归测试：∫_0^1 x^2 dx = 1/3\n\
-                | 项目 | 数值 |\n\
-                | --- | --- |\n\
-                | 电阻 | 10 Ω |\n\
+                ⟦ ── ; | 项目 | 数值 | ; ── ; | 电阻 | 10 Ω | ; ── ⟧\n\
                 \\begin{circuitikz}\\draw (0,0) to[R] (2,0);\\end{circuitikz}\n\
                 气包司可月";
     RenderRequest {
@@ -45,7 +44,7 @@ fn base_request(fonts: FontBook, layout_style: LayoutStyle) -> RenderRequest {
             seed: 42,
             preview: true,
             full_preview: true,
-            strikethrough_probability: 0.0,
+            strikethrough_probability: 0.25,
             ..Parameters::default()
         },
         limits: Limits::default(),
@@ -54,7 +53,9 @@ fn base_request(fonts: FontBook, layout_style: LayoutStyle) -> RenderRequest {
     }
 }
 
-fn render_all(req: &RenderRequest) -> (Vec<Vec<u8>>, Vec<u8>, Vec<u8>) {
+type LayerSnapshot = Vec<(String, Option<String>, Option<String>)>;
+
+fn render_all(req: &RenderRequest) -> (Vec<Vec<u8>>, LayerSnapshot, Vec<u8>, Vec<u8>) {
     let cancel = Cancellation::default();
     let mut previews = Vec::new();
     let mut preview_req = clone_req(req);
@@ -70,6 +71,26 @@ fn render_all(req: &RenderRequest) -> (Vec<Vec<u8>>, Vec<u8>, Vec<u8>) {
         |_| Ok(()),
     )
     .expect("render PNG preview");
+
+    let mut layers = Vec::new();
+    if req.params.ink_layers || req.params.fine_edit {
+        let mut layer_req = clone_req(req);
+        layer_req.params.preview = true;
+        layer_req.params.pdf_save = false;
+        generation::generate(
+            &layer_req,
+            &cancel,
+            Output::InkLayers(&mut |_, page| {
+                let fine_json = page
+                    .fine
+                    .map(|f| serde_json::to_string(&f).expect("serialize EncodedFinePage"));
+                layers.push((page.paper, page.ink, fine_json));
+                Ok(())
+            }),
+            |_| Ok(()),
+        )
+        .expect("render InkLayers preview");
+    }
 
     let mut pdf_bytes = Vec::new();
     let mut pdf_req = clone_req(req);
@@ -90,19 +111,26 @@ fn render_all(req: &RenderRequest) -> (Vec<Vec<u8>>, Vec<u8>, Vec<u8>) {
     )
     .expect("render ZIP");
 
-    (previews, pdf_bytes, zip_bytes)
+    (previews, layers, pdf_bytes, zip_bytes)
 }
 
 #[test]
-fn desktop_png_pdf_zip_are_byte_identical_across_unused_plotter_settings() {
+fn desktop_png_ink_layers_pdf_zip_are_byte_identical_across_unused_plotter_settings() {
     let fonts = load_wenkai();
     for style in [LayoutStyle::Standard, LayoutStyle::Homework] {
-        for (fine_edit, ink_layers) in [(false, false), (true, false), (false, true)] {
+        for (fine_edit, ink_layers) in [(false, false), (true, false), (false, true), (true, true)]
+        {
             let mut clean = base_request(fonts.clone(), style);
             clean.params.fine_edit = fine_edit;
             clean.params.ink_layers = ink_layers;
-            let (clean_pngs, clean_pdf, clean_zip) = render_all(&clean);
+            let (clean_pngs, clean_layers, clean_pdf, clean_zip) = render_all(&clean);
             assert!(!clean_pngs.is_empty());
+            if fine_edit || ink_layers {
+                assert!(!clean_layers.is_empty());
+            }
+            if fine_edit {
+                assert!(clean_layers.iter().any(|(_, _, f)| f.is_some()));
+            }
             assert!(clean_pdf.starts_with(b"%PDF-"));
             assert!(clean_zip.starts_with(b"PK"));
 
@@ -130,10 +158,14 @@ fn desktop_png_pdf_zip_are_byte_identical_across_unused_plotter_settings() {
                 ..HpglConfig::default()
             };
 
-            let (tweaked_pngs, tweaked_pdf, tweaked_zip) = render_all(&tweaked);
+            let (tweaked_pngs, tweaked_layers, tweaked_pdf, tweaked_zip) = render_all(&tweaked);
             assert_eq!(
                 clean_pngs, tweaked_pngs,
                 "PNG drifted for {style:?} fine={fine_edit} ink={ink_layers}"
+            );
+            assert_eq!(
+                clean_layers, tweaked_layers,
+                "InkLayers drifted for {style:?} fine={fine_edit} ink={ink_layers}"
             );
             assert_eq!(
                 clean_pdf, tweaked_pdf,
