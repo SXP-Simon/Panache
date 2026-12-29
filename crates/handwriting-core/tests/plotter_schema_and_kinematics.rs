@@ -1495,3 +1495,231 @@ fn squared_grid_plotter_json_validates_against_schema() {
         16
     );
 }
+
+#[test]
+fn svg_preflight_verifies_panache_svg_modes_and_catches_plotter_traps() {
+    let script = repo_root().join("examples/plotter/plotter_svg_preflight.py");
+    let bin = env!("CARGO_BIN_EXE_panache-plot");
+    let font = repo_root().join("assets/font_assets/霞鹜文楷.ttf");
+
+    let run_panache = |args: &[&str], input: &str| -> Vec<u8> {
+        let mut child = Command::new(bin)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn panache-plot");
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "panache-plot {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+
+    let run_preflight = |args: &[&str], input: &[u8]| {
+        let mut child = Command::new("python3")
+            .arg(&script)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn plotter_svg_preflight.py");
+        child.stdin.as_mut().unwrap().write_all(input).unwrap();
+        let out = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !stderr.contains("Traceback"),
+            "unexpected Python traceback: {stderr}"
+        );
+        out
+    };
+    let parse_json = |out: &std::process::Output| -> Value {
+        serde_json::from_slice(&out.stdout).expect("valid JSON report")
+    };
+
+    let sample = "春眠不觉晓\n\\textcolor{red}{E = mc^2}";
+    let font_s = font.to_str().unwrap();
+
+    // 1. All 5 Panache SvgGrouping modes (including A5 `--grid` with `%0-guide`, `!pause-pen-*`, `%0-travel`, `%0-direction`)
+    //    must pass `--strict --require-physical-units` with 0 errors and 0 warnings.
+    for (grouping, extra_flags, expect_skipped, expect_pause) in [
+        ("blocks", &[][..], false, false),
+        ("by-color", &[][..], false, false),
+        ("by-kind", &[][..], false, false),
+        (
+            "axidraw",
+            &["--grid", "--grid-cell-mm", "8", "--margin-mm", "14"][..],
+            true,
+            true,
+        ),
+        (
+            "preview",
+            &["--grid", "--grid-cell-mm", "8", "--margin-mm", "14"][..],
+            true,
+            true,
+        ),
+    ] {
+        let mut argv = vec![
+            "--font",
+            font_s,
+            "--paper",
+            "a5",
+            "-f",
+            "svg",
+            "--svg-grouping",
+            grouping,
+            "--seed",
+            "7",
+        ];
+        argv.extend_from_slice(extra_flags);
+        let svg_bytes = run_panache(&argv, sample);
+        let pf = run_preflight(
+            &[
+                "-",
+                "--bed-mm",
+                "148,210",
+                "--require-physical-units",
+                "--strict",
+                "--format",
+                "json",
+            ],
+            &svg_bytes,
+        );
+        assert_eq!(
+            pf.status.code(),
+            Some(0),
+            "grouping={grouping} failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&pf.stdout),
+            String::from_utf8_lossy(&pf.stderr)
+        );
+        let rep = parse_json(&pf);
+        assert_eq!(rep["ok"], true);
+        assert_eq!(rep["physical_units"], true);
+        assert!(rep["stroke_count"].as_u64().unwrap() > 0);
+        assert_eq!(rep["errors"].as_array().unwrap().len(), 0);
+        assert_eq!(rep["warnings"].as_array().unwrap().len(), 0);
+        if expect_skipped {
+            let sk = rep["skipped_layers"].as_array().unwrap();
+            assert!(sk.iter().any(|v| v == "%0-guide"));
+            if grouping == "preview" {
+                assert!(sk.iter().any(|v| v == "%0-travel"));
+                assert!(sk.iter().any(|v| v == "%0-direction"));
+            }
+        }
+        if expect_pause {
+            assert!(!rep["pause_layers"].as_array().unwrap().is_empty());
+        }
+    }
+
+    // 2. Security & parser hardening: XXE/DOCTYPE bomb and 5000-digit numeric token.
+    let doctype_bomb = br##"<?xml version="1.0"?>
+<!DOCTYPE svg [<!ENTITY lol "lol">]>
+<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 50 50">
+  <g fill="none" stroke="#000"><path d="M5 5 L20 20"/></g>
+</svg>"##;
+    let bomb_out = run_preflight(&["-", "--format", "json"], doctype_bomb);
+    assert_eq!(bomb_out.status.code(), Some(2));
+    assert!(
+        parse_json(&bomb_out)["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["code"] == "E_UNSAFE_XML")
+    );
+
+    let huge_num = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 50 50"><g fill="none"><path d="M{} 5 L10 10"/></g></svg>"#,
+        "9".repeat(5000)
+    );
+    let huge_out = run_preflight(&["-", "--format", "json"], huge_num.as_bytes());
+    assert_eq!(huge_out.status.code(), Some(2));
+    assert!(
+        parse_json(&huge_out)["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["code"] == "E_INVALID_COORD")
+    );
+
+    // 3. Plotter hazard traps: unconverted text, embedded raster, viewBox mismatch, implicit fill, bed bounds.
+    let traps = [
+        (
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100"><text x="10" y="20">hi</text></svg>"#,
+            "E_UNCONVERTED_TEXT",
+        ),
+        (
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100"><image href="a.png" width="10" height="10"/></svg>"#,
+            "E_EMBEDDED_RASTER",
+        ),
+        (
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm" viewBox="0 0 100 100"><g fill="none"><path d="M5 5 L20 20"/></g></svg>"#,
+            "E_VIEWBOX_SCALE_MISMATCH",
+        ),
+        (
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100"><g fill="none" transform="translate(220,0)"><path d="M0 0 L10 10"/></g></svg>"#,
+            "E_BED_BOUNDS",
+        ),
+    ];
+    for (svg, code) in traps {
+        let out = run_preflight(
+            &["-", "--bed-mm", "210x297", "--format", "json"],
+            svg.as_bytes(),
+        );
+        assert_eq!(out.status.code(), Some(2), "expected fail for {code}");
+        assert!(
+            parse_json(&out)["errors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["code"] == code),
+            "missing {code} in {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+
+    // Implicit black fill (missing `fill="none"`): warning in default mode, fail under `--strict`.
+    let filled = br#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100"><path d="M10 10 H40 V40 Z"/></svg>"#;
+    let fill_warn = run_preflight(&["-", "--format", "json"], filled);
+    assert_eq!(fill_warn.status.code(), Some(0));
+    assert!(
+        parse_json(&fill_warn)["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["code"] == "W_FILLED_SHAPE")
+    );
+    let fill_strict = run_preflight(&["-", "--strict", "--format", "json"], filled);
+    assert_eq!(fill_strict.status.code(), Some(2));
+
+    // Arc + quadratic/cubic Bezier + summary file output (`-o`).
+    let curves = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100"><g fill="none" stroke="#111"><path d="M10 20 C20 5 40 5 50 20 S70 35 80 20 Q85 10 90 25 T95 30 A10 10 0 0 1 75 40 Z"/></g></svg>"##;
+    let tmp = tempfile::tempdir().unwrap();
+    let report_path = tmp.path().join("svg_report.txt");
+    let curv_out = run_preflight(
+        &[
+            "-",
+            "--strict",
+            "--format",
+            "summary",
+            "-o",
+            report_path.to_str().unwrap(),
+        ],
+        curves,
+    );
+    assert_eq!(curv_out.status.code(), Some(0));
+    assert!(
+        fs::read_to_string(&report_path)
+            .unwrap()
+            .contains("SVG Preflight: PASS")
+    );
+}
