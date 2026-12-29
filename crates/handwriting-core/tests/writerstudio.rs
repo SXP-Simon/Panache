@@ -2208,14 +2208,28 @@ fn rule_0h_roof_enclosures_real_font_order() {
                     &boxes[..boxes.len().min(6)]
                 );
                 assert!(
-                    boxes
-                        .iter()
-                        .skip(2)
-                        .take(2)
-                        .any(|b| b[0] <= 0.30 && b[2] >= 0.78 && b[3] <= 0.49),
-                    "{ch} ({px}px) roof bar must be #2/#3, got {:?}",
+                    boxes[2][0] <= 0.30 && boxes[2][2] >= 0.78 && boxes[2][3] <= 0.49,
+                    "{ch} ({px}px) roof bar must be #2, got {:?}",
                     &boxes[..boxes.len().min(5)]
                 );
+                if ch == '空' {
+                    let pie_i = boxes
+                        .iter()
+                        .position(|b| b[0] <= 0.22 && b[2] <= 0.46 && b[1] >= 0.20 && b[3] <= 0.66)
+                        .expect("空 八 pie");
+                    let na_i = boxes
+                        .iter()
+                        .position(|b| b[0] >= 0.56 && b[1] >= 0.20 && b[3] <= 0.56)
+                        .expect("空 八 na");
+                    let gong_i = boxes
+                        .iter()
+                        .position(|b| b[1] >= 0.58 && b[2] - b[0] >= 0.45)
+                        .expect("空 工 bar");
+                    assert!(
+                        pie_i < na_i && na_i < gong_i,
+                        "空 ({px}px) expected 八 pie ({pie_i}) < 八 na ({na_i}) < 工 ({gong_i})"
+                    );
+                }
             }
             "mi" => {
                 let left = boxes[0];
@@ -2224,12 +2238,8 @@ fn rule_0h_roof_enclosures_real_font_order() {
                     "{ch} ({px}px) 冖 left drop must be #0, got {left:?}"
                 );
                 assert!(
-                    boxes
-                        .iter()
-                        .skip(1)
-                        .take(2)
-                        .any(|b| b[0] <= 0.30 && b[2] >= 0.78 && b[3] <= 0.49),
-                    "{ch} ({px}px) 冖 roof bar must be #1/#2, got {:?}",
+                    boxes[1][0] <= 0.30 && boxes[1][2] >= 0.78 && boxes[1][3] <= 0.49,
+                    "{ch} ({px}px) 冖 roof bar must be #1, got {:?}",
                     &boxes[..boxes.len().min(4)]
                 );
             }
@@ -2249,13 +2259,34 @@ fn rule_0h_roof_enclosures_real_font_order() {
                     &boxes[..boxes.len().min(7)]
                 );
                 assert!(
-                    boxes
-                        .iter()
-                        .skip(2)
-                        .take(2)
-                        .any(|b| b[1] >= 0.07 && b[3] <= 0.49 && b[2] >= 0.86),
-                    "{ch} ({px}px) 雨 canopy bar must be #2/#3, got {:?}",
+                    boxes[2][1] >= 0.07 && boxes[2][3] <= 0.49 && boxes[2][2] >= 0.86,
+                    "{ch} ({px}px) 雨 canopy bar must be #2, got {:?}",
                     &boxes[..boxes.len().min(5)]
+                );
+                let stem_i = boxes
+                    .iter()
+                    .enumerate()
+                    .skip(3)
+                    .find(|(_, b)| {
+                        let cx = 0.5 * (b[0] + b[2]);
+                        (0.38..=0.64).contains(&cx)
+                            && (b[3] - b[1]) >= 1.4 * (b[2] - b[0]).max(0.01)
+                            && b[1] <= 0.20
+                    })
+                    .map(|(i, _)| i)
+                    .expect("雨 center stem");
+                let first_dot_i = boxes
+                    .iter()
+                    .enumerate()
+                    .skip(3)
+                    .find(|(_, b)| {
+                        b[1] >= 0.18 && b[3] <= 0.50 && b[2] - b[0] <= 0.30 && b[3] - b[1] <= 0.18
+                    })
+                    .map(|(i, _)| i)
+                    .expect("雨 dots");
+                assert!(
+                    stem_i < first_dot_i,
+                    "{ch} ({px}px) expected 雨 stem ({stem_i}) before dots ({first_dot_i})"
                 );
             }
             _ => unreachable!(),

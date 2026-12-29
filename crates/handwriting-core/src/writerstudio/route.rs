@@ -2330,17 +2330,18 @@ fn emit_cell_recursive(
                         for b in yu_rest.drain(..) {
                             let p0 = p_start(&b);
                             let p1 = p_end(&b);
-                            let hook_dir_ok = p1[1] > p0[1]
+                            let hook_dir_ok = (p1[1] > p0[1] && p1[0] <= p0[0] + 0.02 * cw)
                                 || (p0[1] > p1[1]
                                     && p1[0] >= p0[0] - 0.01 * cw
-                                    && p1[1] <= yb_bot + 0.05 * ch
-                                    && b.h() >= 0.08 * ch);
+                                    && p1[1] <= yb_bot + 0.05 * ch);
                             let is_hook = b.left >= c_left + 0.78 * cw
                                 && b.right >= yb_right - 0.08 * cw
                                 && b.top >= yb_top - 0.03 * ch
                                 && b.top <= yb_bot + 0.05 * ch
+                                && b.bottom >= yb_bot + 0.05 * ch
                                 && b.bottom <= c_top + 0.49 * ch
                                 && b.w() <= 0.20 * cw
+                                && b.h() >= 0.08 * ch
                                 && b.h() <= 0.28 * ch
                                 && hook_dir_ok;
                             if is_hook {
@@ -2378,8 +2379,7 @@ fn emit_cell_recursive(
                             let is_dot = b.top >= yb_top - 0.02 * ch
                                 && b.bottom <= canopy_bot
                                 && b.w() <= 0.30 * cw
-                                && b.h() <= 0.18 * ch
-                                && b.w() < 0.42 * cw;
+                                && b.h() <= 0.18 * ch;
                             if is_dot {
                                 if b.cx() < stem_cx {
                                     yu_left_dots.push(b);
@@ -2524,6 +2524,24 @@ fn emit_cell_recursive(
                 for b in roof_after_left.drain(..) {
                     let p0 = p_start(&b);
                     let above_ok = crown_top.is_none_or(|ct| b.top >= ct + 0.04 * ch);
+                    let bar_start_ok = {
+                        let mut saw_primary = false;
+                        let mut ok = false;
+                        for &idx in &b.indices {
+                            if strokes[idx].kind != Kind::Extra {
+                                saw_primary = true;
+                                if strokes[idx].pts[0][0] <= c_left + 0.34 * cw {
+                                    ok = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if saw_primary {
+                            ok
+                        } else {
+                            p0[0] <= c_left + 0.34 * cw
+                        }
+                    };
                     let is_bar = b.left >= rl_left + 0.03 * cw
                         && b.left <= c_left + 0.30 * cw
                         && b.right >= c_left + 0.78 * cw
@@ -2531,7 +2549,7 @@ fn emit_cell_recursive(
                         && b.top <= c_top + 0.23 * ch
                         && above_ok
                         && b.bottom <= c_top + 0.49 * ch
-                        && p0[0] <= c_left + 0.34 * cw;
+                        && bar_start_ok;
                     if is_bar {
                         roof_bar.push(b);
                     } else {
@@ -6459,7 +6477,10 @@ mod tests {
             right_x(&mi[0]) <= 11.3,
             "mi left drop must precede roof bar"
         );
-        assert!(right_x(&mi[1]) >= 18.4, "mi roof bar must be #1");
+        assert!(
+            right_x(&mi[1]) >= 18.4 && mi[2].kind == Kind::Extra,
+            "mi roof bar must be #1 followed immediately by its Kind::Extra pass"
+        );
 
         // 3. `穴` (`空`-like): crown -> left drop -> bar -> hook -> 八 pie -> 八 na -> inner.
         let xue = run(vec![
@@ -6543,11 +6564,11 @@ mod tests {
             "cao keeps grass head intact"
         );
 
-        // 7. `宀` with merged upward-traced right hook (`[18.1, 13.0] -> [18.8, 11.45]`,
-        //    0.05 mm from bar end `[18.8, 11.4]`): hook_witness must inspect Y-down primary pts.
+        // 7. `宀` with merged upward-traced right hook ordered before bar (`[upward_hook, bar]`,
+        //    0.05 mm from bar end `[18.8, 11.4]`): bar_start_ok & hook_witness must still match.
         let bao_rev_hook = run(vec![
+            mk(vec![[18.1, 13.0], [18.8, 11.45]]), // upward-traced short hook merged first
             mk(vec![[11.4, 11.4], [18.8, 11.4]]),  // roof bar
-            mk(vec![[18.1, 13.0], [18.8, 11.45]]), // upward-traced short hook merged with bar
             mk(vec![[12.0, 14.5], [17.8, 14.5]]),  // inner top bar
             mk(vec![[14.9, 14.5], [14.9, 19.6]]),  // inner stem
             mk(vec![[11.2, 11.3], [10.0, 13.2]]),  // left drop (scrambled late)
@@ -6564,6 +6585,80 @@ mod tests {
         assert!(
             left_x(&bao_rev_hook[2]) >= 11.0 && right_x(&bao_rev_hook[2]) >= 18.5,
             "bao_rev_hook roof bar must be #2"
+        );
+
+        // 8. `雨字头` with upward-traced split hook and 4 drops (left pair before right pair).
+        let yu_up_hook = run(vec![
+            mk(vec![[16.0, 13.4], [17.4, 14.1]]), // right lower dot (scrambled #0)
+            mk(vec![[16.0, 12.2], [17.3, 12.8]]), // right upper dot
+            mk(vec![[12.0, 13.4], [13.5, 14.1]]), // left lower dot
+            mk(vec![[12.0, 12.2], [13.4, 12.8]]), // left upper dot
+            mk(vec![[14.9, 10.3], [14.9, 14.2]]), // center stem
+            mk(vec![[11.2, 11.6], [19.0, 11.6]]), // canopy bar
+            mk(vec![[18.4, 13.4], [19.0, 11.85]]), // upward-traced split hook
+            mk(vec![[11.5, 15.2], [18.5, 15.2]]), // lower bar
+            mk(vec![[11.5, 15.2], [11.5, 19.6]]), // lower stem
+            mk(vec![[11.0, 11.5], [9.8, 13.6]]),  // left drop
+            mk(vec![[11.8, 10.0], [18.2, 10.0]]), // yu top bar
+        ]);
+        assert!(top_y(&yu_up_hook[0]) <= 10.2, "yu_up_hook top #0");
+        assert!(right_x(&yu_up_hook[1]) <= 11.2, "yu_up_hook left drop #1");
+        assert!(
+            right_x(&yu_up_hook[2]) >= 18.8 && (top_y(&yu_up_hook[2]) - 11.6).abs() < 0.2,
+            "yu_up_hook bar #2"
+        );
+        assert!(
+            left_x(&yu_up_hook[3]) >= 18.2 && bot_y(&yu_up_hook[3]) <= 13.6,
+            "yu_up_hook upward hook #3"
+        );
+        assert!(
+            (left_x(&yu_up_hook[4]) - 14.9).abs() < 0.3,
+            "yu_up_hook stem #4"
+        );
+        assert!(
+            right_x(&yu_up_hook[5]) <= 14.0 && right_x(&yu_up_hook[6]) <= 14.0,
+            "yu_up_hook left dots #5/#6"
+        );
+        assert!(
+            left_x(&yu_up_hook[7]) >= 15.5 && left_x(&yu_up_hook[8]) >= 15.5,
+            "yu_up_hook right dots #7/#8"
+        );
+
+        // 9. Negative: `亠` + left drop with a flat wide bar (NO hook witness) must not match Rule 0h-2.
+        let tou_drop = run(vec![
+            mk(vec![[14.8, 10.0], [15.1, 11.2]]), // top dot
+            mk(vec![[11.4, 11.4], [18.8, 11.4]]), // flat wide bar (no hook)
+            mk(vec![[12.0, 14.5], [17.8, 14.5]]), // inner top bar
+            mk(vec![[14.9, 14.5], [14.9, 19.6]]), // inner stem
+            mk(vec![[11.2, 11.3], [10.0, 13.2]]), // left drop (last)
+        ]);
+        assert_eq!(tou_drop.len(), 5);
+        assert!(
+            top_y(&tou_drop[0]) <= 10.2 && (top_y(&tou_drop[1]) - 11.4).abs() < 0.2,
+            "hookless 亠+drop must not hoist left drop ahead of bar via Rule 0h-2"
+        );
+
+        // 10. All-`Kind::Native` roof keeps zero travel allowance (no canonical detour).
+        let mk_native = |pts: Vec<[f64; 2]>| Stroke {
+            kind: Kind::Native,
+            pressure: vec![128; pts.len()],
+            color: [0, 0, 0],
+            is_dot_dab: false,
+            pts: pts.into_iter().map(|[x, y]| [x, h_mm - y]).collect(),
+            closed: false,
+        };
+        // Raw order [bar_hook, crown, drop, inner_bar, inner_stem] travels ~13.64 mm
+        // vs canonical [crown, drop, bar_hook, inner_bar, inner_stem] ~15.36 mm.
+        let native_bao = run(vec![
+            mk_native(vec![[11.4, 11.4], [18.8, 11.4], [18.1, 13.0]]),
+            mk_native(vec![[14.8, 10.0], [15.1, 11.2]]),
+            mk_native(vec![[11.2, 11.3], [10.0, 13.2]]),
+            mk_native(vec![[12.0, 14.5], [17.8, 14.5]]),
+            mk_native(vec![[14.9, 14.5], [14.9, 19.6]]),
+        ]);
+        assert!(
+            left_x(&native_bao[0]) >= 11.0 && right_x(&native_bao[0]) >= 18.5,
+            "all-Native roof must keep shorter raw travel order [bar_hook, crown, ...] rather than hoisting crown"
         );
     }
 }
