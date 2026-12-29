@@ -807,8 +807,9 @@ fn emit_cell_recursive(
             }
         }
 
-        // 0j-1. `皿` / `皿字底` (`皿`/`益`/`盒`/`盖`/`盛`/`盘`/`盐`/`监`/`盟`/`孟`/`蓝`/`温`):
-        // runs ahead of full-enclosure `Rule 0b` so standalone `皿` (80px) does not recurse onto
+        // 0j-1. `皿字底` (and separated multi-batch `皿`, e.g. synthetic fixtures; real-font
+        // standalone `皿` currently fuses into 1 batch during `groups()`):
+        // runs ahead of full-enclosure `Rule 0b` so a multi-batch `皿` cell does not recurse onto
         // 2 inner stems and emit them right-to-left. Canonical order:
         // `[upper] -> 左竖 -> 横折 (or 上横 -> 右竖) -> 内左竖 -> 内右竖 -> 底长横` (or `冂` form).
         if cw >= 2.0 && ch >= 2.0 && cell.len() >= 4 {
@@ -7599,6 +7600,11 @@ mod tests {
             "mid-L before mid-R in compound 皿"
         );
         assert!(top_y(&min_comp[6]) >= 18.8, "base bar emitted last");
+        assert_eq!(
+            min_comp[6].kind,
+            Kind::Extra,
+            "Kind::Extra must remain attached to final 皿 base bar"
+        );
 
         // 3. Split-corner `盐`-like `皿字底` (`上横 + 右竖`) with an upper horizontal bar.
         let min_split = run(vec![
@@ -7641,6 +7647,42 @@ mod tests {
         assert!(top_y(&xin_solo[2]) <= 10.5, "mid dot must be #2");
         assert!(left_x(&xin_solo[3]) >= 18.0, "right dot must be #3");
 
+        // 4b. Standalone `心` with `Kind::Extra` pass on 卧钩 and detached hook tip (`tip_ids`).
+        let hook = mk(vec![[12.4, 13.6], [14.2, 19.6], [17.2, 19.2]]);
+        let mut extra_hook = mk(vec![[12.5, 13.8], [14.3, 19.55], [17.1, 19.1]]);
+        extra_hook.kind = Kind::Extra;
+        let xin_tip = run(vec![
+            mk(vec![[18.2, 13.8], [19.8, 16.6]]),    // right dot
+            mk(vec![[13.6, 10.4], [15.2, 12.4]]),    // mid dot
+            mk(vec![[17.42, 16.2], [17.40, 19.05]]), // detached hook tip (>0.21mm gap from hook end)
+            hook,
+            extra_hook,
+            mk(vec![[11.7, 14.2], [10.0, 18.6]]), // left dot (width 1.7mm >= 0.18*rh keeps single cell)
+        ]);
+        assert_eq!(xin_tip.len(), 6);
+        assert!(right_x(&xin_tip[0]) <= 11.8, "left dot must lead xin_tip");
+        assert!(
+            bot_y(&xin_tip[1]) >= 19.4 && xin_tip[1].kind == Kind::Centerline,
+            "primary 卧钩 at #1"
+        );
+        assert_eq!(
+            xin_tip[2].kind,
+            Kind::Extra,
+            "卧钩 Kind::Extra compensation pass must stay paired at #2"
+        );
+        assert!(
+            left_x(&xin_tip[3]) >= 17.0 && right_x(&xin_tip[3]) <= 17.8,
+            "hook tip must follow 卧钩 batch at #3"
+        );
+        assert!(
+            top_y(&xin_tip[4]) <= 10.5,
+            "mid dot must follow hook tip at #4"
+        );
+        assert!(
+            left_x(&xin_tip[5]) >= 18.0,
+            "right dot must end xin_tip at #5"
+        );
+
         // 5. Standalone `心` right subcell (`[mid, 卧钩, right]`) -> `[卧钩, mid, right]`.
         let xin_sub = run(vec![
             mk(vec![[12.4, 10.0], [14.2, 12.2]]), // mid dot
@@ -7676,7 +7718,7 @@ mod tests {
             "mid dot before right dot"
         );
 
-        // 7. All-`Kind::Native` `皿` keeps shorter raw travel order (zero canonical allowance).
+        // 7. All-`Kind::Native` `皿` and `心` subcell keep raw travel order (zero canonical allowance).
         let mut native_min = vec![
             mk(vec![[11.4, 11.4], [11.4, 19.2]]),
             mk(vec![[12.0, 10.2], [17.9, 10.2], [17.9, 19.2]]),
@@ -7692,6 +7734,20 @@ mod tests {
         assert!(
             cx(&native_out[2]) > cx(&native_out[3]),
             "native-only 皿 must not force canonical order"
+        );
+        let mut native_xin = vec![
+            mk(vec![[12.4, 10.0], [14.2, 12.2]]),
+            mk(vec![[10.2, 13.2], [12.4, 19.6], [16.2, 19.2], [16.8, 16.2]]),
+            mk(vec![[17.8, 13.8], [19.6, 16.8]]),
+        ];
+        for s in &mut native_xin {
+            s.kind = Kind::Native;
+        }
+        let native_xin_out = run(native_xin);
+        assert_eq!(native_xin_out.len(), 3);
+        assert!(
+            top_y(&native_xin_out[0]) <= 10.4,
+            "native-only 心 subcell must keep raw mid-dot-first travel order"
         );
 
         // 8. Negative controls: `四`-like (no right bar overhang) & `必`-like (piercing pie).

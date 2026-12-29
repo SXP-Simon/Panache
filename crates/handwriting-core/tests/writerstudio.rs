@@ -2554,7 +2554,9 @@ fn rule_0j_min_and_xin_real_font_order() {
     use image::{Rgba, RgbaImage};
     use serde_json::Value;
 
-    let font_bytes = include_bytes!("../../../assets/font_assets/霞鹜文楷.ttf");
+    let font_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("LXGW WenKai font available");
     let font = fontdue::Font::from_bytes(font_bytes.as_slice(), fontdue::FontSettings::default())
         .expect("parse LXGW WenKai");
     let render_char = |ch: char, px: f32, side_h: u32| -> Vec<Vec<[f64; 2]>> {
@@ -2803,12 +2805,49 @@ fn rule_0j_min_and_xin_real_font_order() {
                 "{ch} (80px full pipeline) expected dot(s) after 卧钩; hook_i={hook_i}/{}",
                 sts.len()
             );
+            let hr = (sts[hook_i]
+                .iter()
+                .map(|p| p[0])
+                .fold(f64::NEG_INFINITY, f64::max)
+                - cl)
+                / cw;
+            let tail_dots: Vec<f64> = sts[hook_i + 1..]
+                .iter()
+                .enumerate()
+                .filter_map(|(k, s)| {
+                    let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+                    let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+                    let is_hook_tip = k == 0 && l >= hr - 0.15 && r <= hr + 0.04 && (r - l) <= 0.14;
+                    (!is_hook_tip).then_some(0.5 * (l + r))
+                })
+                .collect();
+            for w in tail_dots.windows(2) {
+                assert!(
+                    w[0] <= w[1],
+                    "{ch} (80px full pipeline) trailing dots after 卧钩 must run left-to-right (mid -> right), got {tail_dots:?}"
+                );
+            }
         }
     }
 
-    // Negative controls: `四` & `田` stay properly conserved without panicking or dropping strokes.
+    // Negative controls: `四` & `田` stay properly conserved without triggering `Rule 0j-1`.
     for (ch, px, side_h) in [('四', 80.0f32, 120_u32), ('田', 80.0f32, 120_u32)] {
         let sts = render_char(ch, px, side_h);
         assert!(sts.len() >= 4, "{ch} ({px}px) unexpectedly lost strokes");
+        let (cl, ct, cw, ch_h) = box_of(&sts);
+        let last = sts.last().unwrap();
+        let lr = (last.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+        let max_upper_r = sts[..sts.len() - 1]
+            .iter()
+            .filter_map(|s| {
+                let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch_h;
+                let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+                (t < 0.80).then_some(r)
+            })
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            lr - max_upper_r < 0.08,
+            "{ch} ({px}px) closed frame must not exhibit overhanging 皿 base bar: lr={lr:.2} upper_r={max_upper_r:.2}"
+        );
     }
 }
