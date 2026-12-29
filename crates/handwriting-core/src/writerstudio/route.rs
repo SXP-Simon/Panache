@@ -928,7 +928,7 @@ fn emit_cell_recursive(
             }
 
             // 0a-4. `子` / `子字旁` / `子字底`: `横撇 乛 -> 弯钩 亅 -> [微碎笔] -> 横/提 一`.
-            // Supports `cell.len() >= 2` so fused 2-batch `子` sub-cells (e.g. `好 64px` right half)
+            // Supports `cell.len() >= 2` so fused 2-batch `子` sub-cells (e.g. `好 80px` right half)
             // still emit `横撇弯钩` before the crossing waist bar, while excluding `于`/`干`/`七`/`十`/`寸`/`才`.
             let z_stub_ids: Vec<usize> = cell
                 .iter()
@@ -1085,7 +1085,7 @@ fn emit_cell_recursive(
                                 && p_start(&cell[z_bar_ids[0]])[1] - p_end(&cell[z_bar_ids[0]])[1]
                                     >= 0.15 * ch;
                             let has_hengpie_turn = {
-                                // Inspect only points strictly below the top bar (`yd >= 0.12 * ch`)
+                                // Inspect only points strictly below the top bar (`yd >= 0.075 * ch`)
                                 // so fused `横撇+弯钩` batches (e.g. `好 80px`) do not pollute
                                 // `s_min_x` with the top bar's left start, while `平`'s left dot and
                                 // `早`'s `日` left wall stay cleanly rejected.
@@ -1133,6 +1133,7 @@ fn emit_cell_recursive(
                                         .cmp(&(b == hook_id))
                                         .then_with(|| cell[a].top.total_cmp(&cell[b].top))
                                         .then_with(|| cell[a].bottom.total_cmp(&cell[b].bottom))
+                                        .then_with(|| cell[a].left.total_cmp(&cell[b].left))
                                 });
                                 let mut ordered_stubs = z_stub_ids;
                                 ordered_stubs.sort_by(|&a, &b| cell[a].top.total_cmp(&cell[b].top));
@@ -8730,6 +8731,105 @@ mod tests {
         assert!(
             left_x(&native_out[1]) <= 10.2 && right_x(&native_out[1]) >= 19.8,
             "all-Kind::Native geometry must bypass Rule 0a-3 and keep shorter raw travel"
+        );
+
+        // 6. Split 2-piece `z_bar` (`子` with waist bar split across `弯钩`):
+        // [bar_l, top_bar, slant, hook, bar_r] -> [top_bar, slant, hook, bar_l, bar_r].
+        let zi_split = run(vec![
+            mk(vec![[10.0, 14.5], [13.6, 14.4]]),               // bar_l
+            mk(vec![[12.0, 10.2], [17.6, 10.0]]),               // top_bar
+            mk(vec![[17.2, 10.9], [16.4, 11.4], [14.8, 12.8]]), // slant
+            mk(vec![[14.4, 13.4], [15.0, 17.5], [14.6, 20.0], [12.4, 19.0]]), // 弯钩 亅
+            mk(vec![[15.4, 14.3], [20.0, 14.2]]),               // bar_r
+        ]);
+        assert_eq!(zi_split.len(), 5);
+        assert!(top_y(&zi_split[0]) <= 10.4, "split zi: top_bar first");
+        assert!(bot_y(&zi_split[1]) <= 13.2, "split zi: slant second");
+        assert!(bot_y(&zi_split[2]) >= 19.8, "split zi: 弯钩 亅 third");
+        assert!(
+            left_x(&zi_split[3]) <= 10.2 && right_x(&zi_split[3]) <= 13.8,
+            "split zi: bar_l fourth"
+        );
+        assert!(
+            left_x(&zi_split[4]) >= 15.2 && right_x(&zi_split[4]) >= 19.8,
+            "split zi: bar_r last"
+        );
+
+        // 7. `is_steep_ti` (`子字旁`): steep upward `提` bypasses `has_hengpie_turn` yet emits last.
+        let zi_ti = run(vec![
+            mk(vec![[10.0, 16.0], [19.8, 13.8]]), // steep upward 提 (dy = 2.2 >= 0.15*10)
+            mk(vec![[11.8, 10.2], [17.6, 10.0], [14.6, 12.8]]), // flat top + abrupt drop
+            mk(vec![[14.6, 13.4], [15.0, 17.6], [14.6, 20.0], [12.4, 19.0]]), // 弯钩 亅
+        ]);
+        assert_eq!(zi_ti.len(), 3);
+        assert!(top_y(&zi_ti[0]) <= 10.4, "steep ti: top stroke first");
+        assert!(bot_y(&zi_ti[1]) >= 19.8, "steep ti: 弯钩 亅 second");
+        assert!(
+            left_x(&zi_ti[2]) <= 10.2 && right_x(&zi_ti[2]) >= 19.6,
+            "steep ti: upward 提 must emit last"
+        );
+
+        // 8. `Kind::Extra` secondary stroke touching the waist bar must travel with it at the end.
+        let mut extra_bar = mk(vec![[10.4, 14.0], [19.6, 13.6]]);
+        extra_bar.kind = Kind::Extra;
+        let nv_extra = run(vec![
+            mk(vec![[10.0, 14.0], [20.0, 13.6]]), // waist bar
+            extra_bar,
+            mk(vec![[17.6, 12.6], [11.2, 20.0]]), // pie
+            mk(vec![[14.2, 10.0], [12.0, 16.0], [18.4, 19.2]]), // piedian ㄑ
+        ]);
+        assert_eq!(nv_extra.len(), 4);
+        assert!(top_y(&nv_extra[0]) <= 10.2, "extra: piedian first");
+        assert!(bot_y(&nv_extra[1]) >= 19.8, "extra: pie second");
+        assert_eq!(
+            nv_extra[2].kind,
+            Kind::Centerline,
+            "extra: waist bar centerline third"
+        );
+        assert_eq!(
+            nv_extra[3].kind,
+            Kind::Extra,
+            "extra: secondary stroke stays paired with waist bar at end"
+        );
+        assert!(left_x(&nv_extra[2]) <= 10.2 && right_x(&nv_extra[2]) >= 19.8);
+
+        // 9. All-`Kind::Native` fused `子`-like geometry gets zero canonical travel allowance
+        // (`orig_travel = 27.75 mm < order_travel = 31.10 mm`), keeping `[waist_bar, fused, suffix]`,
+        // whereas `Kind::Centerline` grants canonical allowance and emits `[fused, waist_bar, suffix]`.
+        let zi_pair = || {
+            vec![
+                mk(vec![[10.0, 14.6], [20.0, 14.2]]),
+                mk(vec![
+                    [11.0, 10.4],
+                    [17.6, 10.1],
+                    [16.8, 11.0],
+                    [14.8, 12.6],
+                    [15.2, 16.5],
+                    [14.8, 20.0],
+                    [12.4, 19.2],
+                ]),
+                mk(vec![[6.0, 36.0], [16.0, 36.0]]),
+            ]
+        };
+        let zi_pair_cl = run(zi_pair());
+        assert_eq!(zi_pair_cl.len(), 3);
+        assert!(
+            bot_y(&zi_pair_cl[0]) >= 19.8
+                && left_x(&zi_pair_cl[1]) <= 10.2
+                && right_x(&zi_pair_cl[1]) >= 19.8,
+            "Centerline control for native_zi must emit [fused, waist_bar, suffix]"
+        );
+        let mut native_zi = zi_pair();
+        for s in &mut native_zi {
+            s.kind = Kind::Native;
+        }
+        let native_zi_out = run(native_zi);
+        assert_eq!(native_zi_out.len(), 3);
+        assert!(
+            left_x(&native_zi_out[0]) <= 10.2
+                && right_x(&native_zi_out[0]) >= 19.8
+                && bot_y(&native_zi_out[1]) >= 19.8,
+            "all-Kind::Native 子-like geometry must get zero canonical allowance and keep shorter raw travel"
         );
     }
 }
