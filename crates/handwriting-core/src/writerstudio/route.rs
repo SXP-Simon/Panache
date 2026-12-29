@@ -807,6 +807,248 @@ fn emit_cell_recursive(
             }
         }
 
+        // 0j-1. `皿` / `皿字底` (`皿`/`益`/`盒`/`盖`/`盛`/`盘`/`盐`/`监`/`盟`/`孟`/`蓝`/`温`):
+        // runs ahead of full-enclosure `Rule 0b` so standalone `皿` (80px) does not recurse onto
+        // 2 inner stems and emit them right-to-left. Canonical order:
+        // `[upper] -> 左竖 -> 横折 (or 上横 -> 右竖) -> 内左竖 -> 内右竖 -> 底长横` (or `冂` form).
+        if cw >= 2.0 && ch >= 2.0 && cell.len() >= 4 {
+            let b_start = |b: &BatchBox| -> [f64; 2] {
+                let idx = b
+                    .indices
+                    .iter()
+                    .copied()
+                    .find(|&i| strokes[i].kind != Kind::Extra)
+                    .unwrap_or(b.indices[0]);
+                let p = strokes[idx].pts[0];
+                [p[0], height_mm - p[1]]
+            };
+            let b_end = |b: &BatchBox| -> [f64; 2] {
+                let idx = b
+                    .indices
+                    .iter()
+                    .copied()
+                    .rfind(|&i| strokes[i].kind != Kind::Extra)
+                    .unwrap_or(*b.indices.last().unwrap());
+                let p = *strokes[idx].pts.last().unwrap();
+                [p[0], height_mm - p[1]]
+            };
+            let emit_raw = |items: Vec<BatchBox>, cursor: &mut Point, order: &mut Vec<usize>| {
+                for batch in items {
+                    *cursor = *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+                    order.extend(batch.indices);
+                }
+            };
+            let bar_cands: Vec<usize> = cell
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| {
+                    let p0 = b_start(b);
+                    let p1 = b_end(b);
+                    b.w() >= 0.72 * cw
+                        && b.h() <= 0.17 * ch
+                        && b.top >= c_top + 0.84 * ch
+                        && b.bottom >= c_top + 0.93 * ch
+                        && p1[0] > p0[0] + 0.50 * cw
+                })
+                .map(|(i, _)| i)
+                .collect();
+            if bar_cands.len() == 1 {
+                let bar_i = bar_cands[0];
+                let bar = &cell[bar_i];
+                let frames_a: Vec<usize> = cell
+                    .iter()
+                    .enumerate()
+                    .filter(|&(i, b)| {
+                        if i == bar_i {
+                            return false;
+                        }
+                        let p1 = b_end(b);
+                        b.w() >= 0.38 * cw
+                            && b.h() >= 0.16 * ch
+                            && b.left >= c_left + 0.04 * cw
+                            && b.left <= c_left + 0.44 * cw
+                            && b.right <= bar.right - 0.08 * cw
+                            && b.right >= c_left + 0.68 * cw
+                            && b.bottom >= bar.top - 0.06 * ch
+                            && b.bottom <= bar.bottom + 0.03 * ch
+                            && p1[0] >= b.right - 0.12 * cw
+                            && p1[1] >= b.bottom - 0.12 * ch
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                let frame_spec: Option<(Vec<usize>, f64, f64, f64, bool)> = if frames_a.len() == 1 {
+                    let fi = frames_a[0];
+                    let fr = &cell[fi];
+                    let p0 = b_start(fr);
+                    let is_jiong = p0[1] >= fr.bottom - 0.12 * ch && p0[0] <= fr.left + 0.12 * cw;
+                    Some((vec![fi], fr.left, fr.top, fr.right, is_jiong))
+                } else {
+                    let tops: Vec<usize> = cell
+                        .iter()
+                        .enumerate()
+                        .filter(|&(i, b)| {
+                            i != bar_i
+                                && b.w() >= 0.38 * cw
+                                && b.h() <= 0.12 * ch
+                                && b.right <= bar.right - 0.08 * cw
+                                && b.right >= c_left + 0.68 * cw
+                        })
+                        .map(|(i, _)| i)
+                        .collect();
+                    let mut pairs = Vec::new();
+                    for ti in tops {
+                        let tb = &cell[ti];
+                        let rws: Vec<usize> = cell
+                            .iter()
+                            .enumerate()
+                            .filter(|&(i, b)| {
+                                i != bar_i
+                                    && i != ti
+                                    && b.w() <= 0.12 * cw
+                                    && b.cx() >= tb.right - 0.08 * cw
+                                    && b.cx() <= tb.right + 0.05 * cw
+                                    && b.top >= tb.top - 0.05 * ch
+                                    && b.top <= tb.bottom + 0.05 * ch
+                                    && b.bottom >= bar.top - 0.06 * ch
+                                    && b.bottom <= bar.bottom + 0.03 * ch
+                            })
+                            .map(|(i, _)| i)
+                            .collect();
+                        if rws.len() == 1 {
+                            let ri = rws[0];
+                            let rw = &cell[ri];
+                            pairs.push((
+                                vec![ti, ri],
+                                tb.left,
+                                tb.top,
+                                tb.right.max(rw.right),
+                                false,
+                            ));
+                        }
+                    }
+                    if pairs.len() == 1 { pairs.pop() } else { None }
+                };
+                if let Some((fr_ids, min_left, min_top, min_right, is_jiong)) = frame_spec {
+                    let fh = (bar.bottom - min_top).max(0.01);
+                    let mut stem_ids: Vec<usize> = cell
+                        .iter()
+                        .enumerate()
+                        .filter(|&(i, b)| {
+                            if i == bar_i || fr_ids.contains(&i) {
+                                return false;
+                            }
+                            let p0 = b_start(b);
+                            let p1 = b_end(b);
+                            b.w() <= 0.14 * cw
+                                && b.h() >= 0.55 * fh
+                                && b.top >= min_top - 0.08 * ch
+                                && b.top <= min_top + 0.42 * fh
+                                && b.bottom >= bar.top - 0.06 * ch
+                                && b.bottom <= bar.bottom + 0.03 * ch
+                                && b.cx() >= min_left - 0.10 * cw
+                                && b.cx() <= min_right - 0.08 * cw
+                                && p1[1] > p0[1]
+                        })
+                        .map(|(i, _)| i)
+                        .collect();
+                    stem_ids.sort_by(|&a, &b| cell[a].cx().total_cmp(&cell[b].cx()));
+                    let corner_stubs: Vec<usize> = cell
+                        .iter()
+                        .enumerate()
+                        .filter(|&(i, b)| {
+                            i != bar_i
+                                && !fr_ids.contains(&i)
+                                && !stem_ids.contains(&i)
+                                && b.w() <= 0.10 * cw
+                                && b.h() <= 0.10 * ch
+                                && b.right >= min_left - 0.08 * cw
+                                && b.left <= min_left + 0.08 * cw
+                                && b.bottom >= min_top - 0.05 * ch
+                                && b.top <= min_top + 0.15 * ch
+                        })
+                        .map(|(i, _)| i)
+                        .collect();
+                    let stems_spaced = stem_ids
+                        .windows(2)
+                        .all(|w| cell[w[1]].cx() - cell[w[0]].cx() >= 0.08 * cw);
+                    let used_count = 1 + fr_ids.len() + stem_ids.len() + corner_stubs.len();
+                    let has_upper = used_count < cell.len();
+                    let stem_pattern_ok = stems_spaced
+                        && if is_jiong {
+                            stem_ids.len() == 2 && cell[stem_ids[0]].cx() > min_left + 0.06 * cw
+                        } else {
+                            (stem_ids.len() == 3
+                                && cell[stem_ids[0]].cx() <= min_left + 0.10 * cw
+                                && cell[stem_ids[1]].cx() > min_left + 0.08 * cw)
+                                || (stem_ids.len() == 2
+                                    && cell[stem_ids[0]].cx() > min_left + 0.06 * cw
+                                    && (has_upper || cell[fr_ids[0]].indices.len() >= 2))
+                        };
+                    let upper_ok = if !has_upper {
+                        min_top <= c_top + 0.18 * ch
+                    } else {
+                        min_top >= c_top + 0.30 * ch
+                            && cell.iter().enumerate().all(|(i, b)| {
+                                i == bar_i
+                                    || fr_ids.contains(&i)
+                                    || stem_ids.contains(&i)
+                                    || corner_stubs.contains(&i)
+                                    || b.bottom <= min_top + 0.14 * ch
+                                    || (b.right <= min_left + 0.12 * cw && b.bottom <= bar.bottom)
+                            })
+                    };
+                    if stem_pattern_ok && upper_ok {
+                        let mut slots: Vec<Option<BatchBox>> = cell.into_iter().map(Some).collect();
+                        let bar_box = slots[bar_i].take().unwrap();
+                        let fr_boxes: Vec<BatchBox> = fr_ids
+                            .into_iter()
+                            .map(|i| slots[i].take().unwrap())
+                            .collect();
+                        let stub_boxes: Vec<BatchBox> = corner_stubs
+                            .into_iter()
+                            .map(|i| slots[i].take().unwrap())
+                            .collect();
+                        let mut stem_boxes: Vec<BatchBox> = stem_ids
+                            .into_iter()
+                            .map(|i| slots[i].take().unwrap())
+                            .collect();
+                        let upper_boxes: Vec<BatchBox> = slots.into_iter().flatten().collect();
+                        let (mut left_stem, inner_stems) = if !is_jiong && stem_boxes.len() == 3 {
+                            let inner = stem_boxes.split_off(1);
+                            (stem_boxes, inner)
+                        } else {
+                            (Vec::new(), stem_boxes)
+                        };
+                        let mut stub_prefix = stub_boxes;
+                        stub_prefix.append(&mut left_stem);
+                        let left_stem = stub_prefix;
+                        let bar_vec = vec![bar_box];
+                        mark_canonical(
+                            &[&upper_boxes, &left_stem, &fr_boxes, &inner_stems, &bar_vec],
+                            strokes,
+                            cell_canonical,
+                        );
+                        if !upper_boxes.is_empty() {
+                            emit_cell_recursive(
+                                upper_boxes,
+                                strokes,
+                                height_mm,
+                                cursor,
+                                order,
+                                depth + 1,
+                                cell_canonical,
+                            );
+                        }
+                        emit_raw(left_stem, cursor, order);
+                        emit_raw(fr_boxes, cursor, order);
+                        emit_raw(inner_stems, cursor, order);
+                        emit_raw(bar_vec, cursor, order);
+                        return;
+                    }
+                }
+            }
+        }
+
         // 0b. Full enclosure `囗` (`回`/`国`/`围`/`圆`): outer open frame -> inner core -> bottom seal last.
         if cw >= 2.0 && ch >= 2.0 {
             let is_wei_inner = |b: &BatchBox| {
@@ -2865,6 +3107,208 @@ fn emit_cell_recursive(
                 restored.extend(ge_pie);
                 restored.extend(ge_dot);
                 cell = restored;
+            }
+        }
+
+        // 0j-2. `心` / `心字底` (`心`/`想`/`思`/`意`/`念`/`忘`/`志`/`感`/`怨`/`忠`):
+        // canonical order `[upper] -> 左点 -> 卧钩 -> [hook_tip] -> [中点] -> [右点]`.
+        if cw >= 2.0 && ch >= 2.0 && cell.len() >= 3 {
+            let emit_ordered =
+                |items: Vec<BatchBox>, cursor: &mut Point, order: &mut Vec<usize>| {
+                    for batch in items {
+                        *cursor = *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+                        order.extend(batch.indices);
+                    }
+                };
+            let hook_cands: Vec<usize> = cell
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| {
+                    let p0 = p_start(b);
+                    let p1 = p_end(b);
+                    b.bottom >= c_top + 0.90 * ch
+                        && b.w() >= 0.44 * cw
+                        && b.w() <= 0.82 * cw
+                        && b.h() >= 0.16 * ch
+                        && b.left <= c_left + 0.42 * cw
+                        && b.right >= c_left + 0.64 * cw
+                        && p1[0] > p0[0] + 0.22 * cw
+                        && p0[0] <= b.left + 0.22 * cw
+                        && p0[1] <= b.bottom - 0.10 * ch
+                        && p1[1] <= b.bottom - 0.02 * ch
+                })
+                .map(|(i, _)| i)
+                .collect();
+            if hook_cands.len() == 1 {
+                let hi = hook_cands[0];
+                let h = &cell[hi];
+                let hp0 = p_start(h);
+                let hp1 = p_end(h);
+                let tip_ids: Vec<usize> = cell
+                    .iter()
+                    .enumerate()
+                    .filter(|&(i, b)| {
+                        i != hi
+                            && b.left >= h.right - 0.15 * cw
+                            && b.right <= h.right + 0.04 * cw
+                            && b.top >= h.top
+                            && b.bottom >= h.bottom - 0.08 * ch
+                            && b.w() <= 0.14 * cw
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                let is_curved_hook =
+                    h.bottom - hp0[1].max(hp1[1]) >= 0.03 * ch || !tip_ids.is_empty();
+                let ld_ids: Vec<usize> = cell
+                    .iter()
+                    .enumerate()
+                    .filter(|&(i, b)| {
+                        if i == hi || tip_ids.contains(&i) {
+                            return false;
+                        }
+                        let p0 = p_start(b);
+                        let p1 = p_end(b);
+                        b.left <= c_left + 0.16 * cw
+                            && b.right <= h.left + 0.08 * cw
+                            && b.w() <= 0.20 * cw
+                            && b.h() >= 0.06 * ch
+                            && b.h() <= 0.56 * ch
+                            && b.top >= h.top - 0.26 * ch
+                            && b.bottom >= h.top + 0.02 * ch
+                            && p1[1] >= p0[1] + 0.04 * ch
+                            && p1[0] <= p0[0] + 0.02 * cw
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                if is_curved_hook && tip_ids.len() <= 1 && ld_ids.len() <= 1 {
+                    let ld_opt = ld_ids.first().copied();
+                    let is_xin_dot = |b: &BatchBox| {
+                        let p0 = p_start(b);
+                        let p1 = p_end(b);
+                        b.w() <= 0.36 * cw
+                            && b.h() <= 0.34 * ch
+                            && b.top >= h.top - 0.36 * ch
+                            && b.bottom <= h.bottom - 0.03 * ch
+                            && p1[1] >= p0[1] + 0.02 * ch
+                            && p1[0] >= p0[0] - 0.03 * cw
+                    };
+                    let mid_ids: Vec<usize> = cell
+                        .iter()
+                        .enumerate()
+                        .filter(|&(i, b)| {
+                            i != hi
+                                && Some(i) != ld_opt
+                                && !tip_ids.contains(&i)
+                                && is_xin_dot(b)
+                                && b.cx() >= h.left + 0.02 * cw
+                                && b.cx() <= h.right - 0.10 * cw
+                        })
+                        .map(|(i, _)| i)
+                        .collect();
+                    let rt_ids: Vec<usize> = cell
+                        .iter()
+                        .enumerate()
+                        .filter(|&(i, b)| {
+                            i != hi
+                                && Some(i) != ld_opt
+                                && !tip_ids.contains(&i)
+                                && !mid_ids.contains(&i)
+                                && is_xin_dot(b)
+                                && b.left >= h.right - 0.16 * cw
+                                && b.right >= h.right + 0.04 * cw
+                        })
+                        .map(|(i, _)| i)
+                        .collect();
+                    let used_count =
+                        1 + ld_ids.len() + tip_ids.len() + mid_ids.len() + rt_ids.len();
+                    let has_upper = used_count < cell.len();
+                    let matched = if let Some(ld_i) = ld_opt {
+                        let hook_band_ok = h.left >= c_left + 0.08 * cw
+                            && if has_upper {
+                                h.top >= c_top + 0.56 * ch && h.h() <= 0.44 * ch
+                            } else {
+                                h.top <= c_top + 0.62 * ch
+                            };
+                        let upper_ok = !has_upper
+                            || cell.iter().enumerate().all(|(i, b)| {
+                                i == hi
+                                    || i == ld_i
+                                    || tip_ids.contains(&i)
+                                    || mid_ids.contains(&i)
+                                    || rt_ids.contains(&i)
+                                    || b.bottom <= h.top + 0.10 * ch
+                                    || (b.top <= c_top + 0.12 * ch
+                                        && b.w() <= 0.14 * cw
+                                        && b.bottom <= h.bottom - 0.15 * ch)
+                            });
+                        hook_band_ok
+                            && mid_ids.len() <= 1
+                            && rt_ids.len() <= 1
+                            && (!mid_ids.is_empty() || !rt_ids.is_empty())
+                            && upper_ok
+                    } else {
+                        // Standalone `心` right subcell after `CharCell` split the left dot off:
+                        // `[mid_dot, 卧钩(+tip), right_dot]` -> `卧钩 -> [tip] -> mid_dot -> right_dot`.
+                        !has_upper
+                            && mid_ids.len() == 1
+                            && rt_ids.len() == 1
+                            && h.top >= c_top + 0.22 * ch
+                            && h.right <= c_right - 0.16 * cw
+                            && cell[mid_ids[0]].top <= c_top + 0.06 * ch
+                            && cell[mid_ids[0]].bottom <= h.top + 0.06 * ch
+                            && cell[rt_ids[0]].right >= c_right - 0.04 * cw
+                    };
+                    if matched {
+                        let mut slots: Vec<Option<BatchBox>> = cell.into_iter().map(Some).collect();
+                        let h_box = vec![slots[hi].take().unwrap()];
+                        let ld_box: Vec<BatchBox> = ld_ids
+                            .into_iter()
+                            .map(|i| slots[i].take().unwrap())
+                            .collect();
+                        let tip_boxes: Vec<BatchBox> = tip_ids
+                            .into_iter()
+                            .map(|i| slots[i].take().unwrap())
+                            .collect();
+                        let mid_boxes: Vec<BatchBox> = mid_ids
+                            .into_iter()
+                            .map(|i| slots[i].take().unwrap())
+                            .collect();
+                        let rt_boxes: Vec<BatchBox> = rt_ids
+                            .into_iter()
+                            .map(|i| slots[i].take().unwrap())
+                            .collect();
+                        let upper_boxes: Vec<BatchBox> = slots.into_iter().flatten().collect();
+                        mark_canonical(
+                            &[
+                                &upper_boxes,
+                                &ld_box,
+                                &h_box,
+                                &tip_boxes,
+                                &mid_boxes,
+                                &rt_boxes,
+                            ],
+                            strokes,
+                            cell_canonical,
+                        );
+                        if !upper_boxes.is_empty() {
+                            emit_cell_recursive(
+                                upper_boxes,
+                                strokes,
+                                height_mm,
+                                cursor,
+                                order,
+                                depth + 1,
+                                cell_canonical,
+                            );
+                        }
+                        emit_ordered(ld_box, cursor, order);
+                        emit_ordered(h_box, cursor, order);
+                        emit_ordered(tip_boxes, cursor, order);
+                        emit_ordered(mid_boxes, cursor, order);
+                        emit_ordered(rt_boxes, cursor, order);
+                        return;
+                    }
+                }
             }
         }
 
@@ -7056,6 +7500,229 @@ mod tests {
                 && right_x(&two_di_dots[3]) >= 19.5
                 && bot_y(&two_di_dots[3]) >= 19.2),
             "two bottom dots must not trigger single-dot 氐 reordering"
+        );
+    }
+
+    #[test]
+    fn rule_0j_min_and_xin_bottom_radicals_order_and_guards() {
+        let height_mm = 40.0;
+        let mk = |pts_down: Vec<[f64; 2]>| Stroke {
+            pts: pts_down
+                .into_iter()
+                .map(|[x, y]| [x, height_mm - y])
+                .collect(),
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            is_dot_dab: false,
+            color: [0, 0, 0],
+        };
+        let run = |strokes: Vec<Stroke>| -> Vec<Stroke> {
+            let mut page = Project {
+                width_mm: 40.0,
+                height_mm,
+                strokes,
+                blocks: vec![],
+                page_meta: None,
+            };
+            page.arrange(&Cancellation::default()).unwrap();
+            page.strokes
+        };
+        let left_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+        let right_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+        let top_y = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| height_mm - p[1])
+                .fold(f64::INFINITY, f64::min)
+        };
+        let bot_y = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| height_mm - p[1])
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        let cx = |s: &Stroke| 0.5 * (left_x(s) + right_x(s));
+
+        // 1. Standalone `皿` scrambled (`[bottom bar, mid-R, ┐, mid-L, left]`) with > 0.21mm gaps
+        //    so each stroke forms its own batch -> `[left, ┐, mid-L, mid-R, bottom bar]`.
+        let min_solo = run(vec![
+            mk(vec![[10.0, 19.6], [20.0, 19.6]]),
+            mk(vec![[15.8, 11.4], [15.8, 19.2]]),
+            mk(vec![[12.0, 10.2], [17.9, 10.2], [17.9, 19.2]]),
+            mk(vec![[13.8, 11.4], [13.8, 19.2]]),
+            mk(vec![[11.4, 11.4], [11.4, 19.2]]),
+        ]);
+        assert_eq!(min_solo.len(), 5);
+        assert!(cx(&min_solo[0]) < 12.0, "left stem must be #0");
+        assert!(
+            right_x(&min_solo[1]) >= 17.5 && top_y(&min_solo[1]) <= 10.6,
+            "┐ must be #1"
+        );
+        assert!(
+            cx(&min_solo[2]) < cx(&min_solo[3]),
+            "mid-L must precede mid-R"
+        );
+        assert!(
+            top_y(&min_solo[4]) >= 19.2 && right_x(&min_solo[4]) >= 19.5,
+            "base bar must be last"
+        );
+
+        // 2. Compound `皿字底` (`盖`-like) with `Kind::Extra` on bottom bar conserved.
+        let mut extra_bar = mk(vec![[10.0, 19.0], [20.0, 19.0]]);
+        extra_bar.kind = Kind::Extra;
+        let min_comp = run(vec![
+            extra_bar,
+            mk(vec![[15.8, 15.8], [15.8, 18.6]]),
+            mk(vec![[12.0, 15.2], [17.9, 15.2], [17.9, 18.6]]),
+            mk(vec![[13.8, 15.8], [13.8, 18.6]]),
+            mk(vec![[11.4, 15.8], [11.4, 18.6]]),
+            mk(vec![[15.0, 10.0], [15.0, 14.8]]), // upper `土` stem
+            mk(vec![[12.0, 12.4], [18.0, 12.4]]), // upper `土` crossbar
+        ]);
+        assert_eq!(min_comp.len(), 7);
+        assert_eq!(
+            min_comp.iter().filter(|s| s.kind == Kind::Extra).count(),
+            1,
+            "Kind::Extra on 皿 base bar must be conserved"
+        );
+        assert!(
+            bot_y(&min_comp[0]) <= 14.9 && bot_y(&min_comp[1]) <= 14.9,
+            "upper component first"
+        );
+        assert!(
+            cx(&min_comp[2]) < 12.0 && top_y(&min_comp[2]) >= 15.5,
+            "left stem after upper"
+        );
+        assert!(
+            cx(&min_comp[4]) < cx(&min_comp[5]),
+            "mid-L before mid-R in compound 皿"
+        );
+        assert!(top_y(&min_comp[6]) >= 18.8, "base bar emitted last");
+
+        // 3. Split-corner `盐`-like `皿字底` (`上横 + 右竖`) with an upper horizontal bar.
+        let min_split = run(vec![
+            mk(vec![[10.0, 19.0], [20.0, 19.0]]),
+            mk(vec![[15.8, 15.8], [15.8, 18.6]]),
+            mk(vec![[12.0, 15.2], [17.6, 15.2]]), // top bar
+            mk(vec![[17.9, 15.5], [17.9, 18.6]]), // right wall
+            mk(vec![[13.8, 15.8], [13.8, 18.6]]),
+            mk(vec![[11.4, 15.8], [11.4, 18.6]]),
+            mk(vec![[15.0, 10.0], [15.0, 14.8]]), // upper `土` stem
+            mk(vec![[12.0, 12.4], [18.0, 12.4]]), // upper `土` crossbar (also matches `tops`)
+        ]);
+        assert_eq!(min_split.len(), 8);
+        assert!(
+            bot_y(&min_split[0]) <= 14.9 && bot_y(&min_split[1]) <= 14.9,
+            "upper component first"
+        );
+        assert!(cx(&min_split[2]) < 12.0, "left stem before split ┐");
+        assert!(
+            bot_y(&min_split[3]) <= 15.4 && right_x(&min_split[3]) >= 17.4,
+            "split top bar #3"
+        );
+        assert!(left_x(&min_split[4]) >= 17.7, "split right wall #4");
+        assert!(cx(&min_split[5]) < cx(&min_split[6]), "mid-L before mid-R");
+        assert!(top_y(&min_split[7]) >= 18.8, "base bar last");
+
+        // 4. Standalone `心` (full 4-stroke cell) -> `[left dot, 卧钩, mid dot, right dot]`.
+        let xin_solo = run(vec![
+            mk(vec![[18.2, 13.8], [19.8, 16.6]]), // right dot (scrambled #0)
+            mk(vec![[13.6, 10.4], [15.2, 12.4]]), // mid dot
+            mk(vec![[12.4, 13.6], [14.2, 19.6], [17.2, 19.2], [17.6, 16.4]]), // 卧钩
+            mk(vec![[11.3, 14.2], [10.0, 18.6]]), // left dot
+        ]);
+        assert_eq!(xin_solo.len(), 4);
+        assert!(right_x(&xin_solo[0]) <= 11.5, "left dot must be #0");
+        assert!(
+            bot_y(&xin_solo[1]) >= 19.4 && right_x(&xin_solo[1]) >= 17.4,
+            "卧钩 must be #1"
+        );
+        assert!(top_y(&xin_solo[2]) <= 10.5, "mid dot must be #2");
+        assert!(left_x(&xin_solo[3]) >= 18.0, "right dot must be #3");
+
+        // 5. Standalone `心` right subcell (`[mid, 卧钩, right]`) -> `[卧钩, mid, right]`.
+        let xin_sub = run(vec![
+            mk(vec![[12.4, 10.0], [14.2, 12.2]]), // mid dot
+            mk(vec![[17.8, 13.8], [19.6, 16.8]]), // right dot
+            mk(vec![[10.2, 13.2], [12.4, 19.6], [16.2, 19.2], [16.8, 16.2]]), // 卧钩
+        ]);
+        assert_eq!(xin_sub.len(), 3);
+        assert!(bot_y(&xin_sub[0]) >= 19.4, "卧钩 must lead right subcell");
+        assert!(top_y(&xin_sub[1]) <= 10.4, "mid dot must follow 卧钩");
+        assert!(left_x(&xin_sub[2]) >= 17.4, "right dot must be last");
+
+        // 6. Compound `想`/`忠`-like `心字底` with central vertical stem ending above hook basin.
+        let xin_comp = run(vec![
+            mk(vec![[10.8, 17.2], [10.0, 19.6]]), // left dot (scrambled #0)
+            mk(vec![[18.2, 16.6], [19.8, 18.2]]), // right dot
+            mk(vec![[14.4, 16.6], [15.6, 17.6]]), // mid dot
+            mk(vec![[12.2, 16.8], [14.0, 19.8], [17.0, 19.5], [17.4, 17.6]]), // 卧钩
+            mk(vec![[11.2, 11.4], [18.2, 11.4]]), // upper 口 top
+            mk(vec![[14.8, 10.0], [14.8, 17.6]]), // upper `中` stem ending well above basin
+        ]);
+        assert_eq!(xin_comp.len(), 6);
+        assert!(
+            top_y(&xin_comp[0]) <= 12.0 && top_y(&xin_comp[1]) <= 12.0,
+            "upper component first"
+        );
+        assert!(right_x(&xin_comp[2]) <= 11.2, "left dot #2");
+        assert!(
+            bot_y(&xin_comp[3]) >= 19.6 && right_x(&xin_comp[3]) >= 17.2,
+            "卧钩 #3"
+        );
+        assert!(
+            cx(&xin_comp[4]) < cx(&xin_comp[5]),
+            "mid dot before right dot"
+        );
+
+        // 7. All-`Kind::Native` `皿` keeps shorter raw travel order (zero canonical allowance).
+        let mut native_min = vec![
+            mk(vec![[11.4, 11.4], [11.4, 19.2]]),
+            mk(vec![[12.0, 10.2], [17.9, 10.2], [17.9, 19.2]]),
+            mk(vec![[15.8, 11.4], [15.8, 19.2]]),
+            mk(vec![[13.8, 11.4], [13.8, 19.2]]),
+            mk(vec![[10.0, 19.6], [20.0, 19.6]]),
+        ];
+        for s in &mut native_min {
+            s.kind = Kind::Native;
+        }
+        let native_out = run(native_min);
+        assert_eq!(native_out.len(), 5);
+        assert!(
+            cx(&native_out[2]) > cx(&native_out[3]),
+            "native-only 皿 must not force canonical order"
+        );
+
+        // 8. Negative controls: `四`-like (no right bar overhang) & `必`-like (piercing pie).
+        let si_like = run(vec![
+            mk(vec![[10.0, 19.6], [18.0, 19.6]]), // bar.right == frame.right (no overhang)
+            mk(vec![[15.8, 11.4], [15.8, 19.2]]),
+            mk(vec![[12.0, 10.2], [17.9, 10.2], [17.9, 19.2]]),
+            mk(vec![[13.8, 11.4], [13.8, 19.2]]),
+            mk(vec![[11.4, 11.4], [11.4, 19.2]]),
+        ]);
+        assert_eq!(si_like.len(), 5);
+        assert!(
+            !(cx(&si_like[0]) < 12.0
+                && cx(&si_like[2]) < cx(&si_like[3])
+                && top_y(&si_like[4]) >= 19.2),
+            "enclosed 四 without bottom-bar overhang must not trigger Rule 0j-1"
+        );
+
+        let bi_like = run(vec![
+            mk(vec![[10.8, 14.2], [10.0, 18.6]]), // left dot
+            mk(vec![[13.6, 10.2], [15.2, 12.4]]), // mid dot
+            mk(vec![[12.4, 13.6], [14.2, 19.6], [17.2, 19.2], [17.6, 16.4]]), // 卧钩
+            mk(vec![[18.2, 13.8], [19.8, 16.6]]), // right dot
+            mk(vec![[17.6, 10.0], [10.8, 19.8]]), // piercing pie reaching bottom
+        ]);
+        assert_eq!(bi_like.len(), 5);
+        assert!(
+            !(top_y(&bi_like[0]) <= 10.4
+                && bot_y(&bi_like[0]) >= 19.6
+                && right_x(&bi_like[1]) <= 11.2),
+            "必-like piercing pie must not trigger Rule 0j-2"
         );
     }
 }
