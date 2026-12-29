@@ -209,10 +209,10 @@ def _is_neg_zero(v: Any) -> bool:
 
 
 def _is_sensitive_key(key: str) -> bool:
-    low = key.lower()
-    if low in ("api_key", "raw_text", "font_path"):
+    norm = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key).lower()
+    if norm in ("api_key", "raw_text", "font_path"):
         return True
-    tokens = [t for t in KEY_SPLIT_RE.split(low) if t]
+    tokens = [t for t in KEY_SPLIT_RE.split(norm) if t]
     return any(t in SENSITIVE_KEY_TOKENS for t in tokens)
 
 
@@ -478,6 +478,8 @@ def _validate_plotter_json(
     prev_page_num = 0
 
     for pi, pg in enumerate(pages):
+        if budget_hit:
+            break
         pw_where = f"pages[{pi}]"
         if not isinstance(pg, dict):
             issues.err("E_INVALID_PAGES", "page entry must be an object", pw_where)
@@ -857,6 +859,8 @@ def _validate_wsproj(
     budget_hit = False
 
     for page_num, sh in sheets:
+        if budget_hit:
+            break
         pw_where = f"page[{page_num}]"
         p_info = sh.get("page")
         width_mm = 0.0
@@ -942,8 +946,9 @@ def _validate_wsproj(
             if not isinstance(src, dict) or set(src.keys()) != {"kind", "data"} or src.get("kind") != "static" or not isinstance(src.get("data"), dict):
                 issues.err("E_WSPROJ_SCHEMA_LEAK", "object.source must be {'kind': 'static', 'data': {}}", o_where)
             elif src["data"]:
+                before_errs = issues.error_count
                 _scan_wsproj_privacy(src["data"], f"{o_where}.source.data", issues)
-                if not any(e["code"] == "E_WSPROJ_PRIVACY_LEAK" for e in issues.errors[-5:]):
+                if issues.error_count == before_errs:
                     issues.err("E_WSPROJ_SCHEMA_LEAK", "object.source.data must be empty", o_where)
             tf = obj.get("transform")
             if not (isinstance(tf, list) and len(tf) == 6 and all(_is_num(x) for x in tf)):
@@ -1087,6 +1092,12 @@ def _validate_wsproj(
                             m_down = mp.get("pen_down_mm")
                             if not (_is_int(mp.get("page")) and 1 <= mp["page"] <= MAX_PAGES):
                                 issues.err("E_INVALID_STATS", "metadata page number must be 1..200", m_where)
+                            elif len(sheets) > 1 and mp["page"] != mi + 1:
+                                issues.err(
+                                    "E_STATS_MISMATCH",
+                                    f"metadata page number {mp['page']} != expected {mi + 1}",
+                                    m_where,
+                                )
                             if not (_is_int(m_strokes) and _is_int(m_nat) and _is_int(m_ext) and m_strokes >= 0 and m_nat >= 0 and m_ext >= 0):
                                 issues.err("E_INVALID_STATS", "metadata stroke counts must be non-negative integers", m_where)
                             elif not budget_hit:

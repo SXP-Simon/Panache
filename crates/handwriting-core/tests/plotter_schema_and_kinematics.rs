@@ -2517,6 +2517,25 @@ fn json_and_wsproj_preflight_verifies_panache_exports_and_catches_schema_leaks()
     let mut bed_over: Value = serde_json::from_slice(&cal_json).unwrap();
     bed_over["pages"][0]["blocks"][0]["strokes"][0]["pts"][0][0] = serde_json::json!(250.0);
 
+    let mut camel_priv: Value = serde_json::from_slice(&single_ws).unwrap();
+    camel_priv["metadata"]["serialPort"] = serde_json::json!("/dev/ttyUSB0");
+
+    let mut cross_src: Value = serde_json::from_slice(&single_ws).unwrap();
+    let obj0 = cross_src["doc"]["objects"][0].clone();
+    let mut obj1 = obj0.clone();
+    obj1["source"]["data"] = serde_json::json!({"note": "extra"});
+    let mut obj0_priv = obj0;
+    obj0_priv["source"]["data"] = serde_json::json!({"fontPath": "/tmp/a.ttf"});
+    cross_src["doc"]["objects"] = serde_json::json!([obj0_priv, obj1]);
+
+    let mut bad_meta_order: Value = serde_json::from_slice(&multi_ws).unwrap();
+    bad_meta_order["metadata"]["panache"]["pages"][0]["page"] = serde_json::json!(2);
+    bad_meta_order["metadata"]["panache"]["pages"][1]["page"] = serde_json::json!(1);
+
+    let mut dup_page_num: Value = serde_json::from_slice(&cal_json).unwrap();
+    let pg0 = dup_page_num["pages"][0].clone();
+    dup_page_num["pages"] = serde_json::json!([pg0.clone(), pg0]);
+
     let deep_nest = format!("{}{}", "[".repeat(1500), "]".repeat(1500));
     let huge_int = format!("{{\"x\":{}}}", "9".repeat(5000));
 
@@ -2538,6 +2557,30 @@ fn json_and_wsproj_preflight_verifies_panache_exports_and_catches_schema_leaks()
             serde_json::to_vec(&leak_priv).unwrap(),
             &["-"],
             "E_WSPROJ_PRIVACY_LEAK",
+        ),
+        (
+            "wsproj camelCase privacy",
+            serde_json::to_vec(&camel_priv).unwrap(),
+            &["-"],
+            "E_WSPROJ_PRIVACY_LEAK",
+        ),
+        (
+            "wsproj source.data isolated",
+            serde_json::to_vec(&cross_src).unwrap(),
+            &["-"],
+            "E_WSPROJ_SCHEMA_LEAK",
+        ),
+        (
+            "wsproj meta page order",
+            serde_json::to_vec(&bad_meta_order).unwrap(),
+            &["-"],
+            "E_STATS_MISMATCH",
+        ),
+        (
+            "plotter duplicate page num",
+            serde_json::to_vec(&dup_page_num).unwrap(),
+            &["-"],
+            "E_INVALID_PAGES",
         ),
         (
             "pressure mismatch",
