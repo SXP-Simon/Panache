@@ -3175,3 +3175,145 @@ $$
     assert_eq!(wsproj["format"], "writerstudio-project");
     assert!(wsproj["doc"]["objects"].as_array().unwrap().len() >= 2);
 }
+
+#[test]
+fn list_profiles_and_profile_defaults_with_explicit_flag_overrides() {
+    let table_out = Command::new(BIN).arg("--list-profiles").output().unwrap();
+    assert!(
+        table_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&table_out.stderr)
+    );
+    let table = String::from_utf8(table_out.stdout).unwrap();
+    let expected_ids = [
+        "writerstudio-z",
+        "eleksdraw-servo",
+        "idraw-grbl",
+        "corexy-marlin",
+        "klipper-pen",
+        "axidraw-svg",
+        "hp7475a",
+    ];
+    for id in expected_ids {
+        assert!(table.contains(id), "table missing profile {id}: {table}");
+    }
+
+    for args in [
+        ["--list-profiles", "-f", "json"],
+        ["-f", "json", "--list-profiles"],
+    ] {
+        let out = Command::new(BIN).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "args={args:?} stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(doc["format"], "panache-plot-profiles");
+        assert_eq!(doc["version"], 1);
+        assert_eq!(doc["profiles"].as_array().unwrap().len(), 7);
+    }
+
+    let bad_list = Command::new(BIN)
+        .args(["--list-profiles", "-f", "gcode"])
+        .output()
+        .unwrap();
+    assert_eq!(bad_list.status.code(), Some(2));
+
+    let bad_profile = Command::new(BIN)
+        .args(["--calibration", "--profile", "unknown-bot"])
+        .output()
+        .unwrap();
+    assert_eq!(bad_profile.status.code(), Some(2));
+
+    let run_ok = |args: &[&str]| -> String {
+        let out = Command::new(BIN).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "args={args:?} stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    let ws_z = run_ok(&["--calibration", "--profile", "writerstudio-z"]);
+    assert!(ws_z.contains("G0 Z3") && ws_z.contains("G1 Z0 F600"));
+    assert!(ws_z.contains("F1800") && ws_z.contains("F3600"));
+
+    let eleks = run_ok(&["--calibration", "--profile", "ELEKSDRAW_SERVO"]);
+    assert!(eleks.contains("M3 S30") && eleks.contains("M3 S90"));
+    assert!(eleks.contains("G4 P0.14") && eleks.contains("F1500"));
+
+    let idraw = run_ok(&["--calibration", "--profile", "idraw-grbl"]);
+    assert!(idraw.contains("M3 S40") && idraw.contains("M3 S85"));
+    assert!(idraw.contains("G4 P0.12") && idraw.contains("F2400"));
+
+    let marlin = run_ok(&["--calibration", "--profile", "corexy-marlin"]);
+    assert!(marlin.contains("M280 P0 S45") && marlin.contains("M280 P0 S110"));
+    assert!(marlin.contains("M73 P"));
+
+    let klipper = run_ok(&["--calibration", "--profile", "klipper-pen"]);
+    assert!(klipper.contains("SET_SERVO SERVO=pen ANGLE=35"));
+    assert!(klipper.contains("SET_SERVO SERVO=pen ANGLE=95"));
+    assert!(klipper.contains("M73 P"));
+
+    let axi = run_ok(&["--calibration", "--profile", "axidraw-svg"]);
+    assert!(axi.contains(r#"inkscape:groupmode="layer""#));
+
+    let hp = run_ok(&["--calibration", "--profile", "hp7475a"]);
+    assert!(hp.contains("VS20;") && hp.contains("FS3;"));
+
+    // Explicit flags win whether placed before or after `--profile`.
+    let before = run_ok(&[
+        "--calibration",
+        "--draw-feed",
+        "1234",
+        "--pen-up",
+        "55",
+        "--profile",
+        "eleksdraw-servo",
+    ]);
+    let after = run_ok(&[
+        "--calibration",
+        "--profile=eleksdraw_servo",
+        "--draw-feed",
+        "1234",
+        "--pen-up",
+        "55",
+    ]);
+    for gcode in [&before, &after] {
+        assert!(gcode.contains("F1234") && !gcode.contains("F1500"));
+        assert!(gcode.contains("M3 S55") && !gcode.contains("M3 S30"));
+        assert!(gcode.contains("M3 S90"));
+    }
+
+    // `--inspect` includes canonical `profile` only when `--profile` is active.
+    let inspect_with: Value = serde_json::from_str(&run_ok(&[
+        "--calibration",
+        "--profile",
+        "ELEKSDRAW_SERVO",
+        "--inspect",
+    ]))
+    .unwrap();
+    assert_eq!(inspect_with["profile"], "eleksdraw-servo");
+
+    let inspect_without: Value =
+        serde_json::from_str(&run_ok(&["--calibration", "--inspect"])).unwrap();
+    assert!(inspect_without.get("profile").is_none());
+
+    // `--out-dir` manifest records `profile` when active and omits it otherwise.
+    let tmp_dir =
+        std::env::temp_dir().join(format!("panache-plot-profile-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    let _ = run_ok(&[
+        "--calibration",
+        "--profile",
+        "eleksdraw-servo",
+        "--out-dir",
+        tmp_dir.to_str().unwrap(),
+    ]);
+    let manifest: Value =
+        serde_json::from_slice(&std::fs::read(tmp_dir.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["profile"], "eleksdraw-servo");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

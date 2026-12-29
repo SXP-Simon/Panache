@@ -7,6 +7,7 @@
 
 mod diagram_prep;
 mod prep;
+mod profiles;
 
 use handwriting_core::{
     Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest, document,
@@ -45,6 +46,9 @@ struct Cli {
     help: bool,
     version: bool,
     list_papers: bool,
+    list_profiles: bool,
+    profile: Option<String>,
+    resolved_profile: Option<&'static str>,
     inspect: bool,
     pen_layers: bool,
     paper: Option<String>,
@@ -58,6 +62,7 @@ struct Cli {
     raw: bool,
     hand_drawn_tables: bool,
     format: OutputFormat,
+    format_set: bool,
     width_mm: f64,
     width_set: bool,
     height_mm: Option<f64>,
@@ -78,6 +83,7 @@ struct Cli {
     all_pages: bool,
     stroke_range: Option<StrokeRange>,
     svg_grouping: SvgGrouping,
+    svg_grouping_set: bool,
     max_segment_mm: Option<f64>,
     origin: GcodeOrigin,
     origin_set: bool,
@@ -87,6 +93,7 @@ struct Cli {
     angle_set: bool,
     two_point_align: Option<TwoPointAlign>,
     servo_lift: bool,
+    lift_set: bool,
     servo_dialect: ServoDialect,
     servo_dialect_set: bool,
     pen_up: Option<f64>,
@@ -106,9 +113,11 @@ struct Cli {
     dot_dwell_ms: u16,
     dot_dab: bool,
     pause_on_color: bool,
+    pause_on_color_set: bool,
     bed_mm: Option<[f64; 2]>,
     park_mm: Option<[f64; 2]>,
     gcode_progress: GcodeProgress,
+    gcode_progress_set: bool,
     velocity_cm_s: Option<u8>,
     hpgl_force: Option<u8>,
     stats: bool,
@@ -120,6 +129,9 @@ impl Default for Cli {
             help: false,
             version: false,
             list_papers: false,
+            list_profiles: false,
+            profile: None,
+            resolved_profile: None,
             inspect: false,
             pen_layers: false,
             paper: None,
@@ -133,6 +145,7 @@ impl Default for Cli {
             raw: false,
             hand_drawn_tables: false,
             format: OutputFormat::Json,
+            format_set: false,
             width_mm: 148.0,
             width_set: false,
             height_mm: None,
@@ -153,6 +166,7 @@ impl Default for Cli {
             all_pages: false,
             stroke_range: None,
             svg_grouping: SvgGrouping::Blocks,
+            svg_grouping_set: false,
             max_segment_mm: None,
             origin: GcodeOrigin::BottomLeft,
             origin_set: false,
@@ -162,6 +176,7 @@ impl Default for Cli {
             angle_set: false,
             two_point_align: None,
             servo_lift: false,
+            lift_set: false,
             servo_dialect: ServoDialect::GrblM3,
             servo_dialect_set: false,
             pen_up: None,
@@ -181,9 +196,11 @@ impl Default for Cli {
             dot_dwell_ms: 0,
             dot_dab: false,
             pause_on_color: false,
+            pause_on_color_set: false,
             bed_mm: None,
             park_mm: None,
             gcode_progress: GcodeProgress::Off,
+            gcode_progress_set: false,
             velocity_cm_s: None,
             hpgl_force: None,
             stats: false,
@@ -202,6 +219,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   -h, --help                         显示本帮助并退出
   -V, --version                      显示版本并退出
   --list-papers                      列出支持的纸张预设（均支持 -landscape 横向）并退出
+  --list-profiles                    列出内置写字机机型预设（配合 -f json 输出 JSON）并退出
   -i, --input <path|->               输入 Markdown/LaTeX/.docx/.pdf 文件（默认 -，读取 stdin）
   -o, --output <path|->              输出路径（默认 -，写入 stdout，无杂讯日志）
   --out-dir <dir>                    单次排版批量导出全部页面到目录（含 manifest.json；不可与 -o / --page 联用）
@@ -215,6 +233,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
 
 版面与轨迹:
   -f, --format <fmt>                 json | gcode | frame-gcode | frame-pause-gcode | hpgl | frame-hpgl | svg | wsproj
+  --profile <preset>                 内置机型预设（writerstudio-z | eleksdraw-servo | idraw-grbl | corexy-marlin | klipper-pen | axidraw-svg | hp7475a；显式参数始终优先）
   --paper <preset>                   标准纸张预设（如 a4、a5、a5-landscape、letter；显式宽高优先）
   --width-mm <f64>                   纸张物理宽度 mm（默认 148）
   --height-mm <f64>                  纸张物理高度 mm（可选，默认匹配标准竖版如 148→210 A5，否则 width×√2）
@@ -350,6 +369,15 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                 cli.list_papers = true;
                 return Ok(cli);
             }
+            "--list-profiles" => {
+                cli.list_profiles = true;
+            }
+            "--profile" => {
+                cli.profile = Some(next_value(&mut args, &flag)?);
+            }
+            s if s.starts_with("--profile=") => {
+                cli.profile = Some(s["--profile=".len()..].to_owned());
+            }
             "--inspect" => cli.inspect = true,
             "--pen-layers" => cli.pen_layers = true,
             "--paper" => cli.paper = Some(next_value(&mut args, &flag)?),
@@ -370,7 +398,10 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
             "--hand-drawn-tables" => cli.hand_drawn_tables = true,
             "--all-pages" => cli.all_pages = true,
             "--dot-dab" => cli.dot_dab = true,
-            "--pause-on-color" => cli.pause_on_color = true,
+            "--pause-on-color" => {
+                cli.pause_on_color = true;
+                cli.pause_on_color_set = true;
+            }
             "--no-corner-slowdown" => cli.no_corner_slowdown = true,
             "--no-pen-carousel" => cli.no_pen_carousel = true,
             "--stats" => cli.stats = true,
@@ -391,6 +422,7 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                         ));
                     }
                 };
+                cli.format_set = true;
             }
             "--width-mm" => {
                 let v = next_value(&mut args, &flag)?;
@@ -518,6 +550,7 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                         ));
                     }
                 };
+                cli.svg_grouping_set = true;
             }
             "--max-segment-mm" => {
                 let v = next_value(&mut args, &flag)?;
@@ -561,6 +594,7 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                     "servo" => true,
                     _ => return Err(format!("--lift 仅支持 z 或 servo，收到: {v}")),
                 };
+                cli.lift_set = true;
             }
             "--pen-up" => {
                 let v = next_value(&mut args, &flag)?;
@@ -677,10 +711,12 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
             "--gcode-progress" => {
                 let v = next_value(&mut args, &flag)?;
                 cli.gcode_progress = parse_gcode_progress(&v)?;
+                cli.gcode_progress_set = true;
             }
             s if s.starts_with("--gcode-progress=") => {
                 let v = &s["--gcode-progress=".len()..];
                 cli.gcode_progress = parse_gcode_progress(v)?;
+                cli.gcode_progress_set = true;
             }
             "--velocity-cm-s" => {
                 let v = next_value(&mut args, &flag)?;
@@ -702,6 +738,18 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                 ));
             }
         }
+    }
+    if cli.list_profiles {
+        if cli.format_set && cli.format != OutputFormat::Json {
+            return Err("--list-profiles 仅支持默认表格输出或 --format json".to_owned());
+        }
+        return Ok(cli);
+    }
+    if let Some(raw) = cli.profile.clone() {
+        let profile = profiles::resolve_profile(&raw).ok_or_else(|| {
+            format!("未知机型预设: {raw}（运行 panache-plot --list-profiles 查看可选机型）")
+        })?;
+        profiles::apply_profile(&mut cli, profile);
     }
     if let Some(paper) = cli.paper.clone() {
         let (_, w, h) = writerstudio::resolve_paper_preset(&paper).ok_or_else(|| {
@@ -1630,6 +1678,9 @@ fn build_inspect_payload(
         },
         "pages": page_rows,
     });
+    if let Some(profile_id) = cli.resolved_profile {
+        payload["profile"] = serde_json::json!(profile_id);
+    }
     if pages.len() == 1
         && let Some(sr) = pages[0].stroke_range()
     {
@@ -1986,7 +2037,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                 }
             }
         }
-        let manifest = serde_json::json!({
+        let mut manifest = serde_json::json!({
             "format": format_name,
             "width_mm": round4(cli.width_mm),
             "height_mm": round4(height_mm),
@@ -1995,6 +2046,9 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             "pen_layers": cli.pen_layers,
             "files": files,
         });
+        if let Some(profile_id) = cli.resolved_profile {
+            manifest["profile"] = serde_json::json!(profile_id);
+        }
         let manifest_bytes =
             serde_json::to_vec_pretty(&manifest).map_err(|e| (1, e.to_string()))?;
         staged_files.push(("manifest.json".to_owned(), manifest_bytes));
@@ -2082,6 +2136,30 @@ fn main() -> ExitCode {
     if cli.list_papers {
         for &(name, w, h) in writerstudio::paper_presets() {
             println!("{name}\t{w}x{h} mm\t({name}-landscape: {h}x{w} mm)");
+        }
+        return ExitCode::SUCCESS;
+    }
+    if cli.list_profiles {
+        let bytes = if cli.format_set && cli.format == OutputFormat::Json {
+            let mut buf = match serde_json::to_vec_pretty(&profiles::profiles_json()) {
+                Ok(b) => b,
+                Err(err) => {
+                    let _ = writeln!(io::stderr(), "{err}");
+                    return ExitCode::from(1);
+                }
+            };
+            buf.push(b'\n');
+            buf
+        } else {
+            profiles::format_profiles_table().into_bytes()
+        };
+        let stdout = io::stdout();
+        let mut handle = stdout.lock();
+        if let Err(err) = handle.write_all(&bytes).and_then(|_| handle.flush())
+            && err.kind() != io::ErrorKind::BrokenPipe
+        {
+            let _ = writeln!(io::stderr(), "写入 stdout 失败: {err}");
+            return ExitCode::from(1);
         }
         return ExitCode::SUCCESS;
     }
