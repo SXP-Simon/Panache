@@ -148,9 +148,9 @@ fn build_guide(project: &Project) -> PlotterGuide {
     }
 }
 
-const MAX_SUBDIVIDED_POINTS: usize = 2_000_000;
+pub(super) const MAX_SUBDIVIDED_POINTS: usize = 2_000_000;
 
-fn subdivide_stroke(
+pub(super) fn subdivide_stroke(
     raw_pts: Vec<[f64; 2]>,
     raw_press: Vec<f64>,
     max_segment_mm: Option<f64>,

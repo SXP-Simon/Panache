@@ -3770,3 +3770,247 @@ fn html_preview_single_multi_page_profile_stroke_range_and_out_dir() {
     let _ = extract_payload(&xss_html);
     let _ = std::fs::remove_dir_all(&out_dir);
 }
+
+#[test]
+fn dxf_r12_export_layers_guides_subdivision_stroke_range_and_guards() {
+    let font = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let run_raw = |args: &[&str], input: Option<&str>| -> std::process::Output {
+        let mut cmd = Command::new(BIN);
+        cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+        if input.is_some() {
+            cmd.stdin(Stdio::piped());
+        } else {
+            cmd.stdin(Stdio::null());
+        }
+        let mut child = cmd.spawn().unwrap();
+        if let Some(text) = input {
+            child
+                .stdin
+                .as_mut()
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        }
+        child.wait_with_output().unwrap()
+    };
+    let assert_r12_basic = |dxf: &str| -> (Vec<String>, usize, usize) {
+        assert!(!dxf.contains("-0.0000"), "DXF must never contain -0.0000");
+        assert!(dxf.contains("  9\n$ACADVER\n  1\nAC1009\n"));
+        assert!(dxf.contains("  9\n$INSUNITS\n 70\n4\n"));
+        assert!(dxf.contains("  9\n$MEASUREMENT\n 70\n1\n"));
+        assert!(dxf.ends_with("  0\nEOF\n"));
+        let lines: Vec<&str> = dxf.lines().collect();
+        assert_eq!(lines.len() % 2, 0);
+        let mut layers = Vec::new();
+        let mut polylines = 0usize;
+        let mut r12_lines = 0usize;
+        let mut in_tables = false;
+        let mut i = 0usize;
+        while i < lines.len() {
+            let code: i32 = lines[i].trim().parse().unwrap();
+            let val = lines[i + 1];
+            assert!(
+                code != 100 && code != 5,
+                "strict R12 must omit group code {code}"
+            );
+            if code == 0 && val == "SECTION" && i + 3 < lines.len() {
+                in_tables = lines[i + 3] == "TABLES";
+            } else if code == 0 && val == "ENDSEC" {
+                in_tables = false;
+            } else if in_tables && code == 0 && val == "LAYER" {
+                let mut j = i + 2;
+                while j < lines.len() && lines[j].trim() != "0" {
+                    if lines[j].trim() == "2" {
+                        layers.push(lines[j + 1].to_owned());
+                    }
+                    j += 2;
+                }
+            } else if code == 0 && val == "POLYLINE" {
+                polylines += 1;
+            } else if code == 0 && val == "LINE" {
+                r12_lines += 1;
+            }
+            i += 2;
+        }
+        (layers, polylines, r12_lines)
+    };
+
+    // 1. Multi-color + --ruled + --dxf-guides + --max-segment-mm 1.5
+    let out = run_raw(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "dxf",
+            "--paper",
+            "a5",
+            "--ruled",
+            "--dxf-guides",
+            "--max-segment-mm",
+            "1.5",
+            "--seed",
+            "7",
+        ],
+        Some("黑\\textcolor{red}{红}\n"),
+    );
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let dxf = String::from_utf8(out.stdout).unwrap();
+    let (layers, polys, r12_lines) = assert_r12_basic(&dxf);
+    assert!(layers.contains(&"0".to_owned()));
+    assert!(layers.contains(&"0_GUIDE".to_owned()));
+    assert!(layers.iter().any(|l| l.starts_with("PEN_1_")));
+    assert!(layers.iter().any(|l| l.starts_with("PEN_2_")));
+    assert!(polys >= 4);
+    assert_eq!(r12_lines, 0, "subdivided guides emit POLYLINE not LINE");
+
+    // 2. Default calibration sheet without --dxf-guides omits 0_GUIDE.
+    let cal_out = run_raw(
+        &[
+            "--calibration",
+            "-f",
+            "dxf",
+            "--paper",
+            "a5",
+            "--origin",
+            "top-left",
+            "--stats",
+        ],
+        None,
+    );
+    assert!(cal_out.status.success());
+    let cal_dxf = String::from_utf8(cal_out.stdout).unwrap();
+    let (cal_layers, cal_polys, _) = assert_r12_basic(&cal_dxf);
+    assert!(!cal_layers.contains(&"0_GUIDE".to_owned()));
+    assert!(cal_polys >= 20);
+    let cal_stderr = String::from_utf8(cal_out.stderr).unwrap();
+    assert!(cal_stderr.contains("fiducial_a_mm="));
+
+    // 3. --stroke-range selecting only red strokes retains PEN_2_<HEX> palette slot.
+    let inspect_out = run_raw(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "dxf",
+            "--inspect",
+            "--seed",
+            "7",
+        ],
+        Some("黑\\textcolor{red}{红}\n"),
+    );
+    assert!(inspect_out.status.success());
+    let inspect_json: Value = serde_json::from_slice(&inspect_out.stdout).unwrap();
+    let total_strokes = inspect_json["totals"]["strokes"].as_u64().unwrap() as usize;
+    let red_count = inspect_json["pens"][1]["strokes"].as_u64().unwrap() as usize;
+    let red_hex = inspect_json["pens"][1]["color"]
+        .as_str()
+        .unwrap()
+        .trim_start_matches('#')
+        .to_ascii_uppercase();
+    assert!(red_count > 0 && total_strokes > red_count);
+    // Find a tail slice containing only the second pen color by scanning from end.
+    let slice_start = total_strokes - red_count + 1;
+    let slice_arg = format!("{slice_start}..");
+    let sliced_out = run_raw(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "dxf",
+            "--stroke-range",
+            &slice_arg,
+            "--seed",
+            "7",
+        ],
+        Some("黑\\textcolor{red}{红}\n"),
+    );
+    assert!(
+        sliced_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&sliced_out.stderr)
+    );
+    let (sliced_layers, sliced_polys, _) =
+        assert_r12_basic(&String::from_utf8(sliced_out.stdout).unwrap());
+    assert!(
+        sliced_layers.contains(&format!("PEN_2_{red_hex}")),
+        "expected PEN_2_{red_hex} in {sliced_layers:?}"
+    );
+    assert!(sliced_polys > 0);
+
+    // 4. --out-dir --pen-layers exports separate single-pen .dxf files + manifest.json.
+    let out_dir =
+        std::env::temp_dir().join(format!("panache-plot-dxf-layers-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out_dir);
+    let dir_out = run_raw(
+        &[
+            "--font",
+            font.to_str().unwrap(),
+            "-f",
+            "dxf",
+            "--seed",
+            "7",
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+            "--pen-layers",
+        ],
+        Some("黑\\textcolor{red}{红}\n"),
+    );
+    assert!(
+        dir_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&dir_out.stderr)
+    );
+    let manifest: Value =
+        serde_json::from_slice(&std::fs::read(out_dir.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["format"], "dxf");
+    assert_eq!(manifest["pen_layers"], true);
+    let pen_files = manifest["files"][0]["pen_files"].as_array().unwrap();
+    assert_eq!(pen_files.len(), 2);
+    for pf in pen_files {
+        let name = pf["file"].as_str().unwrap();
+        assert!(name.ends_with(".dxf"));
+        let content = std::fs::read_to_string(out_dir.join(name)).unwrap();
+        assert_r12_basic(&content);
+    }
+    let _ = std::fs::remove_dir_all(&out_dir);
+
+    // 5. Negative CLI guards.
+    let bad_guides = run_raw(&["--calibration", "-f", "svg", "--dxf-guides"], None);
+    assert_eq!(bad_guides.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&bad_guides.stderr).contains("--dxf-guides"));
+
+    let bad_park = run_raw(&["--calibration", "-f", "dxf", "--park-mm", "0,10"], None);
+    assert_eq!(bad_park.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&bad_park.stderr).contains("--park-mm"));
+
+    let bad_all = run_raw(&["--calibration", "-f", "dxf", "--all-pages"], None);
+    assert_eq!(bad_all.status.code(), Some(2));
+
+    let bad_bed = run_raw(&["--calibration", "-f", "dxf", "--bed-mm", "20,20"], None);
+    assert_eq!(bad_bed.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&bad_bed.stderr).contains("DXF 墨迹包围盒"));
+
+    // 6. --profile override inherits origin/bed_mm cleanly without leaking G-code flags.
+    let prof_out = run_raw(
+        &[
+            "--profile",
+            "corexy-marlin",
+            "-f",
+            "dxf",
+            "--calibration",
+            "--paper",
+            "a5",
+        ],
+        None,
+    );
+    assert!(
+        prof_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&prof_out.stderr)
+    );
+    assert_r12_basic(&String::from_utf8(prof_out.stdout).unwrap());
+}

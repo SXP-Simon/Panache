@@ -789,6 +789,34 @@ impl Book {
             _ => Error::new("storage_failed", e.to_string()),
         })
     }
+
+    /// Export one page as offline deterministic AutoCAD DXF R12 (`AC1009`, 1:1 mm).
+    pub fn write_dxf(
+        &self,
+        page_index: usize,
+        config: &super::DxfConfig,
+        writer: impl Write,
+        cancel: &Cancellation,
+    ) -> Result<()> {
+        cancel.check()?;
+        config.validate()?;
+        let page = self
+            .pages
+            .get(page_index)
+            .ok_or_else(|| Error::new("writerstudio_page", "指定的页面不存在，请核对预览页码"))?;
+        super::dxf::check_bounds(page, config)?;
+        let mut output = io::BufWriter::new(Bounded {
+            writer,
+            remaining: MAX_FILE,
+            cancel,
+        });
+        super::dxf::write_dxf(page, config, &mut output, cancel)?;
+        output.flush().map_err(|e| match e.kind() {
+            io::ErrorKind::FileTooLarge => super::over_limit(&e.to_string()),
+            _ => Error::new("storage_failed", e.to_string()),
+        })?;
+        cancel.check()
+    }
 }
 
 pub(super) struct Bounded<'a, W> {

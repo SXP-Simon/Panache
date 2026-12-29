@@ -210,6 +210,7 @@ fn format_name(fmt: OutputFormat) -> &'static str {
         OutputFormat::Hpgl => "hpgl",
         OutputFormat::FrameHpgl => "frame-hpgl",
         OutputFormat::Svg => "svg",
+        OutputFormat::Dxf => "dxf",
         OutputFormat::Wsproj => "wsproj",
         OutputFormat::Html => "html",
     }
@@ -289,16 +290,17 @@ pub(crate) fn apply_profile(cli: &mut Cli, profile: &'static MachineProfile) {
         OutputFormat::Gcode | OutputFormat::FrameGcode | OutputFormat::FramePauseGcode
     );
     let is_hpgl = matches!(cli.format, OutputFormat::Hpgl | OutputFormat::FrameHpgl);
+    let is_dxf = cli.format == OutputFormat::Dxf;
     let is_html = cli.format == OutputFormat::Html;
     let is_machine = is_gcode || is_hpgl;
 
-    if is_machine
+    if (is_machine || is_dxf)
         && !cli.origin_set
         && let Some(origin) = profile.origin
     {
         cli.origin = origin;
     }
-    if (is_machine || is_html) && cli.bed_mm.is_none() {
+    if (is_machine || is_html || is_dxf) && cli.bed_mm.is_none() {
         cli.bed_mm = profile.bed_mm;
     }
 

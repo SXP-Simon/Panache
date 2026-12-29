@@ -13,9 +13,9 @@ mod profiles;
 use handwriting_core::{
     Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest, document,
     writerstudio::{
-        self, CalibrationSpec, Compensation, GcodeConfig, GcodeMode, GcodeOrigin, GcodeProgress,
-        HpglConfig, Mode, MultiPenMode, Options, PenLift, ServoDialect, StrokeRange, SvgGrouping,
-        TwoPointAlign,
+        self, CalibrationSpec, Compensation, DxfConfig, GcodeConfig, GcodeMode, GcodeOrigin,
+        GcodeProgress, HpglConfig, Mode, MultiPenMode, Options, PenLift, ServoDialect, StrokeRange,
+        SvgGrouping, TwoPointAlign,
     },
 };
 use std::{
@@ -39,6 +39,7 @@ enum OutputFormat {
     Hpgl,
     FrameHpgl,
     Svg,
+    Dxf,
     Wsproj,
     Html,
 }
@@ -86,6 +87,7 @@ struct Cli {
     stroke_range: Option<StrokeRange>,
     svg_grouping: SvgGrouping,
     svg_grouping_set: bool,
+    dxf_guides: bool,
     max_segment_mm: Option<f64>,
     origin: GcodeOrigin,
     origin_set: bool,
@@ -169,6 +171,7 @@ impl Default for Cli {
             stroke_range: None,
             svg_grouping: SvgGrouping::Blocks,
             svg_grouping_set: false,
+            dxf_guides: false,
             max_segment_mm: None,
             origin: GcodeOrigin::BottomLeft,
             origin_set: false,
@@ -225,7 +228,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   -i, --input <path|->               输入 Markdown/LaTeX/.docx/.pdf 文件（默认 -，读取 stdin）
   -o, --output <path|->              输出路径（默认 -，写入 stdout，无杂讯日志）
   --out-dir <dir>                    单次排版批量导出全部页面到目录（含 manifest.json；不可与 -o / --page 联用）
-  --pen-layers                       配合 --out-dir（仅 gcode/hpgl/svg）按笔色拆分为独立单笔文件
+  --pen-layers                       配合 --out-dir（仅 gcode/hpgl/svg/dxf）按笔色拆分为独立单笔文件
   --inspect                          仅输出不含顶点的轻量 JSON 预检摘要（页数、笔色、行程、包围盒、耗时与靶标）
   --font <path>                      主字库路径（.ttf/.otf/.svg 单线字体；非标定模式必填）
   --fallback-font <path>             回退字库路径，可重复指定（如为 .svg 单线字挂载中文字库）
@@ -234,8 +237,8 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --stats                            将笔画数、预估耗时及标定靶标坐标输出至 stderr
 
 版面与轨迹:
-  -f, --format <fmt>                 json | gcode | frame-gcode | frame-pause-gcode | hpgl | frame-hpgl | svg | wsproj | html
-                                     （html 为零外部依赖离线 HTML5 交互回放与 --stroke-range 断点续写定位器）
+  -f, --format <fmt>                 json | gcode | frame-gcode | frame-pause-gcode | hpgl | frame-hpgl | svg | dxf | wsproj | html
+                                     （dxf 为零依赖 1:1 mm AutoCAD DXF R12 AC1009；html 为离线 HTML5 交互回放与续写定位器）
   --profile <preset>                 内置机型预设（writerstudio-z | eleksdraw-servo | idraw-grbl | corexy-marlin | klipper-pen | axidraw-svg | hp7475a；显式参数始终优先）
   --paper <preset>                   标准纸张预设（如 a4、a5、a5-landscape、letter；显式宽高优先）
   --width-mm <f64>                   纸张物理宽度 mm（默认 148）
@@ -255,15 +258,16 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --mode <hybrid|centerline>         轨迹提取模式（默认 hybrid）
   --compensation <off|light|full>    笔宽补偿等级（默认 off）
   --page <N>                         导出指定页码（1-based，单页格式默认 1）
-  --all-pages                        导出全部页面（仅支持 json 与 wsproj，或配合 --out-dir）
+  --all-pages                        导出全部页面（仅支持 json、wsproj 与 html，或配合 --out-dir）
   --stroke-range <START..[END]>      单页 1-based 闭区间笔画切片续写（如 451..、100..300 或 ..100；不可与 --all-pages / --out-dir 联用）
 
 格式与机床选项:
   --svg-grouping <g>                 blocks | by-color | by-kind | axidraw | preview（默认 blocks）
-  --max-segment-mm <f64>             JSON 等弧长细分步长 mm（0.1..=50，适配 SCARA/连杆臂）
-  --origin <bottom-left|top-left>    G-code/HP-GL 坐标原点（默认 bottom-left）
-  --offset-mm <dx,dy>                G-code/HP-GL 平移偏移 mm（默认 0,0）
-  --angle-deg <deg>                  G-code/HP-GL 纸张旋转角度（-180..=180）
+  --dxf-guides                       在 DXF R12 的 0_GUIDE（ACI 8）层附加纸张外框与参考横线（仅 dxf）
+  --max-segment-mm <f64>             JSON/DXF 等弧长细分步长 mm（0.1..=50，适配 SCARA/连杆臂）
+  --origin <bottom-left|top-left>    G-code/HP-GL/DXF 坐标原点（默认 bottom-left）
+  --offset-mm <dx,dy>                G-code/HP-GL/DXF 平移偏移 mm（默认 0,0）
+  --angle-deg <deg>                  G-code/HP-GL/DXF 纸张旋转角度（-180..=180）
   --two-point-align <8个数>          两点斜纸刚体对齐：pax,pay,pbx,pby,max,may,mbx,mby
   --lift <z|servo>                   G-code 抬笔机构（默认 z）
   --pen-up <f64>                     抬笔高度 mm（z）或整数脉宽/角度（servo，默认 3 / 30）
@@ -400,6 +404,7 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
             "--raw" => cli.raw = true,
             "--ruled" => cli.ruled = true,
             "--hand-drawn-tables" => cli.hand_drawn_tables = true,
+            "--dxf-guides" => cli.dxf_guides = true,
             "--all-pages" => cli.all_pages = true,
             "--dot-dab" => cli.dot_dab = true,
             "--pause-on-color" => {
@@ -423,11 +428,12 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                     "hpgl" => OutputFormat::Hpgl,
                     "frame-hpgl" => OutputFormat::FrameHpgl,
                     "svg" => OutputFormat::Svg,
+                    "dxf" => OutputFormat::Dxf,
                     "wsproj" => OutputFormat::Wsproj,
                     "html" => OutputFormat::Html,
                     _ => {
                         return Err(format!(
-                            "不支持的输出格式: {v}（可选: json, gcode, frame-gcode, frame-pause-gcode, hpgl, frame-hpgl, svg, wsproj, html）"
+                            "不支持的输出格式: {v}（可选: json, gcode, frame-gcode, frame-pause-gcode, hpgl, frame-hpgl, svg, dxf, wsproj, html）"
                         ));
                     }
                 };
@@ -1062,10 +1068,14 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
     build_options(cli).validate().map_err(|e| e.message)?;
     build_gcode_config(cli)?.validate().map_err(|e| e.message)?;
     build_hpgl_config(cli).validate().map_err(|e| e.message)?;
+    build_dxf_config(cli).validate().map_err(|e| e.message)?;
     if let Some(step) = cli.max_segment_mm
         && (!step.is_finite() || !(0.1..=50.0).contains(&step))
     {
         return Err("--max-segment-mm 须在 0.1 到 50 mm 之间".to_owned());
+    }
+    if cli.dxf_guides && cli.format != OutputFormat::Dxf {
+        return Err("--dxf-guides 仅适用于 dxf 格式".to_owned());
     }
     if let Some(dir) = &cli.out_dir
         && dir.as_os_str().is_empty()
@@ -1081,9 +1091,9 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
         }
         if !matches!(
             cli.format,
-            OutputFormat::Gcode | OutputFormat::Hpgl | OutputFormat::Svg
+            OutputFormat::Gcode | OutputFormat::Hpgl | OutputFormat::Svg | OutputFormat::Dxf
         ) {
-            return Err("--pen-layers 仅支持 gcode、hpgl 或 svg 格式".to_owned());
+            return Err("--pen-layers 仅支持 gcode、hpgl、svg 或 dxf 格式".to_owned());
         }
     }
     if cli.out_dir.is_some() && cli.output_set {
@@ -1109,6 +1119,7 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
     let single_page_format = matches!(
         cli.format,
         OutputFormat::Svg
+            | OutputFormat::Dxf
             | OutputFormat::Gcode
             | OutputFormat::FrameGcode
             | OutputFormat::FramePauseGcode
@@ -1117,11 +1128,20 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
     );
     if cli.all_pages && cli.out_dir.is_none() && !cli.inspect && single_page_format {
         return Err(
-            "单页格式（svg / gcode / frame-gcode / frame-pause-gcode / hpgl / frame-hpgl）不支持 --all-pages，请改用 --page <N>、--out-dir <dir> 或切换为 json / wsproj / html"
+            "单页格式（svg / dxf / gcode / frame-gcode / frame-pause-gcode / hpgl / frame-hpgl）不支持 --all-pages，请改用 --page <N>、--out-dir <dir> 或切换为 json / wsproj / html"
                 .to_owned(),
         );
     }
-    let machine_format = matches!(
+    let transform_format = matches!(
+        cli.format,
+        OutputFormat::Gcode
+            | OutputFormat::FrameGcode
+            | OutputFormat::FramePauseGcode
+            | OutputFormat::Hpgl
+            | OutputFormat::FrameHpgl
+            | OutputFormat::Dxf
+    );
+    let motion_machine_format = matches!(
         cli.format,
         OutputFormat::Gcode
             | OutputFormat::FrameGcode
@@ -1129,15 +1149,15 @@ fn validate_cli(cli: &Cli) -> Result<(), String> {
             | OutputFormat::Hpgl
             | OutputFormat::FrameHpgl
     );
-    if !machine_format
+    if !transform_format
         && (cli.origin_set || cli.offset_set || cli.angle_set || cli.two_point_align.is_some())
     {
         return Err(
-            "--origin / --offset-mm / --angle-deg / --two-point-align 仅适用于 gcode / frame-gcode / frame-pause-gcode / hpgl / frame-hpgl 格式"
+            "--origin / --offset-mm / --angle-deg / --two-point-align 仅适用于 gcode / frame-gcode / frame-pause-gcode / hpgl / frame-hpgl / dxf 格式"
                 .to_owned(),
         );
     }
-    if cli.park_mm.is_some() && !machine_format {
+    if cli.park_mm.is_some() && !motion_machine_format {
         return Err(
             "--park-mm 仅适用于 gcode / frame-gcode / frame-pause-gcode / hpgl / frame-hpgl 格式"
                 .to_owned(),
@@ -1461,6 +1481,18 @@ fn build_hpgl_config(cli: &Cli) -> HpglConfig {
     }
 }
 
+fn build_dxf_config(cli: &Cli) -> DxfConfig {
+    DxfConfig {
+        origin: cli.origin,
+        offset_mm: cli.offset_mm,
+        angle_deg: cli.angle_deg,
+        two_point_align: cli.two_point_align,
+        bed_mm: cli.bed_mm,
+        max_segment_mm: cli.max_segment_mm,
+        include_guides: cli.dxf_guides,
+    }
+}
+
 fn map_core_error(err: handwriting_core::Error) -> (u8, String) {
     let code = if matches!(err.code, "invalid_parameter" | "page_limit") {
         2
@@ -1760,6 +1792,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
     let height_mm = resolve_height_mm(cli);
     let gcode_cfg = build_gcode_config(cli).map_err(|e| (2, e))?;
     let hpgl_cfg = build_hpgl_config(cli);
+    let dxf_cfg = build_dxf_config(cli);
     let cal_spec = cli.calibration.then_some(CalibrationSpec {
         width_mm: cli.width_mm,
         height_mm,
@@ -1806,7 +1839,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
         } else {
             match cli.format {
                 OutputFormat::Wsproj => writerstudio::PlotterFormat::Wsproj,
-                OutputFormat::Svg => writerstudio::PlotterFormat::Svg,
+                OutputFormat::Svg | OutputFormat::Dxf => writerstudio::PlotterFormat::Svg,
                 OutputFormat::Json | OutputFormat::Html => writerstudio::PlotterFormat::Json,
                 OutputFormat::Gcode | OutputFormat::FrameGcode | OutputFormat::FramePauseGcode => {
                     writerstudio::PlotterFormat::Gcode
@@ -1913,6 +1946,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             OutputFormat::Hpgl => "hpgl",
             OutputFormat::FrameHpgl => "frame-hpgl",
             OutputFormat::Svg => "svg",
+            OutputFormat::Dxf => "dxf",
             OutputFormat::Wsproj => "wsproj",
             OutputFormat::Html => "html",
         };
@@ -1986,6 +2020,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                 }));
             }
             OutputFormat::Svg
+            | OutputFormat::Dxf
             | OutputFormat::Gcode
             | OutputFormat::FrameGcode
             | OutputFormat::FramePauseGcode
@@ -1993,6 +2028,7 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             | OutputFormat::FrameHpgl => {
                 let ext = match cli.format {
                     OutputFormat::Svg => "svg",
+                    OutputFormat::Dxf => "dxf",
                     OutputFormat::Hpgl | OutputFormat::FrameHpgl => "hpgl",
                     _ => "gcode",
                 };
@@ -2013,6 +2049,9 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                                 OutputFormat::Svg => layer_book
                                     .write_svg_with_grouping(0, cli.svg_grouping, &mut buf, &cancel)
                                     .map_err(|e| (1, e.to_string()))?,
+                                OutputFormat::Dxf => layer_book
+                                    .write_dxf(0, &dxf_cfg, &mut buf, &cancel)
+                                    .map_err(|e| (1, e.to_string()))?,
                                 OutputFormat::Hpgl | OutputFormat::FrameHpgl => layer_book
                                     .write_hpgl(0, &hpgl_cfg, &mut buf, &cancel)
                                     .map_err(|e| (1, e.to_string()))?,
@@ -2026,11 +2065,12 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                                 } else {
                                     [lp.travel_mm(), lp.air_travel_mm()]
                                 };
-                            let layer_est_cfg = if cli.format == OutputFormat::Svg {
-                                &default_gcode
-                            } else {
-                                &layer_gcode_cfg
-                            };
+                            let layer_est_cfg =
+                                if matches!(cli.format, OutputFormat::Svg | OutputFormat::Dxf) {
+                                    &default_gcode
+                                } else {
+                                    &layer_gcode_cfg
+                                };
                             let layer_est_s = lp.estimate_duration_seconds(layer_est_cfg);
                             total_est_s += layer_est_s;
                             let hex_bare = hex_color.trim_start_matches('#');
@@ -2060,6 +2100,9 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
                         match cli.format {
                             OutputFormat::Svg => book
                                 .write_svg_with_grouping(idx, cli.svg_grouping, &mut buf, &cancel)
+                                .map_err(|e| (1, e.to_string()))?,
+                            OutputFormat::Dxf => book
+                                .write_dxf(idx, &dxf_cfg, &mut buf, &cancel)
                                 .map_err(|e| (1, e.to_string()))?,
                             OutputFormat::Hpgl | OutputFormat::FrameHpgl => book
                                 .write_hpgl(idx, &hpgl_cfg, &mut buf, &cancel)
@@ -2141,6 +2184,9 @@ fn run(cli: &Cli) -> Result<(), (u8, String)> {
             .map_err(|e| (1, e.to_string()))?,
         OutputFormat::Svg => book
             .write_svg_with_grouping(0, cli.svg_grouping, &mut out, &cancel)
+            .map_err(|e| (1, e.to_string()))?,
+        OutputFormat::Dxf => book
+            .write_dxf(0, &dxf_cfg, &mut out, &cancel)
             .map_err(|e| (1, e.to_string()))?,
         OutputFormat::Json => book
             .write_plotter_json_with_max_segment(cli.max_segment_mm, &mut out, &cancel)

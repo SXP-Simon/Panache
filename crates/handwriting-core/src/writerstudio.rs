@@ -11,6 +11,8 @@ mod document;
 pub use document::{
     Book, Mode, Options, StrokeRange, StrokeRangeSummary, calibration_book, generate,
 };
+mod dxf;
+pub use dxf::DxfConfig;
 mod gcode;
 pub use gcode::{
     GcodeConfig, GcodeMode, GcodeOrigin, GcodeProgress, MultiPenMode, PenLift, PlotterFormat,
@@ -360,6 +362,13 @@ impl Project {
         hpgl::check_bounds(self, config)?;
         hpgl::write_hpgl(self, config, writer)
             .map_err(|e| Error::new("storage_failed", e.to_string()))
+    }
+
+    /// Export offline deterministic AutoCAD DXF R12 (`AC1009`, 1:1 mm).
+    pub fn write_dxf(&self, config: &DxfConfig, writer: impl Write) -> Result<()> {
+        config.validate()?;
+        dxf::check_bounds(self, config)?;
+        dxf::write_dxf(self, config, writer, &Cancellation::default())
     }
 }
 
