@@ -10659,3 +10659,721 @@ fn rule_0a23_fei_compounds_real_font_order() {
         }
     }
 }
+
+#[test]
+fn rule_0a24_mu_compounds_real_font_order() {
+    use handwriting_core::writerstudio::{Compensation, Mode, Options, generate};
+    use handwriting_core::{
+        Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest,
+    };
+    use serde_json::Value;
+    use std::path::Path;
+
+    let font_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("bundled LXGW WenKai font");
+    let fonts = FontBook::new(&font_bytes, &[]).expect("load FontBook");
+
+    let run_pages =
+        |text: String, font_size: f32, seed: u64, margin_14mm: bool| -> Vec<Vec<Vec<[f64; 2]>>> {
+            let params = if margin_14mm {
+                let scale = 1036.0f32 / 1000.0;
+                Parameters {
+                    width: Some(1036),
+                    height: Some(420),
+                    font_size: font_size * scale,
+                    line_spacing: (font_size * 1.9).round() * scale,
+                    left_margin: 98.0,
+                    right_margin: 98.0,
+                    top_margin: 98.0,
+                    bottom_margin: 98.0,
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            } else {
+                Parameters {
+                    width: Some(1000),
+                    height: Some(405),
+                    font_size,
+                    line_spacing: (font_size * 1.9).round(),
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            };
+            let options = Options {
+                width_mm: 148.0,
+                pen_mm: 0.35,
+                compensation: Compensation::Off,
+                mode: Mode::Hybrid,
+                dot_dab: false,
+                page: None,
+            };
+            let req = RenderRequest {
+                text,
+                params,
+                fonts: fonts.clone(),
+                limits: Limits::default(),
+                background: None,
+                extra_backgrounds: Vec::new(),
+            };
+            let book = generate(&req, options, &Cancellation::default(), |_| Ok(())).unwrap();
+            let mut buf = Vec::new();
+            book.write_plotter_json(&mut buf, &Cancellation::default())
+                .unwrap();
+            let json: Value = serde_json::from_slice(&buf).unwrap();
+            json["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|pg| {
+                    let mut out = Vec::new();
+                    for blk in pg["blocks"].as_array().unwrap() {
+                        for st in blk["strokes"].as_array().unwrap() {
+                            if st["kind"].as_str() == Some("extra") {
+                                continue;
+                            }
+                            let pts: Vec<[f64; 2]> = st["pts"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                                .collect();
+                            if pts.len() >= 2 {
+                                out.push(pts);
+                            }
+                        }
+                    }
+                    out
+                })
+                .collect()
+        };
+
+    struct BBox {
+        idxs: Vec<usize>,
+        left: f64,
+        top: f64,
+        right: f64,
+        bottom: f64,
+        p0: [f64; 2],
+        p1: [f64; 2],
+    }
+
+    let uf_batches = |sub: &[Vec<[f64; 2]>]| -> Vec<BBox> {
+        let n = sub.len();
+        let mut parent: Vec<usize> = (0..n).collect();
+        let find = |parent: &mut [usize], mut x: usize| {
+            while parent[x] != x {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            x
+        };
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let mut touch = false;
+                for pa in [sub[i][0], *sub[i].last().unwrap()] {
+                    for pb in [sub[j][0], *sub[j].last().unwrap()] {
+                        if (pa[0] - pb[0]).powi(2) + (pa[1] - pb[1]).powi(2) <= 0.205_f64.powi(2) {
+                            touch = true;
+                        }
+                    }
+                }
+                if touch {
+                    let ra = find(&mut parent, i);
+                    let rb = find(&mut parent, j);
+                    if ra != rb {
+                        parent[ra.max(rb)] = ra.min(rb);
+                    }
+                }
+            }
+        }
+        let mut groups: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for i in 0..n {
+            let r = find(&mut parent, i);
+            groups[r].push(i);
+        }
+        let mut bs: Vec<BBox> = groups
+            .into_iter()
+            .filter(|g| !g.is_empty())
+            .map(|idxs| {
+                let mut l = f64::INFINITY;
+                let mut t = f64::INFINITY;
+                let mut r = f64::NEG_INFINITY;
+                let mut b = f64::NEG_INFINITY;
+                for &k in &idxs {
+                    for p in &sub[k] {
+                        l = l.min(p[0]);
+                        t = t.min(p[1]);
+                        r = r.max(p[0]);
+                        b = b.max(p[1]);
+                    }
+                }
+                BBox {
+                    p0: sub[idxs[0]][0],
+                    p1: *sub[*idxs.last().unwrap()].last().unwrap(),
+                    idxs,
+                    left: l,
+                    top: t,
+                    right: r,
+                    bottom: b,
+                }
+            })
+            .collect();
+        bs.sort_by_key(|b| b.idxs[0]);
+        bs
+    };
+
+    let verify_stub_slot = |bs: &[BBox], cores: &[usize], st: usize| -> bool {
+        let sb = &bs[st];
+        let sx = 0.5 * (sb.left + sb.right);
+        let sy = 0.5 * (sb.top + sb.bottom);
+        let best_pos = cores
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| {
+                let d2 = |ci: usize| {
+                    let cb = &bs[ci];
+                    let px = sx.clamp(cb.left, cb.right);
+                    let py = sy.clamp(cb.top, cb.bottom);
+                    (sx - px).powi(2) + (sy - py).powi(2)
+                };
+                d2(**a).total_cmp(&d2(**b))
+            })
+            .map(|(pos, _)| pos)
+            .unwrap();
+        let mut exp = cores.to_vec();
+        exp.insert(best_pos + 1, st);
+        exp == (0..bs.len()).collect::<Vec<_>>()
+    };
+
+    let check_mu_subcell = |sub: &[Vec<[f64; 2]>], match_only: bool, allow_stub: bool| -> bool {
+        let bs = uf_batches(sub);
+        if !(4..=7).contains(&bs.len()) {
+            return false;
+        }
+        let cl = bs.iter().map(|b| b.left).fold(f64::INFINITY, f64::min);
+        let ct = bs.iter().map(|b| b.top).fold(f64::INFINITY, f64::min);
+        let cr = bs.iter().map(|b| b.right).fold(f64::NEG_INFINITY, f64::max);
+        let cb = bs
+            .iter()
+            .map(|b| b.bottom)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let cw = cr - cl;
+        let ch = cb - ct;
+        if cw < 1.4 || ch < 2.2 || ch < 0.95 * cw {
+            return false;
+        }
+        let mut stubs = Vec::new();
+        let mut cores = Vec::new();
+        for (i, b) in bs.iter().enumerate() {
+            if (b.right - b.left) <= 0.22 * cw && (b.bottom - b.top) <= 0.09 * ch {
+                stubs.push(i);
+            } else {
+                cores.push(i);
+            }
+        }
+        if (!allow_stub && !stubs.is_empty()) || stubs.len() > 1 || !(4..=6).contains(&cores.len())
+        {
+            return false;
+        }
+        if let Some(&st) = stubs.first() {
+            let sb = &bs[st];
+            let adj = cores.iter().any(|&ci| {
+                let cb = &bs[ci];
+                sb.left <= cb.right + 0.12 * cw
+                    && sb.right >= cb.left - 0.12 * cw
+                    && sb.top <= cb.bottom + 0.10 * ch
+                    && sb.bottom >= cb.top - 0.10 * ch
+            });
+            if !adj {
+                return false;
+            }
+        }
+        let nbox = |i: usize| -> (f64, f64, f64, f64) {
+            let b = &bs[i];
+            (
+                (b.left - cl) / cw,
+                (b.top - ct) / ch,
+                (b.right - cl) / cw,
+                (b.bottom - ct) / ch,
+            )
+        };
+        let npt = |p: [f64; 2]| -> [f64; 2] { [(p[0] - cl) / cw, (p[1] - ct) / ch] };
+        let endpoints = |i: usize| -> ([f64; 2], [f64; 2]) {
+            let p0 = npt(bs[i].p0);
+            let p1 = npt(bs[i].p1);
+            if p0[1] <= p1[1] { (p0, p1) } else { (p1, p0) }
+        };
+        let check_two_rungs =
+            |rungs: &[usize], x_lo: f64, x_hi: f64| -> Option<(usize, usize, f64)> {
+                if rungs.len() != 2 {
+                    return None;
+                }
+                for &idx in rungs {
+                    let b = nbox(idx);
+                    let p0 = npt(bs[idx].p0);
+                    let p1 = npt(bs[idx].p1);
+                    let dx = (p1[0] - p0[0]).abs();
+                    let dy = (p1[1] - p0[1]).abs();
+                    if (b.3 - b.1) > 0.15 || dx < 0.24 || dy > 0.30 * dx {
+                        return None;
+                    }
+                }
+                let mut s = [rungs[0], rungs[1]];
+                s.sort_by(|&a, &b| {
+                    let ba = nbox(a);
+                    let bb = nbox(b);
+                    (0.5 * (ba.1 + ba.3)).total_cmp(&(0.5 * (bb.1 + bb.3)))
+                });
+                let (ih1, ih2) = (s[0], s[1]);
+                let (b1, b2) = (nbox(ih1), nbox(ih2));
+                let c1 = 0.5 * (b1.1 + b1.3);
+                let c2 = 0.5 * (b2.1 + b2.3);
+                if !(0.18..=0.48).contains(&c1) || !(0.40..=0.76).contains(&c2) || c2 < c1 + 0.12 {
+                    return None;
+                }
+                let w_box = (x_hi - x_lo).max(0.25);
+                for b in [b1, b2] {
+                    if b.0 < x_lo - 0.10 || b.2 > x_hi + 0.10 || (b.2 - b.0) < 0.30 * w_box {
+                        return None;
+                    }
+                }
+                Some((ih1, ih2, c2))
+            };
+        let check_three_bars =
+            |mut bars: Vec<usize>, x_lo: f64, x_hi: f64| -> Option<(usize, usize, usize)> {
+                if bars.len() != 3 {
+                    return None;
+                }
+                bars.sort_by(|&a, &b| {
+                    let ba = nbox(a);
+                    let bb = nbox(b);
+                    (0.5 * (ba.1 + ba.3)).total_cmp(&(0.5 * (bb.1 + bb.3)))
+                });
+                let (ih1, ih2, c2) = check_two_rungs(&bars[..2], x_lo, x_hi)?;
+                let bot = bars[2];
+                let bb = nbox(bot);
+                let p0 = npt(bs[bot].p0);
+                let p1 = npt(bs[bot].p1);
+                let dx = (p1[0] - p0[0]).abs();
+                let dy = (p1[1] - p0[1]).abs();
+                let c3 = 0.5 * (bb.1 + bb.3);
+                if !(0.72..=1.00).contains(&c3) || bb.3 < 0.75 || c3 < c2 + 0.12 || dx < 0.24 {
+                    return None;
+                }
+                let w_box = (x_hi - x_lo).max(0.25);
+                let in_box = (bb.3 - bb.1) <= 0.15
+                    && dy <= 0.30 * dx
+                    && bb.0 >= x_lo - 0.14
+                    && bb.2 <= x_hi + 0.22
+                    && (bb.2 - bb.0) >= 0.35 * w_box;
+                let wide_qie = (bb.3 - bb.1) <= 0.28
+                    && dy <= 0.42 * dx
+                    && bb.0 <= 0.08
+                    && bb.2 >= 0.88
+                    && x_lo >= 0.05
+                    && x_hi <= 0.95;
+                (in_box || wide_qie).then_some((ih1, ih2, bot))
+            };
+
+        let mut seq: Option<Vec<usize>> = None;
+        if cores.len() == 5 {
+            let lvs: Vec<usize> = cores
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    let (t, botp) = endpoints(i);
+                    let b = nbox(i);
+                    b.1 <= 0.22
+                        && b.3 >= 0.78
+                        && b.0 <= 0.34
+                        && (b.2 - b.0) <= 0.32
+                        && botp[1] >= t[1] + 0.62
+                        && (t[0] - botp[0]).abs() <= 0.20
+                })
+                .collect();
+            if lvs.len() == 1 {
+                let lv = lvs[0];
+                let lvb = nbox(lv);
+                let rem: Vec<usize> = cores.iter().copied().filter(|&i| i != lv).collect();
+                let hzs: Vec<usize> = rem
+                    .iter()
+                    .copied()
+                    .filter(|&i| {
+                        let b = nbox(i);
+                        if b.0 < lvb.0 - 0.20
+                            || b.0 > lvb.2 + 0.22
+                            || b.1 > 0.16
+                            || b.2 < 0.66
+                            || b.3 < 0.68
+                            || (b.2 - b.0) < 0.36
+                        {
+                            return false;
+                        }
+                        let mut top_min_x = f64::INFINITY;
+                        let mut top_max_x = f64::NEG_INFINITY;
+                        let mut rw_min_y = f64::INFINITY;
+                        let mut rw_max_y = f64::NEG_INFINITY;
+                        let mut bot_min_x = f64::INFINITY;
+                        for &idx in &bs[i].idxs {
+                            for p in &sub[idx] {
+                                let np = npt(*p);
+                                if np[1] <= b.1 + 0.16 {
+                                    top_min_x = top_min_x.min(np[0]);
+                                    top_max_x = top_max_x.max(np[0]);
+                                }
+                                if np[0] >= b.2 - 0.24 {
+                                    rw_min_y = rw_min_y.min(np[1]);
+                                    rw_max_y = rw_max_y.max(np[1]);
+                                }
+                                if np[1] >= b.3 - 0.12 {
+                                    bot_min_x = bot_min_x.min(np[0]);
+                                }
+                            }
+                        }
+                        top_min_x.is_finite()
+                            && top_max_x - top_min_x >= 0.26
+                            && rw_min_y.is_finite()
+                            && rw_max_y - rw_min_y >= 0.56
+                            && bot_min_x.is_finite()
+                            && bot_min_x >= b.0 + 0.32 * (b.2 - b.0)
+                    })
+                    .collect();
+                if hzs.len() == 1 {
+                    let hz = hzs[0];
+                    let hzb = nbox(hz);
+                    let bars: Vec<usize> = rem.into_iter().filter(|&i| i != hz).collect();
+                    if let Some((ih1, ih2, bot)) = check_three_bars(bars, lvb.0.min(hzb.0), hzb.2) {
+                        seq = Some(vec![lv, hz, ih1, ih2, bot]);
+                    }
+                }
+            }
+        } else if cores.len() == 6 {
+            let mut lvs = Vec::new();
+            let mut rvs = Vec::new();
+            for &i in &cores {
+                let (t, botp) = endpoints(i);
+                let b = nbox(i);
+                if b.1 <= 0.24
+                    && b.3 >= 0.76
+                    && (b.2 - b.0) <= 0.28
+                    && botp[1] >= t[1] + 0.58
+                    && (t[0] - botp[0]).abs() <= 0.20
+                {
+                    if b.0 <= 0.34 {
+                        lvs.push(i);
+                    }
+                    if b.2 >= 0.66 && b.0 >= 0.54 {
+                        rvs.push(i);
+                    }
+                }
+            }
+            if lvs.len() == 1 && rvs.len() == 1 && lvs[0] != rvs[0] {
+                let (lv, rv) = (lvs[0], rvs[0]);
+                let (lvb, rvb) = (nbox(lv), nbox(rv));
+                if rvb.0 >= lvb.2 + 0.16 {
+                    let rem: Vec<usize> = cores
+                        .iter()
+                        .copied()
+                        .filter(|&i| i != lv && i != rv)
+                        .collect();
+                    let tbs: Vec<usize> = rem
+                        .iter()
+                        .copied()
+                        .filter(|&i| {
+                            let b = nbox(i);
+                            let p0 = npt(bs[i].p0);
+                            let p1 = npt(bs[i].p1);
+                            let dx = (p1[0] - p0[0]).abs();
+                            let dy = (p1[1] - p0[1]).abs();
+                            b.1 <= 0.12
+                                && b.3 <= 0.20
+                                && (b.3 - b.1) <= 0.14
+                                && dx >= 0.28
+                                && dy <= 0.28 * dx
+                                && (lvb.0 - 0.14..=lvb.2 + 0.20).contains(&b.0)
+                                && (rvb.0 - 0.20..=rvb.2 + 0.14).contains(&b.2)
+                        })
+                        .collect();
+                    if tbs.len() == 1 {
+                        let tb = tbs[0];
+                        let bars: Vec<usize> = rem.into_iter().filter(|&i| i != tb).collect();
+                        if let Some((ih1, ih2, bot)) = check_three_bars(bars, lvb.0, rvb.2) {
+                            seq = Some(vec![lv, tb, rv, ih1, ih2, bot]);
+                        }
+                    }
+                }
+            }
+        } else if cores.len() == 4 {
+            let archs: Vec<usize> = cores
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    let b = nbox(i);
+                    let bw = b.2 - b.0;
+                    if b.0 > 0.30 || b.2 < 0.70 || b.1 > 0.14 || b.3 < 0.72 || bw < 0.48 {
+                        return false;
+                    }
+                    let p0 = npt(bs[i].p0);
+                    let p1 = npt(bs[i].p1);
+                    if p0[1] < 0.64 || p1[1] < 0.64 || (p0[0] - p1[0]).abs() < 0.34 {
+                        return false;
+                    }
+                    let mut l_min_y = f64::INFINITY;
+                    let mut l_max_y = f64::NEG_INFINITY;
+                    let mut r_min_y = f64::INFINITY;
+                    let mut r_max_y = f64::NEG_INFINITY;
+                    let mut t_min_x = f64::INFINITY;
+                    let mut t_max_x = f64::NEG_INFINITY;
+                    let mut has_mid_bot = false;
+                    for &idx in &bs[i].idxs {
+                        for p in &sub[idx] {
+                            let np = npt(*p);
+                            if np[0] <= b.0 + 0.24 * bw {
+                                l_min_y = l_min_y.min(np[1]);
+                                l_max_y = l_max_y.max(np[1]);
+                            }
+                            if np[0] >= b.2 - 0.24 * bw {
+                                r_min_y = r_min_y.min(np[1]);
+                                r_max_y = r_max_y.max(np[1]);
+                            }
+                            if np[1] <= b.1 + 0.16 {
+                                t_min_x = t_min_x.min(np[0]);
+                                t_max_x = t_max_x.max(np[0]);
+                            }
+                            if np[1] >= b.3 - 0.08
+                                && np[0] >= b.0 + 0.30 * bw
+                                && np[0] <= b.2 - 0.30 * bw
+                            {
+                                has_mid_bot = true;
+                            }
+                        }
+                    }
+                    !has_mid_bot
+                        && l_min_y.is_finite()
+                        && l_max_y - l_min_y >= 0.56
+                        && r_min_y.is_finite()
+                        && r_max_y - r_min_y >= 0.52
+                        && t_min_x.is_finite()
+                        && t_max_x - t_min_x >= 0.34
+                })
+                .collect();
+            if archs.len() == 1 {
+                let ar = archs[0];
+                let arb = nbox(ar);
+                let bars: Vec<usize> = cores.iter().copied().filter(|&i| i != ar).collect();
+                if let Some((ih1, ih2, bot)) = check_three_bars(bars, arb.0, arb.2) {
+                    seq = Some(vec![ar, ih1, ih2, bot]);
+                }
+            }
+            if seq.is_none() {
+                let lvs: Vec<usize> = cores
+                    .iter()
+                    .copied()
+                    .filter(|&i| {
+                        let (t, botp) = endpoints(i);
+                        let b = nbox(i);
+                        b.1 <= 0.26
+                            && b.3 >= 0.78
+                            && b.0 <= 0.26
+                            && (b.2 - b.0) <= 0.28
+                            && botp[1] >= t[1] + 0.58
+                            && (t[0] - botp[0]).abs() <= 0.20
+                    })
+                    .collect();
+                if lvs.len() == 1 {
+                    let lv = lvs[0];
+                    let lvb = nbox(lv);
+                    let rem: Vec<usize> = cores.iter().copied().filter(|&i| i != lv).collect();
+                    let hzbs: Vec<usize> = rem
+                        .iter()
+                        .copied()
+                        .filter(|&i| {
+                            if bs[i].idxs.len() != 1 {
+                                return false;
+                            }
+                            let b = nbox(i);
+                            let bw = b.2 - b.0;
+                            if b.0 > lvb.2 + 0.16
+                                || b.1 > 0.20
+                                || b.2 < 0.82
+                                || b.3 < 0.80
+                                || bw < 0.52
+                            {
+                                return false;
+                            }
+                            let p0 = npt(bs[i].p0);
+                            let p1 = npt(bs[i].p1);
+                            if p0[0] > b.0 + 0.28 * bw
+                                || p0[1] > b.1 + 0.22
+                                || p1[0] > b.0 + 0.36 * bw
+                                || p1[1] < b.3 - 0.18
+                            {
+                                return false;
+                            }
+                            let mut t_min_x = f64::INFINITY;
+                            let mut t_max_x = f64::NEG_INFINITY;
+                            let mut r_min_y = f64::INFINITY;
+                            let mut r_max_y = f64::NEG_INFINITY;
+                            let mut b_min_x = f64::INFINITY;
+                            let mut b_max_x = f64::NEG_INFINITY;
+                            for &idx in &bs[i].idxs {
+                                for p in &sub[idx] {
+                                    let np = npt(*p);
+                                    if np[1] <= b.1 + 0.18 {
+                                        t_min_x = t_min_x.min(np[0]);
+                                        t_max_x = t_max_x.max(np[0]);
+                                    }
+                                    if np[0] >= b.2 - 0.22 * bw {
+                                        r_min_y = r_min_y.min(np[1]);
+                                        r_max_y = r_max_y.max(np[1]);
+                                    }
+                                    if np[1] >= b.3 - 0.14 {
+                                        b_min_x = b_min_x.min(np[0]);
+                                        b_max_x = b_max_x.max(np[0]);
+                                    }
+                                }
+                            }
+                            t_min_x.is_finite()
+                                && t_max_x - t_min_x >= 0.36
+                                && r_min_y.is_finite()
+                                && r_max_y - r_min_y >= 0.58
+                                && b_min_x.is_finite()
+                                && b_max_x - b_min_x >= 0.36
+                        })
+                        .collect();
+                    if hzbs.len() == 1 {
+                        let hzb_id = hzbs[0];
+                        let hzb = nbox(hzb_id);
+                        let rungs: Vec<usize> = rem.into_iter().filter(|&i| i != hzb_id).collect();
+                        if let Some((ih1, ih2, _)) =
+                            check_two_rungs(&rungs, lvb.0.min(hzb.0), hzb.2)
+                        {
+                            seq = Some(vec![lv, hzb_id, ih1, ih2]);
+                        }
+                    }
+                }
+            }
+        }
+        let Some(seq) = seq else {
+            return false;
+        };
+        if match_only {
+            return true;
+        }
+        let mut sorted = seq.clone();
+        sorted.sort_unstable();
+        if seq != sorted {
+            return false;
+        }
+        if let Some(&st) = stubs.first() {
+            return verify_stub_slot(&bs, &seq, st);
+        }
+        true
+    };
+
+    let targets: Vec<char> =
+        "目眼睡睛盼盯眨瞄瞧瞬瞳瞻睹睦瞎瞒眠眶眩眯睫睁瞅盲眉盾相省看着首想箱眷且助姐组祖租\
+         日白百旧早明时晶田由申甲电男界留画畏胃果里重月朋服肚用同周肉丹册贝见页败观顶耳取聪非匪门间口回因国四西酉曲甘其世臣巨舟车"
+            .chars()
+            .collect();
+    assert_eq!(targets.len(), 100);
+    let text = targets
+        .iter()
+        .map(|c| c.to_string())
+        .collect::<Vec<_>>()
+        .join("\n---\n");
+
+    let p64 = run_pages(text.clone(), 64.0, 7, false);
+    let p80 = run_pages(text.clone(), 80.0, 7, false);
+    let p64m = run_pages(text.clone(), 64.0, 7, true);
+    let p80m = run_pages(text, 80.0, 7, true);
+
+    let check_pos = |label: &str,
+                     pages: &[Vec<Vec<[f64; 2]>>],
+                     ch: char,
+                     range: std::ops::Range<usize>,
+                     allow_stub: bool| {
+        let idx = targets.iter().position(|&x| x == ch).unwrap();
+        let st = &pages[idx];
+        assert!(
+            check_mu_subcell(&st[range.clone()], false, allow_stub),
+            "{ch} ({label}) range {range:?} (allow_stub={allow_stub}) failed canonical Rule 0a-24 order (len={})",
+            st.len()
+        );
+    };
+
+    for (c, range, stub) in [
+        ('眼', 0..5, true),
+        ('瞻', 0..5, true),
+        ('瞒', 0..4, false),
+        ('眶', 0..5, true),
+        ('眉', 4..8, false),
+        ('助', 0..5, false),
+    ] {
+        check_pos("64px", &p64, c, range, stub);
+    }
+    for (c, range, stub) in [
+        ('睛', 0..5, true),
+        ('盼', 0..4, false),
+        ('睦', 0..6, false),
+        ('眠', 0..5, false),
+        ('眶', 0..5, false),
+        ('眯', 0..4, false),
+        ('睁', 0..4, false),
+        ('瞅', 0..4, false),
+    ] {
+        check_pos("80px", &p80, c, range, stub);
+    }
+    for (c, range, stub) in [
+        ('目', 0..5, true),
+        ('眼', 0..5, true),
+        ('睛', 0..4, false),
+        ('盯', 0..5, true),
+        ('瞄', 0..5, true),
+        ('瞒', 0..5, true),
+    ] {
+        check_pos("64px, m14", &p64m, c, range, stub);
+    }
+    for (c, range, stub) in [
+        ('眼', 0..4, false),
+        ('瞬', 0..5, true),
+        ('瞻', 0..5, true),
+        ('眠', 0..5, true),
+        ('眶', 0..5, true),
+        ('瞅', 0..5, false),
+        ('相', 4..9, true),
+    ] {
+        check_pos("80px, m14", &p80m, c, range, stub);
+    }
+
+    let negs: Vec<char> =
+        "日白百旧早明时晶田由申甲电男界留画畏胃果里重月朋服肚用同周肉丹册贝见页败观顶耳取聪非匪门间口回因国四西酉曲甘其世臣巨舟车"
+            .chars()
+            .collect();
+    assert_eq!(negs.len(), 60);
+    for (label, pages) in [
+        ("64px", &p64),
+        ("80px", &p80),
+        ("64px, m14", &p64m),
+        ("80px, m14", &p80m),
+    ] {
+        for neg in &negs {
+            let st = &pages[targets.iter().position(|x| x == neg).unwrap()];
+            for win_len in 4..=8 {
+                for w in st.windows(win_len) {
+                    assert!(
+                        !check_mu_subcell(w, true, true),
+                        "{neg} ({label}) negative window(len={win_len}) matched Rule 0a-24"
+                    );
+                }
+            }
+        }
+    }
+}
