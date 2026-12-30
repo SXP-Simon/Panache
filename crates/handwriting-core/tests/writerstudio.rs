@@ -14914,8 +14914,27 @@ fn rule_0a29_gen_liang_compounds_real_font_order() {
         if matches.len() != 1 {
             return false;
         }
-        let seq = matches.pop().unwrap();
-        allow_any_order || seq == core_ids
+        let mut seq = matches.pop().unwrap();
+        for &st_id in &stub_ids {
+            let sb = &cell[st_id];
+            let (sx, sy) = (0.5 * (sb.left + sb.right), 0.5 * (sb.top + sb.bottom));
+            let best_pos = seq
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| {
+                    let dist2 = |ci: usize| {
+                        let cb = &cell[ci];
+                        let px = sx.clamp(cb.left, cb.right);
+                        let py = sy.clamp(cb.top, cb.bottom);
+                        (sx - px).powi(2) + (sy - py).powi(2)
+                    };
+                    dist2(**a).total_cmp(&dist2(**b))
+                })
+                .map(|(pos, _)| pos)
+                .unwrap_or(seq.len() - 1);
+            seq.insert(best_pos + 1, st_id);
+        }
+        allow_any_order || seq.iter().copied().eq(0..cell.len())
     };
 
     let idx_of = |c: char| targets.iter().position(|&x| x == c).unwrap();
