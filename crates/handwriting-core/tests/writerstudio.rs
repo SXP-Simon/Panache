@@ -6291,3 +6291,503 @@ fn rule_0a14_bei_jian_ye_compounds_real_font_order() {
         }
     }
 }
+
+#[test]
+fn rule_0a15_che_compounds_real_font_order() {
+    use handwriting_core::writerstudio::{Compensation, Mode, Options, generate};
+    use handwriting_core::{
+        Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest,
+    };
+    use serde_json::Value;
+    use std::path::Path;
+
+    let font_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("bundled LXGW WenKai font");
+    let fonts = FontBook::new(&font_bytes, &[]).expect("load FontBook");
+
+    let run_pages =
+        |text: String, font_size: f32, seed: u64, margin_14mm: bool| -> Vec<Vec<Vec<[f64; 2]>>> {
+            let params = if margin_14mm {
+                let scale = 1036.0f32 / 1000.0;
+                Parameters {
+                    width: Some(1036),
+                    height: Some(420),
+                    font_size: font_size * scale,
+                    line_spacing: (font_size * 1.9).round() * scale,
+                    left_margin: 98.0,
+                    right_margin: 98.0,
+                    top_margin: 98.0,
+                    bottom_margin: 98.0,
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            } else {
+                Parameters {
+                    width: Some(1000),
+                    height: Some(405),
+                    font_size,
+                    line_spacing: (font_size * 1.9).round(),
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            };
+            let options = Options {
+                width_mm: 148.0,
+                pen_mm: 0.35,
+                compensation: Compensation::Off,
+                mode: Mode::Hybrid,
+                dot_dab: false,
+                page: None,
+            };
+            let req = RenderRequest {
+                text,
+                params,
+                fonts: fonts.clone(),
+                limits: Limits::default(),
+                background: None,
+                extra_backgrounds: Vec::new(),
+            };
+            let book = generate(&req, options, &Cancellation::default(), |_| Ok(())).unwrap();
+            let mut buf = Vec::new();
+            book.write_plotter_json(&mut buf, &Cancellation::default())
+                .unwrap();
+            let parsed: Value = serde_json::from_slice(&buf).unwrap();
+            parsed["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|page| {
+                    page["blocks"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .flat_map(|blk| blk["strokes"].as_array().unwrap().iter())
+                        .filter(|s| s["kind"] != "extra")
+                        .map(|s| {
+                            s["pts"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                                .collect::<Vec<_>>()
+                        })
+                        .filter(|pts| pts.len() >= 2)
+                        .collect()
+                })
+                .collect()
+        };
+
+    type StrokeBox = (f64, f64, f64, f64);
+    type StrokeEntry<'a> = (&'a [[f64; 2]], StrokeBox);
+
+    let s_box = |s: &[[f64; 2]]| -> StrokeBox {
+        let (mut l, mut t, mut r, mut b) = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for p in s {
+            l = l.min(p[0]);
+            t = t.min(p[1]);
+            r = r.max(p[0]);
+            b = b.max(p[1]);
+        }
+        (l, t, r, b)
+    };
+    let check_che_subcell = |slice: &[Vec<[f64; 2]>], allow_stub: bool| -> Option<&'static str> {
+        if !(4..=8).contains(&slice.len()) {
+            return None;
+        }
+        let entries: Vec<StrokeEntry<'_>> =
+            slice.iter().map(|s| (s.as_slice(), s_box(s))).collect();
+        let (cl, ct, cr, cb) = entries.iter().fold(
+            (
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ),
+            |a, (_, b)| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)),
+        );
+        let cw = (cr - cl).max(0.0);
+        let ch = (cb - ct).max(0.0);
+        if cw < 1.4 || ch < 1.8 || ch < 0.48 * cw {
+            return None;
+        }
+        let mut stubs = Vec::new();
+        let mut core: Vec<StrokeEntry<'_>> = Vec::with_capacity(slice.len());
+        for (pts, b) in entries {
+            if (b.2 - b.0) <= 0.14 * cw && (b.3 - b.1) <= 0.08 * ch {
+                stubs.push(b);
+            } else {
+                core.push((pts, b));
+            }
+        }
+        if (!allow_stub && !stubs.is_empty()) || stubs.len() > 1 || !(4..=7).contains(&core.len()) {
+            return None;
+        }
+        if let Some(sb) = stubs.first() {
+            let near = core.iter().any(|(_, cb_box)| {
+                sb.0 <= cb_box.2 + 0.10 * cw
+                    && sb.2 >= cb_box.0 - 0.10 * cw
+                    && sb.1 <= cb_box.3 + 0.10 * ch
+                    && sb.3 >= cb_box.1 - 0.10 * ch
+            });
+            if !near {
+                return None;
+            }
+        }
+        let is_intact_ub = |(pts, b): StrokeEntry<'_>| {
+            let (p0, p1) = (pts[0], *pts.last().unwrap());
+            b.0 <= cl + 0.24 * cw
+                && b.2 >= cl + 0.70 * cw
+                && (b.2 - b.0) >= 0.55 * cw
+                && b.1 <= ct + 0.26 * ch
+                && b.3 <= ct + 0.30 * ch
+                && (b.3 - b.1) <= 0.16 * ch
+                && p1[0] >= p0[0] + 0.48 * cw
+        };
+        let is_ub_l = |(pts, b): StrokeEntry<'_>| {
+            let (p0, p1) = (pts[0], *pts.last().unwrap());
+            b.0 <= cl + 0.20 * cw
+                && (cl + 0.28 * cw..=cl + 0.52 * cw).contains(&b.2)
+                && (b.2 - b.0) >= 0.18 * cw
+                && (b.3 - b.1) <= 0.10 * ch
+                && b.1 <= ct + 0.26 * ch
+                && b.3 <= ct + 0.30 * ch
+                && p1[0] >= p0[0] + 0.14 * cw
+        };
+        let (mut idx, ub_top, ub_bot) = if is_intact_ub(core[0]) {
+            let b = core[0].1;
+            (1usize, b.1, b.3)
+        } else if core.len() >= 2 && is_ub_l(core[0]) {
+            let ul = core[0].1;
+            let (rp, ur) = core[1];
+            let (rp0, rp1) = (rp[0], *rp.last().unwrap());
+            let ul_cy = 0.5 * (ul.1 + ul.3);
+            let ur_cy = 0.5 * (ur.1 + ur.3);
+            if !((ul.2 + 0.01 * cw..=ul.2 + 0.18 * cw).contains(&ur.0)
+                && ur.2 >= cl + 0.78 * cw
+                && (ur.2 - ur.0) >= 0.34 * cw
+                && (ur.3 - ur.1) <= 0.11 * ch
+                && ur.1 <= ct + 0.24 * ch
+                && ur.3 <= ct + 0.28 * ch
+                && (ur_cy - ul_cy).abs() <= 0.09 * ch
+                && rp1[0] >= rp0[0] + 0.30 * cw
+                && (ur.2 - ul.0) >= 0.72 * cw)
+            {
+                return None;
+            }
+            (2usize, ul.1.min(ur.1), ul.3.max(ur.3))
+        } else {
+            return None;
+        };
+        if idx >= core.len() {
+            return None;
+        }
+        // Optional severed `pz_top`.
+        let has_pz_top = {
+            let (tp, tb) = core[idx];
+            let (tp0, tp1) = (tp[0], *tp.last().unwrap());
+            let cx = 0.5 * (tb.0 + tb.2);
+            tb.1 <= ct + 0.04 * ch
+                && (ub_top - 0.04 * ch..=ub_bot + 0.04 * ch).contains(&tb.3)
+                && (0.08 * ch..=0.22 * ch).contains(&(tb.3 - tb.1))
+                && (tb.2 - tb.0) <= 0.14 * cw
+                && (cl + 0.30 * cw..=cl + 0.56 * cw).contains(&cx)
+                && tp1[1] >= tp0[1] + 0.07 * ch
+        };
+        if has_pz_top {
+            idx += 1;
+        }
+        if idx >= core.len() {
+            return None;
+        }
+        let max_pz_top = if has_pz_top {
+            ub_bot + 0.08 * ch
+        } else {
+            ct + 0.18 * ch
+        };
+        let pz_bot = {
+            let (pp, pb) = core[idx];
+            let (pp0, pp1) = (pp[0], *pp.last().unwrap());
+            let is_pz1 = pb.1 <= max_pz_top
+                && (ct + 0.40 * ch..=ct + 0.60 * ch).contains(&pb.3)
+                && (cl + 0.10 * cw..=cl + 0.34 * cw).contains(&pb.0)
+                && pb.2 >= cl + 0.70 * cw
+                && (pb.2 - pb.0) >= 0.50 * cw
+                && (pb.3 - pb.1) >= if has_pz_top { 0.26 * ch } else { 0.32 * ch }
+                && pp0[0] >= pb.0 + 0.07 * cw
+                && pp0[1] <= pb.1 + 0.08 * ch
+                && pp1[0] >= pb.2 - 0.12 * cw
+                && pp1[1] >= pp0[1] + 0.20 * ch;
+            if is_pz1 {
+                idx += 1;
+                pb.3
+            } else if idx + 1 < core.len() {
+                let pie_ok = pb.1 <= max_pz_top
+                    && (ct + 0.38 * ch..=ct + 0.65 * ch).contains(&pb.3)
+                    && (cl + 0.08 * cw..=cl + 0.32 * cw).contains(&pb.0)
+                    && pb.2 <= cl + 0.66 * cw
+                    && (0.08 * cw..=0.52 * cw).contains(&(pb.2 - pb.0))
+                    && (pb.3 - pb.1) >= if has_pz_top { 0.22 * ch } else { 0.30 * ch }
+                    && pp0[0] >= pp1[0] + 0.08 * cw
+                    && pp1[1] >= pp0[1] + if has_pz_top { 0.20 * ch } else { 0.28 * ch };
+                let (bp, bb) = core[idx + 1];
+                let (bp0, bp1) = (bp[0], *bp.last().unwrap());
+                let bar_ok = (pb.0 - 0.06 * cw..=pb.0 + 0.16 * cw).contains(&bb.0)
+                    && bb.2 >= cl + 0.72 * cw
+                    && (bb.2 - bb.0) >= 0.46 * cw
+                    && (bb.3 - bb.1) <= 0.16 * ch
+                    && (pb.3 - 0.15 * ch..=pb.3 + 0.04 * ch).contains(&bb.1)
+                    && (pb.3 - 0.08 * ch..=pb.3 + 0.08 * ch).contains(&bb.3)
+                    && (bp1[0] - bp0[0]).abs() >= 0.42 * cw;
+                if !pie_ok || !bar_ok {
+                    return None;
+                }
+                idx += 2;
+                pb.3.max(bb.3)
+            } else {
+                return None;
+            }
+        };
+        let rest = &core[idx..];
+        if !(2..=3).contains(&rest.len()) {
+            return None;
+        }
+        let check_stem = |items: &[StrokeEntry<'_>]| -> Option<(f64, f64, f64)> {
+            match items.len() {
+                1 => {
+                    let (sp, sb) = items[0];
+                    let (sp0, sp1) = (sp[0], *sp.last().unwrap());
+                    let cx = 0.5 * (sb.0 + sb.2);
+                    ((sb.2 - sb.0) <= 0.28 * cw
+                        && (cl + 0.34 * cw..=cl + 0.72 * cw).contains(&cx)
+                        && (ub_top + 0.02 * ch..=pz_bot - 0.06 * ch).contains(&sb.1)
+                        && sb.3 >= cb - 0.06 * ch
+                        && (sb.3 - sb.1) >= 0.60 * ch
+                        && sp1[1] >= sp0[1] + 0.54 * ch)
+                        .then_some((sb.0, sb.2, sb.3))
+                }
+                2 => {
+                    let (up, ub) = items[0];
+                    let (up0, up1) = (up[0], *up.last().unwrap());
+                    let (lp, lb) = items[1];
+                    let (lp0, lp1) = (lp[0], *lp.last().unwrap());
+                    let ucx = 0.5 * (ub.0 + ub.2);
+                    let lcx = 0.5 * (lb.0 + lb.2);
+                    ((ub.2 - ub.0) <= 0.30 * cw
+                        && (cl + 0.36 * cw..=cl + 0.72 * cw).contains(&ucx)
+                        && (ub_top + 0.02 * ch..=pz_bot - 0.06 * ch).contains(&ub.1)
+                        && (ct + 0.62 * ch..=ct + 0.86 * ch).contains(&ub.3)
+                        && (ub.3 - ub.1) >= 0.28 * ch
+                        && up1[1] >= up0[1] + 0.24 * ch
+                        && (lb.2 - lb.0) <= 0.24 * cw
+                        && (lcx - ucx).abs() <= 0.12 * cw
+                        && (ub.3..=ub.3 + 0.14 * ch).contains(&lb.1)
+                        && lb.3 >= cb - 0.06 * ch
+                        && (lb.3 - lb.1) >= 0.10 * ch
+                        && lp1[1] >= lp0[1] + 0.08 * ch)
+                        .then_some((ub.0.min(lb.0), ub.2.max(lb.2), ub.3.max(lb.3)))
+                }
+                _ => None,
+            }
+        };
+        let check_cross =
+            |items: &[StrokeEntry<'_>], st_l: f64, st_r: f64, st_b: f64| -> Option<(f64, bool)> {
+                match items.len() {
+                    1 => {
+                        let (cp, cbx) = items[0];
+                        let (cp0, cp1) = (cp[0], *cp.last().unwrap());
+                        if !(cbx.0 <= cl + 0.14 * cw
+                            && cbx.2 >= cl + 0.80 * cw
+                            && (cbx.2 - cbx.0) >= 0.74 * cw
+                            && cbx.1 >= pz_bot + 0.04 * ch
+                            && cbx.3 <= st_b - 0.03 * ch
+                            && (cbx.3 - cbx.1) <= 0.28 * ch
+                            && (cp1[0] - cp0[0]).abs() >= 0.66 * cw)
+                        {
+                            return None;
+                        }
+                        let (yl, yr) = if cp1[0] >= cp0[0] {
+                            (cp0[1], cp1[1])
+                        } else {
+                            (cp1[1], cp0[1])
+                        };
+                        Some(((yl - yr) / (cbx.2 - cbx.0).max(1e-6), false))
+                    }
+                    2 => {
+                        let (p0, b0) = items[0];
+                        let (p1, b1) = items[1];
+                        if !(b0.0 <= cl + 0.10 * cw
+                            && (st_l - 0.08 * cw..=st_r + 0.06 * cw).contains(&b0.2)
+                            && (st_l - 0.02 * cw..=st_r + 0.16 * cw).contains(&b1.0)
+                            && b1.2 >= cl + 0.84 * cw
+                            && (b1.2 - b0.0) >= 0.82 * cw
+                            && b0.1 >= pz_bot + 0.06 * ch
+                            && b1.1 >= pz_bot + 0.04 * ch
+                            && b0.3 <= st_b - 0.04 * ch
+                            && b1.3 <= st_b - 0.08 * ch
+                            && (b0.3 - b0.1) <= 0.16 * ch
+                            && (b1.3 - b1.1) <= 0.16 * ch
+                            && b0.1 >= b1.1 + 0.03 * ch)
+                        {
+                            return None;
+                        }
+                        let yl = if p0.last().unwrap()[0] >= p0[0][0] {
+                            p0[0][1]
+                        } else {
+                            p0.last().unwrap()[1]
+                        };
+                        let yr = if p1.last().unwrap()[0] >= p1[0][0] {
+                            p1.last().unwrap()[1]
+                        } else {
+                            p1[0][1]
+                        };
+                        Some(((yl - yr) / (b1.2 - b0.0).max(1e-6), true))
+                    }
+                    _ => None,
+                }
+            };
+
+        // Branch B (`che_radical`): `stem_seq -> cross_seq`.
+        for stem_len in 1..rest.len() {
+            if let Some((sl, sr, sb)) = check_stem(&rest[..stem_len])
+                && let Some((slope, split_ti)) = check_cross(&rest[stem_len..], sl, sr, sb)
+                && (split_ti
+                    || (ch >= 1.58 * cw && slope >= 0.12)
+                    || (ch >= 1.28 * cw && slope >= 0.20))
+            {
+                return Some("che_radical");
+            }
+        }
+        // Branch A (`che_full`): `cross_seq -> stem_seq`.
+        for cross_len in 1..rest.len() {
+            if let Some((sl, sr, sb)) = check_stem(&rest[cross_len..])
+                && let Some((slope, split_ti)) = check_cross(&rest[..cross_len], sl, sr, sb)
+                && !split_ti
+                && !(ch >= 1.58 * cw && slope >= 0.12)
+                && !(ch >= 1.28 * cw && slope >= 0.20)
+            {
+                return Some("che_full");
+            }
+        }
+        None
+    };
+
+    let targets: Vec<char> =
+        "车轨转轮轻较软输载轴辅辈辉库军连辆辑辖轰暂斩东乐练牛生午年丰王土士干于开井羊美半平手毛失矢朱未末本木禾中申由甲田虫母舟特物牧衣表长马书专传云去至室牙"
+            .chars()
+            .collect();
+    let batch_text = targets
+        .iter()
+        .map(char::to_string)
+        .collect::<Vec<_>>()
+        .join("\n---\n");
+
+    let p64 = run_pages(batch_text.clone(), 64.0, 7, false);
+    let by64 = |c: char| &p64[targets.iter().position(|&x| x == c).unwrap()];
+    for (c, range, allow_stub, expected) in [
+        ('车', 0..6, false, "che_full"),
+        ('转', 0..4, false, "che_radical"),
+        ('轮', 0..5, false, "che_radical"),
+        ('轻', 0..5, false, "che_radical"),
+        ('轴', 0..4, false, "che_radical"),
+        ('辅', 0..6, false, "che_radical"),
+        ('军', 3..9, false, "che_full"),
+        ('辆', 0..5, false, "che_radical"),
+        ('辑', 0..5, false, "che_radical"),
+    ] {
+        assert_eq!(
+            check_che_subcell(&by64(c)[range.clone()], allow_stub),
+            Some(expected),
+            "{c} (64px) {range:?}"
+        );
+    }
+
+    let p80 = run_pages(batch_text.clone(), 80.0, 7, false);
+    let by80 = |c: char| &p80[targets.iter().position(|&x| x == c).unwrap()];
+    for (c, range, allow_stub, expected) in [
+        ('轮', 0..7, true, "che_radical"),
+        ('轻', 0..6, false, "che_radical"),
+        ('较', 0..7, false, "che_radical"),
+        ('软', 0..6, false, "che_radical"),
+        ('轴', 0..6, false, "che_radical"),
+        ('辅', 0..7, false, "che_radical"),
+        ('库', 3..8, false, "che_full"),
+        ('暂', 0..6, false, "che_radical"),
+    ] {
+        assert_eq!(
+            check_che_subcell(&by80(c)[range.clone()], allow_stub),
+            Some(expected),
+            "{c} (80px) {range:?}"
+        );
+    }
+
+    let p64m = run_pages(batch_text.clone(), 64.0, 7, true);
+    let by64m = |c: char| &p64m[targets.iter().position(|&x| x == c).unwrap()];
+    for (c, range, allow_stub, expected) in [
+        ('轮', 0..5, false, "che_radical"),
+        ('轻', 0..4, false, "che_radical"),
+        ('软', 0..4, false, "che_radical"),
+        ('辉', 8..13, false, "che_full"),
+        ('库', 3..9, false, "che_full"),
+        ('斩', 0..6, false, "che_radical"),
+    ] {
+        assert_eq!(
+            check_che_subcell(&by64m(c)[range.clone()], allow_stub),
+            Some(expected),
+            "{c} (64px, m14) {range:?}"
+        );
+    }
+
+    let p80m = run_pages(batch_text, 80.0, 7, true);
+    let by80m = |c: char| &p80m[targets.iter().position(|&x| x == c).unwrap()];
+    for (c, range, allow_stub, expected) in [
+        ('转', 0..5, false, "che_radical"),
+        ('轮', 0..6, false, "che_radical"),
+        ('轻', 0..6, true, "che_radical"),
+        ('较', 0..6, false, "che_radical"),
+        ('软', 0..5, false, "che_radical"),
+        ('轴', 0..7, false, "che_radical"),
+        ('库', 3..8, false, "che_full"),
+        ('暂', 0..7, false, "che_radical"),
+    ] {
+        assert_eq!(
+            check_che_subcell(&by80m(c)[range.clone()], allow_stub),
+            Some(expected),
+            "{c} (80px, m14) {range:?}"
+        );
+    }
+
+    let negs: Vec<char> =
+        "东乐练牛生午年丰王土士干于开井羊美半平手毛失矢朱未末本木禾中申由甲田虫母舟特物牧衣表长马书专传云去至室牙"
+            .chars()
+            .collect();
+    for (label, pages) in [
+        ("64px", &p64),
+        ("80px", &p80),
+        ("64px, m14", &p64m),
+        ("80px, m14", &p80m),
+    ] {
+        for neg in &negs {
+            let st = &pages[targets.iter().position(|x| x == neg).unwrap()];
+            for win_len in 4..=8 {
+                for w in st.windows(win_len) {
+                    assert!(
+                        check_che_subcell(w, true).is_none(),
+                        "{neg} ({label}) negative window(len={win_len}) matched Rule 0a-15"
+                    );
+                }
+            }
+        }
+    }
+}

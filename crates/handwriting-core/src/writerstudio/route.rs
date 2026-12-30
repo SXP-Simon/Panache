@@ -3770,6 +3770,416 @@ fn emit_cell_recursive(
                     }
                 }
             }
+
+            // 0a-15. `车` (`che_full`: `上横 -> 撇折 -> 下长横 -> 中竖`) and `车字旁`
+            // (`che_radical`: `上横 -> 撇折 -> 中竖 -> 提`).
+            // Supports 1–2 piece upper horizontal bars, optional severed `撇折` upper tip, intact `ㄥ`
+            // or 2-piece `撇 + 中横`, 1–2 piece central vertical stem, 1–2 piece lower cross/`提`,
+            // and 1 adjacent micro-stub placed via `insert_stub_after_nearest_core`. Strictly
+            // bypassed for `Kind::Native` via `all_centerline`, never mutates immutable `strokes`.
+            if (4..=8).contains(&cell.len()) && ch >= 0.48 * cw {
+                let mut stub_ids = Vec::new();
+                let mut core_ids = Vec::new();
+                for (i, b) in cell.iter().enumerate() {
+                    if b.w() <= 0.14 * cw && b.h() <= 0.08 * ch {
+                        stub_ids.push(i);
+                    } else {
+                        core_ids.push(i);
+                    }
+                }
+                let stub_ok = stub_ids.is_empty()
+                    || (stub_ids.len() == 1 && {
+                        let sb = &cell[stub_ids[0]];
+                        core_ids.iter().any(|&ci| {
+                            let cb = &cell[ci];
+                            sb.left <= cb.right + 0.10 * cw
+                                && sb.right >= cb.left - 0.10 * cw
+                                && sb.top <= cb.bottom + 0.10 * ch
+                                && sb.bottom >= cb.top - 0.10 * ch
+                        })
+                    });
+                if stub_ok && (4..=7).contains(&core_ids.len()) {
+                    let match_che = || -> Option<Vec<usize>> {
+                        // 1a. Upper horizontal bar: 1 intact or 2 split collinear pieces.
+                        let intact_ubs: Vec<usize> = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|&i| {
+                                let b = &cell[i];
+                                let p0 = p_start(b);
+                                let p1 = p_end(b);
+                                b.left <= c_left + 0.24 * cw
+                                    && b.right >= c_left + 0.70 * cw
+                                    && b.w() >= 0.55 * cw
+                                    && b.top <= c_top + 0.26 * ch
+                                    && b.bottom <= c_top + 0.30 * ch
+                                    && b.h() <= 0.16 * ch
+                                    && p1[0] >= p0[0] + 0.48 * cw
+                            })
+                            .collect();
+                        let ub_seq = if intact_ubs.len() == 1 {
+                            vec![intact_ubs[0]]
+                        } else if intact_ubs.is_empty() {
+                            let ub_ls: Vec<usize> = core_ids
+                                .iter()
+                                .copied()
+                                .filter(|&i| {
+                                    let b = &cell[i];
+                                    let p0 = p_start(b);
+                                    let p1 = p_end(b);
+                                    b.left <= c_left + 0.20 * cw
+                                        && (c_left + 0.28 * cw..=c_left + 0.52 * cw)
+                                            .contains(&b.right)
+                                        && b.w() >= 0.18 * cw
+                                        && b.h() <= 0.10 * ch
+                                        && b.top <= c_top + 0.26 * ch
+                                        && b.bottom <= c_top + 0.30 * ch
+                                        && p1[0] >= p0[0] + 0.14 * cw
+                                })
+                                .collect();
+                            if ub_ls.len() != 1 {
+                                return None;
+                            }
+                            let ul = ub_ls[0];
+                            let ul_b = &cell[ul];
+                            let ub_rs: Vec<usize> = core_ids
+                                .iter()
+                                .copied()
+                                .filter(|&i| {
+                                    if i == ul {
+                                        return false;
+                                    }
+                                    let b = &cell[i];
+                                    let p0 = p_start(b);
+                                    let p1 = p_end(b);
+                                    (ul_b.right + 0.01 * cw..=ul_b.right + 0.18 * cw)
+                                        .contains(&b.left)
+                                        && b.right >= c_left + 0.78 * cw
+                                        && b.w() >= 0.34 * cw
+                                        && b.h() <= 0.11 * ch
+                                        && b.top <= c_top + 0.24 * ch
+                                        && b.bottom <= c_top + 0.28 * ch
+                                        && (b.cy() - ul_b.cy()).abs() <= 0.09 * ch
+                                        && p1[0] >= p0[0] + 0.30 * cw
+                                        && (b.right - ul_b.left) >= 0.72 * cw
+                                })
+                                .collect();
+                            if ub_rs.len() != 1 {
+                                return None;
+                            }
+                            vec![ul, ub_rs[0]]
+                        } else {
+                            return None;
+                        };
+                        let ub_top = ub_seq
+                            .iter()
+                            .map(|&i| cell[i].top)
+                            .fold(f64::INFINITY, f64::min);
+                        let ub_bot = ub_seq
+                            .iter()
+                            .map(|&i| cell[i].bottom)
+                            .fold(f64::NEG_INFINITY, f64::max);
+                        let mut rem: Vec<usize> = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|i| !ub_seq.contains(i))
+                            .collect();
+
+                        // 1b. Optional severed `撇折` upper tip + `撇折` body.
+                        let pz_top_cands: Vec<usize> = rem
+                            .iter()
+                            .copied()
+                            .filter(|&i| {
+                                let b = &cell[i];
+                                let p0 = p_start(b);
+                                let p1 = p_end(b);
+                                b.top <= c_top + 0.04 * ch
+                                    && (ub_top - 0.04 * ch..=ub_bot + 0.04 * ch).contains(&b.bottom)
+                                    && (0.08 * ch..=0.22 * ch).contains(&b.h())
+                                    && b.w() <= 0.14 * cw
+                                    && (c_left + 0.30 * cw..=c_left + 0.56 * cw).contains(&b.cx())
+                                    && p1[1] >= p0[1] + 0.07 * ch
+                            })
+                            .collect();
+                        if pz_top_cands.len() > 1 {
+                            return None;
+                        }
+                        let pz_top = if pz_top_cands.len() == 1 {
+                            let tid = pz_top_cands[0];
+                            rem.retain(|&i| i != tid);
+                            vec![tid]
+                        } else {
+                            Vec::new()
+                        };
+                        let has_pz_top = !pz_top.is_empty();
+                        let max_pz_top = if has_pz_top {
+                            ub_bot + 0.08 * ch
+                        } else {
+                            c_top + 0.18 * ch
+                        };
+                        let pz1_cands: Vec<usize> = rem
+                            .iter()
+                            .copied()
+                            .filter(|&i| {
+                                let b = &cell[i];
+                                let p0 = p_start(b);
+                                let p1 = p_end(b);
+                                b.top <= max_pz_top
+                                    && (c_top + 0.40 * ch..=c_top + 0.60 * ch).contains(&b.bottom)
+                                    && (c_left + 0.10 * cw..=c_left + 0.34 * cw).contains(&b.left)
+                                    && b.right >= c_left + 0.70 * cw
+                                    && b.w() >= 0.50 * cw
+                                    && b.h() >= if has_pz_top { 0.26 * ch } else { 0.32 * ch }
+                                    && p0[0] >= b.left + 0.07 * cw
+                                    && p0[1] <= b.top + 0.08 * ch
+                                    && p1[0] >= b.right - 0.12 * cw
+                                    && p1[1] >= p0[1] + 0.20 * ch
+                            })
+                            .collect();
+                        let pz_body = if pz1_cands.len() == 1 {
+                            vec![pz1_cands[0]]
+                        } else {
+                            let pie_cands: Vec<usize> = rem
+                                .iter()
+                                .copied()
+                                .filter(|&i| {
+                                    let b = &cell[i];
+                                    let p0 = p_start(b);
+                                    let p1 = p_end(b);
+                                    b.top <= max_pz_top
+                                        && (c_top + 0.38 * ch..=c_top + 0.65 * ch)
+                                            .contains(&b.bottom)
+                                        && (c_left + 0.08 * cw..=c_left + 0.32 * cw)
+                                            .contains(&b.left)
+                                        && b.right <= c_left + 0.66 * cw
+                                        && (0.08 * cw..=0.52 * cw).contains(&b.w())
+                                        && b.h() >= if has_pz_top { 0.22 * ch } else { 0.30 * ch }
+                                        && p0[0] >= p1[0] + 0.08 * cw
+                                        && p1[1]
+                                            >= p0[1]
+                                                + if has_pz_top { 0.20 * ch } else { 0.28 * ch }
+                                })
+                                .collect();
+                            if pie_cands.len() != 1 {
+                                return None;
+                            }
+                            let pi = pie_cands[0];
+                            let pb = &cell[pi];
+                            let bar_cands: Vec<usize> = rem
+                                .iter()
+                                .copied()
+                                .filter(|&i| {
+                                    if i == pi {
+                                        return false;
+                                    }
+                                    let b = &cell[i];
+                                    let p0 = p_start(b);
+                                    let p1 = p_end(b);
+                                    (pb.left - 0.06 * cw..=pb.left + 0.16 * cw).contains(&b.left)
+                                        && b.right >= c_left + 0.72 * cw
+                                        && b.w() >= 0.46 * cw
+                                        && b.h() <= 0.16 * ch
+                                        && (pb.bottom - 0.15 * ch..=pb.bottom + 0.04 * ch)
+                                            .contains(&b.top)
+                                        && (pb.bottom - 0.08 * ch..=pb.bottom + 0.08 * ch)
+                                            .contains(&b.bottom)
+                                        && (p1[0] - p0[0]).abs() >= 0.42 * cw
+                                })
+                                .collect();
+                            if bar_cands.len() != 1 {
+                                return None;
+                            }
+                            vec![pi, bar_cands[0]]
+                        };
+                        let pz_bot = pz_body
+                            .iter()
+                            .map(|&i| cell[i].bottom)
+                            .fold(f64::NEG_INFINITY, f64::max);
+                        rem.retain(|i| !pz_body.contains(i));
+                        if !(2..=3).contains(&rem.len()) {
+                            return None;
+                        }
+
+                        // 1c. Central vertical stem (1 intact or 2 split `st_u -> st_l`).
+                        let stem_intact: Vec<usize> = rem
+                            .iter()
+                            .copied()
+                            .filter(|&i| {
+                                let b = &cell[i];
+                                let p0 = p_start(b);
+                                let p1 = p_end(b);
+                                b.w() <= 0.28 * cw
+                                    && (c_left + 0.34 * cw..=c_left + 0.72 * cw).contains(&b.cx())
+                                    && (ub_top + 0.02 * ch..=pz_bot - 0.06 * ch).contains(&b.top)
+                                    && b.bottom >= c_bottom - 0.06 * ch
+                                    && b.h() >= 0.60 * ch
+                                    && p1[1] >= p0[1] + 0.54 * ch
+                            })
+                            .collect();
+                        let stem_seq = if stem_intact.len() == 1 {
+                            vec![stem_intact[0]]
+                        } else if rem.len() == 3 {
+                            let st_u_cands: Vec<usize> = rem
+                                .iter()
+                                .copied()
+                                .filter(|&i| {
+                                    let b = &cell[i];
+                                    let p0 = p_start(b);
+                                    let p1 = p_end(b);
+                                    b.w() <= 0.30 * cw
+                                        && (c_left + 0.36 * cw..=c_left + 0.72 * cw)
+                                            .contains(&b.cx())
+                                        && (ub_top + 0.02 * ch..=pz_bot - 0.06 * ch)
+                                            .contains(&b.top)
+                                        && (c_top + 0.62 * ch..=c_top + 0.86 * ch)
+                                            .contains(&b.bottom)
+                                        && b.h() >= 0.28 * ch
+                                        && p1[1] >= p0[1] + 0.24 * ch
+                                })
+                                .collect();
+                            if st_u_cands.len() != 1 {
+                                return None;
+                            }
+                            let su = st_u_cands[0];
+                            let su_b = &cell[su];
+                            let st_l_cands: Vec<usize> = rem
+                                .iter()
+                                .copied()
+                                .filter(|&i| {
+                                    if i == su {
+                                        return false;
+                                    }
+                                    let b = &cell[i];
+                                    let p0 = p_start(b);
+                                    let p1 = p_end(b);
+                                    b.w() <= 0.24 * cw
+                                        && (b.cx() - su_b.cx()).abs() <= 0.12 * cw
+                                        && (su_b.bottom..=su_b.bottom + 0.14 * ch).contains(&b.top)
+                                        && b.bottom >= c_bottom - 0.06 * ch
+                                        && b.h() >= 0.10 * ch
+                                        && p1[1] >= p0[1] + 0.08 * ch
+                                })
+                                .collect();
+                            if st_l_cands.len() != 1 {
+                                return None;
+                            }
+                            vec![su, st_l_cands[0]]
+                        } else {
+                            return None;
+                        };
+                        let cross_ids: Vec<usize> =
+                            rem.into_iter().filter(|i| !stem_seq.contains(i)).collect();
+                        let st_left = stem_seq
+                            .iter()
+                            .map(|&i| cell[i].left)
+                            .fold(f64::INFINITY, f64::min);
+                        let st_right = stem_seq
+                            .iter()
+                            .map(|&i| cell[i].right)
+                            .fold(f64::NEG_INFINITY, f64::max);
+                        let st_bot = stem_seq
+                            .iter()
+                            .map(|&i| cell[i].bottom)
+                            .fold(f64::NEG_INFINITY, f64::max);
+
+                        // Lower cross bar or upward `提` (1 intact or 2 split left/right).
+                        let (cross_seq, y_left, y_right, x_span) = match cross_ids.len() {
+                            1 => {
+                                let ci = cross_ids[0];
+                                let cbx = &cell[ci];
+                                let cp0 = p_start(cbx);
+                                let cp1 = p_end(cbx);
+                                if !(cbx.left <= c_left + 0.14 * cw
+                                    && cbx.right >= c_left + 0.80 * cw
+                                    && cbx.w() >= 0.74 * cw
+                                    && cbx.top >= pz_bot + 0.04 * ch
+                                    && cbx.bottom <= st_bot - 0.03 * ch
+                                    && cbx.h() <= 0.28 * ch
+                                    && (cp1[0] - cp0[0]).abs() >= 0.66 * cw)
+                                {
+                                    return None;
+                                }
+                                let (yl, yr) = if cp1[0] >= cp0[0] {
+                                    (cp0[1], cp1[1])
+                                } else {
+                                    (cp1[1], cp0[1])
+                                };
+                                (vec![ci], yl, yr, cbx.w().max(1e-6))
+                            }
+                            2 => {
+                                let (c0, c1) = if cell[cross_ids[0]].left <= cell[cross_ids[1]].left
+                                {
+                                    (cross_ids[0], cross_ids[1])
+                                } else {
+                                    (cross_ids[1], cross_ids[0])
+                                };
+                                let b0 = &cell[c0];
+                                let b1 = &cell[c1];
+                                if !(b0.left <= c_left + 0.10 * cw
+                                    && (st_left - 0.08 * cw..=st_right + 0.06 * cw)
+                                        .contains(&b0.right)
+                                    && (st_left - 0.02 * cw..=st_right + 0.16 * cw)
+                                        .contains(&b1.left)
+                                    && b1.right >= c_left + 0.84 * cw
+                                    && (b1.right - b0.left) >= 0.82 * cw
+                                    && b0.top >= pz_bot + 0.06 * ch
+                                    && b1.top >= pz_bot + 0.04 * ch
+                                    && b0.bottom <= st_bot - 0.04 * ch
+                                    && b1.bottom <= st_bot - 0.08 * ch
+                                    && b0.h() <= 0.16 * ch
+                                    && b1.h() <= 0.16 * ch
+                                    && b0.top >= b1.top + 0.03 * ch)
+                                {
+                                    return None;
+                                }
+                                let b0p0 = p_start(b0);
+                                let b0p1 = p_end(b0);
+                                let b1p0 = p_start(b1);
+                                let b1p1 = p_end(b1);
+                                let yl = if b0p1[0] >= b0p0[0] { b0p0[1] } else { b0p1[1] };
+                                let yr = if b1p1[0] >= b1p0[0] { b1p1[1] } else { b1p0[1] };
+                                (vec![c0, c1], yl, yr, (b1.right - b0.left).max(1e-6))
+                            }
+                            _ => return None,
+                        };
+
+                        // 1d. Branch A (`che_full`) vs Branch B (`che_radical`).
+                        let up_slope = (y_left - y_right) / x_span;
+                        let is_ti_radical = cross_seq.len() == 2
+                            || (ch >= 1.58 * cw && up_slope >= 0.12)
+                            || (ch >= 1.28 * cw && up_slope >= 0.20);
+                        let mut seq = Vec::with_capacity(core_ids.len());
+                        seq.extend(ub_seq);
+                        seq.extend(pz_top);
+                        seq.extend(pz_body);
+                        if is_ti_radical {
+                            seq.extend(stem_seq);
+                            seq.extend(cross_seq);
+                        } else {
+                            seq.extend(cross_seq);
+                            seq.extend(stem_seq);
+                        }
+                        Some(seq)
+                    };
+
+                    if let Some(mut seq) = match_che() {
+                        if let Some(&st_id) = stub_ids.first() {
+                            insert_stub_after_nearest_core(&cell, &mut seq, st_id);
+                        }
+                        let mut slots: Vec<Option<BatchBox>> = cell.into_iter().map(Some).collect();
+                        let batches: Vec<BatchBox> =
+                            seq.into_iter().map(|i| slots[i].take().unwrap()).collect();
+                        let refs: Vec<&[BatchBox]> =
+                            batches.iter().map(std::slice::from_ref).collect();
+                        mark_canonical(&refs, strokes, cell_canonical);
+                        for batch in batches {
+                            *cursor = *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+                            order.extend(batch.indices);
+                        }
+                        return;
+                    }
+                }
+            }
         }
     }
 
@@ -13381,6 +13791,216 @@ mod tests {
         assert!(
             !fired_0a14,
             "distant stub must fail proximity guard and bypass Rule 0a-14"
+        );
+    }
+
+    #[test]
+    fn rule_0a15_che_and_cart_radical_order_and_guards() {
+        let cancel = Cancellation::default();
+        let mk = |pts: Vec<Point>| Stroke {
+            pts,
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+            is_dot_dab: false,
+        };
+        let run = |strokes: Vec<Stroke>| {
+            let mut p = Project {
+                width_mm: 60.0,
+                height_mm: 60.0,
+                strokes,
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            p.arrange(&cancel).unwrap();
+            p.strokes
+        };
+        let pt_full = |x: f64, yd: f64| [10.0 + x * 8.0, 50.0 - yd * 10.0];
+        let pt_rad = |x: f64, yd: f64| [10.0 + x * 4.5, 50.0 - yd * 10.0];
+        let min_yd = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 50.0 - p[1])
+                .fold(f64::INFINITY, f64::min)
+        };
+        let max_yd = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 50.0 - p[1])
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        let min_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+        let max_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+        let assert_same_as_native = |base: Vec<Stroke>, msg: &str| {
+            let c_out = run(base.clone());
+            let mut n_in = base;
+            for s in &mut n_in {
+                s.kind = Kind::Native;
+            }
+            let n_out = run(n_in);
+            let c_pts: Vec<&[Point]> = c_out.iter().map(|s| s.pts.as_slice()).collect();
+            let n_pts: Vec<&[Point]> = n_out.iter().map(|s| s.pts.as_slice()).collect();
+            assert_eq!(c_pts, n_pts, "{msg}");
+        };
+
+        // 1. Standalone `车` (`che_full`) with severed `pz_top` + `Kind::Native` bypass.
+        let che_full = vec![
+            mk(vec![pt_full(0.42, 0.00), pt_full(0.40, 0.14)]), // pz_top
+            mk(vec![pt_full(0.08, 0.19), pt_full(0.86, 0.17)]), // ub
+            mk(vec![pt_full(0.36, 0.24), pt_full(0.20, 0.50)]), // pz_pie
+            mk(vec![pt_full(0.26, 0.48), pt_full(0.84, 0.48)]), // pz_bar
+            mk(vec![pt_full(0.50, 0.30), pt_full(0.50, 1.00)]), // stem
+            mk(vec![pt_full(0.00, 0.72), pt_full(1.00, 0.70)]), // cross
+        ];
+        let c1 = run(che_full.clone());
+        assert_eq!(c1.len(), 6);
+        assert_eq!(c1[0].pts, che_full[1].pts, "che_full ub first");
+        assert_eq!(c1[1].pts, che_full[0].pts, "che_full pz_top second");
+        assert_eq!(c1[2].pts, che_full[2].pts, "che_full pz_pie third");
+        assert_eq!(c1[3].pts, che_full[3].pts, "che_full pz_bar fourth");
+        assert_eq!(c1[4].pts, che_full[5].pts, "che_full cross fifth");
+        assert_eq!(c1[5].pts, che_full[4].pts, "che_full stem sixth");
+
+        let mut n_in = che_full;
+        for s in &mut n_in {
+            s.kind = Kind::Native;
+        }
+        let n_out = run(n_in);
+        assert!(min_yd(&n_out[0]) <= 0.2, "Kind::Native keeps pz_top first");
+        let c_pts: Vec<&[Point]> = c1.iter().map(|s| s.pts.as_slice()).collect();
+        let n_pts: Vec<&[Point]> = n_out.iter().map(|s| s.pts.as_slice()).collect();
+        assert_ne!(
+            c_pts, n_pts,
+            "Centerline che_full differs from Kind::Native"
+        );
+
+        // 2. Split-`上横` `车` + adjacent micro-stub near `pz1.end` (exact stub slot check).
+        let ub_l = mk(vec![pt_full(0.06, 0.18), pt_full(0.38, 0.18)]);
+        let ub_r = mk(vec![pt_full(0.46, 0.16), pt_full(0.86, 0.16)]);
+        let pz1 = mk(vec![
+            pt_full(0.36, 0.00),
+            pt_full(0.20, 0.48),
+            pt_full(0.82, 0.48),
+        ]);
+        let stub = mk(vec![pt_full(0.88, 0.47), pt_full(0.94, 0.50)]);
+        let cross = mk(vec![pt_full(0.00, 0.72), pt_full(1.00, 0.70)]);
+        let stem = mk(vec![pt_full(0.50, 0.30), pt_full(0.50, 1.00)]);
+        let c2 = run(vec![
+            pz1.clone(),
+            stub.clone(),
+            stem.clone(),
+            ub_r.clone(),
+            cross.clone(),
+            ub_l.clone(),
+        ]);
+        assert_eq!(c2.len(), 6);
+        assert_eq!(c2[0].pts, ub_l.pts, "split ub_l first");
+        assert_eq!(c2[1].pts, ub_r.pts, "split ub_r second");
+        assert_eq!(c2[2].pts, pz1.pts, "pz1 third");
+        assert_eq!(c2[3].pts, stub.pts, "adjacent stub right after pz1");
+        assert_eq!(c2[4].pts, cross.pts, "cross fifth");
+        assert_eq!(c2[5].pts, stem.pts, "stem sixth");
+
+        // 3. Left-radical `车字旁` (`che_radical`) with reversed R->L `提` and split `竖`.
+        let r_ub = mk(vec![pt_rad(0.06, 0.18), pt_rad(0.96, 0.16)]);
+        let r_pz1 = mk(vec![
+            pt_rad(0.42, 0.00),
+            pt_rad(0.20, 0.50),
+            pt_rad(0.88, 0.50),
+        ]);
+        let r_stu = mk(vec![pt_rad(0.54, 0.32), pt_rad(0.54, 0.68)]);
+        let r_stl = mk(vec![pt_rad(0.54, 0.76), pt_rad(0.54, 1.00)]);
+        let r_ti = mk(vec![pt_rad(0.98, 0.64), pt_rad(0.00, 0.79)]);
+        let c3 = run(vec![
+            r_pz1.clone(),
+            r_ub.clone(),
+            r_stu.clone(),
+            r_ti.clone(),
+            r_stl.clone(),
+        ]);
+        assert_eq!(c3.len(), 5);
+        assert_eq!(c3[0].pts, r_ub.pts, "rad ub first");
+        assert_eq!(c3[1].pts, r_pz1.pts, "rad pz1 second");
+        assert_eq!(c3[2].pts, r_stu.pts, "rad st_u third");
+        assert_eq!(c3[3].pts, r_stl.pts, "rad st_l fourth");
+        assert_eq!(c3[4].pts, r_ti.pts, "rad reversed ti fifth");
+
+        // 4. Left-radical `车字旁` with 2-piece split `提`.
+        let s_ub = mk(vec![pt_rad(0.06, 0.18), pt_rad(0.96, 0.16)]);
+        let s_pie = mk(vec![pt_rad(0.48, 0.00), pt_rad(0.18, 0.50)]);
+        let s_bar = mk(vec![pt_rad(0.30, 0.49), pt_rad(0.88, 0.49)]);
+        let s_stem = mk(vec![pt_rad(0.54, 0.30), pt_rad(0.54, 1.00)]);
+        let s_til = mk(vec![pt_rad(0.00, 0.80), pt_rad(0.48, 0.74)]);
+        let s_tir = mk(vec![pt_rad(0.62, 0.70), pt_rad(1.00, 0.65)]);
+        let c4 = run(vec![
+            s_pie.clone(),
+            s_bar.clone(),
+            s_ub.clone(),
+            s_tir.clone(),
+            s_til.clone(),
+            s_stem.clone(),
+        ]);
+        assert_eq!(c4.len(), 6);
+        assert_eq!(c4[0].pts, s_ub.pts, "2-ti ub first");
+        assert_eq!(c4[1].pts, s_pie.pts, "2-ti pz_pie second");
+        assert_eq!(c4[2].pts, s_bar.pts, "2-ti pz_bar third");
+        assert_eq!(c4[3].pts, s_stem.pts, "2-ti stem fourth");
+        assert_eq!(c4[4].pts, s_til.pts, "2-ti ti_l fifth");
+        assert_eq!(c4[5].pts, s_tir.pts, "2-ti ti_r sixth");
+
+        // 5. Negative guards: `东`-like, `丰`/`王`-like, and distant upper-right stub.
+        assert_same_as_native(
+            vec![
+                mk(vec![pt_full(0.10, 0.18), pt_full(0.86, 0.16)]),
+                mk(vec![
+                    pt_full(0.46, 0.00),
+                    pt_full(0.18, 0.50),
+                    pt_full(0.82, 0.48),
+                ]),
+                mk(vec![
+                    pt_full(0.52, 0.28),
+                    pt_full(0.52, 0.96),
+                    pt_full(0.40, 0.88),
+                ]),
+                mk(vec![pt_full(0.28, 0.68), pt_full(0.08, 0.90)]),
+                mk(vec![pt_full(0.72, 0.68), pt_full(0.94, 0.90)]),
+            ],
+            "东-like glyph must bypass Rule 0a-15",
+        );
+        assert_same_as_native(
+            vec![
+                mk(vec![pt_full(0.14, 0.16), pt_full(0.86, 0.14)]),
+                mk(vec![pt_full(0.18, 0.44), pt_full(0.82, 0.42)]),
+                mk(vec![pt_full(0.04, 0.74), pt_full(0.96, 0.72)]),
+                mk(vec![pt_full(0.50, 0.02), pt_full(0.50, 1.00)]),
+            ],
+            "丰/王-like glyph must bypass Rule 0a-15",
+        );
+        let far_out = run(vec![
+            mk(vec![
+                pt_full(0.36, 0.00),
+                pt_full(0.20, 0.48),
+                pt_full(0.82, 0.48),
+            ]), // pz1 (higher than ub)
+            mk(vec![pt_full(0.06, 0.18), pt_full(0.86, 0.16)]), // ub
+            mk(vec![pt_full(0.00, 0.72), pt_full(1.00, 0.70)]), // cross
+            mk(vec![pt_full(0.50, 0.30), pt_full(0.50, 1.00)]), // stem
+            mk(vec![pt_full(0.94, 0.00), pt_full(1.00, 0.03)]), // distant upper-right stub
+        ]);
+        let far_core: Vec<&Stroke> = far_out
+            .iter()
+            .filter(|s| max_x(s) - min_x(s) > 0.8 || max_yd(s) - min_yd(s) > 0.8)
+            .collect();
+        assert_eq!(far_core.len(), 4);
+        let fired_0a15 = min_yd(far_core[0]) >= 1.2
+            && max_yd(far_core[0]) <= 2.4
+            && min_yd(far_core[1]) <= 0.2
+            && min_yd(far_core[2]) >= 6.4
+            && max_yd(far_core[3]) >= 9.6;
+        assert!(
+            !fired_0a15,
+            "distant stub must fail proximity guard and bypass Rule 0a-15"
         );
     }
 }
