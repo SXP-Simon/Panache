@@ -35,7 +35,8 @@ impl Glyphs<'_> {
             return Self::adjust_strokes(g, offset);
         }
         let gain = f64::from(strength) / 100. * ((f64::from(h) - 10.) / 12.).min(1.);
-        let shape_gain = gain * 1.55;
+        let geometry_gain = gain * 1.5;
+        let shape_gain = geometry_gain * 1.55;
         let bits = mix(slot ^ mix(self.pen.seed ^ u64::from(c)));
         let proportions = mix(bits ^ 0x6d2b_79f5_1f83_4a9c);
         let width_squeeze = f64::from((proportions >> 8) as u8) / 255.;
@@ -99,8 +100,8 @@ impl Glyphs<'_> {
                     let flank = if looped { 0.12 } else { 0.072 };
                     // Contract within the original mask rather than expanding past its
                     // edges. The bottom anchor keeps every variant on the same baseline.
-                    let squeeze_x = u * (1. + gain * 0.36 * width_squeeze);
-                    let squeeze_y = v + gain * 0.24 * height_squeeze * (v - 1.);
+                    let squeeze_x = u * (1. + geometry_gain * 0.36 * width_squeeze);
+                    let squeeze_y = v + geometry_gain * 0.24 * height_squeeze * (v - 1.);
                     let mut sx = squeeze_x
                         + shape_gain
                             * (shift
