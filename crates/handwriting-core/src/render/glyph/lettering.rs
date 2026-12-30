@@ -102,7 +102,12 @@ impl Glyphs<'_> {
                     // edges. The bottom anchor keeps every variant on the same baseline.
                     let squeeze_x = u * (1. + geometry_gain * 0.36 * width_squeeze);
                     let squeeze_y = v + geometry_gain * 0.24 * height_squeeze * (v - 1.);
+                    let margin_x = (shape_gain
+                        * ((1. - narrow) * shift.abs() + flank * (shoulder * v).abs())
+                        - geometry_gain * 0.36 * width_squeeze)
+                        .max(0.);
                     let mut sx = squeeze_x
+                        + u * margin_x
                         + shape_gain
                             * (shift
                                 + narrow * shift.abs() * u
@@ -116,7 +121,12 @@ impl Glyphs<'_> {
                                     * (foot * u + foot.abs() * v)
                                 + (if round { 0.08 } else { 0. }) * u * middle * lean);
                     if stem {
-                        sx = squeeze_x + shape_gain * (shift + 0.45 * shift.abs() * u);
+                        let stem_margin_x = (shape_gain * 0.55 * shift.abs()
+                            - geometry_gain * 0.36 * width_squeeze)
+                            .max(0.);
+                        sx = squeeze_x
+                            + u * stem_margin_x
+                            + shape_gain * (shift + 0.45 * shift.abs() * u);
                         sy = squeeze_y + shape_gain * 0.055 * tilt * middle;
                     }
                     let a = f64::from(sample_coverage(

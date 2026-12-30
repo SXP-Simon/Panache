@@ -463,6 +463,15 @@ impl<'a> Glyphs<'a> {
         self.node_position = 0;
     }
 
+    pub(super) fn flow_state(&self) -> (flow::Sequence, usize) {
+        (self.node_letters.clone(), self.node_position)
+    }
+
+    pub(super) fn restore_flow_state(&mut self, (letters, position): (flow::Sequence, usize)) {
+        self.node_letters = letters;
+        self.node_position = position;
+    }
+
     pub fn unit(&mut self, nodes: &[Node], size: f32, index: usize) -> Result<Glyph> {
         // Right alignment and hanging indents measure the unadjusted unit.
         let (glyph, _) = self.layout_unit(nodes, size, index)?;
@@ -505,8 +514,12 @@ impl<'a> Glyphs<'a> {
             return Err(Error::new("invalid_layout", "数学结构嵌套过深"));
         }
         let thickness = (size * 0.035).round().max(1.) as i32;
-        match n {
-            Node::Char(c) => self.write_node_char(*c, size),
+        if let Node::Char(c) = n {
+            return self.write_node_char(*c, size);
+        }
+        self.node_letters.lift();
+        let glyph = match n {
+            Node::Char(_) => unreachable!(),
             Node::Arrow(arrow) => self.annotated_arrow(arrow, size, depth),
             Node::Boxed { body, style } => self.boxed(body, *style, size, depth),
             Node::Stack { base, above, below } => self.stack(base, above, below, size, depth),
@@ -793,6 +806,7 @@ impl<'a> Glyphs<'a> {
                     } else {
                         0
                     };
+                    self.node_letters.lift();
                     return Self::compose(
                         body.advance + shift as f32,
                         vec![(body, shift, 0), (accent_glyph, shift, 0)],
@@ -968,7 +982,9 @@ impl<'a> Glyphs<'a> {
                 )
             }
             _ => Ok(Glyph::empty(0.)),
-        }
+        };
+        self.node_letters.lift();
+        glyph
     }
 }
 

@@ -47,7 +47,7 @@ pub(in crate::render) fn enabled(p: &Parameters) -> bool {
 
 // Only the previous source position is needed. Measurements and cache hits
 // never advance this sequence. A skipped node is a pen lift.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(in crate::render) struct Sequence(Option<(usize, Run)>);
 
 impl Sequence {
@@ -62,6 +62,10 @@ impl Sequence {
         };
         self.0 = Some((index, run));
         run
+    }
+
+    pub(in crate::render) fn lift(&mut self) {
+        self.0 = None;
     }
 }
 
@@ -625,5 +629,118 @@ mod tests {
                 assert_eq!(draw(), expected, "inspect_page changed the replay");
             }
         }
+    }
+
+    #[test]
+    fn diagram_sizing_retries_and_slanted_labels_keep_node_positions_stable() {
+        let fonts = book("霞鹜文楷");
+        let p = Parameters {
+            latin_flow: 65,
+            seed: 23,
+            ..Parameters::default()
+        };
+        let wide = crate::text::parse(
+            r#"⟦ diagram: {"grid":[1.8,3.6],"nodes":[[0,0,"A"],[0,1,"B"],[0,2,"C"],[0,3,"D"]],"edges":[{"from":0,"to":1,"labels":[{"text":"f1"}]},{"from":1,"to":2,"labels":[{"text":"g2"}]},{"from":2,"to":3,"labels":[{"text":"h3"}]}]} ⟧"#,
+        );
+        assert!(matches!(wide[0], crate::text::Node::Diagram(_)));
+        let mut retry_glyphs = Glyphs::with_parameters(&fonts, &p).unwrap();
+        retry_glyphs.page_room = (240., 240.);
+        retry_glyphs.begin_unit(5);
+        let d_retry = retry_glyphs.node(&wide[0], 48.).unwrap();
+        let retry_pos = retry_glyphs.node_position;
+        let after_retry = retry_glyphs
+            .node(&crate::text::Node::Char('x'), 48.)
+            .unwrap();
+
+        let mut direct_glyphs = Glyphs::with_parameters(&fonts, &p).unwrap();
+        direct_glyphs.page_room = (2000., 2000.);
+        direct_glyphs.begin_unit(5);
+        let d_direct = direct_glyphs.node(&wide[0], 48.).unwrap();
+        let direct_pos = direct_glyphs.node_position;
+        let after_direct = direct_glyphs
+            .node(&crate::text::Node::Char('x'), 48.)
+            .unwrap();
+
+        assert!(
+            d_retry.mask.width() < d_direct.mask.width(),
+            "tight page_room did not trigger sizing retry"
+        );
+        assert_eq!(retry_pos, 10, "sizing retries shifted node_position");
+        assert_eq!(retry_pos, direct_pos);
+        assert_eq!(after_retry.mask, after_direct.mask);
+
+        let slanted = crate::text::parse(
+            r#"⟦ diagram: {"grid":[2.2,2.4],"nodes":[[0,0,"A"],[0,1,"B"],[1,0,"C"],[1,1,"D"]],"edges":[{"from":0,"to":3,"labels":[{"text":"f1","sloped":true}]}]} ⟧"#,
+        );
+        let upright = crate::text::parse(
+            r#"⟦ diagram: {"grid":[2.2,2.4],"nodes":[[0,0,"A"],[0,1,"B"],[1,0,"C"],[1,1,"D"]],"edges":[{"from":0,"to":3,"labels":[{"text":"f1","sloped":false}]}]} ⟧"#,
+        );
+        assert!(matches!(slanted[0], crate::text::Node::Diagram(_)));
+        assert!(matches!(upright[0], crate::text::Node::Diagram(_)));
+        let mut g_slanted = Glyphs::with_parameters(&fonts, &p).unwrap();
+        g_slanted.page_room = (2000., 2000.);
+        g_slanted.begin_unit(9);
+        let d_slanted = g_slanted.node(&slanted[0], 36.).unwrap();
+        let slanted_pos = g_slanted.node_position;
+        let after_slanted = g_slanted.node(&crate::text::Node::Char('x'), 36.).unwrap();
+
+        let mut g_upright = Glyphs::with_parameters(&fonts, &p).unwrap();
+        g_upright.page_room = (2000., 2000.);
+        g_upright.begin_unit(9);
+        let d_upright = g_upright.node(&upright[0], 36.).unwrap();
+        let upright_pos = g_upright.node_position;
+        let after_upright = g_upright.node(&crate::text::Node::Char('x'), 36.).unwrap();
+
+        assert_ne!(
+            d_slanted.mask, d_upright.mask,
+            "sloped label did not take the 3x oversampled rotation path"
+        );
+        assert_eq!(
+            slanted_pos, 6,
+            "slanted label oversampling shifted node_position"
+        );
+        assert_eq!(slanted_pos, upright_pos);
+        assert_eq!(after_slanted.mask, after_upright.mask);
+    }
+
+    #[test]
+    fn matrix_cells_lift_pen_between_columns_while_keeping_intracell_runs() {
+        let fonts = book("霞鹜文楷");
+        let p = Parameters {
+            latin_flow: 65,
+            seed: 23,
+            ..Parameters::default()
+        };
+        let mut g = Glyphs::with_parameters(&fonts, &p).unwrap();
+        let r_nodes = crate::text::parse("R");
+        let x_nodes = crate::text::parse("x");
+        g.begin_unit(7);
+        let _ = g.math_sequence_at(&r_nodes, 40., 0).unwrap();
+        let _ = g.math_sequence_at(&x_nodes, 40., 0).unwrap();
+        let (_, run_after_second_cell) = g.node_letters.0.expect("run recorded for second cell");
+        assert_eq!(
+            run_after_second_cell.position, 0,
+            "separate cell sequence must start a fresh run after lift()"
+        );
+
+        let num_nodes = crate::text::parse("07");
+        g.begin_unit(7);
+        let _ = g.math_sequence_at(&num_nodes, 40., 0).unwrap();
+        let (_, run_after_digits) = g.node_letters.0.expect("run recorded for digit sequence");
+        assert_eq!(
+            run_after_digits.position, 1,
+            "consecutive digits inside one cell must share a run"
+        );
+        assert!(run_after_digits.digit);
+
+        // Also ensure a full matrix renders cleanly and varies deterministically with lift().
+        let mat = crate::text::parse("⟦ bmatrix: R  x  x ; x  R  x ⟧");
+        g.begin_unit(7);
+        let _ = g.node(&mat[0], 36.).unwrap();
+        assert_eq!(g.node_position, 6);
+        assert!(
+            g.node_letters.0.is_none(),
+            "leaving a non-Char node must lift the active run"
+        );
     }
 }
