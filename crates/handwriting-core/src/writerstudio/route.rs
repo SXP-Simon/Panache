@@ -6419,6 +6419,22 @@ fn emit_cell_recursive(
         return;
     }
 
+    // 0a-34. `纟` (`绞丝旁`, `GF0023-2020`: `撇折 -> 撇折 -> 提`).
+    // Placed outside line 716's `0.38 * cw` guard and before recursive splits / `emit_cell_flat`
+    // so an intact `纟` subcell emits `撇折 1 -> 撇折 2 -> 提` without `Rule 1` or flat sorting
+    // interleaving its lower strokes or emitting `h1`/`h2` ahead of `p1`/`p2`.
+    if let Some(seq) = try_rule_0a34_si(&cell, strokes, height_mm, depth) {
+        let mut slots: Vec<Option<BatchBox>> = cell.into_iter().map(Some).collect();
+        let batches: Vec<BatchBox> = seq.into_iter().map(|i| slots[i].take().unwrap()).collect();
+        let refs: Vec<&[BatchBox]> = batches.iter().map(std::slice::from_ref).collect();
+        mark_canonical(&refs, strokes, cell_canonical);
+        for batch in batches {
+            *cursor = *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+            order.extend(batch.indices);
+        }
+        return;
+    }
+
     if depth < 6 && cell.len() >= 3 {
         let mut c_left = f64::INFINITY;
         let mut c_top = f64::INFINITY;
@@ -9317,6 +9333,70 @@ fn emit_cell_recursive(
                         mark_canonical(&[&left_shi, &right_rem], strokes, cell_canonical);
                         emit_cell_recursive(
                             left_shi,
+                            strokes,
+                            height_mm,
+                            cursor,
+                            order,
+                            depth + 1,
+                            cell_canonical,
+                        );
+                        emit_cell_recursive(
+                            right_rem,
+                            strokes,
+                            height_mm,
+                            cursor,
+                            order,
+                            depth + 1,
+                            cell_canonical,
+                        );
+                        return;
+                    }
+                }
+            }
+        }
+        // Zero-blast-radius `纟` (`绞丝旁`) left-prefix partition / reclaim:
+        // when `Rule 1` would defer `提` behind the right component or skip splitting
+        // due to overlap, rescue `b.left <= c_left + 0.24 * cw && b.right <= c_left + 0.51 * cw`
+        // strictly gated on `Rule 0a-34` matching without overriding broader outer splits.
+        if !has_cell_sloped_sweep && cw >= 2.0 && ch >= 2.0 && cell.len() >= 5 && depth + 1 < 6 {
+            let already_si = split_at.is_some_and(|k| {
+                (3..=6).contains(&k)
+                    && try_rule_0a34_si(&cell[..k], strokes, height_mm, depth + 1).is_some()
+            });
+            if !already_si {
+                let is_si_left =
+                    |b: &BatchBox| b.left <= c_left + 0.24 * cw && b.right <= c_left + 0.51 * cw;
+                let lbs_cnt = cell.iter().filter(|b| is_si_left(b)).count();
+                let rbs_cnt = cell.len() - lbs_cnt;
+                let split_ok =
+                    split_at.is_none_or(|k| k <= lbs_cnt && cell[..k].iter().all(&is_si_left));
+                let right_ok =
+                    cell.iter().filter(|b| !is_si_left(b)).all(|b| {
+                        eff_left(b) >= c_left + 0.14 * cw || b.right >= c_left + 0.52 * cw
+                    }) && cell
+                        .iter()
+                        .any(|b| !is_si_left(b) && b.top <= c_top + 0.55 * ch)
+                        && cell
+                            .iter()
+                            .any(|b| !is_si_left(b) && b.right >= c_left + 0.72 * cw);
+                if (3..=6).contains(&lbs_cnt) && rbs_cnt >= 2 && split_ok && right_ok {
+                    let cand_left: Vec<BatchBox> = cell
+                        .iter()
+                        .filter(|b| is_si_left(b))
+                        .map(|b| BatchBox {
+                            indices: b.indices.clone(),
+                            left: b.left,
+                            right: b.right,
+                            top: b.top,
+                            bottom: b.bottom,
+                        })
+                        .collect();
+                    if try_rule_0a34_si(&cand_left, strokes, height_mm, depth + 1).is_some() {
+                        let (left_si, right_rem): (Vec<BatchBox>, Vec<BatchBox>) =
+                            cell.into_iter().partition(|b| is_si_left(b));
+                        mark_canonical(&[&left_si, &right_rem], strokes, cell_canonical);
+                        emit_cell_recursive(
+                            left_si,
                             strokes,
                             height_mm,
                             cursor,
@@ -15011,6 +15091,421 @@ fn try_rule_0a33_shi(
                         && fvt.1 <= pb.3 + 0.10
                     {
                         matches.push(vec![ip, i2, i3]);
+                    }
+                }
+            }
+        }
+        _ => return None,
+    }
+
+    if matches.len() != 1 {
+        return None;
+    }
+    let mut seq = matches.pop()?;
+    for &st_id in &stub_ids {
+        insert_stub_after_nearest_core(cell, &mut seq, st_id);
+    }
+    Some(seq)
+}
+
+// 0a-34. `纟` (`绞丝旁`, `GF0023-2020`: `撇折 -> 撇折 -> 提`).
+// - Form A (5-core): `[p1, h1, p2, h2, ti]`.
+// - Form B (4-core fused upper `撇折`): `[ph1, p2, h2, ti]`.
+// - Form C (4-core fused lower `撇折`, unit-test covered): `[p1, h1, ph2, ti]`.
+// - Form D (3-core both `撇折` fused, unit-test covered): `[ph1, ph2, ti]`.
+// Supports both tracing directions, `Kind::Extra`-filtered Y-down point scans,
+// `matches.len() == 1`, strict `Kind::Native` bypass, and at most `1` tight adjacent
+// micro-stub (`<= 0.12*cw × 0.06*ch`).
+fn try_rule_0a34_si(
+    cell: &[BatchBox],
+    strokes: &[Stroke],
+    height_mm: f64,
+    depth: usize,
+) -> Option<Vec<usize>> {
+    type NormBox = (f64, f64, f64, f64);
+
+    if !(depth < 6 && (3..=6).contains(&cell.len())) {
+        return None;
+    }
+    let mut c_left = f64::INFINITY;
+    let mut c_top = f64::INFINITY;
+    let mut c_right = f64::NEG_INFINITY;
+    let mut c_bottom = f64::NEG_INFINITY;
+    for b in cell {
+        c_left = c_left.min(b.left);
+        c_top = c_top.min(b.top);
+        c_right = c_right.max(b.right);
+        c_bottom = c_bottom.max(b.bottom);
+    }
+    let cw = c_right - c_left;
+    let ch = c_bottom - c_top;
+    let all_centerline = cell.iter().all(|b| {
+        b.indices
+            .iter()
+            .any(|&i| strokes[i].kind == Kind::Centerline)
+    });
+    if !(all_centerline
+        && c_left.is_finite()
+        && c_top.is_finite()
+        && c_right.is_finite()
+        && c_bottom.is_finite()
+        && cw.is_finite()
+        && ch.is_finite()
+        && cw >= 1.20
+        && ch >= 2.20
+        && ch >= 1.35 * cw
+        && ch <= 4.20 * cw)
+    {
+        return None;
+    }
+
+    let mut stub_ids = Vec::new();
+    let mut core_ids = Vec::new();
+    for (i, b) in cell.iter().enumerate() {
+        if b.w() <= 0.12 * cw && b.h() <= 0.06 * ch {
+            stub_ids.push(i);
+        } else {
+            core_ids.push(i);
+        }
+    }
+    let stub_ok = stub_ids.len() <= 1
+        && (3..=5).contains(&core_ids.len())
+        && stub_ids.iter().all(|&st| {
+            let sb = &cell[st];
+            core_ids.iter().any(|&ci| {
+                let cb = &cell[ci];
+                sb.left <= cb.right + 0.10 * cw
+                    && sb.right >= cb.left - 0.10 * cw
+                    && sb.top <= cb.bottom + 0.09 * ch
+                    && sb.bottom >= cb.top - 0.09 * ch
+            })
+        });
+    if !stub_ok {
+        return None;
+    }
+
+    let nbox = |i: usize| -> NormBox {
+        let b = &cell[i];
+        (
+            (b.left - c_left) / cw,
+            (b.top - c_top) / ch,
+            (b.right - c_left) / cw,
+            (b.bottom - c_top) / ch,
+        )
+    };
+    let is_finite_box =
+        |b: NormBox| b.0.is_finite() && b.1.is_finite() && b.2.is_finite() && b.3.is_finite();
+    let nends = |i: usize| -> Option<([f64; 2], [f64; 2])> {
+        let first_si = cell[i]
+            .indices
+            .iter()
+            .copied()
+            .find(|&si| strokes[si].kind != Kind::Extra)?;
+        let last_si = cell[i]
+            .indices
+            .iter()
+            .copied()
+            .rfind(|&si| strokes[si].kind != Kind::Extra)?;
+        let p0 = *strokes[first_si].pts.first()?;
+        let p1 = *strokes[last_si].pts.last()?;
+        let n0 = [(p0[0] - c_left) / cw, (height_mm - p0[1] - c_top) / ch];
+        let n1 = [(p1[0] - c_left) / cw, (height_mm - p1[1] - c_top) / ch];
+        if n0[0].is_finite() && n0[1].is_finite() && n1[0].is_finite() && n1[1].is_finite() {
+            Some((n0, n1))
+        } else {
+            None
+        }
+    };
+
+    let valid_pie = |i: usize,
+                     y_min: f64,
+                     y_max_t: f64,
+                     y_min_b: f64,
+                     y_max_b: f64|
+     -> Option<(NormBox, [f64; 2], [f64; 2])> {
+        let nb = nbox(i);
+        let (p0, p1) = nends(i)?;
+        let bw = nb.2 - nb.0;
+        let bh = nb.3 - nb.1;
+        let (t, bot) = if p0[1] <= p1[1] { (p0, p1) } else { (p1, p0) };
+        if is_finite_box(nb)
+            && nb.1 >= y_min
+            && nb.1 <= y_max_t
+            && nb.3 >= y_min_b
+            && nb.3 <= y_max_b
+            && nb.0 <= 0.56
+            && bw >= 0.16
+            && bh >= 0.22
+            && t[0] >= bot[0] + 0.12
+            && bot[1] >= t[1] + 0.20
+            && t[1] <= nb.1 + 0.10
+            && bot[1] >= nb.3 - 0.10
+        {
+            Some((nb, t, bot))
+        } else {
+            None
+        }
+    };
+    let valid_h1 = |i: usize| -> Option<(NormBox, [f64; 2], [f64; 2])> {
+        let nb = nbox(i);
+        let (p0, p1) = nends(i)?;
+        let bw = nb.2 - nb.0;
+        let bh = nb.3 - nb.1;
+        let (lpt, rpt) = if p0[0] <= p1[0] { (p0, p1) } else { (p1, p0) };
+        if is_finite_box(nb)
+            && (0.20..=0.48).contains(&nb.1)
+            && (0.30..=0.60).contains(&nb.3)
+            && nb.0 <= 0.38
+            && nb.2 <= 0.84
+            && bw >= 0.20
+            && bh <= 0.24
+            && rpt[0] >= lpt[0] + 0.18
+            && rpt[1] >= lpt[1] + 0.02
+            && (rpt[1] - lpt[1]) <= 1.10 * (rpt[0] - lpt[0])
+        {
+            Some((nb, lpt, rpt))
+        } else {
+            None
+        }
+    };
+    let valid_h2 = |i: usize| -> Option<(NormBox, [f64; 2], [f64; 2])> {
+        let nb = nbox(i);
+        let (p0, p1) = nends(i)?;
+        let bw = nb.2 - nb.0;
+        let bh = nb.3 - nb.1;
+        let (lpt, rpt) = if p0[0] <= p1[0] { (p0, p1) } else { (p1, p0) };
+        if is_finite_box(nb)
+            && (0.46..=0.80).contains(&nb.1)
+            && (0.50..=0.86).contains(&nb.3)
+            && nb.0 <= 0.56
+            && nb.2 >= 0.44
+            && bw >= 0.24
+            && bh <= 0.20
+            && rpt[0] >= lpt[0] + 0.22
+            && (rpt[1] - lpt[1]).abs() <= 0.48 * (rpt[0] - lpt[0])
+            && rpt[1] <= lpt[1] + 0.06
+        {
+            Some((nb, lpt, rpt))
+        } else {
+            None
+        }
+    };
+    let valid_ti = |i: usize| -> Option<(NormBox, [f64; 2], [f64; 2])> {
+        let nb = nbox(i);
+        let (p0, p1) = nends(i)?;
+        let bw = nb.2 - nb.0;
+        let bh = nb.3 - nb.1;
+        let (lpt, rpt) = if p0[0] <= p1[0] { (p0, p1) } else { (p1, p0) };
+        if is_finite_box(nb)
+            && nb.0 <= 0.42
+            && nb.2 >= 0.62
+            && nb.1 >= 0.60
+            && nb.3 >= 0.88
+            && bw >= 0.28
+            && (0.05..=0.36).contains(&bh)
+            && rpt[0] >= lpt[0] + 0.26
+            && lpt[1] >= rpt[1] + 0.05
+            && (lpt[1] - rpt[1]) <= 0.92 * (rpt[0] - lpt[0])
+        {
+            Some((nb, lpt, rpt))
+        } else {
+            None
+        }
+    };
+    let valid_ph =
+        |i: usize, y_min: f64, y_max_t: f64, y_min_b: f64, y_max_b: f64| -> Option<NormBox> {
+            let nb = nbox(i);
+            let bw = nb.2 - nb.0;
+            let bh = nb.3 - nb.1;
+            if !(is_finite_box(nb)
+                && nb.1 >= y_min
+                && nb.1 <= y_max_t
+                && nb.3 >= y_min_b
+                && nb.3 <= y_max_b
+                && nb.0 <= 0.38
+                && bw >= 0.20
+                && bh >= 0.24)
+            {
+                return None;
+            }
+            let mut has_ur = false;
+            let mut has_ll = false;
+            let mut has_lr = false;
+            for &si in &cell[i].indices {
+                if strokes[si].kind == Kind::Extra {
+                    continue;
+                }
+                for p in &strokes[si].pts {
+                    let nx = (p[0] - c_left) / cw;
+                    let ny = (height_mm - p[1] - c_top) / ch;
+                    if !(nx.is_finite() && ny.is_finite()) {
+                        return None;
+                    }
+                    if nx >= nb.0 + 0.45 * bw && ny <= nb.1 + 0.22 * bh {
+                        has_ur = true;
+                    }
+                    if nx <= nb.0 + 0.22 * bw && ny >= nb.1 + 0.45 * bh {
+                        has_ll = true;
+                    }
+                    if nx >= nb.0 + 0.50 * bw && ny >= nb.1 + 0.60 * bh {
+                        has_lr = true;
+                    }
+                }
+            }
+            let (p0, p1) = nends(i)?;
+            let (t_end, b_end) = if p0[1] <= p1[1] { (p0, p1) } else { (p1, p0) };
+            if has_ur
+                && has_ll
+                && has_lr
+                && t_end[0] >= nb.0 + 0.30 * bw
+                && b_end[0] >= nb.0 + 0.30 * bw
+                && b_end[1] >= t_end[1] + 0.20
+            {
+                Some(nb)
+            } else {
+                None
+            }
+        };
+
+    let mut matches: Vec<Vec<usize>> = Vec::new();
+    match core_ids.len() {
+        5 => {
+            // Form A: `[p1, h1, p2, h2, ti]`.
+            for &iti in &core_ids {
+                let Some((tb, _, _)) = valid_ti(iti) else {
+                    continue;
+                };
+                for &ih2 in &core_ids {
+                    if ih2 == iti {
+                        continue;
+                    }
+                    let Some((h2b, _, _)) = valid_h2(ih2) else {
+                        continue;
+                    };
+                    if !(tb.1 >= h2b.1 + 0.04 && tb.3 >= h2b.3 + 0.08) {
+                        continue;
+                    }
+                    for &ih1 in &core_ids {
+                        if ih1 == iti || ih1 == ih2 {
+                            continue;
+                        }
+                        let Some((h1b, h1l, _)) = valid_h1(ih1) else {
+                            continue;
+                        };
+                        let mut rem_it = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|&x| x != iti && x != ih2 && x != ih1);
+                        let (Some(ra), Some(rb), None) =
+                            (rem_it.next(), rem_it.next(), rem_it.next())
+                        else {
+                            continue;
+                        };
+                        for (ip1, ip2) in [(ra, rb), (rb, ra)] {
+                            if let (Some((p1b, _, p1bot)), Some((p2b, _, _))) = (
+                                valid_pie(ip1, 0.0, 0.14, 0.24, 0.48),
+                                valid_pie(ip2, 0.08, 0.40, 0.50, 0.85),
+                            ) && h2b.1 >= h1b.3 + 0.01
+                                && p2b.1 >= p1b.1 + 0.06
+                                && p1b.3 >= h1b.1 - 0.06
+                                && p1b.3 <= h1b.3 + 0.04
+                                && (p1bot[0] - h1l[0]).abs() <= 0.24
+                                && p2b.3 >= h2b.1 - 0.06
+                                && p2b.3 <= h2b.3 + 0.10
+                            {
+                                matches.push(vec![ip1, ih1, ip2, ih2, iti]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        4 => {
+            for &iti in &core_ids {
+                let Some((tb, _, _)) = valid_ti(iti) else {
+                    continue;
+                };
+                // Form B: `[ph1, p2, h2, ti]`.
+                for &ih2 in &core_ids {
+                    if ih2 == iti {
+                        continue;
+                    }
+                    let Some((h2b, _, _)) = valid_h2(ih2) else {
+                        continue;
+                    };
+                    if !(tb.1 >= h2b.1 + 0.04 && tb.3 >= h2b.3 + 0.08) {
+                        continue;
+                    }
+                    let mut rem_it = core_ids.iter().copied().filter(|&x| x != iti && x != ih2);
+                    let (Some(ra), Some(rb), None) = (rem_it.next(), rem_it.next(), rem_it.next())
+                    else {
+                        continue;
+                    };
+                    for (iph1, ip2) in [(ra, rb), (rb, ra)] {
+                        if let (Some(ph1b), Some((p2b, _, _))) = (
+                            valid_ph(iph1, 0.0, 0.14, 0.30, 0.60),
+                            valid_pie(ip2, 0.08, 0.42, 0.50, 0.85),
+                        ) && h2b.1 >= ph1b.3 - 0.06
+                            && p2b.1 >= ph1b.1 + 0.06
+                            && p2b.3 >= h2b.1 - 0.06
+                            && p2b.3 <= h2b.3 + 0.10
+                        {
+                            matches.push(vec![iph1, ip2, ih2, iti]);
+                        }
+                    }
+                }
+                // Form C: `[p1, h1, ph2, ti]`.
+                for &ih1 in &core_ids {
+                    if ih1 == iti {
+                        continue;
+                    }
+                    let Some((h1b, h1l, _)) = valid_h1(ih1) else {
+                        continue;
+                    };
+                    let mut rem_it = core_ids.iter().copied().filter(|&x| x != iti && x != ih1);
+                    let (Some(ra), Some(rb), None) = (rem_it.next(), rem_it.next(), rem_it.next())
+                    else {
+                        continue;
+                    };
+                    for (ip1, iph2) in [(ra, rb), (rb, ra)] {
+                        if let (Some((p1b, _, p1bot)), Some(ph2b)) = (
+                            valid_pie(ip1, 0.0, 0.14, 0.24, 0.48),
+                            valid_ph(iph2, 0.08, 0.42, 0.50, 0.86),
+                        ) && ph2b.1 >= p1b.1 + 0.06
+                            && ph2b.3 >= h1b.3 + 0.10
+                            && p1b.3 >= h1b.1 - 0.06
+                            && p1b.3 <= h1b.3 + 0.04
+                            && (p1bot[0] - h1l[0]).abs() <= 0.24
+                            && tb.1 >= ph2b.1 + 0.28
+                            && tb.3 >= ph2b.3 + 0.06
+                        {
+                            matches.push(vec![ip1, ih1, iph2, iti]);
+                        }
+                    }
+                }
+            }
+        }
+        3 => {
+            // Form D: `[ph1, ph2, ti]`.
+            for &iti in &core_ids {
+                let Some((tb, _, _)) = valid_ti(iti) else {
+                    continue;
+                };
+                let mut rem_it = core_ids.iter().copied().filter(|&x| x != iti);
+                let (Some(ra), Some(rb), None) = (rem_it.next(), rem_it.next(), rem_it.next())
+                else {
+                    continue;
+                };
+                for (iph1, iph2) in [(ra, rb), (rb, ra)] {
+                    if let (Some(ph1b), Some(ph2b)) = (
+                        valid_ph(iph1, 0.0, 0.14, 0.30, 0.60),
+                        valid_ph(iph2, 0.08, 0.44, 0.50, 0.86),
+                    ) && ph2b.1 >= ph1b.1 + 0.10
+                        && ph2b.3 >= ph1b.3 + 0.14
+                        && tb.1 >= ph2b.1 + 0.28
+                        && tb.3 >= ph2b.3 + 0.06
+                    {
+                        matches.push(vec![iph1, iph2, iti]);
                     }
                 }
             }
@@ -25457,6 +25952,449 @@ mod tests {
             &ge_out[..4],
             &[mu_h, mu_v, mu_pie, mu_dot],
             "non-饣 木字旁+各 control must stay unaffected"
+        );
+    }
+
+    #[test]
+    fn rule_0a34_si_orders_split_and_fused_forms_and_guards_lookalikes() {
+        let h = 60.0;
+        let cancel = Cancellation::default();
+        let yd = |x: f64, y_down: f64| [x, h - y_down];
+        let mk_kind = |pts: Vec<Point>, kind: Kind| Stroke {
+            pts,
+            closed: false,
+            kind,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+            is_dot_dab: false,
+        };
+        let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
+        let run = |strokes: Vec<Stroke>| {
+            let mut p = Project {
+                width_mm: 60.0,
+                height_mm: h,
+                strokes,
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            p.arrange(&cancel).unwrap();
+            p.strokes
+        };
+        let pts_of =
+            |ss: &[Stroke]| -> Vec<Vec<Point>> { ss.iter().map(|s| s.pts.clone()).collect() };
+
+        // Normalized cell helper: x in [10, 14] (cw = 4.0), y_down in [10, 19] (ch = 9.0, ch/cw = 2.25).
+        // Endpoints kept > 0.205 mm apart so `groups()` keeps batches distinct.
+        let p = |nx: f64, ny: f64| yd(10.0 + nx * 4.0, 10.0 + ny * 9.0);
+        let p1 = vec![p(0.52, 0.00), p(0.28, 0.17), p(0.04, 0.34)];
+        let h1 = vec![p(0.06, 0.39), p(0.46, 0.47)];
+        let p2 = vec![p(0.72, 0.20), p(0.48, 0.40), p(0.22, 0.62)];
+        let h2 = vec![p(0.16, 0.68), p(0.76, 0.62)];
+        let ti = vec![p(0.02, 0.98), p(0.98, 0.78)];
+
+        // 1. Form A: `[p1, h1, p2, h2, ti]` from scrambled order.
+        let fa_ss = vec![
+            mk(ti.clone()),
+            mk(h2.clone()),
+            mk(p2.clone()),
+            mk(h1.clone()),
+            mk(p1.clone()),
+        ];
+        assert_eq!(
+            pts_of(&run(fa_ss)),
+            vec![p1.clone(), h1.clone(), p2.clone(), h2.clone(), ti.clone()],
+            "Form A must emit [p1, h1, p2, h2, ti]"
+        );
+
+        // 2. Form B: fused upper `撇折` `[ph1, p2, h2, ti]`.
+        let ph1 = vec![p(0.52, 0.00), p(0.04, 0.34), p(0.46, 0.46)];
+        let fb_ss = vec![
+            mk(h2.clone()),
+            mk(ti.clone()),
+            mk(p2.clone()),
+            mk(ph1.clone()),
+        ];
+        assert_eq!(
+            pts_of(&run(fb_ss)),
+            vec![ph1.clone(), p2.clone(), h2.clone(), ti.clone()],
+            "Form B must emit [ph1, p2, h2, ti]"
+        );
+
+        // 3. Form C: fused lower `撇折` `[p1, h1, ph2, ti]` (unit-test covered).
+        let ph2 = vec![p(0.72, 0.20), p(0.16, 0.62), p(0.76, 0.67)];
+        let fc_ss = vec![
+            mk(ti.clone()),
+            mk(ph2.clone()),
+            mk(h1.clone()),
+            mk(p1.clone()),
+        ];
+        assert_eq!(
+            pts_of(&run(fc_ss)),
+            vec![p1.clone(), h1.clone(), ph2.clone(), ti.clone()],
+            "Form C must emit [p1, h1, ph2, ti]"
+        );
+
+        // 4. Form D: both `撇折` fused `[ph1, ph2, ti]` (unit-test covered).
+        let fd_ss = vec![mk(ti.clone()), mk(ph2.clone()), mk(ph1.clone())];
+        assert_eq!(
+            pts_of(&run(fd_ss)),
+            vec![ph1.clone(), ph2.clone(), ti.clone()],
+            "Form D must emit [ph1, ph2, ti]"
+        );
+
+        // 5. Reversed tracing endpoints on `p1`, `h1`, `p2`, `h2`, and `ti`.
+        let p1_rev: Vec<_> = p1.iter().copied().rev().collect();
+        let h1_rev: Vec<_> = h1.iter().copied().rev().collect();
+        let p2_rev: Vec<_> = p2.iter().copied().rev().collect();
+        let h2_rev: Vec<_> = h2.iter().copied().rev().collect();
+        let ti_rev: Vec<_> = ti.iter().copied().rev().collect();
+        let rev_ss = vec![
+            mk(ti_rev.clone()),
+            mk(h2_rev.clone()),
+            mk(p2_rev.clone()),
+            mk(h1_rev.clone()),
+            mk(p1_rev.clone()),
+        ];
+        assert_eq!(
+            pts_of(&run(rev_ss)),
+            vec![p1_rev, h1_rev, p2_rev, h2_rev, ti_rev],
+            "Form A must accept reversed tracing endpoints on all five strokes"
+        );
+
+        // 6. Strict `Kind::Native` bypass (direct and end-to-end including order & canonical flag).
+        // Start cursor at `p2`'s head and reverse `p1` so flat routing picks `p2` (index 2) first
+        // while `Rule 0a-34` on identical `Kind::Centerline` geometry still enforces `[4, 3, 2, 1, 0]`.
+        let p1_nat: Vec<_> = p1.iter().copied().rev().collect();
+        let h1_nat = vec![p(0.06, 0.37), p(0.46, 0.49)];
+        let native_ss = vec![
+            mk_kind(ti.clone(), Kind::Native),
+            mk_kind(h2.clone(), Kind::Native),
+            mk_kind(p2.clone(), Kind::Native),
+            mk_kind(h1_nat, Kind::Native),
+            mk_kind(p1_nat, Kind::Native),
+        ];
+        let native_cell: Vec<BatchBox> = groups(&native_ss, &cancel)
+            .unwrap()
+            .into_iter()
+            .map(|g| BatchBox::from_group(g, &native_ss, 60.0, h))
+            .collect();
+        assert_eq!(
+            try_rule_0a34_si(&native_cell, &native_ss, h, 0),
+            None,
+            "Kind::Native cell must bypass try_rule_0a34_si directly"
+        );
+        let cl_ss: Vec<Stroke> = native_ss
+            .iter()
+            .map(|s| mk_kind(s.pts.clone(), Kind::Centerline))
+            .collect();
+        let cl_cell: Vec<BatchBox> = groups(&cl_ss, &cancel)
+            .unwrap()
+            .into_iter()
+            .map(|g| BatchBox::from_group(g, &cl_ss, 60.0, h))
+            .collect();
+        let mut cl_cursor = p(0.72, 0.20);
+        let mut cl_order = Vec::new();
+        let mut cl_canon = false;
+        emit_cell_recursive(
+            cl_cell,
+            &cl_ss,
+            h,
+            &mut cl_cursor,
+            &mut cl_order,
+            0,
+            &mut cl_canon,
+        );
+        assert!(
+            cl_canon && cl_order == vec![4, 3, 2, 1, 0],
+            "Centerline control must fire Rule 0a-34 even from p2 cursor, got canon={cl_canon} order={cl_order:?}"
+        );
+        let mut native_cursor = p(0.72, 0.20);
+        let mut native_order = Vec::new();
+        let mut native_canon = false;
+        emit_cell_recursive(
+            native_cell,
+            &native_ss,
+            h,
+            &mut native_cursor,
+            &mut native_order,
+            0,
+            &mut native_canon,
+        );
+        assert!(
+            !native_canon,
+            "Kind::Native must bypass Rule 0a-34 canonical marking end-to-end"
+        );
+        assert_eq!(
+            native_order.len(),
+            5,
+            "Kind::Native bypass must preserve all 5 native stroke indices"
+        );
+        assert_ne!(
+            native_order,
+            vec![4, 3, 2, 1, 0],
+            "Kind::Native bypass must not emit Rule 0a-34 reordered sequence"
+        );
+
+        // 7. Near micro-stub reinsertion vs far micro-stub rejection (single-condition isolated).
+        let near_stub = vec![p(0.82, 0.64), p(0.88, 0.65)];
+        let far_stub = vec![p(0.92, 0.00), p(0.98, 0.02)];
+        let near_ss = vec![
+            mk(ti.clone()),
+            mk(near_stub),
+            mk(h2.clone()),
+            mk(p2.clone()),
+            mk(h1.clone()),
+            mk(p1.clone()),
+        ];
+        let near_cell: Vec<BatchBox> = groups(&near_ss, &cancel)
+            .unwrap()
+            .into_iter()
+            .map(|g| BatchBox::from_group(g, &near_ss, 60.0, h))
+            .collect();
+        let near_seq = try_rule_0a34_si(&near_cell, &near_ss, h, 0)
+            .expect("near micro-stub must be accepted and reinserted");
+        assert_eq!(
+            near_seq,
+            vec![5, 4, 3, 2, 1, 0],
+            "near stub adjacent to h2 must insert immediately after h2"
+        );
+        let far_ss = vec![
+            mk(ti.clone()),
+            mk(far_stub),
+            mk(h2.clone()),
+            mk(p2.clone()),
+            mk(h1.clone()),
+            mk(p1.clone()),
+        ];
+        let far_cell: Vec<BatchBox> = groups(&far_ss, &cancel)
+            .unwrap()
+            .into_iter()
+            .map(|g| BatchBox::from_group(g, &far_ss, 60.0, h))
+            .collect();
+        assert_eq!(
+            try_rule_0a34_si(&far_cell, &far_ss, h, 0),
+            None,
+            "far micro-stub outside adjacency window must reject"
+        );
+
+        // 8. Six single-condition isolated negative lookalikes.
+        let expect_none = |label: &str, ss: Vec<Stroke>| {
+            let cell: Vec<BatchBox> = groups(&ss, &cancel)
+                .unwrap()
+                .into_iter()
+                .map(|g| BatchBox::from_group(g, &ss, 60.0, h))
+                .collect();
+            assert_eq!(
+                try_rule_0a34_si(&cell, &ss, h, 0),
+                None,
+                "negative lookalike must reject: {label}"
+            );
+        };
+        // (a) `幺`-like downward dot replacing rising `ti`.
+        expect_none(
+            "yao_downward_dot",
+            vec![
+                mk(p1.clone()),
+                mk(h1.clone()),
+                mk(p2.clone()),
+                mk(h2.clone()),
+                mk(vec![p(0.60, 0.78), p(0.95, 0.96)]),
+            ],
+        );
+        // (b) Flat bottom bar failing `ti` upward rise (`lpt.y < rpt.y + 0.05`).
+        expect_none(
+            "flat_bottom_bar",
+            vec![
+                mk(p1.clone()),
+                mk(h1.clone()),
+                mk(p2.clone()),
+                mk(h2.clone()),
+                mk(vec![p(0.02, 0.92), p(0.98, 0.90)]),
+            ],
+        );
+        // (c) Extra sixth horizontal core stroke (exceeds 5 cores).
+        expect_none(
+            "extra_sixth_core",
+            vec![
+                mk(p1.clone()),
+                mk(h1.clone()),
+                mk(p2.clone()),
+                mk(h2.clone()),
+                mk(vec![p(0.20, 0.74), p(0.70, 0.74)]),
+                mk(ti.clone()),
+            ],
+        );
+        // (d) Fused `ph1` missing lower-left `<` turn vertex (`has_ll == false`).
+        expect_none(
+            "ph1_missing_ll_vertex",
+            vec![
+                mk(vec![p(0.48, 0.00), p(0.42, 0.22), p(0.46, 0.46)]),
+                mk(p2.clone()),
+                mk(h2.clone()),
+                mk(ti.clone()),
+            ],
+        );
+        // (e) `h1` rising like a second `ti` instead of slight downward tick (`rpt.y < lpt.y + 0.02`).
+        expect_none(
+            "h1_rising_not_downward",
+            vec![
+                mk(p1.clone()),
+                mk(vec![p(0.06, 0.47), p(0.46, 0.39)]),
+                mk(p2.clone()),
+                mk(h2.clone()),
+                mk(ti.clone()),
+            ],
+        );
+        // (f) `p2` starting above `p1` (`p2b.1 < p1b.1 + 0.06`).
+        expect_none(
+            "p2_starts_above_p1",
+            vec![
+                mk(vec![p(0.52, 0.16), p(0.28, 0.25), p(0.04, 0.34)]),
+                mk(h1.clone()),
+                mk(vec![p(0.72, 0.04), p(0.48, 0.32), p(0.22, 0.62)]),
+                mk(h2.clone()),
+                mk(ti.clone()),
+            ],
+        );
+
+        // 9. Compound `Rule 1` `is_si_left` rescue with overlapping right bar AND sweeping right `撇`.
+        let r_x = |nx: f64, ny: f64| yd(10.0 + nx * 10.0, 10.0 + ny * 9.0);
+        let rp_pie = vec![r_x(0.55, 0.10), r_x(0.32, 0.46), r_x(0.06, 0.86)];
+        let rp_bar = vec![r_x(0.26, 0.38), r_x(0.95, 0.38)];
+        let rp_v = vec![r_x(0.70, 0.16), r_x(0.70, 0.94)];
+        let comp_ss = vec![
+            mk(ti.clone()),
+            mk(rp_v),
+            mk(h2.clone()),
+            mk(rp_bar.clone()),
+            mk(p2.clone()),
+            mk(rp_pie.clone()),
+            mk(h1.clone()),
+            mk(p1.clone()),
+        ];
+        let comp_out = pts_of(&run(comp_ss.clone()));
+        assert_eq!(
+            &comp_out[..5],
+            &[p1.clone(), h1.clone(), p2.clone(), h2.clone(), ti.clone()],
+            "Rule 1 is_si_left reclaim must rescue all 5 纟 strokes even with a sweeping right 撇"
+        );
+
+        // 10. `depth == 5` boundary check: `depth + 1 == 6` bypasses Rule 0a-34 reclaim.
+        // Start cursor at `rp_pie`'s head so flat routing picks `rp_pie` (5) first at depth 5
+        // while depth 0 still rescues `[7, 6, 4, 2, 0]` with `canon == true`.
+        let d0_cell: Vec<BatchBox> = groups(&comp_ss, &cancel)
+            .unwrap()
+            .into_iter()
+            .map(|g| BatchBox::from_group(g, &comp_ss, 60.0, h))
+            .collect();
+        let mut d0_cursor = r_x(0.55, 0.10);
+        let mut d0_order = Vec::new();
+        let mut d0_canon = false;
+        emit_cell_recursive(
+            d0_cell,
+            &comp_ss,
+            h,
+            &mut d0_cursor,
+            &mut d0_order,
+            0,
+            &mut d0_canon,
+        );
+        assert!(
+            d0_canon && d0_order[..5] == [7, 6, 4, 2, 0],
+            "At depth == 0, Rule 1 is_si_left reclaim must rescue [7, 6, 4, 2, 0] even from rp_pie cursor, got canon={d0_canon} order={d0_order:?}"
+        );
+        let d5_cell: Vec<BatchBox> = groups(&comp_ss, &cancel)
+            .unwrap()
+            .into_iter()
+            .map(|g| BatchBox::from_group(g, &comp_ss, 60.0, h))
+            .collect();
+        let mut d5_cursor = r_x(0.55, 0.10);
+        let mut d5_order = Vec::new();
+        let mut d5_canon = false;
+        emit_cell_recursive(
+            d5_cell,
+            &comp_ss,
+            h,
+            &mut d5_cursor,
+            &mut d5_order,
+            5,
+            &mut d5_canon,
+        );
+        assert!(
+            !d5_canon && d5_order[..5] != [7, 6, 4, 2, 0],
+            "At depth == 5, Rule 1 is_si_left reclaim must not fire because depth + 1 == 6 bypasses Rule 0a-34, got canon={d5_canon} order={d5_order:?}"
+        );
+
+        // 11. `split_ok` non-override guard: when outer `Rule 1` produces a broader valid split
+        // containing a non-`is_si_left` stroke in `cell[..k]`, `is_si_left` must not override it.
+        let extra_left = vec![yd(12.8, 13.0), yd(14.8, 14.2)];
+        let right_top = vec![yd(16.0, 11.2), yd(19.6, 11.2)];
+        let right_stem = vec![yd(17.8, 11.6), yd(17.8, 18.8)];
+        let non_ov_ss = vec![
+            mk(p1),
+            mk(h1),
+            mk(p2),
+            mk(h2),
+            mk(ti),
+            mk(extra_left.clone()),
+            mk(right_top),
+            mk(right_stem),
+        ];
+        let non_ov_cell: Vec<BatchBox> = groups(&non_ov_ss, &cancel)
+            .unwrap()
+            .into_iter()
+            .map(|g| BatchBox::from_group(g, &non_ov_ss, 60.0, h))
+            .collect();
+        let mut nov_cursor = [0.0, h];
+        let mut nov_order = Vec::new();
+        let mut nov_canon = false;
+        emit_cell_recursive(
+            non_ov_cell,
+            &non_ov_ss,
+            h,
+            &mut nov_cursor,
+            &mut nov_order,
+            0,
+            &mut nov_canon,
+        );
+        assert_eq!(
+            nov_order.len(),
+            8,
+            "split_ok non-override case must emit all 8 strokes"
+        );
+        assert!(
+            nov_order[..6].contains(&5),
+            "broader outer Rule 1 split keeping stroke 5 inside left side must not be overridden: got {nov_order:?}"
+        );
+
+        // 12. Non-`纟` compound control (`木字旁` + `各`-like): `is_si_left` must not disturb it.
+        let mu_h = vec![yd(10.0, 12.6), yd(14.0, 12.4)];
+        let mu_v = vec![yd(12.2, 10.2), yd(12.2, 19.6)];
+        let mu_pie = vec![yd(11.9, 13.0), yd(10.2, 16.8)];
+        let mu_dot = vec![yd(12.7, 13.4), yd(13.9, 15.0)];
+        let ge_pie = vec![yd(16.6, 10.3), yd(14.8, 13.9)];
+        let ge_hz = vec![yd(16.9, 11.2), yd(19.2, 11.2), yd(15.2, 15.4)];
+        let ge_na = vec![yd(16.0, 12.6), yd(19.8, 15.8)];
+        let ge_kou_l = vec![yd(15.8, 16.2), yd(15.8, 19.0)];
+        let ge_kou_r = vec![yd(16.2, 16.1), yd(19.0, 16.1), yd(18.8, 19.0)];
+        let ge_kou_b = vec![yd(16.2, 19.1), yd(18.5, 19.1)];
+        let ge_ss = vec![
+            mk(mu_dot.clone()),
+            mk(mu_pie.clone()),
+            mk(mu_v.clone()),
+            mk(mu_h.clone()),
+            mk(ge_pie),
+            mk(ge_hz),
+            mk(ge_na),
+            mk(ge_kou_l),
+            mk(ge_kou_r),
+            mk(ge_kou_b),
+        ];
+        let ge_out = pts_of(&run(ge_ss));
+        assert_eq!(
+            &ge_out[..4],
+            &[mu_h, mu_v, mu_pie, mu_dot],
+            "non-纟 木字旁+各 control must stay unaffected"
         );
     }
 }
