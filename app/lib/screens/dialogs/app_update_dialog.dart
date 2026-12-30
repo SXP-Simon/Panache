@@ -7,6 +7,7 @@ import '../../l10n/app_localizations.dart';
 import '../../services/updates/update_controller.dart';
 import '../../services/updates/update_model.dart';
 import '../../services/updates/update_notes.dart';
+import '../../widgets/app_notice.dart';
 import '../../widgets/app_update_card.dart';
 
 Future<bool?> showAppUpdateDialog(
@@ -78,8 +79,10 @@ class AppUpdateAvailableDialog extends StatelessWidget {
                       }
                     } catch (_) {
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text(l.updateOpenFailed)),
+                        AppNotice.show(
+                          context,
+                          l.updateOpenFailed,
+                          kind: NoticeKind.error,
                         );
                       }
                     }

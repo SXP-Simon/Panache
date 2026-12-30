@@ -203,8 +203,8 @@ void main() {
       expect(result.getUint8(inkPixel + index), closeTo(expected, 2));
     }
 
-    ScaffoldMessenger.of(tester.element(find.byType(WorkbenchPreview)))
-        .removeCurrentSnackBar();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('notice-close')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('expand-preview')));
     await tester.pumpAndSettle();

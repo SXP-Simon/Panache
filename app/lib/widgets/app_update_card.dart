@@ -6,6 +6,7 @@ import '../l10n/app_localizations.dart';
 import '../services/updates/update_controller.dart';
 import '../services/updates/update_model.dart';
 import '../services/updates/update_notes.dart';
+import 'app_notice.dart';
 import 'workbench_card.dart';
 
 class AppUpdateCard extends StatelessWidget {
@@ -179,8 +180,11 @@ class AppUpdateCard extends StatelessWidget {
                   mode: LaunchMode.externalApplication,
                 ) &&
                 context.mounted) {
-              ScaffoldMessenger.of(context)
-                  .showSnackBar(SnackBar(content: Text(l.updateOpenFailed)));
+              AppNotice.show(
+                context,
+                l.updateOpenFailed,
+                kind: NoticeKind.error,
+              );
             }
           },
           icon: const Icon(Icons.open_in_new),

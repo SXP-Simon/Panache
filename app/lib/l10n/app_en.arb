@@ -785,8 +785,8 @@
   "photoWorkflowTitle": "Make it look handwritten",
   "photoWorkflowSummary": "Once lines match up, soften the ink and add natural variation so it doesn't look pasted on.",
   "photoWorkflowApply": "Auto-tune look",
-  "photoWorkflowApplied": "Tuned for photographed paper (Homework notes, 82% opacity, 0.6 px softness, 40% rhythm, 50% optical spacing, 55% Han variation). Your aligned lines and font stayed the same.",
-  "photoWorkflowAppliedUndo": "Undo",
+  "photoWorkflowApplied": "Handwriting tuned",
+  "photoWorkflowKept": "Font and line alignment unchanged",
   "photoWorkflowRestored": "Restored your previous layout and ink settings.",
   "photoWorkflowGoFonts": "Choose font",
   "photoWorkflowGoLayout": "Adjust layout",
@@ -814,7 +814,8 @@
   "scenarioGridNotesTitle": "Neat grid notes",
   "scenarioGridNotesDesc": "Best for tidy handwritten grid notebooks with even character cells.",
   "scenarioGridNotesTags": "Fixed-width · Grid paper · 90% ink · 20% rhythm",
-  "scenarioPresetApplied": "Applied \"{name}\" preset. Your aligned paper lines and size stayed the same.",
+  "scenarioPresetApplied": "Applied “{name}”",
   "@scenarioPresetApplied": {"placeholders": {"name": {"type": "String"}}},
+  "scenarioPresetKept": "Line alignment and paper size unchanged",
   "scenarioPresetRestored": "Restored your previous font and preset settings."
 }

@@ -24,6 +24,7 @@ impl Glyphs<'_> {
         depth: usize,
         math: bool,
     ) -> Result<(f32, Vec<PositionedGlyph>)> {
+        self.node_letters.lift();
         let mut x: f32 = 0.;
         let mut children: Vec<PositionedGlyph> = Vec::new();
         let mut child_bytes = 0usize;

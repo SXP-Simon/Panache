@@ -22,12 +22,13 @@ type Stroke = Vec<Point>;
 
 struct Written {
     objects: Vec<Glyph>,
-    labels: Vec<Vec<Glyph>>,
+    labels: Vec<Vec<(Glyph, (super::flow::Sequence, usize))>>,
     measures: Measures,
 }
 
 impl Glyphs<'_> {
     pub(super) fn diagram(&mut self, diagram: &Diagram, size: f32, depth: usize) -> Result<Glyph> {
+        let start_flow = self.flow_state();
         let mut written = self.write_formulas(diagram, size, depth)?;
         let mut plan = Arrangement::settle(diagram, &written.measures, 1.);
         if !self.holds(&plan, &written.measures) {
@@ -43,6 +44,8 @@ impl Glyphs<'_> {
             let (width, height) = plan.extent();
             let ratio = (self.page_room.0 / width).min(self.page_room.1 / height);
             let smaller = (current * ratio).floor();
+            // Reset flow state so discarded sizing passes cannot shift positions.
+            self.restore_flow_state(start_flow.clone());
             written = self.write_formulas(diagram, smaller.min(current - 1.).max(8.), depth)?;
             plan = Arrangement::settle(diagram, &written.measures, 0.55);
         }
@@ -54,15 +57,18 @@ impl Glyphs<'_> {
             children.push((glyph, x.round() as i32, y.round() as i32));
         }
         for (index, (arrow, glyphs)) in diagram.arrows.iter().zip(written.labels).enumerate() {
-            for ((label, upright), tag) in arrow.labels.iter().zip(glyphs).zip(&plan.tags[index]) {
+            for ((label, (upright, label_state)), tag) in
+                arrow.labels.iter().zip(glyphs).zip(&plan.tags[index])
+            {
                 let glyph = if tag.angle == 0. {
                     upright
                 } else {
+                    let after_diagram = self.flow_state();
+                    self.restore_flow_state(label_state);
                     let large = measures.label_size * TURN_SAMPLES as f32;
-                    turned(
-                        self.math_sequence_at(&label.body, large, depth + 1)?,
-                        tag.angle,
-                    )?
+                    let rendered = self.math_sequence_at(&label.body, large, depth + 1);
+                    self.restore_flow_state(after_diagram);
+                    turned(rendered?, tag.angle)?
                 };
                 let x = tag.center.0 - (glyph.left + glyph.right()) as f32 / 2.;
                 let y = tag.center.1 - (glyph.top + glyph.bottom()) as f32 / 2.;
@@ -118,7 +124,11 @@ impl Glyphs<'_> {
                 arrow
                     .labels
                     .iter()
-                    .map(|label| self.math_sequence_at(&label.body, label_size, depth + 1))
+                    .map(|label| {
+                        let state = self.flow_state();
+                        let glyph = self.math_sequence_at(&label.body, label_size, depth + 1)?;
+                        Ok((glyph, state))
+                    })
                     .collect::<Result<Vec<_>>>()
             })
             .collect::<Result<Vec<_>>>()?;
@@ -135,7 +145,7 @@ impl Glyphs<'_> {
                 .iter()
                 .map(|row| {
                     row.iter()
-                        .map(|g| (g.mask.width() as f32, g.mask.height() as f32))
+                        .map(|(g, _)| (g.mask.width() as f32, g.mask.height() as f32))
                         .collect()
                 })
                 .collect(),

@@ -5,6 +5,7 @@ import '../services/mcp_connection_stub.dart'
     if (dart.library.io) '../services/mcp_connection_native.dart';
 import '../theme/handwriting_theme.dart';
 import '../theme/nouveau_ornament.dart';
+import 'app_notice.dart';
 import 'project_source_link.dart';
 import 'support_author.dart';
 import 'theme_color_editor.dart';
@@ -256,8 +257,10 @@ class WorkbenchShell extends StatelessWidget {
                             update(() => motion = value);
                             final saved = await onReduceMotionChanged!(value);
                             if (!saved && context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text(l.motionSaveFailed)),
+                              AppNotice.show(
+                                sheetContext.mounted ? sheetContext : context,
+                                l.motionSaveFailed,
+                                kind: NoticeKind.error,
                               );
                             }
                           },

@@ -200,7 +200,7 @@ void main() {
             );
             expect(keyed('png-blur-gradient'), findsOneWidget);
 
-            // Guide one-click apply + SnackBar Undo restores previous values.
+            // Guide one-click apply + Undo restores previous values.
             await openGuide();
             await tap('guide-apply-photo-homework');
             expect(workspace.settings.layoutStyle, 'homework');
@@ -210,13 +210,37 @@ void main() {
             expect(workspace.settings.opticalSpacing, 50);
             expect(workspace.settings.values['han_variation'], '55');
 
-            final undoButton = find.byType(SnackBarAction);
-            expect(undoButton, findsOneWidget);
+            if (size.width < 900) {
+              expect(
+                t.getBottomLeft(keyed('app-notice')).dy,
+                lessThan(t.getTopLeft(keyed('open-paper')).dy),
+              );
+            }
+            final undoButton = keyed('notice-action');
+            expect(undoButton.hitTestable(), findsOneWidget);
             await t.tap(undoButton);
             await t.pumpAndSettle();
             expect(workspace.settings.layoutStyle, 'standard');
             expect(workspace.settings.values['ink_opacity'], '100');
             expect(workspace.settings.writingRhythm, 0);
+            final restored = AppLocalizations.of(
+              t.element(find.byType(Workbench)),
+            )!.photoWorkflowRestored;
+            expect(find.text(restored), findsOneWidget);
+            await t.pump(const Duration(seconds: 5));
+            await t.pumpAndSettle();
+            expect(find.text(restored), findsNothing);
+
+            if (size.width < 900) {
+              await openGuide();
+              await tap('guide-apply-photo-homework');
+              expect(undoButton.hitTestable(), findsOneWidget);
+              await t.tapAt(Offset(size.width / 2, 20));
+              await t.pumpAndSettle();
+              expect(keyed('app-notice'), findsNothing);
+              expect(workspace.settings.values['ink_opacity'], '82');
+              await t.pump(const Duration(seconds: 1));
+            }
             expect(t.takeException(), isNull);
           },
         );
@@ -280,7 +304,7 @@ void main() {
       );
 
       // Apply realistic defaults from the paper workflow card and verify
-      // geometry preservation + SnackBar Undo.
+      // geometry preservation + Undo.
       final applyButton = find.byKey(
         const ValueKey('apply-photo-homework-preset'),
       );
@@ -293,7 +317,7 @@ void main() {
       expect(workspace.settings.values['top_margin'], '60');
       expect(workspace.settings.values['font_size'], '17');
 
-      await t.tap(find.byType(SnackBarAction));
+      await t.tap(find.byKey(const ValueKey('notice-action')));
       await t.pumpAndSettle();
       expect(workspace.settings.layoutStyle, 'standard');
       expect(workspace.settings.values['ink_opacity'], '100');
@@ -534,7 +558,7 @@ void main() {
         await t.pumpAndSettle();
         await capture('ui-paper-workflow');
 
-        // 2. Apply realistic defaults -> show SnackBar + switch to Ink panel
+        // 2. Apply realistic defaults -> show notice + switch to Ink panel
         //    with rendered homework preview on the right.
         if (brightness == Brightness.light) {
           final applyBtn = find.byKey(
@@ -560,9 +584,6 @@ void main() {
           await capture('ui-ink-tuned');
 
           // 3. Beginner Guide showing the 5-step photo homework card at top.
-          ScaffoldMessenger.of(
-            t.element(find.byType(Scaffold)),
-          ).hideCurrentSnackBar();
           await t.tap(find.byKey(const ValueKey('open-guide')));
           await t.pumpAndSettle();
           await capture('ui-guide-photo-case');

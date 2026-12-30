@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../l10n/app_localizations.dart';
 import '../../services/api.dart';
 import '../../services/local_fonts.dart';
+import '../../widgets/app_notice.dart';
 
 class LocalFontDialog extends StatefulWidget {
   const LocalFontDialog({super.key, required this.api});
@@ -102,8 +103,11 @@ class _LocalFontDialogState extends State<LocalFontDialog> {
     }
     if (mounted) {
       final l = AppLocalizations.of(context)!;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: SelectableText(l.openFontFolderFailed(path))),
+      AppNotice.show(
+        context,
+        l.openFontFolderFailed(path),
+        kind: NoticeKind.error,
+        selectable: true,
       );
     }
   }
