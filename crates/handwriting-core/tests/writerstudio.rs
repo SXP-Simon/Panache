@@ -7428,3 +7428,429 @@ fn rule_0a16_shi_and_yi_compounds_real_font_order() {
         }
     }
 }
+
+#[test]
+fn rule_0a17_jin_compounds_real_font_order() {
+    use handwriting_core::writerstudio::{Compensation, Mode, Options, generate};
+    use handwriting_core::{
+        Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest,
+    };
+    use serde_json::Value;
+    use std::path::Path;
+
+    let font_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("bundled LXGW WenKai font");
+    let fonts = FontBook::new(&font_bytes, &[]).expect("load FontBook");
+
+    let run_pages =
+        |text: String, font_size: f32, seed: u64, margin_14mm: bool| -> Vec<Vec<Vec<[f64; 2]>>> {
+            let params = if margin_14mm {
+                let scale = 1036.0f32 / 1000.0;
+                Parameters {
+                    width: Some(1036),
+                    height: Some(420),
+                    font_size: font_size * scale,
+                    line_spacing: (font_size * 1.9).round() * scale,
+                    left_margin: 98.0,
+                    right_margin: 98.0,
+                    top_margin: 98.0,
+                    bottom_margin: 98.0,
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            } else {
+                Parameters {
+                    width: Some(1000),
+                    height: Some(405),
+                    font_size,
+                    line_spacing: (font_size * 1.9).round(),
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            };
+            let options = Options {
+                width_mm: 148.0,
+                pen_mm: 0.35,
+                compensation: Compensation::Off,
+                mode: Mode::Hybrid,
+                dot_dab: false,
+                page: None,
+            };
+            let req = RenderRequest {
+                text,
+                params,
+                fonts: fonts.clone(),
+                limits: Limits::default(),
+                background: None,
+                extra_backgrounds: Vec::new(),
+            };
+            let book = generate(&req, options, &Cancellation::default(), |_| Ok(())).unwrap();
+            let mut buf = Vec::new();
+            book.write_plotter_json(&mut buf, &Cancellation::default())
+                .unwrap();
+            let json: Value = serde_json::from_slice(&buf).unwrap();
+            json["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|pg| {
+                    let mut out = Vec::new();
+                    for blk in pg["blocks"].as_array().unwrap() {
+                        for st in blk["strokes"].as_array().unwrap() {
+                            if st["kind"].as_str() == Some("extra") {
+                                continue;
+                            }
+                            let pts: Vec<[f64; 2]> = st["pts"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                                .collect();
+                            if pts.len() >= 2 {
+                                out.push(pts);
+                            }
+                        }
+                    }
+                    out
+                })
+                .collect()
+        };
+
+    type GroupEntry = ([f64; 2], [f64; 2], (f64, f64, f64, f64));
+    let bbox_iter = |pts: &[[f64; 2]]| -> (f64, f64, f64, f64) {
+        let mut l = f64::INFINITY;
+        let mut t = f64::INFINITY;
+        let mut r = f64::NEG_INFINITY;
+        let mut b = f64::NEG_INFINITY;
+        for p in pts {
+            l = l.min(p[0]);
+            t = t.min(p[1]);
+            r = r.max(p[0]);
+            b = b.max(p[1]);
+        }
+        (l, t, r, b)
+    };
+
+    // Mirrors `Rule 0a-17` canonical order verification on normalized plotter-json strokes.
+    let check_jin_subcell = |sub: &[Vec<[f64; 2]>],
+                             allow_stub: bool,
+                             verify_stub_slot: bool|
+     -> Option<&'static str> {
+        if !(5..=7).contains(&sub.len()) {
+            return None;
+        }
+        let n_sub = sub.len();
+        let mut parents: Vec<usize> = (0..n_sub).collect();
+        let find = |parents: &mut [usize], mut i: usize| -> usize {
+            while parents[i] != i {
+                parents[i] = parents[parents[i]];
+                i = parents[i];
+            }
+            i
+        };
+        for i in 0..n_sub {
+            let ei = [sub[i][0], *sub[i].last().unwrap()];
+            for (j, sj) in sub.iter().enumerate().skip(i + 1) {
+                let ej = [sj[0], *sj.last().unwrap()];
+                let connected = ei
+                    .iter()
+                    .any(|a| ej.iter().any(|b| (a[0] - b[0]).hypot(a[1] - b[1]) <= 0.205));
+                if connected {
+                    let p = find(&mut parents, i);
+                    let q = find(&mut parents, j);
+                    parents[p.max(q)] = p.min(q);
+                }
+            }
+        }
+        let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); n_sub];
+        for i in 0..n_sub {
+            buckets[find(&mut parents, i)].push(i);
+        }
+        buckets.retain(|g| !g.is_empty());
+        if !(5..=7).contains(&buckets.len()) {
+            return None;
+        }
+        let entries: Vec<GroupEntry> = buckets
+            .iter()
+            .map(|idxs| {
+                let p0 = sub[idxs[0]][0];
+                let p1 = *sub[*idxs.last().unwrap()].last().unwrap();
+                let mut l = f64::INFINITY;
+                let mut t = f64::INFINITY;
+                let mut r = f64::NEG_INFINITY;
+                let mut b = f64::NEG_INFINITY;
+                for &idx in idxs {
+                    let (gl, gt, gr, gb) = bbox_iter(&sub[idx]);
+                    l = l.min(gl);
+                    t = t.min(gt);
+                    r = r.max(gr);
+                    b = b.max(gb);
+                }
+                (p0, p1, (l, t, r, b))
+            })
+            .collect();
+        let cl = entries.iter().map(|e| e.2.0).fold(f64::INFINITY, f64::min);
+        let ct = entries.iter().map(|e| e.2.1).fold(f64::INFINITY, f64::min);
+        let cr = entries
+            .iter()
+            .map(|e| e.2.2)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let cb = entries
+            .iter()
+            .map(|e| e.2.3)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let cw = cr - cl;
+        let ch = cb - ct;
+        if cw < 1.4 || ch < 2.5 || ch < 1.35 * cw {
+            return None;
+        }
+        let mut stubs: Vec<(GroupEntry, usize)> = Vec::new();
+        let mut core: Vec<GroupEntry> = Vec::new();
+        for (idx, e) in entries.into_iter().enumerate() {
+            let (w, h) = (e.2.2 - e.2.0, e.2.3 - e.2.1);
+            if w <= 0.14 * cw && h <= 0.08 * ch {
+                stubs.push((e, idx));
+            } else {
+                core.push(e);
+            }
+        }
+        if stubs.len() > 1 || (!allow_stub && !stubs.is_empty()) || !(5..=6).contains(&core.len()) {
+            return None;
+        }
+        if let Some((sb, st_idx)) = stubs.first().copied() {
+            let near = core.iter().any(|cb| {
+                sb.2.0 <= cb.2.2 + 0.10 * cw
+                    && sb.2.2 >= cb.2.0 - 0.10 * cw
+                    && sb.2.1 <= cb.2.3 + 0.10 * ch
+                    && sb.2.3 >= cb.2.1 - 0.10 * ch
+            });
+            if !near {
+                return None;
+            }
+            if verify_stub_slot {
+                let (sx, sy) = (0.5 * (sb.2.0 + sb.2.2), 0.5 * (sb.2.1 + sb.2.3));
+                let best_pos = core
+                    .iter()
+                    .enumerate()
+                    .min_by(|(_, a), (_, b)| {
+                        let dist2 = |cb: &GroupEntry| {
+                            let px = sx.clamp(cb.2.0, cb.2.2);
+                            let py = sy.clamp(cb.2.1, cb.2.3);
+                            (sx - px).powi(2) + (sy - py).powi(2)
+                        };
+                        dist2(a).total_cmp(&dist2(b))
+                    })
+                    .map(|(i, _)| i)
+                    .unwrap();
+                if st_idx != best_pos + 1 {
+                    return None;
+                }
+            }
+        }
+        let nbox = |e: GroupEntry| {
+            (
+                (e.2.0 - cl) / cw,
+                (e.2.1 - ct) / ch,
+                (e.2.2 - cl) / cw,
+                (e.2.3 - ct) / ch,
+            )
+        };
+        let np0 = |e: GroupEntry| [(e.0[0] - cl) / cw, (e.0[1] - ct) / ch];
+        let np1 = |e: GroupEntry| [(e.1[0] - cl) / cw, (e.1[1] - ct) / ch];
+
+        let is_pie = |e: GroupEntry| {
+            let (l, t, r, b) = nbox(e);
+            let (p0, p1) = (np0(e), np1(e));
+            t <= 0.06
+                && l <= 0.12
+                && (0.28..=0.56).contains(&b)
+                && (0.24..=0.68).contains(&(r - l))
+                && (0.24..=0.52).contains(&(b - t))
+                && p0[0] >= p1[0] + 0.20
+                && p1[1] >= p0[1] + 0.20
+                && p1[0] <= 0.16
+        };
+        let is_hbar = |e: GroupEntry| {
+            let (l, t, r, b) = nbox(e);
+            let (p0, p1) = (np0(e), np1(e));
+            (b - t) <= 0.12
+                && (r - l) >= 0.30
+                && t >= 0.08
+                && b <= 0.74
+                && (p1[0] - p0[0]).abs() >= 0.24
+                && (p1[1] - p0[1]).abs() <= 0.10
+        };
+        let is_stem = |e: GroupEntry| {
+            let (l, t, r, b) = nbox(e);
+            let (p0, p1) = (np0(e), np1(e));
+            let cx = 0.5 * (l + r);
+            (r - l) <= 0.42
+                && (0.24..=0.80).contains(&cx)
+                && (0.26..=0.55).contains(&t)
+                && b >= 0.86
+                && (b - t) >= 0.38
+                && p1[1] >= p0[1] + 0.32
+                && (p1[0] - p0[0]).abs() <= 0.38
+        };
+        let is_ti = |e: GroupEntry| {
+            let (l, t, r, b) = nbox(e);
+            let (p0, p1) = (np0(e), np1(e));
+            let diag_ok = (p1[0] >= p0[0] + 0.20 && p0[1] >= p1[1] + 0.05)
+                || (p0[0] >= p1[0] + 0.20 && p1[1] >= p0[1] + 0.05);
+            t >= 0.72
+                && b >= 0.92
+                && r >= 0.80
+                && (0.24..=0.76).contains(&(r - l))
+                && (0.06..=0.24).contains(&(b - t))
+                && diag_ok
+        };
+        let is_stem_ti = |e: GroupEntry| {
+            let (l, t, r, b) = nbox(e);
+            let (p0, p1) = (np0(e), np1(e));
+            (0.28..=0.72).contains(&(r - l))
+                && r >= 0.80
+                && (0.26..=0.55).contains(&t)
+                && b >= 0.92
+                && (0.24..=0.72).contains(&p0[0])
+                && p0[1] <= t + 0.08
+                && p1[0] >= p0[0] + 0.18
+                && (0.76..=0.96).contains(&p1[1])
+                && p1[1] <= b - 0.05
+        };
+
+        if !is_pie(core[0]) || !is_hbar(core[1]) || !is_hbar(core[2]) || !is_hbar(core[3]) {
+            return None;
+        }
+        let top_b = nbox(core[1]);
+        let mid_b = nbox(core[2]);
+        let low_b = nbox(core[3]);
+        if top_b.0 < 0.16
+            || !(0.10..=0.30).contains(&top_b.1)
+            || low_b.1 < 0.50
+            || mid_b.1 - top_b.1 < 0.08
+            || low_b.1 - mid_b.1 < 0.08
+        {
+            return None;
+        }
+        let st_b = nbox(core[4]);
+        let st_x = np0(core[4])[0];
+        if st_b.1 < top_b.3 - 0.04
+            || st_b.1 > mid_b.3 + 0.06
+            || st_b.3 < low_b.3 + 0.18
+            || !(low_b.0 - 0.04..=low_b.2 + 0.04).contains(&st_x)
+        {
+            return None;
+        }
+        if core.len() == 6 && is_stem(core[4]) && is_ti(core[5]) {
+            Some("jin_split")
+        } else if core.len() == 5 && is_stem_ti(core[4]) {
+            Some("jin_fused")
+        } else {
+            None
+        }
+    };
+
+    let targets: Vec<char> =
+        "针钢铁铜银锁错镜钟钱钉钓钙钠钛铝铅锡锦键锅锋锤锻镀镇链锣铲钻铃铭钧锐销锈镁锌铺锯饭饮饿馆饼饺蚀饰行往待得很律他们仁什化代任和科种程稳林村树校牛物特牧生失矢知短矩车轮软石破社礼视祥初补衫竹气王丰土干平年"
+            .chars()
+            .collect();
+    let batch_text = targets
+        .iter()
+        .map(char::to_string)
+        .collect::<Vec<_>>()
+        .join("\n---\n");
+
+    let p64 = run_pages(batch_text.clone(), 64.0, 7, false);
+    let by64 = |c: char| &p64[targets.iter().position(|&x| x == c).unwrap()];
+    for (c, range, allow_stub, expected) in [
+        ('铜', 0..6, false, "jin_split"),
+        ('锁', 0..6, false, "jin_split"),
+        ('锡', 0..6, false, "jin_split"),
+        ('铃', 0..6, false, "jin_split"),
+    ] {
+        assert_eq!(
+            check_jin_subcell(&by64(c)[range.clone()], allow_stub, true),
+            Some(expected),
+            "{c} (64px) {range:?}"
+        );
+    }
+
+    let p80 = run_pages(batch_text.clone(), 80.0, 7, false);
+    let by80 = |c: char| &p80[targets.iter().position(|&x| x == c).unwrap()];
+    for (c, range, allow_stub, expected) in [
+        ('钢', 0..6, false, "jin_split"),
+        ('银', 0..6, false, "jin_split"),
+        ('钓', 0..6, false, "jin_split"),
+        ('钠', 0..6, false, "jin_split"),
+        ('锈', 0..6, false, "jin_split"),
+        ('锌', 0..6, false, "jin_split"),
+    ] {
+        assert_eq!(
+            check_jin_subcell(&by80(c)[range.clone()], allow_stub, true),
+            Some(expected),
+            "{c} (80px) {range:?}"
+        );
+    }
+
+    let p64m = run_pages(batch_text.clone(), 64.0, 7, true);
+    let by64m = |c: char| &p64m[targets.iter().position(|&x| x == c).unwrap()];
+    for (c, range, allow_stub, expected) in [
+        ('铜', 0..6, false, "jin_split"),
+        ('钻', 1..7, false, "jin_split"),
+        ('钧', 0..6, false, "jin_split"),
+    ] {
+        assert_eq!(
+            check_jin_subcell(&by64m(c)[range.clone()], allow_stub, true),
+            Some(expected),
+            "{c} (64px, m14) {range:?}"
+        );
+    }
+
+    let p80m = run_pages(batch_text, 80.0, 7, true);
+    let by80m = |c: char| &p80m[targets.iter().position(|&x| x == c).unwrap()];
+    for (c, range, allow_stub, expected) in [
+        ('银', 0..6, false, "jin_split"),
+        ('钟', 0..6, false, "jin_split"),
+        ('钱', 0..6, false, "jin_split"),
+        ('钉', 0..7, true, "jin_split"),
+        ('钠', 0..6, false, "jin_split"),
+        ('铅', 0..6, false, "jin_split"),
+        ('锦', 0..6, false, "jin_split"),
+    ] {
+        assert_eq!(
+            check_jin_subcell(&by80m(c)[range.clone()], allow_stub, true),
+            Some(expected),
+            "{c} (80px, m14) {range:?}"
+        );
+    }
+
+    let negs: Vec<char> =
+        "饭饮饿馆饼饺蚀饰行往待得很律他们仁什化代任和科种程稳林村树校牛物特牧生失矢知短矩车轮软石破社礼视祥初补衫竹气王丰土干平年"
+            .chars()
+            .collect();
+    for (label, pages) in [
+        ("64px", &p64),
+        ("80px", &p80),
+        ("64px, m14", &p64m),
+        ("80px, m14", &p80m),
+    ] {
+        for neg in &negs {
+            let st = &pages[targets.iter().position(|x| x == neg).unwrap()];
+            for win_len in 5..=7 {
+                for w in st.windows(win_len) {
+                    assert!(
+                        check_jin_subcell(w, true, false).is_none(),
+                        "{neg} ({label}) negative window(len={win_len}) matched Rule 0a-17"
+                    );
+                }
+            }
+        }
+    }
+}
