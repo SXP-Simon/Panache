@@ -5260,6 +5260,210 @@ fn emit_cell_recursive(
                     }
                 }
             }
+
+            // 0a-21. `舟` / `舟字旁` (`顶短撇 -> 左竖撇 -> 横折钩 -> 上点 -> 中横/提 -> 下点`).
+            // Supports both horizontal crossbars (`舟`) and left-to-right rising `提` (`舟字旁`),
+            // keeps micro-stub bounds tight (`<= 0.12 * cw && <= 0.06 * ch`) so interior dots
+            // `d1`/`d2` stay core strokes, converts `Stroke.pts` bottom-up `y` to top-down `y_down`
+            // for `hzg`'s upper shoulder check, reuses `insert_stub_after_nearest_core`, strictly
+            // bypasses `Kind::Native` via `all_centerline`, never splits `BatchBox`es, and never
+            // mutates immutable `strokes`.
+            if (6..=7).contains(&cell.len()) && ch >= 2.2 && ch >= 0.72 * cw {
+                let mut stub_ids = Vec::new();
+                let mut core_ids = Vec::new();
+                for (i, b) in cell.iter().enumerate() {
+                    if b.w() <= 0.12 * cw && b.h() <= 0.06 * ch {
+                        stub_ids.push(i);
+                    } else {
+                        core_ids.push(i);
+                    }
+                }
+                let stub_ok = stub_ids.is_empty()
+                    || (stub_ids.len() == 1 && {
+                        let sb = &cell[stub_ids[0]];
+                        core_ids.iter().any(|&ci| {
+                            let cb = &cell[ci];
+                            sb.left <= cb.right + 0.10 * cw
+                                && sb.right >= cb.left - 0.10 * cw
+                                && sb.top <= cb.bottom + 0.10 * ch
+                                && sb.bottom >= cb.top - 0.10 * ch
+                        })
+                    });
+                if stub_ok && core_ids.len() == 6 {
+                    let nbox = |i: usize| -> (f64, f64, f64, f64) {
+                        let b = &cell[i];
+                        (
+                            (b.left - c_left) / cw,
+                            (b.top - c_top) / ch,
+                            (b.right - c_left) / cw,
+                            (b.bottom - c_top) / ch,
+                        )
+                    };
+                    let npt =
+                        |p: [f64; 2]| -> [f64; 2] { [(p[0] - c_left) / cw, (p[1] - c_top) / ch] };
+                    let endpoints = |i: usize| -> ([f64; 2], [f64; 2]) {
+                        let p0 = npt(p_start(&cell[i]));
+                        let p1 = npt(p_end(&cell[i]));
+                        if p0[1] <= p1[1] { (p0, p1) } else { (p1, p0) }
+                    };
+                    let match_zhou = || -> Option<Vec<usize>> {
+                        let bars: Vec<usize> = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|&i| {
+                                let p0 = npt(p_start(&cell[i]));
+                                let p1 = npt(p_end(&cell[i]));
+                                let (pl, pr) = if p0[0] <= p1[0] { (p0, p1) } else { (p1, p0) };
+                                let dx = (p1[0] - p0[0]).abs();
+                                let dy = (p1[1] - p0[1]).abs();
+                                let b = nbox(i);
+                                let bh = b.3 - b.1;
+                                let cy = 0.5 * (b.1 + b.3);
+                                let shape_ok = dx >= 0.58
+                                    && ((dy <= 0.24 * dx && bh <= 0.20)
+                                        || (pl[1] >= pr[1] + 0.04
+                                            && dy <= 0.44 * dx
+                                            && bh <= 0.30));
+                                shape_ok
+                                    && b.0 <= 0.16
+                                    && b.2 >= 0.84
+                                    && (0.36..=0.68).contains(&cy)
+                            })
+                            .collect();
+                        if bars.len() != 1 {
+                            return None;
+                        }
+                        let bar = bars[0];
+                        let bb = nbox(bar);
+
+                        let tps: Vec<usize> = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|&i| {
+                                if i == bar {
+                                    return false;
+                                }
+                                let (t, bot) = endpoints(i);
+                                let b = nbox(i);
+                                b.1 <= 0.08
+                                    && (0.14..=0.34).contains(&b.3)
+                                    && b.0 >= 0.18
+                                    && b.2 <= 0.78
+                                    && (b.2 - b.0) <= 0.48
+                                    && bot[1] >= t[1] + 0.10
+                            })
+                            .collect();
+                        if tps.len() != 1 {
+                            return None;
+                        }
+                        let tp = tps[0];
+                        let tpb = nbox(tp);
+
+                        let rem: Vec<usize> = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|&i| i != bar && i != tp)
+                            .collect();
+                        let lvs: Vec<usize> = rem
+                            .iter()
+                            .copied()
+                            .filter(|&i| {
+                                let (t, bot) = endpoints(i);
+                                let b = nbox(i);
+                                (0.12..=0.36).contains(&b.1)
+                                    && b.3 >= 0.88
+                                    && b.0 <= 0.28
+                                    && b.2 <= 0.62
+                                    && t[0] >= bot[0] - 0.06
+                            })
+                            .collect();
+                        let hzgs: Vec<usize> = rem
+                            .iter()
+                            .copied()
+                            .filter(|&i| {
+                                let b = nbox(i);
+                                (0.12..=0.36).contains(&b.1)
+                                    && b.3 >= 0.82
+                                    && b.2 >= 0.70
+                                    && (b.2 - b.0) >= 0.25
+                            })
+                            .collect();
+                        if lvs.len() != 1 || hzgs.len() != 1 || lvs[0] == hzgs[0] {
+                            return None;
+                        }
+                        let (lv, hzg) = (lvs[0], hzgs[0]);
+                        let (lvb, hzgb) = (nbox(lv), nbox(hzg));
+                        if lvb.0 >= hzgb.0 + 0.08 || hzgb.2 <= lvb.2 + 0.08 {
+                            return None;
+                        }
+                        let mut top_min_x = f64::INFINITY;
+                        let mut top_max_x = f64::NEG_INFINITY;
+                        for &idx in &cell[hzg].indices {
+                            if strokes[idx].kind == Kind::Extra {
+                                continue;
+                            }
+                            for p in &strokes[idx].pts {
+                                let np = npt([p[0], height_mm - p[1]]);
+                                if np[1] <= hzgb.1 + 0.16 {
+                                    top_min_x = top_min_x.min(np[0]);
+                                    top_max_x = top_max_x.max(np[0]);
+                                }
+                            }
+                        }
+                        if !top_min_x.is_finite() || top_max_x - top_min_x < 0.20 {
+                            return None;
+                        }
+
+                        let mut r2: Vec<usize> =
+                            rem.into_iter().filter(|&i| i != lv && i != hzg).collect();
+                        if r2.len() != 2 {
+                            return None;
+                        }
+                        r2.sort_by(|&a, &b| {
+                            let ba = nbox(a);
+                            let bb = nbox(b);
+                            (0.5 * (ba.1 + ba.3)).total_cmp(&(0.5 * (bb.1 + bb.3)))
+                        });
+                        let (d1, d2) = (r2[0], r2[1]);
+                        let (d1b, d2b) = (nbox(d1), nbox(d2));
+                        let d1_cy = 0.5 * (d1b.1 + d1b.3);
+                        let d2_cy = 0.5 * (d2b.1 + d2b.3);
+                        let bar_cy = 0.5 * (bb.1 + bb.3);
+                        for db in [d1b, d2b] {
+                            if (db.3 - db.1) > 0.26
+                                || (db.2 - db.0) > 0.36
+                                || db.0 < lvb.0 + 0.06
+                                || db.2 > hzgb.2 - 0.04
+                            {
+                                return None;
+                            }
+                        }
+                        if !(tpb.3 - 0.04..=bar_cy - 0.06).contains(&d1_cy)
+                            || !(bar_cy + 0.08..=lvb.3.min(hzgb.3) + 0.04).contains(&d2_cy)
+                        {
+                            return None;
+                        }
+                        Some(vec![tp, lv, hzg, d1, bar, d2])
+                    };
+
+                    if let Some(mut seq) = match_zhou() {
+                        if let Some(&st_id) = stub_ids.first() {
+                            insert_stub_after_nearest_core(&cell, &mut seq, st_id);
+                        }
+                        let mut slots: Vec<Option<BatchBox>> = cell.into_iter().map(Some).collect();
+                        let batches: Vec<BatchBox> =
+                            seq.into_iter().map(|i| slots[i].take().unwrap()).collect();
+                        let refs: Vec<&[BatchBox]> =
+                            batches.iter().map(std::slice::from_ref).collect();
+                        mark_canonical(&refs, strokes, cell_canonical);
+                        for batch in batches {
+                            *cursor = *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+                            order.extend(batch.indices);
+                        }
+                        return;
+                    }
+                }
+            }
         }
     }
 
@@ -16484,6 +16688,198 @@ mod tests {
                 mk(vec![[17.0, 45.4], [18.0, 41.0]]),                 // lower right leg
             ],
             "corner-split 4-stroke 口 under top dot must bypass Rule 0a-20 Branch B",
+        );
+    }
+
+    #[test]
+    fn rule_0a21_zhou_boat_radical_order_and_guards() {
+        let cancel = Cancellation::default();
+        let mk_kind = |pts: Vec<Point>, kind: Kind| Stroke {
+            pts,
+            closed: false,
+            kind,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+            is_dot_dab: false,
+        };
+        let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
+        let run = |strokes: Vec<Stroke>| {
+            let mut p = Project {
+                width_mm: 60.0,
+                height_mm: 60.0,
+                strokes,
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            p.arrange(&cancel).unwrap();
+            p.strokes
+        };
+        let pt_sq = |nx: f64, ny: f64| [10.0 + nx * 8.0, 50.0 - ny * 10.0];
+        let pt_tall = |nx: f64, ny: f64| [10.0 + nx * 5.0, 50.0 - ny * 10.0];
+        let pts_of =
+            |ss: &[Stroke]| -> Vec<Vec<Point>> { ss.iter().map(|s| s.pts.clone()).collect() };
+        let min_yd = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 50.0 - p[1])
+                .fold(f64::INFINITY, f64::min)
+        };
+        let max_yd = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 50.0 - p[1])
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        let min_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - 10.0;
+        let max_x =
+            |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - 10.0;
+
+        let assert_same_as_native = |ss: Vec<Stroke>, msg: &str| {
+            let native: Vec<Stroke> = ss
+                .iter()
+                .map(|s| mk_kind(s.pts.clone(), Kind::Native))
+                .collect();
+            assert_eq!(pts_of(&run(ss)), pts_of(&run(native)), "{msg}");
+        };
+
+        // 1. Standalone `舟` (scrambled `[d2, bar, hzg, d1, lv, tp]`, endpoints > 0.205mm apart)
+        // + strict `Kind::Native` bypass.
+        let zhou_in = vec![
+            mk(vec![pt_sq(0.42, 0.68), pt_sq(0.56, 0.84)]), // d2
+            mk(vec![pt_sq(0.02, 0.52), pt_sq(0.98, 0.49)]), // bar
+            mk(vec![
+                pt_sq(0.32, 0.22),
+                pt_sq(0.84, 0.20),
+                pt_sq(0.82, 0.96),
+            ]), // hzg
+            mk(vec![pt_sq(0.44, 0.29), pt_sq(0.56, 0.43)]), // d1
+            mk(vec![pt_sq(0.24, 0.24), pt_sq(0.16, 0.98)]), // lv
+            mk(vec![pt_sq(0.52, 0.00), pt_sq(0.38, 0.19)]), // tp
+        ];
+        let zhou_nat_in: Vec<Stroke> = zhou_in
+            .iter()
+            .map(|s| mk_kind(s.pts.clone(), Kind::Native))
+            .collect();
+        let out = run(zhou_in);
+        let nat = run(zhou_nat_in);
+        assert_eq!(out.len(), 6);
+        assert!(min_yd(&out[0]) <= 0.1 && max_yd(&out[0]) <= 2.2, "[0] tp");
+        assert!(min_x(&out[1]) <= 1.5 && max_yd(&out[1]) >= 9.6, "[1] lv");
+        assert!(
+            max_x(&out[2]) >= 6.5 && max_yd(&out[2]) >= 9.4 && min_yd(&out[2]) >= 1.8,
+            "[2] hzg"
+        );
+        assert!(
+            (2.7..=3.2).contains(&min_yd(&out[3])) && max_yd(&out[3]) <= 4.5,
+            "[3] d1"
+        );
+        assert!(
+            max_x(&out[4]) - min_x(&out[4]) >= 7.0 && (4.6..=5.4).contains(&min_yd(&out[4])),
+            "[4] bar"
+        );
+        assert!(min_yd(&out[5]) >= 6.5 && max_yd(&out[5]) <= 8.6, "[5] d2");
+        assert_ne!(
+            pts_of(&out),
+            pts_of(&nat),
+            "Rule 0a-21 must strictly bypass Kind::Native"
+        );
+
+        // 2. Narrow `舟字旁` with rising `提` + adjacent micro-stub near `bar` right end.
+        let zhou_stub = vec![
+            mk(vec![pt_tall(0.42, 0.68), pt_tall(0.58, 0.82)]), // d2
+            mk(vec![pt_tall(0.02, 0.60), pt_tall(0.96, 0.42)]), // bar (rising 提)
+            mk(vec![
+                pt_tall(0.32, 0.23),
+                pt_tall(0.84, 0.21),
+                pt_tall(0.82, 0.96),
+            ]), // hzg
+            mk(vec![pt_tall(0.44, 0.30), pt_tall(0.58, 0.43)]), // d1
+            mk(vec![pt_tall(0.24, 0.25), pt_tall(0.14, 0.98)]), // lv
+            mk(vec![pt_tall(0.52, 0.00), pt_tall(0.38, 0.19)]), // tp
+            mk(vec![pt_tall(0.95, 0.36), pt_tall(1.00, 0.39)]), // micro-stub near bar/hzg
+        ];
+        let out_stub = run(zhou_stub);
+        assert_eq!(out_stub.len(), 7);
+        assert!(min_yd(&out_stub[0]) <= 0.1, "stub[0] tp");
+        assert!(
+            max_yd(&out_stub[1]) >= 9.6 && min_x(&out_stub[1]) <= 0.9,
+            "stub[1] lv"
+        );
+        assert!(
+            max_x(&out_stub[2]) >= 4.0 && max_yd(&out_stub[2]) >= 9.4,
+            "stub[2] hzg"
+        );
+        let stub_pos = out_stub
+            .iter()
+            .position(|s| max_x(s) - min_x(s) <= 0.4 && min_yd(s) >= 3.4 && max_yd(s) <= 4.1)
+            .expect("micro-stub must remain intact");
+        assert_eq!(
+            stub_pos, 5,
+            "micro-stub nearest to bar right tip inserts right after bar"
+        );
+
+        // 3. Negatives: `丹`/`月`-like missing `tp`, `同`-like missing cross `bar`,
+        // `母`-like missing centered `tp`, and distant interior stub.
+        assert_same_as_native(
+            vec![
+                mk(vec![pt_sq(0.18, 0.04), pt_sq(0.84, 0.02)]), // top bar instead of tp
+                mk(vec![pt_sq(0.20, 0.24), pt_sq(0.14, 0.98)]),
+                mk(vec![
+                    pt_sq(0.32, 0.22),
+                    pt_sq(0.84, 0.20),
+                    pt_sq(0.82, 0.96),
+                ]),
+                mk(vec![pt_sq(0.44, 0.29), pt_sq(0.56, 0.43)]),
+                mk(vec![pt_sq(0.02, 0.52), pt_sq(0.98, 0.49)]),
+                mk(vec![pt_sq(0.42, 0.68), pt_sq(0.56, 0.84)]),
+            ],
+            "月/丹-like top bar instead of short pie must bypass Rule 0a-21",
+        );
+        assert_same_as_native(
+            vec![
+                mk(vec![pt_sq(0.52, 0.00), pt_sq(0.38, 0.19)]),
+                mk(vec![pt_sq(0.24, 0.24), pt_sq(0.16, 0.98)]),
+                mk(vec![
+                    pt_sq(0.32, 0.22),
+                    pt_sq(0.84, 0.20),
+                    pt_sq(0.82, 0.96),
+                ]),
+                mk(vec![pt_sq(0.44, 0.29), pt_sq(0.56, 0.43)]),
+                mk(vec![pt_sq(0.34, 0.52), pt_sq(0.68, 0.49)]), // tucked short bar, not full-width
+                mk(vec![pt_sq(0.42, 0.68), pt_sq(0.56, 0.84)]),
+            ],
+            "同/周-like short inner bar must bypass Rule 0a-21",
+        );
+        assert_same_as_native(
+            vec![
+                mk(vec![pt_sq(0.04, 0.00), pt_sq(0.14, 0.18)]), // far-left stroke like non-centered dot
+                mk(vec![pt_sq(0.24, 0.24), pt_sq(0.16, 0.98)]),
+                mk(vec![
+                    pt_sq(0.32, 0.22),
+                    pt_sq(0.84, 0.20),
+                    pt_sq(0.82, 0.96),
+                ]),
+                mk(vec![pt_sq(0.44, 0.29), pt_sq(0.56, 0.43)]),
+                mk(vec![pt_sq(0.02, 0.52), pt_sq(0.98, 0.49)]),
+                mk(vec![pt_sq(0.42, 0.68), pt_sq(0.56, 0.84)]),
+            ],
+            "off-center top stroke must bypass Rule 0a-21",
+        );
+        assert_same_as_native(
+            vec![
+                mk(vec![pt_sq(0.42, 0.68), pt_sq(0.56, 0.84)]), // d2
+                mk(vec![pt_sq(0.02, 0.52), pt_sq(0.98, 0.49)]), // bar
+                mk(vec![
+                    pt_sq(0.32, 0.22),
+                    pt_sq(0.84, 0.20),
+                    pt_sq(0.82, 0.96),
+                ]), // hzg
+                mk(vec![pt_sq(0.44, 0.29), pt_sq(0.56, 0.43)]), // d1
+                mk(vec![pt_sq(0.24, 0.24), pt_sq(0.16, 0.98)]), // lv
+                mk(vec![pt_sq(0.52, 0.00), pt_sq(0.38, 0.19)]), // tp
+                mk(vec![pt_sq(0.04, 0.00), pt_sq(0.10, 0.03)]), // distant interior stub
+            ],
+            "distant interior stub must fail proximity guard and bypass Rule 0a-21",
         );
     }
 }
