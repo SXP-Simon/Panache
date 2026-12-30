@@ -1168,6 +1168,75 @@ def _build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def analyze_json_bytes(
+    raw: bytes,
+    *,
+    kind: str = "auto",
+    bed_mm: tuple[float, float] | None = None,
+    allow_negative: bool = False,
+    hotspot_top: int = 5,
+    strict: bool = False,
+) -> dict[str, Any]:
+    """Validate raw `.plotter.json` v1 or `.wsproj` v1 bytes offline without raising on input defects."""
+    if kind not in ("auto", "plotter-json", "wsproj"):
+        raise CliError(f"unsupported kind: {_trunc(kind, 40)}")
+    if not (0 <= hotspot_top <= 100):
+        raise CliError("--hotspot-top must be in 0..100")
+
+    issues = IssueCollector()
+    detected_kind = kind
+    metrics: dict[str, Any] = {
+        "page_count": 0,
+        "stroke_count": 0,
+        "vertex_count": 0,
+        "pen_down_mm": 0.0,
+        "pen_up_mm": 0.0,
+        "bbox_mm": None,
+        "pens": [],
+        "air_hotspots": [],
+    }
+    if len(raw) > MAX_INPUT_BYTES:
+        issues.err("E_FILE_TOO_LARGE", f"input exceeds {MAX_INPUT_BYTES} byte limit", "root")
+    else:
+        ok_parse, data = _decode_json(raw, issues)
+        if ok_parse:
+            if not isinstance(data, dict):
+                issues.err("E_JSON_SYNTAX", "top-level JSON value must be an object", "root")
+            else:
+                if detected_kind == "auto":
+                    fmt = data.get("format")
+                    if fmt == "panache-plotter":
+                        detected_kind = "plotter-json"
+                    elif fmt == "writerstudio-project":
+                        detected_kind = "wsproj"
+                    else:
+                        issues.err(
+                            "E_SCHEMA_HEADER",
+                            f"cannot auto-detect format: {_trunc(fmt, 40)!r}",
+                            "root",
+                        )
+                if detected_kind == "plotter-json":
+                    metrics = _validate_plotter_json(
+                        data, bed_mm, allow_negative, hotspot_top, issues
+                    )
+                elif detected_kind == "wsproj":
+                    metrics = _validate_wsproj(
+                        data, bed_mm, allow_negative, hotspot_top, issues
+                    )
+
+    is_ok = issues.error_count == 0 and (not strict or issues.warning_count == 0)
+    return {
+        "ok": is_ok,
+        "kind": detected_kind,
+        **metrics,
+        "error_count": issues.error_count,
+        "warning_count": issues.warning_count,
+        "issues_truncated": issues.truncated,
+        "errors": issues.errors,
+        "warnings": issues.warnings,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
@@ -1188,47 +1257,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    issues = IssueCollector()
-    ok_parse, data = _decode_json(raw, issues)
-    detected_kind = args.kind
-    metrics: dict[str, Any] = {
-        "page_count": 0,
-        "stroke_count": 0,
-        "vertex_count": 0,
-        "pen_down_mm": 0.0,
-        "pen_up_mm": 0.0,
-        "bbox_mm": None,
-        "pens": [],
-        "air_hotspots": [],
-    }
-    if ok_parse:
-        if not isinstance(data, dict):
-            issues.err("E_JSON_SYNTAX", "top-level JSON value must be an object", "root")
-        else:
-            if detected_kind == "auto":
-                fmt = data.get("format")
-                if fmt == "panache-plotter":
-                    detected_kind = "plotter-json"
-                elif fmt == "writerstudio-project":
-                    detected_kind = "wsproj"
-                else:
-                    issues.err("E_SCHEMA_HEADER", f"cannot auto-detect format: {_trunc(fmt, 40)!r}", "root")
-            if detected_kind == "plotter-json":
-                metrics = _validate_plotter_json(data, bed_mm, args.allow_negative, args.hotspot_top, issues)
-            elif detected_kind == "wsproj":
-                metrics = _validate_wsproj(data, bed_mm, args.allow_negative, args.hotspot_top, issues)
-
-    is_ok = issues.error_count == 0 and (not args.strict or issues.warning_count == 0)
-    report: dict[str, Any] = {
-        "ok": is_ok,
-        "kind": detected_kind,
-        **metrics,
-        "error_count": issues.error_count,
-        "warning_count": issues.warning_count,
-        "issues_truncated": issues.truncated,
-        "errors": issues.errors,
-        "warnings": issues.warnings,
-    }
+    report = analyze_json_bytes(
+        raw,
+        kind=args.kind,
+        bed_mm=bed_mm,
+        allow_negative=args.allow_negative,
+        hotspot_top=args.hotspot_top,
+        strict=args.strict,
+    )
+    is_ok = bool(report["ok"])
     rendered = (
         json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
         if args.format == "json"

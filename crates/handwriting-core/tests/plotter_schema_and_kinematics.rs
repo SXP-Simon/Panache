@@ -2669,3 +2669,330 @@ fn json_and_wsproj_preflight_verifies_panache_exports_and_catches_schema_leaks()
         .unwrap();
     assert_eq!(miss.status.code(), Some(1));
 }
+
+#[test]
+fn bundle_preflight_verifies_out_dir_exports_and_catches_security_and_manifest_traps() {
+    let bin = env!("CARGO_BIN_EXE_panache-plot");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let script = root.join("examples/plotter/plotter_bundle_preflight.py");
+    let font = root.join("assets/font_assets/霞鹜文楷.ttf");
+    let tmp_dir = tempfile::tempdir().unwrap();
+    let sample = "Hello \\textcolor{red}{AB}\n---\nPage 2 \\textcolor{blue}{CD}\n";
+
+    let export_bundle = |name: &str, extra: &[&str]| -> PathBuf {
+        let out_dir = tmp_dir.path().join(name);
+        let mut child = Command::new(bin)
+            .args([
+                "--font",
+                font.to_str().unwrap(),
+                "--seed",
+                "7",
+                "--out-dir",
+                out_dir.to_str().unwrap(),
+            ])
+            .args(extra)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(sample.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "panache-plot {name} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out_dir
+    };
+
+    let run_pf = |dir: &Path, extra: &[&str]| -> std::process::Output {
+        Command::new("python3")
+            .arg(&script)
+            .arg(dir)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+
+    let parse_json = |out: &std::process::Output| -> Value {
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+            panic!(
+                "invalid json: {e}\nstdout={}\nstderr={}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+        })
+    };
+
+    // 1. All 8 real `--out-dir` bundle exports pass `--strict` cleanly.
+    let real_cases: Vec<(&str, Vec<&str>, usize)> = vec![
+        (
+            "gcode-pen-layers",
+            vec![
+                "-f",
+                "gcode",
+                "--pen-layers",
+                "--profile",
+                "eleksdraw-servo",
+                "--all-pages",
+            ],
+            4,
+        ),
+        (
+            "hpgl-hp7475a",
+            vec!["-f", "hpgl", "--profile", "hp7475a", "--all-pages"],
+            2,
+        ),
+        (
+            "svg-axidraw-layers",
+            vec![
+                "-f",
+                "svg",
+                "--svg-grouping",
+                "axidraw",
+                "--pen-layers",
+                "--all-pages",
+            ],
+            4,
+        ),
+        (
+            "dxf-guides",
+            vec!["-f", "dxf", "--dxf-guides", "--all-pages"],
+            2,
+        ),
+        ("json", vec!["-f", "json", "--all-pages"], 1),
+        ("wsproj", vec!["-f", "wsproj", "--all-pages"], 1),
+        ("html", vec!["-f", "html", "--all-pages"], 1),
+        ("frame-gcode", vec!["-f", "frame-gcode", "--all-pages"], 2),
+    ];
+    for (name, flags, expected_files) in &real_cases {
+        let dir = export_bundle(name, flags);
+        let out = run_pf(&dir, &["--strict", "--format", "json"]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{name}: expected rc=0, stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let rep = parse_json(&out);
+        assert_eq!(rep["ok"], Value::Bool(true), "{name}: {rep}");
+        assert_eq!(
+            rep["files_checked"],
+            Value::from(*expected_files as u64),
+            "{name}"
+        );
+        assert_eq!(rep["error_count"], Value::from(0));
+        assert_eq!(rep["warning_count"], Value::from(0));
+    }
+
+    // Verify summary format on a clean bundle.
+    let sum_out = run_pf(&tmp_dir.path().join("json"), &["--strict"]);
+    assert_eq!(sum_out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&sum_out.stdout).contains("Status: PASS"));
+
+    let assert_trap =
+        |label: &str, dir: &Path, extra: &[&str], expected_code: &str, is_warn: bool| {
+            let mut args = extra.to_vec();
+            args.extend_from_slice(&["--format", "json"]);
+            let out = run_pf(dir, &args);
+            assert_eq!(
+                out.status.code(),
+                Some(2),
+                "{label}: expected rc=2, got {:?}\nstdout={}\nstderr={}",
+                out.status.code(),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let rep = parse_json(&out);
+            let bucket = if is_warn { "warnings" } else { "errors" };
+            let codes: Vec<&str> = rep[bucket]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["code"].as_str().unwrap())
+                .collect();
+            assert!(
+                codes.contains(&expected_code),
+                "{label}: missing {expected_code} in {bucket}={codes:?}"
+            );
+        };
+
+    // Helper to copy a clean bundle for mutation.
+    let clone_dir = |src: &str, dst: &str| -> PathBuf {
+        let s = tmp_dir.path().join(src);
+        let d = tmp_dir.path().join(dst);
+        fs::create_dir_all(&d).unwrap();
+        for ent in fs::read_dir(&s).unwrap() {
+            let ent = ent.unwrap();
+            fs::copy(ent.path(), d.join(ent.file_name())).unwrap();
+        }
+        d
+    };
+
+    // Trap 1: Path traversal in manifest.json.
+    {
+        let d = clone_dir("dxf-guides", "trap-traversal");
+        let mp = d.join("manifest.json");
+        let mut m: Value = serde_json::from_slice(&fs::read(&mp).unwrap()).unwrap();
+        m["files"][0]["file"] = Value::from("../evil.dxf");
+        fs::write(&mp, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
+        assert_trap("traversal", &d, &["--strict"], "E_UNSAFE_PATH", false);
+    }
+
+    // Trap 2: Symlinked child file pointing outside bundle.
+    #[cfg(unix)]
+    {
+        let outside = tmp_dir.path().join("outside-target.dxf");
+        let d = clone_dir("dxf-guides", "trap-symlink-child");
+        fs::copy(d.join("page-001.dxf"), &outside).unwrap();
+        fs::remove_file(d.join("page-001.dxf")).unwrap();
+        std::os::unix::fs::symlink(&outside, d.join("page-001.dxf")).unwrap();
+        assert_trap("symlink child", &d, &["--strict"], "E_UNSAFE_PATH", false);
+    }
+
+    // Trap 3: Symlinked manifest.json.
+    #[cfg(unix)]
+    {
+        let outside_m = tmp_dir.path().join("outside-manifest.json");
+        let d = clone_dir("dxf-guides", "trap-symlink-manifest");
+        fs::copy(d.join("manifest.json"), &outside_m).unwrap();
+        fs::remove_file(d.join("manifest.json")).unwrap();
+        std::os::unix::fs::symlink(&outside_m, d.join("manifest.json")).unwrap();
+        assert_trap(
+            "symlink manifest",
+            &d,
+            &["--strict"],
+            "E_UNSAFE_PATH",
+            false,
+        );
+    }
+
+    // Trap 4: Missing listed file.
+    {
+        let d = clone_dir("dxf-guides", "trap-missing");
+        fs::remove_file(d.join("page-002.dxf")).unwrap();
+        assert_trap("missing file", &d, &["--strict"], "E_MISSING_FILE", false);
+    }
+
+    // Trap 5: Empty 0-byte listed file.
+    {
+        let d = clone_dir("dxf-guides", "trap-empty");
+        fs::write(d.join("page-001.dxf"), b"").unwrap();
+        assert_trap("empty file", &d, &["--strict"], "E_EMPTY_FILE", false);
+    }
+
+    // Trap 6: Unlisted extra file under --strict (and allowed with --allow-extra-files).
+    {
+        let d = clone_dir("dxf-guides", "trap-unlisted");
+        fs::write(d.join("stray.txt"), b"hello").unwrap();
+        assert_trap(
+            "unlisted strict",
+            &d,
+            &["--strict"],
+            "W_UNLISTED_FILE",
+            true,
+        );
+        let ok_extra = run_pf(&d, &["--allow-extra-files", "--strict", "--format", "json"]);
+        assert_eq!(ok_extra.status.code(), Some(0));
+    }
+
+    // Trap 7: Tampered pen_layers strokes sum mismatch.
+    {
+        let d = clone_dir("gcode-pen-layers", "trap-sum-mismatch");
+        let mp = d.join("manifest.json");
+        let mut m: Value = serde_json::from_slice(&fs::read(&mp).unwrap()).unwrap();
+        let prev = m["files"][0]["strokes"].as_u64().unwrap();
+        m["files"][0]["strokes"] = Value::from(prev + 5);
+        fs::write(&mp, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
+        assert_trap("sum mismatch", &d, &["--strict"], "E_STATS_MISMATCH", false);
+    }
+
+    // Trap 8: Corrupted child G-code (G0 rapid while pen-down).
+    {
+        let d = clone_dir("gcode-pen-layers", "trap-drag-rapid");
+        let mp = d.join("manifest.json");
+        let m: Value = serde_json::from_slice(&fs::read(&mp).unwrap()).unwrap();
+        let fname = m["files"][0]["pen_files"][0]["file"].as_str().unwrap();
+        let fp = d.join(fname);
+        let mut gcode = fs::read_to_string(&fp).unwrap();
+        gcode = gcode.replace("M3 S90", "M3 S90\nG0 X20 Y20");
+        fs::write(&fp, gcode).unwrap();
+        assert_trap("drag rapid", &d, &["--strict"], "E_DRAG_RAPID", false);
+    }
+
+    // Trap 9: .wsproj bundle schema/privacy leak.
+    {
+        let d = clone_dir("wsproj", "trap-wsproj-leak");
+        let wp = d.join("book.wsproj");
+        let mut w: Value = serde_json::from_slice(&fs::read(&wp).unwrap()).unwrap();
+        w["doc"]["pages"][0]["objects"][0]["strokes"][0]["pressure"] = serde_json::json!([1.0]);
+        w["doc"]["pages"][0]["objects"][0]["serialPort"] = Value::from("/dev/ttyUSB0");
+        fs::write(&wp, serde_json::to_vec(&w).unwrap()).unwrap();
+        assert_trap(
+            "wsproj leak",
+            &d,
+            &["--strict"],
+            "E_WSPROJ_SCHEMA_LEAK",
+            false,
+        );
+        assert_trap(
+            "wsproj privacy",
+            &d,
+            &["--strict"],
+            "E_WSPROJ_PRIVACY_LEAK",
+            false,
+        );
+    }
+
+    // Trap 10a/10b: HTML preview CSP stripped & external script URL injected.
+    {
+        let d1 = clone_dir("html", "trap-html-csp");
+        let hp1 = d1.join("book.preview.html");
+        let html1 = fs::read_to_string(&hp1)
+            .unwrap()
+            .replace("default-src 'none';", "");
+        fs::write(&hp1, html1).unwrap();
+        assert_trap("html csp", &d1, &["--strict"], "E_HTML_CSP_MISSING", false);
+
+        let d2 = clone_dir("html", "trap-html-ext");
+        let hp2 = d2.join("book.preview.html");
+        let html2 = fs::read_to_string(&hp2).unwrap().replace(
+            "</body>",
+            "<script src=\"https://evil.example/x.js\"></script></body>",
+        );
+        fs::write(&hp2, html2).unwrap();
+        assert_trap(
+            "html ext",
+            &d2,
+            &["--strict"],
+            "E_HTML_EXTERNAL_ASSET",
+            false,
+        );
+    }
+
+    // Trap 11: hp7475a profile auto-enforces 6-pen carousel (`SP7;` rejected).
+    {
+        let d = clone_dir("hpgl-hp7475a", "trap-hp7475a-sp7");
+        let hp = d.join("page-001.hpgl");
+        let txt = fs::read_to_string(&hp).unwrap().replace("SP1;", "SP7;");
+        fs::write(&hp, txt).unwrap();
+        assert_trap(
+            "hp7475a sp7",
+            &d,
+            &["--strict"],
+            "E_INVALID_CAROUSEL_SLOT",
+            false,
+        );
+    }
+
+    // Missing bundle dir exits 1 cleanly.
+    let miss = run_pf(&tmp_dir.path().join("no-such-bundle"), &[]);
+    assert_eq!(miss.status.code(), Some(1));
+}
