@@ -5245,3 +5245,245 @@ fn rule_0a11_niu_and_sheng_compounds_real_font_order() {
         }
     }
 }
+
+#[test]
+fn rule_0a12_shi_compounds_real_font_order() {
+    use handwriting_core::writerstudio::{Compensation, Mode, Options, generate};
+    use handwriting_core::{
+        Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest,
+    };
+    use serde_json::Value;
+    use std::path::Path;
+
+    let font_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("bundled LXGW WenKai font");
+    let fonts = FontBook::new(&font_bytes, &[]).expect("load FontBook");
+
+    let run_pages =
+        |text: String, font_size: f32, seed: u64, margin_14mm: bool| -> Vec<Vec<Vec<[f64; 2]>>> {
+            let params = if margin_14mm {
+                let scale = 1036.0f32 / 1000.0;
+                Parameters {
+                    width: Some(1036),
+                    height: Some(420),
+                    font_size: font_size * scale,
+                    line_spacing: (font_size * 1.9).round() * scale,
+                    left_margin: 98.0,
+                    right_margin: 98.0,
+                    top_margin: 98.0,
+                    bottom_margin: 98.0,
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            } else {
+                Parameters {
+                    width: Some(1000),
+                    height: Some(405),
+                    font_size,
+                    line_spacing: (font_size * 1.9).round(),
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            };
+            let options = Options {
+                width_mm: 148.0,
+                pen_mm: 0.35,
+                compensation: Compensation::Off,
+                mode: Mode::Hybrid,
+                dot_dab: false,
+                page: None,
+            };
+            let req = RenderRequest {
+                text,
+                params,
+                fonts: fonts.clone(),
+                limits: Limits::default(),
+                background: None,
+                extra_backgrounds: Vec::new(),
+            };
+            let book = generate(&req, options, &Cancellation::default(), |_| Ok(())).unwrap();
+            let mut buf = Vec::new();
+            book.write_plotter_json(&mut buf, &Cancellation::default())
+                .unwrap();
+            let parsed: Value = serde_json::from_slice(&buf).unwrap();
+            parsed["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|page| {
+                    page["blocks"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .flat_map(|blk| blk["strokes"].as_array().unwrap().iter())
+                        .filter(|s| s["kind"] != "extra")
+                        .map(|s| {
+                            s["pts"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                                .collect::<Vec<_>>()
+                        })
+                        .filter(|pts| pts.len() >= 2)
+                        .collect()
+                })
+                .collect()
+        };
+
+    let norm_box = |sts: &[Vec<[f64; 2]>]| {
+        let (mut l, mut t, mut r, mut b) = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for p in sts.iter().flat_map(|s| s.iter()) {
+            l = l.min(p[0]);
+            t = t.min(p[1]);
+            r = r.max(p[0]);
+            b = b.max(p[1]);
+        }
+        (l, t, (r - l).max(1e-6), (b - t).max(1e-6))
+    };
+    let sbox = |s: &[[f64; 2]], (cl, ct, cw, ch): (f64, f64, f64, f64)| {
+        let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+        let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+        let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch;
+        let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch;
+        (l, t, r, b)
+    };
+    let is_shi_head = |slice: &[Vec<[f64; 2]>]| -> bool {
+        if slice.len() < 4 {
+            return false;
+        }
+        let nb = norm_box(slice);
+        let tb = sbox(&slice[0], nb);
+        let pie = sbox(&slice[1], nb);
+        let lv = sbox(&slice[2], nb);
+        let p0x = (slice[1][0][0] - nb.0) / nb.2;
+        tb.1 <= 0.05
+            && tb.3 <= 0.16
+            && (tb.2 - tb.0) >= 0.68
+            && pie.1 >= tb.1 + 0.01
+            && (0.34..=0.72).contains(&p0x)
+            && pie.0 <= 0.10
+            && pie.3 >= 0.62
+            && pie.3 <= 0.90
+            && lv.0 >= 0.18
+            && lv.0 <= pie.2 + 0.08
+            && lv.1 >= 0.36
+            && lv.3 >= 0.85
+            && (lv.2 - lv.0) <= 0.26
+    };
+    let is_shi_k1 = |slice: &[Vec<[f64; 2]>]| -> bool {
+        if slice.len() != 5 || !is_shi_head(slice) {
+            return false;
+        }
+        let nb = norm_box(slice);
+        let lv = sbox(&slice[2], nb);
+        let hz = sbox(&slice[3], nb);
+        let bb = sbox(&slice[4], nb);
+        hz.0 >= lv.0 - 0.02 && hz.2 >= 0.78 && (hz.3 - hz.1) >= 0.12 && bb.1 >= 0.78 && bb.2 >= 0.76
+    };
+    let is_shi_k2 = |slice: &[Vec<[f64; 2]>]| -> bool {
+        if slice.len() != 6 || !is_shi_head(slice) {
+            return false;
+        }
+        let nb = norm_box(slice);
+        let lv = sbox(&slice[2], nb);
+        let ktb = sbox(&slice[3], nb);
+        let rv = sbox(&slice[4], nb);
+        let bb = sbox(&slice[5], nb);
+        ktb.0 >= lv.0 - 0.02
+            && ktb.2 >= 0.82
+            && (ktb.3 - ktb.1) <= 0.14
+            && rv.0 >= 0.72
+            && rv.3 >= 0.76
+            && bb.1 >= ktb.3 + 0.18
+            && bb.1 >= 0.78
+    };
+    let is_shi_k3 = |slice: &[Vec<[f64; 2]>]| -> bool {
+        if slice.len() != 4 || !is_shi_head(slice) {
+            return false;
+        }
+        let nb = norm_box(slice);
+        let lv = sbox(&slice[2], nb);
+        let cf = sbox(&slice[3], nb);
+        cf.0 >= lv.0 - 0.02 && cf.2 >= 0.76 && (cf.3 - cf.1) >= 0.36
+    };
+
+    let targets: Vec<char> =
+        "石破研硅磁碳硫硝磷硬矿砂码砖确碎碗础碑右后布有百白古台叶名吉口日目田厂广压历厅原左在友"
+            .chars()
+            .collect();
+    let batch_text = targets
+        .iter()
+        .map(char::to_string)
+        .collect::<Vec<_>>()
+        .join("\n---\n");
+
+    let p64 = run_pages(batch_text.clone(), 64.0, 7, false);
+    let by64 = |c: char| &p64[targets.iter().position(|&x| x == c).unwrap()];
+    for ch in ['石', '破', '硅', '砖'] {
+        assert!(is_shi_k1(&by64(ch)[0..5]), "{ch} (64px) K1");
+    }
+
+    let p80 = run_pages(batch_text.clone(), 80.0, 7, false);
+    let by80 = |c: char| &p80[targets.iter().position(|&x| x == c).unwrap()];
+    assert!(is_shi_k2(&by80('石')[0..6]), "石 (80px) K2");
+    for ch in ['破', '硝', '硬', '砂', '碗'] {
+        assert!(is_shi_k1(&by80(ch)[0..5]), "{ch} (80px) K1");
+    }
+    assert!(is_shi_k3(&by80('确')[0..4]), "确 (80px) K3");
+
+    let p64m = run_pages(batch_text.clone(), 64.0, 7, true);
+    let by64m = |c: char| &p64m[targets.iter().position(|&x| x == c).unwrap()];
+    assert!(is_shi_k3(&by64m('硝')[0..4]), "硝 (64px, m14) K3");
+    assert!(is_shi_k3(&by64m('确')[0..4]), "确 (64px, m14) K3");
+    assert!(is_shi_k1(&by64m('碑')[0..5]), "碑 (64px, m14) K1");
+
+    let p80m = run_pages(batch_text, 80.0, 7, true);
+    let by80m = |c: char| &p80m[targets.iter().position(|&x| x == c).unwrap()];
+    assert!(is_shi_k1(&by80m('破')[0..5]), "破 (80px, m14) K1");
+    assert!(is_shi_k1(&by80m('矿')[0..5]), "矿 (80px, m14) K1");
+
+    let negs: Vec<char> = "右后布有百白古台叶名吉口日目田厂广压历厅原左在友"
+        .chars()
+        .collect();
+    for (label, pages) in [
+        ("64px", &p64),
+        ("80px", &p80),
+        ("64px, m14", &p64m),
+        ("80px, m14", &p80m),
+    ] {
+        for neg in &negs {
+            let st = &pages[targets.iter().position(|x| x == neg).unwrap()];
+            for w in st.windows(4) {
+                assert!(
+                    !is_shi_k3(w),
+                    "{neg} ({label}) negative control matched K3 Rule 0a-12"
+                );
+            }
+            for w in st.windows(5) {
+                assert!(
+                    !is_shi_k1(w),
+                    "{neg} ({label}) negative control matched K1 Rule 0a-12"
+                );
+            }
+            for w in st.windows(6) {
+                assert!(
+                    !is_shi_k2(w),
+                    "{neg} ({label}) negative control matched K2 Rule 0a-12"
+                );
+            }
+        }
+    }
+}

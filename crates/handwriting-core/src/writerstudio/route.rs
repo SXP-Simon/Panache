@@ -2728,6 +2728,321 @@ fn emit_cell_recursive(
                     }
                 }
             }
+
+            // 0a-12. `石` & `石字旁` (`横 -> 撇 -> 口左竖 -> 口横折 (or 口上横 -> 口右竖) -> 口底横`).
+            // Covers standard 3-stroke `口` (K1), corner-split 4-stroke `口` (K2), and fused 3-wall
+            // `コ` + optional bottom-right tail (K3). Strictly bypassed for `Kind::Native` via
+            // `all_centerline`, never mutates immutable `strokes`, and validates optional micro-stub
+            // proximity against core strokes.
+            if (4..=7).contains(&cell.len()) {
+                let mut stub_ids = Vec::new();
+                let mut core_ids = Vec::new();
+                for (i, b) in cell.iter().enumerate() {
+                    if b.w() <= 0.12 * cw && b.h() <= 0.10 * ch {
+                        stub_ids.push(i);
+                    } else {
+                        core_ids.push(i);
+                    }
+                }
+                let stub_ok = stub_ids.is_empty()
+                    || (stub_ids.len() == 1 && {
+                        let sb = &cell[stub_ids[0]];
+                        core_ids.iter().any(|&ci| {
+                            let cb = &cell[ci];
+                            sb.left <= cb.right + 0.10 * cw
+                                && sb.right >= cb.left - 0.10 * cw
+                                && sb.top <= cb.bottom + 0.10 * ch
+                                && sb.bottom >= cb.top - 0.10 * ch
+                        })
+                    });
+                if stub_ok && (4..=6).contains(&core_ids.len()) {
+                    let tb_cands: Vec<usize> = core_ids
+                        .iter()
+                        .copied()
+                        .filter(|&i| {
+                            let tb = &cell[i];
+                            let p0 = p_start(tb);
+                            let p1 = p_end(tb);
+                            tb.top <= c_top + 0.05 * ch
+                                && tb.bottom <= c_top + 0.16 * ch
+                                && tb.h() <= 0.14 * ch
+                                && tb.left <= c_left + 0.20 * cw
+                                && tb.right >= c_right - 0.15 * cw
+                                && tb.w() >= 0.68 * cw
+                                && p1[0] >= p0[0] + 0.60 * cw
+                        })
+                        .collect();
+                    if tb_cands.len() == 1 {
+                        let tb_id = tb_cands[0];
+                        let tb = &cell[tb_id];
+                        let pie_cands: Vec<usize> = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|&i| {
+                                if i == tb_id {
+                                    return false;
+                                }
+                                let pie = &cell[i];
+                                let p0 = p_start(pie);
+                                let p1 = p_end(pie);
+                                pie.top >= tb.top + 0.01 * ch
+                                    && pie.top <= tb.bottom + 0.08 * ch
+                                    && p0[0] >= c_left + 0.34 * cw
+                                    && p0[0] <= c_left + 0.72 * cw
+                                    && p0[0] >= tb.left + 0.20 * cw
+                                    && pie.left <= c_left + 0.10 * cw
+                                    && p1[0] <= c_left + 0.12 * cw
+                                    && pie.bottom >= c_top + 0.62 * ch
+                                    && pie.bottom <= c_top + 0.90 * ch
+                                    && pie.h() >= 0.52 * ch
+                                    && p0[0] >= p1[0] + 0.26 * cw
+                                    && p1[1] >= p0[1] + 0.48 * ch
+                            })
+                            .collect();
+                        if pie_cands.len() == 1 {
+                            let pie_id = pie_cands[0];
+                            let pie = &cell[pie_id];
+                            let rem: Vec<usize> = core_ids
+                                .iter()
+                                .copied()
+                                .filter(|&i| i != tb_id && i != pie_id)
+                                .collect();
+                            if (2..=4).contains(&rem.len()) {
+                                let (mut kl, mut kt, mut kr, mut kb) = (
+                                    f64::INFINITY,
+                                    f64::INFINITY,
+                                    f64::NEG_INFINITY,
+                                    f64::NEG_INFINITY,
+                                );
+                                for &i in &rem {
+                                    let b = &cell[i];
+                                    kl = kl.min(b.left);
+                                    kt = kt.min(b.top);
+                                    kr = kr.max(b.right);
+                                    kb = kb.max(b.bottom);
+                                }
+                                let kou_bounds_ok = kl >= c_left + 0.18 * cw
+                                    && kl <= pie.right + 0.08 * cw
+                                    && kr >= c_right - 0.14 * cw
+                                    && kt >= c_top + 0.36 * ch
+                                    && kt <= c_top + 0.58 * ch
+                                    && pie.bottom >= kt + 0.10 * ch
+                                    && kb >= c_bottom - 0.04 * ch;
+                                if kou_bounds_ok {
+                                    let is_kou_lv = |i: usize| -> bool {
+                                        let lv = &cell[i];
+                                        let p0 = p_start(lv);
+                                        let p1 = p_end(lv);
+                                        lv.left <= kl + 0.10 * cw
+                                            && lv.w() <= 0.26 * cw
+                                            && lv.right <= kl + 0.30 * cw
+                                            && lv.top >= kt - 0.02 * ch
+                                            && lv.top <= kt + 0.20 * ch
+                                            && lv.bottom >= kb - 0.15 * ch
+                                            && lv.h() >= 0.34 * ch
+                                            && p1[1] >= p0[1] + 0.28 * ch
+                                    };
+                                    let is_kou_bb = |b: &BatchBox, lv: &BatchBox| -> bool {
+                                        let bbp0 = p_start(b);
+                                        let bbp1 = p_end(b);
+                                        b.left >= lv.left - 0.02 * cw
+                                            && b.left <= lv.right + 0.16 * cw
+                                            && b.right >= kr - 0.22 * cw
+                                            && b.w() >= 0.24 * cw
+                                            && b.h() <= 0.14 * ch
+                                            && b.top >= kb - 0.20 * ch
+                                            && b.top >= kt + 0.24 * ch
+                                            && bbp1[0] >= bbp0[0] + 0.20 * cw
+                                    };
+                                    let lv_cands: Vec<usize> =
+                                        rem.iter().copied().filter(|&i| is_kou_lv(i)).collect();
+                                    let mut matched: Option<Vec<usize>> = None;
+                                    if lv_cands.len() == 1 {
+                                        let lv_id = lv_cands[0];
+                                        let lv = &cell[lv_id];
+                                        let others: Vec<usize> =
+                                            rem.iter().copied().filter(|&i| i != lv_id).collect();
+
+                                        // K1: standard 3-stroke `口` (`lv -> hz -> bb`).
+                                        if others.len() == 2 {
+                                            let check_k1 = |hz_id: usize, bb_id: usize| -> bool {
+                                                let hz = &cell[hz_id];
+                                                let bb = &cell[bb_id];
+                                                let hzp0 = p_start(hz);
+                                                let hzp1 = p_end(hz);
+                                                hz.left >= lv.left - 0.02 * cw
+                                                    && hz.left <= lv.right + 0.14 * cw
+                                                    && hz.right >= kr - 0.12 * cw
+                                                    && hz.top <= kt + 0.06 * ch
+                                                    && hz.bottom >= kt + 0.12 * ch
+                                                    && hz.w() >= 0.30 * cw
+                                                    && hz.h() >= 0.12 * ch
+                                                    && hzp0[0] <= hz.left + 0.16 * cw
+                                                    && hzp0[1] <= hz.top + 0.14 * ch
+                                                    && hzp1[0] >= hz.right - 0.24 * cw
+                                                    && hzp1[1] >= hz.bottom - 0.14 * ch
+                                                    && is_kou_bb(bb, lv)
+                                            };
+                                            if check_k1(others[0], others[1]) {
+                                                matched = Some(vec![
+                                                    tb_id, pie_id, lv_id, others[0], others[1],
+                                                ]);
+                                            } else if check_k1(others[1], others[0]) {
+                                                matched = Some(vec![
+                                                    tb_id, pie_id, lv_id, others[1], others[0],
+                                                ]);
+                                            }
+                                        }
+
+                                        // K2: corner-split 4-stroke `口` (`lv -> ktb -> rv -> bb`).
+                                        if matched.is_none() && others.len() == 3 {
+                                            let ktb_cands: Vec<usize> = others
+                                                .iter()
+                                                .copied()
+                                                .filter(|&i| {
+                                                    let ktb = &cell[i];
+                                                    let p0 = p_start(ktb);
+                                                    let p1 = p_end(ktb);
+                                                    ktb.left >= lv.left - 0.02 * cw
+                                                        && ktb.left <= lv.right + 0.14 * cw
+                                                        && ktb.right >= kr - 0.14 * cw
+                                                        && ktb.w() >= 0.30 * cw
+                                                        && ktb.h() <= 0.14 * ch
+                                                        && ktb.top <= kt + 0.06 * ch
+                                                        && p1[0] >= p0[0] + 0.24 * cw
+                                                })
+                                                .collect();
+                                            if ktb_cands.len() == 1 {
+                                                let ktb_id = ktb_cands[0];
+                                                let ktb = &cell[ktb_id];
+                                                let rest: Vec<usize> = others
+                                                    .iter()
+                                                    .copied()
+                                                    .filter(|&i| i != ktb_id)
+                                                    .collect();
+                                                let check_k2 =
+                                                    |rv_id: usize, bb_id: usize| -> bool {
+                                                        let rv = &cell[rv_id];
+                                                        let bb = &cell[bb_id];
+                                                        let rvp0 = p_start(rv);
+                                                        let rvp1 = p_end(rv);
+                                                        rv.left >= kr - 0.24 * cw
+                                                            && rv.w() <= 0.22 * cw
+                                                            && rv.top >= kt - 0.02 * ch
+                                                            && rv.top <= ktb.bottom + 0.12 * ch
+                                                            && rv.bottom >= kb - 0.24 * ch
+                                                            && rv.h() >= 0.26 * ch
+                                                            && rvp1[1] >= rvp0[1] + 0.22 * ch
+                                                            && is_kou_bb(bb, lv)
+                                                            && bb.top >= ktb.bottom + 0.18 * ch
+                                                    };
+                                                if check_k2(rest[0], rest[1]) {
+                                                    matched = Some(vec![
+                                                        tb_id, pie_id, lv_id, ktb_id, rest[0],
+                                                        rest[1],
+                                                    ]);
+                                                } else if check_k2(rest[1], rest[0]) {
+                                                    matched = Some(vec![
+                                                        tb_id, pie_id, lv_id, ktb_id, rest[1],
+                                                        rest[0],
+                                                    ]);
+                                                }
+                                            }
+                                        }
+
+                                        // K3: `lv` + fused 3-wall `コ` (+ optional bottom-right tail).
+                                        if matched.is_none() && (1..=2).contains(&others.len()) {
+                                            let cf_cands: Vec<usize> = others
+                                                .iter()
+                                                .copied()
+                                                .filter(|&i| {
+                                                    let cf = &cell[i];
+                                                    let p0 = p_start(cf);
+                                                    let p1 = p_end(cf);
+                                                    cf.left >= lv.left - 0.02 * cw
+                                                        && cf.left <= lv.right + 0.14 * cw
+                                                        && cf.right >= kr - 0.24 * cw
+                                                        && cf.w() >= 0.30 * cw
+                                                        && cf.h() >= 0.36 * ch
+                                                        && cf.top <= kt + 0.06 * ch
+                                                        && cf.bottom >= kb - 0.16 * ch
+                                                        && p0[0] <= cf.left + 0.16 * cw
+                                                        && p0[1] <= cf.top + 0.14 * ch
+                                                        && p1[1] >= cf.bottom - 0.14 * ch
+                                                        && p1[0] <= cf.left + 0.26 * cw
+                                                })
+                                                .collect();
+                                            if cf_cands.len() == 1 {
+                                                let cf_id = cf_cands[0];
+                                                let cf = &cell[cf_id];
+                                                if others.len() == 1 {
+                                                    matched =
+                                                        Some(vec![tb_id, pie_id, lv_id, cf_id]);
+                                                } else {
+                                                    let bt_id = others
+                                                        .iter()
+                                                        .copied()
+                                                        .find(|&i| i != cf_id)
+                                                        .unwrap();
+                                                    let bt = &cell[bt_id];
+                                                    if bt.left >= cf.right - 0.08 * cw
+                                                        && bt.w() <= 0.26 * cw
+                                                        && bt.h() <= 0.12 * ch
+                                                        && bt.top >= kb - 0.18 * ch
+                                                    {
+                                                        matched = Some(vec![
+                                                            tb_id, pie_id, lv_id, cf_id, bt_id,
+                                                        ]);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if let Some(mut seq) = matched {
+                                        if let Some(&st_id) = stub_ids.first() {
+                                            let sb = &cell[st_id];
+                                            let (sx, sy) = (sb.cx(), sb.cy());
+                                            let best_pos = seq
+                                                .iter()
+                                                .enumerate()
+                                                .min_by(|(_, a), (_, b)| {
+                                                    let dist2 = |ci: usize| {
+                                                        let cb = &cell[ci];
+                                                        let px = sx.clamp(cb.left, cb.right);
+                                                        let py = sy.clamp(cb.top, cb.bottom);
+                                                        (sx - px).powi(2) + (sy - py).powi(2)
+                                                    };
+                                                    dist2(**a).total_cmp(&dist2(**b))
+                                                })
+                                                .map(|(pos, _)| pos)
+                                                .unwrap_or(seq.len() - 1);
+                                            seq.insert(best_pos + 1, st_id);
+                                        }
+                                        let mut slots: Vec<Option<BatchBox>> =
+                                            cell.into_iter().map(Some).collect();
+                                        let batches: Vec<BatchBox> = seq
+                                            .into_iter()
+                                            .map(|i| slots[i].take().unwrap())
+                                            .collect();
+                                        let refs: Vec<&[BatchBox]> =
+                                            batches.iter().map(std::slice::from_ref).collect();
+                                        mark_canonical(&refs, strokes, cell_canonical);
+                                        for batch in batches {
+                                            *cursor = *strokes[*batch.indices.last().unwrap()]
+                                                .pts
+                                                .last()
+                                                .unwrap();
+                                            order.extend(batch.indices);
+                                        }
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -11612,6 +11927,230 @@ mod tests {
         assert_eq!(
             far_c_pts, far_n_pts,
             "distant stub must fail proximity guard and bypass Rule 0a-11"
+        );
+    }
+
+    #[test]
+    fn rule_0a12_shi_and_stone_radical_order_and_guards() {
+        let cancel = Cancellation::default();
+        let mk = |pts: Vec<Point>| Stroke {
+            pts,
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+            is_dot_dab: false,
+        };
+        let run = |strokes: Vec<Stroke>| {
+            let mut p = Project {
+                width_mm: 60.0,
+                height_mm: 60.0,
+                strokes,
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            p.arrange(&cancel).unwrap();
+            p.strokes
+        };
+        let pt = |x: f64, yd: f64| [10.0 + x * 8.0, 50.0 - yd * 10.0];
+        let min_yd = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 50.0 - p[1])
+                .fold(f64::INFINITY, f64::min)
+        };
+        let max_yd = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 50.0 - p[1])
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        let min_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+        let max_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+        let assert_same_as_native = |base: Vec<Stroke>, msg: &str| {
+            let c_out = run(base.clone());
+            let mut n_in = base;
+            for s in &mut n_in {
+                s.kind = Kind::Native;
+            }
+            let n_out = run(n_in);
+            let c_pts: Vec<&[Point]> = c_out.iter().map(|s| s.pts.as_slice()).collect();
+            let n_pts: Vec<&[Point]> = n_out.iter().map(|s| s.pts.as_slice()).collect();
+            assert_eq!(c_pts, n_pts, "{msg}");
+        };
+
+        // 1. K1: standard 3-stroke `口` fed `[tb, pie, hz, bb, lv]` + corner stub -> `[tb, pie, lv, hz, bb]` (+ stub).
+        let k1 = run(vec![
+            mk(vec![pt(0.04, 0.02), pt(1.00, 0.00)]), // tb
+            mk(vec![pt(0.48, 0.10), pt(0.00, 0.80)]), // pie
+            mk(vec![pt(0.42, 0.44), pt(0.84, 0.44), pt(0.84, 0.84)]), // hz
+            mk(vec![pt(0.44, 0.90), pt(0.90, 0.88)]), // bb
+            mk(vec![pt(0.31, 0.50), pt(0.37, 1.00)]), // lv (last)
+            mk(vec![pt(0.39, 0.54), pt(0.44, 0.57)]), // stub near lv & hz
+        ]);
+        assert_eq!(k1.len(), 6);
+        let k1_core: Vec<&Stroke> = k1
+            .iter()
+            .filter(|s| max_x(s) - min_x(s) > 0.6 || max_yd(s) - min_yd(s) > 0.6)
+            .collect();
+        assert_eq!(k1_core.len(), 5);
+        assert!(max_yd(k1_core[0]) <= 0.4, "K1 tb first");
+        assert!(
+            min_x(k1_core[1]) <= 10.2 && max_yd(k1_core[1]) >= 7.8,
+            "K1 pie second"
+        );
+        assert!(
+            max_x(k1_core[2]) <= 13.2 && max_yd(k1_core[2]) >= 9.8,
+            "K1 lv third"
+        );
+        assert!(
+            min_yd(k1_core[3]) <= 4.6 && max_x(k1_core[3]) >= 16.5,
+            "K1 hz fourth"
+        );
+        assert!(min_yd(k1_core[4]) >= 8.6, "K1 bb fifth");
+
+        // 2. K2: corner-split 4-stroke `口` fed `[tb, lv, pie, ktb, rv, bb]` -> `[tb, pie, lv, ktb, rv, bb]`.
+        let k2 = run(vec![
+            mk(vec![pt(0.04, 0.02), pt(1.00, 0.00)]), // tb
+            mk(vec![pt(0.31, 0.50), pt(0.37, 1.00)]), // lv (early)
+            mk(vec![pt(0.48, 0.10), pt(0.00, 0.80)]), // pie
+            mk(vec![pt(0.42, 0.44), pt(0.86, 0.44)]), // ktb
+            mk(vec![pt(0.86, 0.50), pt(0.84, 0.82)]), // rv
+            mk(vec![pt(0.44, 0.90), pt(0.90, 0.88)]), // bb
+        ]);
+        assert_eq!(k2.len(), 6);
+        assert!(max_yd(&k2[0]) <= 0.4, "K2 tb first");
+        assert!(min_x(&k2[1]) <= 10.2, "K2 pie second");
+        assert!(
+            max_x(&k2[2]) <= 13.2 && max_yd(&k2[2]) >= 9.8,
+            "K2 lv third"
+        );
+        assert!(max_yd(&k2[3]) <= 4.6, "K2 ktb fourth");
+        assert!(
+            min_x(&k2[4]) >= 16.5 && max_yd(&k2[4]) <= 8.4,
+            "K2 rv fifth"
+        );
+        assert!(min_yd(&k2[5]) >= 8.6, "K2 bb sixth");
+
+        // 3. K3: `lv` + fused 3-wall `コ` -> `[tb, pie, lv, cf]` (and with `br_tail`).
+        let k3 = run(vec![
+            mk(vec![pt(0.04, 0.02), pt(1.00, 0.00)]), // tb
+            mk(vec![pt(0.48, 0.10), pt(0.00, 0.80)]), // pie
+            mk(vec![
+                pt(0.42, 0.44),
+                pt(0.84, 0.44),
+                pt(0.84, 0.86),
+                pt(0.44, 0.88),
+            ]), // cf
+            mk(vec![pt(0.31, 0.50), pt(0.37, 1.00)]), // lv
+        ]);
+        assert_eq!(k3.len(), 4);
+        assert!(max_yd(&k3[0]) <= 0.4, "K3 tb first");
+        assert!(min_x(&k3[1]) <= 10.2, "K3 pie second");
+        assert!(
+            max_x(&k3[2]) <= 13.2 && max_yd(&k3[2]) >= 9.8,
+            "K3 lv third"
+        );
+        assert!(max_x(&k3[3]) >= 16.5, "K3 cf fourth");
+
+        let k3t = run(vec![
+            mk(vec![pt(0.04, 0.02), pt(1.00, 0.00)]), // tb
+            mk(vec![pt(0.48, 0.10), pt(0.00, 0.80)]), // pie
+            mk(vec![
+                pt(0.42, 0.44),
+                pt(0.84, 0.44),
+                pt(0.84, 0.86),
+                pt(0.44, 0.88),
+            ]), // cf
+            mk(vec![pt(0.86, 0.88), pt(1.00, 0.89)]), // br_tail
+            mk(vec![pt(0.31, 0.50), pt(0.37, 1.00)]), // lv
+        ]);
+        assert_eq!(k3t.len(), 5);
+        assert!(
+            max_x(&k3t[2]) <= 13.2 && max_yd(&k3t[2]) >= 9.8,
+            "K3t lv third"
+        );
+        assert!(min_x(&k3t[4]) >= 16.7, "K3t br_tail fifth");
+
+        // 4. Negative guard: `Kind::Native` bypasses Rule 0a-12 on identical K1 geometry.
+        let base_k1 = vec![
+            mk(vec![pt(0.04, 0.02), pt(1.00, 0.00)]), // tb
+            mk(vec![pt(0.48, 0.10), pt(0.00, 0.80)]), // pie
+            mk(vec![pt(0.42, 0.44), pt(0.84, 0.44), pt(0.84, 0.84)]), // hz
+            mk(vec![pt(0.44, 0.90), pt(0.90, 0.88)]), // bb
+            mk(vec![pt(0.31, 0.50), pt(0.37, 1.00)]), // lv
+        ];
+        let c_out = run(base_k1.clone());
+        let mut n_in = base_k1;
+        for s in &mut n_in {
+            s.kind = Kind::Native;
+        }
+        let n_out = run(n_in);
+        assert!(max_x(&c_out[2]) <= 13.2, "Centerline puts lv at #2");
+        assert!(
+            max_x(&n_out[2]) >= 16.5,
+            "Kind::Native keeps hz ahead of lv"
+        );
+
+        // 5. Negative guards: `右`-like piercing `pie`, `厂`/`后`-like left-edge `pie`,
+        // `百`-like short `pie`, and distant unassociated `stub`.
+        assert_same_as_native(
+            vec![
+                mk(vec![pt(0.04, 0.22), pt(1.00, 0.20)]), // bar below pie top
+                mk(vec![pt(0.48, 0.00), pt(0.00, 0.80)]), // piercing pie
+                mk(vec![pt(0.42, 0.44), pt(0.84, 0.44), pt(0.84, 0.84)]),
+                mk(vec![pt(0.44, 0.90), pt(0.90, 0.88)]),
+                mk(vec![pt(0.31, 0.50), pt(0.37, 1.00)]),
+            ],
+            "右-like piercing pie must bypass Rule 0a-12",
+        );
+        assert_same_as_native(
+            vec![
+                mk(vec![pt(0.04, 0.02), pt(1.00, 0.00)]),
+                mk(vec![pt(0.10, 0.10), pt(0.00, 0.80)]), // corner-hung pie
+                mk(vec![pt(0.42, 0.44), pt(0.84, 0.44), pt(0.84, 0.84)]),
+                mk(vec![pt(0.44, 0.90), pt(0.90, 0.88)]),
+                mk(vec![pt(0.31, 0.50), pt(0.37, 1.00)]),
+            ],
+            "厂-like corner-hung pie must bypass Rule 0a-12",
+        );
+        assert_same_as_native(
+            vec![
+                mk(vec![pt(0.04, 0.02), pt(1.00, 0.00)]),
+                mk(vec![pt(0.48, 0.10), pt(0.34, 0.34)]), // short top tick (百-like)
+                mk(vec![pt(0.42, 0.44), pt(0.84, 0.44), pt(0.84, 0.84)]),
+                mk(vec![pt(0.44, 0.90), pt(0.90, 0.88)]),
+                mk(vec![pt(0.31, 0.50), pt(0.37, 1.00)]),
+            ],
+            "百-like short pie must bypass Rule 0a-12",
+        );
+        // Distant stub in bottom-left (> 0.10*cw/ch from core strokes) fails stub proximity guard.
+        // Assert Rule 0a-12's canonical [tb, pie, lv, hz, bb] sequence is not emitted (unrelated
+        // Rule 1/Rule 3a canonical travel gating can still reorder a 6-stroke cell vs Kind::Native).
+        let far_out = run(vec![
+            mk(vec![pt(0.04, 0.02), pt(1.00, 0.00)]),
+            mk(vec![pt(0.48, 0.10), pt(0.00, 0.80)]),
+            mk(vec![pt(0.42, 0.44), pt(0.84, 0.44), pt(0.84, 0.84)]),
+            mk(vec![pt(0.44, 0.90), pt(0.90, 0.88)]),
+            mk(vec![pt(0.31, 0.50), pt(0.37, 1.00)]),
+            mk(vec![pt(0.00, 0.92), pt(0.07, 0.96)]), // far stub (> 0.12*ch below pie, > 0.24*cw left of lv)
+        ]);
+        let far_core: Vec<&Stroke> = far_out
+            .iter()
+            .filter(|s| max_x(s) - min_x(s) > 0.6 || max_yd(s) - min_yd(s) > 0.6)
+            .collect();
+        assert_eq!(far_core.len(), 5);
+        let fired_0a12 = max_yd(far_core[0]) <= 0.4
+            && min_x(far_core[1]) <= 10.2
+            && max_yd(far_core[1]) >= 7.8
+            && max_x(far_core[2]) <= 13.2
+            && max_yd(far_core[2]) >= 9.8
+            && min_yd(far_core[3]) <= 4.6
+            && max_x(far_core[3]) >= 16.5
+            && min_yd(far_core[4]) >= 8.6;
+        assert!(
+            !fired_0a12,
+            "distant stub must fail proximity guard and bypass Rule 0a-12"
         );
     }
 }
