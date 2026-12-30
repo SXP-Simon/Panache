@@ -6372,6 +6372,22 @@ fn emit_cell_recursive(
         return;
     }
 
+    // 0a-31. `禾` / `禾木旁` / `禾字头` (`GF0023-2020`: `顶平撇 -> 横 -> 竖 -> 撇 -> 捺/点`).
+    // Placed outside line 716's guard and before recursive splits / `emit_cell_flat` so `顶平撇`
+    // is not deferred past `横`/`竖`/`撇`, `横` is not deferred past `撇`, and `点`/`捺` is not
+    // emitted ahead of `竖` or `撇` (Forms A/B/C/D).
+    if let Some(seq) = try_rule_0a31_he(&cell, strokes, height_mm, depth) {
+        let mut slots: Vec<Option<BatchBox>> = cell.into_iter().map(Some).collect();
+        let batches: Vec<BatchBox> = seq.into_iter().map(|i| slots[i].take().unwrap()).collect();
+        let refs: Vec<&[BatchBox]> = batches.iter().map(std::slice::from_ref).collect();
+        mark_canonical(&refs, strokes, cell_canonical);
+        for batch in batches {
+            *cursor = *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+            order.extend(batch.indices);
+        }
+        return;
+    }
+
     if depth < 6 && cell.len() >= 3 {
         let mut c_left = f64::INFINITY;
         let mut c_top = f64::INFINITY;
@@ -12877,6 +12893,599 @@ fn try_rule_0a30_mu(
                     && ub.0 <= db.0 - 0.18
                 {
                     matches.push(vec![hi, ui, lvi, di]);
+                }
+            }
+        }
+    }
+
+    if matches.len() != 1 {
+        return None;
+    }
+    let mut seq = matches.pop()?;
+    for &st_id in &stub_ids {
+        insert_stub_after_nearest_core(cell, &mut seq, st_id);
+    }
+    Some(seq)
+}
+
+// 0a-31. `禾` / `禾木旁` / `禾字头` (`GF0023-2020`: `顶平撇 -> 横 -> 竖 -> 撇 -> 捺/点`).
+// - Form A (intact 5-core): `[tp, h, v, pie, na/dot]` where `tp` sits strictly above `h`,
+//   `v` starts inside/below `tp` (`vb.1 >= tb.1 + 0.04`) with a straight bottom (no `竖钩`),
+//   and `pie` / `na` begin below `h`.
+// - Form B (skeleton-split `v` 5-core): `[tp, h, up_v_pie, low_v, na/dot]` verified via
+//   Y-down upper-stem verticality on `up_v_pie` between `tp` and `h`.
+// - Form C (skeleton-split `h` 6-core, e.g. `科`): `[tp, hl, hr, v, pie, na/dot]` where
+//   `hl` and `hr` are collinear non-overlapping horizontal halves flanking `v`.
+// - Form D (skeleton-split `v` 6-core, e.g. `称`): `[tp, h, up_v, low_v, pie, na/dot]` where
+//   `竖` splits at `横` into aligned upper and lower straight vertical segments.
+// Supports both tracing directions and at most `1` tight adjacent micro-stub (`<= 0.12*cw × 0.06*ch`).
+fn try_rule_0a31_he(
+    cell: &[BatchBox],
+    strokes: &[Stroke],
+    height_mm: f64,
+    depth: usize,
+) -> Option<Vec<usize>> {
+    if !(depth < 6 && (5..=7).contains(&cell.len())) {
+        return None;
+    }
+    let mut c_left = f64::INFINITY;
+    let mut c_top = f64::INFINITY;
+    let mut c_right = f64::NEG_INFINITY;
+    let mut c_bottom = f64::NEG_INFINITY;
+    for b in cell {
+        c_left = c_left.min(b.left);
+        c_top = c_top.min(b.top);
+        c_right = c_right.max(b.right);
+        c_bottom = c_bottom.max(b.bottom);
+    }
+    let cw = c_right - c_left;
+    let ch = c_bottom - c_top;
+    let all_centerline = cell.iter().all(|b| {
+        b.indices
+            .iter()
+            .any(|&i| strokes[i].kind == Kind::Centerline)
+    });
+    if !(all_centerline
+        && c_left.is_finite()
+        && c_top.is_finite()
+        && c_right.is_finite()
+        && c_bottom.is_finite()
+        && cw.is_finite()
+        && ch.is_finite()
+        && cw >= 1.50
+        && ch >= 1.50
+        && ch >= 0.45 * cw
+        && ch <= 3.20 * cw)
+    {
+        return None;
+    }
+
+    let mut stub_ids = Vec::new();
+    let mut core_ids = Vec::new();
+    for (i, b) in cell.iter().enumerate() {
+        if b.w() <= 0.12 * cw && b.h() <= 0.06 * ch {
+            stub_ids.push(i);
+        } else {
+            core_ids.push(i);
+        }
+    }
+    let stub_ok = stub_ids.len() <= 1
+        && (5..=6).contains(&core_ids.len())
+        && stub_ids.iter().all(|&st| {
+            let sb = &cell[st];
+            core_ids.iter().any(|&ci| {
+                let cb = &cell[ci];
+                sb.left <= cb.right + 0.10 * cw
+                    && sb.right >= cb.left - 0.10 * cw
+                    && sb.top <= cb.bottom + 0.09 * ch
+                    && sb.bottom >= cb.top - 0.09 * ch
+            })
+        });
+    if !stub_ok {
+        return None;
+    }
+
+    let nbox = |i: usize| -> (f64, f64, f64, f64) {
+        let b = &cell[i];
+        (
+            (b.left - c_left) / cw,
+            (b.top - c_top) / ch,
+            (b.right - c_left) / cw,
+            (b.bottom - c_top) / ch,
+        )
+    };
+    let is_finite_box = |b: (f64, f64, f64, f64)| {
+        b.0.is_finite() && b.1.is_finite() && b.2.is_finite() && b.3.is_finite()
+    };
+    let nends = |i: usize| -> Option<([f64; 2], [f64; 2])> {
+        let first_si = cell[i]
+            .indices
+            .iter()
+            .copied()
+            .find(|&si| strokes[si].kind != Kind::Extra)?;
+        let last_si = cell[i]
+            .indices
+            .iter()
+            .copied()
+            .rfind(|&si| strokes[si].kind != Kind::Extra)?;
+        let p0 = *strokes[first_si].pts.first()?;
+        let p1 = *strokes[last_si].pts.last()?;
+        let n0 = [(p0[0] - c_left) / cw, (height_mm - p0[1] - c_top) / ch];
+        let n1 = [(p1[0] - c_left) / cw, (height_mm - p1[1] - c_top) / ch];
+        if n0[0].is_finite() && n0[1].is_finite() && n1[0].is_finite() && n1[1].is_finite() {
+            Some((n0, n1))
+        } else {
+            None
+        }
+    };
+    let top_stem_vertical = |i: usize, ut_x: f64, hcy: f64| -> bool {
+        let mut saw_upper = false;
+        let mut min_ny = f64::INFINITY;
+        for &si in &cell[i].indices {
+            if strokes[si].kind == Kind::Extra {
+                continue;
+            }
+            for p in &strokes[si].pts {
+                let nx = (p[0] - c_left) / cw;
+                let ny = (height_mm - p[1] - c_top) / ch;
+                if !(nx.is_finite() && ny.is_finite()) {
+                    return false;
+                }
+                if ny <= hcy - 0.02 {
+                    saw_upper = true;
+                    min_ny = min_ny.min(ny);
+                    if (nx - ut_x).abs() > 0.24 {
+                        return false;
+                    }
+                }
+            }
+        }
+        saw_upper && min_ny.is_finite() && min_ny <= hcy - 0.08
+    };
+    let valid_tp = |ti: usize| -> Option<(f64, f64, f64, f64)> {
+        let tb = nbox(ti);
+        let (t0, t1) = nends(ti)?;
+        let (tl, tr) = if t0[0] <= t1[0] { (t0, t1) } else { (t1, t0) };
+        let tdx = tr[0] - tl[0];
+        let tdy = tl[1] - tr[1];
+        if is_finite_box(tb)
+            && tb.1 <= 0.06
+            && tb.3 <= 0.30
+            && (tb.3 - tb.1) >= 0.06
+            && (tb.3 - tb.1) <= 0.28
+            && tdx >= 0.22
+            && tdy >= 0.04
+            && tdy <= 0.65 * tdx
+            && tb.0 <= 0.36
+            && tb.2 >= 0.45
+            && tb.2 <= 1.00
+        {
+            Some(tb)
+        } else {
+            None
+        }
+    };
+    let valid_pie_na = |pi: usize, di: usize, pivot_x: f64, hcy: f64, hb_top: f64| -> bool {
+        let pb = nbox(pi);
+        let db = nbox(di);
+        let (Some((p0, p1)), Some((d0, d1))) = (nends(pi), nends(di)) else {
+            return false;
+        };
+        let (pt, pbot) = if p0[1] <= p1[1] { (p0, p1) } else { (p1, p0) };
+        let (dt, dbot) = if d0[1] <= d1[1] { (d0, d1) } else { (d1, d0) };
+        is_finite_box(pb)
+            && is_finite_box(db)
+            && pt[0] >= pbot[0] + 0.16
+            && pbot[1] >= pt[1] + 0.20
+            && pb.0 <= 0.14
+            && pb.2 <= pivot_x + 0.22
+            && pt[0] >= pivot_x - 0.22
+            && pt[0] <= pivot_x + 0.22
+            && pb.1 >= hb_top - 0.04
+            && pb.1 >= hcy - 0.04
+            && pb.1 <= hcy + 0.30
+            && pb.3 >= 0.58
+            && dbot[0] >= dt[0] + 0.10
+            && dbot[1] >= dt[1] + 0.05
+            && db.0 >= pivot_x - 0.16
+            && db.2 >= 0.66
+            && dt[0] >= pivot_x - 0.16
+            && dt[0] <= pivot_x + 0.28
+            && db.1 >= hcy - 0.04
+            && db.1 <= hcy + 0.28
+            && db.3 <= 1.00
+            && pb.0 <= db.0 - 0.18
+            && pb.2 <= db.2 - 0.18
+    };
+
+    let mut matches: Vec<Vec<usize>> = Vec::new();
+    if core_ids.len() == 5 {
+        for &ti in &core_ids {
+            let Some(tb) = valid_tp(ti) else {
+                continue;
+            };
+            for &hi in &core_ids {
+                if hi == ti {
+                    continue;
+                }
+                let hb = nbox(hi);
+                let hw = hb.2 - hb.0;
+                let hh = hb.3 - hb.1;
+                let Some((h0, h1)) = nends(hi) else {
+                    continue;
+                };
+                let hdx = (h1[0] - h0[0]).abs();
+                let hdy = (h1[1] - h0[1]).abs();
+                let hcy = 0.5 * (hb.1 + hb.3);
+                if !(is_finite_box(hb)
+                    && hh <= 0.18
+                    && hw >= 0.58
+                    && hdx >= 0.50
+                    && hdy <= 0.28 * hdx
+                    && hb.0 <= 0.24
+                    && hb.2 >= 0.68
+                    && hb.1 >= 0.22
+                    && hb.3 <= 0.54
+                    && hb.1 >= tb.3 - 0.10
+                    && tb.3 <= hcy + 0.02
+                    && tb.2 >= hb.0 + 0.25 * hw
+                    && tb.0 <= hb.2 - 0.15 * hw)
+                {
+                    continue;
+                }
+
+                // Form A: intact `[tp, h, v, pie, na/dot]`.
+                for &vi in &core_ids {
+                    if vi == ti || vi == hi {
+                        continue;
+                    }
+                    let vb = nbox(vi);
+                    let vw = vb.2 - vb.0;
+                    let vh = vb.3 - vb.1;
+                    let Some((v0, v1)) = nends(vi) else {
+                        continue;
+                    };
+                    let (vt, vbot) = if v0[1] <= v1[1] { (v0, v1) } else { (v1, v0) };
+                    let vdy = vbot[1] - vt[1];
+                    let vdx = (vbot[0] - vt[0]).abs();
+                    let vcx = 0.5 * (vb.0 + vb.2);
+                    if !(is_finite_box(vb)
+                        && vw <= 0.28
+                        && vh >= 0.64
+                        && vb.1 >= 0.04
+                        && vb.1 >= tb.1 + 0.04
+                        && vb.1 <= tb.3 + 0.08
+                        && vb.1 <= hcy - 0.08
+                        && vb.3 >= 0.84
+                        && (vb.3 - vbot[1]) <= 0.045
+                        && vdy >= 0.60
+                        && vdx <= 0.32 * vdy
+                        && (0.30..=0.78).contains(&vcx)
+                        && vcx >= hb.0 + 0.22 * hw
+                        && vcx <= hb.2 - 0.12 * hw)
+                    {
+                        continue;
+                    }
+                    let rem: Vec<usize> = core_ids
+                        .iter()
+                        .copied()
+                        .filter(|&i| i != ti && i != hi && i != vi)
+                        .collect();
+                    for &pi in &rem {
+                        let Some(&di) = rem.iter().find(|&&i| i != pi) else {
+                            continue;
+                        };
+                        if valid_pie_na(pi, di, vcx, hcy, hb.1) {
+                            matches.push(vec![ti, hi, vi, pi, di]);
+                        }
+                    }
+                }
+
+                // Form B: skeleton-split `v` `[tp, h, up_v_pie, low_v, na/dot]`.
+                for &ui in &core_ids {
+                    if ui == ti || ui == hi {
+                        continue;
+                    }
+                    let ub = nbox(ui);
+                    let Some((u0, u1)) = nends(ui) else {
+                        continue;
+                    };
+                    let (ut, ubot) = if u0[1] <= u1[1] { (u0, u1) } else { (u1, u0) };
+                    if !(is_finite_box(ub)
+                        && ub.0 <= 0.14
+                        && ub.1 >= 0.04
+                        && ub.1 >= tb.1 + 0.04
+                        && ub.1 <= tb.3 + 0.08
+                        && ub.1 <= hcy - 0.08
+                        && ub.2 <= ut[0] + 0.18
+                        && ub.3 >= 0.58
+                        && ub.3 <= 0.88
+                        && ut[0] >= ubot[0] + 0.18
+                        && ubot[1] >= ut[1] + 0.46
+                        && (0.26..=0.80).contains(&ut[0])
+                        && ut[0] >= hb.0 + 0.16 * hw
+                        && ut[0] <= hb.2 + 0.04 * hw
+                        && top_stem_vertical(ui, ut[0], hcy))
+                    {
+                        continue;
+                    }
+                    let rem: Vec<usize> = core_ids
+                        .iter()
+                        .copied()
+                        .filter(|&i| i != ti && i != hi && i != ui)
+                        .collect();
+                    for &lvi in &rem {
+                        let Some(&di) = rem.iter().find(|&&i| i != lvi) else {
+                            continue;
+                        };
+                        let lvb = nbox(lvi);
+                        let lvw = lvb.2 - lvb.0;
+                        let db = nbox(di);
+                        let (Some((lv0, lv1)), Some((d0, d1))) = (nends(lvi), nends(di)) else {
+                            continue;
+                        };
+                        let (lvt, lvbot) = if lv0[1] <= lv1[1] {
+                            (lv0, lv1)
+                        } else {
+                            (lv1, lv0)
+                        };
+                        let lv_dy = lvbot[1] - lvt[1];
+                        let lv_dx = (lvbot[0] - lvt[0]).abs();
+                        let (dt, dbot) = if d0[1] <= d1[1] { (d0, d1) } else { (d1, d0) };
+                        if is_finite_box(lvb)
+                            && is_finite_box(db)
+                            && lvw <= 0.22
+                            && lvb.1 >= hcy - 0.06
+                            && lvb.1 <= hcy + 0.34
+                            && (lvb.3 - lvb.1) >= 0.36
+                            && lvb.3 >= 0.90
+                            && lvb.3 >= ub.3 + 0.08
+                            && lv_dy >= 0.32
+                            && lv_dx <= 0.26 * lv_dy
+                            && (lvt[0] - ut[0]).abs() <= 0.22
+                            && dbot[0] >= dt[0] + 0.10
+                            && dbot[1] >= dt[1] + 0.05
+                            && db.0 >= ut[0] - 0.16
+                            && db.2 >= 0.66
+                            && dt[0] >= ut[0] - 0.16
+                            && dt[0] <= ut[0] + 0.28
+                            && db.1 >= hcy - 0.04
+                            && db.1 <= hcy + 0.28
+                            && db.3 <= 1.00
+                            && ub.0 <= db.0 - 0.18
+                        {
+                            matches.push(vec![ti, hi, ui, lvi, di]);
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        // Form C: skeleton-split `h` `[tp, hl, hr, v, pie, na/dot]`.
+        for &ti in &core_ids {
+            let Some(tb) = valid_tp(ti) else {
+                continue;
+            };
+            for &hli in &core_ids {
+                if hli == ti {
+                    continue;
+                }
+                let hlb = nbox(hli);
+                let hlw = hlb.2 - hlb.0;
+                let hlh = hlb.3 - hlb.1;
+                let Some((hl0, hl1)) = nends(hli) else {
+                    continue;
+                };
+                let hldx = (hl1[0] - hl0[0]).abs();
+                let hldy = (hl1[1] - hl0[1]).abs();
+                let hlcy = 0.5 * (hlb.1 + hlb.3);
+                if !(is_finite_box(hlb)
+                    && hlb.0 <= 0.24
+                    && hlw >= 0.20
+                    && hlh <= 0.16
+                    && hldx >= 0.16
+                    && hldy <= 0.30 * hldx
+                    && hlb.1 >= 0.22
+                    && hlb.3 <= 0.54)
+                {
+                    continue;
+                }
+                for &hri in &core_ids {
+                    if hri == ti || hri == hli {
+                        continue;
+                    }
+                    let hrb = nbox(hri);
+                    let hrw = hrb.2 - hrb.0;
+                    let hrh = hrb.3 - hrb.1;
+                    let Some((hr0, hr1)) = nends(hri) else {
+                        continue;
+                    };
+                    let hrdx = (hr1[0] - hr0[0]).abs();
+                    let hrdy = (hr1[1] - hr0[1]).abs();
+                    let hrcy = 0.5 * (hrb.1 + hrb.3);
+                    let hb_left = hlb.0;
+                    let hb_right = hrb.2;
+                    let hb_top = hlb.1.min(hrb.1);
+                    let hb_bot = hlb.3.max(hrb.3);
+                    let hw = hb_right - hb_left;
+                    let hcy = 0.5 * (hlcy + hrcy);
+                    if !(is_finite_box(hrb)
+                        && hrb.2 >= 0.68
+                        && hrw >= 0.20
+                        && hrh <= 0.16
+                        && hrdx >= 0.16
+                        && hrdy <= 0.30 * hrdx
+                        && hrb.1 >= 0.22
+                        && hrb.3 <= 0.54
+                        && hlb.0 < hrb.0
+                        && hlb.2 <= hrb.0 + 0.08
+                        && hw >= 0.60
+                        && (hlcy - hrcy).abs() <= 0.12
+                        && hb_top >= tb.3 - 0.10
+                        && hb_bot <= 0.54
+                        && tb.3 <= hcy + 0.02
+                        && tb.2 >= hb_left + 0.25 * hw
+                        && tb.0 <= hb_right - 0.15 * hw)
+                    {
+                        continue;
+                    }
+                    for &vi in &core_ids {
+                        if vi == ti || vi == hli || vi == hri {
+                            continue;
+                        }
+                        let vb = nbox(vi);
+                        let vw = vb.2 - vb.0;
+                        let vh = vb.3 - vb.1;
+                        let Some((v0, v1)) = nends(vi) else {
+                            continue;
+                        };
+                        let (vt, vbot) = if v0[1] <= v1[1] { (v0, v1) } else { (v1, v0) };
+                        let vdy = vbot[1] - vt[1];
+                        let vdx = (vbot[0] - vt[0]).abs();
+                        let vcx = 0.5 * (vb.0 + vb.2);
+                        if !(is_finite_box(vb)
+                            && vw <= 0.28
+                            && vh >= 0.64
+                            && vb.1 >= 0.04
+                            && vb.1 >= tb.1 + 0.04
+                            && vb.1 <= tb.3 + 0.08
+                            && vb.1 <= hcy - 0.08
+                            && vb.3 >= 0.84
+                            && (vb.3 - vbot[1]) <= 0.045
+                            && vdy >= 0.60
+                            && vdx <= 0.32 * vdy
+                            && (0.30..=0.78).contains(&vcx)
+                            && vcx >= hb_left + 0.22 * hw
+                            && vcx <= hb_right - 0.12 * hw
+                            && hlb.2 <= vcx + 0.14
+                            && hrb.0 >= vcx - 0.14)
+                        {
+                            continue;
+                        }
+                        let rem: Vec<usize> = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|&i| i != ti && i != hli && i != hri && i != vi)
+                            .collect();
+                        for &pi in &rem {
+                            let Some(&di) = rem.iter().find(|&&i| i != pi) else {
+                                continue;
+                            };
+                            if valid_pie_na(pi, di, vcx, hcy, hb_top) {
+                                matches.push(vec![ti, hli, hri, vi, pi, di]);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Form D: 6-core split-`v` `[tp, h, up_v, low_v, pie, na/dot]` (e.g. `称` 80px).
+            for &hi in &core_ids {
+                if hi == ti {
+                    continue;
+                }
+                let hb = nbox(hi);
+                let hw = hb.2 - hb.0;
+                let hh = hb.3 - hb.1;
+                let Some((h0, h1)) = nends(hi) else {
+                    continue;
+                };
+                let hdx = (h1[0] - h0[0]).abs();
+                let hdy = (h1[1] - h0[1]).abs();
+                let hcy = 0.5 * (hb.1 + hb.3);
+                if !(is_finite_box(hb)
+                    && hh <= 0.18
+                    && hw >= 0.58
+                    && hdx >= 0.50
+                    && hdy <= 0.28 * hdx
+                    && hb.0 <= 0.24
+                    && hb.2 >= 0.68
+                    && hb.1 >= 0.22
+                    && hb.3 <= 0.54
+                    && hb.1 >= tb.3 - 0.10
+                    && tb.3 <= hcy + 0.02
+                    && tb.2 >= hb.0 + 0.25 * hw
+                    && tb.0 <= hb.2 - 0.15 * hw)
+                {
+                    continue;
+                }
+                for &uvi in &core_ids {
+                    if uvi == ti || uvi == hi {
+                        continue;
+                    }
+                    let uvb = nbox(uvi);
+                    let uvw = uvb.2 - uvb.0;
+                    let Some((uv0, uv1)) = nends(uvi) else {
+                        continue;
+                    };
+                    let (uvt, uvbot) = if uv0[1] <= uv1[1] {
+                        (uv0, uv1)
+                    } else {
+                        (uv1, uv0)
+                    };
+                    let uv_dy = uvbot[1] - uvt[1];
+                    let uv_dx = (uvbot[0] - uvt[0]).abs();
+                    let uvcx = 0.5 * (uvb.0 + uvb.2);
+                    if !(is_finite_box(uvb)
+                        && uvw <= 0.20
+                        && uvb.1 >= 0.04
+                        && uvb.1 >= tb.1 + 0.04
+                        && uvb.1 <= tb.3 + 0.08
+                        && uvb.1 <= hcy - 0.08
+                        && uvb.3 >= hb.1 - 0.06
+                        && uvb.3 <= hb.3 + 0.08
+                        && uv_dy >= 0.10
+                        && uv_dx <= 0.35 * uv_dy
+                        && (0.30..=0.78).contains(&uvcx)
+                        && uvcx >= hb.0 + 0.22 * hw
+                        && uvcx <= hb.2 - 0.12 * hw)
+                    {
+                        continue;
+                    }
+                    for &lvi in &core_ids {
+                        if lvi == ti || lvi == hi || lvi == uvi {
+                            continue;
+                        }
+                        let lvb = nbox(lvi);
+                        let lvw = lvb.2 - lvb.0;
+                        let Some((lv0, lv1)) = nends(lvi) else {
+                            continue;
+                        };
+                        let (lvt, lvbot) = if lv0[1] <= lv1[1] {
+                            (lv0, lv1)
+                        } else {
+                            (lv1, lv0)
+                        };
+                        let lv_dy = lvbot[1] - lvt[1];
+                        let lv_dx = (lvbot[0] - lvt[0]).abs();
+                        let lvcx = 0.5 * (lvb.0 + lvb.2);
+                        if !(is_finite_box(lvb)
+                            && lvw <= 0.24
+                            && lvb.1 >= hb.1 - 0.04
+                            && lvb.1 <= hcy + 0.20
+                            && lvb.1 >= uvb.3 - 0.06
+                            && lvb.3 >= 0.86
+                            && (lvb.3 - lvbot[1]) <= 0.045
+                            && lv_dy >= 0.44
+                            && lv_dx <= 0.28 * lv_dy
+                            && (lvcx - uvcx).abs() <= 0.12)
+                        {
+                            continue;
+                        }
+                        let rem: Vec<usize> = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|&i| i != ti && i != hi && i != uvi && i != lvi)
+                            .collect();
+                        for &pi in &rem {
+                            let Some(&di) = rem.iter().find(|&&i| i != pi) else {
+                                continue;
+                            };
+                            if valid_pie_na(pi, di, 0.5 * (uvcx + lvcx), hcy, hb.1) {
+                                matches.push(vec![ti, hi, uvi, lvi, pi, di]);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -22091,6 +22700,238 @@ mod tests {
         assert!(
             try_rule_0a30_mu(&far_bs, &far_ss, 60.0, 0).is_none(),
             "far right-of-h stub (dx=0.14 > 0.10*cw) must fail stub_ok and bypass Rule 0a-30"
+        );
+    }
+
+    #[test]
+    fn rule_0a31_he_orders_intact_split_forms_and_guards_lookalikes() {
+        let cancel = Cancellation::default();
+        let mk_kind = |pts: Vec<Point>, kind: Kind| Stroke {
+            pts,
+            closed: false,
+            kind,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+            is_dot_dab: false,
+        };
+        let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
+        let run = |strokes: Vec<Stroke>| {
+            let mut p = Project {
+                width_mm: 60.0,
+                height_mm: 60.0,
+                strokes,
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            p.arrange(&cancel).unwrap();
+            p.strokes
+        };
+        let mk_box = |w: f64, h: f64| {
+            let ox = 10.0;
+            let oy = 10.0;
+            move |nx: f64, ny: f64| [ox + nx * w, 60.0 - (oy + ny * h)]
+        };
+        let to_batches = |ss: &[Stroke]| -> Vec<BatchBox> {
+            (0..ss.len())
+                .map(|i| BatchBox::from_group(vec![i], ss, 60.0, 60.0))
+                .collect()
+        };
+        let pts_of =
+            |ss: &[Stroke]| -> Vec<Vec<Point>> { ss.iter().map(|s| s.pts.clone()).collect() };
+
+        // 1. Form A standalone `禾` (10×10 mm) with reversed `tp` (L->R) & `pie` (B->T) and scrambled input.
+        let pt = mk_box(10.0, 10.0);
+        let a_tp = vec![pt(0.14, 0.18), pt(0.74, 0.00)];
+        let a_h = vec![pt(0.05, 0.38), pt(0.92, 0.35)];
+        let a_v = vec![pt(0.47, 0.12), pt(0.48, 1.00)];
+        let a_pie = vec![pt(0.00, 0.90), pt(0.42, 0.48)];
+        let a_na = vec![pt(0.50, 0.42), pt(1.00, 0.78)];
+        let a_ss = vec![
+            mk(a_h.clone()),
+            mk(a_na.clone()),
+            mk(a_v.clone()),
+            mk(a_pie.clone()),
+            mk(a_tp.clone()),
+        ];
+        let a_out = run(a_ss);
+        assert_eq!(
+            pts_of(&a_out),
+            vec![
+                a_tp.clone(),
+                a_h.clone(),
+                a_v.clone(),
+                a_pie.clone(),
+                a_na.clone()
+            ],
+            "Form A standalone 禾 must emit [tp, h, v, pie, na]"
+        );
+
+        // 2. Strict `Kind::Native` bypass (direct + end-to-end) on identical Form A geometry.
+        let a_nat_ss = vec![
+            mk_kind(a_h.clone(), Kind::Native),
+            mk_kind(a_na.clone(), Kind::Native),
+            mk_kind(a_v.clone(), Kind::Native),
+            mk_kind(a_pie.clone(), Kind::Native),
+            mk_kind(a_tp.clone(), Kind::Native),
+        ];
+        assert!(
+            try_rule_0a31_he(&to_batches(&a_nat_ss), &a_nat_ss, 60.0, 0).is_none(),
+            "Kind::Native must bypass try_rule_0a31_he directly"
+        );
+        let nat_out = run(a_nat_ss);
+        assert_ne!(
+            pts_of(&nat_out),
+            vec![a_tp, a_h, a_v, a_pie, a_na],
+            "Kind::Native must bypass Rule 0a-31 end-to-end on identical Form A geometry"
+        );
+
+        // 3. Form B narrow split-`v` `禾木旁` (`cw=4.0, ch=9.6`, e.g. `稀` 80px) with `dot` before `low_v`.
+        let pt_r = mk_box(4.0, 9.6);
+        let b_tp = vec![pt_r(0.76, 0.00), pt_r(0.08, 0.16)];
+        let b_h = vec![pt_r(0.02, 0.34), pt_r(0.98, 0.30)];
+        let b_up = vec![
+            pt_r(0.49, 0.10),
+            pt_r(0.49, 0.32),
+            pt_r(0.32, 0.56),
+            pt_r(0.00, 0.80),
+        ];
+        let b_lv = vec![pt_r(0.50, 0.48), pt_r(0.52, 1.00)];
+        let b_dot = vec![pt_r(0.58, 0.44), pt_r(0.94, 0.55)];
+        let b_ss = vec![
+            mk(b_tp.clone()),
+            mk(b_h.clone()),
+            mk(b_up.clone()),
+            mk(b_dot.clone()),
+            mk(b_lv.clone()),
+        ];
+        let b_out = run(b_ss);
+        assert_eq!(
+            pts_of(&b_out),
+            vec![b_tp, b_h, b_up, b_lv, b_dot],
+            "Form B split-v 禾木旁 must emit [tp, h, up_v_pie, low_v, dot]"
+        );
+
+        // 4. Form C split-`h` 6-core `禾木旁` (`cw=4.5, ch=9.2`, e.g. `科` 80px) with `hr` before `hl` and `dot` before `pie`.
+        let pt_c = mk_box(4.5, 9.2);
+        let c_tp = vec![pt_c(0.84, 0.00), pt_c(0.15, 0.15)];
+        let c_hl = vec![pt_c(0.10, 0.34), pt_c(0.50, 0.35)];
+        let c_hr = vec![pt_c(0.62, 0.34), pt_c(1.00, 0.34)];
+        let c_v = vec![pt_c(0.56, 0.11), pt_c(0.56, 1.00)];
+        let c_pie = vec![pt_c(0.00, 0.82), pt_c(0.48, 0.44)];
+        let c_dot = vec![pt_c(0.64, 0.48), pt_c(0.96, 0.58)];
+        let c_ss = vec![
+            mk(c_tp.clone()),
+            mk(c_hr.clone()),
+            mk(c_hl.clone()),
+            mk(c_v.clone()),
+            mk(c_dot.clone()),
+            mk(c_pie.clone()),
+        ];
+        let c_out = run(c_ss);
+        assert_eq!(
+            pts_of(&c_out),
+            vec![c_tp, c_hl, c_hr, c_v, c_pie, c_dot],
+            "Form C split-h 禾木旁 must emit [tp, hl, hr, v, pie, dot]"
+        );
+
+        // 4b. Form D split-`v` 6-core `禾木旁` (`cw=4.5, ch=9.2`, e.g. `称` 80px) with `up_v` before `tp` and `dot` before `pie`.
+        let d_tp = vec![pt_c(0.84, 0.00), pt_c(0.15, 0.16)];
+        let d_h = vec![pt_c(0.06, 0.34), pt_c(0.98, 0.32)];
+        let d_uv = vec![pt_c(0.54, 0.10), pt_c(0.56, 0.28)];
+        let d_lv = vec![pt_c(0.54, 0.38), pt_c(0.56, 1.00)];
+        let d_pie = vec![pt_c(0.46, 0.48), pt_c(0.00, 0.82)];
+        let d_dot = vec![pt_c(0.64, 0.48), pt_c(0.96, 0.58)];
+        let d_ss = vec![
+            mk(d_uv.clone()),
+            mk(d_tp.clone()),
+            mk(d_h.clone()),
+            mk(d_lv.clone()),
+            mk(d_dot.clone()),
+            mk(d_pie.clone()),
+        ];
+        let d_out = run(d_ss);
+        assert_eq!(
+            pts_of(&d_out),
+            vec![d_tp, d_h, d_uv, d_lv, d_pie, d_dot],
+            "Form D split-v 6-core 禾木旁 must emit [tp, h, up_v, low_v, pie, dot]"
+        );
+
+        // 5. Negative lookalike guards isolated directly on `try_rule_0a31_he`.
+        // 5a. `牛`/`朱`-like (vertical starts at top y=0.00, piercing past `tp` with `vb.1 < tb.1 + 0.04`).
+        let zhu_ss = vec![
+            mk(vec![pt(0.74, 0.02), pt(0.14, 0.18)]),
+            mk(vec![pt(0.05, 0.38), pt(0.92, 0.35)]),
+            mk(vec![pt(0.47, 0.00), pt(0.48, 1.00)]),
+            mk(vec![pt(0.42, 0.43), pt(0.00, 0.90)]),
+            mk(vec![pt(0.50, 0.44), pt(1.00, 0.80)]),
+        ];
+        assert!(
+            try_rule_0a31_he(&to_batches(&zhu_ss), &zhu_ss, 60.0, 0).is_none(),
+            "stem starting above tp+0.04 must bypass Rule 0a-31"
+        );
+
+        // 5b. `木` + flat top horizontal bar (fails `tb.3 - tb.1 >= 0.06` and `tdy >= 0.04`).
+        let flat_top_ss = vec![
+            mk(vec![pt(0.14, 0.06), pt(0.74, 0.06)]),
+            mk(vec![pt(0.05, 0.38), pt(0.92, 0.35)]),
+            mk(vec![pt(0.47, 0.12), pt(0.48, 1.00)]),
+            mk(vec![pt(0.42, 0.43), pt(0.00, 0.90)]),
+            mk(vec![pt(0.50, 0.44), pt(1.00, 0.80)]),
+        ];
+        assert!(
+            try_rule_0a31_he(&to_batches(&flat_top_ss), &flat_top_ss, 60.0, 0).is_none(),
+            "flat top horizontal stroke must bypass Rule 0a-31"
+        );
+
+        // 5c. Hooked vertical (`竖钩`, `vb.3 - vbot[1] = 0.09 > 0.045`).
+        let hook_ss = vec![
+            mk(vec![pt(0.74, 0.00), pt(0.14, 0.18)]),
+            mk(vec![pt(0.05, 0.38), pt(0.92, 0.35)]),
+            mk(vec![pt(0.47, 0.12), pt(0.47, 1.00), pt(0.30, 0.91)]),
+            mk(vec![pt(0.42, 0.43), pt(0.00, 0.90)]),
+            mk(vec![pt(0.50, 0.44), pt(1.00, 0.80)]),
+        ];
+        assert!(
+            try_rule_0a31_he(&to_batches(&hook_ss), &hook_ss, 60.0, 0).is_none(),
+            "hooked vertical stem must bypass Rule 0a-31"
+        );
+
+        // 5d. Form B negative with slanted upper stem failing `top_stem_vertical`.
+        let slant_ss = vec![
+            mk(vec![pt_r(0.76, 0.00), pt_r(0.08, 0.16)]),
+            mk(vec![pt_r(0.02, 0.34), pt_r(0.98, 0.30)]),
+            mk(vec![pt_r(0.49, 0.10), pt_r(0.16, 0.22), pt_r(0.00, 0.80)]),
+            mk(vec![pt_r(0.50, 0.48), pt_r(0.52, 1.00)]),
+            mk(vec![pt_r(0.58, 0.44), pt_r(0.94, 0.55)]),
+        ];
+        assert!(
+            try_rule_0a31_he(&to_batches(&slant_ss), &slant_ss, 60.0, 0).is_none(),
+            "slanted upper stem must fail top_stem_vertical and bypass Rule 0a-31"
+        );
+
+        // 6. Single-condition isolated near vs far micro-stub pair strictly inside `[0..1] × [0..1]`.
+        let base_he_with_stub = |st_pts: Vec<Point>| {
+            let ss = vec![
+                mk(vec![pt(0.72, 0.00), pt(0.14, 0.18)]),
+                mk(vec![pt(0.05, 0.38), pt(0.74, 0.38)]),
+                mk(vec![pt(0.42, 0.12), pt(0.42, 1.00)]),
+                mk(vec![pt(0.40, 0.42), pt(0.00, 0.90)]),
+                mk(vec![pt(0.44, 0.49), pt(1.00, 0.82)]),
+                mk(st_pts),
+            ];
+            let bs = to_batches(&ss);
+            (ss, bs)
+        };
+        let (near_ss, near_bs) = base_he_with_stub(vec![pt(0.80, 0.36), pt(0.84, 0.39)]);
+        assert_eq!(
+            try_rule_0a31_he(&near_bs, &near_ss, 60.0, 0),
+            Some(vec![0, 1, 5, 2, 3, 4]),
+            "near right-of-h stub (dx=0.06 <= 0.10*cw) must match and slot directly after h"
+        );
+        let (far_ss, far_bs) = base_he_with_stub(vec![pt(0.88, 0.36), pt(0.92, 0.39)]);
+        assert!(
+            try_rule_0a31_he(&far_bs, &far_ss, 60.0, 0).is_none(),
+            "far right-of-h stub (dx=0.14 > 0.10*cw) must fail stub_ok and bypass Rule 0a-31"
         );
     }
 }
