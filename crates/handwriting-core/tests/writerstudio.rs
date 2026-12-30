@@ -5859,3 +5859,435 @@ fn rule_0a13_chong_compounds_real_font_order() {
         }
     }
 }
+
+#[test]
+fn rule_0a14_bei_jian_ye_compounds_real_font_order() {
+    use handwriting_core::writerstudio::{Compensation, Mode, Options, generate};
+    use handwriting_core::{
+        Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest,
+    };
+    use serde_json::Value;
+    use std::path::Path;
+
+    let font_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("bundled LXGW WenKai font");
+    let fonts = FontBook::new(&font_bytes, &[]).expect("load FontBook");
+
+    let run_pages =
+        |text: String, font_size: f32, seed: u64, margin_14mm: bool| -> Vec<Vec<Vec<[f64; 2]>>> {
+            let params = if margin_14mm {
+                let scale = 1036.0f32 / 1000.0;
+                Parameters {
+                    width: Some(1036),
+                    height: Some(420),
+                    font_size: font_size * scale,
+                    line_spacing: (font_size * 1.9).round() * scale,
+                    left_margin: 98.0,
+                    right_margin: 98.0,
+                    top_margin: 98.0,
+                    bottom_margin: 98.0,
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            } else {
+                Parameters {
+                    width: Some(1000),
+                    height: Some(405),
+                    font_size,
+                    line_spacing: (font_size * 1.9).round(),
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            };
+            let options = Options {
+                width_mm: 148.0,
+                pen_mm: 0.35,
+                compensation: Compensation::Off,
+                mode: Mode::Hybrid,
+                dot_dab: false,
+                page: None,
+            };
+            let req = RenderRequest {
+                text,
+                params,
+                fonts: fonts.clone(),
+                limits: Limits::default(),
+                background: None,
+                extra_backgrounds: Vec::new(),
+            };
+            let book = generate(&req, options, &Cancellation::default(), |_| Ok(())).unwrap();
+            let mut buf = Vec::new();
+            book.write_plotter_json(&mut buf, &Cancellation::default())
+                .unwrap();
+            let parsed: Value = serde_json::from_slice(&buf).unwrap();
+            parsed["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|page| {
+                    page["blocks"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .flat_map(|blk| blk["strokes"].as_array().unwrap().iter())
+                        .filter(|s| s["kind"] != "extra")
+                        .map(|s| {
+                            s["pts"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                                .collect::<Vec<_>>()
+                        })
+                        .filter(|pts| pts.len() >= 2)
+                        .collect()
+                })
+                .collect()
+        };
+
+    let raw_box = |sts: &[&Vec<[f64; 2]>]| -> (f64, f64, f64, f64) {
+        let (mut l, mut t, mut r, mut b) = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for p in sts.iter().flat_map(|s| s.iter()) {
+            l = l.min(p[0]);
+            t = t.min(p[1]);
+            r = r.max(p[0]);
+            b = b.max(p[1]);
+        }
+        (l, t, r, b)
+    };
+    let s_box = |s: &[[f64; 2]]| -> (f64, f64, f64, f64) {
+        let (mut l, mut t, mut r, mut b) = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for p in s {
+            l = l.min(p[0]);
+            t = t.min(p[1]);
+            r = r.max(p[0]);
+            b = b.max(p[1]);
+        }
+        (l, t, r, b)
+    };
+    let check_bei_jian_ye_subcell = |slice: &[Vec<[f64; 2]>],
+                                     allow_stub: bool|
+     -> Option<&'static str> {
+        if !(4..=8).contains(&slice.len()) {
+            return None;
+        }
+        let refs: Vec<&Vec<[f64; 2]>> = slice.iter().collect();
+        let (cl, ct, cr, cb) = raw_box(&refs);
+        let cw = (cr - cl).max(0.0);
+        let ch = (cb - ct).max(0.0);
+        if cw < 1.4 || ch < 1.8 || ch < 0.50 * cw {
+            return None;
+        }
+        let mut stubs = Vec::new();
+        let mut core = Vec::with_capacity(slice.len());
+        for s in slice {
+            let b = s_box(s);
+            if (b.2 - b.0) <= 0.14 * cw && (b.3 - b.1) <= 0.10 * ch {
+                stubs.push(b);
+            } else {
+                core.push((s.as_slice(), b));
+            }
+        }
+        if (!allow_stub && !stubs.is_empty()) || stubs.len() > 1 || !(4..=7).contains(&core.len()) {
+            return None;
+        }
+        if let Some(sb) = stubs.first() {
+            let near = core.iter().any(|(_, cb_box)| {
+                sb.0 <= cb_box.2 + 0.10 * cw
+                    && sb.2 >= cb_box.0 - 0.10 * cw
+                    && sb.1 <= cb_box.3 + 0.10 * ch
+                    && sb.3 >= cb_box.1 - 0.10 * ch
+            });
+            if !near {
+                return None;
+            }
+        }
+        type StrokeEntry<'a> = (&'a [[f64; 2]], (f64, f64, f64, f64));
+        let check_body =
+            |body: &[StrokeEntry<'_>], allow_swg: bool| -> Option<(&'static str, bool)> {
+                if !(4..=5).contains(&body.len()) {
+                    return None;
+                }
+                let body_refs: Vec<(f64, f64, f64, f64)> = body.iter().map(|(_, b)| *b).collect();
+                let (bl, bt, br, bb) = body_refs.iter().fold(
+                    (
+                        f64::INFINITY,
+                        f64::INFINITY,
+                        f64::NEG_INFINITY,
+                        f64::NEG_INFINITY,
+                    ),
+                    |a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)),
+                );
+                let bw = (br - bl).max(0.0);
+                let bh = (bb - bt).max(0.0);
+                if bw < 1.2 || bh < 1.4 || bh < 0.48 * bw {
+                    return None;
+                }
+                let (lv_pts, lv) = body[0];
+                let (lp0, lp1) = (lv_pts[0], *lv_pts.last().unwrap());
+                let lv_ok = lv.0 <= bl + 0.36 * bw
+                    && lv.2 <= bl + 0.42 * bw
+                    && (lv.2 - lv.0) <= 0.24 * bw
+                    && lv.1 <= bt + 0.14 * bh
+                    && (bt + 0.48 * bh..=bt + 0.80 * bh).contains(&lv.3)
+                    && (lv.3 - lv.1) >= 0.40 * bh
+                    && lp1[1] >= lp0[1] + 0.36 * bh;
+                if !lv_ok {
+                    return None;
+                }
+                let (split_wall, rwall_right, rwall_bottom, wall_top, pie_item, tail_item) =
+                    if body.len() == 4 {
+                        let (hz_pts, hz) = body[1];
+                        let (hp0, hp1) = (hz_pts[0], *hz_pts.last().unwrap());
+                        let hz_ok = (lv.0 - 0.08 * bw..=lv.2 + 0.14 * bw).contains(&hz.0)
+                            && hz.2 >= bl + 0.68 * bw
+                            && (hz.2 - hz.0) >= 0.44 * bw
+                            && hz.1 <= bt + 0.10 * bh
+                            && (bt + 0.44 * bh..=bt + 0.78 * bh).contains(&hz.3)
+                            && (hz.3 - hz.1) >= 0.38 * bh
+                            && hp0[0] <= hz.0 + 0.18 * bw
+                            && hp0[1] <= hz.1 + 0.16 * bh
+                            && hp1[0] >= hz.2 - 0.24 * bw
+                            && hp1[1] >= hz.3 - 0.16 * bh;
+                        if !hz_ok {
+                            return None;
+                        }
+                        (false, hz.2, hz.3, lv.1.min(hz.1), body[2], body[3])
+                    } else {
+                        let (ktb_pts, ktb) = body[1];
+                        let (kp0, kp1) = (ktb_pts[0], *ktb_pts.last().unwrap());
+                        let ktb_ok = (lv.0 - 0.06 * bw..=lv.2 + 0.14 * bw).contains(&ktb.0)
+                            && ktb.2 >= bl + 0.68 * bw
+                            && (ktb.2 - ktb.0) >= 0.42 * bw
+                            && (ktb.3 - ktb.1) <= 0.14 * bh
+                            && ktb.1 <= bt + 0.10 * bh
+                            && kp1[0] >= kp0[0] + 0.36 * bw;
+                        let (rv_pts, rv) = body[2];
+                        let (rp0, rp1) = (rv_pts[0], *rv_pts.last().unwrap());
+                        let rv_ok = rv.0 >= ktb.2 - 0.16 * bw
+                            && rv.0 >= bl + 0.64 * bw
+                            && (rv.2 - rv.0) <= 0.22 * bw
+                            && rv.1 <= ktb.3 + 0.08 * bh
+                            && (bt + 0.44 * bh..=bt + 0.78 * bh).contains(&rv.3)
+                            && (rv.3 - rv.1) >= 0.36 * bh
+                            && rp1[1] >= rp0[1] + 0.32 * bh;
+                        if !ktb_ok || !rv_ok {
+                            return None;
+                        }
+                        (
+                            true,
+                            rv.2.max(ktb.2),
+                            rv.3,
+                            lv.1.min(ktb.1),
+                            body[3],
+                            body[4],
+                        )
+                    };
+                let (pie_pts, pie) = pie_item;
+                let (pp0, pp1) = (pie_pts[0], *pie_pts.last().unwrap());
+                let pie_ok = (lv.0 + 0.10 * bw..=rwall_right - 0.10 * bw).contains(&pp0[0])
+                    && pie.1 >= wall_top + 0.03 * bh
+                    && pie.1 >= bt + 0.04 * bh
+                    && pie.1 <= lv.3 - 0.12 * bh
+                    && pie.1 <= rwall_bottom - 0.12 * bh
+                    && pie.0 <= bl + 0.16 * bw
+                    && pie.0 <= lv.0 + 0.04 * bw
+                    && pie.3 >= bb - 0.08 * bh
+                    && pie.3 >= lv.3 + 0.16 * bh
+                    && (pie.2 - pie.0) >= 0.28 * bw
+                    && (pie.3 - pie.1) >= 0.48 * bh
+                    && pp0[0] >= pp1[0] + 0.24 * bw
+                    && pp1[1] >= pp0[1] + 0.42 * bh;
+                if !pie_ok {
+                    return None;
+                }
+                let (tail_pts, tail) = tail_item;
+                let (tp0, tp1) = (tail_pts[0], *tail_pts.last().unwrap());
+                let is_dot = tail.0 >= bl + 0.46 * bw
+                    && tail.0 >= pp1[0] + 0.36 * bw
+                    && tail.2 >= br - 0.12 * bw
+                    && tail.1 >= pie.1 + 0.22 * bh
+                    && tail.1 >= bt + 0.54 * bh
+                    && tail.3 >= bb - 0.24 * bh
+                    && tail.3 >= rwall_bottom + 0.12 * bh
+                    && (0.16 * bw..=0.50 * bw).contains(&(tail.2 - tail.0))
+                    && (0.10 * bh..=0.38 * bh).contains(&(tail.3 - tail.1))
+                    && tp1[0] >= tp0[0] + 0.12 * bw
+                    && tp1[1] >= tp0[1] + 0.08 * bh;
+                let is_swg = allow_swg
+                    && tail.0 >= bl + 0.42 * bw
+                    && tail.2 >= br - 0.06 * bw
+                    && tail.1 >= pie.1 + 0.16 * bh
+                    && tail.1 >= bt + 0.38 * bh
+                    && tail.3 >= bb - 0.22 * bh
+                    && tail.3 >= rwall_bottom + 0.16 * bh
+                    && (tail.2 - tail.0) >= 0.38 * bw
+                    && (tail.3 - tail.1) >= 0.28 * bh
+                    && tp0[0] <= tail.0 + 0.12 * bw
+                    && tp1[0] >= tail.2 - 0.10 * bw
+                    && tail.3 >= tp1[1] + 0.12 * bh;
+                if is_dot {
+                    Some((if split_wall { "b2" } else { "b1" }, split_wall))
+                } else if is_swg {
+                    Some((if split_wall { "j2" } else { "j1" }, split_wall))
+                } else {
+                    None
+                }
+            };
+        if (6..=7).contains(&core.len()) {
+            let (tb_pts, tb) = core[0];
+            let (tp0, tp1) = (tb_pts[0], *tb_pts.last().unwrap());
+            let tb_ok = tb.1 <= ct + 0.05 * ch
+                && tb.3 <= ct + 0.14 * ch
+                && (tb.3 - tb.1) <= 0.12 * ch
+                && tb.0 <= cl + 0.20 * cw
+                && tb.2 >= cr - 0.14 * cw
+                && (tb.2 - tb.0) >= 0.72 * cw
+                && tp1[0] >= tp0[0] + 0.64 * cw;
+            let (sp_pts, sp) = core[1];
+            let (sp0, sp1) = (sp_pts[0], *sp_pts.last().unwrap());
+            let sp_cx = 0.5 * (sp.0 + sp.2);
+            let sp_ok = (tb.1 + 0.01 * ch..=tb.3 + 0.06 * ch).contains(&sp.1)
+                && (tb.3 + 0.08 * ch..=ct + 0.28 * ch).contains(&sp.3)
+                && (0.09 * ch..=0.24 * ch).contains(&(sp.3 - sp.1))
+                && (sp.2 - sp.0) <= 0.26 * cw
+                && (cl + 0.30 * cw..=cl + 0.64 * cw).contains(&sp_cx)
+                && sp1[1] >= sp0[1] + 0.08 * ch
+                && sp1[0] <= sp0[0] + 0.03 * cw;
+            let body_top = core[2..]
+                .iter()
+                .map(|(_, b)| b.1)
+                .fold(f64::INFINITY, f64::min);
+            if !tb_ok || !sp_ok || body_top < tb.3 + 0.05 * ch || sp.3 > body_top + 0.08 * ch {
+                return None;
+            }
+            check_body(&core[2..], false).map(|(_, split)| if split { "ye_y2" } else { "ye_y1" })
+        } else if (4..=5).contains(&core.len()) {
+            check_body(&core, true).map(|(tag, _)| match tag {
+                "b1" => "bei_b1",
+                "b2" => "bei_b2",
+                "j1" => "jian_j1",
+                _ => "jian_j2",
+            })
+        } else {
+            None
+        }
+    };
+
+    let targets: Vec<char> =
+        "贝财账败贤货质贫购贪见观规视览觉页顶项顺须领颗题颜额目日口田由甲申四皿且具直真县同周冈网用内肉向风凤凡几月丹册央久欠只兄兑克儿元先光"
+            .chars()
+            .collect();
+    let batch_text = targets
+        .iter()
+        .map(char::to_string)
+        .collect::<Vec<_>>()
+        .join("\n---\n");
+
+    let p64 = run_pages(batch_text.clone(), 64.0, 7, false);
+    let by64 = |c: char| &p64[targets.iter().position(|&x| x == c).unwrap()];
+    assert_eq!(
+        check_bei_jian_ye_subcell(&by64('贝')[0..4], false),
+        Some("bei_b1"),
+        "贝 (64px) bei_b1"
+    );
+    assert_eq!(
+        check_bei_jian_ye_subcell(&by64('顺')[3..9], false),
+        Some("ye_y1"),
+        "顺 (64px) ye_y1"
+    );
+
+    let p80 = run_pages(batch_text.clone(), 80.0, 7, false);
+    let by80 = |c: char| &p80[targets.iter().position(|&x| x == c).unwrap()];
+    assert_eq!(
+        check_bei_jian_ye_subcell(&by80('贫')[4..8], false),
+        Some("bei_b1"),
+        "贫 (80px) bei_b1"
+    );
+    assert_eq!(
+        check_bei_jian_ye_subcell(&by80('页')[0..6], false),
+        Some("ye_y1"),
+        "页 (80px) ye_y1"
+    );
+    assert_eq!(
+        check_bei_jian_ye_subcell(&by80('项')[3..9], false),
+        Some("ye_y1"),
+        "项 (80px) ye_y1"
+    );
+    assert_eq!(
+        check_bei_jian_ye_subcell(&by80('顺')[3..9], false),
+        Some("ye_y1"),
+        "顺 (80px) ye_y1"
+    );
+    assert_eq!(
+        check_bei_jian_ye_subcell(&by80('须')[3..9], false),
+        Some("ye_y1"),
+        "须 (80px) ye_y1"
+    );
+
+    let p64m = run_pages(batch_text.clone(), 64.0, 7, true);
+    let by64m = |c: char| &p64m[targets.iter().position(|&x| x == c).unwrap()];
+    assert_eq!(
+        check_bei_jian_ye_subcell(&by64m('贝')[0..4], false),
+        Some("bei_b1"),
+        "贝 (64px, m14) bei_b1"
+    );
+    assert_eq!(
+        check_bei_jian_ye_subcell(&by64m('项')[3..9], false),
+        Some("ye_y1"),
+        "项 (64px, m14) ye_y1"
+    );
+    assert_eq!(
+        check_bei_jian_ye_subcell(&by64m('须')[3..9], false),
+        Some("ye_y1"),
+        "须 (64px, m14) ye_y1"
+    );
+
+    let p80m = run_pages(batch_text, 80.0, 7, true);
+    let by80m = |c: char| &p80m[targets.iter().position(|&x| x == c).unwrap()];
+    assert_eq!(
+        check_bei_jian_ye_subcell(&by80m('贝')[0..4], false),
+        Some("bei_b1"),
+        "贝 (80px, m14) bei_b1"
+    );
+
+    let negs: Vec<char> =
+        "目日口田由甲申四皿且具直真县同周冈网用内肉向风凤凡几月丹册央久欠只兄兑克儿元先光"
+            .chars()
+            .collect();
+    for (label, pages) in [
+        ("64px", &p64),
+        ("80px", &p80),
+        ("64px, m14", &p64m),
+        ("80px, m14", &p80m),
+    ] {
+        for neg in &negs {
+            let st = &pages[targets.iter().position(|x| x == neg).unwrap()];
+            for win_len in 4..=8 {
+                for w in st.windows(win_len) {
+                    assert!(
+                        check_bei_jian_ye_subcell(w, true).is_none(),
+                        "{neg} ({label}) negative window(len={win_len}) matched Rule 0a-14"
+                    );
+                }
+            }
+        }
+    }
+}

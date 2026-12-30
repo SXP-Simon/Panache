@@ -260,6 +260,30 @@ fn stroke_box_down(s: &Stroke, height_mm: f64) -> (f64, f64, f64, f64) {
     (l, t, r, b)
 }
 
+fn insert_stub_after_nearest_core(cell: &[BatchBox], seq: &mut Vec<usize>, st_id: usize) {
+    if seq.is_empty() {
+        seq.push(st_id);
+        return;
+    }
+    let sb = &cell[st_id];
+    let (sx, sy) = (sb.cx(), sb.cy());
+    let best_pos = seq
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| {
+            let dist2 = |ci: usize| {
+                let cb = &cell[ci];
+                let px = sx.clamp(cb.left, cb.right);
+                let py = sy.clamp(cb.top, cb.bottom);
+                (sx - px).powi(2) + (sy - py).powi(2)
+            };
+            dist2(**a).total_cmp(&dist2(**b))
+        })
+        .map(|(pos, _)| pos)
+        .unwrap_or(seq.len() - 1);
+    seq.insert(best_pos + 1, st_id);
+}
+
 fn emit_cell_recursive(
     mut cell: Vec<BatchBox>,
     strokes: &[Stroke],
@@ -3407,6 +3431,342 @@ fn emit_cell_recursive(
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // 0a-14. `贝`, `见`, and `页` families.
+            // Canonical orders:
+            //   - `贝`: `lv -> hz | (ktb -> rv) -> pie -> dot`
+            //   - `见`: `lv -> hz | (ktb -> rv) -> pie -> swg`
+            //   - `页`: `tb -> sp -> lv -> hz | (ktb -> rv) -> pie -> dot`
+            // Strictly bypassed for `Kind::Native` via `all_centerline`, never mutates immutable
+            // `strokes`, and validates optional micro-stub proximity against core strokes.
+            if (4..=8).contains(&cell.len()) && ch >= 0.50 * cw {
+                let mut stub_ids = Vec::new();
+                let mut core_ids = Vec::new();
+                for (i, b) in cell.iter().enumerate() {
+                    if b.w() <= 0.14 * cw && b.h() <= 0.10 * ch {
+                        stub_ids.push(i);
+                    } else {
+                        core_ids.push(i);
+                    }
+                }
+                let stub_ok = stub_ids.is_empty()
+                    || (stub_ids.len() == 1 && {
+                        let sb = &cell[stub_ids[0]];
+                        core_ids.iter().any(|&ci| {
+                            let cb = &cell[ci];
+                            sb.left <= cb.right + 0.10 * cw
+                                && sb.right >= cb.left - 0.10 * cw
+                                && sb.top <= cb.bottom + 0.10 * ch
+                                && sb.bottom >= cb.top - 0.10 * ch
+                        })
+                    });
+                if stub_ok && (4..=7).contains(&core_ids.len()) {
+                    let match_bei_jian_body =
+                        |b_ids: &[usize], allow_swg: bool| -> Option<Vec<usize>> {
+                            if !(4..=5).contains(&b_ids.len()) {
+                                return None;
+                            }
+                            let mut bl = f64::INFINITY;
+                            let mut bt = f64::INFINITY;
+                            let mut br = f64::NEG_INFINITY;
+                            let mut bb = f64::NEG_INFINITY;
+                            for &i in b_ids {
+                                let b = &cell[i];
+                                bl = bl.min(b.left);
+                                bt = bt.min(b.top);
+                                br = br.max(b.right);
+                                bb = bb.max(b.bottom);
+                            }
+                            let bw = (br - bl).max(0.0);
+                            let bh = (bb - bt).max(0.0);
+                            if bw < 1.2 || bh < 1.4 || bh < 0.48 * bw {
+                                return None;
+                            }
+                            let lv_cands: Vec<usize> = b_ids
+                                .iter()
+                                .copied()
+                                .filter(|&i| {
+                                    let lv = &cell[i];
+                                    let p0 = p_start(lv);
+                                    let p1 = p_end(lv);
+                                    lv.left <= bl + 0.36 * bw
+                                        && lv.right <= bl + 0.42 * bw
+                                        && lv.w() <= 0.24 * bw
+                                        && lv.top <= bt + 0.14 * bh
+                                        && (bt + 0.48 * bh..=bt + 0.80 * bh).contains(&lv.bottom)
+                                        && lv.h() >= 0.40 * bh
+                                        && p1[1] >= p0[1] + 0.36 * bh
+                                })
+                                .collect();
+                            if lv_cands.len() != 1 {
+                                return None;
+                            }
+                            let lv_id = lv_cands[0];
+                            let lv = &cell[lv_id];
+                            let rem: Vec<usize> =
+                                b_ids.iter().copied().filter(|&i| i != lv_id).collect();
+                            let (wall_seq, rwall_right, rwall_bottom, wall_top, legs) =
+                                match rem.len() {
+                                    3 => {
+                                        let hz_cands: Vec<usize> = rem
+                                            .iter()
+                                            .copied()
+                                            .filter(|&i| {
+                                                let hz = &cell[i];
+                                                let p0 = p_start(hz);
+                                                let p1 = p_end(hz);
+                                                (lv.left - 0.08 * bw..=lv.right + 0.14 * bw)
+                                                    .contains(&hz.left)
+                                                    && hz.right >= bl + 0.68 * bw
+                                                    && hz.w() >= 0.44 * bw
+                                                    && hz.top <= bt + 0.10 * bh
+                                                    && (bt + 0.44 * bh..=bt + 0.78 * bh)
+                                                        .contains(&hz.bottom)
+                                                    && hz.h() >= 0.38 * bh
+                                                    && p0[0] <= hz.left + 0.18 * bw
+                                                    && p0[1] <= hz.top + 0.16 * bh
+                                                    && p1[0] >= hz.right - 0.24 * bw
+                                                    && p1[1] >= hz.bottom - 0.16 * bh
+                                            })
+                                            .collect();
+                                        if hz_cands.len() != 1 {
+                                            return None;
+                                        }
+                                        let hz_id = hz_cands[0];
+                                        let hz = &cell[hz_id];
+                                        let legs: Vec<usize> =
+                                            rem.into_iter().filter(|&i| i != hz_id).collect();
+                                        (
+                                            vec![lv_id, hz_id],
+                                            hz.right,
+                                            hz.bottom,
+                                            lv.top.min(hz.top),
+                                            legs,
+                                        )
+                                    }
+                                    4 => {
+                                        let ktb_cands: Vec<usize> = rem
+                                            .iter()
+                                            .copied()
+                                            .filter(|&i| {
+                                                let ktb = &cell[i];
+                                                let p0 = p_start(ktb);
+                                                let p1 = p_end(ktb);
+                                                (lv.left - 0.06 * bw..=lv.right + 0.14 * bw)
+                                                    .contains(&ktb.left)
+                                                    && ktb.right >= bl + 0.68 * bw
+                                                    && ktb.w() >= 0.42 * bw
+                                                    && ktb.h() <= 0.14 * bh
+                                                    && ktb.top <= bt + 0.10 * bh
+                                                    && p1[0] >= p0[0] + 0.36 * bw
+                                            })
+                                            .collect();
+                                        if ktb_cands.len() != 1 {
+                                            return None;
+                                        }
+                                        let ktb_id = ktb_cands[0];
+                                        let ktb = &cell[ktb_id];
+                                        let rv_cands: Vec<usize> = rem
+                                            .iter()
+                                            .copied()
+                                            .filter(|&i| {
+                                                if i == ktb_id {
+                                                    return false;
+                                                }
+                                                let rv = &cell[i];
+                                                let p0 = p_start(rv);
+                                                let p1 = p_end(rv);
+                                                rv.left >= ktb.right - 0.16 * bw
+                                                    && rv.left >= bl + 0.64 * bw
+                                                    && rv.w() <= 0.22 * bw
+                                                    && rv.top <= ktb.bottom + 0.08 * bh
+                                                    && (bt + 0.44 * bh..=bt + 0.78 * bh)
+                                                        .contains(&rv.bottom)
+                                                    && rv.h() >= 0.36 * bh
+                                                    && p1[1] >= p0[1] + 0.32 * bh
+                                            })
+                                            .collect();
+                                        if rv_cands.len() != 1 {
+                                            return None;
+                                        }
+                                        let rv_id = rv_cands[0];
+                                        let rv = &cell[rv_id];
+                                        let legs: Vec<usize> = rem
+                                            .into_iter()
+                                            .filter(|&i| i != ktb_id && i != rv_id)
+                                            .collect();
+                                        (
+                                            vec![lv_id, ktb_id, rv_id],
+                                            rv.right.max(ktb.right),
+                                            rv.bottom,
+                                            lv.top.min(ktb.top),
+                                            legs,
+                                        )
+                                    }
+                                    _ => return None,
+                                };
+                            if legs.len() != 2 {
+                                return None;
+                            }
+                            let check_legs = |pie_id: usize, tail_id: usize| -> bool {
+                                let pie = &cell[pie_id];
+                                let pp0 = p_start(pie);
+                                let pp1 = p_end(pie);
+                                let tail = &cell[tail_id];
+                                let tp0 = p_start(tail);
+                                let tp1 = p_end(tail);
+                                let pie_ok = (lv.left + 0.10 * bw..=rwall_right - 0.10 * bw)
+                                    .contains(&pp0[0])
+                                    && pie.top >= wall_top + 0.03 * bh
+                                    && pie.top >= bt + 0.04 * bh
+                                    && pie.top <= lv.bottom - 0.12 * bh
+                                    && pie.top <= rwall_bottom - 0.12 * bh
+                                    && pie.left <= bl + 0.16 * bw
+                                    && pie.left <= lv.left + 0.04 * bw
+                                    && pie.bottom >= bb - 0.08 * bh
+                                    && pie.bottom >= lv.bottom + 0.16 * bh
+                                    && pie.w() >= 0.28 * bw
+                                    && pie.h() >= 0.48 * bh
+                                    && pp0[0] >= pp1[0] + 0.24 * bw
+                                    && pp1[1] >= pp0[1] + 0.42 * bh;
+                                if !pie_ok {
+                                    return false;
+                                }
+                                let is_dot = tail.left >= bl + 0.46 * bw
+                                    && tail.left >= pp1[0] + 0.36 * bw
+                                    && tail.right >= br - 0.12 * bw
+                                    && tail.top >= pie.top + 0.22 * bh
+                                    && tail.top >= bt + 0.54 * bh
+                                    && tail.bottom >= bb - 0.24 * bh
+                                    && tail.bottom >= rwall_bottom + 0.12 * bh
+                                    && (0.16 * bw..=0.50 * bw).contains(&tail.w())
+                                    && (0.10 * bh..=0.38 * bh).contains(&tail.h())
+                                    && tp1[0] >= tp0[0] + 0.12 * bw
+                                    && tp1[1] >= tp0[1] + 0.08 * bh;
+                                let is_swg = allow_swg
+                                    && tail.left >= bl + 0.42 * bw
+                                    && tail.right >= br - 0.06 * bw
+                                    && tail.top >= pie.top + 0.16 * bh
+                                    && tail.top >= bt + 0.38 * bh
+                                    && tail.bottom >= bb - 0.22 * bh
+                                    && tail.bottom >= rwall_bottom + 0.16 * bh
+                                    && tail.w() >= 0.38 * bw
+                                    && tail.h() >= 0.28 * bh
+                                    && tp0[0] <= tail.left + 0.12 * bw
+                                    && tp1[0] >= tail.right - 0.10 * bw
+                                    && tail.bottom >= tp1[1] + 0.12 * bh;
+                                is_dot || is_swg
+                            };
+                            let mut seq = wall_seq;
+                            if check_legs(legs[0], legs[1]) {
+                                seq.push(legs[0]);
+                                seq.push(legs[1]);
+                                Some(seq)
+                            } else if check_legs(legs[1], legs[0]) {
+                                seq.push(legs[1]);
+                                seq.push(legs[0]);
+                                Some(seq)
+                            } else {
+                                None
+                            }
+                        };
+
+                    let matched = if (6..=7).contains(&core_ids.len()) {
+                        let tb_cands: Vec<usize> = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|&i| {
+                                let tb = &cell[i];
+                                let p0 = p_start(tb);
+                                let p1 = p_end(tb);
+                                tb.top <= c_top + 0.05 * ch
+                                    && tb.bottom <= c_top + 0.14 * ch
+                                    && tb.h() <= 0.12 * ch
+                                    && tb.left <= c_left + 0.20 * cw
+                                    && tb.right >= c_right - 0.14 * cw
+                                    && tb.w() >= 0.72 * cw
+                                    && p1[0] >= p0[0] + 0.64 * cw
+                            })
+                            .collect();
+                        if tb_cands.len() == 1 {
+                            let tb_id = tb_cands[0];
+                            let tb = &cell[tb_id];
+                            let sp_cands: Vec<usize> = core_ids
+                                .iter()
+                                .copied()
+                                .filter(|&i| {
+                                    if i == tb_id {
+                                        return false;
+                                    }
+                                    let sp = &cell[i];
+                                    let p0 = p_start(sp);
+                                    let p1 = p_end(sp);
+                                    (tb.top + 0.01 * ch..=tb.bottom + 0.06 * ch).contains(&sp.top)
+                                        && (tb.bottom + 0.08 * ch..=c_top + 0.28 * ch)
+                                            .contains(&sp.bottom)
+                                        && (0.09 * ch..=0.24 * ch).contains(&sp.h())
+                                        && sp.w() <= 0.26 * cw
+                                        && (c_left + 0.30 * cw..=c_left + 0.64 * cw)
+                                            .contains(&sp.cx())
+                                        && p1[1] >= p0[1] + 0.08 * ch
+                                        && p1[0] <= p0[0] + 0.03 * cw
+                                })
+                                .collect();
+                            if sp_cands.len() == 1 {
+                                let sp_id = sp_cands[0];
+                                let sp = &cell[sp_id];
+                                let body_ids: Vec<usize> = core_ids
+                                    .iter()
+                                    .copied()
+                                    .filter(|&i| i != tb_id && i != sp_id)
+                                    .collect();
+                                let body_top = body_ids
+                                    .iter()
+                                    .map(|&i| cell[i].top)
+                                    .fold(f64::INFINITY, f64::min);
+                                if body_top >= tb.bottom + 0.05 * ch
+                                    && sp.bottom <= body_top + 0.08 * ch
+                                {
+                                    match_bei_jian_body(&body_ids, false).map(|mut body_seq| {
+                                        let mut seq = Vec::with_capacity(body_seq.len() + 2);
+                                        seq.push(tb_id);
+                                        seq.push(sp_id);
+                                        seq.append(&mut body_seq);
+                                        seq
+                                    })
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    } else if (4..=5).contains(&core_ids.len()) {
+                        match_bei_jian_body(&core_ids, true)
+                    } else {
+                        None
+                    };
+
+                    if let Some(mut seq) = matched {
+                        if let Some(&st_id) = stub_ids.first() {
+                            insert_stub_after_nearest_core(&cell, &mut seq, st_id);
+                        }
+                        let mut slots: Vec<Option<BatchBox>> = cell.into_iter().map(Some).collect();
+                        let batches: Vec<BatchBox> =
+                            seq.into_iter().map(|i| slots[i].take().unwrap()).collect();
+                        let refs: Vec<&[BatchBox]> =
+                            batches.iter().map(std::slice::from_ref).collect();
+                        mark_canonical(&refs, strokes, cell_canonical);
+                        for batch in batches {
+                            *cursor = *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+                            order.extend(batch.indices);
+                        }
+                        return;
                     }
                 }
             }
@@ -12764,6 +13124,263 @@ mod tests {
         assert!(
             !fired_0a13,
             "distant stub must fail proximity guard and bypass Rule 0a-13"
+        );
+    }
+
+    #[test]
+    fn rule_0a14_bei_jian_ye_order_and_guards() {
+        let cancel = Cancellation::default();
+        let mk = |pts: Vec<Point>| Stroke {
+            pts,
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+            is_dot_dab: false,
+        };
+        let run = |strokes: Vec<Stroke>| {
+            let mut p = Project {
+                width_mm: 60.0,
+                height_mm: 60.0,
+                strokes,
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            p.arrange(&cancel).unwrap();
+            p.strokes
+        };
+        let pt = |x: f64, yd: f64| [10.0 + x * 8.0, 50.0 - yd * 10.0];
+        let min_yd = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 50.0 - p[1])
+                .fold(f64::INFINITY, f64::min)
+        };
+        let max_yd = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 50.0 - p[1])
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        let min_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+        let max_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+        let is_lv = |s: &Stroke, top_max: f64| {
+            max_x(s) <= 12.2 && min_yd(s) <= top_max && max_yd(s) >= 5.8 && max_yd(s) <= 7.8
+        };
+        let is_hz = |s: &Stroke, top_max: f64| {
+            min_x(s) >= 11.4 && max_x(s) >= 16.0 && min_yd(s) <= top_max && max_yd(s) >= 5.6
+        };
+        let is_ktb = |s: &Stroke, top_max: f64| {
+            min_x(s) >= 11.4
+                && max_x(s) >= 15.6
+                && min_yd(s) <= top_max
+                && max_yd(s) - min_yd(s) <= 0.8
+        };
+        let is_rv = |s: &Stroke| {
+            min_x(s) >= 15.8 && max_x(s) - min_x(s) <= 1.0 && max_yd(s) >= 5.6 && max_yd(s) <= 7.8
+        };
+        let is_pie = |s: &Stroke| {
+            min_x(s) <= 11.2 && max_x(s) >= 13.4 && max_yd(s) >= 9.2 && max_yd(s) - min_yd(s) >= 4.5
+        };
+        let is_dot = |s: &Stroke| {
+            min_x(s) >= 14.4 && max_x(s) >= 17.4 && min_yd(s) >= 7.2 && max_yd(s) - min_yd(s) <= 3.0
+        };
+        let is_swg = |s: &Stroke| {
+            min_x(s) >= 14.2 && max_x(s) >= 17.6 && max_yd(s) >= 9.2 && max_yd(s) - min_yd(s) >= 4.0
+        };
+        let assert_same_as_native = |base: Vec<Stroke>, msg: &str| {
+            let c_out = run(base.clone());
+            let mut n_in = base;
+            for s in &mut n_in {
+                s.kind = Kind::Native;
+            }
+            let n_out = run(n_in);
+            let c_pts: Vec<&[Point]> = c_out.iter().map(|s| s.pts.as_slice()).collect();
+            let n_pts: Vec<&[Point]> = n_out.iter().map(|s| s.pts.as_slice()).collect();
+            assert_eq!(c_pts, n_pts, "{msg}");
+        };
+
+        // 1. `贝` B1 (`lv -> hz -> pie -> dot`) scrambled + `Kind::Native` bypass.
+        let bei_b1 = vec![
+            mk(vec![pt(0.48, 0.24), pt(0.28, 0.58), pt(0.04, 0.96)]), // pie
+            mk(vec![pt(0.18, 0.04), pt(0.82, 0.04), pt(0.82, 0.64)]), // hz (higher than lv)
+            mk(vec![pt(0.62, 0.78), pt(0.96, 0.98)]),                 // dot
+            mk(vec![pt(0.14, 0.12), pt(0.14, 0.66)]),                 // lv
+        ];
+        let b1 = run(bei_b1.clone());
+        assert_eq!(b1.len(), 4);
+        assert!(is_lv(&b1[0], 1.4), "B1 lv first");
+        assert!(is_hz(&b1[1], 1.0), "B1 hz second");
+        assert!(is_pie(&b1[2]), "B1 pie third");
+        assert!(is_dot(&b1[3]), "B1 dot fourth");
+
+        let mut native_b1 = bei_b1;
+        for s in &mut native_b1 {
+            s.kind = Kind::Native;
+        }
+        let native_out = run(native_b1);
+        assert_eq!(native_out.len(), 4);
+        let c_pts: Vec<&[Point]> = b1.iter().map(|s| s.pts.as_slice()).collect();
+        let n_pts: Vec<&[Point]> = native_out.iter().map(|s| s.pts.as_slice()).collect();
+        assert!(
+            is_hz(&native_out[0], 1.0),
+            "Kind::Native must bypass Rule 0a-14 (emit_cell_flat picks higher hz first)"
+        );
+        assert_ne!(
+            c_pts, n_pts,
+            "Centerline B1 differs from Kind::Native order"
+        );
+
+        // 2. `贝` B2 (`lv -> ktb -> rv -> pie -> dot`) + adjacent micro-stub.
+        let b2 = run(vec![
+            mk(vec![pt(0.62, 0.78), pt(0.96, 0.98)]), // dot
+            mk(vec![pt(0.88, 0.16), pt(0.94, 0.20)]), // adjacent stub near rv
+            mk(vec![pt(0.48, 0.24), pt(0.04, 0.96)]), // pie
+            mk(vec![pt(0.82, 0.12), pt(0.82, 0.64)]), // rv
+            mk(vec![pt(0.24, 0.06), pt(0.76, 0.06)]), // ktb
+            mk(vec![pt(0.14, 0.08), pt(0.14, 0.66)]), // lv
+        ]);
+        assert_eq!(b2.len(), 6);
+        let b2_core: Vec<&Stroke> = b2
+            .iter()
+            .filter(|s| max_x(s) - min_x(s) > 0.8 || max_yd(s) - min_yd(s) > 0.8)
+            .collect();
+        assert_eq!(b2_core.len(), 5);
+        assert!(is_lv(b2_core[0], 1.2), "B2 lv first");
+        assert!(is_ktb(b2_core[1], 1.0), "B2 ktb second");
+        assert!(is_rv(b2_core[2]), "B2 rv third");
+        assert!(is_pie(b2_core[3]), "B2 pie fourth");
+        assert!(is_dot(b2_core[4]), "B2 dot fifth");
+
+        // 3. `见` J1 (`lv -> hz -> pie -> swg`) & J2 (`lv -> ktb -> rv -> pie -> swg`).
+        let j1 = run(vec![
+            mk(vec![
+                pt(0.58, 0.46),
+                pt(0.58, 0.96),
+                pt(0.98, 0.96),
+                pt(0.98, 0.78),
+            ]), // swg
+            mk(vec![pt(0.46, 0.24), pt(0.04, 0.96)]), // pie
+            mk(vec![pt(0.24, 0.06), pt(0.78, 0.06), pt(0.78, 0.60)]), // hz
+            mk(vec![pt(0.14, 0.08), pt(0.14, 0.62)]), // lv
+        ]);
+        assert_eq!(j1.len(), 4);
+        assert!(is_lv(&j1[0], 1.2), "J1 lv first");
+        assert!(is_hz(&j1[1], 1.0), "J1 hz second");
+        assert!(is_pie(&j1[2]), "J1 pie third");
+        assert!(is_swg(&j1[3]), "J1 swg fourth");
+
+        let j2 = run(vec![
+            mk(vec![pt(0.46, 0.24), pt(0.04, 0.96)]), // pie
+            mk(vec![
+                pt(0.58, 0.46),
+                pt(0.58, 0.96),
+                pt(0.98, 0.96),
+                pt(0.98, 0.78),
+            ]), // swg
+            mk(vec![pt(0.78, 0.12), pt(0.78, 0.60)]), // rv
+            mk(vec![pt(0.14, 0.08), pt(0.14, 0.62)]), // lv
+            mk(vec![pt(0.24, 0.06), pt(0.72, 0.06)]), // ktb
+        ]);
+        assert_eq!(j2.len(), 5);
+        assert!(is_lv(&j2[0], 1.2), "J2 lv first");
+        assert!(is_ktb(&j2[1], 1.0), "J2 ktb second");
+        assert!(is_rv(&j2[2]), "J2 rv third");
+        assert!(is_pie(&j2[3]), "J2 pie fourth");
+        assert!(is_swg(&j2[4]), "J2 swg fifth");
+
+        // 4. `页` Y1 (`tb -> sp -> lv -> hz -> pie -> dot`) & Y2 (`tb -> sp -> lv -> ktb -> rv -> pie -> dot`).
+        let is_tb = |s: &Stroke| min_yd(s) <= 0.6 && max_yd(s) <= 0.8 && max_x(s) - min_x(s) >= 6.0;
+        let is_sp = |s: &Stroke| {
+            min_yd(s) >= 0.4 && max_yd(s) <= 2.6 && min_x(s) >= 12.8 && max_x(s) <= 14.8
+        };
+        let y1 = run(vec![
+            mk(vec![pt(0.62, 0.80), pt(0.96, 0.98)]), // dot
+            mk(vec![pt(0.48, 0.38), pt(0.04, 0.96)]), // pie
+            mk(vec![pt(0.50, 0.07), pt(0.44, 0.22)]), // sp
+            mk(vec![pt(0.24, 0.26), pt(0.82, 0.26), pt(0.82, 0.70)]), // hz
+            mk(vec![pt(0.14, 0.28), pt(0.14, 0.72)]), // lv
+            mk(vec![pt(0.04, 0.02), pt(0.98, 0.02)]), // tb
+        ]);
+        assert_eq!(y1.len(), 6);
+        assert!(is_tb(&y1[0]), "Y1 tb first");
+        assert!(is_sp(&y1[1]), "Y1 sp second");
+        assert!(is_lv(&y1[2], 3.2), "Y1 lv third");
+        assert!(is_hz(&y1[3], 3.0), "Y1 hz fourth");
+        assert!(is_pie(&y1[4]), "Y1 pie fifth");
+        assert!(is_dot(&y1[5]), "Y1 dot sixth");
+
+        let y2 = run(vec![
+            mk(vec![pt(0.82, 0.31), pt(0.82, 0.70)]), // rv
+            mk(vec![pt(0.62, 0.80), pt(0.96, 0.98)]), // dot
+            mk(vec![pt(0.04, 0.02), pt(0.98, 0.02)]), // tb
+            mk(vec![pt(0.24, 0.26), pt(0.76, 0.26)]), // ktb
+            mk(vec![pt(0.48, 0.38), pt(0.04, 0.96)]), // pie
+            mk(vec![pt(0.14, 0.28), pt(0.14, 0.72)]), // lv
+            mk(vec![pt(0.50, 0.07), pt(0.44, 0.22)]), // sp
+        ]);
+        assert_eq!(y2.len(), 7);
+        assert!(is_tb(&y2[0]), "Y2 tb first");
+        assert!(is_sp(&y2[1]), "Y2 sp second");
+        assert!(is_lv(&y2[2], 3.2), "Y2 lv third");
+        assert!(is_ktb(&y2[3], 3.0), "Y2 ktb fourth");
+        assert!(is_rv(&y2[4]), "Y2 rv fifth");
+        assert!(is_pie(&y2[5]), "Y2 pie sixth");
+        assert!(is_dot(&y2[6]), "Y2 dot seventh");
+
+        // 5. Negative guards: `兄`-like (bottom-closed `口`), `目`/`同`-like, `内`/`央`-like, and distant stub.
+        assert_same_as_native(
+            vec![
+                mk(vec![pt(0.14, 0.08), pt(0.14, 0.44)]),
+                mk(vec![pt(0.24, 0.06), pt(0.80, 0.06), pt(0.80, 0.42)]),
+                mk(vec![pt(0.24, 0.44), pt(0.74, 0.44)]), // closes `口`
+                mk(vec![pt(0.40, 0.50), pt(0.04, 0.96)]),
+                mk(vec![
+                    pt(0.60, 0.50),
+                    pt(0.60, 0.96),
+                    pt(0.98, 0.96),
+                    pt(0.98, 0.78),
+                ]),
+            ],
+            "兄-like glyph must bypass Rule 0a-14",
+        );
+        assert_same_as_native(
+            vec![
+                mk(vec![pt(0.14, 0.06), pt(0.14, 0.96)]),
+                mk(vec![pt(0.24, 0.06), pt(0.86, 0.06), pt(0.86, 0.96)]),
+                mk(vec![pt(0.24, 0.36), pt(0.76, 0.36)]),
+                mk(vec![pt(0.24, 0.66), pt(0.76, 0.66)]),
+            ],
+            "目/同-like glyph must bypass Rule 0a-14",
+        );
+        assert_same_as_native(
+            vec![
+                mk(vec![pt(0.14, 0.24), pt(0.14, 0.96)]),
+                mk(vec![pt(0.24, 0.24), pt(0.86, 0.24), pt(0.86, 0.96)]),
+                mk(vec![pt(0.50, 0.04), pt(0.26, 0.80)]),
+                mk(vec![pt(0.54, 0.48), pt(0.76, 0.80)]),
+            ],
+            "内/央-like glyph must bypass Rule 0a-14",
+        );
+        let far_out = run(vec![
+            mk(vec![pt(0.46, 0.24), pt(0.26, 0.58), pt(0.04, 0.96)]), // pie
+            mk(vec![pt(0.18, 0.04), pt(0.76, 0.04), pt(0.76, 0.64)]), // hz (higher than lv)
+            mk(vec![pt(0.62, 0.78), pt(0.98, 0.98)]),                 // dot
+            mk(vec![pt(0.14, 0.12), pt(0.14, 0.66)]),                 // lv
+            mk(vec![pt(0.92, 0.14), pt(0.98, 0.18)]),                 // distant upper-right stub
+        ]);
+        let far_core: Vec<&Stroke> = far_out
+            .iter()
+            .filter(|s| max_x(s) - min_x(s) > 0.8 || max_yd(s) - min_yd(s) > 0.8)
+            .collect();
+        assert_eq!(far_core.len(), 4);
+        let fired_0a14 = is_lv(far_core[0], 1.4)
+            && is_hz(far_core[1], 1.0)
+            && is_pie(far_core[2])
+            && is_dot(far_core[3]);
+        assert!(
+            !fired_0a14,
+            "distant stub must fail proximity guard and bypass Rule 0a-14"
         );
     }
 }
