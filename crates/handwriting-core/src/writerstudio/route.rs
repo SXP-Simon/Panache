@@ -6311,6 +6311,21 @@ fn emit_cell_recursive(
         return;
     }
 
+    // 0a-27. `田` / `由` / `甲` / `申` (`田`/`由`: `[lv, hz, ih, iv, bot]`; `甲`/`申`: `[lv, hz, ih, bot, iv]`).
+    // Placed outside line 716's `0.38 * cw` guard and before `Rule 0b` so cross-divided closed boxes
+    // follow GF0023-2020 order (putting protruding-bottom `iv` last for `甲`/`申`).
+    if let Some(seq) = try_rule_0a27_tian(&cell, strokes, height_mm, depth) {
+        let mut slots: Vec<Option<BatchBox>> = cell.into_iter().map(Some).collect();
+        let batches: Vec<BatchBox> = seq.into_iter().map(|i| slots[i].take().unwrap()).collect();
+        let refs: Vec<&[BatchBox]> = batches.iter().map(std::slice::from_ref).collect();
+        mark_canonical(&refs, strokes, cell_canonical);
+        for batch in batches {
+            *cursor = *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+            order.extend(batch.indices);
+        }
+        return;
+    }
+
     if depth < 6 && cell.len() >= 3 {
         let mut c_left = f64::INFINITY;
         let mut c_top = f64::INFINITY;
@@ -11364,6 +11379,321 @@ fn try_rule_0a26_zhi(
                         matches.push(cand);
                     }
                 }
+            }
+        }
+    }
+
+    if matches.len() != 1 {
+        return None;
+    }
+    let mut seq = matches.pop()?;
+    for &st_id in &stub_ids {
+        insert_stub_after_nearest_core(cell, &mut seq, st_id);
+    }
+    Some(seq)
+}
+
+// 0a-27. `田` / `由` / `甲` / `申` (`GF0023-2020`).
+// - Form A (`5` core strokes: `lv, hz, bot, ih, iv`): `[lv, hz, ih, iv, bot]` (`田`/`由`) or `[lv, hz, ih, bot, iv]` (`甲`/`申`, protruding-bottom `iv`).
+// - Form B (`4` core strokes, fused `hz_bot`): `[lv, hz_bot, ih, iv]` (never places `bot` ahead of `hz`).
+// - Form C (`4` core strokes, fused `arch` = `lv+hz`): `[arch, ih, iv, bot]` (`田`/`由`) or `[arch, ih, bot, iv]` (`甲`/`申`).
+// - Form E (`3` core strokes, fused closed `frame`): `[frame, ih, iv]`.
+// Supports at most `1` tight adjacent micro-stub (`<= 0.14*cw × 0.08*ch`).
+// All comparisons use positive `&&` finite guards and `Kind::Extra`-filtered Y-down scans.
+fn try_rule_0a27_tian(
+    cell: &[BatchBox],
+    strokes: &[Stroke],
+    height_mm: f64,
+    depth: usize,
+) -> Option<Vec<usize>> {
+    if !(depth < 6 && (3..=6).contains(&cell.len())) {
+        return None;
+    }
+    let mut c_left = f64::INFINITY;
+    let mut c_top = f64::INFINITY;
+    let mut c_right = f64::NEG_INFINITY;
+    let mut c_bottom = f64::NEG_INFINITY;
+    for b in cell {
+        c_left = c_left.min(b.left);
+        c_top = c_top.min(b.top);
+        c_right = c_right.max(b.right);
+        c_bottom = c_bottom.max(b.bottom);
+    }
+    let cw = c_right - c_left;
+    let ch = c_bottom - c_top;
+    let all_centerline = cell.iter().all(|b| {
+        b.indices
+            .iter()
+            .any(|&i| strokes[i].kind == Kind::Centerline)
+    });
+    if !(all_centerline
+        && c_left.is_finite()
+        && c_top.is_finite()
+        && c_right.is_finite()
+        && c_bottom.is_finite()
+        && cw.is_finite()
+        && ch.is_finite()
+        && cw >= 1.30
+        && ch >= 1.30
+        && ch >= 0.35 * cw
+        && ch <= 2.40 * cw)
+    {
+        return None;
+    }
+    let mut stub_ids = Vec::new();
+    let mut core_ids = Vec::new();
+    for (i, b) in cell.iter().enumerate() {
+        if b.w() <= 0.14 * cw && b.h() <= 0.08 * ch {
+            stub_ids.push(i);
+        } else {
+            core_ids.push(i);
+        }
+    }
+    let stub_ok = stub_ids.len() <= 1
+        && (3..=5).contains(&core_ids.len())
+        && stub_ids.iter().all(|&st| {
+            let sb = &cell[st];
+            core_ids.iter().any(|&ci| {
+                let cb = &cell[ci];
+                sb.left <= cb.right + 0.10 * cw
+                    && sb.right >= cb.left - 0.10 * cw
+                    && sb.top <= cb.bottom + 0.09 * ch
+                    && sb.bottom >= cb.top - 0.09 * ch
+            })
+        });
+    if !stub_ok {
+        return None;
+    }
+
+    let nbox = |i: usize| -> (f64, f64, f64, f64) {
+        let b = &cell[i];
+        (
+            (b.left - c_left) / cw,
+            (b.top - c_top) / ch,
+            (b.right - c_left) / cw,
+            (b.bottom - c_top) / ch,
+        )
+    };
+    let is_finite_box = |b: (f64, f64, f64, f64)| {
+        b.0.is_finite() && b.1.is_finite() && b.2.is_finite() && b.3.is_finite()
+    };
+    let scan_frame = |fi: usize, fb: (f64, f64, f64, f64)| -> Option<(bool, bool, bool)> {
+        let mut saw_pt = false;
+        let mut has_ur = false;
+        let mut has_lw = false;
+        let mut has_bot_mid = false;
+        for &si in &cell[fi].indices {
+            if strokes[si].kind == Kind::Extra {
+                continue;
+            }
+            for p in &strokes[si].pts {
+                let nx = (p[0] - c_left) / cw;
+                let ny = (height_mm - p[1] - c_top) / ch;
+                if !(nx.is_finite() && ny.is_finite()) {
+                    return None;
+                }
+                saw_pt = true;
+                if nx >= fb.2 - 0.18 && ny <= fb.1 + 0.24 {
+                    has_ur = true;
+                }
+                if ny >= fb.1 + 0.22 && ny <= fb.3 - 0.14 && nx <= fb.0 + 0.16 {
+                    has_lw = true;
+                }
+                if ny >= fb.3 - 0.14 && nx >= fb.0 + 0.30 && nx <= fb.2 - 0.30 {
+                    has_bot_mid = true;
+                }
+            }
+        }
+        if saw_pt {
+            Some((has_ur, has_lw, has_bot_mid))
+        } else {
+            None
+        }
+    };
+
+    let mut matches: Vec<Vec<usize>> = Vec::new();
+    for &iv in &core_ids {
+        let ivb = nbox(iv);
+        let ivw = ivb.2 - ivb.0;
+        let ivh = ivb.3 - ivb.1;
+        let ivcx = 0.5 * (ivb.0 + ivb.2);
+        if !(is_finite_box(ivb) && ivw <= 0.16 && ivh >= 0.48 && (0.34..=0.66).contains(&ivcx)) {
+            continue;
+        }
+        for &ih in &core_ids {
+            if ih == iv {
+                continue;
+            }
+            let ihb = nbox(ih);
+            let ihw = ihb.2 - ihb.0;
+            let ihh = ihb.3 - ihb.1;
+            let ihcy = 0.5 * (ihb.1 + ihb.3);
+            if !(is_finite_box(ihb)
+                && ihw >= 0.45
+                && ihh <= 0.16
+                && ihb.0 <= ivcx - 0.12
+                && ihb.2 >= ivcx + 0.12
+                && ihcy >= ivb.1 + 0.15 * ivh
+                && ihcy <= ivb.3 - 0.15 * ivh)
+            {
+                continue;
+            }
+            let rem: Vec<usize> = core_ids
+                .iter()
+                .copied()
+                .filter(|&i| i != iv && i != ih)
+                .collect();
+            match rem.len() {
+                3 => {
+                    // Form A: `lv` + `hz` + `bot`.
+                    for &bot in &rem {
+                        let botb = nbox(bot);
+                        let botw = botb.2 - botb.0;
+                        let both = botb.3 - botb.1;
+                        if !(is_finite_box(botb)
+                            && botw >= 0.50
+                            && both <= 0.18
+                            && botb.1 >= ihb.3 + 0.08
+                            && botb.0 <= ivcx - 0.12
+                            && botb.2 >= ivcx + 0.12)
+                        {
+                            continue;
+                        }
+                        for &lv in &rem {
+                            if lv == bot {
+                                continue;
+                            }
+                            let lvb = nbox(lv);
+                            let lvw = lvb.2 - lvb.0;
+                            let lvh = lvb.3 - lvb.1;
+                            let Some(&hz) = rem.iter().find(|&&i| i != bot && i != lv) else {
+                                continue;
+                            };
+                            let hzb = nbox(hz);
+                            if !(is_finite_box(lvb)
+                                && is_finite_box(hzb)
+                                && lvw <= 0.22
+                                && lvh >= 0.40
+                                && lvb.0 <= 0.22
+                                && lvb.3 >= botb.1 - 0.12
+                                && lvb.1 <= ihb.1 - 0.06
+                                && hzb.2 >= 0.78
+                                && hzb.0 <= lvb.2 + 0.14
+                                && hzb.3 - hzb.1 >= 0.40
+                                && hzb.1 <= ihb.1 - 0.06
+                                && hzb.3 >= botb.1 - 0.16
+                                && hzb.3 <= botb.3 + 0.14
+                                && botb.3 >= hzb.3 - 0.08
+                                && botb.2 >= hzb.2 - 0.24
+                                && ihb.0 >= lvb.0 - 0.06
+                                && ihb.2 <= hzb.2 + 0.06
+                                && ivcx >= lvb.2 + 0.12
+                                && ivcx <= hzb.2 - 0.12
+                                && ivb.1 <= hzb.1 + 0.16
+                                && ivb.3 >= botb.1 - 0.12)
+                            {
+                                continue;
+                            }
+                            if !scan_frame(hz, hzb)
+                                .is_some_and(|(has_ur, has_lw, _)| has_ur && !has_lw)
+                            {
+                                continue;
+                            }
+                            let prot_bot = ivb.3 >= botb.3 + 0.12;
+                            let seq = if prot_bot {
+                                vec![lv, hz, ih, bot, iv]
+                            } else {
+                                vec![lv, hz, ih, iv, bot]
+                            };
+                            matches.push(seq);
+                        }
+                    }
+                }
+                2 => {
+                    // Form B (`lv` + fused `hz_bot`) or Form C (fused `arch` + `bot`).
+                    for &first in &rem {
+                        let Some(&second) = rem.iter().find(|&&i| i != first) else {
+                            continue;
+                        };
+                        let fb = nbox(first);
+                        let sb = nbox(second);
+                        if !(is_finite_box(fb) && is_finite_box(sb)) {
+                            continue;
+                        }
+                        // Form B: `first = lv`, `second = hz_bot`.
+                        if fb.2 - fb.0 <= 0.22
+                            && fb.3 - fb.1 >= 0.40
+                            && fb.0 <= 0.22
+                            && fb.1 <= ihb.1 - 0.06
+                            && fb.3 >= sb.3 - 0.14
+                            && sb.2 >= 0.78
+                            && sb.0 <= fb.2 + 0.14
+                            && sb.3 - sb.1 >= 0.48
+                            && sb.1 <= ihb.1 - 0.06
+                            && sb.3 >= ihb.3 + 0.08
+                            && ihb.0 >= fb.0 - 0.06
+                            && ihb.2 <= sb.2 + 0.06
+                            && ivcx >= fb.2 + 0.12
+                            && ivcx <= sb.2 - 0.12
+                            && ivb.1 <= sb.1 + 0.16
+                            && ivb.3 >= sb.3 - 0.16
+                            && scan_frame(second, sb) == Some((true, false, true))
+                        {
+                            matches.push(vec![first, second, ih, iv]);
+                        }
+                        // Form C: `first = arch (lv+hz)`, `second = bot`.
+                        if fb.0 <= 0.22
+                            && fb.2 >= 0.78
+                            && fb.3 - fb.1 >= 0.45
+                            && fb.1 <= ihb.1 - 0.06
+                            && sb.2 - sb.0 >= 0.50
+                            && sb.3 - sb.1 <= 0.18
+                            && sb.1 >= ihb.3 + 0.08
+                            && sb.0 <= ivcx - 0.12
+                            && sb.2 >= ivcx + 0.12
+                            && sb.3 >= fb.3 - 0.08
+                            && fb.3 >= sb.1 - 0.16
+                            && fb.3 <= sb.3 + 0.14
+                            && ihb.0 >= fb.0 - 0.06
+                            && ihb.2 <= fb.2 + 0.06
+                            && ivcx >= fb.0 + 0.22
+                            && ivcx <= fb.2 - 0.12
+                            && ivb.1 <= fb.1 + 0.16
+                            && ivb.3 >= sb.1 - 0.12
+                            && scan_frame(first, fb) == Some((true, true, false))
+                        {
+                            let prot_bot = ivb.3 >= sb.3 + 0.12;
+                            let seq = if prot_bot {
+                                vec![first, ih, second, iv]
+                            } else {
+                                vec![first, ih, iv, second]
+                            };
+                            matches.push(seq);
+                        }
+                    }
+                }
+                1 => {
+                    // Form E: single fused closed `frame` (`lv+hz+bot`).
+                    let frame = rem[0];
+                    let fb = nbox(frame);
+                    if is_finite_box(fb)
+                        && fb.0 <= 0.22
+                        && fb.2 >= 0.78
+                        && fb.3 - fb.1 >= 0.48
+                        && fb.1 <= ihb.1 - 0.06
+                        && fb.3 >= ihb.3 + 0.08
+                        && ihb.0 >= fb.0 - 0.06
+                        && ihb.2 <= fb.2 + 0.06
+                        && ivcx >= fb.0 + 0.22
+                        && ivcx <= fb.2 - 0.12
+                        && ivb.1 <= fb.1 + 0.16
+                        && ivb.3 >= fb.3 - 0.16
+                        && scan_frame(frame, fb) == Some((true, true, true))
+                    {
+                        matches.push(vec![frame, ih, iv]);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -19498,6 +19828,11 @@ mod tests {
             mk(t_bot.clone()),
         ]);
         let t_pts = pts_of(&t_out);
+        assert_eq!(
+            t_pts.iter().position(|p| p == &t_stub),
+            Some(1),
+            "Form A 止字旁 micro-stub must be inserted immediately after nearest core t_stem (slot 1)"
+        );
         let t_core: Vec<Vec<Point>> = t_pts.into_iter().filter(|p| p != &t_stub).collect();
         assert_eq!(
             t_core,
@@ -19617,6 +19952,298 @@ mod tests {
         assert!(
             try_rule_0a26_zhi(&far_batches, &far_ss, 60.0, 0).is_none(),
             "distant stub past rb tip (dx=0.1758*cw > 0.10*cw) must fail proximity guard and bypass Rule 0a-26"
+        );
+    }
+
+    #[test]
+    fn rule_0a27_tian_radical_order_and_guards() {
+        let cancel = Cancellation::default();
+        let mk_kind = |pts: Vec<Point>, kind: Kind| Stroke {
+            pts,
+            closed: false,
+            kind,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+            is_dot_dab: false,
+        };
+        let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
+        let run = |strokes: Vec<Stroke>| {
+            let mut p = Project {
+                width_mm: 60.0,
+                height_mm: 60.0,
+                strokes,
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            p.arrange(&cancel).unwrap();
+            p.strokes
+        };
+        let pt = |nx: f64, ny: f64| [10.0 + nx * 8.0, 50.0 - ny * 8.0];
+        let pts_of =
+            |ss: &[Stroke]| -> Vec<Vec<Point>> { ss.iter().map(|s| s.pts.clone()).collect() };
+        let to_batches = |ss: &[Stroke]| -> Vec<BatchBox> {
+            (0..ss.len())
+                .map(|i| BatchBox::from_group(vec![i], ss, 60.0, 60.0))
+                .collect()
+        };
+
+        // 1. Form A `田` / `由` (`!prot_bot`): `[lv, hz, ih, iv, bot]` + strict `Kind::Native` bypass.
+        // Keep stroke endpoints >= 0.04 apart (`0.32 mm > 0.205 mm`) so `groups()` leaves 5 separate batches.
+        let t_lv = vec![pt(0.06, 0.14), pt(0.06, 0.90)];
+        let t_hz = vec![pt(0.12, 0.08), pt(0.92, 0.08), pt(0.92, 0.86)];
+        let t_ih = vec![pt(0.16, 0.50), pt(0.84, 0.50)];
+        let t_iv = vec![pt(0.50, 0.16), pt(0.50, 0.82)];
+        let t_bot = vec![pt(0.14, 0.94), pt(0.86, 0.94)];
+        let t_raw = vec![
+            t_hz.clone(),
+            t_bot.clone(),
+            t_ih.clone(),
+            t_iv.clone(),
+            t_lv.clone(),
+        ];
+        let t_out = run(t_raw.iter().cloned().map(mk).collect());
+        let t_nat_ss: Vec<Stroke> = t_raw
+            .into_iter()
+            .map(|p| mk_kind(p, Kind::Native))
+            .collect();
+        assert_eq!(
+            pts_of(&t_out),
+            vec![t_lv, t_hz, t_ih, t_iv, t_bot],
+            "Form A 田/由 must emit [lv, hz, ih, iv, bot]"
+        );
+        assert!(
+            try_rule_0a27_tian(&to_batches(&t_nat_ss), &t_nat_ss, 60.0, 0).is_none(),
+            "Kind::Native must bypass try_rule_0a27_tian on identical 田 geometry"
+        );
+
+        // 2. Form A `甲` / `申` (`prot_bot`) + direct `Kind::Native` bypass + adjacent micro-stub near `hz` upper-right corner.
+        let j_lv = vec![pt(0.06, 0.12), pt(0.06, 0.56)];
+        let j_hz = vec![pt(0.12, 0.06), pt(0.90, 0.06), pt(0.90, 0.54)];
+        let j_ih = vec![pt(0.16, 0.31), pt(0.82, 0.31)];
+        let j_bot = vec![pt(0.12, 0.60), pt(0.86, 0.60)];
+        let j_iv = vec![pt(0.50, 0.12), pt(0.50, 0.98)];
+        let j_core_raw = vec![
+            j_hz.clone(),
+            j_bot.clone(),
+            j_iv.clone(),
+            j_ih.clone(),
+            j_lv.clone(),
+        ];
+        let j_core_out = run(j_core_raw.iter().cloned().map(mk).collect());
+        let j_nat_ss: Vec<Stroke> = j_core_raw
+            .into_iter()
+            .map(|p| mk_kind(p, Kind::Native))
+            .collect();
+        assert_eq!(
+            pts_of(&j_core_out),
+            vec![
+                j_lv.clone(),
+                j_hz.clone(),
+                j_ih.clone(),
+                j_bot.clone(),
+                j_iv.clone()
+            ],
+            "Form A 甲/申 (protruding iv) must emit [lv, hz, ih, bot, iv]"
+        );
+        assert!(
+            try_rule_0a27_tian(&to_batches(&j_nat_ss), &j_nat_ss, 60.0, 0).is_none(),
+            "Kind::Native must bypass try_rule_0a27_tian on identical 甲 geometry"
+        );
+        let j_stub = vec![pt(0.95, 0.04), pt(1.00, 0.07)];
+        let j_out = run(vec![
+            mk(j_hz.clone()),
+            mk(j_bot.clone()),
+            mk(j_stub.clone()),
+            mk(j_iv.clone()),
+            mk(j_ih.clone()),
+            mk(j_lv.clone()),
+        ]);
+        let j_pts = pts_of(&j_out);
+        assert_eq!(
+            j_pts.iter().position(|p| p == &j_stub),
+            Some(2),
+            "Form A 甲 micro-stub near hz upper-right corner must be inserted at slot 2 (right after hz)"
+        );
+        let j_core: Vec<Vec<Point>> = j_pts.into_iter().filter(|p| p != &j_stub).collect();
+        assert_eq!(
+            j_core,
+            vec![j_lv, j_hz, j_ih, j_bot, j_iv],
+            "Form A 甲/申 (with micro-stub) must keep [lv, hz, ih, bot, iv]"
+        );
+
+        // 3. Form B (`lv` + fused `hz_bot`): `[lv, hz_bot, ih, iv]` + end-to-end `Kind::Native` bypass.
+        // `b_ih` starts at x=0.07 so `emit_cell_flat` penalizes `b_lv` with `cross_pen` on Native while
+        // `Rule 0a-27` emits `b_lv` first on Centerline.
+        let b_lv = vec![pt(0.06, 0.14), pt(0.06, 0.90)];
+        let b_hzb = vec![
+            pt(0.12, 0.08),
+            pt(0.94, 0.08),
+            pt(0.94, 0.92),
+            pt(0.50, 0.92),
+            pt(0.14, 0.92),
+        ];
+        let b_ih = vec![pt(0.07, 0.50), pt(0.84, 0.50)];
+        let b_iv = vec![pt(0.50, 0.16), pt(0.50, 0.84)];
+        let b_raw = vec![b_hzb.clone(), b_ih.clone(), b_iv.clone(), b_lv.clone()];
+        let b_out = run(b_raw.iter().cloned().map(mk).collect());
+        let b_nat = run(b_raw
+            .into_iter()
+            .map(|p| mk_kind(p, Kind::Native))
+            .collect());
+        assert_eq!(
+            pts_of(&b_out),
+            vec![b_lv, b_hzb, b_ih, b_iv],
+            "Form B (fused hz_bot) must emit [lv, hz_bot, ih, iv]"
+        );
+        assert_ne!(
+            pts_of(&b_out),
+            pts_of(&b_nat),
+            "Kind::Native must bypass Rule 0a-27 end-to-end on identical Form B geometry"
+        );
+
+        // 4. Form C (fused `arch` = `lv+hz` + `bot`): both `!prot_bot` and `prot_bot`.
+        let c1_arch = vec![
+            pt(0.08, 0.88),
+            pt(0.08, 0.50),
+            pt(0.08, 0.08),
+            pt(0.92, 0.08),
+            pt(0.92, 0.86),
+        ];
+        let c1_bot = vec![pt(0.16, 0.94), pt(0.84, 0.94)];
+        let c1_ih = vec![pt(0.18, 0.50), pt(0.82, 0.50)];
+        let c1_iv = vec![pt(0.50, 0.16), pt(0.50, 0.88)];
+        let c1_out = run(vec![
+            mk(c1_bot.clone()),
+            mk(c1_iv.clone()),
+            mk(c1_ih.clone()),
+            mk(c1_arch.clone()),
+        ]);
+        assert_eq!(
+            pts_of(&c1_out),
+            vec![c1_arch, c1_ih, c1_iv, c1_bot],
+            "Form C (!prot_bot) must emit [arch, ih, iv, bot]"
+        );
+
+        let c2_arch = vec![
+            pt(0.08, 0.54),
+            pt(0.08, 0.30),
+            pt(0.08, 0.06),
+            pt(0.92, 0.06),
+            pt(0.92, 0.54),
+        ];
+        let c2_bot = vec![pt(0.14, 0.60), pt(0.86, 0.60)];
+        let c2_ih = vec![pt(0.18, 0.31), pt(0.82, 0.31)];
+        let c2_iv = vec![pt(0.50, 0.12), pt(0.50, 0.98)];
+        let c2_out = run(vec![
+            mk(c2_iv.clone()),
+            mk(c2_bot.clone()),
+            mk(c2_ih.clone()),
+            mk(c2_arch.clone()),
+        ]);
+        assert_eq!(
+            pts_of(&c2_out),
+            vec![c2_arch, c2_ih, c2_bot, c2_iv],
+            "Form C (prot_bot) must emit [arch, ih, bot, iv]"
+        );
+
+        // 5. Form E (single fused closed `frame`): `[frame, ih, iv]`.
+        let e_frame = vec![
+            pt(0.08, 0.08),
+            pt(0.92, 0.08),
+            pt(0.92, 0.92),
+            pt(0.50, 0.92),
+            pt(0.08, 0.92),
+            pt(0.08, 0.50),
+            pt(0.08, 0.10),
+        ];
+        let e_ih = vec![pt(0.18, 0.50), pt(0.82, 0.50)];
+        let e_iv = vec![pt(0.50, 0.16), pt(0.50, 0.84)];
+        let e_out = run(vec![
+            mk(e_iv.clone()),
+            mk(e_ih.clone()),
+            mk(e_frame.clone()),
+        ]);
+        assert_eq!(
+            pts_of(&e_out),
+            vec![e_frame, e_ih, e_iv],
+            "Form E (closed frame) must emit [frame, ih, iv]"
+        );
+
+        // 6. Negatives isolated directly on `try_rule_0a27_tian`.
+        let ri_ss = vec![
+            mk(vec![pt(0.10, 0.08), pt(0.10, 0.92)]),
+            mk(vec![pt(0.16, 0.08), pt(0.90, 0.08), pt(0.90, 0.88)]),
+            mk(vec![pt(0.18, 0.50), pt(0.82, 0.50)]),
+            mk(vec![pt(0.16, 0.94), pt(0.86, 0.94)]),
+        ];
+        assert!(
+            try_rule_0a27_tian(&to_batches(&ri_ss), &ri_ss, 60.0, 0).is_none(),
+            "日-like 1-rung box without iv must bypass Rule 0a-27"
+        );
+
+        let mu_ss = vec![
+            mk(vec![pt(0.10, 0.08), pt(0.10, 0.92)]),
+            mk(vec![pt(0.16, 0.08), pt(0.90, 0.08), pt(0.90, 0.88)]),
+            mk(vec![pt(0.18, 0.36), pt(0.82, 0.36)]),
+            mk(vec![pt(0.18, 0.64), pt(0.82, 0.64)]),
+            mk(vec![pt(0.16, 0.94), pt(0.86, 0.94)]),
+        ];
+        assert!(
+            try_rule_0a27_tian(&to_batches(&mu_ss), &mu_ss, 60.0, 0).is_none(),
+            "目-like 2-rung box without iv must bypass Rule 0a-27"
+        );
+
+        let wang_ss = vec![
+            mk(vec![pt(0.14, 0.08), pt(0.86, 0.08)]),
+            mk(vec![pt(0.18, 0.50), pt(0.82, 0.50)]),
+            mk(vec![pt(0.50, 0.10), pt(0.50, 0.92)]),
+            mk(vec![pt(0.06, 0.94), pt(0.94, 0.94)]),
+        ];
+        assert!(
+            try_rule_0a27_tian(&to_batches(&wang_ss), &wang_ss, 60.0, 0).is_none(),
+            "王-like open cross must bypass Rule 0a-27"
+        );
+
+        // Form D (`lv_bot` fused + separate `hz`): intentionally rejected so `bot` never precedes `hz`.
+        let form_d_ss = vec![
+            mk(vec![
+                pt(0.08, 0.12),
+                pt(0.08, 0.50),
+                pt(0.08, 0.92),
+                pt(0.50, 0.92),
+                pt(0.88, 0.92),
+            ]),
+            mk(vec![pt(0.14, 0.08), pt(0.92, 0.08), pt(0.92, 0.86)]),
+            mk(vec![pt(0.16, 0.50), pt(0.84, 0.50)]),
+            mk(vec![pt(0.50, 0.16), pt(0.50, 0.84)]),
+        ];
+        assert!(
+            try_rule_0a27_tian(&to_batches(&form_d_ss), &form_d_ss, 60.0, 0).is_none(),
+            "Form D (fused lv_bot + hz) must bypass Rule 0a-27 so bot never precedes hz"
+        );
+
+        // 7. Isolated near vs far micro-stub proximity pair next to `hz` right edge (x = 0.78).
+        let base_tian_with_stub = |st_pts: Vec<Point>| {
+            let ss = vec![
+                mk(vec![pt(0.06, 0.14), pt(0.06, 0.90)]),
+                mk(vec![pt(0.12, 0.08), pt(0.78, 0.08), pt(0.78, 0.86)]),
+                mk(vec![pt(0.16, 0.50), pt(0.72, 0.50)]),
+                mk(vec![pt(0.42, 0.16), pt(0.42, 0.88)]),
+                mk(vec![pt(0.14, 0.94), pt(0.76, 0.94)]),
+                mk(st_pts),
+            ];
+            let bs = to_batches(&ss);
+            (ss, bs)
+        };
+        let (near_ss, near_bs) = base_tian_with_stub(vec![pt(0.84, 0.06), pt(0.89, 0.09)]);
+        assert!(
+            try_rule_0a27_tian(&near_bs, &near_ss, 60.0, 0).is_some(),
+            "near upper-right stub (dx <= 0.10*cw) must match Rule 0a-27"
+        );
+        let (far_ss, far_bs) = base_tian_with_stub(vec![pt(0.95, 0.06), pt(1.00, 0.09)]);
+        assert!(
+            try_rule_0a27_tian(&far_bs, &far_ss, 60.0, 0).is_none(),
+            "distant upper-right stub (dx > 0.10*cw) must fail proximity guard and bypass Rule 0a-27"
         );
     }
 }

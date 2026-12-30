@@ -12924,3 +12924,645 @@ fn rule_0a26_zhi_compounds_real_font_order() {
         }
     }
 }
+
+#[test]
+fn rule_0a27_tian_compounds_real_font_order() {
+    use handwriting_core::writerstudio::{Compensation, Mode, Options, generate};
+    use handwriting_core::{
+        Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest,
+    };
+    use serde_json::Value;
+    use std::path::Path;
+
+    let font_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("bundled LXGW WenKai font");
+    let fonts = FontBook::new(&font_bytes, &[]).expect("load FontBook");
+
+    let targets: Vec<char> =
+        "田由申甲男界留画畏胃思细累番略亩油邮抽迪轴届庙审伸神畅押鸭钾电雷苗笛福副幅富蓄果日白百旧早明时晶目眼睡睛且助自具口回因国四西月朋服肚用同周肉丹册贝见页耳取聪非匪门问闭止正此是定足车舟石立矢牛生皿血甘王"
+            .chars()
+            .collect();
+    assert_eq!(targets.len(), 100);
+    let text = targets
+        .iter()
+        .map(|c| c.to_string())
+        .collect::<Vec<_>>()
+        .join("\n---\n")
+        + "\n";
+
+    let run_pages =
+        |text: String, font_size: f32, seed: u64, margin_14mm: bool| -> Vec<Vec<Vec<[f64; 2]>>> {
+            let params = if margin_14mm {
+                let scale = 1036.0f32 / 1000.0;
+                Parameters {
+                    width: Some(1036),
+                    height: Some(420),
+                    font_size: font_size * scale,
+                    line_spacing: (font_size * 1.9).round() * scale,
+                    left_margin: 98.0,
+                    right_margin: 98.0,
+                    top_margin: 98.0,
+                    bottom_margin: 98.0,
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            } else {
+                Parameters {
+                    width: Some(1000),
+                    height: Some(405),
+                    font_size,
+                    line_spacing: (font_size * 1.9).round(),
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            };
+            let options = Options {
+                width_mm: 148.0,
+                pen_mm: 0.35,
+                compensation: Compensation::Off,
+                mode: Mode::Hybrid,
+                dot_dab: false,
+                page: None,
+            };
+            let req = RenderRequest {
+                text,
+                params,
+                fonts: fonts.clone(),
+                limits: Limits::default(),
+                background: None,
+                extra_backgrounds: Vec::new(),
+            };
+            let book = generate(&req, options, &Cancellation::default(), |_| Ok(())).unwrap();
+            let mut buf = Vec::new();
+            book.write_plotter_json(&mut buf, &Cancellation::default())
+                .unwrap();
+            let json: Value = serde_json::from_slice(&buf).unwrap();
+            json["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|pg| {
+                    let mut out = Vec::new();
+                    for blk in pg["blocks"].as_array().unwrap() {
+                        for st in blk["strokes"].as_array().unwrap() {
+                            if st["kind"].as_str() == Some("extra") {
+                                continue;
+                            }
+                            let pts: Vec<[f64; 2]> = st["pts"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                                .collect();
+                            if pts.len() >= 2 {
+                                out.push(pts);
+                            }
+                        }
+                    }
+                    out
+                })
+                .collect()
+        };
+
+    struct BBox {
+        idxs: Vec<usize>,
+        left: f64,
+        top: f64,
+        right: f64,
+        bottom: f64,
+    }
+
+    let uf_batches = |sub: &[Vec<[f64; 2]>]| -> Vec<BBox> {
+        let n = sub.len();
+        let mut parent: Vec<usize> = (0..n).collect();
+        let find = |parent: &mut [usize], mut x: usize| {
+            while parent[x] != x {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            x
+        };
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let mut touch = false;
+                for pa in [sub[i][0], *sub[i].last().unwrap()] {
+                    for pb in [sub[j][0], *sub[j].last().unwrap()] {
+                        if (pa[0] - pb[0]).powi(2) + (pa[1] - pb[1]).powi(2) <= 0.205_f64.powi(2) {
+                            touch = true;
+                        }
+                    }
+                }
+                if touch {
+                    let ra = find(&mut parent, i);
+                    let rb = find(&mut parent, j);
+                    if ra != rb {
+                        parent[ra.max(rb)] = ra.min(rb);
+                    }
+                }
+            }
+        }
+        let mut groups: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for i in 0..n {
+            let r = find(&mut parent, i);
+            groups[r].push(i);
+        }
+        let mut bs: Vec<BBox> = groups
+            .into_iter()
+            .filter(|g| !g.is_empty())
+            .map(|idxs| {
+                let mut l = f64::INFINITY;
+                let mut t = f64::INFINITY;
+                let mut r = f64::NEG_INFINITY;
+                let mut b = f64::NEG_INFINITY;
+                for &k in &idxs {
+                    for p in &sub[k] {
+                        l = l.min(p[0]);
+                        t = t.min(p[1]);
+                        r = r.max(p[0]);
+                        b = b.max(p[1]);
+                    }
+                }
+                BBox {
+                    idxs,
+                    left: l,
+                    top: t,
+                    right: r,
+                    bottom: b,
+                }
+            })
+            .collect();
+        bs.sort_by_key(|b| b.idxs[0]);
+        bs
+    };
+
+    let insert_stub = |bs: &[BBox], seq: &mut Vec<usize>, st: usize| {
+        let sb = &bs[st];
+        let sx = 0.5 * (sb.left + sb.right);
+        let sy = 0.5 * (sb.top + sb.bottom);
+        let best_pos = seq
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| {
+                let d2 = |ci: usize| {
+                    let cb = &bs[ci];
+                    let px = sx.clamp(cb.left, cb.right);
+                    let py = sy.clamp(cb.top, cb.bottom);
+                    (sx - px).powi(2) + (sy - py).powi(2)
+                };
+                d2(**a).total_cmp(&d2(**b))
+            })
+            .map(|(pos, _)| pos)
+            .unwrap();
+        seq.insert(best_pos + 1, st);
+    };
+
+    let verify_stub_slot = |bs: &[BBox], cores: &[usize], stubs: &[usize]| -> bool {
+        let target: Vec<usize> = (0..bs.len()).collect();
+        if stubs.is_empty() {
+            return cores == target.as_slice();
+        }
+        if stubs.len() == 1 {
+            let mut exp = cores.to_vec();
+            insert_stub(bs, &mut exp, stubs[0]);
+            return exp == target;
+        }
+        false
+    };
+
+    let check_tian_subcell = |sub: &[Vec<[f64; 2]>], match_only: bool, allow_stub: bool| -> bool {
+        let bs = uf_batches(sub);
+        if !(3..=6).contains(&bs.len()) {
+            return false;
+        }
+        let mut c_left = f64::INFINITY;
+        let mut c_top = f64::INFINITY;
+        let mut c_right = f64::NEG_INFINITY;
+        let mut c_bottom = f64::NEG_INFINITY;
+        for b in &bs {
+            c_left = c_left.min(b.left);
+            c_top = c_top.min(b.top);
+            c_right = c_right.max(b.right);
+            c_bottom = c_bottom.max(b.bottom);
+        }
+        let cw = c_right - c_left;
+        let ch = c_bottom - c_top;
+        if !(c_left.is_finite()
+            && c_top.is_finite()
+            && c_right.is_finite()
+            && c_bottom.is_finite()
+            && cw.is_finite()
+            && ch.is_finite()
+            && cw >= 1.30
+            && ch >= 1.30
+            && ch >= 0.35 * cw
+            && ch <= 2.40 * cw)
+        {
+            return false;
+        }
+        let mut stub_ids = Vec::new();
+        let mut core_ids = Vec::new();
+        for (i, b) in bs.iter().enumerate() {
+            if b.right - b.left <= 0.14 * cw && b.bottom - b.top <= 0.08 * ch {
+                stub_ids.push(i);
+            } else {
+                core_ids.push(i);
+            }
+        }
+        if !allow_stub && !stub_ids.is_empty() {
+            return false;
+        }
+        let stub_ok = stub_ids.len() <= 1
+            && (3..=5).contains(&core_ids.len())
+            && stub_ids.iter().all(|&st| {
+                let sb = &bs[st];
+                core_ids.iter().any(|&ci| {
+                    let cb = &bs[ci];
+                    sb.left <= cb.right + 0.10 * cw
+                        && sb.right >= cb.left - 0.10 * cw
+                        && sb.top <= cb.bottom + 0.09 * ch
+                        && sb.bottom >= cb.top - 0.09 * ch
+                })
+            });
+        if !stub_ok {
+            return false;
+        }
+
+        let nbox = |i: usize| -> (f64, f64, f64, f64) {
+            let b = &bs[i];
+            (
+                (b.left - c_left) / cw,
+                (b.top - c_top) / ch,
+                (b.right - c_left) / cw,
+                (b.bottom - c_top) / ch,
+            )
+        };
+        let is_finite_box = |b: (f64, f64, f64, f64)| {
+            b.0.is_finite() && b.1.is_finite() && b.2.is_finite() && b.3.is_finite()
+        };
+        // `write_plotter_json` already outputs top-left mm (Y-down), matching `scan_frame`.
+        let scan_frame = |fi: usize, fb: (f64, f64, f64, f64)| -> Option<(bool, bool, bool)> {
+            let mut saw_pt = false;
+            let mut has_ur = false;
+            let mut has_lw = false;
+            let mut has_bot_mid = false;
+            for &si in &bs[fi].idxs {
+                for p in &sub[si] {
+                    let nx = (p[0] - c_left) / cw;
+                    let ny = (p[1] - c_top) / ch;
+                    if !(nx.is_finite() && ny.is_finite()) {
+                        return None;
+                    }
+                    saw_pt = true;
+                    if nx >= fb.2 - 0.18 && ny <= fb.1 + 0.24 {
+                        has_ur = true;
+                    }
+                    if ny >= fb.1 + 0.22 && ny <= fb.3 - 0.14 && nx <= fb.0 + 0.16 {
+                        has_lw = true;
+                    }
+                    if ny >= fb.3 - 0.14 && nx >= fb.0 + 0.30 && nx <= fb.2 - 0.30 {
+                        has_bot_mid = true;
+                    }
+                }
+            }
+            if saw_pt {
+                Some((has_ur, has_lw, has_bot_mid))
+            } else {
+                None
+            }
+        };
+
+        let mut matches: Vec<Vec<usize>> = Vec::new();
+        for &iv in &core_ids {
+            let ivb = nbox(iv);
+            let ivw = ivb.2 - ivb.0;
+            let ivh = ivb.3 - ivb.1;
+            let ivcx = 0.5 * (ivb.0 + ivb.2);
+            if !(is_finite_box(ivb) && ivw <= 0.16 && ivh >= 0.48 && (0.34..=0.66).contains(&ivcx))
+            {
+                continue;
+            }
+            for &ih in &core_ids {
+                if ih == iv {
+                    continue;
+                }
+                let ihb = nbox(ih);
+                let ihw = ihb.2 - ihb.0;
+                let ihh = ihb.3 - ihb.1;
+                let ihcy = 0.5 * (ihb.1 + ihb.3);
+                if !(is_finite_box(ihb)
+                    && ihw >= 0.45
+                    && ihh <= 0.16
+                    && ihb.0 <= ivcx - 0.12
+                    && ihb.2 >= ivcx + 0.12
+                    && ihcy >= ivb.1 + 0.15 * ivh
+                    && ihcy <= ivb.3 - 0.15 * ivh)
+                {
+                    continue;
+                }
+                let rem: Vec<usize> = core_ids
+                    .iter()
+                    .copied()
+                    .filter(|&i| i != iv && i != ih)
+                    .collect();
+                match rem.len() {
+                    3 => {
+                        for &bot in &rem {
+                            let botb = nbox(bot);
+                            let botw = botb.2 - botb.0;
+                            let both = botb.3 - botb.1;
+                            if !(is_finite_box(botb)
+                                && botw >= 0.50
+                                && both <= 0.18
+                                && botb.1 >= ihb.3 + 0.08
+                                && botb.0 <= ivcx - 0.12
+                                && botb.2 >= ivcx + 0.12)
+                            {
+                                continue;
+                            }
+                            for &lv in &rem {
+                                if lv == bot {
+                                    continue;
+                                }
+                                let lvb = nbox(lv);
+                                let lvw = lvb.2 - lvb.0;
+                                let lvh = lvb.3 - lvb.1;
+                                let Some(&hz) = rem.iter().find(|&&i| i != bot && i != lv) else {
+                                    continue;
+                                };
+                                let hzb = nbox(hz);
+                                if !(is_finite_box(lvb)
+                                    && is_finite_box(hzb)
+                                    && lvw <= 0.22
+                                    && lvh >= 0.40
+                                    && lvb.0 <= 0.22
+                                    && lvb.3 >= botb.1 - 0.12
+                                    && lvb.1 <= ihb.1 - 0.06
+                                    && hzb.2 >= 0.78
+                                    && hzb.0 <= lvb.2 + 0.14
+                                    && hzb.3 - hzb.1 >= 0.40
+                                    && hzb.1 <= ihb.1 - 0.06
+                                    && hzb.3 >= botb.1 - 0.16
+                                    && hzb.3 <= botb.3 + 0.14
+                                    && botb.3 >= hzb.3 - 0.08
+                                    && botb.2 >= hzb.2 - 0.24
+                                    && ihb.0 >= lvb.0 - 0.06
+                                    && ihb.2 <= hzb.2 + 0.06
+                                    && ivcx >= lvb.2 + 0.12
+                                    && ivcx <= hzb.2 - 0.12
+                                    && ivb.1 <= hzb.1 + 0.16
+                                    && ivb.3 >= botb.1 - 0.12)
+                                {
+                                    continue;
+                                }
+                                if !scan_frame(hz, hzb)
+                                    .is_some_and(|(has_ur, has_lw, _)| has_ur && !has_lw)
+                                {
+                                    continue;
+                                }
+                                let prot_bot = ivb.3 >= botb.3 + 0.12;
+                                let seq = if prot_bot {
+                                    vec![lv, hz, ih, bot, iv]
+                                } else {
+                                    vec![lv, hz, ih, iv, bot]
+                                };
+                                matches.push(seq);
+                            }
+                        }
+                    }
+                    2 => {
+                        for &first in &rem {
+                            let Some(&second) = rem.iter().find(|&&i| i != first) else {
+                                continue;
+                            };
+                            let fb = nbox(first);
+                            let sb = nbox(second);
+                            if !(is_finite_box(fb) && is_finite_box(sb)) {
+                                continue;
+                            }
+                            if fb.2 - fb.0 <= 0.22
+                                && fb.3 - fb.1 >= 0.40
+                                && fb.0 <= 0.22
+                                && fb.1 <= ihb.1 - 0.06
+                                && fb.3 >= sb.3 - 0.14
+                                && sb.2 >= 0.78
+                                && sb.0 <= fb.2 + 0.14
+                                && sb.3 - sb.1 >= 0.48
+                                && sb.1 <= ihb.1 - 0.06
+                                && sb.3 >= ihb.3 + 0.08
+                                && ihb.0 >= fb.0 - 0.06
+                                && ihb.2 <= sb.2 + 0.06
+                                && ivcx >= fb.2 + 0.12
+                                && ivcx <= sb.2 - 0.12
+                                && ivb.1 <= sb.1 + 0.16
+                                && ivb.3 >= sb.3 - 0.16
+                                && scan_frame(second, sb) == Some((true, false, true))
+                            {
+                                matches.push(vec![first, second, ih, iv]);
+                            }
+                            if fb.0 <= 0.22
+                                && fb.2 >= 0.78
+                                && fb.3 - fb.1 >= 0.45
+                                && fb.1 <= ihb.1 - 0.06
+                                && sb.2 - sb.0 >= 0.50
+                                && sb.3 - sb.1 <= 0.18
+                                && sb.1 >= ihb.3 + 0.08
+                                && sb.0 <= ivcx - 0.12
+                                && sb.2 >= ivcx + 0.12
+                                && sb.3 >= fb.3 - 0.08
+                                && fb.3 >= sb.1 - 0.16
+                                && fb.3 <= sb.3 + 0.14
+                                && ihb.0 >= fb.0 - 0.06
+                                && ihb.2 <= fb.2 + 0.06
+                                && ivcx >= fb.0 + 0.22
+                                && ivcx <= fb.2 - 0.12
+                                && ivb.1 <= fb.1 + 0.16
+                                && ivb.3 >= sb.1 - 0.12
+                                && scan_frame(first, fb) == Some((true, true, false))
+                            {
+                                let prot_bot = ivb.3 >= sb.3 + 0.12;
+                                let seq = if prot_bot {
+                                    vec![first, ih, second, iv]
+                                } else {
+                                    vec![first, ih, iv, second]
+                                };
+                                matches.push(seq);
+                            }
+                        }
+                    }
+                    1 => {
+                        let frame = rem[0];
+                        let fb = nbox(frame);
+                        if is_finite_box(fb)
+                            && fb.0 <= 0.22
+                            && fb.2 >= 0.78
+                            && fb.3 - fb.1 >= 0.48
+                            && fb.1 <= ihb.1 - 0.06
+                            && fb.3 >= ihb.3 + 0.08
+                            && ihb.0 >= fb.0 - 0.06
+                            && ihb.2 <= fb.2 + 0.06
+                            && ivcx >= fb.0 + 0.22
+                            && ivcx <= fb.2 - 0.12
+                            && ivb.1 <= fb.1 + 0.16
+                            && ivb.3 >= fb.3 - 0.16
+                            && scan_frame(frame, fb) == Some((true, true, true))
+                        {
+                            matches.push(vec![frame, ih, iv]);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if matches.len() != 1 {
+            return false;
+        }
+        if match_only {
+            return true;
+        }
+        let cores = matches.pop().unwrap();
+        verify_stub_slot(&bs, &cores, &stub_ids)
+    };
+
+    let separable = |st: &[Vec<[f64; 2]>], start: usize, end: usize| -> bool {
+        let mut cl = f64::INFINITY;
+        let mut ct = f64::INFINITY;
+        let mut cr = f64::NEG_INFINITY;
+        let mut cb = f64::NEG_INFINITY;
+        for s in &st[start..end] {
+            for p in s {
+                cl = cl.min(p[0]);
+                ct = ct.min(p[1]);
+                cr = cr.max(p[0]);
+                cb = cb.max(p[1]);
+            }
+        }
+        let cw = cr - cl;
+        let ch = cb - ct;
+        if !(cw.is_finite() && ch.is_finite() && cw > 0.0 && ch > 0.0) {
+            return false;
+        }
+        let (x0, x1) = (cl - 0.04 * cw, cr + 0.04 * cw);
+        let (y0, y1) = (ct - 0.04 * ch, cb + 0.04 * ch);
+        for (i, s) in st.iter().enumerate() {
+            if (start..end).contains(&i) {
+                continue;
+            }
+            if s.iter()
+                .any(|p| p[0] > x0 && p[0] < x1 && p[1] > y0 && p[1] < y1)
+            {
+                return false;
+            }
+        }
+        true
+    };
+
+    let idx_of = |ch: char| -> usize { targets.iter().position(|&c| c == ch).unwrap() };
+
+    let negs: Vec<char> =
+        "日白百旧早明时晶目眼睡睛且助自具口回因国四西月朋服肚用同周肉丹册贝见页耳取聪非匪门问闭止正此是定足车舟石立矢牛生皿血甘王"
+            .chars()
+            .collect();
+    assert_eq!(negs.len(), 60);
+
+    type PosCase = (char, usize, usize, bool);
+    let configs: &[(&str, f32, bool, &[PosCase])] = &[
+        (
+            "64_def",
+            64.0,
+            false,
+            &[
+                ('甲', 0, 6, true),
+                ('油', 3, 8, false),
+                ('迪', 0, 5, false),
+                ('庙', 3, 9, true),
+                ('蓄', 12, 17, false),
+            ],
+        ),
+        (
+            "80_def",
+            80.0,
+            false,
+            &[
+                ('田', 0, 5, false),
+                ('由', 0, 5, false),
+                ('甲', 0, 6, true),
+                ('略', 0, 5, false),
+                ('油', 3, 8, false),
+                ('邮', 0, 6, true),
+                ('抽', 4, 9, false),
+                ('迪', 0, 7, true),
+                ('届', 3, 8, false),
+                ('庙', 4, 9, false),
+            ],
+        ),
+        (
+            "64_m14",
+            64.0,
+            true,
+            &[
+                ('田', 0, 6, true),
+                ('由', 0, 6, false),
+                ('申', 0, 5, false),
+                ('甲', 0, 5, false),
+                ('邮', 0, 5, false),
+                ('迪', 0, 4, true),
+                ('轴', 5, 11, true),
+                ('钾', 5, 10, false),
+            ],
+        ),
+        (
+            "80_m14",
+            80.0,
+            true,
+            &[
+                ('由', 0, 5, false),
+                ('申', 0, 5, true),
+                ('细', 6, 10, false),
+                ('鸭', 0, 4, false),
+                ('富', 7, 12, false),
+            ],
+        ),
+    ];
+
+    for &(label, font_size, margin_14mm, positives) in configs {
+        let pages = run_pages(text.clone(), font_size, 7, margin_14mm);
+        for &(ch, start, end, allow_stub) in positives {
+            let st = &pages[idx_of(ch)];
+            assert!(
+                check_tian_subcell(&st[start..end], false, allow_stub),
+                "{ch} ({label}) slice {start}..{end} failed Rule 0a-27 order check"
+            );
+        }
+        for &neg in &negs {
+            let st = &pages[idx_of(neg)];
+            if (3..=7).contains(&st.len()) {
+                assert!(
+                    !check_tian_subcell(st, true, true),
+                    "{neg} ({label}) full glyph matched Rule 0a-27"
+                );
+            }
+            for win_len in 3..=7 {
+                if win_len > st.len() {
+                    continue;
+                }
+                for start in 0..=(st.len() - win_len) {
+                    let end = start + win_len;
+                    if !separable(st, start, end) {
+                        continue;
+                    }
+                    assert!(
+                        !check_tian_subcell(&st[start..end], true, true),
+                        "{neg} ({label}) separable window {start}..{end} matched Rule 0a-27"
+                    );
+                }
+            }
+        }
+    }
+}
