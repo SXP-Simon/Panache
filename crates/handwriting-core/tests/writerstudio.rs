@@ -5487,3 +5487,375 @@ fn rule_0a12_shi_compounds_real_font_order() {
         }
     }
 }
+
+#[test]
+fn rule_0a13_chong_compounds_real_font_order() {
+    use handwriting_core::writerstudio::{Compensation, Mode, Options, generate};
+    use handwriting_core::{
+        Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest,
+    };
+    use serde_json::Value;
+    use std::path::Path;
+
+    let font_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("bundled LXGW WenKai font");
+    let fonts = FontBook::new(&font_bytes, &[]).expect("load FontBook");
+
+    let run_pages =
+        |text: String, font_size: f32, seed: u64, margin_14mm: bool| -> Vec<Vec<Vec<[f64; 2]>>> {
+            let params = if margin_14mm {
+                let scale = 1036.0f32 / 1000.0;
+                Parameters {
+                    width: Some(1036),
+                    height: Some(420),
+                    font_size: font_size * scale,
+                    line_spacing: (font_size * 1.9).round() * scale,
+                    left_margin: 98.0,
+                    right_margin: 98.0,
+                    top_margin: 98.0,
+                    bottom_margin: 98.0,
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            } else {
+                Parameters {
+                    width: Some(1000),
+                    height: Some(405),
+                    font_size,
+                    line_spacing: (font_size * 1.9).round(),
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            };
+            let options = Options {
+                width_mm: 148.0,
+                pen_mm: 0.35,
+                compensation: Compensation::Off,
+                mode: Mode::Hybrid,
+                dot_dab: false,
+                page: None,
+            };
+            let req = RenderRequest {
+                text,
+                params,
+                fonts: fonts.clone(),
+                limits: Limits::default(),
+                background: None,
+                extra_backgrounds: Vec::new(),
+            };
+            let book = generate(&req, options, &Cancellation::default(), |_| Ok(())).unwrap();
+            let mut buf = Vec::new();
+            book.write_plotter_json(&mut buf, &Cancellation::default())
+                .unwrap();
+            let parsed: Value = serde_json::from_slice(&buf).unwrap();
+            parsed["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|page| {
+                    page["blocks"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .flat_map(|blk| blk["strokes"].as_array().unwrap().iter())
+                        .filter(|s| s["kind"] != "extra")
+                        .map(|s| {
+                            s["pts"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                                .collect::<Vec<_>>()
+                        })
+                        .filter(|pts| pts.len() >= 2)
+                        .collect()
+                })
+                .collect()
+        };
+
+    let norm_box = |sts: &[Vec<[f64; 2]>]| {
+        let (mut l, mut t, mut r, mut b) = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for p in sts.iter().flat_map(|s| s.iter()) {
+            l = l.min(p[0]);
+            t = t.min(p[1]);
+            r = r.max(p[0]);
+            b = b.max(p[1]);
+        }
+        (l, t, (r - l).max(1e-6), (b - t).max(1e-6))
+    };
+    let sbox = |s: &[[f64; 2]], (cl, ct, cw, ch): (f64, f64, f64, f64)| {
+        let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+        let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+        let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch;
+        let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch;
+        (l, t, r, b)
+    };
+    let check_chong_core = |slice: &[Vec<[f64; 2]>], allow_stub: bool| -> Option<usize> {
+        let nb = norm_box(slice);
+        let mut core = Vec::with_capacity(slice.len());
+        let mut stubs = 0usize;
+        for s in slice {
+            let b = sbox(s, nb);
+            if b.2 - b.0 <= 0.16 && b.3 - b.1 <= 0.08 {
+                stubs += 1;
+            } else {
+                core.push(b);
+            }
+        }
+        if (!allow_stub && stubs > 0) || stubs > 1 || !(4..=7).contains(&core.len()) {
+            return None;
+        }
+        let n = core.len();
+        let cv = core[n - 3];
+        let ti = core[n - 2];
+        let dot = core[n - 1];
+        let tail_ok = cv.1 <= 0.08
+            && (0.82..=0.99).contains(&cv.3)
+            && cv.2 - cv.0 <= 0.26
+            && ti.0 <= 0.10
+            && ti.2 >= cv.2 + 0.12
+            && ti.1 >= 0.74
+            && ti.3 >= 0.92
+            && dot.0 >= cv.2 + 0.08
+            && dot.0 >= 0.52
+            && dot.2 >= ti.2 - 0.12
+            && dot.3 - dot.1 >= 0.11;
+        if !tail_ok {
+            return None;
+        }
+        let kou = &core[..n - 3];
+        let (kl, kt, kr, kb) = kou.iter().fold(
+            (
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ),
+            |(l, t, r, b), x| (l.min(x.0), t.min(x.1), r.max(x.2), b.max(x.3)),
+        );
+        if !(kt >= cv.1 + 0.10
+            && kt <= 0.42
+            && kb <= ti.1 - 0.06
+            && kb >= kt + 0.22
+            && kb <= 0.76
+            && kl <= cv.0 - 0.12
+            && kr >= cv.2 + 0.12)
+        {
+            return None;
+        }
+        let is_lv = |lv: (f64, f64, f64, f64)| {
+            lv.0 <= kl + 0.14
+                && lv.2 <= cv.0 + 0.02
+                && lv.2 - lv.0 <= 0.26
+                && lv.1 >= kt - 0.02
+                && lv.1 <= kt + 0.18
+                && lv.3 >= kb - 0.16
+                && lv.3 - lv.1 >= 0.22
+        };
+        let is_bb = |bb: (f64, f64, f64, f64), lv: (f64, f64, f64, f64)| {
+            bb.0 >= lv.0 - 0.04
+                && bb.0 <= lv.2 + 0.16
+                && bb.2 >= kr - 0.20
+                && bb.2 - bb.0 >= 0.40
+                && bb.3 - bb.1 <= 0.14
+                && bb.1 >= kt + 0.18
+        };
+        match kou.len() {
+            1 if kou[0].2 - kou[0].0 >= 0.58 && kou[0].3 - kou[0].1 >= 0.22 => Some(0),
+            2 if is_lv(kou[0])
+                && kou[1].0 <= kou[0].2 + 0.14
+                && kou[1].2 >= kr - 0.10
+                && kou[1].2 - kou[1].0 >= 0.48
+                && kou[1].3 - kou[1].1 >= 0.22 =>
+            {
+                Some(1)
+            }
+            3 if is_lv(kou[0])
+                && kou[1].0 >= kou[0].0 - 0.06
+                && kou[1].2 >= kr - 0.16
+                && kou[1].2 - kou[1].0 >= 0.46
+                && kou[1].3 - kou[1].1 >= 0.20
+                && is_bb(kou[2], kou[0]) =>
+            {
+                Some(2)
+            }
+            4 if is_lv(kou[0])
+                && kou[1].2 - kou[1].0 >= 0.42
+                && kou[1].3 - kou[1].1 <= 0.14
+                && kou[2].0 >= cv.2 + 0.08
+                && kou[2].3 - kou[2].1 >= 0.20
+                && is_bb(kou[3], kou[0])
+                && kou[3].1 >= kou[1].3 + 0.16 =>
+            {
+                Some(3)
+            }
+            _ => None,
+        }
+    };
+
+    let targets: Vec<char> =
+        "虫虹虾蚁蛇蛋蛙蜂蝶螺蜡虽强融独触蚀蚊蝇蝉中串申甲由口日目田土工品吕贵遗车东本果束史吏更里重"
+            .chars()
+            .collect();
+    let batch_text = targets
+        .iter()
+        .map(char::to_string)
+        .collect::<Vec<_>>()
+        .join("\n---\n");
+
+    let p64 = run_pages(batch_text.clone(), 64.0, 7, false);
+    let by64 = |c: char| &p64[targets.iter().position(|&x| x == c).unwrap()];
+    assert_eq!(
+        check_chong_core(&by64('虫')[0..5], false),
+        Some(1),
+        "虫 (64px) C1"
+    );
+    assert_eq!(
+        check_chong_core(&by64('虽')[1..7], true),
+        Some(1),
+        "虽 (64px) C1+stub"
+    );
+    assert_eq!(
+        check_chong_core(&by64('融')[10..14], false),
+        Some(0),
+        "融 (64px) C0"
+    );
+    assert_eq!(
+        check_chong_core(&by64('蚊')[0..6], false),
+        Some(2),
+        "蚊 (64px) C2"
+    );
+
+    let p80 = run_pages(batch_text.clone(), 80.0, 7, false);
+    let by80 = |c: char| &p80[targets.iter().position(|&x| x == c).unwrap()];
+    assert_eq!(
+        check_chong_core(&by80('蚁')[0..7], true),
+        Some(2),
+        "蚁 (80px) C2+stub"
+    );
+    assert_eq!(
+        check_chong_core(&by80('蜡')[3..8], true),
+        Some(0),
+        "蜡 (80px) C0+stub"
+    );
+    assert_eq!(
+        check_chong_core(&by80('融')[9..14], true),
+        Some(0),
+        "融 (80px) C0+stub"
+    );
+    assert_eq!(
+        check_chong_core(&by80('触')[6..12], false),
+        Some(2),
+        "触 (80px) C2"
+    );
+    assert_eq!(
+        check_chong_core(&by80('蚊')[0..6], false),
+        Some(2),
+        "蚊 (80px) C2"
+    );
+    assert_eq!(
+        check_chong_core(&by80('蝇')[0..6], false),
+        Some(2),
+        "蝇 (80px) C2"
+    );
+
+    let p64m = run_pages(batch_text.clone(), 64.0, 7, true);
+    let by64m = |c: char| &p64m[targets.iter().position(|&x| x == c).unwrap()];
+    assert_eq!(
+        check_chong_core(&by64m('虫')[0..6], false),
+        Some(2),
+        "虫 (64px, m14) C2"
+    );
+    assert_eq!(
+        check_chong_core(&by64m('强')[6..12], false),
+        Some(2),
+        "强 (64px, m14) C2"
+    );
+    assert_eq!(
+        check_chong_core(&by64m('融')[8..12], false),
+        Some(0),
+        "融 (64px, m14) C0"
+    );
+    assert_eq!(
+        check_chong_core(&by64m('蚀')[4..11], true),
+        Some(2),
+        "蚀 (64px, m14) C2+stub"
+    );
+
+    let p80m = run_pages(batch_text, 80.0, 7, true);
+    let by80m = |c: char| &p80m[targets.iter().position(|&x| x == c).unwrap()];
+    assert_eq!(
+        check_chong_core(&by80m('虫')[0..6], false),
+        Some(2),
+        "虫 (80px, m14) C2"
+    );
+    assert_eq!(
+        check_chong_core(&by80m('虾')[0..5], false),
+        Some(1),
+        "虾 (80px, m14) C1"
+    );
+    assert_eq!(
+        check_chong_core(&by80m('蚁')[0..5], true),
+        Some(0),
+        "蚁 (80px, m14) C0+stub"
+    );
+    assert_eq!(
+        check_chong_core(&by80m('蜡')[3..9], true),
+        Some(1),
+        "蜡 (80px, m14) C1+stub"
+    );
+    assert_eq!(
+        check_chong_core(&by80m('虽')[1..7], false),
+        Some(2),
+        "虽 (80px, m14) C2"
+    );
+    assert_eq!(
+        check_chong_core(&by80m('强')[8..14], true),
+        Some(1),
+        "强 (80px, m14) C1+stub"
+    );
+    assert_eq!(
+        check_chong_core(&by80m('融')[8..14], true),
+        Some(1),
+        "融 (80px, m14) C1+stub"
+    );
+    assert_eq!(
+        check_chong_core(&by80m('蝇')[0..6], true),
+        Some(1),
+        "蝇 (80px, m14) C1+stub"
+    );
+
+    let negs: Vec<char> = "中串申甲由口日目田土工品吕贵遗车东本果束史吏更里重"
+        .chars()
+        .collect();
+    for (label, pages) in [
+        ("64px", &p64),
+        ("80px", &p80),
+        ("64px, m14", &p64m),
+        ("80px, m14", &p80m),
+    ] {
+        for neg in &negs {
+            let st = &pages[targets.iter().position(|x| x == neg).unwrap()];
+            for win_len in 4..=8 {
+                for w in st.windows(win_len) {
+                    assert!(
+                        check_chong_core(w, true).is_none(),
+                        "{neg} ({label}) negative window(len={win_len}) matched Rule 0a-13"
+                    );
+                }
+            }
+        }
+    }
+}
