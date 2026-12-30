@@ -4463,3 +4463,253 @@ fn rule_0a8_huo_compounds_real_font_order() {
         "灯 (80px, m14, stub #1)",
     );
 }
+
+#[test]
+fn rule_0a9_ma_compounds_real_font_order() {
+    use handwriting_core::writerstudio::{Compensation, Mode, Options, generate};
+    use handwriting_core::{
+        Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest,
+    };
+    use serde_json::Value;
+    use std::path::Path;
+
+    let font_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("bundled LXGW WenKai font");
+    let fonts = FontBook::new(&font_bytes, &[]).expect("load FontBook");
+
+    let run_pages =
+        |text: String, font_size: f32, seed: u64, margin_14mm: bool| -> Vec<Vec<Vec<[f64; 2]>>> {
+            let params = if margin_14mm {
+                let scale = 1036.0f32 / 1000.0;
+                Parameters {
+                    width: Some(1036),
+                    height: Some(420),
+                    font_size: font_size * scale,
+                    line_spacing: (font_size * 1.9).round() * scale,
+                    left_margin: 98.0,
+                    right_margin: 98.0,
+                    top_margin: 98.0,
+                    bottom_margin: 98.0,
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            } else {
+                Parameters {
+                    width: Some(1000),
+                    height: Some(405),
+                    font_size,
+                    line_spacing: (font_size * 1.9).round(),
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            };
+            let options = Options {
+                width_mm: 148.0,
+                pen_mm: 0.35,
+                compensation: Compensation::Off,
+                mode: Mode::Hybrid,
+                dot_dab: false,
+                page: None,
+            };
+            let req = RenderRequest {
+                text,
+                params,
+                fonts: fonts.clone(),
+                limits: Limits::default(),
+                background: None,
+                extra_backgrounds: Vec::new(),
+            };
+            let book = generate(&req, options, &Cancellation::default(), |_| Ok(())).unwrap();
+            let mut buf = Vec::new();
+            book.write_plotter_json(&mut buf, &Cancellation::default())
+                .unwrap();
+            let parsed: Value = serde_json::from_slice(&buf).unwrap();
+            parsed["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|page| {
+                    page["blocks"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .flat_map(|blk| blk["strokes"].as_array().unwrap().iter())
+                        .filter(|s| s["kind"] != "extra")
+                        .map(|s| {
+                            s["pts"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                                .collect::<Vec<_>>()
+                        })
+                        .filter(|pts| pts.len() >= 2)
+                        .collect()
+                })
+                .collect()
+        };
+
+    let norm_box = |sts: &[Vec<[f64; 2]>]| {
+        let (mut l, mut t, mut r, mut b) = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for p in sts.iter().flat_map(|s| s.iter()) {
+            l = l.min(p[0]);
+            t = t.min(p[1]);
+            r = r.max(p[0]);
+            b = b.max(p[1]);
+        }
+        (l, t, (r - l).max(1e-6), (b - t).max(1e-6))
+    };
+    let sbox = |s: &[[f64; 2]], (cl, ct, cw, ch): (f64, f64, f64, f64)| {
+        let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+        let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+        let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch;
+        let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch;
+        (l, t, r, b)
+    };
+    // Assert `底横/提` is the final stroke of a 3-stroke `马`/`马字旁` prefix, after the
+    // full-height `竖折折钩` (Case A) or lower-right `折钩` (Case B) reaching y >= 0.90.
+    let is_ma_prefix = |slice: &[Vec<[f64; 2]>]| -> bool {
+        if slice.len() != 3 {
+            return false;
+        }
+        let nb = norm_box(slice);
+        let b0 = sbox(&slice[0], nb);
+        let b1 = sbox(&slice[1], nb);
+        let b2 = sbox(&slice[2], nb);
+        let case_a = b0.1 <= 0.14
+            && b0.3 >= 0.28
+            && b0.3 <= 0.68
+            && (b0.2 - b0.0) >= 0.42
+            && (b0.3 - b0.1) >= 0.22
+            && b1.1 >= b0.1 + 0.04
+            && b1.3 >= 0.88
+            && (b1.3 - b1.1) >= 0.56
+            && b2.0 <= 0.20
+            && (b2.2 - b2.0) >= 0.55
+            && (b2.3 - b2.1) <= 0.36
+            && b2.1 >= 0.52;
+        let case_b = b0.1 <= 0.08
+            && b0.3 >= 0.44
+            && b0.3 <= 0.64
+            && (b0.2 - b0.0) >= 0.54
+            && b1.1 >= b0.3 - 0.12
+            && b1.3 >= 0.92
+            && (b1.3 - b1.1) >= 0.36
+            && b1.0 >= 0.34
+            && b2.0 <= 0.28
+            && (b2.2 - b2.0) >= 0.50
+            && (b2.3 - b2.1) <= 0.36
+            && b2.1 >= 0.54
+            && b2.3 <= b1.3 - 0.06;
+        case_a || case_b
+    };
+    let assert_ma_3 = |slice: &[Vec<[f64; 2]>], label: &str| {
+        assert!(
+            is_ma_prefix(slice),
+            "{label} expected Rule 0a-9 [hz/uhz, szzg/lhk, ti], got {:?}",
+            slice
+                .iter()
+                .map(|s| sbox(s, norm_box(slice)))
+                .collect::<Vec<_>>()
+        );
+    };
+
+    let targets: Vec<char> =
+        "马妈骂驱驰骑验驻驶骄骗骆骏骚驴驯驳驼驾鸟乌鸣鸡鸭岛弓引强张乃及母舟勺包句写与亏专"
+            .chars()
+            .collect();
+    let batch_text = targets
+        .iter()
+        .map(char::to_string)
+        .collect::<Vec<_>>()
+        .join("\n---\n");
+
+    // 1. Default margins (`1000×405`), `64px` and `80px`, `seed=7`.
+    let p64 = run_pages(batch_text.clone(), 64.0, 7, false);
+    let by64 = |c: char| &p64[targets.iter().position(|&x| x == c).unwrap()];
+    assert_ma_3(by64('马'), "马 (64px)");
+    for ch in ['驱', '驶'] {
+        let st = by64(ch);
+        assert!(st.len() >= 6, "{ch} (64px) len={}", st.len());
+        assert_ma_3(&st[0..3], &format!("{ch} (64px)"));
+    }
+
+    let p80 = run_pages(batch_text.clone(), 80.0, 7, false);
+    let by80 = |c: char| &p80[targets.iter().position(|&x| x == c).unwrap()];
+    for ch in ['驰', '驶'] {
+        let st = by80(ch);
+        assert!(st.len() >= 6, "{ch} (80px) len={}", st.len());
+        assert_ma_3(&st[0..3], &format!("{ch} (80px)"));
+    }
+    // `驱 80px` splits upper `hz` into 2 segments ([0] top bar + [1] right vertical), then szzg [2], ti [3].
+    let qu80 = by80('驱');
+    assert!(qu80.len() >= 6, "驱 (80px) len={}", qu80.len());
+    let qb = norm_box(&qu80[0..4]);
+    assert!(
+        sbox(&qu80[2], qb).3 >= 0.90
+            && sbox(&qu80[3], qb).1 >= 0.52
+            && sbox(&qu80[3], qb).3 <= 0.85,
+        "驱 (80px) expected split hz + szzg (#2) + ti (#3), got {:?}",
+        qu80[0..4].iter().map(|s| sbox(s, qb)).collect::<Vec<_>>()
+    );
+    // `骗 80px` splits `szzg` into [1]+[2], then `ti` last at [3].
+    let pian80 = by80('骗');
+    assert!(pian80.len() >= 8, "骗 (80px) len={}", pian80.len());
+    let pb = norm_box(&pian80[0..4]);
+    assert!(
+        sbox(&pian80[2], pb).3 >= 0.90
+            && sbox(&pian80[3], pb).1 >= 0.55
+            && sbox(&pian80[3], pb).3 <= 0.85,
+        "骗 (80px) expected hz + szzg (#1..#2) + ti (#3), got {:?}",
+        pian80[0..4].iter().map(|s| sbox(s, pb)).collect::<Vec<_>>()
+    );
+
+    // Negative controls across both sizes.
+    for (label, pages) in [("64px", &p64), ("80px", &p80)] {
+        for neg in [
+            '鸟', '乌', '弓', '引', '强', '张', '与', '亏', '写', '母', '包', '句',
+        ] {
+            let st = &pages[targets.iter().position(|&x| x == neg).unwrap()];
+            assert!(st.len() >= 2, "{neg} ({label}) unexpected len={}", st.len());
+            assert!(
+                !is_ma_prefix(&st[0..st.len().min(3)]),
+                "{neg} ({label}) negative control must not match Rule 0a-9 prefix"
+            );
+        }
+    }
+
+    // 2. Adaptive `14mm` canvas (`1036×420`), `64px` and `80px`, `seed=7`.
+    let p64m = run_pages(batch_text.clone(), 64.0, 7, true);
+    for ch in ['驱', '驶', '驯'] {
+        let st = &p64m[targets.iter().position(|&x| x == ch).unwrap()];
+        assert!(st.len() >= 6, "{ch} (64px, m14) len={}", st.len());
+        assert_ma_3(&st[0..3], &format!("{ch} (64px, m14)"));
+    }
+
+    let p80m = run_pages(batch_text, 80.0, 7, true);
+    let qu80m = &p80m[targets.iter().position(|&x| x == '驱').unwrap()];
+    assert!(qu80m.len() >= 6, "驱 (80px, m14) len={}", qu80m.len());
+    let qmb = norm_box(&qu80m[0..4]);
+    assert!(
+        sbox(&qu80m[2], qmb).3 >= 0.90
+            && sbox(&qu80m[3], qmb).1 >= 0.55
+            && sbox(&qu80m[3], qmb).3 <= 0.85,
+        "驱 (80px, m14) expected split hz + lhk (#2) + ti (#3), got {:?}",
+        qu80m[0..4].iter().map(|s| sbox(s, qmb)).collect::<Vec<_>>()
+    );
+    let xun80m = &p80m[targets.iter().position(|&x| x == '驯').unwrap()];
+    assert!(xun80m.len() >= 5, "驯 (80px, m14) len={}", xun80m.len());
+    assert_ma_3(&xun80m[0..3], "驯 (80px, m14)");
+}

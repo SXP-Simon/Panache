@@ -1896,6 +1896,252 @@ fn emit_cell_recursive(
                     }
                 }
             }
+
+            // 0a-9. `马` and `马字旁` (`马`/`驱`/`驰`/`骑`/`验`/`驻`/`驶`/`骗`/`骆`/`骏`/`驼` etc.):
+            // canonical order `横折 -> 竖折折钩 -> [微碎笔] -> 底横/提`.
+            // Strictly bypassed for `Kind::Native` via `all_centerline`. Requiring a real upper-right
+            // corner on `横折` (`hz.h() >= 0.22*ch`, max-x vertex well above `hp1[1]`) excludes
+            // `弓`/`与`/`亏`; requiring `core_ids.len() == 3` and `hz.top <= c_top + 0.14*ch`
+            // excludes `鸟`/`乌`. Supports both left-to-right and right-to-left traced `底提`
+            // (matching `Rule 0a-7` without altering immutable stroke geometry in `route.rs`).
+            if (3..=4).contains(&cell.len()) {
+                let mut stub_ids = Vec::new();
+                let mut core_ids = Vec::new();
+                for (i, b) in cell.iter().enumerate() {
+                    if b.w() <= 0.12 * cw && b.h() <= 0.10 * ch {
+                        stub_ids.push(i);
+                    } else {
+                        core_ids.push(i);
+                    }
+                }
+                let stub_ok = stub_ids.is_empty()
+                    || (stub_ids.len() == 1 && cell[stub_ids[0]].bottom <= c_top + 0.92 * ch);
+                if core_ids.len() == 3 && stub_ok {
+                    let hz_cands: Vec<usize> = core_ids
+                        .iter()
+                        .copied()
+                        .filter(|&i| {
+                            let hz = &cell[i];
+                            let hp0 = p_start(hz);
+                            let hp1 = p_end(hz);
+                            let bbox_ok = hz.top <= c_top + 0.14 * ch
+                                && hz.bottom >= c_top + 0.28 * ch
+                                && hz.bottom <= c_top + 0.68 * ch
+                                && hz.w() >= 0.42 * cw
+                                && hz.h() >= 0.22 * ch
+                                && hz.right >= c_left + 0.62 * cw
+                                && hp0[0] <= c_left + 0.36 * cw
+                                && hp0[1] <= c_top + 0.24 * ch
+                                && hp1[0] >= hp0[0] + 0.22 * cw
+                                && hp1[1] >= hp0[1] + 0.18 * ch
+                                && hp1[1] <= c_top + 0.68 * ch;
+                            if !bbox_ok {
+                                return false;
+                            }
+                            let mut max_pt: Option<[f64; 2]> = None;
+                            for &si in &hz.indices {
+                                if strokes[si].kind == Kind::Extra {
+                                    continue;
+                                }
+                                for &[x, y] in &strokes[si].pts {
+                                    let p = [x, height_mm - y];
+                                    if max_pt.is_none_or(|m| p[0] > m[0]) {
+                                        max_pt = Some(p);
+                                    }
+                                }
+                            }
+                            max_pt.is_some_and(|m| {
+                                m[0] >= hp1[0] - 1e-6 && m[1] <= hp1[1] - 0.10 * ch
+                            })
+                        })
+                        .collect();
+                    if hz_cands.len() == 1 {
+                        let hz_id = hz_cands[0];
+                        let hz = &cell[hz_id];
+                        let hp1 = p_end(hz);
+                        let szzg_cands: Vec<usize> = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|&i| {
+                                if i == hz_id {
+                                    return false;
+                                }
+                                let sz = &cell[i];
+                                let sp0 = p_start(sz);
+                                let sp1 = p_end(sz);
+                                sp0[0] <= c_left + 0.44 * cw
+                                    && sp0[1] >= c_top + 0.06 * ch
+                                    && sp0[1] <= c_top + 0.42 * ch
+                                    && sp0[0] <= hp1[0] - 0.08 * cw
+                                    && sz.top >= hz.top + 0.04 * ch
+                                    && sp0[0] >= hz.left - 0.06 * cw
+                                    && sz.bottom >= c_top + 0.84 * ch
+                                    && sz.h() >= 0.56 * ch
+                                    && sz.w() >= 0.35 * cw
+                                    && sz.right >= c_left + 0.58 * cw
+                                    && sz.right >= hp1[0] - 0.10 * cw
+                                    && sp1[1] >= c_top + 0.68 * ch
+                            })
+                            .collect();
+                        if szzg_cands.len() == 1 {
+                            let szzg_id = szzg_cands[0];
+                            if let Some(&ti_id) =
+                                core_ids.iter().find(|&&i| i != hz_id && i != szzg_id)
+                            {
+                                let ti = &cell[ti_id];
+                                let tp0 = p_start(ti);
+                                let tp1 = p_end(ti);
+                                let ti_lr = tp0[0] <= c_left + 0.20 * cw
+                                    && tp1[0] >= c_left + 0.58 * cw
+                                    && tp1[0] - tp0[0] >= 0.55 * cw
+                                    && tp1[1] <= tp0[1] + 0.08 * ch
+                                    && tp0[1] - tp1[1] <= 0.36 * ch;
+                                let ti_rl = tp1[0] <= c_left + 0.20 * cw
+                                    && tp0[0] >= c_left + 0.58 * cw
+                                    && tp0[0] - tp1[0] >= 0.55 * cw
+                                    && tp0[1] <= tp1[1] + 0.08 * ch
+                                    && tp1[1] - tp0[1] <= 0.36 * ch;
+                                let ti_ok = ti.left <= c_left + 0.18 * cw
+                                    && ti.right >= c_left + 0.58 * cw
+                                    && ti.w() >= 0.58 * cw
+                                    && ti.h() <= 0.36 * ch
+                                    && ti.top >= c_top + 0.52 * ch
+                                    && ti.top >= hz.top + 0.45 * ch
+                                    && (ti_lr || ti_rl);
+                                if ti_ok {
+                                    let mut seq = vec![hz_id, szzg_id];
+                                    if let Some(&st_id) = stub_ids.first() {
+                                        seq.push(st_id);
+                                    }
+                                    seq.push(ti_id);
+                                    let mut slots: Vec<Option<BatchBox>> =
+                                        cell.into_iter().map(Some).collect();
+                                    let batches: Vec<BatchBox> =
+                                        seq.into_iter().map(|i| slots[i].take().unwrap()).collect();
+                                    let refs: Vec<&[BatchBox]> =
+                                        batches.iter().map(std::slice::from_ref).collect();
+                                    mark_canonical(&refs, strokes, cell_canonical);
+                                    for batch in batches {
+                                        *cursor = *strokes[*batch.indices.last().unwrap()]
+                                            .pts
+                                            .last()
+                                            .unwrap();
+                                        order.extend(batch.indices);
+                                    }
+                                    return;
+                                }
+                            }
+                        }
+                    }
+
+                    // Case B: fused upper `横折+竖折` pocket `uhz` + lower-right `折钩` `lhk` + `底提` `ti`
+                    // (e.g. `驰`/`骚`/`骆`/`驴`/`验`/`驻` where `竖折` merges into `上横折`).
+                    let batch_arc_len = |b: &BatchBox| -> f64 {
+                        let mut sum = 0.0;
+                        for &si in &b.indices {
+                            if strokes[si].kind == Kind::Extra {
+                                continue;
+                            }
+                            let pts = &strokes[si].pts;
+                            for w in pts.windows(2) {
+                                sum += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+                            }
+                        }
+                        sum
+                    };
+                    let uhz_cands: Vec<usize> = core_ids
+                        .iter()
+                        .copied()
+                        .filter(|&i| {
+                            let u = &cell[i];
+                            u.top <= c_top + 0.06 * ch
+                                && u.bottom >= c_top + 0.44 * ch
+                                && u.bottom <= c_top + 0.64 * ch
+                                && u.left <= c_left + 0.34 * cw
+                                && u.right >= c_left + 0.68 * cw
+                                && u.w() >= 0.54 * cw
+                                && u.h() >= 0.42 * ch
+                                && batch_arc_len(u) >= 1.35 * cw + 0.70 * ch
+                        })
+                        .collect();
+                    if uhz_cands.len() == 1 {
+                        let uhz_id = uhz_cands[0];
+                        let uhz = &cell[uhz_id];
+                        let lhk_cands: Vec<usize> = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|&i| {
+                                if i == uhz_id {
+                                    return false;
+                                }
+                                let l = &cell[i];
+                                let lp0 = p_start(l);
+                                let lp1 = p_end(l);
+                                l.top >= uhz.bottom - 0.12 * ch
+                                    && l.top <= uhz.bottom + 0.10 * ch
+                                    && l.bottom >= c_top + 0.94 * ch
+                                    && l.h() >= 0.36 * ch
+                                    && l.left >= c_left + 0.34 * cw
+                                    && l.right >= c_right - 0.08 * cw
+                                    && lp0[0] >= c_left + 0.58 * cw
+                                    && lp0[1] <= l.top + 0.16 * ch
+                                    && lp1[1] >= c_top + 0.84 * ch
+                                    && (lp1[0] <= l.right - 0.08 * cw || l.w() >= 0.24 * cw)
+                            })
+                            .collect();
+                        if lhk_cands.len() == 1 {
+                            let lhk_id = lhk_cands[0];
+                            let lhk = &cell[lhk_id];
+                            if let Some(&ti_id) =
+                                core_ids.iter().find(|&&i| i != uhz_id && i != lhk_id)
+                            {
+                                let ti = &cell[ti_id];
+                                let tp0 = p_start(ti);
+                                let tp1 = p_end(ti);
+                                let ti_lr = tp0[0] <= c_left + 0.26 * cw
+                                    && tp1[0] >= c_left + 0.54 * cw
+                                    && tp1[0] - tp0[0] >= 0.50 * cw
+                                    && tp1[1] <= tp0[1] + 0.08 * ch
+                                    && tp0[1] - tp1[1] <= 0.36 * ch;
+                                let ti_rl = tp1[0] <= c_left + 0.26 * cw
+                                    && tp0[0] >= c_left + 0.54 * cw
+                                    && tp0[0] - tp1[0] >= 0.50 * cw
+                                    && tp0[1] <= tp1[1] + 0.08 * ch
+                                    && tp1[1] - tp0[1] <= 0.36 * ch;
+                                let ti_ok = ti.left <= c_left + 0.26 * cw
+                                    && ti.right >= c_left + 0.54 * cw
+                                    && ti.w() >= 0.52 * cw
+                                    && ti.h() <= 0.36 * ch
+                                    && ti.top >= c_top + 0.54 * ch
+                                    && ti.bottom <= lhk.bottom - 0.06 * ch
+                                    && (ti_lr || ti_rl);
+                                if ti_ok {
+                                    let mut seq = vec![uhz_id, lhk_id];
+                                    if let Some(&st_id) = stub_ids.first() {
+                                        seq.push(st_id);
+                                    }
+                                    seq.push(ti_id);
+                                    let mut slots: Vec<Option<BatchBox>> =
+                                        cell.into_iter().map(Some).collect();
+                                    let batches: Vec<BatchBox> =
+                                        seq.into_iter().map(|i| slots[i].take().unwrap()).collect();
+                                    let refs: Vec<&[BatchBox]> =
+                                        batches.iter().map(std::slice::from_ref).collect();
+                                    mark_canonical(&refs, strokes, cell_canonical);
+                                    for batch in batches {
+                                        *cursor = *strokes[*batch.indices.last().unwrap()]
+                                            .pts
+                                            .last()
+                                            .unwrap();
+                                        order.extend(batch.indices);
+                                    }
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -10212,6 +10458,177 @@ mod tests {
         assert!(
             min_yd(&shao_like[0]) <= 0.2,
             "straight-stem glyph must not trigger Rule 0a-8"
+        );
+    }
+
+    #[test]
+    fn rule_0a9_ma_and_horse_radical_order_and_guards() {
+        let cancel = Cancellation::default();
+        let mk = |pts: Vec<Point>| Stroke {
+            pts,
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+            is_dot_dab: false,
+        };
+        let run = |strokes: Vec<Stroke>| {
+            let mut p = Project {
+                width_mm: 60.0,
+                height_mm: 60.0,
+                strokes,
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            p.arrange(&cancel).unwrap();
+            p.strokes
+        };
+        let pt = |x: f64, yd: f64| [10.0 + x * 6.0, 50.0 - yd * 10.0];
+        let min_yd = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 50.0 - p[1])
+                .fold(f64::INFINITY, f64::min)
+        };
+        let max_yd = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 50.0 - p[1])
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+
+        // 1. Standalone `马` (fed [hz, ti, szzg] -> [hz, szzg, ti]).
+        let ma = run(vec![
+            mk(vec![pt(0.09, 0.02), pt(0.76, 0.06), pt(0.69, 0.46)]), // hz
+            mk(vec![pt(0.00, 0.75), pt(0.78, 0.75)]),                 // ti
+            mk(vec![
+                pt(0.24, 0.17),
+                pt(0.27, 0.50),
+                pt(1.00, 0.54),
+                pt(0.89, 1.00),
+                pt(0.64, 0.90),
+            ]), // szzg
+        ]);
+        assert_eq!(ma.len(), 3);
+        assert!(min_yd(&ma[0]) <= 0.3, "hz first");
+        assert!(max_yd(&ma[1]) >= 9.5, "szzg second");
+        assert!(min_yd(&ma[2]) >= 7.0 && max_yd(&ma[2]) <= 8.0, "ti last");
+
+        // 2. Narrow `马字旁` with right-to-left traced `底提` (reproducing `驰`/`骗` 80px).
+        let chi = run(vec![
+            mk(vec![pt(0.08, 0.00), pt(0.95, 0.03), pt(0.80, 0.48)]), // hz
+            mk(vec![pt(0.93, 0.64), pt(0.00, 0.81)]),                 // ti (R->L)
+            mk(vec![
+                pt(0.25, 0.12),
+                pt(0.22, 0.48),
+                pt(1.00, 0.57),
+                pt(0.67, 1.00),
+                pt(0.42, 0.92),
+            ]), // szzg
+        ]);
+        assert_eq!(chi.len(), 3);
+        assert!(min_yd(&chi[0]) <= 0.2, "hz first");
+        assert!(max_yd(&chi[1]) >= 9.5, "szzg second");
+        assert!(min_yd(&chi[2]) >= 6.0 && max_yd(&chi[2]) <= 8.5, "ti last");
+
+        // 3. `马字旁` + 1 micro-stub -> [hz, szzg, stub, ti].
+        let zhu = run(vec![
+            mk(vec![pt(0.04, 0.00), pt(0.84, 0.10), pt(0.76, 0.48)]), // hz
+            mk(vec![pt(0.48, 0.54), pt(0.54, 0.56)]),                 // micro-stub
+            mk(vec![pt(0.00, 0.76), pt(0.80, 0.59)]),                 // ti
+            mk(vec![
+                pt(0.28, 0.17),
+                pt(0.24, 0.50),
+                pt(1.00, 0.55),
+                pt(0.81, 1.00),
+                pt(0.48, 0.93),
+            ]), // szzg
+        ]);
+        assert_eq!(zhu.len(), 4);
+        assert!(min_yd(&zhu[0]) <= 0.2, "hz first");
+        assert!(max_yd(&zhu[1]) >= 9.5, "szzg second");
+        assert!(
+            max_yd(&zhu[2]) - min_yd(&zhu[2]) <= 0.5,
+            "stub third before ti"
+        );
+        assert!(min_yd(&zhu[3]) >= 5.5 && max_yd(&zhu[3]) <= 8.0, "ti last");
+
+        // 4. Negative guard: all-`Kind::Native` bypasses Rule 0a-9 (keeps [hz, ti, szzg]).
+        let mut native_ma = vec![
+            mk(vec![pt(0.09, 0.02), pt(0.76, 0.06), pt(0.69, 0.46)]),
+            mk(vec![pt(0.00, 0.75), pt(0.78, 0.75)]),
+            mk(vec![
+                pt(0.24, 0.17),
+                pt(0.27, 0.50),
+                pt(1.00, 0.54),
+                pt(0.89, 1.00),
+                pt(0.64, 0.90),
+            ]),
+        ];
+        for s in &mut native_ma {
+            s.kind = Kind::Native;
+        }
+        let native_out = run(native_ma);
+        assert!(
+            max_yd(&native_out[1]) <= 8.5,
+            "Kind::Native must bypass Rule 0a-9, got max_yd={}",
+            max_yd(&native_out[1])
+        );
+
+        // 5. Negative guard: `与`-like flat top bar (`hz.h() < 0.22*ch`) rejected.
+        let flat_top = run(vec![
+            mk(vec![pt(0.10, 0.06), pt(0.78, 0.08)]), // flat bar, no downward fold
+            mk(vec![pt(0.00, 0.75), pt(0.78, 0.75)]),
+            mk(vec![
+                pt(0.24, 0.17),
+                pt(0.27, 0.50),
+                pt(1.00, 0.54),
+                pt(0.89, 1.00),
+                pt(0.64, 0.90),
+            ]),
+        ]);
+        assert!(
+            max_yd(&flat_top[1]) <= 8.5,
+            "flat top bar must not trigger Rule 0a-9"
+        );
+
+        // 6. Case B: fused upper `横折+竖折` pocket `uhz` + lower-right `折钩` `lhk` + `底提` `ti`
+        // (reproducing `驰 80px` / `驴 64px` -> [uhz, lhk, ti]).
+        let case_b = run(vec![
+            mk(vec![
+                pt(0.00, 0.02),
+                pt(0.86, 0.05),
+                pt(0.76, 0.48),
+                pt(0.18, 0.46),
+                pt(0.24, 0.14),
+            ]), // fused uhz pocket (arc_len >> 1.35*cw + 0.70*ch)
+            mk(vec![pt(0.00, 0.84), pt(0.70, 0.67)]), // ti
+            mk(vec![pt(0.73, 0.48), pt(1.00, 0.56), pt(0.50, 0.96)]), // lhk
+        ]);
+        assert_eq!(case_b.len(), 3);
+        assert!(min_yd(&case_b[0]) <= 0.3, "Case B uhz first");
+        assert!(max_yd(&case_b[1]) >= 9.4, "Case B lhk second");
+        assert!(
+            min_yd(&case_b[2]) >= 6.5 && max_yd(&case_b[2]) <= 8.6,
+            "Case B ti last"
+        );
+
+        // 7. Negative guard: 4-core-stroke cell (no separable top pie) must not trigger Rule 0a-9.
+        let four_core = run(vec![
+            mk(vec![pt(0.09, 0.02), pt(0.76, 0.06), pt(0.69, 0.46)]), // hz
+            mk(vec![pt(0.28, 0.54), pt(0.76, 0.56)]),                 // inner bar
+            mk(vec![pt(0.78, 0.74), pt(0.00, 0.77)]),                 // ti (R->L)
+            mk(vec![
+                pt(0.24, 0.17),
+                pt(0.27, 0.50),
+                pt(1.00, 0.54),
+                pt(0.89, 1.00),
+                pt(0.64, 0.90),
+            ]), // szzg
+        ]);
+        assert!(
+            four_core.len() == 4 && max_yd(&four_core[2]) <= 8.5,
+            "4-core-stroke cell must not trigger Rule 0a-9"
         );
     }
 }
