@@ -204,12 +204,19 @@ fn local_engine_lifecycle_and_abi() {
         "text_limit",
         "pdf",
         "zip",
+        "writerstudio",
+        "writerstudio_gcode",
+        "writerstudio_invalid",
+        "writerstudio_cancel",
         "cancel",
         "invalid",
     ] {
         let fields = fields_for(mode);
         // 2026-10-15：公式经移动端同一 C ABI 进入真实 worker，不只测试直接 Rust 函数。
-        let submitted = if mode == "math" || mode == "image" {
+        let submitted = if matches!(
+            mode,
+            "math" | "image" | "writerstudio" | "writerstudio_gcode"
+        ) {
             let input = CString::new(
                 json!({
                     "command":"submit", "data_dir":root.path(), "font_dir":font_dir,
@@ -225,13 +232,45 @@ fn local_engine_lifecycle_and_abi() {
             call("submit", fields, HashMap::new(), "").unwrap()
         };
         let id = submitted["task_id"].as_str().unwrap();
-        if mode == "cancel" {
+        if matches!(mode, "cancel" | "writerstudio_cancel") {
             simple("cancel", id).unwrap();
         }
         let state = wait(id);
         match mode {
-            "cancel" => {
+            "writerstudio" => {
+                let result = simple("result", id).unwrap();
+                assert_eq!(state["task_status"], "completed", "{state}");
+                assert_eq!(state["pages_completed"], 2);
+                assert_eq!(result["content_type"], "application/octet-stream");
+                assert!(result["pages"].as_array().unwrap().is_empty());
+                let path = PathBuf::from(result["result"].as_str().unwrap());
+                assert!(path.ends_with("panache.wsproj"));
+                let bytes = std::fs::read(&path).unwrap();
+                let project: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(project["format"], "writerstudio-project");
+                assert_eq!(project["doc"]["pages"].as_array().unwrap().len(), 2);
+                let stats = &project["metadata"]["panache"]["pages"][0];
+                assert!(stats["native_strokes"].as_u64().unwrap() > 0);
+                assert!(project.get("machine").is_none());
+                assert!(!path.with_file_name("export.partial").exists());
+            }
+            "writerstudio_gcode" => {
+                let result = simple("result", id).unwrap();
+                assert_eq!(state["task_status"], "completed", "{state}");
+                assert_eq!(result["content_type"], "text/plain; charset=utf-8");
+                let path = PathBuf::from(result["result"].as_str().unwrap());
+                assert!(path.ends_with("panache.gcode"));
+                let gcode = std::fs::read_to_string(&path).unwrap();
+                assert!(gcode.contains("G21") && gcode.contains("G0 Z3") && gcode.contains("M2"));
+            }
+            "writerstudio_invalid" => {
+                assert_eq!(state["task_status"], "failed", "{state}");
+                assert!(simple("result", id).is_err());
+                assert!(!root.path().join("tasks").join(id).exists());
+            }
+            "cancel" | "writerstudio_cancel" => {
                 assert_eq!(state["task_status"], "cancelled");
+                assert!(!root.path().join("tasks").join(id).exists());
                 assert_eq!(state["error_code"], "cancelled");
                 assert!(simple("result", id).is_err());
             }
@@ -262,6 +301,7 @@ fn local_engine_lifecycle_and_abi() {
     }
     simple("reset", "").unwrap();
     assert!(!root.path().join("tasks").exists());
+    check_svg_fonts_and_textless_calibration();
 }
 
 #[test]
@@ -274,7 +314,9 @@ fn abi_returns_json_for_valid_malformed_and_null_requests() {
         .to_string(),
     )
     .unwrap();
-    assert_eq!(bridge_response(Some(&version))["ok"], true);
+    let reply = bridge_response(Some(&version));
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["data"]["capabilities"]["writerstudio"], true);
     assert_eq!(
         bridge_response(Some(c"not-json"))["code"],
         "invalid_request"
@@ -315,6 +357,38 @@ fn fields_for(mode: &str) -> HashMap<String, String> {
         "pdf" | "zip" => {
             fields.insert("preview".into(), "false".into());
             fields.insert("pdf_save".into(), (mode == "pdf").to_string());
+        }
+        "writerstudio" | "writerstudio_gcode" | "writerstudio_invalid" | "writerstudio_cancel" => {
+            fields.insert("preview".into(), "false".into());
+            fields.insert(
+                "text".into(),
+                "⟦ 甲 | 乙 ; ── ; 1 | 2 ⟧\n---\n第二页 √((a)/(b))".into(),
+            );
+            fields.insert("height".into(), "315".into());
+            fields.insert("font_size".into(), "24".into());
+            fields.insert("line_spacing".into(), "36".into());
+            fields.insert("hand_drawn_tables".into(), "true".into());
+            fields.insert(
+                "writerstudio".into(),
+                json!({
+                    "width_mm": 148, "pen_mm":0.35, "mode":"hybrid", "compensation":"light"
+                })
+                .to_string(),
+            );
+            if mode == "writerstudio_gcode" {
+                fields.insert(
+                    "writerstudio".into(),
+                    json!({
+                        "width_mm": 148, "pen_mm":0.35, "mode":"hybrid", "compensation":"light", "page": 1
+                    })
+                    .to_string(),
+                );
+                fields.insert("plotter_format".into(), "gcode".into());
+            } else if mode == "writerstudio_invalid" {
+                fields.insert("writerstudio".into(), r#"{"page":0,"width_mm":148}"#.into());
+            } else if mode == "writerstudio_cancel" {
+                fields.insert("text".into(), "取消\n".repeat(1000));
+            }
         }
         "cancel" => {
             fields.insert("text".into(), "取消\n".repeat(1000));
@@ -361,4 +435,102 @@ fn assert_preview(state: &Value, layered: bool) {
     } else {
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
     }
+}
+
+fn check_svg_fonts_and_textless_calibration() {
+    let root = tempfile::tempdir().unwrap();
+    let font_dir = root.path().join("fonts");
+    std::fs::create_dir_all(&font_dir).unwrap();
+    let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets");
+    std::fs::copy(bundled.join("霞鹜文楷.ttf"), font_dir.join("霞鹜文楷.ttf")).unwrap();
+    let svg_font = br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="BridgeEMS" horiz-adv-x="500">
+      <font-face font-family="BridgeEMS" units-per-em="1000" ascent="800" descent="-200"/>
+      <glyph unicode="A" horiz-adv-x="600" d="M 50 0 L 300 700 L 550 0 M 150 280 L 450 280"/>
+      <glyph unicode=" " horiz-adv-x="300"/>
+    </font>
+  </defs>
+</svg>"#;
+    std::fs::write(font_dir.join("aaa-bridge.svg"), svg_font).unwrap();
+    std::fs::write(
+        font_dir.join("plain-diagram.svg"),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"8\" height=\"8\"/></svg>",
+    )
+    .unwrap();
+    let call = |command: &str, fields: HashMap<String, String>, id: &str| {
+        execute(Request {
+            command: command.into(),
+            data_dir: root.path().into(),
+            font_dir: font_dir.clone(),
+            fields,
+            files: HashMap::new(),
+            task_id: id.into(),
+        })
+    };
+    let listed = call("fonts", HashMap::new(), "").unwrap();
+    let names: Vec<String> = serde_json::from_value(listed).unwrap();
+    assert!(names.contains(&"aaa-bridge.svg".into()), "{names:?}");
+    assert!(!names.contains(&"plain-diagram.svg".into()), "{names:?}");
+    assert_eq!(names[0], "霞鹜文楷.ttf", "{names:?}");
+
+    let poll = |id: &str| -> Value {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let state = call("status", HashMap::new(), id).unwrap();
+            match state["task_status"].as_str() {
+                Some("completed") => return state,
+                Some("pending" | "processing") if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                _ => panic!("unexpected task state: {state}"),
+            }
+        }
+    };
+
+    let mut fields = HashMap::from([
+        ("preview".into(), "false".into()),
+        ("pdf_save".into(), "false".into()),
+        ("font_option".into(), "aaa-bridge.svg".into()),
+        ("text".into(), "A A".into()),
+        ("font_size".into(), "24".into()),
+        ("line_spacing".into(), "36".into()),
+        ("width".into(), "420".into()),
+        ("height".into(), "240".into()),
+        ("left_margin".into(), "10".into()),
+        ("right_margin".into(), "10".into()),
+        ("top_margin".into(), "10".into()),
+        ("bottom_margin".into(), "10".into()),
+        ("seed".into(), "0".into()),
+        (
+            "writerstudio".into(),
+            r#"{"width_mm":148,"pen_mm":0.35,"mode":"hybrid","page":1}"#.into(),
+        ),
+        ("plotter_format".into(), "json".into()),
+    ]);
+    let svg_res = call("submit", fields.clone(), "").unwrap();
+    let svg_id = svg_res["task_id"].as_str().unwrap();
+    let _ = poll(svg_id);
+    let result = call("result", HashMap::new(), svg_id).unwrap();
+    let json_bytes = std::fs::read(result["result"].as_str().unwrap()).unwrap();
+    let payload: Value = serde_json::from_slice(&json_bytes).unwrap();
+    let page = &payload["pages"][0]["stats"];
+    assert!(page["native_strokes"].as_u64().unwrap() > 0, "{page}");
+    assert_eq!(page["centerline_strokes"].as_u64(), Some(0), "{page}");
+
+    fields.remove("text");
+    fields.remove("font_option");
+    fields.insert("height".into(), "594".into());
+    fields.insert("plotter_calibration".into(), "true".into());
+    fields.insert("plotter_format".into(), "gcode".into());
+    let cal_res = call("submit", fields, "").unwrap();
+    let cal_id = cal_res["task_id"].as_str().unwrap();
+    let _ = poll(cal_id);
+    let cal_result = call("result", HashMap::new(), cal_id).unwrap();
+    let gcode = std::fs::read_to_string(cal_result["result"].as_str().unwrap()).unwrap();
+    assert!(gcode.contains("G21"), "{gcode}");
+    assert!(gcode.contains("G90"), "{gcode}");
+    assert!(gcode.contains("G1 "), "{gcode}");
+    call("reset", HashMap::new(), "").unwrap();
 }

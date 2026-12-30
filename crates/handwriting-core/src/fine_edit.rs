@@ -69,6 +69,8 @@ pub struct GlyphBounds {
     pub is_text: bool,
     #[serde(skip)]
     pub is_native_diagram: bool,
+    #[serde(skip)]
+    pub node_count: u32,
     pub illustration: Option<u32>,
     pub id: u32,
     pub bounds: [i32; 4],
@@ -96,6 +98,7 @@ pub fn inspect_page(
                     .map(|t| GlyphBounds {
                         is_grid_table: t.is_grid_table,
                         id: t.id,
+                        node_count: t.node_count,
                         is_text: t.is_text,
                         is_native_diagram: t.is_native_diagram,
                         illustration: t.illustration,
@@ -117,6 +120,70 @@ pub fn inspect_page(
             )
         })?,
     ))
+}
+
+/// Inspect glyph bounds across pages `1..=max_page` in one layout pass so callers
+/// such as `panache-plot` can apply `\textcolor` spans without re-rendering per page.
+pub fn inspect_pages(
+    request: &crate::RenderRequest,
+    max_page: usize,
+    cancel: &Cancellation,
+) -> Result<(String, Vec<GlyphBounds>)> {
+    if !request.params.fine_edit || !(1..=request.limits.max_pages).contains(&max_page) {
+        return Err(Error::new("invalid_parameter", "Invalid fine edit page"));
+    }
+    let mut all = Vec::new();
+    crate::render::render_pages(request, cancel, max_page, |_, _, ink| {
+        if let Some(crate::render::PageInk::Fine(tiles)) = ink {
+            all.extend(tiles.into_iter().map(|t| GlyphBounds {
+                is_grid_table: t.is_grid_table,
+                id: t.id,
+                node_count: t.node_count,
+                is_text: t.is_text,
+                is_native_diagram: t.is_native_diagram,
+                illustration: t.illustration,
+                bounds: [t.x, t.y, t.mask.width() as i32, t.mask.height() as i32],
+                source_utf16: t.source,
+                baseline: t.baseline,
+            }));
+        }
+        Ok(())
+    })?;
+    Ok((document_key(&request.text, &request.params), all))
+}
+
+/// Map top-level parsed `Node` indices (matching `GlyphBounds::id` for non-illustration tiles)
+/// to UTF-16 ranges in `text`, including across `---` page breaks and structured math nodes.
+///
+/// Unlike `GlyphBounds::source_utf16`, this does not alter client `fine_edit` contracts.
+pub fn node_utf16_ranges(text: &str, p: &Parameters) -> Option<Vec<[u32; 2]>> {
+    use crate::text::circuit::LabelSyntax;
+    let edition = LayoutVersion::for_document(text, p);
+    let fine_layout = edition.math_layout(text, p);
+    let label_syntax = match edition {
+        LayoutVersion::Fine23 => LabelSyntax::Meters,
+        LayoutVersion::Fine24 => LabelSyntax::Ellipse,
+        LayoutVersion::Fine27 => LabelSyntax::Plots,
+        LayoutVersion::Fine28 | LayoutVersion::Fine29 => LabelSyntax::Combined,
+        LayoutVersion::Fine30 | LayoutVersion::Fine31 => LabelSyntax::ExtendedCircuit,
+        _ if fine_layout >= LayoutVersion::Fine11 => LabelSyntax::UprightUnits,
+        _ if fine_layout >= LayoutVersion::Fine8 => LabelSyntax::ExtendedUnits,
+        _ => LabelSyntax::Legacy,
+    };
+    let syntax = crate::text::InlineSyntax {
+        slash_scripts: edition.slash_scripts(),
+        root: edition.root_syntax(),
+        eval: edition.eval_syntax(),
+        binom: edition.binom_syntax(),
+        cancel: edition.cancel_syntax(),
+    };
+    crate::text::parse_node_utf16_ranges(
+        text,
+        p.english_spacing,
+        p.first_line_indent || p.monospaced,
+        label_syntax,
+        syntax,
+    )
 }
 
 impl Adjustments {
@@ -335,8 +402,10 @@ impl LayoutVersion {
         ]) {
             edition = edition.with_feature(Self::Fine29);
         }
-        if text.contains(['⌊', '⌋', '⌈', '⌉', '⟨', '⟩'])
-            || escaped(&["2308", "2309", "230a", "230b", "27e8", "27e9"])
+        if text.contains(['⌊', '⌋', '⌈', '⌉', '⟨', '⟩', '〈', '〉'])
+            || escaped(&[
+                "2308", "2309", "230a", "230b", "27e8", "27e9", "2329", "232a",
+            ])
         {
             edition = edition.with_feature(Self::Fine30);
         }
@@ -391,11 +460,12 @@ impl LayoutVersion {
             edition = edition.with_feature(Self::Fine30);
         }
         if text.contains([
-            '⌜', '⌝', '⌞', '⌟', '⟪', '⟫', '〚', '〛', '∡', '∢', '⊺', '⋆', '≍', '≭', '↺', '↻', '↶',
-            '↷',
+            '⌜', '⌝', '⌞', '⌟', '⟪', '⟫', '〚', '〛', '⟬', '⟭', '⦇', '⦈', '⦉', '⦊', '∡', '∢', '⊺',
+            '⋆', '≍', '≭', '↺', '↻', '↶', '↷',
         ]) || escaped(&[
-            "231c", "231d", "231e", "231f", "27ea", "27eb", "301a", "301b", "2221", "2222", "22ba",
-            "22c6", "224d", "226d", "21ba", "21bb", "21b6", "21b7",
+            "231c", "231d", "231e", "231f", "27ea", "27eb", "301a", "301b", "27ec", "27ed", "2987",
+            "2988", "2989", "298a", "2221", "2222", "22ba", "22c6", "224d", "226d", "21ba", "21bb",
+            "21b6", "21b7",
         ]) {
             edition = edition.with_feature(Self::Fine30);
         }
@@ -1380,7 +1450,7 @@ pub(crate) fn draft_keys(text: &str, p: &Parameters) -> (String, Option<String>)
     (
         layout_key(text, p, version.prefix()),
         (!version.legacy_mask() && p.math_writing_style == crate::MathWritingStyle::Neat)
-            .then(|| layout_key(text, p, LayoutVersion::Fine3.prefix())),
+            .then(|| original_key(text, p, LayoutVersion::Fine3.prefix())),
     )
 }
 
@@ -1410,7 +1480,35 @@ fn has_fraction(text: &str) -> bool {
         || has_tex_command(text, &["frac", "dfrac", "tfrac"])
 }
 
+// Sharing a letter's motion changes its crop and local edit pivot, but
+// does not opt a page into newer math or circuit syntax.
+fn has_thin_scripts(text: &str, p: &Parameters) -> bool {
+    (p.latin_thickness < 0. && text.bytes().any(|b| b.is_ascii_alphabetic()))
+        || (p.digit_thickness < 0. && text.bytes().any(|b| b.is_ascii_digit()))
+}
+
+pub(crate) fn join_scripts(text: &str, p: &Parameters, version: LayoutVersion) -> bool {
+    has_thin_scripts(text, p)
+        && !(p.fine_edit
+            && p.fine_edits
+                .as_ref()
+                .is_some_and(|e| e.key == original_key(text, p, version.prefix())))
+}
+
 fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
+    let original = original_key(text, p, version);
+    if !has_thin_scripts(text, p)
+        || (p.fine_edit && p.fine_edits.as_ref().is_some_and(|e| e.key == original))
+    {
+        return original;
+    }
+    let mut hash = Sha256::new();
+    hash.update(b"script-motion-1");
+    hash.update(original.as_bytes());
+    format!("{:x}", hash.finalize())
+}
+
+fn original_key(text: &str, p: &Parameters, version: &[u8]) -> String {
     let mut hash = Sha256::new();
     hash.update(version);
     hash.update(text.as_bytes());
@@ -1491,6 +1589,36 @@ fn layout_key(text: &str, p: &Parameters, version: &[u8]) -> String {
 #[cfg(test)]
 mod layout_version_tests {
     use super::*;
+
+    #[test]
+    fn thin_script_motion_replays_the_original_edit_pivot() {
+        let mut p = Parameters {
+            fine_edit: true,
+            digit_thickness: -1.,
+            ..Parameters::default()
+        };
+        let source = "198 中文 √x";
+        let edition = LayoutVersion::for_document(source, &p);
+        let original = original_key(source, &p, edition.prefix());
+        let new_key = document_key(source, &p);
+        assert_ne!(new_key, original);
+        for (key, shared) in [(new_key, true), (original, false)] {
+            p.fine_edits = Some(Adjustments {
+                key: key.clone(),
+                glyphs: vec![],
+            });
+            assert_eq!(document_key(source, &p), key);
+            assert!(LayoutVersion::for_document(source, &p) == edition);
+            assert_eq!(join_scripts(source, &p, edition), shared);
+        }
+        p.fine_edits = None;
+        let plain = "中文 √x";
+        let plain_edition = LayoutVersion::for_document(plain, &p);
+        assert_eq!(
+            document_key(plain, &p),
+            original_key(plain, &p, plain_edition.prefix())
+        );
+    }
 
     #[test]
     fn prescript_selects_fine30_and_keeps_old_drafts() {
@@ -3932,11 +4060,13 @@ mod layout_version_tests {
 }
 
 pub(crate) struct Tile {
+    pub native: Option<Box<crate::render::glyph::NativeInk>>,
     pub is_grid_table: bool,
     pub is_text: bool,
     pub is_native_diagram: bool,
     pub illustration: Option<u32>,
     pub id: u32,
+    pub node_count: u32,
     pub x: i32,
     pub y: i32,
     pub baseline: i32,
@@ -4103,6 +4233,7 @@ pub(crate) fn paint(
     tile: Tile,
     p: &Parameters,
     edit: Option<&Adjustment>,
+    for_plotter: bool,
     cancel: &Cancellation,
 ) -> Result<()> {
     let (base_thickness, base_softness, base_fill, base_opacity) =
@@ -4151,11 +4282,21 @@ pub(crate) fn paint(
                 (f64::from(opacity) * ramp.multiplier(position)).round() as u32
             });
             for sample in row {
-                let alpha = (u32::from(sample[0]) * base_alpha + 12_750) / 25_500;
+                let alpha = u32::from(ink_effects::scaled_alpha(sample[0], base_alpha));
                 sample[0] = ((alpha * local + 50) / 100) as u8;
             }
         }
     }
+    let boost = if for_plotter && edit.is_some() {
+        let strongest = ramp.map_or(opacity, |r| {
+            let peak = r.0[0][1].max(r.0[1][1]);
+            (opacity * u32::from(peak) + 50) / 100
+        });
+        crate::render::plotter::lift(base_alpha, base_thickness, thickness, strongest)
+    } else {
+        None
+    };
+    let coverage = |alpha| boost.as_ref().map_or(alpha, |lift| lift(alpha));
     if projected.is_none() && scale == 1. && angle == 0. {
         let width = paper.width() as usize;
         for (dx, dy, row) in crate::render::clipped_rows(&mask, paper.dimensions(), x, y) {
@@ -4166,7 +4307,7 @@ pub(crate) fn paint(
                 if alpha != 0 {
                     ink_effects::blend_ink(
                         Rgba::from_slice_mut(pixel),
-                        Rgba([color[0], color[1], color[2], alpha]),
+                        Rgba([color[0], color[1], color[2], coverage(alpha)]),
                     );
                 }
             }
@@ -4198,7 +4339,7 @@ pub(crate) fn paint(
             if alpha != 0 {
                 ink_effects::blend_ink(
                     &mut paper[(x, y)],
-                    Rgba([color[0], color[1], color[2], alpha]),
+                    Rgba([color[0], color[1], color[2], coverage(alpha)]),
                 );
             }
         }
@@ -4214,7 +4355,9 @@ mod tests {
     fn fine_paint_samples_pixel_centers_and_zero_edges_in_tinted_ramp_space() {
         use super::*;
         let tile = || Tile {
+            native: None,
             id: 1,
+            node_count: 1,
             x: 4,
             y: 4,
             baseline: 6,
@@ -4233,7 +4376,15 @@ mod tests {
             fill: [41, 106, 201, 255],
             ..Parameters::default()
         };
-        paint(&mut paper, tile(), &p, None, &Cancellation::default()).unwrap();
+        paint(
+            &mut paper,
+            tile(),
+            &p,
+            None,
+            false,
+            &Cancellation::default(),
+        )
+        .unwrap();
         for (x, y, alpha) in [(4, 4, 255), (5, 4, 127), (4, 5, 10), (5, 5, 200)] {
             assert_eq!(paper[(x, y)].0, [41, 106, 201, alpha]);
         }
@@ -4258,6 +4409,7 @@ mod tests {
             tile(),
             &p,
             Some(&edit),
+            false,
             &Cancellation::default(),
         )
         .unwrap();

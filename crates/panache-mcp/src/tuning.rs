@@ -21,8 +21,10 @@ pub fn apply(state: &State, mut input: Tune) -> Result<CallToolResult> {
             .unwrap_or_default();
         ensure!(
             path.is_absolute()
-                && (extension.eq_ignore_ascii_case("ttf") || extension.eq_ignore_ascii_case("otf")),
-            "Supply an absolute TTF or OTF path"
+                && (extension.eq_ignore_ascii_case("ttf")
+                    || extension.eq_ignore_ascii_case("otf")
+                    || extension.eq_ignore_ascii_case("svg")),
+            "Supply an absolute TTF, OTF, or single-line SVG font path"
         );
         ensure!(
             !input.changes.contains_key("font"),
@@ -37,7 +39,7 @@ pub fn apply(state: &State, mut input: Tune) -> Result<CallToolResult> {
         let mut bytes = Vec::new();
         file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
         ensure!(bytes.len() <= limit, "Font exceeds size limit");
-        handwriting_core::FontBook::load(&bytes)?;
+        handwriting_core::FontBook::load_primary(&bytes)?;
         let handle = format!(
             "upload:{}:{}",
             draft.revision + 1,

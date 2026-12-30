@@ -12,7 +12,10 @@ mod gesture;
 mod han;
 mod lettering;
 use gesture::PenGesture;
+mod native;
+pub(crate) use native::{Dot, NativeInk};
 mod pen;
+pub(crate) use pen::greek::same_shape as greek_homoglyph;
 mod pressure;
 mod radical;
 mod source;
@@ -23,6 +26,7 @@ pub(super) fn is_circled(c: char) -> bool {
 
 #[derive(Clone)]
 pub(super) struct Glyph {
+    pub(crate) native: Option<Box<NativeInk>>,
     pub mask: GrayImage,
     pub advance: f32,
     pub left: i32,
@@ -38,6 +42,7 @@ impl Glyph {
     }
     pub fn empty(advance: f32) -> Self {
         Self {
+            native: None,
             mask: GrayImage::new(1, 1),
             advance,
             left: 0,
@@ -52,6 +57,27 @@ impl Glyph {
         } else {
             (size * 0.25).round().max(1.)
         };
+        self
+    }
+    pub(super) fn keep_single_line_bearings(mut self, size: f32) -> Self {
+        if !self.ink {
+            self.left = 0;
+            if !self.advance.is_finite() || self.advance <= 0. {
+                self.advance = (size * 0.25).round().max(1.);
+            }
+            return self;
+        }
+        if self.left < 0 {
+            let shift = (-self.left) as f32;
+            self.left = 0;
+            self.advance += shift;
+        }
+        let min_gap = (size * 0.05).round().max(1.);
+        if !self.advance.is_finite() {
+            self.advance = self.right() as f32 + min_gap;
+        } else {
+            self.advance = self.advance.max(self.right() as f32 + min_gap);
+        }
         self
     }
     pub(super) fn step(&self, unit: &[Node], p: &Parameters, extra: f32, compound: bool) -> f32 {
@@ -98,6 +124,8 @@ impl Glyph {
 
     pub(super) fn resize_mask(&mut self, width: u32, height: u32, legacy: bool) {
         if legacy {
+            // Legacy pixel binning is not an affine transform.
+            self.native = None;
             let mut resized = GrayImage::new(width, height);
             for (x, y, p) in self.mask.enumerate_pixels() {
                 let xx = x * width / self.mask.width();
@@ -106,6 +134,9 @@ impl Glyph {
             }
             self.mask = resized;
         } else {
+            if let Some(layer) = &mut self.native {
+                layer.resize(self.mask.dimensions(), width, height);
+            }
             self.mask = stroke::resize_coverage(&self.mask, width, height);
         }
     }
@@ -122,6 +153,9 @@ pub(super) struct Glyphs<'a> {
     han_thickness: f64,
     latin_thickness: f64,
     digit_thickness: f64,
+    // Lowest script offset (tenths of a pixel) requested by the current
+    // layout unit, including cached characters and labels in diagrams.
+    pub(super) thinnest_script: i8,
     root_widths: [std::cell::OnceCell<f32>; 2],
     cache: HashMap<(char, u32, Option<PenGesture>, i8), Glyph>,
     unit_index: u64,
@@ -156,6 +190,7 @@ pub(super) struct Glyphs<'a> {
     pub(super) eval_syntax: crate::text::EvalSyntax,
     pub(super) binom_syntax: crate::text::BinomSyntax,
     pub(super) cancel_syntax: crate::text::CancelSyntax,
+    pub(super) allow_ligatures: bool,
 }
 type Path = (Vec<(i32, i32)>, i32);
 pub(super) type PositionedGlyph = (Glyph, i32, i32);
@@ -173,6 +208,7 @@ impl<'a> Glyphs<'a> {
             han_thickness: 0.,
             latin_thickness: 0.,
             digit_thickness: 0.,
+            thinnest_script: 0,
             root_widths: Default::default(),
             cache: HashMap::new(),
             unit_index: 0,
@@ -180,7 +216,7 @@ impl<'a> Glyphs<'a> {
             box_index: 0,
             delimiter_index: 0,
             cache_bytes: 0,
-            pen: pen::MathPen::sample(book.primary()),
+            pen: pen::MathPen::sample_book(book),
             math_writing_style: crate::MathWritingStyle::Neat,
             hand_drawn_tables: false,
             layout_version: crate::fine_edit::LayoutVersion::CURRENT,
@@ -205,8 +241,17 @@ impl<'a> Glyphs<'a> {
             eval_syntax: crate::text::EvalSyntax::General,
             binom_syntax: crate::text::BinomSyntax::General,
             cancel_syntax: crate::text::CancelSyntax::General,
+            allow_ligatures: book.is_single_line(),
         }
     }
+    pub(super) fn record_native(&mut self, enabled: bool) {
+        if self.pen.record_paths != enabled {
+            self.cache.clear();
+            self.cache_bytes = 0;
+            self.pen.record_paths = enabled;
+        }
+    }
+
     pub(super) fn legacy_mask(&self) -> bool {
         self.pen.legacy_mask
     }
@@ -244,6 +289,11 @@ impl<'a> Glyphs<'a> {
             ((p.perturb_theta_sigma / 0.05 + (p.perturb_x_sigma + p.perturb_y_sigma) / 6.) / 2.)
                 .clamp(0., 1.);
         glyphs.pen.seed = p.seed;
+        glyphs.allow_ligatures = book.is_single_line()
+            && !p.fine_edit
+            && !p.monospaced
+            && !p.grid_layout
+            && p.paper_pattern != Some(crate::PaperPattern::Grid);
         Ok(glyphs)
     }
     pub fn glyph(&mut self, c: char, size: f32) -> Result<Glyph> {
@@ -251,7 +301,8 @@ impl<'a> Glyphs<'a> {
             return Ok(Glyph::empty(size));
         }
         let (size, uses_latin) = self.glyph_size(c, size);
-        self.glyph_at_size(c, size, uses_latin, self.stroke_offset(c))
+        let offset = self.stroke_offset(c);
+        self.glyph_at_size(c, size, uses_latin, offset)
     }
     fn glyph_size(&self, c: char, size: f32) -> (f32, bool) {
         let uses_latin = c.is_ascii_alphabetic() || (self.latin_digits && c.is_ascii_digit());
@@ -263,7 +314,7 @@ impl<'a> Glyphs<'a> {
         (size.clamp(1., 2048.).round(), uses_latin)
     }
     // Classify the original character, not the font that supplied its outline.
-    fn stroke_offset(&self, c: char) -> i8 {
+    fn stroke_offset(&mut self, c: char) -> i8 {
         let offset = if c.is_ascii_alphabetic() {
             self.latin_thickness
         } else if c.is_ascii_digit() {
@@ -273,7 +324,12 @@ impl<'a> Glyphs<'a> {
         } else {
             return 0;
         };
-        (offset * 10.).round() as i8
+        self.record_stroke_offset(offset)
+    }
+    fn record_stroke_offset(&mut self, offset: f64) -> i8 {
+        let offset = (offset * 10.).round() as i8;
+        self.thinnest_script = self.thinnest_script.min(offset);
+        offset
     }
     fn glyph_at_size(&mut self, c: char, size: f32, uses_latin: bool, offset: i8) -> Result<Glyph> {
         let gesture = self.character_gesture(c);
@@ -281,15 +337,16 @@ impl<'a> Glyphs<'a> {
         if let Some(g) = self.cache.get(&key) {
             return Ok(g.clone());
         }
-        let mut glyph = self.draw_character(c, size, uses_latin, gesture)?;
-        if offset != 0 {
+        let mut glyph = self.draw_character(c, size, uses_latin, gesture, offset)?;
+        if offset != 0 && !self.book.uses_single_line(c) {
             glyph = Self::adjust_strokes(glyph, offset)?;
         }
-        if self.cache.len() >= 1024 || self.cache_bytes + glyph.mask.len() > 8 * 1024 * 1024 {
+        let bytes = glyph.mask.len() + glyph.native.as_ref().map_or(0, |n| n.memory());
+        if self.cache.len() >= 1024 || self.cache_bytes + bytes > 8 * 1024 * 1024 {
             self.cache.clear();
             self.cache_bytes = 0;
         }
-        self.cache_bytes += glyph.mask.len();
+        self.cache_bytes += bytes;
         self.cache.insert(key, glyph.clone());
         Ok(glyph)
     }
@@ -305,6 +362,8 @@ impl<'a> Glyphs<'a> {
         Self::check_size(w + 2 * pad, h + 2 * pad)?;
         let mut mask = GrayImage::new(w + 2 * pad, h + 2 * pad);
         image::imageops::replace(&mut mask, &glyph.mask, pad.into(), pad.into());
+        // Erosion can remove a whole stroke. Use the final shaped raster.
+        glyph.native = None;
         glyph.left -= pad as i32;
         glyph.top -= pad as i32;
         glyph.mask = crate::ink_effects::shape(mask, offset, 0., &crate::Cancellation::default())?;
@@ -332,6 +391,9 @@ impl<'a> Glyphs<'a> {
             bounds.3 - bounds.1,
         )
         .to_image();
+        if let Some(layer) = &mut g.native {
+            layer.crop(bounds.0, bounds.1, g.mask.width(), g.mask.height());
+        }
         g.left += bounds.0 as i32;
         g.top += bounds.1 as i32;
         g
@@ -357,6 +419,30 @@ impl<'a> Glyphs<'a> {
         paths: Vec<Path>,
         legacy: bool,
     ) -> Result<Glyph> {
+        Self::compose_ink(advance, children, paths, legacy, false)
+    }
+
+    pub(super) fn compose_recorded_paths(
+        advance: f32,
+        children: Vec<PositionedGlyph>,
+        paths: Vec<Path>,
+        legacy: bool,
+        record_paths: bool,
+    ) -> Result<Glyph> {
+        Self::compose_ink(advance, children, paths, legacy, record_paths)
+    }
+
+    pub(super) fn record_native_paths(&self) -> bool {
+        self.pen.record_paths
+    }
+
+    fn compose_ink(
+        advance: f32,
+        children: Vec<PositionedGlyph>,
+        paths: Vec<Path>,
+        legacy: bool,
+        record_paths: bool,
+    ) -> Result<Glyph> {
         let mut bounds: Option<(i32, i32, i32, i32)> = None;
         let mut include = |b: (i32, i32, i32, i32)| {
             bounds = Some(match bounds {
@@ -364,7 +450,9 @@ impl<'a> Glyphs<'a> {
                 Some(a) => (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)),
             });
         };
+        let mut record = record_paths && !paths.is_empty();
         for (g, x, y) in &children {
+            record |= g.native.is_some();
             if g.ink {
                 include((g.left + x, g.top + y, g.right() + x, g.bottom() + y));
             }
@@ -380,10 +468,18 @@ impl<'a> Glyphs<'a> {
         };
         Self::check_size((right - left) as u32, (bottom - top) as u32)?;
         let mut mask = GrayImage::new((right - left) as u32, (bottom - top) as u32);
+        let mut native = native::Recorder::new(!legacy && record);
         for (g, x, y) in children {
-            paste_mask(&mut mask, &g.mask, g.left + x - left, g.top + y - top);
+            let (dx, dy) = (g.left + x - left, g.top + y - top);
+            paste_mask(&mut mask, &g.mask, dx, dy);
+            native.child(mask.dimensions(), g, dx, dy);
         }
         for (points, thickness) in paths {
+            native.line(
+                points
+                    .iter()
+                    .map(|&(x, y)| ((x - left) as f32, (y - top) as f32)),
+            );
             for pair in points.windows(2) {
                 let a = (pair[0].0 - left, pair[0].1 - top);
                 let b = (pair[1].0 - left, pair[1].1 - top);
@@ -395,6 +491,7 @@ impl<'a> Glyphs<'a> {
             }
         }
         Ok(Self::trim(Glyph {
+            native: native.finish_with_mask(&mask),
             mask,
             advance: advance.max(right as f32),
             left,
@@ -494,15 +591,24 @@ impl<'a> Glyphs<'a> {
         let mut glyph = if let Node::Char(c) = node
             && self.han_thickness != 0.
             && han::is_han_letter(*c)
+            && !self.book.uses_single_line(*c)
         {
-            offset = (self.han_thickness * 10.).round() as i8;
+            // Shape the mask after line fitting, but account for faint strokes
+            // on the page that receives this unit, including cached glyphs.
+            offset = self.record_stroke_offset(self.han_thickness);
             let (pixels, latin) = self.glyph_size(*c, size);
             self.glyph_at_size(*c, pixels, latin, 0)?
         } else {
             self.node(node, size)?
         };
-        if matches!(node, Node::Char(_)) && !super::units::keeps_grid_cell(nodes) {
-            glyph = glyph.compact(size);
+        if let Node::Char(c) = node
+            && !super::units::keeps_grid_cell(nodes)
+        {
+            glyph = if self.book.uses_single_line(*c) {
+                glyph.keep_single_line_bearings(size)
+            } else {
+                glyph.compact(size)
+            };
         }
         Ok((glyph, offset))
     }
@@ -974,11 +1080,12 @@ impl<'a> Glyphs<'a> {
                         }
                     }
                 }
-                Self::compose_paths(
+                Self::compose_ink(
                     body.advance + shift as f32,
                     vec![(body, shift, 0)],
                     paths,
                     self.pen.legacy_mask,
+                    self.pen.record_paths,
                 )
             }
             _ => Ok(Glyph::empty(0.)),

@@ -76,9 +76,16 @@ impl LatinFont {
 }
 
 #[derive(Clone)]
+pub enum PrimaryFont {
+    Outline(Arc<Font>),
+    SingleLine(Arc<crate::svg_font::SingleLineSvgFont>),
+}
+
+#[derive(Clone)]
 pub struct FontBook {
     fonts: Vec<Arc<Font>>,
     coverage: HashMap<char, usize>,
+    single_line: Option<Arc<crate::svg_font::SingleLineSvgFont>>,
 }
 
 // 2026-10-15：部分手写字体把数学符号映射到空白轮廓；cmap 存在不等于实际可写。
@@ -203,16 +210,96 @@ fn rendered_characters(source: &str) -> Vec<char> {
     chars.dedup();
     chars
 }
+fn cached_math_font(
+    slot: &OnceLock<std::result::Result<Arc<Font>, String>>,
+    bytes: &[u8],
+) -> Result<Arc<Font>> {
+    slot.get_or_init(|| FontBook::load(bytes).map_err(|error| error.to_string()))
+        .as_ref()
+        .map(Arc::clone)
+        .map_err(|message| Error::new("invalid_font", message.clone()))
+}
+fn cached_math_script() -> Result<Arc<Font>> {
+    static SCRIPT: OnceLock<std::result::Result<Arc<Font>, String>> = OnceLock::new();
+    cached_math_font(&SCRIPT, include_bytes!("../assets/PanacheMathScript.ttf"))
+}
+fn cached_math_blackboard() -> Result<Arc<Font>> {
+    static MATH: OnceLock<std::result::Result<Arc<Font>, String>> = OnceLock::new();
+    cached_math_font(
+        &MATH,
+        include_bytes!("../assets/HandwritingMathSymbols.ttf"),
+    )
+}
+fn cached_math_fraktur() -> Result<Arc<Font>> {
+    static FRAKTUR: OnceLock<std::result::Result<Arc<Font>, String>> = OnceLock::new();
+    cached_math_font(&FRAKTUR, include_bytes!("../assets/PanacheMathFraktur.ttf"))
+}
 impl FontBook {
     pub fn new(primary: &[u8], fallbacks: &[Vec<u8>]) -> Result<Self> {
-        let mut fonts = vec![Self::load(primary)?];
+        let primary = Self::load_primary(primary)?;
+        let mut fonts = Vec::with_capacity(fallbacks.len() + 1);
+        let single_line = match primary {
+            PrimaryFont::Outline(font) => {
+                fonts.push(font);
+                None
+            }
+            PrimaryFont::SingleLine(svg) => {
+                // Keep `self.fonts[0]` deterministically on Handlee for metrics, MathPen
+                // chevrons/root fallbacks, and uncovered math symbols regardless of whether
+                // a CJK `--fallback-font` is attached.
+                fonts.push(Arc::new(LatinFont::Handlee.load()?.clone()));
+                Some(svg)
+            }
+        };
         for bytes in fallbacks {
             fonts.push(Self::load(bytes)?);
         }
         Ok(Self {
             fonts,
             coverage: HashMap::new(),
+            single_line,
         })
+    }
+    /// Load primary and user fallback fonts in priority order, then append
+    /// embedded OFL math-alphabet subsets only for characters still uncovered.
+    pub fn new_with_math_fallbacks(
+        primary: &[u8],
+        fallbacks: &[Vec<u8>],
+        text: &str,
+    ) -> Result<Self> {
+        let mut book = Self::new(primary, fallbacks)?;
+        let needed = rendered_characters(text);
+        let uncovered = |c: char, book: &Self| {
+            !book.uses_single_line(c) && !book.fonts.iter().any(|f| visible_glyph(f, c))
+        };
+        if needed
+            .iter()
+            .any(|&c| CALLIGRAPHIC_CAPITALS.contains(c) && uncovered(c, &book))
+        {
+            book.fonts.push(cached_math_script()?);
+        }
+        if needed.iter().any(|&c| {
+            (BLACKBOARD_CAPITALS.contains(c) || ('\u{1d538}'..='\u{1d551}').contains(&c))
+                && uncovered(c, &book)
+        }) {
+            book.fonts.push(cached_math_blackboard()?);
+        }
+        if needed
+            .iter()
+            .any(|&c| FRAKTUR_LETTERS.contains(c) && uncovered(c, &book))
+        {
+            book.fonts.push(cached_math_fraktur()?);
+        }
+        Ok(book)
+    }
+    pub fn load_primary(bytes: &[u8]) -> Result<PrimaryFont> {
+        if crate::svg_font::SingleLineSvgFont::looks_like_svg_font(bytes) {
+            Ok(PrimaryFont::SingleLine(
+                crate::svg_font::SingleLineSvgFont::parse(bytes)?,
+            ))
+        } else {
+            Ok(PrimaryFont::Outline(Self::load(bytes)?))
+        }
     }
     pub fn load(bytes: &[u8]) -> Result<Arc<Font>> {
         let face = ttf_parser::Face::parse(bytes, 0)
@@ -231,10 +318,18 @@ impl FontBook {
         text: &str,
         load: impl FnMut(&str) -> Result<Option<Arc<Font>>>,
     ) -> Result<Self> {
-        Self::with_blackboard_mode(primary, text, true, load)
+        Self::with_blackboard_mode(PrimaryFont::Outline(primary), text, true, load)
     }
     pub fn with_request_fallbacks(
         primary: Arc<Font>,
+        text: &str,
+        params: &crate::Parameters,
+        load: impl FnMut(&str) -> Result<Option<Arc<Font>>>,
+    ) -> Result<Self> {
+        Self::with_primary_request_fallbacks(PrimaryFont::Outline(primary), text, params, load)
+    }
+    pub fn with_primary_request_fallbacks(
+        primary: PrimaryFont,
         text: &str,
         params: &crate::Parameters,
         load: impl FnMut(&str) -> Result<Option<Arc<Font>>>,
@@ -247,15 +342,28 @@ impl FontBook {
         )
     }
     fn with_blackboard_mode(
-        primary: Arc<Font>,
+        primary: PrimaryFont,
         text: &str,
         bmp_blackboard: bool,
         mut load: impl FnMut(&str) -> Result<Option<Arc<Font>>>,
     ) -> Result<Self> {
+        let (primary, single_line) = match primary {
+            PrimaryFont::Outline(font) => (font, None),
+            PrimaryFont::SingleLine(svg) => {
+                (Arc::new(LatinFont::Handlee.load()?.clone()), Some(svg))
+            }
+        };
         let mut missing = rendered_characters(text);
         let mut coverage = HashMap::new();
         missing.retain(|c| {
-            if visible_glyph(&primary, *c) {
+            if single_line.as_ref().is_some_and(|svg| {
+                svg.glyph(*c).is_some()
+                    || svg.synthesize_glyph(*c).is_some()
+                    || crate::render::glyph::greek_homoglyph(*c)
+                        .is_some_and(|alias| svg.glyph(alias).is_some())
+            }) {
+                false
+            } else if visible_glyph(&primary, *c) {
                 coverage.insert(*c, 0);
                 false
             } else {
@@ -265,15 +373,7 @@ impl FontBook {
         let mut fallbacks = Vec::new();
         if missing.iter().any(|c| CALLIGRAPHIC_CAPITALS.contains(*c)) {
             // 2026-10-22：随包字库只覆盖八个花体字母；内部 OFL 子集补全而不依赖系统字体。
-            static SCRIPT: OnceLock<std::result::Result<Arc<Font>, String>> = OnceLock::new();
-            let font = SCRIPT
-                .get_or_init(|| {
-                    Self::load(include_bytes!("../assets/PanacheMathScript.ttf"))
-                        .map_err(|error| error.to_string())
-                })
-                .as_ref()
-                .map(Arc::clone)
-                .map_err(|message| Error::new("invalid_font", message.clone()))?;
+            let font = cached_math_script()?;
             missing.retain(|c| {
                 if CALLIGRAPHIC_CAPITALS.contains(*c) && visible_glyph(&font, *c) {
                     coverage.insert(*c, fallbacks.len() + 1);
@@ -295,15 +395,7 @@ impl FontBook {
             // 2026-10-15：7 个 BMP 字母样符号（ℂℍℕℙℚℝℤ）与 19 个增补区黑板大写
             // （U+1D538–U+1D550，跳过 6 个未分配空洞）共 26 个均由内部 AMS 子集补字，
             // 避免绕过子集冷加载多个大字体；< Fine29 旧精调稿保留原有回退行为。
-            static MATH: OnceLock<std::result::Result<Arc<Font>, String>> = OnceLock::new();
-            let font = MATH
-                .get_or_init(|| {
-                    Self::load(include_bytes!("../assets/HandwritingMathSymbols.ttf"))
-                        .map_err(|error| error.to_string())
-                })
-                .as_ref()
-                .map(Arc::clone)
-                .map_err(|message| Error::new("invalid_font", message.clone()))?;
+            let font = cached_math_blackboard()?;
             missing.retain(|c| {
                 if is_blackboard(*c) && visible_glyph(&font, *c) {
                     coverage.insert(*c, fallbacks.len() + 1);
@@ -316,15 +408,7 @@ impl FontBook {
         }
         if missing.iter().any(|c| FRAKTUR_LETTERS.contains(*c)) {
             // 2026-12-23：随包字库缺少绝大多数哥特体字母；内部 OFL 子集补全大小写而不冷加载大字体。
-            static FRAKTUR: OnceLock<std::result::Result<Arc<Font>, String>> = OnceLock::new();
-            let font = FRAKTUR
-                .get_or_init(|| {
-                    Self::load(include_bytes!("../assets/PanacheMathFraktur.ttf"))
-                        .map_err(|error| error.to_string())
-                })
-                .as_ref()
-                .map(Arc::clone)
-                .map_err(|message| Error::new("invalid_font", message.clone()))?;
+            let font = cached_math_fraktur()?;
             missing.retain(|c| {
                 if FRAKTUR_LETTERS.contains(*c) && visible_glyph(&font, *c) {
                     coverage.insert(*c, fallbacks.len() + 1);
@@ -353,6 +437,7 @@ impl FontBook {
         }
         let mut book = Self::from_fonts(primary, fallbacks);
         book.coverage = coverage;
+        book.single_line = single_line;
         Ok(book)
     }
     pub fn from_fonts(primary: Arc<Font>, fallbacks: Vec<Arc<Font>>) -> Self {
@@ -361,7 +446,45 @@ impl FontBook {
         Self {
             fonts,
             coverage: HashMap::new(),
+            single_line: None,
         }
+    }
+    pub(crate) fn single_line_glyph(&self, c: char) -> Option<&crate::svg_font::SvgGlyph> {
+        self.single_line.as_ref()?.glyph(c)
+    }
+    pub(crate) fn single_line_or_synthetic(
+        &self,
+        c: char,
+    ) -> Option<std::borrow::Cow<'_, crate::svg_font::SvgGlyph>> {
+        let font = self.single_line.as_ref()?;
+        if let Some(g) = font.glyph(c) {
+            Some(std::borrow::Cow::Borrowed(g))
+        } else if let Some(g) = font.synthesize_glyph(c) {
+            Some(std::borrow::Cow::Owned(g))
+        } else {
+            crate::render::glyph::greek_homoglyph(c)
+                .and_then(|alias| font.glyph(alias).map(std::borrow::Cow::Borrowed))
+        }
+    }
+    pub(crate) fn single_line_font(&self) -> Option<&crate::svg_font::SingleLineSvgFont> {
+        self.single_line.as_deref()
+    }
+    pub(crate) fn is_single_line(&self) -> bool {
+        self.single_line.is_some()
+    }
+    pub(crate) fn has_single_line(&self, c: char) -> bool {
+        self.single_line_glyph(c).is_some()
+    }
+    pub(crate) fn uses_single_line(&self, c: char) -> bool {
+        self.has_single_line(c)
+            || (c == '℃' && self.has_single_line('C'))
+            || (c == '℉' && self.has_single_line('F'))
+            || self
+                .single_line
+                .as_ref()
+                .is_some_and(|f| f.synthesize_glyph(c).is_some())
+            || crate::render::glyph::greek_homoglyph(c)
+                .is_some_and(|alias| self.has_single_line(alias))
     }
     pub(crate) fn for_char(&self, c: char) -> &Font {
         if let Some(index) = self.coverage.get(&c) {

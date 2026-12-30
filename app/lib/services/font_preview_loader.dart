@@ -15,9 +15,19 @@ const latinFontAssetFiles = {
   'shadows_into_light': 'ShadowsIntoLight.ttf',
 };
 
-final _extension = RegExp(r'\.(ttf|otf|ttc|woff2?)$', caseSensitive: false);
+final _extension = RegExp(
+  r'\.(ttf|otf|ttc|woff2?|svg)$',
+  caseSensitive: false,
+);
 String formatFontDisplayName(String filename) =>
     filename.replaceFirst(_extension, '');
+
+bool isSingleLineSvgFont({String? fontName, Upload? fontFile}) {
+  if (fontFile != null) {
+    return fontFile.name.toLowerCase().endsWith('.svg');
+  }
+  return fontName != null && fontName.toLowerCase().endsWith('.svg');
+}
 
 typedef PreviewFontRegistrar = Future<void> Function(
   String family,
@@ -61,6 +71,9 @@ class FontPreviewLoader {
   }
 
   String? _primaryKey(String? name, Upload? upload) {
+    if (isSingleLineSvgFont(fontName: name, fontFile: upload)) {
+      return null;
+    }
     if (upload != null) {
       return 'PanachePreview-Upload-${upload.contentHash}';
     }

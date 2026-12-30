@@ -27,6 +27,7 @@ impl MathPen {
             (0.48, -0.27)
         };
         Self {
+            record_paths: false,
             width,
             axis: axis.clamp(-0.4, -0.16),
             height,
@@ -50,6 +51,109 @@ impl MathPen {
             freehand_turns: true,
         }
     }
+
+    pub(crate) fn sample_book(book: &crate::FontBook) -> Self {
+        let mut pen = Self::sample(book.primary());
+        let Some(svg) = book.single_line_font() else {
+            return pen;
+        };
+        if let Some((min_y, max_y)) = svg_y_bounds(svg, 'x') {
+            let h = max_y - min_y;
+            if h > 0.05 {
+                pen.height = h.clamp(0.30, 0.70);
+                pen.axis = (0.5 * (min_y + max_y)).clamp(-0.40, -0.16);
+            }
+        }
+        let mut lower_heights: Vec<f32> = ['n', 'u', 'o', 'c', 'x']
+            .into_iter()
+            .filter_map(|c| svg_y_bounds(svg, c).map(|(lo, hi)| hi - lo))
+            .filter(|h| *h > 0.05)
+            .collect();
+        if !lower_heights.is_empty() {
+            lower_heights.sort_by(f32::total_cmp);
+            pen.lower = lower_heights[lower_heights.len() / 2].clamp(0.25, pen.height);
+        }
+        if let Some(cap) = ['H', '1']
+            .into_iter()
+            .filter_map(|c| svg_y_bounds(svg, c).map(|(lo, hi)| hi - lo))
+            .find(|h| *h > 0.05)
+        {
+            pen.cap = cap.clamp(pen.height, 0.90);
+        }
+        if let Some(slant) = svg_slant(svg) {
+            pen.slant = slant;
+        }
+        pen
+    }
+}
+
+fn svg_y_bounds(svg: &crate::svg_font::SingleLineSvgFont, c: char) -> Option<(f32, f32)> {
+    let glyph = svg.glyph(c)?;
+    let (mut min_y, mut max_y) = (f32::INFINITY, f32::NEG_INFINITY);
+    for poly in &glyph.polylines {
+        for &(_, y) in poly {
+            if y.is_finite() {
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    (min_y.is_finite() && max_y.is_finite()).then_some((min_y, max_y))
+}
+
+fn svg_slant(svg: &crate::svg_font::SingleLineSvgFont) -> Option<f32> {
+    for c in ['1', 'I', 'l'] {
+        let Some(glyph) = svg.glyph(c) else {
+            continue;
+        };
+        let Some((min_y, max_y)) = svg_y_bounds(svg, c) else {
+            continue;
+        };
+        let h = max_y - min_y;
+        if h <= 0.1 {
+            continue;
+        }
+        let y_lo = min_y + h / 3.0;
+        let y_hi = min_y + h * 2.0 / 3.0;
+        let mut weighted_dx = 0.0_f32;
+        let mut weighted_dy = 0.0_f32;
+        for poly in &glyph.polylines {
+            for pair in poly.windows(2) {
+                let (mut ax, mut ay) = pair[0];
+                let (mut bx, mut by) = pair[1];
+                if !(ax.is_finite() && ay.is_finite() && bx.is_finite() && by.is_finite()) {
+                    continue;
+                }
+                if ay > by {
+                    std::mem::swap(&mut ax, &mut bx);
+                    std::mem::swap(&mut ay, &mut by);
+                }
+                let dy = by - ay;
+                if dy < 1e-4 {
+                    continue;
+                }
+                let s_lo = ay.max(y_lo);
+                let s_hi = by.min(y_hi);
+                if s_hi <= s_lo {
+                    continue;
+                }
+                let t0 = (s_lo - ay) / dy;
+                let t1 = (s_hi - ay) / dy;
+                let x0 = ax + (bx - ax) * t0;
+                let x1 = ax + (bx - ax) * t1;
+                let span_y = s_hi - s_lo;
+                // Only count stem-like near-vertical segments (skip diagonal flags/serifs).
+                if ((x0 - x1) / span_y).abs() <= 0.45 {
+                    weighted_dx += x0 - x1;
+                    weighted_dy += span_y;
+                }
+            }
+        }
+        if weighted_dy > 0.05 {
+            return Some((weighted_dx / weighted_dy).clamp(-0.22, 0.22));
+        }
+    }
+    None
 }
 
 // 手写字体的 x 常高于其它小写字母；取多个小写字母的中位高度。
@@ -125,6 +229,7 @@ fn sample_chevron(font: &Font, c: char) -> Option<GrayImage> {
         return None;
     }
     let g = Glyphs::trim(Glyph {
+        native: None,
         mask: GrayImage::from_raw(m.width as u32, m.height as u32, data)?,
         advance: m.advance_width,
         left: 0,

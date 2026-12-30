@@ -18,6 +18,7 @@ UI 采用新艺术运动风格的 Material Design 3 主题，浅色使用暖白�
 - 拍照作业本、数理推导作业、英文作文手稿和方格工整笔记四种可撤销的场景预设，自定义预设保存/加载、JSON 导入/导出、设备草稿自动保存。
 - 「纸张 → 页面排版 → 排版预设」可切换标准排版与作业笔记；作业笔记增加正文留白和条目续行缩进，长公式优先在关系符处换行，保留原文、字体、背景及横线对齐。选择随草稿和参数预设保存，旧草稿默认使用标准排版。
 - 预览支持缩放和翻页。开启「即时预览」后，修改文字或排版参数会自动刷新。开启「预览全部页面」可检查整份稿件，关闭时只预览第一页。可保存单页 PNG，或导出全部页面为 PDF 或图片 ZIP。生成时显示任务进度与队列状态。
+- 支持写字机的引擎会在导出区提供「写字机」入口。可预览笔路并保存一页或多页的 `.wsproj`，也可导出当前页的单线 SVG。使用和联调步骤见[写字机指南](../docs/writerstudio.md)。
 - 使用指南、项目入口、开源许可，以及指向[GitHub Issues](https://github.com/SXP-Simon/Panache/issues)的反馈入口；不依赖邮件服务。账户功能未启用，旧登录/注册路由展示不可用说明。
 
 Web 第一次使用时读取同源旧 Vue `localStorage` 中的草稿与参数，保留原键；新数据写入独立的 `flutter.workspace`。旧版参数 JSON 的 camelCase 字段也可导入。字体与背景文件需重新选择；插图随草稿保存，浏览器存储容量仍有限。
@@ -93,12 +94,12 @@ iOS 真机为 arm64，模拟器支持 arm64/x86_64。在装有 Xcode、CocoaPods
 python3 scripts/build-ios-ipa.py --version "$(cat VERSION)" --build-number 1 --output target/Panache-ios-unsigned.ipa
 ```
 
-阻塞 FFI 调用运行在 Dart background isolate，生成运行在 Rust worker thread；参数、状态和私有目录路径通过 JSON 传递，PNG/PDF/ZIP 从文件读取。字体由本地 `handwriting_assets` package 复用 `assets/font_assets/`，避免重复维护；首次启动将内置字体提取到应用缓存目录，草稿继续保存在 preferences；生成结果是可清理的缓存，需主动保存导出。单次只执行一个生成任务，最多保留 8 个任务结果。热重启会先取消原生任务并清理旧缓存；应用进入 paused 状态请求协作取消，恢复后可重新生成。
+阻塞 FFI 调用运行在 Dart background isolate，生成运行在 Rust worker thread；参数、状态和私有目录路径通过 JSON 传递，PNG、PDF、ZIP 和写字机工程从文件读取。字体由本地 `handwriting_assets` package 复用 `assets/font_assets/`，避免重复维护；首次启动将内置字体提取到应用缓存目录，草稿继续保存在 preferences；生成结果是可清理的缓存，需主动保存导出。单次只执行一个生成任务，最多保留 8 个任务结果。热重启会先取消原生任务并清理旧缓存；应用进入 paused 状态请求协作取消，恢复后可重新生成。
 
 移动端限制：单页最多 12M pixels、20K 字符、20 页、单文件 16MiB、DOCX 解压总量 32MiB；优先使用较小内置字体，缺字时加载 fallback，不长期缓存解析后的字体。预览仍会将全部 PNG 读入 Flutter 内存，大字体和高分辨率在低内存真机上的表现需要进一步验收。
 
 ```bash
-# 实际移动设备：覆盖随包加载、TXT 导入、两页 PNG、PDF/ZIP 和取消
+# 实际移动设备：覆盖随包加载、TXT 导入、两页 PNG、PDF/ZIP、写字机选页导出和取消
 flutter test integration_test/mobile_engine_test.dart -d <设备ID>
 # 原生编辑流程：保留编辑状态、生成两页、手势翻页、全屏返回；截图默认保存在 build/workflow-screenshots
 flutter drive --driver=test_driver/workflow.dart --target=integration_test/editor_workflow_test.dart -d <设备ID>

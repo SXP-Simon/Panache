@@ -44,6 +44,8 @@ pub(crate) use ink::coverage::{clipped_rows, sample_coverage};
 mod line;
 mod optical;
 mod paragraph;
+pub(crate) mod plotter;
+use plotter::Lines;
 mod rhythm;
 pub(crate) mod units;
 use glyph::{Glyph, Glyphs};
@@ -51,9 +53,10 @@ use ink::{blank_paper, normal, paint_math_unit, paste_mask};
 use units::{fixed_cell, keeps_grid_cell, layout_units_with_features};
 // 2026-10-15：先缓存整行，知道最高根式/最低分母后再统一落笔，避免后出现的公式撞进上一行。
 struct LineUnit {
+    thinnest_script: i8,
     han_offset: i8,
     letter: Option<char>,
-    motion: Option<[f64; 3]>,
+    motion: Option<glyph::flow::Gesture>,
     is_grid_table: bool,
     is_text: bool,
     is_native_diagram: bool,
@@ -64,6 +67,7 @@ struct LineUnit {
     dy: i32,
     break_after: homework::BreakPriority,
     id: u32,
+    node_count: u32,
     source: Option<[u32; 2]>,
     fine_parts: Option<fine::Parts>,
 }
@@ -73,7 +77,7 @@ pub(crate) enum PageInk {
 }
 struct Pages<'a, F>
 where
-    F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>,
+    F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>,
 {
     // Transparent pages keep this empty and start each page with a zeroed canvas.
     // Opaque pages cycle across `backgrounds[count % backgrounds.len()]`.
@@ -85,6 +89,11 @@ where
     motion: glyph::flow::MotionMap,
     tiles: Vec<fine_edit::Tile>,
     tile_area: usize,
+    paths: Lines,
+    // Layer placement temporarily paints black. Retain the actual pen opacity.
+    original_ink: &'a Parameters,
+    join_scripts: bool,
+    is_single_line: bool,
     p: &'a Parameters,
     rng: ChaCha8Rng,
     cancel: &'a Cancellation,
@@ -98,13 +107,16 @@ where
     dirty: bool,
     count: usize,
     max_pages: usize,
-    stop_after: usize,
+    pages: std::ops::Range<usize>,
     emit: F,
     stopped: bool,
 }
-impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
+impl<F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>> Pages<'_, F> {
     fn push_tile(&mut self, tile: fine_edit::Tile) -> Result<()> {
-        self.tile_area += tile.mask.len();
+        if self.count < self.pages.start {
+            return Ok(());
+        }
+        self.tile_area += tile.mask.len() + tile.native.as_ref().map_or(0, |n| n.memory());
         if self.tile_area > fine_edit::PAGE_TILE_BUDGET {
             return Err(Error::new("invalid_layout", "当前页的墨迹超过内存预算"));
         }
@@ -115,7 +127,7 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
         if self.p.fine_edit {
             return Ok(());
         }
-        if !glyph::flow::enabled(self.p) && self.cores.is_empty() {
+        if !glyph::flow::enabled(self.p) && !self.join_scripts && self.cores.is_empty() {
             return ink::perturb(
                 &mut self.mask,
                 self.ink_layer.as_mut().unwrap_or(&mut self.canvas),
@@ -132,10 +144,9 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
             self.p,
             &mut self.rng,
             self.cancel,
-            ink::StrokeLayout {
-                cores: (!cores.is_empty()).then_some(&cores),
-                motion: &|center| motion.lookup(center),
-            },
+            ink::StrokeLayout::new((!cores.is_empty()).then_some(&cores), &|center| {
+                motion.lookup(center)
+            }),
         )
     }
 
@@ -151,20 +162,25 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
         self.flush_ink()?;
         let canvas = std::mem::take(&mut self.canvas);
         let (width, height) = canvas.dimensions();
+        // Keep the layout, table clearance, and RNG consumption of earlier
+        // pages, but do not assemble ink, emit a page or spend path budget.
+        let selected = self.count >= self.pages.start;
         let alpha = if self.p.fine_edit {
             self.tile_area = 0;
             Some(PageInk::Fine(std::mem::take(&mut self.tiles)))
         } else {
-            self.ink_layer.as_mut().map(|ink| {
-                let alpha = ink_effects::coverage(ink);
+            self.ink_layer.as_mut().and_then(|ink| {
+                let alpha = selected.then(|| PageInk::Flat(ink_effects::coverage(ink)));
                 ink.as_mut().fill(0);
-                PageInk::Flat(alpha)
+                alpha
             })
         };
-        (self.emit)(self.count, canvas, alpha)?;
+        if selected {
+            (self.emit)(self.count, canvas, alpha, std::mem::take(&mut self.paths))?;
+        }
         self.count += 1;
         self.stopped = end_of_document
-            || self.count >= self.stop_after
+            || self.count >= self.pages.end
             || (self.p.preview && !self.p.full_preview && !self.p.pdf_save);
         if !self.stopped {
             self.canvas = if self.backgrounds.is_empty() {
@@ -189,7 +205,7 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
             rhythm::apply(&mut units, self.p);
         }
         if glyph::flow::enabled(self.p) {
-            glyph::flow::place(&mut units, self.p);
+            glyph::flow::place_with_single_line(&mut units, self.p, self.is_single_line);
         }
         if self.p.optical_spacing != 0 {
             optical::apply(&mut units, self.p, self.canvas.width());
@@ -225,6 +241,11 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
         }
         let line_tile_start = self.tiles.len();
         for mut u in units {
+            if self.count < self.pages.start {
+                u.glyph.native = None;
+            } else {
+                self.paths.thinnest_script = self.paths.thinnest_script.min(u.thinnest_script);
+            }
             let baseline = anchor.round() as i32 + u.dy;
             if self.p.han_thickness != 0.
                 && !u.rigid
@@ -242,15 +263,42 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
                 u.glyph = Glyphs::adjust_strokes(u.glyph, u.han_offset)?;
             }
             let origin = (u.x + u.glyph.left, baseline + u.glyph.top);
+            if self.join_scripts
+                && !u.rigid
+                && u.letter.is_some_and(|c| {
+                    (c.is_ascii_digit() && self.p.digit_thickness < 0.)
+                        || (c.is_ascii_alphabetic() && self.p.latin_thickness < 0.)
+                })
+            {
+                u.motion.get_or_insert_default().shared = Some((
+                    u.id,
+                    (
+                        f64::from(origin.0) + (u.glyph.mask.width() as f64 - 1.) * 0.5,
+                        f64::from(origin.1) + (u.glyph.mask.height() as f64 - 1.) * 0.5,
+                    ),
+                ));
+            }
             if self.fine_layout != fine_edit::LayoutVersion::Fine2 && u.is_grid_table {
                 self.table_edge.resize(self.canvas.width() as usize, 0);
             }
+            let mut single_line_text_params;
+            let unit_params = if self.is_single_line && u.is_text {
+                single_line_text_params = self.p.clone();
+                single_line_text_params.perturb_x_sigma = self
+                    .p
+                    .perturb_x_sigma
+                    .min((self.p.font_size * 0.015).max(0.25));
+                single_line_text_params.perturb_theta_sigma = self.p.perturb_theta_sigma.min(0.018);
+                &single_line_text_params
+            } else {
+                self.p
+            };
             if self.p.fine_edit {
                 for tile in fine::capture(
                     u,
                     origin,
                     anchor.round() as i32,
-                    self.p,
+                    unit_params,
                     self.fine_layout.legacy_mask(),
                     self.cancel,
                 )? {
@@ -275,10 +323,14 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
                     self.push_tile(tile)?;
                 }
             } else if u.rigid {
+                let mut native = u.glyph.native;
                 paint_math_unit(
                     self.ink_layer.as_mut().unwrap_or(&mut self.canvas),
                     &u.glyph.mask,
                     ink::RigidPlacement {
+                        capture: native
+                            .as_deref_mut()
+                            .map(|n| plotter::Capture::Page(n, self.original_ink)),
                         origin,
                         align_to_rulings: u.align_to_rulings,
                         protect_lines: u.is_native_diagram,
@@ -288,10 +340,14 @@ impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
                             &mut []
                         },
                     },
-                    self.p,
+                    unit_params,
                     &mut self.rng,
                     self.cancel,
                 )?;
+                if let Some(ink) = native {
+                    let fill = self.original_ink.fill;
+                    self.paths.append(*ink, [fill[0], fill[1], fill[2]])?;
+                }
             } else {
                 if let Some(motion) = u.motion {
                     self.motion
@@ -377,7 +433,27 @@ pub(crate) fn render_output<F: FnMut(usize, RgbaImage) -> Result<()>>(
     transparent: bool,
     mut emit: F,
 ) -> Result<usize> {
-    if stop_after == 0 {
+    render_with_paths(
+        r,
+        cancel,
+        0..stop_after,
+        photo,
+        transparent,
+        None,
+        |i, paper, _| emit(i, paper),
+    )
+}
+
+pub(crate) fn render_with_paths(
+    r: &RenderRequest,
+    cancel: &Cancellation,
+    pages: std::ops::Range<usize>,
+    photo: Option<(&crate::photo::PaperProjection, &RgbaImage)>,
+    transparent: bool,
+    plotter: Option<crate::writerstudio::Mode>,
+    mut emit: impl FnMut(usize, RgbaImage, Lines) -> Result<()>,
+) -> Result<usize> {
+    if pages.is_empty() {
         return Ok(0);
     }
     let key = r
@@ -388,27 +464,51 @@ pub(crate) fn render_output<F: FnMut(usize, RgbaImage) -> Result<()>>(
         .as_deref()
         .map(|key| fine_edit::overrides(key, &r.params))
         .unwrap_or_default();
-    render_planes(r, cancel, stop_after, transparent, |i, paper, ink| {
-        let image = match ink {
-            Some(PageInk::Flat(ink)) => ink_effects::composite(paper, ink, &r.params, cancel)?,
-            Some(PageInk::Fine(tiles)) => {
-                let mut paper = paper;
-                for tile in tiles {
-                    let adjustment = edits.get(&tile.id).copied();
-                    fine_edit::paint(&mut paper, tile, &r.params, adjustment, cancel)?;
+    render_planes(
+        r,
+        cancel,
+        pages,
+        transparent,
+        plotter == Some(crate::writerstudio::Mode::Hybrid),
+        |i, paper, ink, mut paths| {
+            let image = match ink {
+                Some(PageInk::Flat(ink)) => ink_effects::composite(paper, ink, &r.params, cancel)?,
+                Some(PageInk::Fine(tiles)) => {
+                    let mut paper = paper;
+                    for mut tile in tiles {
+                        let adjustment = edits.get(&tile.id).copied();
+                        if tile.native.is_some()
+                            && paths.split_tile(
+                                &mut tile,
+                                adjustment,
+                                paper.dimensions(),
+                                &r.params,
+                            )?
+                        {
+                            continue;
+                        }
+                        fine_edit::paint(
+                            &mut paper,
+                            tile,
+                            &r.params,
+                            adjustment,
+                            plotter.is_some(),
+                            cancel,
+                        )?;
+                    }
+                    paper
                 }
-                paper
-            }
-            None => paper,
-        };
-        let output = match photo {
-            Some((projection, background)) => {
-                projection.finish_ink(background, &image, &r.params, cancel)?
-            }
-            None => image,
-        };
-        emit(i, output)
-    })
+                None => paper,
+            };
+            let output = match photo {
+                Some((projection, background)) => {
+                    projection.finish_ink(background, &image, &r.params, cancel)?
+                }
+                None => image,
+            };
+            emit(i, output, paths)
+        },
+    )
 }
 
 /// Run the normal pagination pass, discarding each page before compositing or encoding.
@@ -420,22 +520,24 @@ pub(crate) fn render_pages(
     r: &RenderRequest,
     cancel: &Cancellation,
     stop_after: usize,
-    emit: impl FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>,
+    mut emit: impl FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>,
 ) -> Result<usize> {
     render_planes(
         r,
         cancel,
-        stop_after,
+        0..stop_after,
         r.params.transparent_background && !r.params.pdf_save,
-        emit,
+        false,
+        |i, paper, ink, _| emit(i, paper, ink),
     )
 }
 fn render_planes(
     r: &RenderRequest,
     cancel: &Cancellation,
-    stop_after: usize,
+    pages: std::ops::Range<usize>,
     transparent: bool,
-    emit: impl FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>,
+    collect: bool,
+    emit: impl FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>,
 ) -> Result<usize> {
     cancel.check()?;
     crate::validate_document(&r.text, &r.limits)?;
@@ -581,14 +683,60 @@ fn render_planes(
         .flatten();
     let prime_scripts = edition >= LayoutVersion::Fine30;
     let tall_delimiters = edition >= LayoutVersion::Fine30;
-    let units = if homework_mode {
+    let mut units = if homework_mode {
         homework::units_with_features(&nodes, prime_scripts, tall_delimiters)
     } else {
         layout_units_with_features(&nodes, prime_scripts, tall_delimiters)
     };
+    if !homework_mode
+        && !p.fine_edit
+        && !p.monospaced
+        && !p.grid_layout
+        && p.paper_pattern != Some(crate::PaperPattern::Grid)
+        && let Some(svg) = r.fonts.single_line_font()
+        && svg.ligature_count() > 0
+    {
+        let base_ptr = nodes.as_ptr() as usize;
+        let stride = std::mem::size_of::<Node>().max(1);
+        let mut merged = Vec::with_capacity(units.len());
+        let mut idx = 0usize;
+        while idx < units.len() {
+            if let [Node::Char(_)] = units[idx] {
+                let start_node = (units[idx].as_ptr() as usize - base_ptr) / stride;
+                let mut chars = Vec::with_capacity(4);
+                let mut j = idx;
+                while j < units.len() && chars.len() < 4 {
+                    if units[j].len() != 1 {
+                        break;
+                    }
+                    let expected = start_node + chars.len();
+                    let cur_start = (units[j].as_ptr() as usize - base_ptr) / stride;
+                    if cur_start != expected {
+                        break;
+                    }
+                    match units[j] {
+                        [Node::Char(c)] if !c.is_whitespace() => {
+                            chars.push(*c);
+                            j += 1;
+                        }
+                        _ => break,
+                    }
+                }
+                if let Some((len, _)) = svg.match_ligature(&chars) {
+                    merged.push(&nodes[start_node..start_node + len]);
+                    idx += len;
+                    continue;
+                }
+            }
+            merged.push(units[idx]);
+            idx += 1;
+        }
+        units = merged;
+    }
     let mut composer = composition::UnitComposer::new(p, &r.text, source.as_deref(), (w, h));
     let mut glyphs = Glyphs::with_parameters(&r.fonts, p)?;
     glyphs.set_layout_version(fine_layout);
+    glyphs.record_native(collect && plotter::enabled(&r.params) && !fine_layout.legacy_mask());
     glyphs.written_boxes = edition >= LayoutVersion::Fine20;
     glyphs.written_math = edition >= LayoutVersion::Fine21;
     glyphs.written_harpoons = matches!(
@@ -655,6 +803,10 @@ fn render_planes(
         cores: Default::default(),
         tiles: Vec::new(),
         tile_area: 0,
+        paths: Lines::default(),
+        original_ink: &r.params,
+        join_scripts: fine_edit::join_scripts(&r.text, &r.params, edition),
+        is_single_line: r.fonts.is_single_line(),
         p,
         rng: ChaCha8Rng::seed_from_u64(p.seed),
         cancel,
@@ -668,7 +820,7 @@ fn render_planes(
         dirty: false,
         count: 0,
         max_pages: r.limits.max_pages,
-        stop_after,
+        pages,
         emit,
         stopped: false,
     };
@@ -785,6 +937,7 @@ fn render_planes(
             node => {
                 let usable_height = h as f32 - p.top_margin - p.bottom_margin;
                 glyphs.page_room = (paragraph.usable_width(), usable_height);
+                glyphs.thinnest_script = 0;
                 let composition::PreparedGlyph {
                     glyph,
                     compound,
@@ -820,12 +973,46 @@ fn render_planes(
                     .round()
                     .clamp(-usable_height * 0.25, usable_height * 0.25)
                     as i32;
+                let single_line_char = glyphs.book.is_single_line()
+                    && matches!(unit.last(), Some(Node::Char(c)) if !c.is_whitespace() && glyphs.book.uses_single_line(*c))
+                    && unit.iter().all(|n| matches!(n, Node::Char(_)));
                 let extra = if p.grid_layout && keeps_grid_cell(unit) {
                     0.
                 } else {
-                    normal(&mut pages.rng, p.word_spacing_sigma)
+                    let ws_sigma = if single_line_char {
+                        p.word_spacing_sigma.min((p.font_size * 0.015).max(0.2))
+                    } else {
+                        p.word_spacing_sigma
+                    };
+                    normal(&mut pages.rng, ws_sigma)
                 };
-                let advance = g.step(unit, p, extra, compound);
+                let mut advance = g.step(unit, p, extra, compound);
+                if single_line_char && cell.is_none() && (!p.grid_layout || !keeps_grid_cell(unit))
+                {
+                    let kern = if !p.monospaced {
+                        match (
+                            unit.last(),
+                            units.get(i + 1).and_then(|u| u.first()),
+                            glyphs.book.single_line_font(),
+                        ) {
+                            (Some(Node::Char(a)), Some(Node::Char(b)), Some(svg))
+                                if !b.is_whitespace() =>
+                            {
+                                svg.kern_em(*a, *b) * p.font_size
+                            }
+                            _ => 0.0,
+                        }
+                    } else {
+                        0.0
+                    };
+                    advance = (advance + kern).max(1.);
+                    let min_step = (g.right() as f32
+                        + (p.font_size * 0.04).max(1.)
+                        + p.word_spacing.min(0.)
+                        + kern.min(0.))
+                    .max(1.);
+                    advance = advance.max(min_step);
+                }
                 pages.x = x + advance;
                 if let Some(children) = flow_parts
                     && g.mask.dimensions() == unscaled_dims
@@ -841,18 +1028,21 @@ fn render_planes(
                         };
                         let circled = glyph::is_circled(c);
                         pages.line.push(LineUnit {
+                            thinnest_script: glyphs.thinnest_script,
                             han_offset: 0,
                             motion: None,
                             letter: (!circled).then_some(c),
                             is_grid_table: false,
                             is_native_diagram: false,
                             is_text: true,
-                            glyph: child_glyph,
                             rigid: circled
                                 || !c.is_ascii_alphanumeric()
+                                || glyphs.book.uses_single_line(c)
+                                || (glyphs.book.is_single_line() && child_glyph.native.is_some())
                                 || (fine_layout >= fine_edit::LayoutVersion::Fine19
                                     && p.math_writing_style == crate::MathWritingStyle::Loose
                                     && matches!(c, 'ξ' | 'ζ' | 'ν')),
+                            glyph: child_glyph,
                             align_to_rulings: false,
                             x: base_x + child_x,
                             dy,
@@ -862,6 +1052,7 @@ fn render_planes(
                                 homework::BreakPriority::None
                             },
                             id: (node_index + k) as u32,
+                            node_count: 1,
                             source: source
                                 .as_ref()
                                 .and_then(|positions| positions.get(node_index + k).copied()),
@@ -870,6 +1061,7 @@ fn render_planes(
                     }
                 } else {
                     pages.line.push(LineUnit {
+                        thinnest_script: glyphs.thinnest_script,
                         han_offset,
                         motion: None,
                         letter: match unit {
@@ -879,14 +1071,16 @@ fn render_planes(
                         is_grid_table: matches!(node, Node::Table(table) if table.kind == text::TableKind::Grid),
                         is_native_diagram: matches!(node, Node::Circuit(_) | Node::Diagram(_)),
                         is_text: unit.iter().all(|node| matches!(node, Node::Char(_))),
-                        glyph: g,
                         // The loose forms of these letters are drawn in one stroke.
                         // At small sizes the coverage mask may split that stroke
                         // into separate cores. Move the whole letter like a script.
                         rigid: compound || cell.is_some()
+                            || matches!(unit, [Node::Char(c)] if glyphs.book.uses_single_line(*c))
+                            || (glyphs.book.is_single_line() && g.native.is_some())
                             || (fine_layout >= fine_edit::LayoutVersion::Fine19
                                 && p.math_writing_style == crate::MathWritingStyle::Loose
                                 && matches!(unit, [Node::Char('ξ' | 'ζ' | 'ν')])),
+                        glyph: g,
                         align_to_rulings: matches!(node, Node::Circuit(_) | Node::Diagram(_) | Node::Table(_))
                             && (p.background_ruled || p.underlined || p.paper_pattern.is_some()),
                         x: x.round() as i32,
@@ -897,6 +1091,7 @@ fn render_planes(
                             homework::BreakPriority::None
                         },
                         id: node_index as u32,
+                        node_count: (next_node_index - node_index) as u32,
                         source: source
                             .as_ref()
                             .and_then(|positions| fine::contiguous_range(&positions[node_index..next_node_index])),
@@ -919,6 +1114,7 @@ mod ruled_tests {
 
     pub(super) fn sample_line() -> Vec<LineUnit> {
         vec![LineUnit {
+            thinnest_script: 0,
             han_offset: 0,
             letter: None,
             motion: None,
@@ -926,6 +1122,7 @@ mod ruled_tests {
             is_text: true,
             is_native_diagram: false,
             glyph: Glyph {
+                native: None,
                 mask: GrayImage::from_pixel(8, 40, Luma([255])),
                 advance: 8.,
                 left: 0,
@@ -938,6 +1135,7 @@ mod ruled_tests {
             dy: 0,
             break_after: homework::BreakPriority::None,
             id: 0,
+            node_count: 1,
             source: None,
             fine_parts: None,
         }]
@@ -1000,6 +1198,10 @@ mod ruled_tests {
                 motion: Default::default(),
                 tiles: Vec::new(),
                 tile_area: 0,
+                paths: Lines::default(),
+                original_ink: &p,
+                join_scripts: false,
+                is_single_line: false,
                 p: &p,
                 rng: ChaCha8Rng::seed_from_u64(42),
                 cancel: &cancel,
@@ -1013,8 +1215,8 @@ mod ruled_tests {
                 dirty: false,
                 count: 0,
                 max_pages: 100,
-                stop_after: usize::MAX,
-                emit: |_, _, _| Ok(()),
+                pages: 0..usize::MAX,
+                emit: |_, _, _, _| Ok(()),
                 stopped: false,
             };
             for n in 0..20 {

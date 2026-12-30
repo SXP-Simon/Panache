@@ -176,3 +176,106 @@ fn bundled_family_changes_on_rescan_without_changing_the_catalog_id() {
     assert_eq!(search("indie flower").total, 0);
     assert_eq!(search("SAMPLE").fonts[0].id, filename);
 }
+
+const MINI_SVG_FONT: &[u8] = br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <font id="FallbackFontId" horiz-adv-x="500">
+      <font-face font-family="PanacheMiniEMS" units-per-em="1000" ascent="800" descent="-200"/>
+      <glyph unicode="A" horiz-adv-x="600" d="M 50 0 L 300 700 L 550 0 M 150 280 L 450 280"/>
+      <glyph unicode=" " horiz-adv-x="300"/>
+    </font>
+  </defs>
+</svg>"#;
+
+#[test]
+fn single_line_svg_fonts_are_indexed_by_family_and_ignore_plain_svg() {
+    let dir = tempdir().unwrap();
+    let user = dir.path().join("user");
+    let bundled = dir.path().join("bundled");
+    let nested = user.join("hershey/ems");
+    fs::create_dir_all(&nested).unwrap();
+    fs::create_dir_all(&bundled).unwrap();
+    fs::write(nested.join("mini-ems.svg"), MINI_SVG_FONT).unwrap();
+    fs::write(
+        user.join("diagram.svg"),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+    )
+    .unwrap();
+    fs::write(bundled.join("bundled-ems.svg"), MINI_SVG_FONT).unwrap();
+
+    let catalog = LocalFonts {
+        user_dir: Some(user.clone()),
+        ..LocalFonts::new(vec!["bundled-ems.svg".into()], 110_000).with_bundled_dir(bundled)
+    };
+    *catalog.index.lock().unwrap() = Some(catalog.scan(|_| {}));
+
+    let all = catalog.search(&FontSearch::default()).unwrap();
+    assert_eq!(all.total, 2);
+
+    let bundled_hit = catalog
+        .search(&FontSearch {
+            query: "panacheminiems".into(),
+            source: Some(FontSource::Bundled),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(bundled_hit.total, 1);
+    assert_eq!(bundled_hit.fonts[0].id, "bundled-ems.svg");
+
+    let user_hit = catalog
+        .search(&FontSearch {
+            query: "panacheminiems".into(),
+            source: Some(FontSource::User),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(user_hit.total, 1);
+    assert_eq!(user_hit.fonts[0].name, "PanacheMiniEMS");
+    assert_eq!(user_hit.fonts[0].filename, "mini-ems.svg");
+    assert!(user_hit.fonts[0].id.starts_with("user:"));
+
+    let (entry, bytes) = catalog.read(&user_hit.fonts[0].id).unwrap();
+    assert_eq!(entry.filename, "mini-ems.svg");
+    assert_eq!(bytes, MINI_SVG_FONT);
+
+    // Swap with TTF bytes after scan -> read() must reject non-single-line payloads.
+    fs::write(nested.join("mini-ems.svg"), HANDLEE).unwrap();
+    assert!(catalog.read(&user_hit.fonts[0].id).is_err());
+
+    fs::remove_file(nested.join("mini-ems.svg")).unwrap();
+    assert!(catalog.read(&user_hit.fonts[0].id).is_err());
+
+    // font_id fallback when font-family is omitted, plus oversize and symlink rejection.
+    let id_only_svg = br#"<svg xmlns="http://www.w3.org/2000/svg"><defs><font id="IdOnlyHershey" horiz-adv-x="500"><font-face units-per-em="1000" ascent="800" descent="-200"/><glyph unicode="A" horiz-adv-x="600" d="M 50 0 L 300 700 L 550 0"/></font></defs></svg>"#;
+    let id_only_path = user.join("id-only.svg");
+    fs::write(&id_only_path, id_only_svg).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&id_only_path, user.join("linked.svg")).unwrap();
+    let small_limit = LocalFonts {
+        user_dir: Some(user.clone()),
+        ..LocalFonts::new(Vec::new(), 120)
+    };
+    *small_limit.index.lock().unwrap() = Some(small_limit.scan(|_| {}));
+    assert_eq!(
+        small_limit
+            .search(&FontSearch {
+                source: Some(FontSource::User),
+                ..Default::default()
+            })
+            .unwrap()
+            .total,
+        0
+    );
+    *catalog.index.lock().unwrap() = Some(catalog.scan(|_| {}));
+    let id_hits = catalog
+        .search(&FontSearch {
+            query: "idonlyhershey".into(),
+            source: Some(FontSource::User),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(id_hits.total, 1);
+    assert_eq!(id_hits.fonts[0].filename, "id-only.svg");
+    assert_eq!(id_hits.fonts[0].name, "IdOnlyHershey");
+}

@@ -4,14 +4,14 @@ pub(crate) mod font_samples;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use handwriting_core::{
-    Cancellation, FontBook, Limits, RenderRequest, export, local_fonts::FontDirectory,
+    Cancellation, FontBook, Limits, RenderRequest, export, fonts::PrimaryFont,
+    local_fonts::FontDirectory, writerstudio,
 };
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 use crate::{
@@ -111,20 +111,33 @@ type PageSink<'a> = dyn FnMut(usize, &image::RgbaImage) -> handwriting_core::Res
 
 pub struct Engine {
     pub font_files: BTreeMap<String, PathBuf>,
-    fonts: HashMap<String, Arc<fontdue::Font>>,
+    fonts: HashMap<String, PrimaryFont>,
+    primary_fonts: HashMap<String, PrimaryFont>,
     // The key identifies immutable text AND the draft's immutable style.
     cache: std::collections::VecDeque<CachedPage>,
 }
 
 impl Engine {
     pub fn new(font_dir: FontDirectory) -> Result<Self> {
-        let font_files = font_dir
+        let mut font_files = font_dir
             .files(|name| {
-                Path::new(name)
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf"))
+                Path::new(name).extension().is_some_and(|e| {
+                    e.eq_ignore_ascii_case("ttf")
+                        || e.eq_ignore_ascii_case("otf")
+                        || e.eq_ignore_ascii_case("svg")
+                })
             })
             .context("Set PANACHE_FONT_DIR to your font_assets directory")?;
+        font_files.retain(|name, path| {
+            !Path::new(name)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+                || handwriting_core::svg_font::SingleLineSvgFont::read_candidate_bounded(
+                    path,
+                    handwriting_core::svg_font::MAX_BYTES,
+                )
+                .is_some()
+        });
         ensure!(
             !font_files.is_empty(),
             "No fonts in {}",
@@ -133,23 +146,38 @@ impl Engine {
         Ok(Self {
             font_files,
             fonts: HashMap::new(),
+            primary_fonts: HashMap::new(),
             cache: Default::default(),
         })
     }
     /// Keep parsed outlines across sections of one export, and only PNGs between calls.
     pub fn release_fonts(&mut self) {
         self.fonts.clear();
+        self.primary_fonts.clear();
     }
-    fn font(&mut self, name: &str) -> handwriting_core::Result<Arc<fontdue::Font>> {
+    fn font(&mut self, name: &str) -> handwriting_core::Result<PrimaryFont> {
         if let Some(font) = self.fonts.get(name) {
             return Ok(font.clone());
         }
         let path = self.font_files.get(name).ok_or_else(|| {
             handwriting_core::Error::new("invalid_font", "Font no longer available")
         })?;
-        let bytes = fs::read(path)
-            .map_err(|e| handwriting_core::Error::new("invalid_font", e.to_string()))?;
-        let font = FontBook::load(&bytes)?;
+        let bytes = if Path::new(name)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+        {
+            handwriting_core::svg_font::SingleLineSvgFont::read_candidate_bounded(
+                path,
+                handwriting_core::svg_font::MAX_BYTES,
+            )
+            .ok_or_else(|| {
+                handwriting_core::Error::new("invalid_font", "Single-line SVG font unavailable")
+            })?
+        } else {
+            fs::read(path)
+                .map_err(|e| handwriting_core::Error::new("invalid_font", e.to_string()))?
+        };
+        let font = FontBook::load_primary(&bytes)?;
         if self.fonts.len() >= 4 {
             self.fonts.clear();
         }
@@ -166,7 +194,7 @@ impl Engine {
         let primary = self.draft_font(draft, draft.font_name())?;
         self.request_with_font(draft, section, background, edits, primary)
     }
-    fn draft_font(&mut self, draft: &Snapshot<'_>, font_name: &str) -> Result<Arc<fontdue::Font>> {
+    fn draft_font(&mut self, draft: &Snapshot<'_>, font_name: &str) -> Result<PrimaryFont> {
         ensure!(
             font_name.starts_with("upload:") || self.font_files.contains_key(font_name),
             "Font no longer available: {}",
@@ -174,11 +202,14 @@ impl Engine {
         );
         Ok(if font_name.starts_with("upload:") {
             let key = format!("{}:{}", draft.id, font_name);
-            if let Some(font) = self.fonts.get(&key) {
+            if let Some(font) = self.primary_fonts.get(&key) {
                 font.clone()
             } else {
-                let font = FontBook::load(&draft.font_bytes(font_name)?)?;
-                self.fonts.insert(key, font.clone());
+                let font = FontBook::load_primary(&draft.font_bytes(font_name)?)?;
+                if self.primary_fonts.len() >= 4 {
+                    self.primary_fonts.clear();
+                }
+                self.primary_fonts.insert(key, font.clone());
                 font
             }
         } else {
@@ -191,7 +222,7 @@ impl Engine {
         section: Section,
         background: Option<Vec<u8>>,
         edits: Option<Adjustments>,
-        primary: Arc<fontdue::Font>,
+        primary: PrimaryFont,
     ) -> Result<RenderRequest> {
         let mut params = crate::controls::parameters(draft, section.number, &draft.controls)?;
         params.fine_edit = edits.is_some() || section.text.contains("![");
@@ -203,13 +234,17 @@ impl Engine {
             params.fine_edit = true;
         }
         params.fine_edits = edits;
-        let fonts = FontBook::with_request_fallbacks(primary, &section.text, &params, |name| {
-            if self.font_files.contains_key(name) {
-                self.font(name).map(Some)
-            } else {
-                Ok(None)
-            }
-        })?;
+        let fonts =
+            FontBook::with_primary_request_fallbacks(primary, &section.text, &params, |name| {
+                if self.font_files.contains_key(name) {
+                    match self.font(name)? {
+                        PrimaryFont::Outline(font) => Ok(Some(font)),
+                        PrimaryFont::SingleLine(_) => Ok(None),
+                    }
+                } else {
+                    Ok(None)
+                }
+            })?;
         Ok(RenderRequest {
             text: section.text,
             params,
@@ -339,6 +374,44 @@ impl Engine {
             )
         })
     }
+    pub fn plotter_book(
+        &mut self,
+        draft: &Snapshot<'_>,
+        sections: Vec<Section>,
+        options: writerstudio::Options,
+        cancel: &Cancellation,
+        mut on_page: impl FnMut(u32, usize),
+    ) -> Result<writerstudio::Book> {
+        ensure!(
+            draft.paper.as_ref().is_none_or(|p| p.projection.is_none()),
+            "请先换成平面纸张，拍照透视不能直接换算为写字机坐标。"
+        );
+        let mut background = draft.background()?;
+        let mut book: Option<writerstudio::Book> = None;
+        for section in sections {
+            cancel.check()?;
+            let number = section.number;
+            let (_, edits) = draft.edits(&section)?;
+            // Keep the original layout key. Only the plotter renderer hides the paper.
+            let mut request = self.request(draft, section, background.take(), edits)?;
+            if let Some(previous) = &book {
+                request.limits.max_pages -= previous.pages().len();
+            }
+            let part = writerstudio::generate(&request, options, cancel, |page| {
+                on_page(number, options.page.unwrap_or(page));
+                Ok(())
+            })
+            .with_context(|| format!("第 {number} 节"))?;
+            if let Some(previous) = &mut book {
+                previous.append(part)?;
+            } else {
+                book = Some(part);
+            }
+            background = request.background.take();
+        }
+        book.context("找不到指定节")
+    }
+
     pub fn page_count(
         &mut self,
         draft: &Snapshot<'_>,

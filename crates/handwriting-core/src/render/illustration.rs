@@ -149,10 +149,12 @@ pub(super) fn tiles(
         let mut padded = GrayImage::new(mask.width() + 2 * PAD, mask.height() + 2 * PAD);
         imageops::replace(&mut padded, &mask, PAD.into(), PAD.into());
         Tile {
+            native: None,
             is_grid_table: false,
             is_text: false,
             is_native_diagram: false,
             id: part,
+            node_count: 0,
             illustration: Some(id),
             x: x + dx as i32 - PAD as i32,
             y: y + dy as i32 - PAD as i32,

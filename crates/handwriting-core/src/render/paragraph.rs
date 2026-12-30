@@ -1,5 +1,5 @@
 //! 段首缩进、作业续行和标准排版的词组断行共享同一条行缓冲。
-use super::{Glyph, Glyphs, LineUnit, PageInk, Pages, homework, units};
+use super::{Glyph, Glyphs, LineUnit, PageInk, Pages, homework, plotter::Lines, units};
 use crate::{LayoutStyle, Result, text::Node};
 use image::RgbaImage;
 
@@ -37,7 +37,7 @@ impl<'a> ParagraphLayout<'a> {
         i: usize,
     ) -> Result<()>
     where
-        F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>,
+        F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>,
     {
         let node = &self.units[i][0];
         if matches!(node, Node::Newline | Node::Break)
@@ -126,7 +126,7 @@ impl<'a> ParagraphLayout<'a> {
         jitter_x: f32,
     ) -> Result<Option<f32>>
     where
-        F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>,
+        F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>,
     {
         let p = pages.p;
         let right = self.right;
@@ -219,7 +219,7 @@ impl<'a> ParagraphLayout<'a> {
     }
 }
 
-impl<F: FnMut(usize, RgbaImage, Option<PageInk>) -> Result<()>> Pages<'_, F> {
+impl<F: FnMut(usize, RgbaImage, Option<PageInk>, Lines) -> Result<()>> Pages<'_, F> {
     // 2026-10-24：将末尾短语整体移至续行，已渲染的结构化公式保持原子性。
     // 优先在子句标点或中文/词边界断行，仅在单个公式过长时才在运算关系符号处拆行。
     fn homework_wrap(&mut self, continuation: f32, right: f32, next_width: f32) -> Result<()> {

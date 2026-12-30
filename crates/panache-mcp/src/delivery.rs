@@ -1,4 +1,4 @@
-use crate::inputs::Format;
+use crate::{inputs::Format, storage::Artifact};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rmcp::model::{CallToolResult, ContentBlock, ResourceContents};
 use serde_json::{Value, json};
@@ -22,13 +22,22 @@ fn file_bytes(mut file: File) -> io::Result<Option<Vec<u8>>> {
     Ok((bytes.len() as u64 <= MAX_FILE_BYTES).then_some(bytes))
 }
 
-pub(super) fn include_file(result: &mut CallToolResult, file: File, path: &Path, format: Format) {
+pub(super) fn include_file(
+    result: &mut CallToolResult,
+    file: File,
+    path: &Path,
+    format: impl Into<Artifact>,
+) {
     // Keep the published handle. Reopening a pathname could read a replacement file.
     let (status, message) = match file_bytes(file) {
         Ok(Some(bytes)) => {
-            let mime = match format {
-                Format::Pdf => "application/pdf",
-                Format::Zip => "application/zip",
+            let mime = match format.into() {
+                Artifact::Print(Format::Pdf) => "application/pdf",
+                Artifact::Print(Format::Zip) => "application/zip",
+                Artifact::WriterStudio | Artifact::PlotterJson => "application/json",
+                Artifact::WriterStudioSvg => "image/svg+xml",
+                Artifact::PlotterGcode => "text/plain; charset=utf-8",
+                Artifact::PlotterHpgl => "application/vnd.hp-hpgl; charset=utf-8",
             };
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let resource =

@@ -46,7 +46,11 @@ impl Entry {
     }
     fn inspect(&mut self, store: &Storage) -> Result<Option<(PathBuf, Stamp)>> {
         ensure!(
-            Uuid::parse_str(&self.id).is_ok() && matches!(self.format.as_str(), "pdf" | "zip"),
+            Uuid::parse_str(&self.id).is_ok()
+                && matches!(
+                    self.format.as_str(),
+                    "pdf" | "zip" | "wsproj" | "svg" | "json" | "gcode" | "hpgl"
+                ),
             "Invalid export registration"
         );
         let final_name = format!("panache-{}.{}", self.id, self.format);

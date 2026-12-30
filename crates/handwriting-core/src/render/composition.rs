@@ -50,13 +50,35 @@ impl<'a> UnitComposer<'a> {
         let p = self.p;
         let size = (p.font_size + normal(rng, p.font_size_sigma)).clamp(1., 2048.);
         let mut han_offset = 0;
-        let (mut glyph, fine_parts, flow_parts) = if glyph::flow::enabled(p)
+        let (mut glyph, fine_parts, flow_parts) = if glyphs.allow_ligatures
+            && (2..=4).contains(&unit.len())
+            && unit.iter().all(|node| matches!(node, Node::Char(_)))
+            && let Some((len, res)) = {
+                let chars: Vec<char> = unit
+                    .iter()
+                    .filter_map(|n| match *n {
+                        Node::Char(c) => Some(c),
+                        _ => None,
+                    })
+                    .collect();
+                glyphs
+                    .single_line_ligature(&chars, size)
+                    .filter(|(len, _)| *len == chars.len())
+            } {
+            let _ = len;
+            (res?, None, None)
+        } else if glyph::flow::enabled(p)
             && let [Node::Char(c)] = unit
             && c.is_ascii_alphanumeric()
         {
             let run = self.letters.next(*c, node_index, p.seed);
             let letter = glyphs.write_letter(*c, size, node_index, run, p.latin_flow)?;
-            (letter.compact(size), None, None)
+            let letter = if glyphs.book.uses_single_line(*c) {
+                letter.keep_single_line_bearings(size)
+            } else {
+                letter.compact(size)
+            };
+            (letter, None, None)
         } else if glyph::flow::enabled(p)
             && unit.len() > 1
             && unit.iter().all(|node| matches!(node, Node::Char(_)))
@@ -71,7 +93,8 @@ impl<'a> UnitComposer<'a> {
             let fine_parts = p
                 .fine_edit
                 .then(|| fine::Parts::new(&glyph, children.clone(), node_index, self.source));
-            (glyph, fine_parts, Some(children))
+            let flow_parts = (children.len() == unit.len()).then_some(children);
+            (glyph, fine_parts, flow_parts)
         } else if p.fine_edit
             && unit.len() > 1
             && unit.iter().all(|node| matches!(node, Node::Char(_)))
@@ -89,6 +112,7 @@ impl<'a> UnitComposer<'a> {
         let node = &unit[0];
         if p.han_variation != 0
             && let [Node::Char(c)] = unit
+            && !glyphs.book.uses_single_line(*c)
         {
             glyph.vary_han(*c, node_index, p);
         }
@@ -101,7 +125,15 @@ impl<'a> UnitComposer<'a> {
             let wrong = glyphs.glyph(c, size)?;
             let glyph = Glyphs::adjust_strokes(glyph, han_offset)?;
             return Ok(PreparedGlyph {
-                glyph: cross_out(wrong, glyph, p, self.page_size, rng, glyphs.legacy_mask())?,
+                glyph: cross_out(
+                    wrong,
+                    glyph,
+                    p,
+                    self.page_size,
+                    rng,
+                    glyphs.legacy_mask(),
+                    glyphs.record_native_paths(),
+                )?,
                 compound: true,
                 han_offset: 0,
                 fine_parts: None,
@@ -142,6 +174,7 @@ fn cross_out(
     (w, h): (u32, u32),
     rng: &mut ChaCha8Rng,
     legacy: bool,
+    record_paths: bool,
 ) -> Result<Glyph> {
     let length = (p.font_size * 2f32.sqrt() + normal(rng, p.strikethrough_length_sigma))
         .clamp(0., (w as f32 + h as f32).min(16384.));
@@ -162,10 +195,11 @@ fn cross_out(
         .max(wrong.right() as f32)
         .max(stroke_right as f32)
         .round() as i32;
-    Glyphs::compose_paths(
+    Glyphs::compose_recorded_paths(
         correct.advance + shift as f32,
         vec![(wrong, 0, 0), (correct, shift, 0)],
         vec![(path, width)],
         legacy,
+        record_paths,
     )
 }

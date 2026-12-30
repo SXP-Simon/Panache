@@ -14,6 +14,7 @@ pub enum Output<'a> {
     InkLayers(&'a mut dyn FnMut(usize, EncodedInkPage) -> Result<()>),
     Pdf(&'a mut dyn Write),
     Zip(&'a mut dyn WriteSeek),
+    WriterStudio(&'a mut dyn Write),
 }
 
 /// Rust callers constructing legacy page packets can set `camera_exif: None`.
@@ -45,6 +46,74 @@ pub fn generate(
     cancel.check()?;
     progress(Event::Rendering)?;
     cancel.check()?;
+    if let Output::WriterStudio(writer) = output {
+        let options = request
+            .params
+            .writerstudio
+            .ok_or_else(|| Error::new("invalid_parameter", "缺少写字机参数"))?;
+        let book = if request.params.plotter_calibration {
+            if options.page.is_some_and(|p| p != 1) {
+                return Err(Error::new("invalid_parameter", "硬件标定样张仅包含第 1 页"));
+            }
+            let (pw, ph) = match (request.params.width, request.params.height) {
+                (Some(w), Some(h)) => (w, h),
+                _ => {
+                    if let Some(bg) = &request.background {
+                        image::ImageReader::new(std::io::Cursor::new(bg))
+                            .with_guessed_format()
+                            .ok()
+                            .and_then(|r| r.into_dimensions().ok())
+                            .unwrap_or((
+                                request.params.width.unwrap_or(2481),
+                                request.params.height.unwrap_or(3507),
+                            ))
+                    } else {
+                        (
+                            request.params.width.unwrap_or(2481),
+                            request.params.height.unwrap_or(3507),
+                        )
+                    }
+                }
+            };
+            let height_mm =
+                (options.width_mm * f64::from(ph.max(1)) / f64::from(pw.max(1)) * 10_000.0).round()
+                    / 10_000.0;
+            let book =
+                crate::writerstudio::calibration_book(crate::writerstudio::CalibrationSpec {
+                    width_mm: options.width_mm,
+                    height_mm,
+                    pen_mm: options.pen_mm,
+                })?;
+            progress(Event::PageReady(1))?;
+            book
+        } else {
+            crate::writerstudio::generate(request, options, cancel, |n| {
+                progress(Event::PageReady(n))
+            })?
+        };
+        progress(Event::Exporting)?;
+        match request.params.plotter_format {
+            crate::writerstudio::PlotterFormat::Wsproj => book.write(writer, cancel)?,
+            crate::writerstudio::PlotterFormat::Svg => book.write_svg_with_grouping(
+                0,
+                request.params.plotter_svg_grouping,
+                writer,
+                cancel,
+            )?,
+            crate::writerstudio::PlotterFormat::Json => book.write_plotter_json_with_max_segment(
+                request.params.plotter_max_segment_mm,
+                writer,
+                cancel,
+            )?,
+            crate::writerstudio::PlotterFormat::Gcode => {
+                book.write_gcode(0, &request.params.plotter_gcode, writer, cancel)?
+            }
+            crate::writerstudio::PlotterFormat::Hpgl => {
+                book.write_hpgl(0, &request.params.plotter_hpgl, writer, cancel)?
+            }
+        }
+        return cancel.check();
+    }
     let mut cameras = Vec::with_capacity(1 + request.extra_backgrounds.len());
     cameras.push(export::CameraMetadata::from_paper(
         request.background.as_deref(),
@@ -66,6 +135,7 @@ pub fn generate(
     let target = request.params.preview_page;
     let stop_after = target.unwrap_or(usize::MAX);
     match output {
+        Output::WriterStudio(_) => unreachable!(),
         Output::Preview(emit) => {
             render::render_until_page(request, cancel, stop_after, |index, image| {
                 if target.is_some_and(|page| page != index + 1) {

@@ -4,7 +4,7 @@ use handwriting_core::{
     Cancellation, Error, FontBook, Parameters, RenderRequest, Result,
     generation::{self, Event, Output},
 };
-use std::{collections::HashMap, fs::File, io::Write, sync::Arc};
+use std::{collections::HashMap, fs::File, io::Write};
 
 impl Server {
     pub(super) fn run(
@@ -22,7 +22,12 @@ impl Server {
             }
             t.task_status = "processing".into();
             t.task_stage = "rendering".into();
-            t.task_message = "正在生成手写图像".into();
+            t.task_message = if request.params.writerstudio.is_some() {
+                "正在生成写字机笔路"
+            } else {
+                "正在生成手写图像"
+            }
+            .into();
             t.task_progress = 5;
         })?;
         let format = ResultFormat::for_params(&request.params);
@@ -74,21 +79,32 @@ impl Server {
             p.seed = u64::from_le_bytes(uuid::Uuid::new_v4().as_bytes()[..8].try_into().unwrap());
         }
         let primary = if let Some(file) = files.get("font_file") {
-            FontBook::load(&file.bytes)?
+            FontBook::load_primary(&file.bytes)?
         } else {
-            self.font(
-                fields
-                    .get("font_option")
-                    .map(String::as_str)
-                    .unwrap_or_else(|| self.0.fonts.keys().next().unwrap()),
-            )?
+            let default_name = fields
+                .get("font_option")
+                .map(String::as_str)
+                .or_else(|| {
+                    self.0
+                        .fonts
+                        .keys()
+                        .find(|k| !k.to_ascii_lowercase().ends_with(".svg"))
+                        .map(String::as_str)
+                })
+                .unwrap_or_else(|| self.0.fonts.keys().next().unwrap());
+            self.primary_font(default_name)?
         };
-        let text = fields
-            .remove("text")
-            .ok_or_else(|| Error::new("invalid_parameter", "缺少 text"))?;
-        let fonts = FontBook::with_request_fallbacks(primary, &text, &p, |name| {
+        let text = match fields.remove("text") {
+            Some(t) => t,
+            None if p.plotter_calibration => String::new(),
+            None => return Err(Error::new("invalid_parameter", "缺少 text")),
+        };
+        let fonts = FontBook::with_primary_request_fallbacks(primary, &text, &p, |name| {
             if self.0.fonts.contains_key(name) {
-                self.font(name).map(Some)
+                match self.primary_font(name)? {
+                    handwriting_core::fonts::PrimaryFont::Outline(font) => Ok(Some(font)),
+                    handwriting_core::fonts::PrimaryFont::SingleLine(_) => Ok(None),
+                }
             } else {
                 Ok(None)
             }
@@ -118,7 +134,7 @@ impl Server {
         })
     }
 
-    fn font(&self, name: &str) -> Result<Arc<fontdue::Font>> {
+    fn primary_font(&self, name: &str) -> Result<handwriting_core::fonts::PrimaryFont> {
         let path = self
             .0
             .fonts
@@ -128,8 +144,16 @@ impl Server {
         if let Some(font) = cache.get(name) {
             return Ok(font.clone());
         }
-        let bytes = std::fs::read(path).map_err(storage_error)?;
-        let font = FontBook::load(&bytes)?;
+        let bytes = if name.to_ascii_lowercase().ends_with(".svg") {
+            handwriting_core::svg_font::SingleLineSvgFont::read_candidate_bounded(
+                path,
+                handwriting_core::svg_font::MAX_BYTES,
+            )
+            .ok_or_else(|| Error::new("invalid_font", "单线 SVG 字体不可用或超出限制"))?
+        } else {
+            std::fs::read(path).map_err(storage_error)?
+        };
+        let font = FontBook::load_primary(&bytes)?;
         if cache.len() >= 3 {
             cache.clear();
         }
@@ -162,6 +186,7 @@ impl Server {
 
 #[derive(Clone, Copy)]
 enum ResultFormat {
+    WriterStudio(handwriting_core::writerstudio::PlotterFormat),
     Pdf,
     Zip,
     Png,
@@ -171,7 +196,9 @@ enum ResultFormat {
 
 impl ResultFormat {
     fn for_params(params: &Parameters) -> Self {
-        if params.pdf_save {
+        if params.writerstudio.is_some() {
+            Self::WriterStudio(params.plotter_format)
+        } else if params.pdf_save {
             Self::Pdf
         } else if !params.preview {
             Self::Zip
@@ -185,7 +212,15 @@ impl ResultFormat {
     }
 
     fn file_type(self) -> (&'static str, &'static str) {
+        use handwriting_core::writerstudio::PlotterFormat;
         match self {
+            Self::WriterStudio(PlotterFormat::Wsproj) => ("wsproj", "application/octet-stream"),
+            Self::WriterStudio(PlotterFormat::Svg) => ("svg", "image/svg+xml"),
+            Self::WriterStudio(PlotterFormat::Json) => ("json", "application/json"),
+            Self::WriterStudio(PlotterFormat::Gcode) => ("gcode", "text/plain; charset=utf-8"),
+            Self::WriterStudio(PlotterFormat::Hpgl) => {
+                ("hpgl", "application/vnd.hp-hpgl; charset=utf-8")
+            }
             Self::Pdf => ("pdf", "application/pdf"),
             Self::Zip => ("zip", "application/zip"),
             Self::Png => ("png", "image/png"),
@@ -194,7 +229,13 @@ impl ResultFormat {
     }
 
     fn attachment(self) -> Option<&'static str> {
+        use handwriting_core::writerstudio::PlotterFormat;
         match self {
+            Self::WriterStudio(PlotterFormat::Wsproj) => Some("panache.wsproj"),
+            Self::WriterStudio(PlotterFormat::Svg) => Some("panache.svg"),
+            Self::WriterStudio(PlotterFormat::Json) => Some("panache.plotter.json"),
+            Self::WriterStudio(PlotterFormat::Gcode) => Some("panache.gcode"),
+            Self::WriterStudio(PlotterFormat::Hpgl) => Some("panache.hpgl"),
             Self::Pdf => Some("images.pdf"),
             Self::Zip => Some("images.zip"),
             _ => None,
@@ -209,6 +250,9 @@ impl ResultFormat {
         progress: impl FnMut(Event) -> Result<()>,
     ) -> Result<()> {
         match self {
+            Self::WriterStudio(_) => {
+                generation::generate(request, token, Output::WriterStudio(output), progress)
+            }
             Self::Pdf => generation::generate(request, token, Output::Pdf(output), progress),
             Self::Zip => generation::generate(request, token, Output::Zip(output), progress),
             Self::Png => generation::generate(

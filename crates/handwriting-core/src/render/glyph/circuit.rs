@@ -7,12 +7,16 @@ use std::f32::consts::{PI, TAU};
 
 mod branch;
 mod flowchart;
+mod ports;
 pub(super) use flowchart::pen_width as text_pen_width;
+use ports::PortRings;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Stroke {
     Pen,
-    DotFill,
+    OpenPort { x: i32, y: i32 },
+    DotFill { x: i32, y: i32, radius: i32 },
+    ClippedFill,
 }
 type CircuitPath = (Vec<(i32, i32)>, Stroke);
 
@@ -331,10 +335,11 @@ impl Drawing {
             }
         }
     }
-    fn circle(&mut self, c: Point, r: f32) {
-        self.contact_circle(c, r, 0.);
-    }
     fn contact_circle(&mut self, c: Point, r: f32, contact_angle: f32) {
+        let points = self.circle_points(c, r, contact_angle);
+        self.paths.push((points, Stroke::Pen));
+    }
+    fn circle_points(&mut self, c: Point, r: f32, contact_angle: f32) -> Vec<(i32, i32)> {
         // 2026-10-23：只在端子之间扰动，任意方向的引线端点都与圆周精确重合。
         let radius = (r * self.scale).round().max(1.0);
         let p1 = self.rng.random::<f32>() * TAU;
@@ -354,7 +359,7 @@ impl Drawing {
         if let Some(&first) = screen_points.first() {
             screen_points.push(first);
         }
-        self.paths.push((screen_points, Stroke::Pen));
+        screen_points
     }
     fn dot(&mut self, c: Point, open: bool) {
         if open {
@@ -364,18 +369,35 @@ impl Drawing {
             let (x, y) = self.point(c);
             for dy in -radius..=radius {
                 let dx = ((radius * radius - dy * dy) as f32).sqrt().round() as i32;
-                self.paths
-                    .push((vec![(x - dx, y + dy), (x + dx, y + dy)], Stroke::DotFill));
+                self.paths.push((
+                    vec![(x - dx, y + dy), (x + dx, y + dy)],
+                    Stroke::DotFill { x, y, radius },
+                ));
             }
         }
     }
-    fn finish(mut self) -> Vec<CircuitPath> {
+    fn finish(mut self, mut ports: Option<&mut PortRings>) -> Vec<CircuitPath> {
         // 2026-10-22：在合成前裁剪空心端口内的导线；保持透明背景与真实拓扑。
         for center in &self.holes {
             let (cx, cy) = self.point(*center);
             let radius = (self.scale * 0.055).max(2.);
-            let mut paths = Vec::new();
+            let mut port = ports
+                .as_deref_mut()
+                .map(|ports| ports.entry((cx, cy)).or_default());
+            let mut paths: Vec<CircuitPath> = Vec::new();
             for (points, thickness) in self.paths {
+                // For intersecting ports, keep the exact clipped scanlines
+                // in residual ink. Recreating a full disk would seal a hole.
+                let thickness = match thickness {
+                    Stroke::DotFill { x, y, radius: r }
+                        if ((x - cx) as f32).hypot((y - cy) as f32) <= r as f32 + radius + 0.5 =>
+                    {
+                        Stroke::ClippedFill
+                    }
+                    _ => thickness,
+                };
+                // Clip this pen movement without lifting at every sample.
+                let first = paths.len();
                 for pair in points.windows(2) {
                     let (a, b) = (pair[0], pair[1]);
                     let dx = (b.0 - a.0) as f32;
@@ -410,14 +432,33 @@ impl Drawing {
                                 (a.1 as f32 + dy * t).round() as i32,
                             )
                         };
-                        paths.push((vec![point(low), point(high)], thickness));
+                        let (a, b) = (point(low), point(high));
+                        if let Some(port) = &mut port
+                            && thickness == Stroke::Pen
+                        {
+                            if low > 0. {
+                                port.insert(a);
+                            }
+                            if high < 1. {
+                                port.insert(b);
+                            }
+                        }
+                        if let Some((line, _)) = paths[first..].last_mut()
+                            && line.last() == Some(&a)
+                        {
+                            line.push(b);
+                        } else {
+                            paths.push((vec![a, b], thickness));
+                        }
                     }
                 }
             }
             self.paths = paths;
         }
         for center in self.holes.clone() {
-            self.circle(center, 0.055);
+            let (x, y) = self.point(center);
+            let points = self.circle_points(center, 0.055, 0.);
+            self.paths.push((points, Stroke::OpenPort { x, y }));
         }
         self.paths
     }
@@ -443,7 +484,13 @@ impl Drawing {
     }
 }
 // 2026-11-22：按字体采样的小数笔宽覆盖像素，避免整数笔刷把两像素线扩成三像素。
-fn pen_paths(paths: Vec<CircuitPath>, width: f32, pen_offset: f32) -> Result<Option<Glyph>> {
+fn pen_paths(
+    paths: Vec<CircuitPath>,
+    width: f32,
+    pen_offset: f32,
+    mut ports: Option<PortRings>,
+) -> Result<Option<Glyph>> {
+    let record_paths = ports.is_some();
     let mut points = paths.iter().flat_map(|(points, _)| points);
     let Some(&(x, y)) = points.next() else {
         return Ok(None);
@@ -456,23 +503,67 @@ fn pen_paths(paths: Vec<CircuitPath>, width: f32, pen_offset: f32) -> Result<Opt
     let (w, h) = ((x1 - left + pad + 1) as u32, (y1 - top + pad + 1) as u32);
     Glyphs::check_size(w, h)?;
     let mut mask = GrayImage::new(w, h);
+    let mut native = super::native::Recorder::new(record_paths);
+    // A terminal can be specified on both adjacent branches. Keep every
+    // raster pass (including its seeded wobble), but plot that terminal once.
+    // The set is local to this circuit. Never coalesce ordinary pen paths.
+    let mut terminals = std::collections::BTreeSet::new();
     for (points, pen) in paths {
         let diameter = match pen {
-            Stroke::Pen => width,
-            Stroke::DotFill => 1.,
+            Stroke::Pen | Stroke::OpenPort { .. } => width,
+            Stroke::DotFill { .. } | Stroke::ClippedFill => 1.,
         };
-        let offset = if matches!(pen, Stroke::Pen) {
+        let offset = if matches!(pen, Stroke::Pen | Stroke::OpenPort { .. }) {
             pen_offset
         } else {
             0.
+        };
+        // Record the disk once, on its centre row. Keep painting every
+        // scanline below so normal rendering and layout are unchanged.
+        let mut residual = if let Stroke::DotFill { x, y, radius } = pen {
+            if record_paths && points[0].1 == y && terminals.insert(pen) {
+                native.dot((x - left) as f32, (y - top) as f32, radius as f32 + 0.5);
+            }
+            None
+        } else if let Stroke::OpenPort { x, y } = pen {
+            let ring = ports.as_mut().and_then(|p| p.remove(&(x, y)));
+            match ring.map(|contacts| ports::pinned(&points, contacts)) {
+                // A detached ring can fit in one pixel. Trace its actual
+                // impression and keep the other wires in their native form.
+                Some(ring) if ring.windows(2).all(|p| p[0] == p[1]) => native.raster((w, h)),
+                Some(ring) => {
+                    native.line(
+                        ring.into_iter()
+                            .map(|(u, v)| (u - left as f32 + offset, v - top as f32 + offset)),
+                    );
+                    None
+                }
+                None => None,
+            }
+        } else if record_paths
+            && (matches!(pen, Stroke::ClippedFill)
+                || points.windows(2).all(|pair| pair[0] == pair[1]))
+        {
+            native.raster((w, h))
+        } else {
+            native.line(
+                points
+                    .iter()
+                    .map(|&(x, y)| ((x - left) as f32 + offset, (y - top) as f32 + offset)),
+            );
+            None
         };
         for pair in points.windows(2) {
             let a = (pair[0].0 - left, pair[0].1 - top);
             let b = (pair[1].0 - left, pair[1].1 - top);
             super::stroke::draw(&mut mask, a, b, diameter, offset, true);
+            if let Some(extra) = residual.as_deref_mut() {
+                super::stroke::draw(extra, a, b, diameter, offset, true);
+            }
         }
     }
     Ok(Some(Glyphs::trim(Glyph {
+        native: native.finish(),
         mask,
         advance: 0.,
         left,
@@ -689,7 +780,9 @@ impl Glyphs<'_> {
         } else {
             0.
         };
-        if let Some(ink) = pen_paths(draw.finish(), width, offset)? {
+        let mut ports = self.pen.record_paths.then(PortRings::new);
+        let paths = draw.finish(ports.as_mut());
+        if let Some(ink) = pen_paths(paths, width, offset, ports)? {
             children.push((ink, 0, 0));
         }
         let mut result = Self::compose(0., children, Vec::new())?;
@@ -740,7 +833,7 @@ mod tests {
     #[test]
     fn horizontal_ink_coverage_tracks_fractional_pen_width() {
         for width in [0.75, 1., 1.4, 2., 2.8] {
-            let ink = pen_paths(vec![(vec![(0, 0), (20, 0)], Stroke::Pen)], width, 0.)
+            let ink = pen_paths(vec![(vec![(0, 0), (20, 0)], Stroke::Pen)], width, 0., None)
                 .unwrap()
                 .unwrap();
             let coverage: f32 = (0..ink.mask.height())
@@ -754,7 +847,7 @@ mod tests {
     fn subpixel_wires_remain_continuous_in_all_directions() {
         use imageproc::region_labelling::{Connectivity, connected_components};
         for end in [(72, 31), (31, -72), (-72, -13), (-17, 72), (72, 0), (0, 72)] {
-            let wire = pen_paths(vec![(vec![(0, 0), end], Stroke::Pen)], 0.75, 0.)
+            let wire = pen_paths(vec![(vec![(0, 0), end], Stroke::Pen)], 0.75, 0., None)
                 .unwrap()
                 .unwrap();
             let ink = GrayImage::from_fn(wire.mask.width(), wire.mask.height(), |x, y| {

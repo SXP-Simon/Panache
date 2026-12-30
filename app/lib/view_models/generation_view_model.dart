@@ -11,8 +11,9 @@ class _GenerationOperation {
     this.engine, {
     required this.sampling,
     required this.livePreview,
+    this.plotting = false,
   });
-  final bool sampling, livePreview;
+  final bool sampling, livePreview, plotting;
   final EngineGateway engine;
   final _submitted = Completer<String?>();
   bool cancelled = false;
@@ -47,6 +48,7 @@ class GenerationViewModel extends ChangeNotifier {
   _GenerationOperation? _operation;
   bool get livePreviewRunning => _operation?.livePreview == true;
   bool get sampling => _operation?.sampling == true;
+  bool get plotting => _operation?.plotting == true;
   bool get stopping => _operation?.stopping != null;
   bool get available =>
       !disposed &&
@@ -63,6 +65,7 @@ class GenerationViewModel extends ChangeNotifier {
     Future<void> Function()? onSubmitted,
     VoidCallback? onRateLimited,
     bool Function()? acceptPreview,
+    ValueChanged<Uint8List>? deliverExport,
     int? samplePage,
   }) async {
     if (!available) return false;
@@ -71,6 +74,7 @@ class GenerationViewModel extends ChangeNotifier {
       engine,
       sampling: samplePage != null,
       livePreview: preview && livePreview,
+      plotting: deliverExport != null,
     );
     _operation = operation;
     bool current() =>
@@ -123,8 +127,13 @@ class GenerationViewModel extends ChangeNotifier {
       } else {
         final bytes = await engine.export(submittedId);
         if (!current()) return false;
-        exportBytes = bytes;
-        exportExtension = pdf ? 'pdf' : 'zip';
+        if (deliverExport == null) {
+          exportBytes = bytes;
+          exportExtension = pdf ? 'pdf' : 'zip';
+        } else {
+          // A dialog can own the download without replacing the main export.
+          deliverExport(bytes);
+        }
       }
       progress = 100;
       succeeded = true;

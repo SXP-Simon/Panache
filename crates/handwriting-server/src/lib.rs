@@ -65,7 +65,7 @@ struct App {
     store: Mutex<Store>,
     semaphore: Arc<Semaphore>,
     fonts: BTreeMap<String, PathBuf>,
-    font_cache: Mutex<HashMap<String, Arc<fontdue::Font>>>,
+    font_cache: Mutex<HashMap<String, handwriting_core::fonts::PrimaryFont>>,
     local_fonts: Option<LocalFonts>,
     rates: Mutex<HashMap<String, (Instant, u32)>>,
 }
@@ -130,10 +130,24 @@ impl Server {
         {
             return Err(Error::new("invalid_config", "Web 目录必须包含 index.html"));
         }
-        let fonts = config
+        let mut fonts = config
             .font_dir
-            .files(|s| s.ends_with(".ttf") || s.ends_with(".otf") || s.ends_with(".ttc"))
+            .files(|s| {
+                let lower = s.to_ascii_lowercase();
+                lower.ends_with(".ttf")
+                    || lower.ends_with(".otf")
+                    || lower.ends_with(".ttc")
+                    || lower.ends_with(".svg")
+            })
             .map_err(storage_error)?;
+        fonts.retain(|name, path| {
+            !name.to_ascii_lowercase().ends_with(".svg")
+                || handwriting_core::svg_font::SingleLineSvgFont::read_candidate_bounded(
+                    path,
+                    handwriting_core::svg_font::MAX_BYTES,
+                )
+                .is_some()
+        });
         if fonts.is_empty() {
             return Err(Error::new("invalid_config", "未找到默认字体"));
         }
@@ -268,7 +282,7 @@ async fn read_local_font(
 }
 async fn version(State(s): State<Server>) -> Json<serde_json::Value> {
     Json(
-        serde_json::json!({"version":s.0.config.version,"capabilities":{"local_fonts":s.0.local_fonts.is_some(),"task_cancellation":true,"task_submission_id":true,"export_blur":true,"preview_page":true,"fine_edit":true,"multi_background":true}}),
+        serde_json::json!({"version":s.0.config.version,"capabilities":{"local_fonts":s.0.local_fonts.is_some(),"task_cancellation":true,"task_submission_id":true,"export_blur":true,"preview_page":true,"fine_edit":true,"multi_background":true,"writerstudio":true}}),
     )
 }
 struct Upload {
@@ -369,11 +383,12 @@ async fn submit(
             return Ok(response());
         }
     }
-    Parameters::from_form(&fields)?;
-    let text = fields
-        .get("text")
-        .ok_or_else(|| Error::new("invalid_parameter", "缺少 text"))?;
-    handwriting_core::validate_document(text, &s.0.config.limits)?;
+    let params = Parameters::from_form(&fields)?;
+    match fields.get("text") {
+        Some(text) => handwriting_core::validate_document(text, &s.0.config.limits)?,
+        None if params.plotter_calibration => {}
+        None => return Err(Error::new("invalid_parameter", "缺少 text").into()),
+    }
     let token = {
         // 2026-10-24：上传期间的取消墓碑与并发重试都不能重新启动同一任务。
         let mut store = s.0.store.lock().unwrap();

@@ -63,12 +63,13 @@ impl Glyphs<'_> {
             return Ok(None);
         };
         let font = self.book.primary();
-        if font.lookup_glyph_index(c) != 0 {
+        if !self.book.is_single_line() && font.lookup_glyph_index(c) != 0 {
             let (m, data) = font.rasterize(c, size);
             // 2026-10-24：原生圈号优先；只有空字形或与缺字占位相同的墨迹才补绘。
             let (_, missing) = font.rasterize_indexed(0, size);
             if data.iter().any(|alpha| *alpha >= 128) && data != missing {
                 return Ok(Some(Self::trim(Glyph {
+                    native: None,
                     mask: GrayImage::from_raw(m.width as u32, m.height as u32, data).unwrap(),
                     advance: m.advance_width.max((m.xmin + m.width as i32) as f32),
                     left: m.xmin,
@@ -190,6 +191,7 @@ mod tests {
                     let (m, data) = book.primary().rasterize(c, size);
                     assert_ne!(book.primary().lookup_glyph_index(c), 0);
                     let expected = Glyphs::trim(Glyph {
+                        native: None,
                         mask: GrayImage::from_raw(m.width as u32, m.height as u32, data).unwrap(),
                         advance: m.advance_width.max((m.xmin + m.width as i32) as f32),
                         left: m.xmin,

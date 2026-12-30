@@ -12,6 +12,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../models/engine_failure.dart';
 import '../models/upload.dart';
+import 'font_preview_loader.dart';
 
 enum PdfImportMode { text, layout, fill }
 
@@ -89,6 +90,9 @@ class PdfSourcePage {
 final _pdfFonts = <String, Future<void>>{};
 
 Future<String> loadPdfHandwritingFont(Upload? upload, String? selected) async {
+  if (isSingleLineSvgFont(fontName: selected, fontFile: upload)) {
+    return wenKaiFamily;
+  }
   final name = selected ?? '神韵英子楷书.ttf';
   final family = upload == null
       ? 'PanachePDF-$name'

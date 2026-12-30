@@ -56,6 +56,21 @@ fn default_latin_scale() -> u8 {
 pub struct Parameters {
     #[serde(skip)]
     pub png_finish: Option<crate::export_blur::Finish>,
+    /// A delivery option, deliberately excluded from the saved layout identity.
+    #[serde(skip)]
+    pub writerstudio: Option<crate::writerstudio::Options>,
+    #[serde(skip)]
+    pub plotter_format: crate::writerstudio::PlotterFormat,
+    #[serde(skip)]
+    pub plotter_gcode: crate::writerstudio::GcodeConfig,
+    #[serde(skip)]
+    pub plotter_hpgl: crate::writerstudio::HpglConfig,
+    #[serde(skip)]
+    pub plotter_svg_grouping: crate::writerstudio::SvgGrouping,
+    #[serde(skip)]
+    pub plotter_max_segment_mm: Option<f64>,
+    #[serde(skip)]
+    pub plotter_calibration: bool,
     #[serde(flatten)]
     pub camera: crate::export::CameraInput,
     #[serde(default)]
@@ -154,6 +169,13 @@ impl Default for Parameters {
     fn default() -> Self {
         Self {
             png_finish: None,
+            writerstudio: None,
+            plotter_format: Default::default(),
+            plotter_gcode: Default::default(),
+            plotter_hpgl: Default::default(),
+            plotter_svg_grouping: Default::default(),
+            plotter_max_segment_mm: None,
+            plotter_calibration: false,
             camera: Default::default(),
             layout_style: LayoutStyle::Standard,
             math_writing_style: MathWritingStyle::Neat,
@@ -393,6 +415,132 @@ impl Parameters {
             .transpose()
             .map_err(|_| Error::new("invalid_parameter", "两点渐变柔化参数格式无效"))?;
         p.png_finish = crate::export_blur::finish(uniform, gradient)?;
+        if let Some(s) = f.get("writerstudio") {
+            if p.preview
+                || p.pdf_save
+                || p.png_finish.is_some_and(|finish| finish.active())
+                || s.len() > 1024
+            {
+                return Err(Error::new(
+                    "invalid_parameter",
+                    "写字机导出不能同时请求图片预览、PDF 或图片柔化",
+                ));
+            }
+            let options: crate::writerstudio::Options = serde_json::from_str(s)
+                .map_err(|_| Error::new("invalid_parameter", "写字机导出参数格式无效"))?;
+            options.validate()?;
+            p.plotter_format = match f.get("plotter_format").map(String::as_str) {
+                None | Some("wsproj") => crate::writerstudio::PlotterFormat::Wsproj,
+                Some("svg") => crate::writerstudio::PlotterFormat::Svg,
+                Some("json") => crate::writerstudio::PlotterFormat::Json,
+                Some("gcode") => crate::writerstudio::PlotterFormat::Gcode,
+                Some("hpgl") => crate::writerstudio::PlotterFormat::Hpgl,
+                Some(_) => {
+                    return Err(Error::new(
+                        "invalid_parameter",
+                        "写字机导出格式无效，仅支持 wsproj、svg、json、gcode 或 hpgl",
+                    ));
+                }
+            };
+            if let Some(raw_gcode) = f.get("plotter_gcode") {
+                if p.plotter_format != crate::writerstudio::PlotterFormat::Gcode
+                    || raw_gcode.len() > 1024
+                {
+                    return Err(Error::new(
+                        "invalid_parameter",
+                        "plotter_gcode 仅在 plotter_format 为 gcode 时可用，且长度不超过 1024 字节",
+                    ));
+                }
+                let cfg: crate::writerstudio::GcodeConfig = serde_json::from_str(raw_gcode)
+                    .map_err(|_| Error::new("invalid_parameter", "G-code 参数格式无效"))?;
+                cfg.validate()?;
+                p.plotter_gcode = cfg;
+            }
+            if let Some(raw_hpgl) = f.get("plotter_hpgl") {
+                if p.plotter_format != crate::writerstudio::PlotterFormat::Hpgl
+                    || raw_hpgl.len() > 1024
+                {
+                    return Err(Error::new(
+                        "invalid_parameter",
+                        "plotter_hpgl 仅在 plotter_format 为 hpgl 时可用，且长度不超过 1024 字节",
+                    ));
+                }
+                let cfg: crate::writerstudio::HpglConfig = serde_json::from_str(raw_hpgl)
+                    .map_err(|_| Error::new("invalid_parameter", "HP-GL 参数格式无效"))?;
+                cfg.validate()?;
+                p.plotter_hpgl = cfg;
+            }
+            if let Some(raw_grouping) = f.get("plotter_svg_grouping") {
+                if p.plotter_format != crate::writerstudio::PlotterFormat::Svg {
+                    return Err(Error::new(
+                        "invalid_parameter",
+                        "plotter_svg_grouping 仅在 plotter_format 为 svg 时可用",
+                    ));
+                }
+                p.plotter_svg_grouping = match raw_grouping.as_str() {
+                    "blocks" => crate::writerstudio::SvgGrouping::Blocks,
+                    "by_color" => crate::writerstudio::SvgGrouping::ByColor,
+                    "by_kind" => crate::writerstudio::SvgGrouping::ByKind,
+                    "axidraw" => crate::writerstudio::SvgGrouping::Axidraw,
+                    "preview" => crate::writerstudio::SvgGrouping::Preview,
+                    _ => {
+                        return Err(Error::new(
+                            "invalid_parameter",
+                            "SVG 分组方式无效，仅支持 blocks、by_color、by_kind、axidraw 或 preview",
+                        ));
+                    }
+                };
+            }
+            if let Some(raw_seg) = f.get("plotter_max_segment_mm") {
+                if p.plotter_format != crate::writerstudio::PlotterFormat::Json {
+                    return Err(Error::new(
+                        "invalid_parameter",
+                        "plotter_max_segment_mm 仅在 plotter_format 为 json 时可用",
+                    ));
+                }
+                let step = raw_seg
+                    .parse::<f64>()
+                    .map_err(|_| Error::new("invalid_parameter", "弧长细分步长格式无效"))?;
+                if !step.is_finite() || !(0.1..=50.0).contains(&step) {
+                    return Err(Error::new(
+                        "invalid_parameter",
+                        "弧长细分步长 plotter_max_segment_mm 须在 0.1 到 50 mm 之间",
+                    ));
+                }
+                p.plotter_max_segment_mm = Some(step);
+            }
+            if matches!(
+                p.plotter_format,
+                crate::writerstudio::PlotterFormat::Svg
+                    | crate::writerstudio::PlotterFormat::Gcode
+                    | crate::writerstudio::PlotterFormat::Hpgl
+            ) && options.page.is_none()
+            {
+                return Err(Error::new(
+                    "invalid_parameter",
+                    "SVG、G-code 与 HP-GL 每次导出一页，请在 writerstudio 中指定 page 页码",
+                ));
+            }
+            p.plotter_calibration = boolean(f, "plotter_calibration", false)?;
+            if p.plotter_calibration && options.page.is_some_and(|page| page != 1) {
+                return Err(Error::new("invalid_parameter", "硬件标定样张仅包含第 1 页"));
+            }
+            if p.plotter_calibration && options.dot_dab {
+                return Err(Error::new(
+                    "invalid_parameter",
+                    "硬件标定样张不接受 dot_dab，请保持标定几何原样",
+                ));
+            }
+            p.writerstudio = Some(options);
+        } else if f.contains_key("plotter_format")
+            || f.contains_key("plotter_gcode")
+            || f.contains_key("plotter_hpgl")
+            || f.contains_key("plotter_svg_grouping")
+            || f.contains_key("plotter_max_segment_mm")
+            || f.contains_key("plotter_calibration")
+        {
+            return Err(Error::new("invalid_parameter", "缺少写字机参数"));
+        }
         p.ink_layers = boolean(f, "ink_layers", false)?;
         p.illustration_uses_pen = boolean(f, "illustration_uses_pen", false)?;
         p.hand_drawn_tables = boolean(f, "hand_drawn_tables", false)?;
@@ -481,6 +629,55 @@ impl Parameters {
 
     pub fn validate(&self, width: u32, height: u32, limits: &Limits) -> Result<()> {
         self.validate_script_thickness()?;
+        if let Some(options) = self.writerstudio {
+            options.validate()?;
+            self.plotter_gcode.validate()?;
+            self.plotter_hpgl.validate()?;
+            if let Some(step) = self.plotter_max_segment_mm
+                && (!step.is_finite() || !(0.1..=50.0).contains(&step))
+            {
+                return Err(Error::new(
+                    "invalid_parameter",
+                    "弧长细分步长 plotter_max_segment_mm 须在 0.1 到 50 mm 之间",
+                ));
+            }
+            if matches!(
+                self.plotter_format,
+                crate::writerstudio::PlotterFormat::Svg
+                    | crate::writerstudio::PlotterFormat::Gcode
+                    | crate::writerstudio::PlotterFormat::Hpgl
+            ) && options.page.is_none()
+            {
+                return Err(Error::new(
+                    "invalid_parameter",
+                    "SVG、G-code 与 HP-GL 每次导出一页，请在 writerstudio 中指定 page 页码",
+                ));
+            }
+            if options.page.is_some_and(|page| page > limits.max_pages) {
+                return Err(Error::new("page_limit", "写字机页码超出上限"));
+            }
+            if self.plotter_calibration {
+                if options.page.is_some_and(|page| page != 1) {
+                    return Err(Error::new("invalid_parameter", "硬件标定样张仅包含第 1 页"));
+                }
+                if options.dot_dab {
+                    return Err(Error::new(
+                        "invalid_parameter",
+                        "硬件标定样张不接受 dot_dab，请保持标定几何原样",
+                    ));
+                }
+                let height_mm = (options.width_mm * f64::from(height) / f64::from(width.max(1))
+                    * 10_000.0)
+                    .round()
+                    / 10_000.0;
+                crate::writerstudio::CalibrationSpec {
+                    width_mm: options.width_mm,
+                    height_mm,
+                    pen_mm: options.pen_mm,
+                }
+                .validate()?;
+            }
+        }
         if let Some(page) = self.preview_page
             && page > limits.max_pages
         {
@@ -897,5 +1094,50 @@ mod tests {
         let err = Parameters::from_form(&form).unwrap_err();
         assert_eq!(err.code, "invalid_parameter");
         assert!(err.message.contains("笔画粗细"), "{}", err.message);
+    }
+
+    #[test]
+    fn plotter_formats_and_gcode_validate_against_writerstudio_options() {
+        use crate::writerstudio::{GcodeConfig, PenLift, PlotterFormat};
+        let mut form = HashMap::new();
+        form.insert("preview".into(), "false".into());
+        form.insert("plotter_format".into(), "json".into());
+        assert!(Parameters::from_form(&form).is_err());
+
+        form.insert("writerstudio".into(), r#"{"width_mm":148}"#.into());
+        assert_eq!(
+            Parameters::from_form(&form).unwrap().plotter_format,
+            PlotterFormat::Json
+        );
+        form.insert("plotter_format".into(), "svg".into());
+        assert!(Parameters::from_form(&form).is_err());
+        form.insert("plotter_format".into(), "gcode".into());
+        assert!(Parameters::from_form(&form).is_err());
+
+        form.insert("writerstudio".into(), r#"{"width_mm":148,"page":1}"#.into());
+        let default_gcode = Parameters::from_form(&form).unwrap();
+        assert_eq!(default_gcode.plotter_format, PlotterFormat::Gcode);
+        assert_eq!(default_gcode.plotter_gcode, GcodeConfig::default());
+
+        form.insert(
+            "plotter_gcode".into(),
+            r#"{"lift":{"kind":"servo","pen_up_pwm":35,"pen_down_pwm":95,"dwell_ms":120}}"#.into(),
+        );
+        let servo = Parameters::from_form(&form).unwrap();
+        assert!(matches!(servo.plotter_gcode.lift, PenLift::Servo { .. }));
+        form.insert("plotter_format".into(), "json".into());
+        assert!(Parameters::from_form(&form).is_err());
+
+        let mut cal_form = HashMap::new();
+        cal_form.insert("preview".into(), "false".into());
+        cal_form.insert("plotter_calibration".into(), "true".into());
+        assert!(Parameters::from_form(&cal_form).is_err());
+        cal_form.insert("writerstudio".into(), r#"{"width_mm":148,"page":2}"#.into());
+        assert!(Parameters::from_form(&cal_form).is_err());
+        cal_form.insert("writerstudio".into(), r#"{"width_mm":148,"page":1}"#.into());
+        let cal = Parameters::from_form(&cal_form).unwrap();
+        assert!(cal.plotter_calibration);
+        assert!(cal.validate(1480, 2100, &Limits::default()).is_ok());
+        assert!(cal.validate(5000, 1000, &Limits::default()).is_err());
     }
 }

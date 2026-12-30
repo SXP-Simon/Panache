@@ -39,6 +39,7 @@ impl Glyphs<'_> {
         let mut prev_was_tall_span = false;
         let mut script_anchor: Option<(ScriptBase, bool, bool)> = None;
         let mut phantom_anchor: Option<ScriptBase> = None;
+        let mut prev_char_and_at: Option<(char, i32)> = None;
         let mut index = 0usize;
         while index < nodes.len() {
             let node = &nodes[index];
@@ -54,6 +55,37 @@ impl Glyphs<'_> {
                 consumed = span.close_start + span.close_len - index;
                 let glyph = self.delimited_span(span, nodes, size, depth)?;
                 script_anchor = Some((ScriptBase::of(&glyph), false, true));
+                (glyph, x.round() as i32)
+            } else if !math
+                && self.allow_ligatures
+                && matches!(node, Node::Char(_))
+                && let Some((len, res)) = {
+                    let mut chars = Vec::with_capacity(4);
+                    for n in nodes[index..].iter().take(4) {
+                        match *n {
+                            Node::Char(c) if !c.is_whitespace() => chars.push(c),
+                            _ => break,
+                        }
+                    }
+                    self.single_line_ligature(&chars, size)
+                        .filter(|(len, _)| {
+                            !matches!(nodes.get(index + len), Some(Node::Scripts { .. }))
+                                && (!self.prime_scripts
+                                    || !matches!(nodes.get(index + len), Some(Node::Char(c)) if super::super::units::is_prime_char(*c)))
+                        })
+                }
+            {
+                consumed = len;
+                let glyph = res?;
+                if let (Some((prev_c, prev_at)), Some(svg), Node::Char(first_c)) =
+                    (prev_char_and_at, self.book.single_line_font(), node)
+                {
+                    let kern = svg.kern_em(prev_c, *first_c) * size;
+                    if kern != 0.0 {
+                        x = (x + kern).max(prev_at as f32 + 1.0);
+                    }
+                }
+                script_anchor = Some((ScriptBase::of(&glyph), false, false));
                 (glyph, x.round() as i32)
             } else if self.prime_scripts
                 && let Node::Scripts { upper, lower } = node
@@ -260,10 +292,14 @@ impl Glyphs<'_> {
                 } else {
                     self.node_at(node, size, depth + 1)?
                 };
-                if matches!(node, Node::Char(_))
+                if let Node::Char(c) = node
                     && !super::super::units::keeps_grid_cell(std::slice::from_ref(node))
                 {
-                    glyph = glyph.compact(size);
+                    glyph = if self.book.uses_single_line(*c) {
+                        glyph.keep_single_line_bearings(size)
+                    } else {
+                        glyph.compact(size)
+                    };
                 }
                 let clamp_tall = self.written_fine30
                     && matches!(
@@ -280,6 +316,15 @@ impl Glyphs<'_> {
                     crate::text::is_descender_script_base(node),
                     clamp_tall,
                 ));
+                if let (Some((prev_c, prev_at)), Some(svg), Node::Char(first_c)) =
+                    (prev_char_and_at, self.book.single_line_font(), node)
+                    && !super::super::units::keeps_grid_cell(std::slice::from_ref(node))
+                {
+                    let kern = svg.kern_em(prev_c, *first_c) * size;
+                    if kern != 0.0 {
+                        x = (x + kern).max(prev_at as f32 + 1.0);
+                    }
+                }
                 (glyph, x.round() as i32)
             };
             last_script_bounds = next_script_bounds;
@@ -288,6 +333,14 @@ impl Glyphs<'_> {
                 return Err(Error::new("invalid_layout", "数学子结构超过内存预算"));
             }
             x = at as f32 + glyph.advance;
+            prev_char_and_at = if !consumed_span
+                && !is_script_attachment
+                && let Node::Char(last_c) = nodes[index + consumed - 1]
+            {
+                Some((last_c, at))
+            } else {
+                None
+            };
             let pushed_idx = children.len();
             let has_ink = glyph.ink;
             children.push((glyph, at, 0));
@@ -320,18 +373,59 @@ impl Glyphs<'_> {
         let mut x: f32 = 0.;
         let mut children: Vec<PositionedGlyph> = Vec::new();
         let mut child_bytes = 0usize;
-        for (offset, node) in nodes.iter().enumerate() {
-            let mut glyph = match *node {
-                Node::Char(c) if c.is_ascii_alphanumeric() => {
-                    let run = letters.next(c, node_index + offset, p.seed);
-                    self.write_letter(c, size, node_index + offset, run, p.latin_flow)?
+        let mut prev_char_and_at: Option<(char, i32)> = None;
+        let mut offset = 0usize;
+        while offset < nodes.len() {
+            let node = &nodes[offset];
+            let mut consumed = 1usize;
+            let glyph = if self.allow_ligatures
+                && matches!(node, Node::Char(_))
+                && let Some((len, res)) = {
+                    let mut chars = Vec::with_capacity(4);
+                    for n in nodes[offset..].iter().take(4) {
+                        match *n {
+                            Node::Char(c) if !c.is_whitespace() => chars.push(c),
+                            _ => break,
+                        }
+                    }
+                    self.single_line_ligature(&chars, size)
+                } {
+                consumed = len;
+                for k in 0..len {
+                    if let Node::Char(c) = nodes[offset + k]
+                        && c.is_ascii_alphanumeric()
+                    {
+                        letters.next(c, node_index + offset + k, p.seed);
+                    }
                 }
-                _ => self.node_at(node, size, 1)?,
+                res?
+            } else {
+                let mut g = match *node {
+                    Node::Char(c) if c.is_ascii_alphanumeric() => {
+                        let run = letters.next(c, node_index + offset, p.seed);
+                        self.write_letter(c, size, node_index + offset, run, p.latin_flow)?
+                    }
+                    _ => self.node_at(node, size, 1)?,
+                };
+                if let Node::Char(c) = node
+                    && !super::super::units::keeps_grid_cell(std::slice::from_ref(node))
+                {
+                    g = if self.book.uses_single_line(*c) {
+                        g.keep_single_line_bearings(size)
+                    } else {
+                        g.compact(size)
+                    };
+                }
+                g
             };
-            if matches!(node, Node::Char(_))
+            if let (Some((prev_c, prev_at)), Some(svg), Node::Char(first_c)) =
+                (prev_char_and_at, self.book.single_line_font(), node)
                 && !super::super::units::keeps_grid_cell(std::slice::from_ref(node))
             {
-                glyph = glyph.compact(size);
+                let kern = svg.kern_em(prev_c, *first_c) * size;
+                if kern != 0.0 {
+                    x = (x + kern).max(prev_at as f32 + 1.0);
+                }
             }
             let at = x.round() as i32;
             child_bytes = child_bytes.saturating_add(glyph.mask.len());
@@ -339,10 +433,15 @@ impl Glyphs<'_> {
                 return Err(Error::new("invalid_layout", "数学子结构超过内存预算"));
             }
             x = at as f32 + glyph.advance;
+            prev_char_and_at = match nodes[offset + consumed - 1] {
+                Node::Char(last_c) => Some((last_c, at)),
+                _ => None,
+            };
             children.push((glyph, at, 0));
             if x > 32768. {
                 return Err(Error::new("invalid_layout", "数学结构过宽"));
             }
+            offset += consumed;
         }
         Ok((x, children))
     }
@@ -361,7 +460,12 @@ impl Glyphs<'_> {
             let Node::Char(c) = *node else {
                 continue;
             };
-            let g = self.glyph(c, size)?.compact(size);
+            let g = self.glyph(c, size)?;
+            let g = if self.book.uses_single_line(c) {
+                g.keep_single_line_bearings(size)
+            } else {
+                g.compact(size)
+            };
             prime_bytes = prime_bytes.saturating_add(g.mask.len());
             if prime_bytes > 16_000_000 {
                 return Err(Error::new("invalid_layout", "数学子结构超过内存预算"));

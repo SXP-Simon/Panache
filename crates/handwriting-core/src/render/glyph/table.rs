@@ -226,6 +226,7 @@ impl Glyphs<'_> {
             let (a, b) = (x + cap as f32, y + before as f32);
             if horizontal { (a, b) } else { (b, a) }
         };
+        let mut native = super::native::Recorder::new(self.pen.record_paths);
         let mut path = vec![(0., 0.)];
         for (i, pair) in crossings.windows(2).enumerate() {
             let span = (pair[1] - pair[0]) as f32;
@@ -275,6 +276,7 @@ impl Glyphs<'_> {
                     point_at((start + end) * 0.5),
                     point_at(end),
                 ];
+                native.line(segment.into_iter().map(local));
                 stroke::draw_contact_path(
                     &mut mask,
                     &segment,
@@ -287,9 +289,11 @@ impl Glyphs<'_> {
             }
         }
         if !dashed {
+            native.line(path.iter().copied().map(local));
             stroke::draw_contact_path(&mut mask, &path, local, nib, nib.min(3.), touch(0), index);
         }
         Glyph {
+            native: native.finish(),
             mask,
             advance: 0.,
             left,
@@ -370,7 +374,13 @@ impl Glyphs<'_> {
         if let Some(delimiters) = written_delimiters {
             children.push((delimiters, 0, offset));
         }
-        let mut result = Self::compose_paths(advance, children, paths, self.pen.legacy_mask)?;
+        let mut result = Self::compose_ink(
+            advance,
+            children,
+            paths,
+            self.pen.legacy_mask,
+            self.pen.record_paths,
+        )?;
         if table.kind == TableKind::Matrix {
             let axis = self.glyph('x', size)?;
             result.top += (axis.top + axis.bottom() - result.top - result.bottom()) / 2;

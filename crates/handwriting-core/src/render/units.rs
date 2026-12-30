@@ -25,6 +25,7 @@ fn latin_word_unit(unit: &[Node]) -> bool {
                 || (c.is_alphabetic() && CodePointMapData::<Script>::new().get(*c) == Script::Latin)
         }
         [Node::Accent(base, _)] => latin_word_unit(base),
+        s if s.len() > 1 => s.iter().all(|n| latin_word_unit(std::slice::from_ref(n))),
         _ => false,
     }
 }

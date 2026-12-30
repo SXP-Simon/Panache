@@ -48,25 +48,44 @@ fn prepare(request: &Request, cancel: &Cancellation) -> Result<RenderRequest> {
             .map_err(io_error)?
             .as_nanos() as u64;
     }
-    let text = request
-        .fields
-        .get("text")
-        .cloned()
-        .ok_or_else(|| Error::new("invalid_parameter", "缺少 text"))?;
-    handwriting_core::validate_document(&text, &limits())?;
+    let text = match request.fields.get("text") {
+        Some(text) => {
+            handwriting_core::validate_document(text, &limits())?;
+            text.clone()
+        }
+        None if params.plotter_calibration => String::new(),
+        None => return Err(Error::new("invalid_parameter", "缺少 text")),
+    };
     let names = fonts(&request.font_dir)?;
     let primary = if let Some(upload) = request.files.get("font_file") {
-        FontBook::load(&read(&upload.path)?)?
+        FontBook::load_primary(&read(&upload.path)?)?
     } else {
         let name = request.fields.get("font_option").unwrap_or(&names[0]);
         if !names.contains(name) {
             return Err(Error::new("invalid_font", "字体不存在"));
         }
-        FontBook::load(&fs::read(request.font_dir.join(name)).map_err(io_error)?)?
+        let path = request.font_dir.join(name);
+        let bytes = if name.to_ascii_lowercase().ends_with(".svg") {
+            handwriting_core::svg_font::SingleLineSvgFont::read_candidate_bounded(
+                &path,
+                handwriting_core::svg_font::MAX_BYTES,
+            )
+            .ok_or_else(|| Error::new("invalid_font", "单线 SVG 字体不可用或超出限制"))?
+        } else {
+            fs::read(&path).map_err(io_error)?
+        };
+        FontBook::load_primary(&bytes)?
     };
-    let fonts = FontBook::with_request_fallbacks(primary, &text, &params, |name| {
+    let fonts = FontBook::with_primary_request_fallbacks(primary, &text, &params, |name| {
+        if name.to_ascii_lowercase().ends_with(".svg") {
+            return Ok(None);
+        }
         if names.iter().any(|available| available == name) {
-            FontBook::load(&fs::read(request.font_dir.join(name)).map_err(io_error)?).map(Some)
+            match FontBook::load_primary(&fs::read(request.font_dir.join(name)).map_err(io_error)?)?
+            {
+                handwriting_core::fonts::PrimaryFont::Outline(font) => Ok(Some(font)),
+                handwriting_core::fonts::PrimaryFont::SingleLine(_) => Ok(None),
+            }
         } else {
             Ok(None)
         }
@@ -127,7 +146,7 @@ fn generate(request: Request, task: &Mutex<Task>) -> Result<()> {
         }
         Ok(())
     };
-    let result = if params.pdf_save || !params.preview {
+    let result = if params.writerstudio.is_some() || params.pdf_save || !params.preview {
         Some(export(&render_request, &directory, &cancel, progress)?)
     } else if params.preview_ink_layers() {
         generation::generate(
@@ -173,19 +192,24 @@ fn export(
     cancel: &Cancellation,
     progress: impl FnMut(Event) -> Result<()>,
 ) -> Result<(PathBuf, &'static str)> {
-    let (name, mime) = if request.params.pdf_save {
-        ("export.pdf", "application/pdf")
+    let partial = directory.join("export.partial");
+    let mut file = fs::File::create(&partial).map_err(io_error)?;
+    let (name, mime, output) = if request.params.writerstudio.is_some() {
+        use handwriting_core::writerstudio::PlotterFormat;
+        let (name, mime) = match request.params.plotter_format {
+            PlotterFormat::Wsproj => ("panache.wsproj", "application/octet-stream"),
+            PlotterFormat::Svg => ("panache.svg", "image/svg+xml"),
+            PlotterFormat::Json => ("panache.plotter.json", "application/json"),
+            PlotterFormat::Gcode => ("panache.gcode", "text/plain; charset=utf-8"),
+            PlotterFormat::Hpgl => ("panache.hpgl", "application/vnd.hp-hpgl; charset=utf-8"),
+        };
+        (name, mime, Output::WriterStudio(&mut file))
+    } else if request.params.pdf_save {
+        ("export.pdf", "application/pdf", Output::Pdf(&mut file))
     } else {
-        ("export.zip", "application/zip")
+        ("export.zip", "application/zip", Output::Zip(&mut file))
     };
     let path = directory.join(name);
-    let partial = path.with_extension("partial");
-    let mut file = fs::File::create(&partial).map_err(io_error)?;
-    let output = if request.params.pdf_save {
-        Output::Pdf(&mut file)
-    } else {
-        Output::Zip(&mut file)
-    };
     generation::generate(request, cancel, output, progress)?;
     file.sync_all().map_err(io_error)?;
     drop(file);

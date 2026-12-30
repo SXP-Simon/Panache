@@ -15,6 +15,7 @@ mod rsi;
 mod save;
 mod storage;
 mod tuning;
+mod writerstudio;
 
 use anyhow::{Context, Result, ensure};
 use drafts::Drafts;
@@ -222,6 +223,18 @@ fn tool_result(out: Result<CallToolResult>) -> CallToolResult {
     out.unwrap_or_else(|error| {
         CallToolResult::error(vec![ContentBlock::text(format!("{error:#}"))])
     })
+}
+
+fn export_progress(ctx: &RequestContext<RoleServer>) -> impl Fn(usize) + use<> {
+    let progress_token = ctx.meta.get_progress_token();
+    let peer = ctx.peer.clone();
+    move |pages| {
+        if let Some(token) = &progress_token {
+            let update = rmcp::model::ProgressNotificationParam::new(token.clone(), pages as f64)
+                .with_message(format!("{pages} pages rendered"));
+            let _ = tokio::runtime::Handle::current().block_on(peer.notify_progress(update));
+        }
+    }
 }
 
 struct CancelOnDrop(Cancellation);
@@ -890,6 +903,23 @@ impl Panache {
     }
 
     #[tool(
+        description = "Export a page or all_pages to a local WriterStudio .wsproj, panache-plotter v1 .plotter.json (format=\"json\", optional max_segment_mm arc subdivision for SCARA), or one page to 1:1 mm SVG (format=\"svg\", optional svg_grouping=\"blocks\"|\"by_color\"|\"by_kind\"|\"axidraw\"|\"preview\"), offline GRBL/grblHAL/Marlin/Klipper G-code (format=\"gcode\", optional gcode config with servo dialects, park_mm, frame/alignment/bed_mm/pen swaps/dot_dwell_ms/merge_gap_mm/progress=\"off\"|\"comments\"|\"m73\"|\"lcd\", rejected in frame mode, avoid m73/lcd on stock 8-bit GRBL 1.1), or classic HP-GL (format=\"hpgl\", optional hpgl config with 40 units/mm, origin/offset_mm/angle_deg/two_point_align, velocity_cm_s, force FS 1..=8, park_mm, frame_only, 8-slot pen_carousel, bed_mm, merge_gap_mm). Optional dot_dab=true expands pinpoint dots into a subtle tilted rolling micro-orbit across all five formats. Set calibration=true (optional calibration_height_mm) to emit a 4-block pure-vector hardware calibration sheet in any of the five formats. Hybrid retains native paths and estimates other centerlines. No paper, fonts or machine control. Check pen width, dots and travel before use. Pressure and stroke order are approximate."
+    )]
+    async fn export_writerstudio(
+        &self,
+        Parameters(input): Parameters<WriterStudio>,
+        ctx: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let progress = export_progress(&ctx);
+        tool_result(
+            self.render(ctx, move |state, engine, cancel| {
+                writerstudio::export(state, engine, cancel, input, progress)
+            })
+            .await,
+        )
+    }
+
+    #[tool(
         description = "Export a revision in section order as PDF (default, includes paper) or ZIP of PNGs. For print-and-report, return the path, page count, review.unreviewed_pages and any pixel mismatch or comparison limitation in the receipt. To look up a listed page use read_section(view=review); only a requested new check needs preview_handwriting(view=review) at the exported revision. ZIP supports uniform export_blur_px or directional export_blur_gradient as shown in preview_handwriting. For transparent PNGs set style.transparent_background=true on creation (or tune transparent_background on an existing draft), then export ZIP. For clients that can receive embedded files, request include_file. An embedded resource URI is not a user-visible download URL. The returned path is local to the computer running Panache. With only this path, tell the user in their language: 'On the computer running Panache, open this file: <path>'. Put the path in inline code, never in a download link. If the chat host confirms a visible attachment, point to that attachment instead; if its receipt gives a download URL, include that exact URL in the final reply."
     )]
     async fn export_handwriting(
@@ -897,8 +927,7 @@ impl Panache {
         Parameters(input): Parameters<Export>,
         ctx: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        let progress_token = ctx.meta.get_progress_token();
-        let peer = ctx.peer.clone();
+        let progress = export_progress(&ctx);
         let result = self.render(ctx, move |state, engine, cancel| {
             let format = input.format.unwrap_or_default();
             let finish = engine::export_blur::finish(input.export_blur_px, input.export_blur_gradient)?;
@@ -963,11 +992,7 @@ impl Panache {
                         }
                         None => unreviewed.push(json!({"section":section,"page":page})),
                     }
-                    if let Some(token) = &progress_token {
-                        let update = rmcp::model::ProgressNotificationParam::new(token.clone(), pages as f64)
-                            .with_message(format!("{pages} pages rendered"));
-                        let _ = tokio::runtime::Handle::current().block_on(peer.notify_progress(update));
-                    }
+                    progress(pages);
                 })?;
                 let delivery = input.rsi_task_id.as_deref().map(|task_id| storage::RsiDelivery {
                     task_id,

@@ -201,7 +201,7 @@ pub struct Guide {
 }
 
 // Only creation distinguishes omitted choices from explicitly selected defaults.
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreationStyle {
     #[serde(default, deserialize_with = "explicit_value")]
@@ -231,6 +231,12 @@ impl CreationStyle {
             style.font.clone_from(font);
         } else if style.homework && bundled.iter().any(|id| id == "李国夫手写体.ttf") {
             style.font = "李国夫手写体.ttf".into();
+        } else if !bundled.is_empty() && !bundled.iter().any(|id| id == &style.font) {
+            style.font = bundled
+                .iter()
+                .find(|id| !id.to_ascii_lowercase().ends_with(".svg"))
+                .unwrap_or(&bundled[0])
+                .clone();
         }
         if style.homework {
             // Resolve only on creation: older saved styles keep their original rendering.
@@ -628,4 +634,66 @@ mod seed_schema_tests {
         let omitted: Style = serde_json::from_value(json!({})).unwrap();
         assert_eq!(omitted.font_size, 34);
     }
+}
+
+fn default_pen_mm() -> f64 {
+    handwriting_core::writerstudio::Pen::default().diameter_mm
+}
+
+pub use handwriting_core::writerstudio::PlotterFormat;
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WriterStudio {
+    pub draft_id: String,
+    /// Omit for latest.
+    pub revision: Option<u32>,
+    /// Default 1, or all sections with all_pages.
+    #[schemars(range(min = 1))]
+    pub section: Option<u32>,
+    /// Within section, default 1. Omit with all_pages.
+    #[schemars(range(min = 1))]
+    pub page: Option<usize>,
+    #[serde(default)]
+    pub all_pages: bool,
+    /// Project file (.wsproj, default), 1:1 physical-millimetre single-line SVG (.svg, one page per call), vendor-neutral trajectory JSON (.json, panache-plotter v1 with top-left mm, guides, blocks, and sampled 0..1 ink pressure), offline GRBL/grblHAL/Marlin/Klipper G-code (.gcode, one page per call), or classic HP-GL (.hpgl, one page per call, 40 integer units/mm).
+    #[serde(default)]
+    pub format: PlotterFormat,
+    /// Optional GRBL/grblHAL/Marlin/Klipper parameters when format is "gcode" (Z-axis spring pressure/taper, servo dialect including klipper_set_servo and grblhal_m68, park_mm parking/swap coordinate, dry-run framing, two-point alignment, multi-pen swap pause, bed bounds, dot_dwell_ms for gel/fountain-pen dots, merge_gap_mm to keep micro-gaps pen-down, progress="off"|"comments"|"m73"|"lcd" for 1-based resume markers and M73/M117 LCD telemetry; rejected in mode="frame", avoid m73/lcd on stock 8-bit GRBL 1.1). Rejected for other formats.
+    #[serde(default)]
+    pub gcode: Option<handwriting_core::writerstudio::GcodeConfig>,
+    /// Optional classic HP-GL parameters when format is "hpgl" (origin, offset_mm, angle_deg, two_point_align, velocity_cm_s, pen force FS 1..=8, 8-slot pen_carousel mapping, bed_mm bounds, park_mm end park, frame_only inkless framing quad, merge_gap_mm to chain micro-gaps with PD). Rejected for other formats.
+    #[serde(default)]
+    pub hpgl: Option<handwriting_core::writerstudio::HpglConfig>,
+    /// SVG grouping when format is "svg": blocks (default, WriterStudio compatible), by_color (AxiDraw/vpype Inkscape layers), by_kind, axidraw (adds non-plotting %0-guide paper/ruling/ink-bbox/registration layer and !pause-pen-* layers between colors), or preview (adds non-plotting %0-travel air/swap travel and %0-direction start-dot/chevron diagnostic layers on top of axidraw).
+    #[serde(default)]
+    pub svg_grouping: handwriting_core::writerstudio::SvgGrouping,
+    /// Optional uniform arc-length subdivision step in mm (0.1..=50) when format is "json" for SCARA/BrachioGraph inverse kinematics.
+    #[schemars(range(min = 0.1, max = 50))]
+    #[serde(default)]
+    pub max_segment_mm: Option<f64>,
+    /// Full sheet width including margins. Height scales to match.
+    #[schemars(range(min = 10, max = 1000))]
+    pub width_mm: f64,
+    /// Measured pen line width.
+    #[serde(default = "default_pen_mm")]
+    #[schemars(range(min = 0.1, max = 2))]
+    pub pen_mm: f64,
+    #[serde(default)]
+    pub mode: handwriting_core::writerstudio::Mode,
+    #[serde(default)]
+    pub compensation: handwriting_core::writerstudio::Compensation,
+    /// Expand pinpoint open dot strokes into a subtle tilted rolling micro-orbit so gel/rollerball pens reliably transfer ink across all five export formats. Rejected when calibration=true.
+    #[serde(default)]
+    pub dot_dab: bool,
+    /// Emit a deterministic 4-block pure-vector hardware calibration sheet (fiducials A/B + 5/10 mm ruler, 0.15..0.50 mm nib overlap gauge, 4.0..0.05 mm lift/dot_dwell_ms ladder, CCW 11-o'clock circles + chevrons + 3-stroke box) instead of rendering manuscript text.
+    #[serde(default)]
+    pub calibration: bool,
+    /// Optional explicit calibration sheet height in mm (80..=1000) when calibration=true; defaults to the draft paper aspect ratio.
+    #[schemars(range(min = 80, max = 1000))]
+    #[serde(default)]
+    pub calibration_height_mm: Option<f64>,
+    /// Embed files up to 512 KiB.
+    #[serde(default)]
+    pub include_file: bool,
 }

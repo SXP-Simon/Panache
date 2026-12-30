@@ -5,6 +5,7 @@ mod returning;
 use super::{Glyph, MathPen, Stroke, is_li_guofu, quadratic_stroke};
 use crate::{Result, fine_edit::LayoutVersion, fonts::visible_glyph};
 use fontdue::Font;
+pub(crate) use quick::same_shape;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::render::glyph) enum Letter {
@@ -41,14 +42,19 @@ pub(in crate::render::glyph) enum GlyphSource {
     Pen(Letter),
 }
 
-pub(in crate::render::glyph) fn neat_kappa(font: &Font, c: char, size: f32) -> Option<Letter> {
+pub(in crate::render::glyph) fn neat_kappa(
+    font: &Font,
+    c: char,
+    size: f32,
+    prefer_pen: bool,
+) -> Option<Letter> {
     let letter = match c {
         'κ' => Letter::Kappa,
         'ϰ' if size <= 24. => Letter::SmallScriptKappa,
         'ϰ' => Letter::ScriptKappa,
         _ => return None,
     };
-    (is_li_guofu(font) || !visible_glyph(font, c)).then_some(letter)
+    (prefer_pen || is_li_guofu(font) || !visible_glyph(font, c)).then_some(letter)
 }
 
 pub(in crate::render::glyph) fn source(
@@ -56,11 +62,12 @@ pub(in crate::render::glyph) fn source(
     c: char,
     version: LayoutVersion,
     loose: bool,
+    prefer_pen: bool,
 ) -> GlyphSource {
     use GlyphSource::{Font, Pen};
     // Use the paper face for capitals with the same handwritten skeleton as a
     // Latin letter, even if its Greek cmap is missing. Source text stays Greek.
-    if loose
+    if (loose || prefer_pen)
         && let Some(alias) = quick::same_shape(c)
         && visible_glyph(font, alias)
     {
@@ -91,7 +98,7 @@ pub(in crate::render::glyph) fn source(
         'Φ' => Letter::CapitalPhi,
         _ => return Font(c),
     };
-    if version < LayoutVersion::Fine6 {
+    if !prefer_pen && version < LayoutVersion::Fine6 {
         return if version == LayoutVersion::Fine5 && matches!(letter, Letter::Omega | Letter::Mu) {
             Pen(letter)
         } else {
@@ -99,7 +106,7 @@ pub(in crate::render::glyph) fn source(
         };
     }
 
-    if loose || is_li_guofu(font) {
+    if loose || prefer_pen || is_li_guofu(font) {
         return Pen(letter);
     }
     if visible_glyph(font, c) {
@@ -327,8 +334,42 @@ mod tests {
         bytes.extend_from_slice(&[0; 4]);
         let font = FontBook::load(&bytes).unwrap();
         assert_eq!(
-            source(&font, 'α', LayoutVersion::Fine6, false),
+            source(&font, 'α', LayoutVersion::Fine6, false, false),
             GlyphSource::Font('α')
+        );
+    }
+
+    #[test]
+    fn prefer_pen_forces_mathpen_even_when_helper_ttf_has_greek_or_micro() {
+        let handlee = FontBook::load(include_bytes!(
+            "../../../../assets/latin/Handlee-Regular.ttf"
+        ))
+        .unwrap();
+        assert_eq!(
+            source(&handlee, 'µ', LayoutVersion::Fine6, false, true),
+            GlyphSource::Pen(Letter::Mu)
+        );
+        assert_eq!(
+            source(&handlee, 'μ', LayoutVersion::Fine6, false, true),
+            GlyphSource::Pen(Letter::Mu)
+        );
+        assert_eq!(
+            source(&handlee, 'Α', LayoutVersion::Fine6, false, true),
+            GlyphSource::Font('A')
+        );
+        assert_eq!(
+            source(&handlee, 'μ', LayoutVersion::Fine4, false, true),
+            GlyphSource::Pen(Letter::Mu)
+        );
+        let wenkai_path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+        let wenkai = FontBook::load(&fs::read(wenkai_path).unwrap()).unwrap();
+        assert!(visible_glyph(&wenkai, 'κ'));
+        assert_eq!(neat_kappa(&wenkai, 'κ', 36., false), None);
+        assert_eq!(neat_kappa(&wenkai, 'κ', 36., true), Some(Letter::Kappa));
+        assert_eq!(
+            neat_kappa(&wenkai, 'ϰ', 20., true),
+            Some(Letter::SmallScriptKappa)
         );
     }
 
@@ -352,7 +393,7 @@ mod tests {
             let mut glyphs = Glyphs::new(&book);
             glyphs.written_fine30 = false;
             for c in "ΩΩμµΔαβπθϑφϕλεϵρϱσΣωτζψΦ".chars() {
-                let choice = source(book.primary(), c, LayoutVersion::Fine6, false);
+                let choice = source(book.primary(), c, LayoutVersion::Fine6, false, false);
                 let expected_font = if native.contains(c) {
                     Some(c)
                 } else if aliases.contains(c) {
@@ -383,7 +424,7 @@ mod tests {
                         matches!(c, 'Ω' | 'Ω' | 'μ' | 'µ') && version == LayoutVersion::Fine5;
                     assert_eq!(
                         matches!(
-                            source(book.primary(), c, version, false),
+                            source(book.primary(), c, version, false, false),
                             GlyphSource::Pen(_)
                         ),
                         drawn

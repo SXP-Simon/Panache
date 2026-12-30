@@ -1097,7 +1097,7 @@ mod tests {
             glyphs_off.written_integrals = false;
             glyphs_off.written_fine30 = false;
             for c in ALL {
-                let g = glyphs_off.draw_character(c, 36., false, None).unwrap();
+                let g = glyphs_off.draw_character(c, 36., false, None, 0).unwrap();
                 assert!(
                     !g.ink,
                     "{style:?} written_integrals=false {c} should be empty"
@@ -1107,7 +1107,7 @@ mod tests {
             let mut glyphs_on = Glyphs::with_parameters(&b, &p_off).unwrap();
             glyphs_on.written_integrals = true;
             for c in ALL {
-                let g = glyphs_on.draw_character(c, 36., false, None).unwrap();
+                let g = glyphs_on.draw_character(c, 36., false, None, 0).unwrap();
                 assert!(
                     g.ink && ink_pixels(&g) > 0,
                     "{style:?} written_integrals=true {c} should draw ink"

@@ -12,6 +12,7 @@ import io
 import json
 import os
 import shutil
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -206,6 +207,26 @@ async def mixed_script_sample(client):
     fresh = {"draft_id": created["draft_id"]}
     assert created["revision"] == 1
     assert png(await call(client, "preview_handwriting", **fresh)) == tuned
+    # Run in the packaged process, without overriding the Flutter font directory.
+    # A saved style and a tuned draft must resolve the same fonts and pen paths.
+    async def plot(draft, fmt):
+        receipt = (await call(client, "export_writerstudio", **draft,
+                              width_mm=148, format=fmt)).structuredContent
+        assert receipt["format"] == fmt and receipt["pages"] == 1 and receipt["strokes"] > 0
+        return Path(receipt["path"]).read_bytes()
+
+    project = await plot(key, "wsproj")
+    assert project == await plot(fresh, "wsproj")
+    sheet = json.loads(project)["doc"]
+    svg = await plot(fresh, "svg")
+    root = ET.fromstring(svg)
+    assert root.attrib["width"] == "148mm"
+    paths = root.findall(".//{http://www.w3.org/2000/svg}path")
+    assert [path.attrib["d"].count("M") for path in paths] == [
+        len(obj["strokes"]) for obj in sheet["objects"]
+    ]
+    assert "李国夫手写体.ttf".encode() not in project + svg
+
     await call(client, "tune_handwriting", **fresh, expected_revision=1,
                changes={"han_thickness": 0.0, "latin_thickness": 0.0, "digit_thickness": 0.0})
     await call(client, "tune_handwriting", **fresh, expected_revision=2,
@@ -531,6 +552,7 @@ async def smoke(command, arguments, out, *, rsi_enabled=False):
                 "replace_section_text",
                 "preview_handwriting",
                 "export_handwriting",
+                "export_writerstudio",
             } | (RSI_TOOLS if rsi_enabled else set())
             assert ("start_rsi_task" in info.instructions) == rsi_enabled
             assert "style.math_writing_style=loose" in info.instructions

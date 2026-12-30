@@ -10,6 +10,7 @@ import 'package:handwriting_app/models/settings.dart';
 import 'package:handwriting_app/models/upload.dart';
 import 'package:handwriting_app/screens/dialogs/font_picker_dialog.dart';
 import 'package:handwriting_app/services/font_preview_loader.dart';
+import 'package:handwriting_app/services/pdf_pages.dart';
 import 'package:handwriting_app/theme/handwriting_theme.dart';
 import 'package:handwriting_app/widgets/font_specimen_preview.dart';
 import 'package:handwriting_app/widgets/workbench_settings.dart';
@@ -483,4 +484,58 @@ void main() {
       }
     }
   }
+
+  test(
+    'single-line SVG fonts format cleanly and skip binary FontLoader registration',
+    () async {
+      var registered = false;
+      FontPreviewLoader.resetForTest(
+        overrideLoader: (_, _) async {
+          registered = true;
+        },
+      );
+      expect(formatFontDisplayName('EMSReadability.svg'), 'EMSReadability');
+      expect(
+        isSingleLineSvgFont(fontName: 'EMSReadability.SVG'),
+        isTrue,
+      );
+      final svgUpload = Upload(
+        'EMSReadability.svg',
+        Uint8List.fromList(
+          '<svg xmlns="http://www.w3.org/2000/svg"><font id="EMS"/></svg>'
+              .codeUnits,
+        ),
+      );
+      expect(
+        await FontPreviewLoader.instance.loadPrimaryFont(
+          fontName: null,
+          fontFile: svgUpload,
+        ),
+        isNull,
+      );
+      expect(
+        await FontPreviewLoader.instance.loadPrimaryFont(
+          fontName: 'EMSReadability.svg',
+        ),
+        isNull,
+      );
+      expect(registered, isFalse);
+      expect(
+        await loadPdfHandwritingFont(svgUpload, null),
+        wenKaiFamily,
+      );
+      expect(
+        await loadPdfHandwritingFont(null, 'EMSReadability.SVG'),
+        wenKaiFamily,
+      );
+      // Switching from .svg back to a regular .ttf must register normally.
+      expect(
+        await FontPreviewLoader.instance.loadPrimaryFont(
+          fontName: 'sample.ttf',
+        ),
+        'PanachePreview-sample.ttf',
+      );
+      expect(registered, isTrue);
+    },
+  );
 }

@@ -557,7 +557,7 @@ pub fn parse(source: &str) -> Option<Circuit> {
     parse_with_label_syntax(source, LabelSyntax::ExtendedCircuit)
 }
 
-fn parse_with_label_syntax(source: &str, label_syntax: LabelSyntax) -> Option<Circuit> {
+pub(super) fn parse_with_label_syntax(source: &str, label_syntax: LabelSyntax) -> Option<Circuit> {
     if source.len() > 32768 {
         return None;
     }
@@ -663,17 +663,9 @@ fn environment_end(source: &str, start: usize) -> usize {
     }
     source.len()
 }
-pub(super) fn document(
-    source: &str,
-    label_syntax: LabelSyntax,
-    slash_scripts: super::SlashScripts,
-    root_syntax: super::RootSyntax,
-    eval_syntax: super::EvalSyntax,
-    binom_syntax: super::BinomSyntax,
-    cancel_syntax: super::CancelSyntax,
-) -> Option<Vec<super::Node>> {
+pub(super) fn environment_spans(source: &str) -> Vec<(usize, usize)> {
     if !source.contains(BEGIN) {
-        return None;
+        return Vec::new();
     }
     let mut spans = Vec::new();
     let mut at = 0;
@@ -709,6 +701,18 @@ pub(super) fn document(
             at = end;
         }
     }
+    spans
+}
+pub(super) fn document(
+    source: &str,
+    label_syntax: LabelSyntax,
+    slash_scripts: super::SlashScripts,
+    root_syntax: super::RootSyntax,
+    eval_syntax: super::EvalSyntax,
+    binom_syntax: super::BinomSyntax,
+    cancel_syntax: super::CancelSyntax,
+) -> Option<Vec<super::Node>> {
+    let spans = environment_spans(source);
     if spans.is_empty() {
         return None;
     }

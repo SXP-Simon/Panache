@@ -18,8 +18,8 @@ impl MathPen {
             '⌋' => (0.31, &[(25, -50), (29, 0), (29, 49), (14, 49), (0, 48)]),
             '⌈' => (0.31, &[(30, -48), (16, -49), (1, -49), (1, 0), (5, 50)]),
             '⌉' => (0.31, &[(0, -48), (14, -49), (29, -49), (29, 0), (25, 50)]),
-            '⟨' => (0.30, &[(29, -50), (13, -24), (1, 1), (13, 25), (27, 50)]),
-            '⟩' => (0.30, &[(0, -50), (16, -24), (28, 1), (16, 25), (2, 50)]),
+            '⟨' | '〈' => (0.30, &[(29, -50), (13, -24), (1, 1), (13, 25), (27, 50)]),
+            '⟩' | '〉' => (0.30, &[(0, -50), (16, -24), (28, 1), (16, 25), (2, 50)]),
             '⟮' => (0.29, &[(27, -49), (5, -26), (2, 0), (6, 26), (26, 49)]),
             '⟯' => (0.29, &[(3, -49), (25, -26), (28, 0), (24, 26), (4, 49)]),
             '⎰' => (0.28, &[(26, -48), (12, -46), (11, -24), (11, 20), (4, 49)]),
@@ -48,6 +48,74 @@ impl MathPen {
                 let rise = (axis - *y) / span;
                 *x += span * (touch.entry() * rise * 0.024 + touch.exit() * -rise * 0.020);
                 *y -= span * touch.exit() * ((orig_x - pad) / w.max(1.) - 0.5) * 0.025;
+            }
+        }
+        let mut paths = [path];
+        self.style_paths(size, advance, axis, &mut paths, gesture.map(|g| g.hand));
+        self.draw_contact(thickness, advance, &paths, gesture)
+            .map(Some)
+    }
+
+    pub(in crate::render::glyph) fn bare_delimiter(
+        &self,
+        c: char,
+        size: f32,
+        gesture: Option<PenGesture>,
+    ) -> Result<Option<Glyph>> {
+        // Human-curved monoline strokes for bare delimiters missing from single-line
+        // SVG fonts or primary handwriting faces. Every glyph uses quadratic curves
+        // with subtle asymmetry instead of 2-point CAD lines or ideal circular arcs.
+        #[rustfmt::skip]
+        let (width_ratio, min_w_mul, min_w_add, stroke): (f32, f32, f32, Stroke) = match c {
+            '(' => (0.28, 2.2, 1.8, &[(25, -49), (5, -24), (2, 1), (6, 27), (27, 50)]),
+            ')' => (0.28, 2.2, 1.8, &[(4, -49), (24, -23), (28, 1), (23, 27), (3, 50)]),
+            '[' => (
+                0.30,
+                2.4,
+                2.0,
+                &[
+                    (28, -48), (16, -49), (4, -48), (1, -48), (1, -39), (0, 1),
+                    (2, 39), (2, 48), (5, 49), (17, 50), (29, 48),
+                ],
+            ),
+            ']' => (
+                0.30,
+                2.4,
+                2.0,
+                &[
+                    (2, -48), (14, -49), (26, -48), (29, -48), (29, -39), (30, 1),
+                    (28, 39), (28, 48), (25, 49), (13, 50), (1, 48),
+                ],
+            ),
+            '|' | '∣' => (0.14, 1.4, 1.2, &[(16, -50), (14, -2), (15, 50)]),
+            '\\' => (0.30, 2.4, 2.0, &[(3, -48), (12, -26), (18, 1), (20, 27), (28, 49)]),
+            _ => return Ok(None),
+        };
+        debug_assert_eq!(stroke.len() % 2, 1);
+        let axis = self.axis * size;
+        let half_h = (self.cap * size * 0.62).max(size * 0.44);
+        let span = half_h * 2.;
+        let thickness = self.thickness(size);
+        let min_w = thickness * min_w_mul + min_w_add;
+        let w = (span * width_ratio).max(min_w);
+        let scale_x = w / 30.;
+        let pad = if matches!(c, '|' | '∣') {
+            size * 0.035
+        } else {
+            size * 0.045
+        };
+        let advance = w + pad * 2.;
+        let mut path = quadratic_stroke(stroke, span);
+        for (x, y) in &mut path {
+            *x = pad + *x * (scale_x * 100. / span.max(1.));
+            *y += axis;
+        }
+        if let Some(touch) = gesture {
+            for (x, y) in &mut path {
+                let orig_x = *x;
+                let rise = (axis - *y) / span;
+                *x += span * (touch.entry() * rise * 0.022 + touch.exit() * -rise * 0.018);
+                *y -= span * touch.exit() * ((orig_x - pad) / w.max(1.) - 0.5) * 0.022;
             }
         }
         let mut paths = [path];
@@ -235,6 +303,37 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn bare_delimiters_and_angle_aliases_are_curved_and_readable() {
+        let fonts = book("霞鹜文楷");
+        let pen = crate::render::glyph::pen::MathPen::sample(fonts.primary());
+        for size in [18., 36., 72.] {
+            let mut left_right = Vec::new();
+            for c in ['(', ')', '[', ']', '|', '∣', '\\'] {
+                let g = pen.bare_delimiter(c, size, None).unwrap().unwrap();
+                assert!(g.ink, "{c} {size}px must emit ink");
+                assert_eq!(ink_regions(&g.mask), 1, "{c} {size}px must be one stroke");
+                left_right.push((c, g));
+            }
+            let by_char = |ch: char| &left_right.iter().find(|(c, _)| *c == ch).unwrap().1;
+            assert!(
+                center_of_mass(&by_char('(').mask).0 < center_of_mass(&by_char(')').mask).0,
+                "{size}px: ( vs ) centroid"
+            );
+            assert!(
+                center_of_mass(&by_char('[').mask).0 < center_of_mass(&by_char(']').mask).0,
+                "{size}px: [ vs ] centroid"
+            );
+            assert_ne!(by_char('|').mask, by_char('\\').mask);
+            let a_l = pen.bracket('⟨', size, None).unwrap().unwrap();
+            let b_l = pen.bracket('〈', size, None).unwrap().unwrap();
+            let a_r = pen.bracket('⟩', size, None).unwrap().unwrap();
+            let b_r = pen.bracket('〉', size, None).unwrap().unwrap();
+            assert_eq!(a_l.mask, b_l.mask, "{size}px: U+2329 matches U+27E8");
+            assert_eq!(a_r.mask, b_r.mask, "{size}px: U+232A matches U+27E9");
         }
     }
 }

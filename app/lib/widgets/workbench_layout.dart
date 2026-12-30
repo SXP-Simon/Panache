@@ -47,6 +47,7 @@ class WorkbenchLayout extends StatelessWidget {
     required this.onPreview,
     required this.onPdf,
     required this.onZip,
+    this.onWriterStudio,
     this.onCancel,
   });
   final bool wide, busy, generating, keyboardVisible, fineFullscreen;
@@ -67,7 +68,7 @@ class WorkbenchLayout extends StatelessWidget {
   final Widget Function(Widget? toolbar) buildPreview;
   final FineInspectorSlot fineInspector;
   final VoidCallback onDismissError, onPreview, onPdf, onZip;
-  final VoidCallback? onCancel;
+  final VoidCallback? onCancel, onWriterStudio;
   final ValueChanged<int> onTabChanged;
   Widget generateButton(BuildContext context) => Semantics(
     identifier: 'preview-btn',
@@ -97,6 +98,14 @@ class WorkbenchLayout extends StatelessWidget {
           Icons.folder_zip_outlined,
           onZip,
         ),
+        if (onWriterStudio case final open?)
+          (
+            'export-writerstudio',
+            'generate-writerstudio-btn',
+            l.exportWriterStudio,
+            Icons.draw_outlined,
+            open,
+          ),
       ])
         Semantics(
           identifier: action.$2,
@@ -434,11 +443,12 @@ class WorkbenchLayout extends StatelessWidget {
                         useSafeArea: true,
                         builder: (sheet) => SafeArea(
                           top: false,
-                          child: Padding(
+                          child: SingleChildScrollView(
                             padding: const EdgeInsets.all(16),
-                            child: Wrap(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               spacing: 8,
-                              runSpacing: 8,
                               children: exportButtons(
                                 context,
                                 close: () => Navigator.pop(sheet),

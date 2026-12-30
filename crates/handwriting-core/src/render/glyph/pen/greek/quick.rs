@@ -22,7 +22,7 @@ const THETA_OVAL: Stroke = &[
     (51, -97),
 ];
 
-pub(super) fn same_shape(c: char) -> Option<char> {
+pub(crate) fn same_shape(c: char) -> Option<char> {
     Some(match c {
         'Α' => 'A',
         'Β' => 'B',
