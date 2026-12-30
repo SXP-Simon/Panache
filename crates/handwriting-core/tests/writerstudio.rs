@@ -6791,3 +6791,640 @@ fn rule_0a15_che_compounds_real_font_order() {
         }
     }
 }
+
+#[test]
+fn rule_0a16_shi_and_yi_compounds_real_font_order() {
+    use handwriting_core::writerstudio::{Compensation, Mode, Options, generate};
+    use handwriting_core::{
+        Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest,
+    };
+    use serde_json::Value;
+    use std::path::Path;
+
+    let font_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("bundled LXGW WenKai font");
+    let fonts = FontBook::new(&font_bytes, &[]).expect("load FontBook");
+
+    let run_pages =
+        |text: String, font_size: f32, seed: u64, margin_14mm: bool| -> Vec<Vec<Vec<[f64; 2]>>> {
+            let params = if margin_14mm {
+                let scale = 1036.0f32 / 1000.0;
+                Parameters {
+                    width: Some(1036),
+                    height: Some(420),
+                    font_size: font_size * scale,
+                    line_spacing: (font_size * 1.9).round() * scale,
+                    left_margin: 98.0,
+                    right_margin: 98.0,
+                    top_margin: 98.0,
+                    bottom_margin: 98.0,
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            } else {
+                Parameters {
+                    width: Some(1000),
+                    height: Some(405),
+                    font_size,
+                    line_spacing: (font_size * 1.9).round(),
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            };
+            let options = Options {
+                width_mm: 148.0,
+                pen_mm: 0.35,
+                compensation: Compensation::Off,
+                mode: Mode::Hybrid,
+                dot_dab: false,
+                page: None,
+            };
+            let req = RenderRequest {
+                text,
+                params,
+                fonts: fonts.clone(),
+                limits: Limits::default(),
+                background: None,
+                extra_backgrounds: Vec::new(),
+            };
+            let book = generate(&req, options, &Cancellation::default(), |_| Ok(())).unwrap();
+            let mut buf = Vec::new();
+            book.write_plotter_json(&mut buf, &Cancellation::default())
+                .unwrap();
+            let json: Value = serde_json::from_slice(&buf).unwrap();
+            json["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|pg| {
+                    let mut out = Vec::new();
+                    for blk in pg["blocks"].as_array().unwrap() {
+                        for st in blk["strokes"].as_array().unwrap() {
+                            if st["kind"].as_str() == Some("extra") {
+                                continue;
+                            }
+                            let pts: Vec<[f64; 2]> = st["pts"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                                .collect();
+                            if pts.len() >= 2 {
+                                out.push(pts);
+                            }
+                        }
+                    }
+                    out
+                })
+                .collect()
+        };
+
+    type StrokeEntry<'a> = (&'a [[f64; 2]], (f64, f64, f64, f64));
+    let bbox = |pts: &[[f64; 2]]| -> (f64, f64, f64, f64) {
+        let mut l = f64::INFINITY;
+        let mut t = f64::INFINITY;
+        let mut r = f64::NEG_INFINITY;
+        let mut b = f64::NEG_INFINITY;
+        for p in pts {
+            l = l.min(p[0]);
+            t = t.min(p[1]);
+            r = r.max(p[0]);
+            b = b.max(p[1]);
+        }
+        (l, t, r, b)
+    };
+
+    // Mirrors `Rule 0a-16` canonical order verification on normalized plotter-json strokes.
+    let check_shi_yi_subcell = |sub: &[Vec<[f64; 2]>], allow_stub: bool| -> Option<&'static str> {
+        if !(3..=7).contains(&sub.len()) {
+            return None;
+        }
+        // Mirror `route::groups()` exact 0.205 mm endpoint chaining without altering `BatchBox`es.
+        let n_sub = sub.len();
+        let mut parents: Vec<usize> = (0..n_sub).collect();
+        let find = |parents: &mut [usize], mut i: usize| -> usize {
+            while parents[i] != i {
+                parents[i] = parents[parents[i]];
+                i = parents[i];
+            }
+            i
+        };
+        for i in 0..n_sub {
+            let ei = [sub[i][0], *sub[i].last().unwrap()];
+            for (j, sj) in sub.iter().enumerate().skip(i + 1) {
+                let ej = [sj[0], *sj.last().unwrap()];
+                let connected = ei
+                    .iter()
+                    .any(|a| ej.iter().any(|b| (a[0] - b[0]).hypot(a[1] - b[1]) <= 0.205));
+                if connected {
+                    let p = find(&mut parents, i);
+                    let q = find(&mut parents, j);
+                    parents[p.max(q)] = p.min(q);
+                }
+            }
+        }
+        let mut grouped: Vec<Vec<[f64; 2]>> = vec![Vec::new(); n_sub];
+        for (i, s) in sub.iter().enumerate() {
+            let r = find(&mut parents, i);
+            grouped[r].extend_from_slice(s);
+        }
+        grouped.retain(|g| !g.is_empty());
+        if !(3..=7).contains(&grouped.len()) {
+            return None;
+        }
+        let entries: Vec<StrokeEntry<'_>> =
+            grouped.iter().map(|s| (s.as_slice(), bbox(s))).collect();
+        let cl = entries.iter().map(|e| e.1.0).fold(f64::INFINITY, f64::min);
+        let ct = entries.iter().map(|e| e.1.1).fold(f64::INFINITY, f64::min);
+        let cr = entries
+            .iter()
+            .map(|e| e.1.2)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let cb = entries
+            .iter()
+            .map(|e| e.1.3)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let cw = cr - cl;
+        let ch = cb - ct;
+        if cw < 1.4 || ch < 2.5 || ch < 1.68 * cw {
+            return None;
+        }
+        let mut stubs: Vec<(StrokeEntry<'_>, usize)> = Vec::new();
+        let mut core: Vec<StrokeEntry<'_>> = Vec::new();
+        for (idx, e) in entries.into_iter().enumerate() {
+            let (w, h) = (e.1.2 - e.1.0, e.1.3 - e.1.1);
+            if w <= 0.14 * cw && h <= 0.08 * ch {
+                stubs.push((e, idx));
+            } else {
+                core.push(e);
+            }
+        }
+        if stubs.len() > 1 || (!allow_stub && !stubs.is_empty()) || !(3..=6).contains(&core.len()) {
+            return None;
+        }
+        if let Some((sb, st_idx)) = stubs.first().copied() {
+            let near = core.iter().any(|cb| {
+                sb.1.0 <= cb.1.2 + 0.10 * cw
+                    && sb.1.2 >= cb.1.0 - 0.10 * cw
+                    && sb.1.1 <= cb.1.3 + 0.10 * ch
+                    && sb.1.3 >= cb.1.1 - 0.10 * ch
+            });
+            if !near {
+                return None;
+            }
+            let (sx, sy) = (0.5 * (sb.1.0 + sb.1.2), 0.5 * (sb.1.1 + sb.1.3));
+            let best_pos = core
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| {
+                    let dist2 = |cb: &StrokeEntry<'_>| {
+                        let px = sx.clamp(cb.1.0, cb.1.2);
+                        let py = sy.clamp(cb.1.1, cb.1.3);
+                        (sx - px).powi(2) + (sy - py).powi(2)
+                    };
+                    dist2(a).total_cmp(&dist2(b))
+                })
+                .map(|(i, _)| i)
+                .unwrap();
+            if st_idx != best_pos + 1 {
+                return None;
+            }
+        }
+        let nbox = |e: StrokeEntry<'_>| {
+            (
+                (e.1.0 - cl) / cw,
+                (e.1.1 - ct) / ch,
+                (e.1.2 - cl) / cw,
+                (e.1.3 - ct) / ch,
+            )
+        };
+        let np0 = |e: StrokeEntry<'_>| [(e.0[0][0] - cl) / cw, (e.0[0][1] - ct) / ch];
+        let np1 = |e: StrokeEntry<'_>| {
+            let last = *e.0.last().unwrap();
+            [(last[0] - cl) / cw, (last[1] - ct) / ch]
+        };
+        let max_nx = |e: StrokeEntry<'_>| {
+            e.0.iter()
+                .map(|p| ((p[0] - cl) / cw, (p[1] - ct) / ch))
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+                .unwrap()
+        };
+        let min_ny = |e: StrokeEntry<'_>| {
+            e.0.iter()
+                .map(|p| ((p[0] - cl) / cw, (p[1] - ct) / ch))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap()
+        };
+        let is_right_dot = |e: StrokeEntry<'_>, sx: f64, bb: f64| {
+            let (l, t, r, b) = nbox(e);
+            let (p0, p1) = (np0(e), np1(e));
+            l >= 0.44f64.max(sx - 0.06)
+                && r >= 0.74
+                && (0.40f64.max(bb + 0.10)..=0.66).contains(&t)
+                && (0.50..=0.78).contains(&b)
+                && (0.12..=0.58).contains(&(r - l))
+                && (0.03..=0.22).contains(&(b - t))
+                && p1[0] >= p0[0] + 0.10
+                && p1[1] >= p0[1] + 0.02
+        };
+        let is_short_pie = |e: StrokeEntry<'_>, sx: f64, bb: f64| {
+            let (l, t, r, b) = nbox(e);
+            let (p0, p1) = (np0(e), np1(e));
+            l >= 0.46f64.max(sx - 0.08)
+                && r >= 0.74
+                && (0.28f64.max(bb + 0.02)..=0.56).contains(&t)
+                && (0.44..=0.70).contains(&b)
+                && (0.10..=0.46).contains(&(r - l))
+                && (0.08..=0.28).contains(&(b - t))
+                && p0[0] >= p1[0] + 0.02
+                && p1[1] >= p0[1] + 0.07
+        };
+        let is_fw = |e: StrokeEntry<'_>, sx: f64, bb: f64| {
+            let (l, t, r, b) = nbox(e);
+            let (p0, p1) = (np0(e), np1(e));
+            let (ax, ay) = min_ny(e);
+            l <= 0.06
+                && r >= 0.90
+                && (r - l) >= 0.86
+                && (0.46f64.max(bb + 0.14)..=0.62).contains(&t)
+                && (0.68..=0.82).contains(&b)
+                && (0.12..=0.26).contains(&(b - t))
+                && (p1[0] - p0[0]).abs() >= 0.86
+                && p0[1] >= ay + 0.05
+                && p1[1] >= ay + 0.05
+                && (ax - sx).abs() <= 0.22
+        };
+        let check_tail = |rem: &[StrokeEntry<'_>], sx: f64, bb: f64| -> Option<&'static str> {
+            match *rem {
+                [r0] if is_right_dot(r0, sx, bb) => Some("shi"),
+                [a, b]
+                    if is_short_pie(a, sx, bb)
+                        && is_right_dot(b, sx, bb)
+                        && nbox(a).1 <= nbox(b).1 + 0.04 =>
+                {
+                    Some("yi")
+                }
+                _ => None,
+            }
+        };
+        let check_fw_tail = |rem: &[StrokeEntry<'_>], sx: f64, bb: f64| -> Option<&'static str> {
+            match *rem {
+                [fw] if is_fw(fw, sx, bb) => Some("shi_fw"),
+                [fw, sp] if is_fw(fw, sx, bb) && is_short_pie(sp, sx, bb) => Some("yi_fw"),
+                _ => None,
+            }
+        };
+        let is_top_bar = |e: StrokeEntry<'_>, max_top: f64| {
+            let (l, t, r, b) = nbox(e);
+            let (p0, p1) = (np0(e), np1(e));
+            l <= 0.28
+                && r >= 0.52
+                && (r - l) >= 0.42
+                && (b - t) <= 0.12
+                && (0.04..=max_top).contains(&t)
+                && b <= max_top + 0.06
+                && p1[0] >= p0[0] + 0.36
+                && (p1[1] - p0[1]).abs() <= 0.08
+        };
+        let is_low_stem = |e: StrokeEntry<'_>, min_top: f64| {
+            let (l, t, r, b) = nbox(e);
+            let (p0, p1) = (np0(e), np1(e));
+            let cx = 0.5 * (l + r);
+            (r - l) <= 0.24
+                && (0.36..=0.78).contains(&cx)
+                && (min_top..=0.66).contains(&t)
+                && b >= 0.94
+                && (b - t) >= 0.34
+                && p1[1] >= p0[1] + 0.30
+        };
+        let is_low_pie = |e: StrokeEntry<'_>, bb: f64| {
+            let (l, t, r, b) = nbox(e);
+            let (p0, p1) = (np0(e), np1(e));
+            let diag = (p0[0] >= p1[0] + 0.34 && p1[1] >= p0[1] + 0.10)
+                || (p1[0] >= p0[0] + 0.34 && p0[1] >= p1[1] + 0.08);
+            l <= 0.15
+                && (0.44..=1.00).contains(&r)
+                && (r - l) >= 0.40
+                && (0.22f64.max(bb - 0.03)..=0.63).contains(&t)
+                && (0.62..=0.85).contains(&b)
+                && (0.12..=0.54).contains(&(b - t))
+                && diag
+        };
+        let is_top_dot = |e: StrokeEntry<'_>| {
+            let (l, t, r, b) = nbox(e);
+            let (p0, p1) = (np0(e), np1(e));
+            t <= 0.05
+                && b <= 0.27
+                && (0.06..=0.26).contains(&(b - t))
+                && (0.14..=0.62).contains(&(r - l))
+                && l >= 0.10
+                && r >= 0.28
+                && p1[0] >= p0[0] + 0.12
+                && p1[1] >= p0[1] + 0.06
+        };
+
+        // Family A checks (canonical order: core[0] == top_dot).
+        if core.len() >= 3 && is_top_dot(core[0]) {
+            let td_b = nbox(core[0]).3;
+            // A1a: [td, hp, st, ..tail]
+            if core.len() >= 4 {
+                let (l, t, r, b) = nbox(core[1]);
+                let (p0, p1) = (np0(core[1]), np1(core[1]));
+                let (pk_x, pk_y) = max_nx(core[1]);
+                if l <= 0.08
+                    && r >= 0.72
+                    && (r - l) >= 0.70
+                    && (0.14f64.max(td_b - 0.04)..=0.36).contains(&t)
+                    && (0.66..=0.84).contains(&b)
+                    && p0[0] <= 0.32
+                    && p0[1] <= t + 0.10
+                    && pk_x >= 0.72
+                    && pk_x >= p0[0] + 0.45
+                    && pk_y <= t + 0.14
+                    && p1[0] <= 0.12
+                    && p1[1] >= b - 0.06
+                    && is_low_stem(core[2], t + 0.16)
+                {
+                    let sb = nbox(core[2]);
+                    if let Some(tag) = check_tail(&core[3..], 0.5 * (sb.0 + sb.2), pk_y) {
+                        return Some(match tag {
+                            "shi" => "shi_A1a",
+                            _ => "yi_A1a",
+                        });
+                    }
+                }
+            }
+            // A1b: [td, hzs, ..(fw_tail | lp + tail)]
+            {
+                let (l, t, r, b) = nbox(core[1]);
+                let (p0, p1) = (np0(core[1]), np1(core[1]));
+                let (pk_x, pk_y) = max_nx(core[1]);
+                if l <= 0.30
+                    && r >= 0.66
+                    && (r - l) >= 0.52
+                    && (0.14f64.max(td_b - 0.04)..=0.38).contains(&t)
+                    && b >= 0.94
+                    && p0[0] <= 0.32
+                    && p0[1] <= t + 0.10
+                    && pk_x >= 0.66
+                    && pk_x >= p0[0] + 0.42
+                    && pk_y <= t + 0.14
+                    && (0.42..=0.74).contains(&p1[0])
+                    && p1[1] >= 0.94
+                {
+                    if let Some(tag) = check_fw_tail(&core[2..], p1[0], pk_y) {
+                        return Some(match tag {
+                            "shi_fw" => "shi_fw_A1b",
+                            _ => "yi_fw_A1b",
+                        });
+                    }
+                    if core.len() >= 4
+                        && is_low_pie(core[2], pk_y)
+                        && let Some(tag) = check_tail(&core[3..], p1[0], pk_y)
+                    {
+                        return Some(match tag {
+                            "shi" => "shi_A1b",
+                            _ => "yi_A1b",
+                        });
+                    }
+                }
+            }
+            // A2 / A3: [td, br, ...]
+            if core.len() >= 4 && is_top_bar(core[1], 0.38) {
+                let (_, br_t, _, br_b) = nbox(core[1]);
+                // A2: [td, br, fp, st, ..tail]
+                if core.len() >= 5 {
+                    let (l, t, r, b) = nbox(core[2]);
+                    let (p0, p1) = (np0(core[2]), np1(core[2]));
+                    if l <= 0.10
+                        && r >= 0.68
+                        && (r - l) >= 0.65
+                        && (br_t - 0.04..=br_b + 0.08).contains(&t)
+                        && (0.66..=0.84).contains(&b)
+                        && p0[0] >= 0.65
+                        && p1[0] <= 0.12
+                        && p1[1] >= p0[1] + 0.34
+                        && is_low_stem(core[3], br_b + 0.12)
+                    {
+                        let sb = nbox(core[3]);
+                        if let Some(tag) = check_tail(&core[4..], 0.5 * (sb.0 + sb.2), br_b) {
+                            return Some(match tag {
+                                "shi" => "shi_A2",
+                                _ => "yi_A2",
+                            });
+                        }
+                    }
+                }
+                // A3: [td, br, ps, ..(fw_tail | lp + tail)]
+                {
+                    let (l, t, r, b) = nbox(core[2]);
+                    let (p0, p1) = (np0(core[2]), np1(core[2]));
+                    if (0.42..=0.66).contains(&l)
+                        && r >= 0.72
+                        && (r - l) <= 0.42
+                        && (br_t - 0.04..=br_b + 0.08).contains(&t)
+                        && b >= 0.94
+                        && p0[0] >= 0.70
+                        && p0[1] <= t + 0.08
+                        && (0.44..=0.70).contains(&p1[0])
+                        && p1[1] >= 0.94
+                        && p0[0] >= p1[0] + 0.10
+                    {
+                        if let Some(tag) = check_fw_tail(&core[3..], p1[0], br_b) {
+                            return Some(match tag {
+                                "shi_fw" => "shi_fw_A3",
+                                _ => "yi_fw_A3",
+                            });
+                        }
+                        if core.len() >= 5
+                            && is_low_pie(core[3], br_b)
+                            && nbox(core[3]).1 >= br_b + 0.08
+                            && let Some(tag) = check_tail(&core[4..], p1[0], br_b)
+                        {
+                            return Some(match tag {
+                                "shi" => "shi_A3",
+                                _ => "yi_A3",
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        // Family B checks (canonical order: core[1] == top_bar).
+        if core.len() >= 3 && is_top_bar(core[1], 0.30) {
+            let br_b = nbox(core[1]).3;
+            let (l, t, r, b) = nbox(core[0]);
+            let (p0, p1) = (np0(core[0]), np1(core[0]));
+            let (pk_x, pk_y) = max_nx(core[0]);
+            // B1: [dp, br, st, ..tail]
+            if core.len() >= 4
+                && t <= 0.04
+                && (0.66..=0.82).contains(&b)
+                && l <= 0.15
+                && r >= 0.72
+                && (0.28..=0.72).contains(&p0[0])
+                && p0[1] <= 0.05
+                && pk_x >= 0.72f64.max(p0[0] + 0.18)
+                && (0.08..=0.34).contains(&pk_y)
+                && (pk_y - br_b).abs() <= 0.14
+                && p1[0] <= 0.16
+                && p1[1] >= 0.66
+                && is_low_stem(core[2], br_b + 0.14)
+            {
+                let sb = nbox(core[2]);
+                if let Some(tag) = check_tail(&core[3..], 0.5 * (sb.0 + sb.2), br_b) {
+                    return Some(match tag {
+                        "shi" => "shi_B1",
+                        _ => "yi_B1",
+                    });
+                }
+            }
+            // B2: [ds, br, ..(fw_tail | lp + tail)]
+            if t <= 0.04
+                && b >= 0.94
+                && (0.22..=0.56).contains(&(r - l))
+                && (0.24..=0.72).contains(&p0[0])
+                && p0[1] <= 0.05
+                && pk_x >= 0.72f64.max(p0[0] + 0.18)
+                && pk_x >= p1[0] + 0.10
+                && (0.08..=0.34).contains(&pk_y)
+                && (pk_y - br_b).abs() <= 0.14
+                && (0.44..=0.74).contains(&p1[0])
+                && p1[1] >= 0.94
+            {
+                if let Some(tag) = check_fw_tail(&core[2..], p1[0], br_b) {
+                    return Some(match tag {
+                        "shi_fw" => "shi_fw_B2",
+                        _ => "yi_fw_B2",
+                    });
+                }
+                if core.len() >= 4
+                    && is_low_pie(core[2], br_b)
+                    && let Some(tag) = check_tail(&core[3..], p1[0], br_b)
+                {
+                    return Some(match tag {
+                        "shi" => "shi_B2",
+                        _ => "yi_B2",
+                    });
+                }
+            }
+        }
+        None
+    };
+
+    let targets: Vec<char> =
+        "社神礼视福祝祖祥祈祠祸禄禅禧祀祺祷初被补衬衫袖裙裤裕裸袜袍襟袱褂褐褪木禾米火水氵忄讠方户尸广厂疒永衣表林村树校根和科种程稳粉精糖施旅族洗海清良郎说读请词王丰土牛生车马虫石贝页斤女子"
+            .chars()
+            .collect();
+    let batch_text = targets
+        .iter()
+        .map(char::to_string)
+        .collect::<Vec<_>>()
+        .join("\n---\n");
+
+    let p64 = run_pages(batch_text.clone(), 64.0, 7, false);
+    let by64 = |c: char| &p64[targets.iter().position(|&x| x == c).unwrap()];
+    for (c, range, allow_stub, expected) in [
+        ('祥', 0..4, false, "shi_B1"),
+        ('祈', 0..5, true, "shi_B2"),
+        ('禅', 0..4, false, "shi_B1"),
+        ('被', 0..4, false, "shi_B2"),
+        ('袖', 0..5, true, "shi_A1b"),
+        ('裤', 0..4, false, "shi_B2"),
+        ('襟', 0..4, false, "shi_B2"),
+        ('褪', 0..5, false, "yi_B2"),
+    ] {
+        assert_eq!(
+            check_shi_yi_subcell(&by64(c)[range.clone()], allow_stub),
+            Some(expected),
+            "{c} (64px) {range:?}"
+        );
+    }
+
+    let p80 = run_pages(batch_text.clone(), 80.0, 7, false);
+    let by80 = |c: char| &p80[targets.iter().position(|&x| x == c).unwrap()];
+    for (c, range, allow_stub, expected) in [
+        ('礼', 0..4, false, "shi_fw_A3"),
+        ('祥', 0..4, false, "shi_B1"),
+        ('禅', 0..4, false, "shi_B1"),
+        ('禧', 0..4, false, "shi_B1"),
+        ('祀', 0..5, false, "shi_A1a"),
+        ('祷', 0..4, false, "shi_A1a"),
+        ('初', 0..6, false, "yi_A1b"),
+        ('补', 0..6, false, "yi_B1"),
+        ('衫', 0..4, false, "yi_fw_A1b"),
+        ('裕', 0..6, true, "yi_B2"),
+    ] {
+        assert_eq!(
+            check_shi_yi_subcell(&by80(c)[range.clone()], allow_stub),
+            Some(expected),
+            "{c} (80px) {range:?}"
+        );
+    }
+
+    let p64m = run_pages(batch_text.clone(), 64.0, 7, true);
+    let by64m = |c: char| &p64m[targets.iter().position(|&x| x == c).unwrap()];
+    for (c, range, allow_stub, expected) in [
+        ('礼', 0..4, false, "shi_fw_A3"),
+        ('祥', 0..4, false, "shi_B1"),
+        ('裙', 0..4, false, "shi_B2"),
+        ('裸', 0..4, false, "shi_B2"),
+        ('袜', 0..5, true, "shi_A1b"),
+    ] {
+        assert_eq!(
+            check_shi_yi_subcell(&by64m(c)[range.clone()], allow_stub),
+            Some(expected),
+            "{c} (64px, m14) {range:?}"
+        );
+    }
+
+    let p80m = run_pages(batch_text, 80.0, 7, true);
+    let by80m = |c: char| &p80m[targets.iter().position(|&x| x == c).unwrap()];
+    for (c, range, allow_stub, expected) in [
+        ('礼', 0..3, false, "shi_fw_A1b"),
+        ('视', 0..3, false, "shi_fw_A1b"),
+        ('祖', 0..4, false, "shi_B1"),
+        ('祥', 0..4, false, "shi_B1"),
+        ('祀', 0..4, false, "shi_fw_A3"),
+        ('祷', 0..4, false, "shi_A1a"),
+        ('裕', 0..4, false, "shi_B2"),
+        ('袍', 0..6, false, "yi_A1a"),
+    ] {
+        assert_eq!(
+            check_shi_yi_subcell(&by80m(c)[range.clone()], allow_stub),
+            Some(expected),
+            "{c} (80px, m14) {range:?}"
+        );
+    }
+
+    let negs: Vec<char> =
+        "木禾米火水氵忄讠方户尸广厂疒永衣表林村树校根和科种程稳粉精糖施旅族洗海清良郎说读请词王丰土牛生车马虫石贝页斤女子"
+            .chars()
+            .collect();
+    for (label, pages) in [
+        ("64px", &p64),
+        ("80px", &p80),
+        ("64px, m14", &p64m),
+        ("80px, m14", &p80m),
+    ] {
+        for neg in &negs {
+            let st = &pages[targets.iter().position(|x| x == neg).unwrap()];
+            for win_len in 3..=7 {
+                for w in st.windows(win_len) {
+                    assert!(
+                        check_shi_yi_subcell(w, true).is_none(),
+                        "{neg} ({label}) negative window(len={win_len}) matched Rule 0a-16"
+                    );
+                }
+            }
+        }
+    }
+}

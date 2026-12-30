@@ -4180,6 +4180,505 @@ fn emit_cell_recursive(
                     }
                 }
             }
+
+            // 0a-16. `礻` (`示字旁`: `点 -> 横撇 -> 竖 -> 右点`) and `衤` (`衣字旁`:
+            // `点 -> 横撇 -> 竖 -> 右短撇 -> 右点`).
+            // Supports intact `横撇` (`A1a`), fused `横+竖` (`A1b`), split `横+撇+竖` (`A2`),
+            // split `横+撇竖+下撇` (`A3`), fused `点+撇` (`B1`), fused `点+竖` (`B2`),
+            // inverted-V fused `下撇+右点` (`^`), bidirectional `下撇`, and 1 adjacent micro-stub
+            // placed via `insert_stub_after_nearest_core`. Strictly bypassed for `Kind::Native`
+            // via `all_centerline`, never mutates immutable `strokes`.
+            if (3..=7).contains(&cell.len()) && ch >= 2.5 && ch >= 1.68 * cw {
+                let mut stub_ids = Vec::new();
+                let mut core_ids = Vec::new();
+                for (i, b) in cell.iter().enumerate() {
+                    if b.w() <= 0.14 * cw && b.h() <= 0.08 * ch {
+                        stub_ids.push(i);
+                    } else {
+                        core_ids.push(i);
+                    }
+                }
+                let stub_ok = stub_ids.is_empty()
+                    || (stub_ids.len() == 1 && {
+                        let sb = &cell[stub_ids[0]];
+                        core_ids.iter().any(|&ci| {
+                            let cb = &cell[ci];
+                            sb.left <= cb.right + 0.10 * cw
+                                && sb.right >= cb.left - 0.10 * cw
+                                && sb.top <= cb.bottom + 0.10 * ch
+                                && sb.bottom >= cb.top - 0.10 * ch
+                        })
+                    });
+                if stub_ok && (3..=6).contains(&core_ids.len()) {
+                    let nbox = |i: usize| -> (f64, f64, f64, f64) {
+                        let b = &cell[i];
+                        (
+                            (b.left - c_left) / cw,
+                            (b.top - c_top) / ch,
+                            (b.right - c_left) / cw,
+                            (b.bottom - c_top) / ch,
+                        )
+                    };
+                    let np0 = |i: usize| -> [f64; 2] {
+                        let p = p_start(&cell[i]);
+                        [(p[0] - c_left) / cw, (p[1] - c_top) / ch]
+                    };
+                    let np1 = |i: usize| -> [f64; 2] {
+                        let p = p_end(&cell[i]);
+                        [(p[0] - c_left) / cw, (p[1] - c_top) / ch]
+                    };
+                    let norm_pts = |i: usize| -> Vec<(f64, f64)> {
+                        let has_primary = cell[i]
+                            .indices
+                            .iter()
+                            .any(|&idx| strokes[idx].kind != Kind::Extra);
+                        cell[i]
+                            .indices
+                            .iter()
+                            .copied()
+                            .filter(|&idx| !has_primary || strokes[idx].kind != Kind::Extra)
+                            .flat_map(|idx| strokes[idx].pts.iter())
+                            .map(|p| ((p[0] - c_left) / cw, ((height_mm - p[1]) - c_top) / ch))
+                            .collect()
+                    };
+                    let max_nx_pt = |i: usize| -> (f64, f64) {
+                        norm_pts(i)
+                            .into_iter()
+                            .max_by(|a, b| a.0.total_cmp(&b.0))
+                            .unwrap_or((0.0, 0.0))
+                    };
+                    let min_ny_pt = |i: usize| -> (f64, f64) {
+                        norm_pts(i)
+                            .into_iter()
+                            .min_by(|a, b| a.1.total_cmp(&b.1))
+                            .unwrap_or((0.0, 0.0))
+                    };
+
+                    let is_right_dot = |i: usize, stem_x: f64, bar_bot: f64| -> bool {
+                        let (l, t, r, b) = nbox(i);
+                        let (p0, p1) = (np0(i), np1(i));
+                        let (w, h) = (r - l, b - t);
+                        l >= 0.44f64.max(stem_x - 0.06)
+                            && r >= 0.74
+                            && (0.40f64.max(bar_bot + 0.10)..=0.66).contains(&t)
+                            && (0.50..=0.78).contains(&b)
+                            && (0.12..=0.58).contains(&w)
+                            && (0.03..=0.22).contains(&h)
+                            && p1[0] >= p0[0] + 0.10
+                            && p1[1] >= p0[1] + 0.02
+                    };
+                    let is_short_pie = |i: usize, stem_x: f64, bar_bot: f64| -> bool {
+                        let (l, t, r, b) = nbox(i);
+                        let (p0, p1) = (np0(i), np1(i));
+                        let (w, h) = (r - l, b - t);
+                        l >= 0.46f64.max(stem_x - 0.08)
+                            && r >= 0.74
+                            && (0.28f64.max(bar_bot + 0.02)..=0.56).contains(&t)
+                            && (0.44..=0.70).contains(&b)
+                            && (0.10..=0.46).contains(&w)
+                            && (0.08..=0.28).contains(&h)
+                            && p0[0] >= p1[0] + 0.02
+                            && p1[1] >= p0[1] + 0.07
+                    };
+                    let is_fused_low_wings = |i: usize, stem_x: f64, bar_bot: f64| -> bool {
+                        let (l, t, r, b) = nbox(i);
+                        let (p0, p1) = (np0(i), np1(i));
+                        let (w, h) = (r - l, b - t);
+                        let (ap_x, ap_y) = min_ny_pt(i);
+                        l <= 0.06
+                            && r >= 0.90
+                            && w >= 0.86
+                            && (0.46f64.max(bar_bot + 0.14)..=0.62).contains(&t)
+                            && (0.68..=0.82).contains(&b)
+                            && (0.12..=0.26).contains(&h)
+                            && (p1[0] - p0[0]).abs() >= 0.86
+                            && p0[1] >= ap_y + 0.05
+                            && p1[1] >= ap_y + 0.05
+                            && (ap_x - stem_x).abs() <= 0.22
+                    };
+                    let match_tail =
+                        |rem_ids: &[usize], stem_x: f64, bar_bot: f64| -> Option<Vec<usize>> {
+                            match *rem_ids {
+                                [r0] if is_right_dot(r0, stem_x, bar_bot) => Some(vec![r0]),
+                                [u, v] => {
+                                    for (a, b_id) in [(u, v), (v, u)] {
+                                        if is_short_pie(a, stem_x, bar_bot)
+                                            && is_right_dot(b_id, stem_x, bar_bot)
+                                            && nbox(a).1 <= nbox(b_id).1 + 0.04
+                                        {
+                                            return Some(vec![a, b_id]);
+                                        }
+                                    }
+                                    None
+                                }
+                                _ => None,
+                            }
+                        };
+                    let match_wings_tail =
+                        |rem_ids: &[usize], stem_x: f64, bar_bot: f64| -> Option<Vec<usize>> {
+                            match *rem_ids {
+                                [r0] if is_fused_low_wings(r0, stem_x, bar_bot) => Some(vec![r0]),
+                                [u, v] => {
+                                    for (fw, sp) in [(u, v), (v, u)] {
+                                        if is_fused_low_wings(fw, stem_x, bar_bot)
+                                            && is_short_pie(sp, stem_x, bar_bot)
+                                        {
+                                            return Some(vec![fw, sp]);
+                                        }
+                                    }
+                                    None
+                                }
+                                _ => None,
+                            }
+                        };
+                    let is_top_bar = |i: usize, max_top: f64| -> bool {
+                        let (l, t, r, b) = nbox(i);
+                        let (p0, p1) = (np0(i), np1(i));
+                        let (w, h) = (r - l, b - t);
+                        l <= 0.28
+                            && r >= 0.52
+                            && w >= 0.42
+                            && h <= 0.12
+                            && (0.04..=max_top).contains(&t)
+                            && b <= max_top + 0.06
+                            && p1[0] >= p0[0] + 0.36
+                            && (p1[1] - p0[1]).abs() <= 0.08
+                    };
+                    let is_low_stem = |i: usize, min_top: f64| -> bool {
+                        let (l, t, r, b) = nbox(i);
+                        let (p0, p1) = (np0(i), np1(i));
+                        let (w, h) = (r - l, b - t);
+                        let cx = 0.5 * (l + r);
+                        w <= 0.24
+                            && (0.36..=0.78).contains(&cx)
+                            && (min_top..=0.66).contains(&t)
+                            && b >= 0.94
+                            && h >= 0.34
+                            && p1[1] >= p0[1] + 0.30
+                    };
+                    let is_low_pie = |i: usize, bar_bot: f64| -> bool {
+                        let (l, t, r, b) = nbox(i);
+                        let (p0, p1) = (np0(i), np1(i));
+                        let (w, h) = (r - l, b - t);
+                        let diag_ok = (p0[0] >= p1[0] + 0.34 && p1[1] >= p0[1] + 0.10)
+                            || (p1[0] >= p0[0] + 0.34 && p0[1] >= p1[1] + 0.08);
+                        l <= 0.15
+                            && (0.44..=1.00).contains(&r)
+                            && w >= 0.40
+                            && (0.22f64.max(bar_bot - 0.03)..=0.63).contains(&t)
+                            && (0.62..=0.85).contains(&b)
+                            && (0.12..=0.54).contains(&h)
+                            && diag_ok
+                    };
+
+                    let match_shi_yi = || -> Option<Vec<usize>> {
+                        // Family A: distinct `top_dot`.
+                        let td_cands: Vec<usize> = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|&i| {
+                                let (l, t, r, b) = nbox(i);
+                                let (p0, p1) = (np0(i), np1(i));
+                                let (w, h) = (r - l, b - t);
+                                t <= 0.05
+                                    && b <= 0.27
+                                    && (0.06..=0.26).contains(&h)
+                                    && (0.14..=0.62).contains(&w)
+                                    && l >= 0.10
+                                    && r >= 0.28
+                                    && p1[0] >= p0[0] + 0.12
+                                    && p1[1] >= p0[1] + 0.06
+                            })
+                            .collect();
+                        if td_cands.len() == 1 {
+                            let td = td_cands[0];
+                            let td_b = nbox(td).3;
+                            let rem0: Vec<usize> =
+                                core_ids.iter().copied().filter(|&i| i != td).collect();
+
+                            // A1a: intact `横撇` + `low_stem`.
+                            for &hp in &rem0 {
+                                let (l, t, r, b) = nbox(hp);
+                                let (p0, p1) = (np0(hp), np1(hp));
+                                let (pk_x, pk_y) = max_nx_pt(hp);
+                                if l <= 0.08
+                                    && r >= 0.72
+                                    && (r - l) >= 0.70
+                                    && (0.14f64.max(td_b - 0.04)..=0.36).contains(&t)
+                                    && (0.66..=0.84).contains(&b)
+                                    && p0[0] <= 0.32
+                                    && p0[1] <= t + 0.10
+                                    && pk_x >= 0.72
+                                    && pk_x >= p0[0] + 0.45
+                                    && pk_y <= t + 0.14
+                                    && p1[0] <= 0.12
+                                    && p1[1] >= b - 0.06
+                                {
+                                    for &st in &rem0 {
+                                        if st != hp && is_low_stem(st, t + 0.16) {
+                                            let st_b = nbox(st);
+                                            let st_cx = 0.5 * (st_b.0 + st_b.2);
+                                            let tail_ids: Vec<usize> = rem0
+                                                .iter()
+                                                .copied()
+                                                .filter(|&x| x != hp && x != st)
+                                                .collect();
+                                            if let Some(tail) = match_tail(&tail_ids, st_cx, pk_y) {
+                                                let mut seq = vec![td, hp, st];
+                                                seq.extend(tail);
+                                                return Some(seq);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // A1b: fused `横+竖` + (`fused_low_wings` | `low_pie`).
+                            for &hzs in &rem0 {
+                                let (l, t, r, b) = nbox(hzs);
+                                let (p0, p1) = (np0(hzs), np1(hzs));
+                                let (pk_x, pk_y) = max_nx_pt(hzs);
+                                if l <= 0.30
+                                    && r >= 0.66
+                                    && (r - l) >= 0.52
+                                    && (0.14f64.max(td_b - 0.04)..=0.38).contains(&t)
+                                    && b >= 0.94
+                                    && p0[0] <= 0.32
+                                    && p0[1] <= t + 0.10
+                                    && pk_x >= 0.66
+                                    && pk_x >= p0[0] + 0.42
+                                    && pk_y <= t + 0.14
+                                    && (0.42..=0.74).contains(&p1[0])
+                                    && p1[1] >= 0.94
+                                {
+                                    let fw_rem: Vec<usize> =
+                                        rem0.iter().copied().filter(|&x| x != hzs).collect();
+                                    if let Some(fw_tail) = match_wings_tail(&fw_rem, p1[0], pk_y) {
+                                        let mut seq = vec![td, hzs];
+                                        seq.extend(fw_tail);
+                                        return Some(seq);
+                                    }
+                                    for &lp in &rem0 {
+                                        if lp != hzs && is_low_pie(lp, pk_y) {
+                                            let tail_ids: Vec<usize> = rem0
+                                                .iter()
+                                                .copied()
+                                                .filter(|&x| x != hzs && x != lp)
+                                                .collect();
+                                            if let Some(tail) = match_tail(&tail_ids, p1[0], pk_y) {
+                                                let mut seq = vec![td, hzs, lp];
+                                                seq.extend(tail);
+                                                return Some(seq);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // A2 / A3: separate `top_bar`.
+                            let bars: Vec<usize> = rem0
+                                .iter()
+                                .copied()
+                                .filter(|&i| is_top_bar(i, 0.38))
+                                .collect();
+                            if bars.len() == 1 {
+                                let br = bars[0];
+                                let (_, br_t, _, br_b) = nbox(br);
+                                let rem1: Vec<usize> =
+                                    rem0.iter().copied().filter(|&i| i != br).collect();
+
+                                // A2: `full_pie` + `low_stem`.
+                                for &fp in &rem1 {
+                                    let (l, t, r, b) = nbox(fp);
+                                    let (p0, p1) = (np0(fp), np1(fp));
+                                    if l <= 0.10
+                                        && r >= 0.68
+                                        && (r - l) >= 0.65
+                                        && (br_t - 0.04..=br_b + 0.08).contains(&t)
+                                        && (0.66..=0.84).contains(&b)
+                                        && p0[0] >= 0.65
+                                        && p1[0] <= 0.12
+                                        && p1[1] >= p0[1] + 0.34
+                                    {
+                                        for &st in &rem1 {
+                                            if st != fp && is_low_stem(st, br_b + 0.12) {
+                                                let st_b = nbox(st);
+                                                let st_cx = 0.5 * (st_b.0 + st_b.2);
+                                                let tail_ids: Vec<usize> = rem1
+                                                    .iter()
+                                                    .copied()
+                                                    .filter(|&x| x != fp && x != st)
+                                                    .collect();
+                                                if let Some(tail) =
+                                                    match_tail(&tail_ids, st_cx, br_b)
+                                                {
+                                                    let mut seq = vec![td, br, fp, st];
+                                                    seq.extend(tail);
+                                                    return Some(seq);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // A3: `pie_stem` + (`fused_low_wings` | `low_pie`).
+                                for &ps in &rem1 {
+                                    let (l, t, r, b) = nbox(ps);
+                                    let (p0, p1) = (np0(ps), np1(ps));
+                                    if (0.42..=0.66).contains(&l)
+                                        && r >= 0.72
+                                        && (r - l) <= 0.42
+                                        && (br_t - 0.04..=br_b + 0.08).contains(&t)
+                                        && b >= 0.94
+                                        && p0[0] >= 0.70
+                                        && p0[1] <= t + 0.08
+                                        && (0.44..=0.70).contains(&p1[0])
+                                        && p1[1] >= 0.94
+                                        && p0[0] >= p1[0] + 0.10
+                                    {
+                                        let fw_rem: Vec<usize> =
+                                            rem1.iter().copied().filter(|&x| x != ps).collect();
+                                        if let Some(fw_tail) =
+                                            match_wings_tail(&fw_rem, p1[0], br_b)
+                                        {
+                                            let mut seq = vec![td, br, ps];
+                                            seq.extend(fw_tail);
+                                            return Some(seq);
+                                        }
+                                        for &lp in &rem1 {
+                                            if lp != ps
+                                                && is_low_pie(lp, br_b)
+                                                && nbox(lp).1 >= br_b + 0.08
+                                            {
+                                                let tail_ids: Vec<usize> = rem1
+                                                    .iter()
+                                                    .copied()
+                                                    .filter(|&x| x != ps && x != lp)
+                                                    .collect();
+                                                if let Some(tail) =
+                                                    match_tail(&tail_ids, p1[0], br_b)
+                                                {
+                                                    let mut seq = vec![td, br, ps, lp];
+                                                    seq.extend(tail);
+                                                    return Some(seq);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Family B: `top_dot` fused via upper-right elbow (`B1` `dot_pie` / `B2` `dot_stem`).
+                        let bars_b: Vec<usize> = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|&i| is_top_bar(i, 0.30))
+                            .collect();
+                        if bars_b.len() == 1 {
+                            let br = bars_b[0];
+                            let br_b = nbox(br).3;
+                            let rem_b: Vec<usize> =
+                                core_ids.iter().copied().filter(|&i| i != br).collect();
+
+                            // B1: `dot_pie` + `top_bar` + `low_stem`.
+                            for &dp in &rem_b {
+                                let (l, t, r, b) = nbox(dp);
+                                let (p0, p1) = (np0(dp), np1(dp));
+                                let (pk_x, pk_y) = max_nx_pt(dp);
+                                if t <= 0.04
+                                    && (0.66..=0.82).contains(&b)
+                                    && l <= 0.15
+                                    && r >= 0.72
+                                    && (0.28..=0.72).contains(&p0[0])
+                                    && p0[1] <= 0.05
+                                    && pk_x >= 0.72f64.max(p0[0] + 0.18)
+                                    && (0.08..=0.34).contains(&pk_y)
+                                    && (pk_y - br_b).abs() <= 0.14
+                                    && p1[0] <= 0.16
+                                    && p1[1] >= 0.66
+                                {
+                                    for &st in &rem_b {
+                                        if st != dp && is_low_stem(st, br_b + 0.14) {
+                                            let st_b = nbox(st);
+                                            let st_cx = 0.5 * (st_b.0 + st_b.2);
+                                            let tail_ids: Vec<usize> = rem_b
+                                                .iter()
+                                                .copied()
+                                                .filter(|&x| x != dp && x != st)
+                                                .collect();
+                                            if let Some(tail) = match_tail(&tail_ids, st_cx, br_b) {
+                                                let mut seq = vec![dp, br, st];
+                                                seq.extend(tail);
+                                                return Some(seq);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // B2: `dot_stem` (upper-right elbow rejects straight-stem `木字旁`) + `top_bar`.
+                            for &ds in &rem_b {
+                                let (l, t, r, b) = nbox(ds);
+                                let (p0, p1) = (np0(ds), np1(ds));
+                                let (pk_x, pk_y) = max_nx_pt(ds);
+                                if t <= 0.04
+                                    && b >= 0.94
+                                    && (0.22..=0.56).contains(&(r - l))
+                                    && (0.24..=0.72).contains(&p0[0])
+                                    && p0[1] <= 0.05
+                                    && pk_x >= 0.72f64.max(p0[0] + 0.18)
+                                    && pk_x >= p1[0] + 0.10
+                                    && (0.08..=0.34).contains(&pk_y)
+                                    && (pk_y - br_b).abs() <= 0.14
+                                    && (0.44..=0.74).contains(&p1[0])
+                                    && p1[1] >= 0.94
+                                {
+                                    let fw_rem: Vec<usize> =
+                                        rem_b.iter().copied().filter(|&x| x != ds).collect();
+                                    if let Some(fw_tail) = match_wings_tail(&fw_rem, p1[0], br_b) {
+                                        let mut seq = vec![ds, br];
+                                        seq.extend(fw_tail);
+                                        return Some(seq);
+                                    }
+                                    for &lp in &rem_b {
+                                        if lp != ds && is_low_pie(lp, br_b) {
+                                            let tail_ids: Vec<usize> = rem_b
+                                                .iter()
+                                                .copied()
+                                                .filter(|&x| x != ds && x != lp)
+                                                .collect();
+                                            if let Some(tail) = match_tail(&tail_ids, p1[0], br_b) {
+                                                let mut seq = vec![ds, br, lp];
+                                                seq.extend(tail);
+                                                return Some(seq);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        None
+                    };
+
+                    if let Some(mut seq) = match_shi_yi() {
+                        if let Some(&st_id) = stub_ids.first() {
+                            insert_stub_after_nearest_core(&cell, &mut seq, st_id);
+                        }
+                        let mut slots: Vec<Option<BatchBox>> = cell.into_iter().map(Some).collect();
+                        let batches: Vec<BatchBox> =
+                            seq.into_iter().map(|i| slots[i].take().unwrap()).collect();
+                        let refs: Vec<&[BatchBox]> =
+                            batches.iter().map(std::slice::from_ref).collect();
+                        mark_canonical(&refs, strokes, cell_canonical);
+                        for batch in batches {
+                            *cursor = *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+                            order.extend(batch.indices);
+                        }
+                        return;
+                    }
+                }
+            }
         }
     }
 
@@ -14001,6 +14500,307 @@ mod tests {
         assert!(
             !fired_0a15,
             "distant stub must fail proximity guard and bypass Rule 0a-15"
+        );
+    }
+
+    #[test]
+    fn rule_0a16_shi_and_yi_radicals_order_and_guards() {
+        let cancel = Cancellation::default();
+        let mk_kind = |pts: Vec<Point>, kind: Kind| Stroke {
+            pts,
+            closed: false,
+            kind,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+            is_dot_dab: false,
+        };
+        let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
+        let run = |strokes: Vec<Stroke>| {
+            let mut p = Project {
+                width_mm: 60.0,
+                height_mm: 60.0,
+                strokes,
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            p.arrange(&cancel).unwrap();
+            p.strokes
+        };
+        let pt_tall = |nx: f64, ny: f64| [10.0 + nx * 4.0, 50.0 - ny * 10.0];
+        let pt_sq = |nx: f64, ny: f64| [10.0 + nx * 10.0, 50.0 - ny * 10.0];
+        let pts_of =
+            |ss: &[Stroke]| -> Vec<Vec<Point>> { ss.iter().map(|s| s.pts.clone()).collect() };
+        let min_yd = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 50.0 - p[1])
+                .fold(f64::INFINITY, f64::min)
+        };
+        let max_yd = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 50.0 - p[1])
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        let min_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - 10.0;
+        let max_x =
+            |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - 10.0;
+
+        let assert_same_as_native = |ss: Vec<Stroke>, msg: &str| {
+            let native: Vec<Stroke> = ss
+                .iter()
+                .map(|s| mk_kind(s.pts.clone(), Kind::Native))
+                .collect();
+            assert_eq!(pts_of(&run(ss)), pts_of(&run(native)), "{msg}");
+        };
+
+        // 1. `礻` A1a scrambled + strict `Kind::Native` bypass check.
+        // Place `right_dot` slightly higher than `low_stem.top` so non-rule flat ordering diverges.
+        let a1a = vec![
+            mk(vec![pt_tall(0.64, 0.52), pt_tall(0.96, 0.64)]), // right_dot (top=5.2)
+            mk(vec![pt_tall(0.58, 0.56), pt_tall(0.60, 1.00)]), // low_stem (top=5.6)
+            mk(vec![
+                pt_tall(0.14, 0.24),
+                pt_tall(0.82, 0.26),
+                pt_tall(0.42, 0.50),
+                pt_tall(0.04, 0.74),
+            ]), // intact 横撇
+            mk(vec![pt_tall(0.32, 0.00), pt_tall(0.58, 0.13)]), // top_dot
+        ];
+        let a1a_native: Vec<Stroke> = a1a
+            .iter()
+            .map(|s| mk_kind(s.pts.clone(), Kind::Native))
+            .collect();
+        let a1a_out = run(a1a);
+        let a1a_nat = run(a1a_native);
+        assert_eq!(a1a_out.len(), 4);
+        assert!(max_yd(&a1a_out[0]) <= 1.5, "A1a[0] must be top_dot");
+        assert!(
+            max_x(&a1a_out[1]) >= 3.2 && min_x(&a1a_out[1]) <= 0.2,
+            "A1a[1] must be 横撇"
+        );
+        assert!(
+            max_yd(&a1a_out[2]) >= 9.8 && min_yd(&a1a_out[2]) >= 4.2,
+            "A1a[2] must be low_stem"
+        );
+        assert!(
+            min_x(&a1a_out[3]) >= 2.4 && max_x(&a1a_out[3]) >= 3.7,
+            "A1a[3] must be right_dot"
+        );
+        assert_ne!(
+            pts_of(&a1a_out),
+            pts_of(&a1a_nat),
+            "Kind::Native must bypass Rule 0a-16"
+        );
+
+        // 2. `衤` A2 scrambled + proximate micro-stub exact slot check (immediately after right_dot).
+        // Separate `full_pie` start from `top_bar` end by > 0.205mm so `groups()` keeps them distinct.
+        let a2_out = run(vec![
+            mk(vec![pt_tall(0.66, 0.54), pt_tall(0.98, 0.66)]), // right_dot
+            mk(vec![pt_tall(0.92, 0.40), pt_tall(0.74, 0.56)]), // short_pie
+            mk(vec![pt_tall(0.58, 0.42), pt_tall(0.60, 1.00)]), // low_stem
+            mk(vec![
+                pt_tall(0.80, 0.28),
+                pt_tall(0.42, 0.50),
+                pt_tall(0.00, 0.74),
+            ]), // full_pie
+            mk(vec![pt_tall(0.86, 0.69), pt_tall(0.94, 0.71)]), // stub closest to right_dot
+            mk(vec![pt_tall(0.10, 0.24), pt_tall(0.82, 0.24)]), // top_bar
+            mk(vec![pt_tall(0.36, 0.00), pt_tall(0.60, 0.12)]), // top_dot
+        ]);
+        assert_eq!(a2_out.len(), 7);
+        assert!(max_yd(&a2_out[0]) <= 1.4, "A2[0] top_dot");
+        assert!(
+            max_yd(&a2_out[1]) - min_yd(&a2_out[1]) <= 0.3 && max_x(&a2_out[1]) >= 3.2,
+            "A2[1] top_bar"
+        );
+        assert!(
+            min_x(&a2_out[2]) <= 0.1 && max_x(&a2_out[2]) >= 3.1 && max_yd(&a2_out[2]) >= 7.2,
+            "A2[2] full_pie"
+        );
+        assert!(max_yd(&a2_out[3]) >= 9.8, "A2[3] low_stem");
+        assert!(
+            min_yd(&a2_out[4]) <= 4.1 && max_yd(&a2_out[4]) <= 5.8,
+            "A2[4] short_pie"
+        );
+        assert!(
+            min_yd(&a2_out[5]) >= 5.2 && max_x(&a2_out[5]) >= 3.8,
+            "A2[5] right_dot"
+        );
+        assert!(
+            max_x(&a2_out[6]) - min_x(&a2_out[6]) <= 0.4 && min_yd(&a2_out[6]) >= 6.7,
+            "A2[6] stub after right_dot"
+        );
+
+        // 3. `衤` A3 with L->R reversed `low_pie`.
+        let a3_out = run(vec![
+            mk(vec![pt_tall(0.64, 0.55), pt_tall(1.00, 0.65)]), // right_dot
+            mk(vec![pt_tall(0.00, 0.72), pt_tall(0.58, 0.54)]), // low_pie (L->R)
+            mk(vec![pt_tall(0.92, 0.40), pt_tall(0.72, 0.55)]), // short_pie
+            mk(vec![pt_tall(0.80, 0.28), pt_tall(0.60, 1.00)]), // pie_stem
+            mk(vec![pt_tall(0.10, 0.24), pt_tall(0.82, 0.24)]), // top_bar
+            mk(vec![pt_tall(0.36, 0.00), pt_tall(0.60, 0.12)]), // top_dot
+        ]);
+        assert_eq!(a3_out.len(), 6);
+        assert!(max_yd(&a3_out[0]) <= 1.4, "A3[0] top_dot");
+        assert!(
+            max_yd(&a3_out[1]) - min_yd(&a3_out[1]) <= 0.3,
+            "A3[1] top_bar"
+        );
+        assert!(max_yd(&a3_out[2]) >= 9.8, "A3[2] pie_stem");
+        assert!(
+            min_x(&a3_out[3]) <= 0.1 && max_yd(&a3_out[3]) <= 7.4,
+            "A3[3] low_pie"
+        );
+        assert!(
+            min_yd(&a3_out[4]) <= 4.1 && max_yd(&a3_out[4]) <= 5.6,
+            "A3[4] short_pie"
+        );
+        assert!(
+            min_yd(&a3_out[5]) >= 5.4 && max_x(&a3_out[5]) >= 3.9,
+            "A3[5] right_dot"
+        );
+
+        // 4. `礻` A1b with inverted-V `fused_low_wings` (`^`).
+        let a1b_out = run(vec![
+            mk(vec![
+                pt_tall(0.00, 0.75),
+                pt_tall(0.56, 0.56),
+                pt_tall(1.00, 0.72),
+            ]), // fused_low_wings
+            mk(vec![
+                pt_tall(0.12, 0.24),
+                pt_tall(0.80, 0.26),
+                pt_tall(0.56, 1.00),
+            ]), // fused 横+竖
+            mk(vec![pt_tall(0.34, 0.00), pt_tall(0.58, 0.12)]), // top_dot
+        ]);
+        assert_eq!(a1b_out.len(), 3);
+        assert!(max_yd(&a1b_out[0]) <= 1.4, "A1b[0] top_dot");
+        assert!(max_yd(&a1b_out[1]) >= 9.8, "A1b[1] hzs");
+        assert!(
+            min_x(&a1b_out[2]) <= 0.1 && max_x(&a1b_out[2]) >= 3.9,
+            "A1b[2] fused_low_wings"
+        );
+
+        // 5. `礻` B1 (`dot_pie` fused via upper-right elbow).
+        let b1_out = run(vec![
+            mk(vec![pt_tall(0.64, 0.56), pt_tall(1.00, 0.66)]), // right_dot
+            mk(vec![pt_tall(0.58, 0.44), pt_tall(0.60, 1.00)]), // low_stem
+            mk(vec![pt_tall(0.10, 0.24), pt_tall(0.80, 0.25)]), // top_bar
+            mk(vec![
+                pt_tall(0.48, 0.00),
+                pt_tall(0.82, 0.26),
+                pt_tall(0.40, 0.50),
+                pt_tall(0.00, 0.74),
+            ]), // dot_pie
+        ]);
+        assert_eq!(b1_out.len(), 4);
+        assert!(
+            min_yd(&b1_out[0]) <= 0.1 && min_x(&b1_out[0]) <= 0.1,
+            "B1[0] dot_pie"
+        );
+        assert!(
+            max_yd(&b1_out[1]) - min_yd(&b1_out[1]) <= 0.3,
+            "B1[1] top_bar"
+        );
+        assert!(max_yd(&b1_out[2]) >= 9.8, "B1[2] low_stem");
+        assert!(
+            min_x(&b1_out[3]) >= 2.4 && max_x(&b1_out[3]) >= 3.9,
+            "B1[3] right_dot"
+        );
+
+        // 6. `衤` B2 (`dot_stem` fused via upper-right elbow).
+        let b2_out = run(vec![
+            mk(vec![pt_tall(0.64, 0.55), pt_tall(1.00, 0.66)]), // right_dot
+            mk(vec![pt_tall(0.62, 0.34), pt_tall(0.00, 0.74)]), // low_pie
+            mk(vec![pt_tall(0.92, 0.40), pt_tall(0.72, 0.56)]), // short_pie
+            mk(vec![pt_tall(0.08, 0.24), pt_tall(0.76, 0.25)]), // top_bar
+            mk(vec![
+                pt_tall(0.46, 0.00),
+                pt_tall(0.80, 0.26),
+                pt_tall(0.58, 1.00),
+            ]), // dot_stem
+        ]);
+        assert_eq!(b2_out.len(), 5);
+        assert!(
+            min_yd(&b2_out[0]) <= 0.1 && max_yd(&b2_out[0]) >= 9.8,
+            "B2[0] dot_stem"
+        );
+        assert!(
+            max_yd(&b2_out[1]) - min_yd(&b2_out[1]) <= 0.3,
+            "B2[1] top_bar"
+        );
+        assert!(
+            min_x(&b2_out[2]) <= 0.1 && max_yd(&b2_out[2]) <= 7.5,
+            "B2[2] low_pie"
+        );
+        assert!(
+            min_yd(&b2_out[3]) <= 4.1 && max_yd(&b2_out[3]) <= 5.7,
+            "B2[3] short_pie"
+        );
+        assert!(
+            min_yd(&b2_out[4]) >= 5.4 && max_x(&b2_out[4]) >= 3.9,
+            "B2[4] right_dot"
+        );
+
+        // 7. Negatives: `木字旁`, `禾字旁`, wide square `礻`, distant micro-stub.
+        assert_same_as_native(
+            vec![
+                mk(vec![pt_tall(0.06, 0.24), pt_tall(0.82, 0.24)]),
+                mk(vec![pt_tall(0.58, 0.00), pt_tall(0.58, 1.00)]), // straight stem (no elbow)
+                mk(vec![pt_tall(0.56, 0.32), pt_tall(0.00, 0.74)]),
+                mk(vec![pt_tall(0.62, 0.54), pt_tall(0.96, 0.66)]),
+            ],
+            "木字旁 straight stem must bypass Rule 0a-16",
+        );
+        assert_same_as_native(
+            vec![
+                mk(vec![pt_tall(0.76, 0.00), pt_tall(0.24, 0.12)]), // R->L top flat pie
+                mk(vec![pt_tall(0.06, 0.26), pt_tall(0.84, 0.26)]),
+                mk(vec![pt_tall(0.56, 0.12), pt_tall(0.56, 1.00)]),
+                mk(vec![pt_tall(0.54, 0.34), pt_tall(0.00, 0.74)]),
+                mk(vec![pt_tall(0.62, 0.54), pt_tall(0.96, 0.66)]),
+            ],
+            "禾字旁 R->L top flat pie must bypass Rule 0a-16",
+        );
+        assert_same_as_native(
+            vec![
+                mk(vec![pt_sq(0.64, 0.56), pt_sq(0.96, 0.66)]),
+                mk(vec![pt_sq(0.58, 0.44), pt_sq(0.60, 1.00)]),
+                mk(vec![
+                    pt_sq(0.14, 0.24),
+                    pt_sq(0.82, 0.26),
+                    pt_sq(0.04, 0.74),
+                ]),
+                mk(vec![pt_sq(0.32, 0.00), pt_sq(0.58, 0.13)]),
+            ],
+            "square glyph (ch < 1.68 * cw) must bypass Rule 0a-16",
+        );
+        let far_out = run(vec![
+            mk(vec![pt_tall(0.54, 0.52), pt_tall(0.80, 0.64)]), // right_dot (top=5.2)
+            mk(vec![pt_tall(0.48, 0.56), pt_tall(0.50, 1.00)]), // low_stem (top=5.6)
+            mk(vec![
+                pt_tall(0.12, 0.24),
+                pt_tall(0.72, 0.26),
+                pt_tall(0.04, 0.74),
+            ]), // 横撇
+            mk(vec![pt_tall(0.28, 0.00), pt_tall(0.50, 0.13)]), // top_dot
+            mk(vec![pt_tall(0.95, 0.00), pt_tall(1.00, 0.03)]), // distant stub (>0.10*cw away)
+        ]);
+        let far_core: Vec<&Stroke> = far_out
+            .iter()
+            .filter(|s| max_x(s) - min_x(s) > 0.35 || max_yd(s) - min_yd(s) > 0.5)
+            .collect();
+        assert_eq!(far_core.len(), 4);
+        let fired_0a16 = max_yd(far_core[0]) <= 1.5
+            && max_x(far_core[1]) >= 2.8
+            && min_x(far_core[1]) <= 0.2
+            && max_yd(far_core[2]) >= 9.8
+            && min_x(far_core[3]) >= 2.1;
+        assert!(
+            !fired_0a16,
+            "distant stub must fail proximity guard and bypass Rule 0a-16"
         );
     }
 }
