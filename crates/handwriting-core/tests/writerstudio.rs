@@ -4713,3 +4713,213 @@ fn rule_0a9_ma_compounds_real_font_order() {
     assert!(xun80m.len() >= 5, "驯 (80px, m14) len={}", xun80m.len());
     assert_ma_3(&xun80m[0..3], "驯 (80px, m14)");
 }
+
+#[test]
+fn rule_0a10_jin_compounds_real_font_order() {
+    use handwriting_core::writerstudio::{Compensation, Mode, Options, generate};
+    use handwriting_core::{
+        Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest,
+    };
+    use serde_json::Value;
+    use std::path::Path;
+
+    let font_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("bundled LXGW WenKai font");
+    let fonts = FontBook::new(&font_bytes, &[]).expect("load FontBook");
+
+    let run_pages =
+        |text: String, font_size: f32, seed: u64, margin_14mm: bool| -> Vec<Vec<Vec<[f64; 2]>>> {
+            let params = if margin_14mm {
+                let scale = 1036.0f32 / 1000.0;
+                Parameters {
+                    width: Some(1036),
+                    height: Some(420),
+                    font_size: font_size * scale,
+                    line_spacing: (font_size * 1.9).round() * scale,
+                    left_margin: 98.0,
+                    right_margin: 98.0,
+                    top_margin: 98.0,
+                    bottom_margin: 98.0,
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            } else {
+                Parameters {
+                    width: Some(1000),
+                    height: Some(405),
+                    font_size,
+                    line_spacing: (font_size * 1.9).round(),
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            };
+            let options = Options {
+                width_mm: 148.0,
+                pen_mm: 0.35,
+                compensation: Compensation::Off,
+                mode: Mode::Hybrid,
+                dot_dab: false,
+                page: None,
+            };
+            let req = RenderRequest {
+                text,
+                params,
+                fonts: fonts.clone(),
+                limits: Limits::default(),
+                background: None,
+                extra_backgrounds: Vec::new(),
+            };
+            let book = generate(&req, options, &Cancellation::default(), |_| Ok(())).unwrap();
+            let mut buf = Vec::new();
+            book.write_plotter_json(&mut buf, &Cancellation::default())
+                .unwrap();
+            let parsed: Value = serde_json::from_slice(&buf).unwrap();
+            parsed["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|page| {
+                    page["blocks"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .flat_map(|blk| blk["strokes"].as_array().unwrap().iter())
+                        .filter(|s| s["kind"] != "extra")
+                        .map(|s| {
+                            s["pts"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                                .collect::<Vec<_>>()
+                        })
+                        .filter(|pts| pts.len() >= 2)
+                        .collect()
+                })
+                .collect()
+        };
+
+    let norm_box = |sts: &[Vec<[f64; 2]>]| {
+        let (mut l, mut t, mut r, mut b) = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for p in sts.iter().flat_map(|s| s.iter()) {
+            l = l.min(p[0]);
+            t = t.min(p[1]);
+            r = r.max(p[0]);
+            b = b.max(p[1]);
+        }
+        (l, t, (r - l).max(1e-6), (b - t).max(1e-6))
+    };
+    let sbox = |s: &[[f64; 2]], (cl, ct, cw, ch): (f64, f64, f64, f64)| {
+        let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+        let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+        let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch;
+        let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch;
+        (l, t, r, b)
+    };
+    let is_jin_4 = |slice: &[Vec<[f64; 2]>]| -> bool {
+        if slice.len() != 4 {
+            return false;
+        }
+        let nb = norm_box(slice);
+        let tp = sbox(&slice[0], nb);
+        let ls = sbox(&slice[1], nb);
+        let mb = sbox(&slice[2], nb);
+        let rs = sbox(&slice[3], nb);
+        tp.1 <= 0.12
+            && tp.3 <= 0.36
+            && (tp.2 - tp.0) >= 0.32
+            && (tp.3 - tp.1) <= 0.30
+            && ls.0 <= 0.24
+            && ls.2 <= 0.56
+            && ls.1 >= tp.1 + 0.06
+            && ls.3 >= 0.78
+            && (ls.3 - ls.1) >= 0.55
+            && mb.0 >= 0.12
+            && mb.0 <= ls.2 + 0.12
+            && mb.2 >= 0.88
+            && (mb.2 - mb.0) >= 0.42
+            && (mb.3 - mb.1) <= 0.18
+            && mb.1 >= 0.26
+            && mb.3 <= 0.62
+            && rs.1 >= mb.1 - 0.08
+            && rs.1 <= mb.3 + 0.10
+            && rs.3 >= 0.86
+            && (rs.3 - rs.1) >= 0.42
+            && (rs.2 - rs.0) <= 0.24
+    };
+    let assert_jin_4 = |slice: &[Vec<[f64; 2]>], label: &str| {
+        assert!(
+            is_jin_4(slice),
+            "{label} expected Rule 0a-10 [top_pie, left_shupie, mid_bar, right_stem], got {:?}",
+            slice
+                .iter()
+                .map(|s| sbox(s, norm_box(slice)))
+                .collect::<Vec<_>>()
+        );
+    };
+
+    let targets: Vec<char> = "斤斯新祈断斧斩折听近欣所斥芹匠厂广反后盾户尺尸毛手千升牛生失矢"
+        .chars()
+        .collect();
+    let batch_text = targets
+        .iter()
+        .map(char::to_string)
+        .collect::<Vec<_>>()
+        .join("\n---\n");
+
+    let p64 = run_pages(batch_text.clone(), 64.0, 7, false);
+    let by64 = |c: char| &p64[targets.iter().position(|&x| x == c).unwrap()];
+    assert_jin_4(&by64('斩')[6..10], "斩 (64px)");
+    assert_jin_4(&by64('所')[4..8], "所 (64px)");
+
+    let p80 = run_pages(batch_text.clone(), 80.0, 7, false);
+    let by80 = |c: char| &p80[targets.iter().position(|&x| x == c).unwrap()];
+    for (ch, range) in [
+        ('新', 8..12),
+        ('祈', 4..8),
+        ('折', 4..8),
+        ('听', 3..7),
+        ('近', 3..7),
+        ('欣', 0..4),
+        ('所', 4..8),
+        ('匠', 1..5),
+    ] {
+        assert_jin_4(&by80(ch)[range], &format!("{ch} (80px)"));
+    }
+
+    for (label, pages) in [("64px", &p64), ("80px", &p80)] {
+        for neg in [
+            '厂', '广', '反', '后', '盾', '户', '尺', '尸', '毛', '手', '千', '升', '牛', '生',
+            '失', '矢',
+        ] {
+            let st = &pages[targets.iter().position(|&x| x == neg).unwrap()];
+            assert!(
+                !is_jin_4(&st[0..st.len().min(4)]),
+                "{neg} ({label}) negative control must not match Rule 0a-10"
+            );
+        }
+    }
+
+    let p64m = run_pages(batch_text.clone(), 64.0, 7, true);
+    let by64m = |c: char| &p64m[targets.iter().position(|&x| x == c).unwrap()];
+    assert_jin_4(&by64m('斩')[6..10], "斩 (64px, m14)");
+    assert_jin_4(&by64m('近')[3..7], "近 (64px, m14)");
+
+    let p80m = run_pages(batch_text, 80.0, 7, true);
+    let by80m = |c: char| &p80m[targets.iter().position(|&x| x == c).unwrap()];
+    for (ch, range) in [('新', 9..13), ('斧', 5..9), ('近', 4..8), ('匠', 1..5)] {
+        assert_jin_4(&by80m(ch)[range], &format!("{ch} (80px, m14)"));
+    }
+}

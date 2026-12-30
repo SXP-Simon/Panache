@@ -2142,6 +2142,139 @@ fn emit_cell_recursive(
                     }
                 }
             }
+
+            // 0a-10. `斤` and right-side/enclosed `斤` (`斤`/`斯`/`新`/`祈`/`断`/`斧`/`斩`/`折`/`听`/`近`/`欣`/`所`/`匠`):
+            // canonical order `顶平撇 -> 左竖撇 -> [微碎笔] -> 中横 -> 右竖`.
+            // Strictly bypassed for `Kind::Native` via `all_centerline`. Supports both normal R->L
+            // and reversed L->R traced `顶平撇` (matching `Rule 0a-7`/`0a-9` without mutating
+            // immutable `strokes`). Requiring `right_stem.top >= mid_bar.top - 0.08*ch` (T-junction
+            // hanging strictly below `mid_bar`) excludes `千`/`升`/`牛`/`生`/`手`/`毛`, while the
+            // straight vertical `right_stem` excludes `反`/`后`/`盾`/`户`/`尺`/`尸`/`失`/`矢`.
+            if (4..=5).contains(&cell.len()) {
+                let mut stub_ids = Vec::new();
+                let mut core_ids = Vec::new();
+                for (i, b) in cell.iter().enumerate() {
+                    if b.w() <= 0.12 * cw && b.h() <= 0.10 * ch {
+                        stub_ids.push(i);
+                    } else {
+                        core_ids.push(i);
+                    }
+                }
+                let stub_ok = stub_ids.is_empty()
+                    || (stub_ids.len() == 1
+                        && cell[stub_ids[0]].left <= c_left + 0.45 * cw
+                        && cell[stub_ids[0]].bottom <= c_top + 0.55 * ch);
+                if core_ids.len() == 4 && stub_ok {
+                    let tp_cands: Vec<usize> = core_ids
+                        .iter()
+                        .copied()
+                        .filter(|&i| {
+                            let tp = &cell[i];
+                            let p0 = p_start(tp);
+                            let p1 = p_end(tp);
+                            let rl = p0[0] > p1[0] + 0.24 * cw && p1[1] >= p0[1] + 0.04 * ch;
+                            let lr = p1[0] > p0[0] + 0.24 * cw && p0[1] >= p1[1] + 0.04 * ch;
+                            tp.top <= c_top + 0.12 * ch
+                                && tp.bottom <= c_top + 0.36 * ch
+                                && tp.w() >= 0.32 * cw
+                                && tp.h() <= 0.30 * ch
+                                && (rl || lr)
+                        })
+                        .collect();
+                    if tp_cands.len() == 1 {
+                        let tp_id = tp_cands[0];
+                        let tp = &cell[tp_id];
+                        let ls_cands: Vec<usize> = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|&i| {
+                                if i == tp_id {
+                                    return false;
+                                }
+                                let ls = &cell[i];
+                                let p0 = p_start(ls);
+                                let p1 = p_end(ls);
+                                ls.left <= c_left + 0.24 * cw
+                                    && ls.right <= c_left + 0.56 * cw
+                                    && ls.top >= tp.top + 0.06 * ch
+                                    && ls.top <= c_top + 0.38 * ch
+                                    && ls.bottom >= c_top + 0.78 * ch
+                                    && ls.h() >= 0.55 * ch
+                                    && p1[1] > p0[1] + 0.45 * ch
+                                    && p1[0] <= p0[0] + 0.05 * cw
+                            })
+                            .collect();
+                        if ls_cands.len() == 1 {
+                            let ls_id = ls_cands[0];
+                            let ls = &cell[ls_id];
+                            let mb_cands: Vec<usize> = core_ids
+                                .iter()
+                                .copied()
+                                .filter(|&i| {
+                                    if i == tp_id || i == ls_id {
+                                        return false;
+                                    }
+                                    let mb = &cell[i];
+                                    let p0 = p_start(mb);
+                                    let p1 = p_end(mb);
+                                    mb.left >= c_left + 0.12 * cw
+                                        && mb.left <= ls.right + 0.12 * cw
+                                        && mb.right >= c_right - 0.12 * cw
+                                        && mb.w() >= 0.42 * cw
+                                        && mb.h() <= 0.18 * ch
+                                        && mb.top >= c_top + 0.26 * ch
+                                        && mb.bottom <= c_top + 0.62 * ch
+                                        && p1[0] > p0[0] + 0.36 * cw
+                                })
+                                .collect();
+                            if mb_cands.len() == 1 {
+                                let mb_id = mb_cands[0];
+                                let mb = &cell[mb_id];
+                                if let Some(&rs_id) = core_ids
+                                    .iter()
+                                    .find(|&&i| i != tp_id && i != ls_id && i != mb_id)
+                                {
+                                    let rs = &cell[rs_id];
+                                    let p0 = p_start(rs);
+                                    let p1 = p_end(rs);
+                                    let rs_ok = rs.top >= mb.top - 0.08 * ch
+                                        && rs.top <= mb.bottom + 0.10 * ch
+                                        && rs.bottom >= c_top + 0.86 * ch
+                                        && rs.h() >= 0.42 * ch
+                                        && rs.w() <= 0.24 * cw
+                                        && rs.cx() >= c_left + 0.45 * cw
+                                        && rs.cx() >= ls.right + 0.08 * cw
+                                        && p1[1] > p0[1] + 0.36 * ch;
+                                    if rs_ok {
+                                        let mut seq = vec![tp_id, ls_id];
+                                        if let Some(&st_id) = stub_ids.first() {
+                                            seq.push(st_id);
+                                        }
+                                        seq.extend([mb_id, rs_id]);
+                                        let mut slots: Vec<Option<BatchBox>> =
+                                            cell.into_iter().map(Some).collect();
+                                        let batches: Vec<BatchBox> = seq
+                                            .into_iter()
+                                            .map(|i| slots[i].take().unwrap())
+                                            .collect();
+                                        let refs: Vec<&[BatchBox]> =
+                                            batches.iter().map(std::slice::from_ref).collect();
+                                        mark_canonical(&refs, strokes, cell_canonical);
+                                        for batch in batches {
+                                            *cursor = *strokes[*batch.indices.last().unwrap()]
+                                                .pts
+                                                .last()
+                                                .unwrap();
+                                            order.extend(batch.indices);
+                                        }
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -10629,6 +10762,156 @@ mod tests {
         assert!(
             four_core.len() == 4 && max_yd(&four_core[2]) <= 8.5,
             "4-core-stroke cell must not trigger Rule 0a-9"
+        );
+    }
+
+    #[test]
+    fn rule_0a10_jin_order_and_guards() {
+        let cancel = Cancellation::default();
+        let mk = |pts: Vec<Point>| Stroke {
+            pts,
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+            is_dot_dab: false,
+        };
+        let run = |strokes: Vec<Stroke>| {
+            let mut p = Project {
+                width_mm: 60.0,
+                height_mm: 60.0,
+                strokes,
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            p.arrange(&cancel).unwrap();
+            p.strokes
+        };
+        let pt = |x: f64, yd: f64| [10.0 + x * 8.0, 50.0 - yd * 10.0];
+        let min_yd = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 50.0 - p[1])
+                .fold(f64::INFINITY, f64::min)
+        };
+        let max_yd = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 50.0 - p[1])
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        let max_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+
+        // 1. Standalone `斤` fed `[left_shupie, top_pie, mid_bar, right_stem]` -> `[tp, ls, mb, rs]`.
+        let jin = run(vec![
+            mk(vec![pt(0.16, 0.14), pt(0.00, 0.98)]), // left_shupie
+            mk(vec![pt(0.86, 0.00), pt(0.22, 0.17)]), // top_pie (R->L)
+            mk(vec![pt(0.24, 0.40), pt(1.00, 0.34)]), // mid_bar
+            mk(vec![pt(0.61, 0.40), pt(0.67, 1.00)]), // right_stem
+        ]);
+        assert_eq!(jin.len(), 4);
+        assert!(
+            min_yd(&jin[0]) <= 0.2 && max_yd(&jin[0]) <= 2.0,
+            "top_pie first"
+        );
+        assert!(
+            max_yd(&jin[1]) >= 9.5 && max_x(&jin[1]) <= 12.2,
+            "left_shupie second"
+        );
+        assert!(
+            min_yd(&jin[2]) >= 3.2 && max_x(&jin[2]) >= 17.8,
+            "mid_bar third"
+        );
+        assert!(
+            max_yd(&jin[3]) >= 9.8 && max_x(&jin[3]) >= 15.0,
+            "right_stem last"
+        );
+
+        // 2. Reversed L->R `顶平撇` + corner micro-stub (> 0.205 mm apart) -> `[tp, ls, stub, mb, rs]`.
+        let xin = run(vec![
+            mk(vec![pt(0.27, 0.19), pt(0.00, 1.00)]), // left_shupie
+            mk(vec![pt(0.32, 0.14), pt(0.76, 0.00)]), // top_pie (L->R)
+            mk(vec![pt(0.14, 0.10), pt(0.22, 0.14)]), // corner stub
+            mk(vec![pt(0.32, 0.38), pt(1.00, 0.36)]), // mid_bar
+            mk(vec![pt(0.63, 0.41), pt(0.66, 1.00)]), // right_stem
+        ]);
+        assert_eq!(xin.len(), 5);
+        assert!(
+            min_yd(&xin[0]) <= 0.2 && max_yd(&xin[0]) <= 2.0,
+            "top_pie first"
+        );
+        assert!(
+            max_yd(&xin[1]) >= 9.8 && max_x(&xin[1]) <= 12.6,
+            "left_shupie second"
+        );
+        assert!(max_yd(&xin[2]) - min_yd(&xin[2]) <= 0.6, "stub third");
+        assert!(
+            min_yd(&xin[3]) >= 3.4 && max_x(&xin[3]) >= 17.8,
+            "mid_bar fourth"
+        );
+        assert!(
+            max_yd(&xin[4]) >= 9.8 && max_x(&xin[4]) >= 15.0,
+            "right_stem last"
+        );
+
+        // 3. Out-of-order `mid_bar` before `left_shupie` (`断 80px m14` style) -> `[tp, ls, mb, rs]`.
+        let duan = run(vec![
+            mk(vec![pt(0.74, 0.00), pt(0.00, 0.30)]), // top_pie
+            mk(vec![pt(0.37, 0.37), pt(1.00, 0.31)]), // mid_bar (early)
+            mk(vec![pt(0.26, 0.16), pt(0.18, 1.00)]), // left_shupie (late)
+            mk(vec![pt(0.68, 0.37), pt(0.82, 0.96)]), // right_stem
+        ]);
+        assert_eq!(duan.len(), 4);
+        assert!(
+            min_yd(&duan[0]) <= 0.2 && max_yd(&duan[0]) <= 3.2,
+            "top_pie first"
+        );
+        assert!(
+            max_yd(&duan[1]) >= 9.8 && max_x(&duan[1]) <= 13.2,
+            "left_shupie second"
+        );
+        assert!(
+            min_yd(&duan[2]) >= 3.0 && max_x(&duan[2]) >= 17.8,
+            "mid_bar third"
+        );
+        assert!(
+            max_yd(&duan[3]) >= 9.4 && max_x(&duan[3]) >= 16.0,
+            "right_stem last"
+        );
+
+        // 4. Negative guard: all-`Kind::Native` bypasses Rule 0a-10 on identical geometry.
+        let base_jin = vec![
+            mk(vec![pt(0.74, 0.00), pt(0.14, 0.29)]), // top_pie (overlaps left_shupie in x & y; h = 2.9 <= 3.0)
+            mk(vec![pt(0.24, 0.34), pt(1.00, 0.32)]), // mid_bar (0.94 mm from top_pie end; within ls.right + 0.12*cw)
+            mk(vec![pt(0.22, 0.15), pt(0.10, 1.00)]), // left_shupie (1.54 mm from top_pie end)
+            mk(vec![pt(0.68, 0.37), pt(0.82, 0.96)]), // right_stem
+        ];
+        let center_out = run(base_jin.clone());
+        let mut native_jin = base_jin;
+        for s in &mut native_jin {
+            s.kind = Kind::Native;
+        }
+        let native_out = run(native_jin);
+        assert!(
+            max_yd(&center_out[1]) >= 9.8,
+            "Centerline must apply Rule 0a-10 (left_shupie at #1)"
+        );
+        assert!(
+            max_yd(&native_out[1]) <= 4.0,
+            "Kind::Native must bypass Rule 0a-10 (mid_bar stays at #1), got max_yd={}",
+            max_yd(&native_out[1])
+        );
+
+        // 5. Negative guard: `升`-style piercing vertical stem (`rs.top < mb.top - 0.08*ch`) rejected.
+        let sheng_like = run(vec![
+            mk(vec![pt(0.74, 0.00), pt(0.14, 0.29)]), // top_pie
+            mk(vec![pt(0.24, 0.34), pt(1.00, 0.32)]), // mid_bar
+            mk(vec![pt(0.22, 0.15), pt(0.10, 1.00)]), // left_shupie
+            mk(vec![pt(0.62, 0.08), pt(0.65, 1.00)]), // piercing vertical stem
+        ]);
+        assert!(
+            max_yd(&sheng_like[1]) <= 4.0,
+            "piercing vertical stem must not trigger Rule 0a-10"
         );
     }
 }
