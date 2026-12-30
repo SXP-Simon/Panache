@@ -1366,12 +1366,37 @@ impl Grid {
                         }
                     } else if y1 > y0
                         && (y1 - y0) >= 0.45_f64.max(3.0 * scale)
-                        && ((x1 - x0).abs() <= (y1 - y0) * 0.45
-                            || (end_junc && !start_junc && (x1 - x0).abs() <= (y1 - y0) * 0.62))
                         && chord >= 0.65 * arc_len
+                        && ((x1 - x0).abs() <= (y1 - y0) * 0.45
+                            || (end_junc
+                                && !start_junc
+                                && ((x1 - x0).abs() <= (y1 - y0) * 0.62
+                                    || (x1 > x0 && (x1 - x0) <= (y1 - y0) * 1.32 && {
+                                        let n_line = line.len();
+                                        let q = (n_line / 4).clamp(1, 12);
+                                        let neck_end = if n_line >= 6 {
+                                            n_line - (n_line / 8).clamp(1, 3)
+                                        } else {
+                                            n_line
+                                        };
+                                        let start_mass =
+                                            endpoint_ink_width(ink, self.stride, &line, q, false);
+                                        let end_mass = avg_ink_width(
+                                            ink,
+                                            self.stride,
+                                            &line,
+                                            neck_end.saturating_sub(q),
+                                            neck_end,
+                                        );
+                                        let mid_mass = mid_ink_width(ink, self.stride, &line);
+                                        mid_mass > 0.0
+                                            && end_mass > 0.0
+                                            && !(start_mass > mid_mass * 1.25
+                                                && start_mass > end_mass * 1.35)
+                                    }))))
                     {
-                        // Vertical stem traced bottom-to-top in Y-up paper space
-                        // (including stems tilted slightly left).
+                        // Vertical stem or junction-hanging `撇` traced bottom-to-top in Y-up paper
+                        // space; guards against flipping a heavy-entry rising `提`.
                         pts.reverse();
                     } else if x0 - x1 >= 0.45_f64.max(2.5 * scale)
                         && y1 - y0 >= 0.45_f64.max(2.5 * scale)
@@ -2091,7 +2116,8 @@ impl Project {
                 }
 
                 // Oblique curved-`撇` crossing reconnection (e.g. `女字底` split across `撇点`'s
-                // lower-right `长点`, where the lower-left tail was traced tip-to-junction).
+                // lower-right `长点`, where the lower-left tail may be traced either forward
+                // junction-to-tip (`is_end_b == false`) or reversed tip-to-junction (`is_end_b == true`)).
                 let p0_u = si.pts[0];
                 let pa = *si.pts.last().unwrap();
                 if lens[i] >= 7.0 * scale
@@ -2111,27 +2137,33 @@ impl Project {
                                 continue;
                             };
                             for &(j, is_end_b) in bucket {
-                                if j == i || !is_end_b || !eligible[j] || lens[j] < 10.0 * scale {
+                                if j == i || !eligible[j] || lens[j] < 10.0 * scale {
                                     continue;
                                 }
                                 let sj = &self.strokes[j];
                                 if !color_close(si.color, sj.color) {
                                     continue;
                                 }
-                                let pb = *sj.pts.last().unwrap();
-                                let pfar = sj.pts[0];
+                                let (pb, pfar) = if is_end_b {
+                                    (*sj.pts.last().unwrap(), sj.pts[0])
+                                } else {
+                                    (sj.pts[0], *sj.pts.last().unwrap())
+                                };
                                 let dx = pb[0] - pa[0];
                                 let dy = pb[1] - pa[1];
                                 let gap = dx.hypot(dy);
-                                if gap > pie_max_gap
-                                    || !(-8.2 * scale..=-2.0 * scale).contains(&dx)
-                                    || !(-4.0 * scale..=1.2 * scale).contains(&dy)
-                                    || pfar[0] - pb[0] > -9.0 * scale
-                                    || pfar[1] - pb[1] > -3.5 * scale
+                                if !(gap.is_finite()
+                                    && gap <= pie_max_gap
+                                    && (-8.2 * scale..=-2.0 * scale).contains(&dx)
+                                    && (-4.0 * scale..=1.2 * scale).contains(&dy)
+                                    && pfar[0].is_finite()
+                                    && pfar[1].is_finite()
+                                    && pfar[0] - pb[0] <= -9.0 * scale
+                                    && pfar[1] - pb[1] <= -3.5 * scale)
                                 {
                                     continue;
                                 }
-                                let Some(tl_out) = outward_tangent(&sj.pts, true) else {
+                                let Some(tl_out) = outward_tangent(&sj.pts, is_end_b) else {
                                     continue;
                                 };
                                 let tl = [-tl_out[0], -tl_out[1]];
@@ -2153,7 +2185,7 @@ impl Project {
                                     continue;
                                 }
                                 let score = gap + 4.0 * scale * (1.0 - dot_tt);
-                                candidates.push((score, i, true, j, true, gap, true));
+                                candidates.push((score, i, true, j, is_end_b, gap, true));
                             }
                         }
                     }
@@ -3379,5 +3411,141 @@ mod contrast_tests {
         assert!(is_reversed_hooked_stem(&mu_hook, false, true, scale));
         let straight_ti = vec![[1.0, 1.0], [3.0, 2.2], [5.0, 3.4], [7.0, 4.6]];
         assert!(!is_reversed_hooked_stem(&straight_ti, false, true, scale));
+    }
+
+    #[test]
+    fn oblique_curved_pie_reconnection_and_junction_hanging_pie_orientation() {
+        let scale = 0.148_f64;
+        let ink = RgbaImage::from_pixel(120, 120, Rgba([0, 0, 0, 255]));
+        let mk_kind = |pts: Vec<[f64; 2]>, kind: Kind| Stroke {
+            pts,
+            closed: false,
+            kind,
+            pressure: Vec::new(),
+            is_dot_dab: false,
+            color: [0, 0, 0],
+        };
+        let mk = |pts: Vec<[f64; 2]>| mk_kind(pts, Kind::Centerline);
+        let upper = vec![[6.0, 9.0], [5.5, 8.2], [5.0, 7.4]];
+        let tail_rev = vec![[2.8, 5.1], [3.65, 6.1], [4.5, 7.1]];
+        let tail_fwd: Vec<[f64; 2]> = tail_rev.iter().copied().rev().collect();
+        let witness = vec![[4.1, 7.65], [4.55, 7.37], [5.0, 7.10], [5.4, 6.85]];
+        let run_rc = |strokes: Vec<Stroke>| {
+            let mut p = Project {
+                width_mm: 120.0 * scale,
+                height_mm: 120.0 * scale,
+                strokes,
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            p.reconnect_collinear_crossings(&ink, scale, 0.35, &Cancellation::default())
+                .unwrap();
+            p.strokes
+        };
+        let merged_rev = run_rc(vec![
+            mk(upper.clone()),
+            mk(tail_rev.clone()),
+            mk(witness.clone()),
+        ]);
+        let merged_fwd = run_rc(vec![
+            mk(upper.clone()),
+            mk(tail_fwd.clone()),
+            mk(witness.clone()),
+        ]);
+        assert_eq!(
+            merged_rev.len(),
+            2,
+            "reversed curved-pie tail must reconnect across backslash witness"
+        );
+        assert_eq!(
+            merged_fwd.len(),
+            2,
+            "forward curved-pie tail must reconnect across backslash witness"
+        );
+        assert_eq!(
+            merged_rev[0].pts, merged_fwd[0].pts,
+            "forward and reversed curved-pie tails must yield identical top-right -> bottom-left polyline"
+        );
+        assert_eq!(
+            run_rc(vec![mk(upper.clone()), mk(tail_fwd.clone())]).len(),
+            2,
+            "curved-pie segments without backslash witness must stay separate"
+        );
+        assert_eq!(
+            run_rc(vec![
+                mk_kind(upper, Kind::Native),
+                mk_kind(tail_fwd, Kind::Native),
+                mk_kind(witness, Kind::Native),
+            ])
+            .len(),
+            3,
+            "Kind::Native strokes must bypass oblique curved-pie reconnection"
+        );
+
+        let put = |img: &mut RgbaImage, x: i32, y: i32| {
+            if x >= 0 && y >= 0 && x < img.width() as i32 && y < img.height() as i32 {
+                img.put_pixel(x as u32, y as u32, Rgba([0, 0, 0, 255]));
+            }
+        };
+        let draw_taper =
+            |img: &mut RgbaImage, x0: f64, y0: f64, x1: f64, y1: f64, r0: f64, r1: f64| {
+                let steps = ((x1 - x0).abs().max((y1 - y0).abs()) * 2.0).ceil() as i32;
+                for s in 0..=steps {
+                    let t = s as f64 / steps.max(1) as f64;
+                    let x = x0 + (x1 - x0) * t;
+                    let y = y0 + (y1 - y0) * t;
+                    let r = r0 + (r1 - r0) * t;
+                    let ri = r.ceil() as i32;
+                    for dy in -ri..=ri {
+                        for dx in -ri..=ri {
+                            if (dx * dx + dy * dy) as f64 <= r * r + 0.25 {
+                                put(img, x.round() as i32 + dx, y.round() as i32 + dy);
+                            }
+                        }
+                    }
+                }
+            };
+        let draw_diamond = |img: &mut RgbaImage| {
+            draw_taper(img, 34.0, 28.0, 62.0, 56.0, 1.2, 1.2);
+            draw_taper(img, 62.0, 56.0, 78.0, 40.0, 1.2, 1.2);
+            draw_taper(img, 78.0, 40.0, 50.0, 12.0, 1.2, 1.2);
+            draw_taper(img, 50.0, 12.0, 34.0, 28.0, 1.2, 1.2);
+        };
+        // Junction-hanging oblique `撇` (`dx/dy = 26/24 ≈ 1.083`, light tip -> slightly heavier junction):
+        // perpendicular closed diamond ensures Pass 1 starts at sole free tip (22, 66), stops at (48, 42),
+        // and flips to top-right -> bottom-left.
+        let mut img_pie = RgbaImage::from_pixel(96, 96, Rgba([0, 0, 0, 0]));
+        draw_diamond(&mut img_pie);
+        draw_taper(&mut img_pie, 22.0, 66.0, 48.0, 42.0, 0.9, 1.3);
+        let p_pie = trace(&img_pie, 96.0 * 0.15, &Cancellation::default()).unwrap();
+        let pie_stroke = p_pie
+            .strokes
+            .iter()
+            .find(|s| s.pts.iter().any(|p| p[0] < 4.2 && p[1] < 5.2))
+            .expect("oblique pie stroke");
+        assert!(
+            pie_stroke.pts.last().unwrap()[0] < pie_stroke.pts[0][0]
+                && pie_stroke.pts.last().unwrap()[1] < pie_stroke.pts[0][1],
+            "junction-hanging oblique 撇 must be oriented top-right -> bottom-left in Y-up: {:?}",
+            pie_stroke.pts
+        );
+
+        // Heavy-entry rising `提` (`dx/dy = 26/24 ≈ 1.083`, thick at free tip, thin at junction):
+        // must stay bottom-left -> top-right in Y-up.
+        let mut img_ti = RgbaImage::from_pixel(96, 96, Rgba([0, 0, 0, 0]));
+        draw_diamond(&mut img_ti);
+        draw_taper(&mut img_ti, 22.0, 66.0, 48.0, 42.0, 4.2, 1.0);
+        let p_ti = trace(&img_ti, 96.0 * 0.15, &Cancellation::default()).unwrap();
+        let ti_stroke = p_ti
+            .strokes
+            .iter()
+            .find(|s| s.pts.iter().any(|p| p[0] < 4.2 && p[1] < 5.2))
+            .expect("heavy-entry rising ti stroke");
+        assert!(
+            ti_stroke.pts.last().unwrap()[0] > ti_stroke.pts[0][0]
+                && ti_stroke.pts.last().unwrap()[1] > ti_stroke.pts[0][1],
+            "heavy-entry rising 提 must keep bottom-left -> top-right in Y-up: {:?}",
+            ti_stroke.pts
+        );
     }
 }

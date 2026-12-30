@@ -101,6 +101,29 @@ impl BatchBox {
         }
     }
 
+    fn from_indices(indices: Vec<usize>, strokes: &[Stroke], height_mm: f64) -> Self {
+        let (mut l, mut t, mut r, mut b) = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for &[x, y] in indices.iter().flat_map(|&i| &strokes[i].pts) {
+            let y_down = height_mm - y;
+            l = l.min(x);
+            r = r.max(x);
+            t = t.min(y_down);
+            b = b.max(y_down);
+        }
+        Self {
+            indices,
+            left: l,
+            right: r,
+            top: t,
+            bottom: b,
+        }
+    }
+
     fn w(&self) -> f64 {
         (self.right - self.left).max(0.0)
     }
@@ -6356,36 +6379,26 @@ fn emit_cell_recursive(
         return;
     }
 
-    // 0a-30. `木` / `木字旁` / `木字底` (`GF0023-2020`: `[h, v, pie, na/dot]` or skeleton-split `v`
-    // `[h, up_v_pie, low_v, dot]`). Placed outside line 716's guard and before recursive splits /
-    // `emit_cell_flat` so `emit_cell_flat`'s horizontal-crossing penalty does not push `竖` behind
-    // `横`/`撇`/`点` or emit `点`/`捺` ahead of `撇`.
-    if let Some(seq) = try_rule_0a30_mu(&cell, strokes, height_mm, depth) {
-        let mut slots: Vec<Option<BatchBox>> = cell.into_iter().map(Some).collect();
-        let batches: Vec<BatchBox> = seq.into_iter().map(|i| slots[i].take().unwrap()).collect();
-        let refs: Vec<&[BatchBox]> = batches.iter().map(std::slice::from_ref).collect();
-        mark_canonical(&refs, strokes, cell_canonical);
-        for batch in batches {
-            *cursor = *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
-            order.extend(batch.indices);
+    // 0a-30 (`木` / `木字旁` / `木字底`) and 0a-31 (`禾` / `禾木旁` / `禾字头`).
+    // Placed outside line 716's guard and before recursive splits / `emit_cell_flat`.
+    // Lazily expands `groups()`-fused `^`-apex `[dot, pie]` pairs solely for these two rules
+    // without touching `cell` when neither matches.
+    if depth < 6 && (3..=7).contains(&cell.len()) {
+        let mu_he_cell = expand_apex_fused_wings(&cell, strokes, height_mm);
+        if let Some(seq) = try_rule_0a30_mu(&mu_he_cell, strokes, height_mm, depth)
+            .or_else(|| try_rule_0a31_he(&mu_he_cell, strokes, height_mm, depth))
+        {
+            let mut slots: Vec<Option<BatchBox>> = mu_he_cell.into_iter().map(Some).collect();
+            let batches: Vec<BatchBox> =
+                seq.into_iter().map(|i| slots[i].take().unwrap()).collect();
+            let refs: Vec<&[BatchBox]> = batches.iter().map(std::slice::from_ref).collect();
+            mark_canonical(&refs, strokes, cell_canonical);
+            for batch in batches {
+                *cursor = *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+                order.extend(batch.indices);
+            }
+            return;
         }
-        return;
-    }
-
-    // 0a-31. `禾` / `禾木旁` / `禾字头` (`GF0023-2020`: `顶平撇 -> 横 -> 竖 -> 撇 -> 捺/点`).
-    // Placed outside line 716's guard and before recursive splits / `emit_cell_flat` so `顶平撇`
-    // is not deferred past `横`/`竖`/`撇`, `横` is not deferred past `撇`, and `点`/`捺` is not
-    // emitted ahead of `竖` or `撇` (Forms A/B/C/D).
-    if let Some(seq) = try_rule_0a31_he(&cell, strokes, height_mm, depth) {
-        let mut slots: Vec<Option<BatchBox>> = cell.into_iter().map(Some).collect();
-        let batches: Vec<BatchBox> = seq.into_iter().map(|i| slots[i].take().unwrap()).collect();
-        let refs: Vec<&[BatchBox]> = batches.iter().map(std::slice::from_ref).collect();
-        mark_canonical(&refs, strokes, cell_canonical);
-        for batch in batches {
-            *cursor = *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
-            order.extend(batch.indices);
-        }
-        return;
     }
 
     if depth < 6 && cell.len() >= 3 {
@@ -12593,6 +12606,84 @@ fn try_rule_0a29_gen_liang(
     Some(seq)
 }
 
+// Lazily splits `groups()`-chained `^`-apex `[dot, pie]` (or `[pie, dot]`) centerline pairs
+// sharing a top junction within `0.22 mm` while keeping trailing `Kind::Extra` compensation passes
+// attached to their parent primary stroke.
+fn expand_apex_fused_wings(cell: &[BatchBox], strokes: &[Stroke], height_mm: f64) -> Vec<BatchBox> {
+    let mut out = Vec::with_capacity(cell.len());
+    for b in cell {
+        let mut split = false;
+        if b.indices.len() >= 2 {
+            let mut runs: Vec<Vec<usize>> = Vec::new();
+            let mut leading_extra = false;
+            for &si in &b.indices {
+                if strokes[si].kind != Kind::Extra {
+                    runs.push(vec![si]);
+                } else if let Some(cur) = runs.last_mut() {
+                    cur.push(si);
+                } else {
+                    leading_extra = true;
+                    break;
+                }
+            }
+            if !leading_extra && runs.len() == 2 {
+                let p0 = runs[0][0];
+                let p1 = runs[1][0];
+                let s0 = &strokes[p0];
+                let s1 = &strokes[p1];
+                if s0.kind == Kind::Centerline
+                    && s1.kind == Kind::Centerline
+                    && s0.pts.len() >= 2
+                    && s1.pts.len() >= 2
+                {
+                    let ends_y_down = |pts: &[Point]| -> ([f64; 2], [f64; 2]) {
+                        let a = [pts[0][0], height_mm - pts[0][1]];
+                        let z = [pts[pts.len() - 1][0], height_mm - pts[pts.len() - 1][1]];
+                        if a[1] <= z[1] { (a, z) } else { (z, a) }
+                    };
+                    let (t0, b0) = ends_y_down(&s0.pts);
+                    let (t1, b1) = ends_y_down(&s1.pts);
+                    let finite = t0[0].is_finite()
+                        && t0[1].is_finite()
+                        && b0[0].is_finite()
+                        && b0[1].is_finite()
+                        && t1[0].is_finite()
+                        && t1[1].is_finite()
+                        && b1[0].is_finite()
+                        && b1[1].is_finite();
+                    let is_pie_dot =
+                        |tp: [f64; 2], bp: [f64; 2], td: [f64; 2], bd: [f64; 2]| -> bool {
+                            tp[0] - bp[0] >= 0.35
+                                && bp[1] - tp[1] >= 0.45
+                                && bd[0] - td[0] >= 0.25
+                                && bd[1] - td[1] >= 0.15
+                        };
+                    if finite
+                        && (t0[0] - t1[0]).hypot(t0[1] - t1[1]) <= 0.22
+                        && (b0[0] - b1[0]).abs() >= 0.80
+                        && (is_pie_dot(t0, b0, t1, b1) || is_pie_dot(t1, b1, t0, b0))
+                    {
+                        for run in runs {
+                            out.push(BatchBox::from_indices(run, strokes, height_mm));
+                        }
+                        split = true;
+                    }
+                }
+            }
+        }
+        if !split {
+            out.push(BatchBox {
+                indices: b.indices.clone(),
+                left: b.left,
+                right: b.right,
+                top: b.top,
+                bottom: b.bottom,
+            });
+        }
+    }
+    out
+}
+
 // 0a-30. `木` / `木字旁` / `木字底` (`GF0023-2020`: `横 -> 竖 -> 撇 -> 捺/点`).
 // - Form A (intact): `[h, v, pie, na/dot]` where `v` rises strictly above `h` (`vb.1 <= hcy - 0.13`)
 //   to exclude `不`/`大`/`东`, and `na`/`dot` begins below `h` to exclude upper dots.
@@ -13234,14 +13325,14 @@ fn try_rule_0a31_he(
                         let (dt, dbot) = if d0[1] <= d1[1] { (d0, d1) } else { (d1, d0) };
                         if is_finite_box(lvb)
                             && is_finite_box(db)
-                            && lvw <= 0.22
+                            && lvw <= 0.26
                             && lvb.1 >= hcy - 0.06
                             && lvb.1 <= hcy + 0.34
                             && (lvb.3 - lvb.1) >= 0.36
                             && lvb.3 >= 0.90
                             && lvb.3 >= ub.3 + 0.08
                             && lv_dy >= 0.32
-                            && lv_dx <= 0.26 * lv_dy
+                            && lv_dx <= 0.32 * lv_dy
                             && (lvt[0] - ut[0]).abs() <= 0.22
                             && dbot[0] >= dt[0] + 0.10
                             && dbot[1] >= dt[1] + 0.05
@@ -22932,6 +23023,209 @@ mod tests {
         assert!(
             try_rule_0a31_he(&far_bs, &far_ss, 60.0, 0).is_none(),
             "far right-of-h stub (dx=0.14 > 0.10*cw) must fail stub_ok and bypass Rule 0a-31"
+        );
+    }
+
+    #[test]
+    fn rule_0a30_and_0a31_split_apex_fused_dot_pie_wings_and_preserve_non_matching_cells() {
+        let cancel = Cancellation::default();
+        let mk_kind = |pts: Vec<Point>, kind: Kind| Stroke {
+            pts,
+            closed: false,
+            kind,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+            is_dot_dab: false,
+        };
+        let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
+        let run = |strokes: Vec<Stroke>| {
+            let mut p = Project {
+                width_mm: 60.0,
+                height_mm: 60.0,
+                strokes,
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            p.arrange(&cancel).unwrap();
+            p.strokes
+        };
+        let mk_box = |w: f64, h: f64| {
+            let ox = 10.0;
+            let oy = 10.0;
+            move |nx: f64, ny: f64| [ox + nx * w, 60.0 - (oy + ny * h)]
+        };
+        let pts_of =
+            |ss: &[Stroke]| -> Vec<Vec<Point>> { ss.iter().map(|s| s.pts.clone()).collect() };
+
+        // 1. `木字旁` where `dot` and `pie` share top apex within 0.05 mm (`groups()` fuses them into 1 batch).
+        let pt_mu = mk_box(4.0, 9.6);
+        let mu_h = vec![pt_mu(0.06, 0.30), pt_mu(0.96, 0.28)];
+        let mu_v = vec![pt_mu(0.52, 0.00), pt_mu(0.52, 1.00)];
+        let mu_dot = vec![pt_mu(0.54, 0.45), pt_mu(0.98, 0.57)];
+        let mu_pie = vec![pt_mu(0.535, 0.452), pt_mu(0.00, 0.80)];
+        let mu_ss = vec![
+            mk(mu_h.clone()),
+            mk(mu_v.clone()),
+            mk(mu_dot.clone()),
+            mk(mu_pie.clone()),
+        ];
+        assert_eq!(
+            pts_of(&run(mu_ss)),
+            vec![mu_h.clone(), mu_v.clone(), mu_pie.clone(), mu_dot.clone()],
+            "Rule 0a-30 must split apex-fused [dot, pie] and emit [h, v, pie, dot]"
+        );
+
+        // 1b. Strict `Kind::Native` bypass on identical `^`-apex `木字旁` geometry.
+        let mu_nat = vec![
+            mk_kind(mu_h.clone(), Kind::Native),
+            mk_kind(mu_v.clone(), Kind::Native),
+            mk_kind(mu_dot.clone(), Kind::Native),
+            mk_kind(mu_pie.clone(), Kind::Native),
+        ];
+        let mu_nat_batches: Vec<BatchBox> = groups(&mu_nat, &cancel)
+            .unwrap()
+            .into_iter()
+            .map(|g| BatchBox::from_group(g, &mu_nat, 60.0, 60.0))
+            .collect();
+        assert_eq!(
+            expand_apex_fused_wings(&mu_nat_batches, &mu_nat, 60.0).len(),
+            mu_nat_batches.len(),
+            "Kind::Native ^-apex batch must not split in expand_apex_fused_wings"
+        );
+        assert_eq!(
+            pts_of(&run(mu_nat)),
+            vec![mu_h.clone(), mu_v.clone(), mu_dot.clone(), mu_pie.clone()],
+            "Kind::Native ^-apex 木字旁 must keep [h, v, dot, pie] untouched"
+        );
+
+        // 1c. Trailing `Kind::Extra` compensation pass stays attached to its parent primary wing.
+        let mu_dot_extra = vec![pt_mu(0.56, 0.455), pt_mu(0.95, 0.565)];
+        let mu_extra_ss = vec![
+            mk(mu_h.clone()),
+            mk(mu_v.clone()),
+            mk(mu_dot.clone()),
+            mk_kind(mu_dot_extra.clone(), Kind::Extra),
+            mk(mu_pie.clone()),
+        ];
+        assert_eq!(
+            pts_of(&run(mu_extra_ss)),
+            vec![
+                mu_h,
+                mu_v,
+                mu_pie.clone(),
+                mu_dot.clone(),
+                mu_dot_extra.clone()
+            ],
+            "Rule 0a-30 must keep trailing Kind::Extra attached to dot when splitting apex-fused [dot, pie]"
+        );
+
+        // 1d. Leading `Kind::Extra` keeps the batch unsplit in `expand_apex_fused_wings`.
+        let mu_lead_extra = vec![mk_kind(mu_dot_extra, Kind::Extra), mk(mu_dot), mk(mu_pie)];
+        let mu_lead_batches = vec![BatchBox::from_indices(vec![0, 1, 2], &mu_lead_extra, 60.0)];
+        assert_eq!(
+            expand_apex_fused_wings(&mu_lead_batches, &mu_lead_extra, 60.0).len(),
+            1,
+            "Batch beginning with Kind::Extra must stay unsplit in expand_apex_fused_wings"
+        );
+
+        // 2. `禾木旁` Form A (`秒`-like) with apex-fused `[dot, pie]` (`0.02 mm` gap).
+        let pt_he = mk_box(3.8, 7.8);
+        let ha_tp = vec![pt_he(0.92, 0.00), pt_he(0.06, 0.17)];
+        let ha_h = vec![pt_he(0.00, 0.33), pt_he(1.00, 0.29)];
+        let ha_v = vec![pt_he(0.50, 0.09), pt_he(0.58, 1.00)];
+        let ha_dot = vec![pt_he(0.54, 0.47), pt_he(0.96, 0.60)];
+        let ha_pie = vec![pt_he(0.538, 0.472), pt_he(0.00, 0.80)];
+        let ha_ss = vec![
+            mk(ha_tp.clone()),
+            mk(ha_h.clone()),
+            mk(ha_v.clone()),
+            mk(ha_dot.clone()),
+            mk(ha_pie.clone()),
+        ];
+        assert_eq!(
+            pts_of(&run(ha_ss)),
+            vec![ha_tp, ha_h, ha_v, ha_pie, ha_dot],
+            "Rule 0a-31 Form A must split apex-fused [dot, pie] and emit [tp, h, v, pie, dot]"
+        );
+
+        // 2b. `禾木旁` Form B (`稀 80px` regime): slanted lower stem `0.22 < lvw <= 0.26` and
+        // `0.26 * lv_dy < lv_dx <= 0.32 * lv_dy` matches; isolated `lv_dx = 0.36 * lv_dy` fails.
+        let pt_hb = mk_box(4.0, 9.0);
+        let hb_tp = vec![pt_hb(0.85, 0.00), pt_hb(0.15, 0.14)];
+        let hb_h = vec![pt_hb(0.06, 0.32), pt_hb(0.96, 0.28)];
+        let hb_uvp = vec![pt_hb(0.52, 0.12), pt_hb(0.52, 0.38), pt_hb(0.02, 0.78)];
+        let hb_lv = vec![pt_hb(0.52, 0.24), pt_hb(0.75, 1.00)];
+        let hb_dot = vec![pt_hb(0.60, 0.44), pt_hb(0.96, 0.58)];
+        let hb_ss = vec![
+            mk(hb_tp.clone()),
+            mk(hb_dot.clone()),
+            mk(hb_lv.clone()),
+            mk(hb_uvp.clone()),
+            mk(hb_h.clone()),
+        ];
+        assert_eq!(
+            pts_of(&run(hb_ss)),
+            vec![
+                hb_tp.clone(),
+                hb_h.clone(),
+                hb_uvp.clone(),
+                hb_lv,
+                hb_dot.clone()
+            ],
+            "Rule 0a-31 Form B must accept slanted lower stem within lvw<=0.26 and lv_dx<=0.32*lv_dy"
+        );
+        let hb_lv_bad = vec![pt_hb(0.52, 0.34), pt_hb(0.7576, 1.00)];
+        let hb_bad_ss = vec![mk(hb_tp), mk(hb_h), mk(hb_uvp), mk(hb_lv_bad), mk(hb_dot)];
+        let hb_bad_cell: Vec<BatchBox> = groups(&hb_bad_ss, &cancel)
+            .unwrap()
+            .into_iter()
+            .map(|g| BatchBox::from_group(g, &hb_bad_ss, 60.0, 60.0))
+            .collect();
+        assert_eq!(
+            try_rule_0a31_he(&hb_bad_cell, &hb_bad_ss, 60.0, 0),
+            None,
+            "Rule 0a-31 Form B must reject isolated lower stem slant lv_dx = 0.36 * lv_dy"
+        );
+
+        // 3. `禾木旁` Form C (`科`-like 6-core split-`h`) with apex-fused `[dot, pie]`.
+        let pt_ke = mk_box(5.0, 9.0);
+        let hc_tp = vec![pt_ke(0.85, 0.00), pt_ke(0.15, 0.15)];
+        let hc_hl = vec![pt_ke(0.12, 0.31), pt_ke(0.52, 0.33)];
+        let hc_hr = vec![pt_ke(0.64, 0.31), pt_ke(1.00, 0.31)];
+        let hc_v = vec![pt_ke(0.58, 0.10), pt_ke(0.54, 1.00)];
+        let hc_dot = vec![pt_ke(0.59, 0.44), pt_ke(0.91, 0.56)];
+        let hc_pie = vec![pt_ke(0.588, 0.442), pt_ke(0.00, 0.80)];
+        let hc_ss = vec![
+            mk(hc_tp.clone()),
+            mk(hc_hl.clone()),
+            mk(hc_hr.clone()),
+            mk(hc_v.clone()),
+            mk(hc_dot.clone()),
+            mk(hc_pie.clone()),
+        ];
+        assert_eq!(
+            pts_of(&run(hc_ss)),
+            vec![hc_tp, hc_hl, hc_hr, hc_v, hc_pie, hc_dot],
+            "Rule 0a-31 Form C must split apex-fused [dot, pie] and emit [tp, hl, hr, v, pie, dot]"
+        );
+
+        // 4. Non-`木`/`禾` cell with a `^`-apex `[dot, pie]` batch preserves original fused order
+        // even though `np_pie` has a strictly higher top (0.248 < 0.250) and smaller left (0.12 < 0.50).
+        let pt_np = mk_box(6.0, 6.0);
+        let np_top = vec![pt_np(0.10, 0.05), pt_np(0.90, 0.05)];
+        let np_dot = vec![pt_np(0.50, 0.25), pt_np(0.88, 0.48)];
+        let np_pie = vec![pt_np(0.502, 0.248), pt_np(0.12, 0.65)];
+        let np_bot = vec![pt_np(0.10, 0.92), pt_np(0.90, 0.92)];
+        let np_ss = vec![
+            mk(np_top.clone()),
+            mk(np_dot.clone()),
+            mk(np_pie.clone()),
+            mk(np_bot.clone()),
+        ];
+        assert_eq!(
+            pts_of(&run(np_ss)),
+            vec![np_top, np_dot, np_pie, np_bot],
+            "non-木/禾 cell containing ^-apex [dot, pie] must keep fused [dot, pie] order untouched"
         );
     }
 }

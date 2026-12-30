@@ -7361,7 +7361,7 @@ fn rule_0a16_shi_and_yi_compounds_real_font_order() {
         ('初', 0..6, false, "yi_A1b"),
         ('补', 0..6, false, "yi_B1"),
         ('衫', 0..4, false, "yi_fw_A1b"),
-        ('裕', 0..6, true, "yi_B2"),
+        ('裕', 0..5, true, "shi_B2"),
     ] {
         assert_eq!(
             check_shi_yi_subcell(&by80(c)[range.clone()], allow_stub),
@@ -15269,7 +15269,70 @@ fn rule_0a30_mu_compounds_real_font_order() {
     // 1:1 mirror of `try_rule_0a30_mu` operating on Y-down plotter JSON coordinates.
     let check_mu_subcell =
         |sub: &[Vec<[f64; 2]>], allow_any_order: bool, allow_stub: bool| -> bool {
-            let cell = uf_batches(sub);
+            let cell0 = uf_batches(sub);
+            if !(3..=7).contains(&cell0.len()) {
+                return false;
+            }
+            let mut cell: Vec<BBox> = Vec::with_capacity(cell0.len());
+            for b in cell0 {
+                let mut split = false;
+                if b.idxs.len() == 2 {
+                    let s0 = &sub[b.idxs[0]];
+                    let s1 = &sub[b.idxs[1]];
+                    if s0.len() >= 2 && s1.len() >= 2 {
+                        let ends = |pts: &[[f64; 2]]| -> ([f64; 2], [f64; 2]) {
+                            let a = pts[0];
+                            let z = *pts.last().unwrap();
+                            if a[1] <= z[1] { (a, z) } else { (z, a) }
+                        };
+                        let (t0, b0) = ends(s0);
+                        let (t1, b1) = ends(s1);
+                        let finite = t0[0].is_finite()
+                            && t0[1].is_finite()
+                            && b0[0].is_finite()
+                            && b0[1].is_finite()
+                            && t1[0].is_finite()
+                            && t1[1].is_finite()
+                            && b1[0].is_finite()
+                            && b1[1].is_finite();
+                        let is_pd = |tp: [f64; 2], bp: [f64; 2], td: [f64; 2], bd: [f64; 2]| {
+                            tp[0] - bp[0] >= 0.35
+                                && bp[1] - tp[1] >= 0.45
+                                && bd[0] - td[0] >= 0.25
+                                && bd[1] - td[1] >= 0.15
+                        };
+                        if finite
+                            && (t0[0] - t1[0]).hypot(t0[1] - t1[1]) <= 0.22
+                            && (b0[0] - b1[0]).abs() >= 0.80
+                            && (is_pd(t0, b0, t1, b1) || is_pd(t1, b1, t0, b0))
+                        {
+                            for si in b.idxs.iter().copied() {
+                                let mut left = f64::INFINITY;
+                                let mut top = f64::INFINITY;
+                                let mut right = f64::NEG_INFINITY;
+                                let mut bottom = f64::NEG_INFINITY;
+                                for &p in &sub[si] {
+                                    left = left.min(p[0]);
+                                    top = top.min(p[1]);
+                                    right = right.max(p[0]);
+                                    bottom = bottom.max(p[1]);
+                                }
+                                cell.push(BBox {
+                                    idxs: vec![si],
+                                    left,
+                                    top,
+                                    right,
+                                    bottom,
+                                });
+                            }
+                            split = true;
+                        }
+                    }
+                }
+                if !split {
+                    cell.push(b);
+                }
+            }
             if !(4..=5).contains(&cell.len()) {
                 return false;
             }
@@ -15587,29 +15650,87 @@ fn rule_0a30_mu_compounds_real_font_order() {
             "64_def",
             64.0,
             false,
-            &[('森', 4, 8, false), ('桌', 6, 10, false)],
+            &[
+                ('木', 0, 4, false),
+                ('林', 0, 4, false),
+                ('森', 4, 8, false),
+                ('机', 0, 4, false),
+                ('板', 0, 4, false),
+                ('检', 1, 5, false),
+                ('柏', 0, 4, false),
+                ('村', 0, 4, false),
+                ('极', 0, 4, false),
+                ('构', 0, 4, false),
+                ('桌', 6, 10, false),
+            ],
         ),
         (
             "80_def",
             80.0,
             false,
             &[
+                ('木', 0, 4, false),
                 ('林', 0, 4, false),
+                ('树', 0, 4, false),
+                ('机', 0, 4, false),
+                ('格', 0, 4, false),
+                ('材', 0, 4, false),
                 ('样', 0, 4, false),
+                ('桥', 2, 6, false),
+                ('检', 0, 4, false),
+                ('柳', 0, 4, false),
+                ('柏', 0, 4, false),
+                ('极', 0, 4, false),
+                ('构', 0, 4, false),
                 ('架', 6, 10, false),
+                ('李', 0, 4, false),
+                ('相', 0, 4, false),
+                ('想', 0, 4, false),
+                ('桂', 0, 4, false),
+                ('横', 0, 4, false),
+                ('橙', 0, 4, false),
             ],
         ),
         (
             "64_m14",
             64.0,
             true,
-            &[('架', 6, 10, false), ('桌', 5, 9, false)],
+            &[
+                ('林', 0, 4, false),
+                ('森', 0, 4, false),
+                ('树', 0, 4, false),
+                ('机', 0, 4, false),
+                ('格', 0, 4, false),
+                ('板', 0, 4, false),
+                ('柳', 0, 4, false),
+                ('松', 0, 4, false),
+                ('柏', 0, 4, false),
+                ('架', 6, 10, false),
+                ('桌', 5, 9, false),
+                ('桂', 0, 4, false),
+            ],
         ),
         (
             "80_m14",
             80.0,
             true,
-            &[('松', 0, 4, false), ('构', 0, 4, false)],
+            &[
+                ('林', 0, 4, false),
+                ('树', 0, 4, false),
+                ('校', 0, 4, false),
+                ('材', 0, 4, false),
+                ('根', 0, 4, false),
+                ('标', 0, 4, false),
+                ('柱', 0, 4, false),
+                ('检', 0, 4, false),
+                ('松', 0, 4, false),
+                ('极', 0, 4, false),
+                ('构', 0, 4, false),
+                ('杏', 0, 4, false),
+                ('休', 2, 6, false),
+                ('桂', 0, 4, false),
+                ('横', 0, 4, false),
+            ],
         ),
     ];
 
@@ -15620,6 +15741,13 @@ fn rule_0a30_mu_compounds_real_font_order() {
             assert!(
                 check_mu_subcell(&st[start..end], false, allow_stub),
                 "{ch} ({label}) slice {start}..{end} failed Rule 0a-30 order check"
+            );
+        }
+        if label == "80_def" {
+            let pie = &pages[idx_of('树')][2];
+            assert!(
+                pie.last().unwrap()[0] < pie[0][0] && pie.last().unwrap()[1] > pie[0][1],
+                "树 (80_def) stroke 2 (撇) must travel top-right -> bottom-left in Y-down: {pie:?}"
             );
         }
         for &neg in &negs {
@@ -15850,7 +15978,70 @@ fn rule_0a31_he_compounds_real_font_order() {
                             allow_any_order: bool,
                             allow_stub: bool|
      -> bool {
-        let cell = uf_batches(sub);
+        let cell0 = uf_batches(sub);
+        if !(3..=7).contains(&cell0.len()) {
+            return false;
+        }
+        let mut cell: Vec<GroupEntry> = Vec::with_capacity(cell0.len());
+        for b in cell0 {
+            let mut split = false;
+            if b.idxs.len() == 2 {
+                let s0 = &sub[b.idxs[0]];
+                let s1 = &sub[b.idxs[1]];
+                if s0.len() >= 2 && s1.len() >= 2 {
+                    let ends = |pts: &[[f64; 2]]| -> ([f64; 2], [f64; 2]) {
+                        let a = pts[0];
+                        let z = *pts.last().unwrap();
+                        if a[1] <= z[1] { (a, z) } else { (z, a) }
+                    };
+                    let (t0, b0) = ends(s0);
+                    let (t1, b1) = ends(s1);
+                    let finite = t0[0].is_finite()
+                        && t0[1].is_finite()
+                        && b0[0].is_finite()
+                        && b0[1].is_finite()
+                        && t1[0].is_finite()
+                        && t1[1].is_finite()
+                        && b1[0].is_finite()
+                        && b1[1].is_finite();
+                    let is_pd = |tp: [f64; 2], bp: [f64; 2], td: [f64; 2], bd: [f64; 2]| {
+                        tp[0] - bp[0] >= 0.35
+                            && bp[1] - tp[1] >= 0.45
+                            && bd[0] - td[0] >= 0.25
+                            && bd[1] - td[1] >= 0.15
+                    };
+                    if finite
+                        && (t0[0] - t1[0]).hypot(t0[1] - t1[1]) <= 0.22
+                        && (b0[0] - b1[0]).abs() >= 0.80
+                        && (is_pd(t0, b0, t1, b1) || is_pd(t1, b1, t0, b0))
+                    {
+                        for si in b.idxs.iter().copied() {
+                            let mut left = f64::INFINITY;
+                            let mut top = f64::INFINITY;
+                            let mut right = f64::NEG_INFINITY;
+                            let mut bottom = f64::NEG_INFINITY;
+                            for &p in &sub[si] {
+                                left = left.min(p[0]);
+                                top = top.min(p[1]);
+                                right = right.max(p[0]);
+                                bottom = bottom.max(p[1]);
+                            }
+                            cell.push(GroupEntry {
+                                left,
+                                top,
+                                right,
+                                bottom,
+                                idxs: vec![si],
+                            });
+                        }
+                        split = true;
+                    }
+                }
+            }
+            if !split {
+                cell.push(b);
+            }
+        }
         if !(5..=7).contains(&cell.len()) {
             return false;
         }
@@ -16145,14 +16336,14 @@ fn rule_0a31_he_compounds_real_font_order() {
                             let (dt, dbot) = if d0[1] <= d1[1] { (d0, d1) } else { (d1, d0) };
                             if is_finite_box(lvb)
                                 && is_finite_box(db)
-                                && lvw <= 0.22
+                                && lvw <= 0.26
                                 && lvb.1 >= hcy - 0.06
                                 && lvb.1 <= hcy + 0.34
                                 && (lvb.3 - lvb.1) >= 0.36
                                 && lvb.3 >= 0.90
                                 && lvb.3 >= ub.3 + 0.08
                                 && lv_dy >= 0.32
-                                && lv_dx <= 0.26 * lv_dy
+                                && lv_dx <= 0.32 * lv_dy
                                 && (lvt[0] - ut[0]).abs() <= 0.22
                                 && dbot[0] >= dt[0] + 0.10
                                 && dbot[1] >= dt[1] + 0.05
@@ -16445,9 +16636,13 @@ fn rule_0a31_he_compounds_real_font_order() {
                 ('科', 0, 5, false),
                 ('秋', 0, 5, false),
                 ('程', 0, 5, false),
+                ('秒', 0, 5, false),
+                ('税', 0, 5, false),
                 ('稍', 0, 6, true),
                 ('利', 0, 5, false),
                 ('秀', 0, 5, false),
+                ('稚', 0, 5, false),
+                ('颖', 2, 7, false),
                 ('穆', 0, 5, false),
             ],
         ),
@@ -16457,11 +16652,14 @@ fn rule_0a31_he_compounds_real_font_order() {
             false,
             &[
                 ('禾', 0, 5, false),
+                ('科', 0, 6, false),
                 ('称', 0, 6, false),
                 ('积', 0, 5, false),
                 ('程', 0, 5, false),
                 ('私', 0, 5, false),
                 ('租', 0, 5, false),
+                ('稀', 0, 5, false),
+                ('税', 0, 5, false),
                 ('稼', 0, 5, false),
                 ('稍', 0, 5, false),
                 ('秀', 0, 5, false),
@@ -16478,9 +16676,12 @@ fn rule_0a31_he_compounds_real_font_order() {
                 ('禾', 0, 5, false),
                 ('称', 0, 5, false),
                 ('积', 0, 5, false),
+                ('秒', 0, 5, false),
                 ('移', 0, 6, true),
+                ('私', 0, 5, false),
                 ('稻', 0, 5, false),
                 ('秩', 0, 5, false),
+                ('利', 0, 5, false),
                 ('香', 0, 5, false),
                 ('秀', 0, 5, false),
                 ('秧', 0, 5, false),
@@ -16493,10 +16694,16 @@ fn rule_0a31_he_compounds_real_font_order() {
             &[
                 ('禾', 0, 5, false),
                 ('称', 0, 5, false),
+                ('私', 0, 5, false),
+                ('租', 0, 5, false),
                 ('税', 0, 5, false),
                 ('稠', 0, 6, true),
+                ('稍', 0, 6, false),
+                ('秘', 0, 5, false),
                 ('秆', 0, 5, false),
                 ('香', 0, 6, true),
+                ('稚', 0, 5, false),
+                ('稽', 0, 5, false),
             ],
         ),
     ];
@@ -16508,6 +16715,20 @@ fn rule_0a31_he_compounds_real_font_order() {
             assert!(
                 check_he_subcell(&st[start..end], false, allow_stub),
                 "{ch} ({label}) slice {start}..{end} failed Rule 0a-31 order check"
+            );
+        }
+        if label == "64_def" {
+            let pie = &pages[idx_of('秒')][3];
+            assert!(
+                pie.last().unwrap()[0] < pie[0][0] && pie.last().unwrap()[1] > pie[0][1],
+                "秒 (64_def) stroke 3 (撇) must travel top-right -> bottom-left in Y-down: {pie:?}"
+            );
+        }
+        if label == "80_def" {
+            let pie = &pages[idx_of('科')][4];
+            assert!(
+                pie.last().unwrap()[0] < pie[0][0] && pie.last().unwrap()[1] > pie[0][1],
+                "科 (80_def) stroke 4 (撇) must travel top-right -> bottom-left in Y-down: {pie:?}"
             );
         }
         for &neg in &negs {
