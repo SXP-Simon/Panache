@@ -2992,6 +2992,55 @@ fn bundle_preflight_verifies_out_dir_exports_and_catches_security_and_manifest_t
         );
     }
 
+    // Trap 12: Malformed manifest numeric type returns exit 2 cleanly (no crash).
+    {
+        let d = clone_dir("dxf-guides", "trap-bad-float-type");
+        let mp = d.join("manifest.json");
+        let mut m: Value = serde_json::from_slice(&fs::read(&mp).unwrap()).unwrap();
+        m["files"][0]["pen_down_mm"] = Value::from("abc");
+        fs::write(&mp, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
+        assert_trap(
+            "bad float type",
+            &d,
+            &["--strict"],
+            "E_MANIFEST_SCHEMA",
+            false,
+        );
+    }
+
+    // Trap 13a/13b: HTML comment-spoofed CSP and CSS url() external URL.
+    {
+        let d1 = clone_dir("html", "trap-html-comment-csp");
+        let hp1 = d1.join("book.preview.html");
+        let html1 = fs::read_to_string(&hp1).unwrap().replace(
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;\">",
+            "<!-- <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none';\"> -->",
+        );
+        fs::write(&hp1, html1).unwrap();
+        assert_trap(
+            "html comment csp",
+            &d1,
+            &["--strict"],
+            "E_HTML_CSP_MISSING",
+            false,
+        );
+
+        let d2 = clone_dir("html", "trap-html-css-url");
+        let hp2 = d2.join("book.preview.html");
+        let html2 = fs::read_to_string(&hp2).unwrap().replace(
+            "</style>",
+            "body { background: url(https://evil.example/bg.png); }\n</style>",
+        );
+        fs::write(&hp2, html2).unwrap();
+        assert_trap(
+            "html css url",
+            &d2,
+            &["--strict"],
+            "E_HTML_EXTERNAL_ASSET",
+            false,
+        );
+    }
+
     // Missing bundle dir exits 1 cleanly.
     let miss = run_pf(&tmp_dir.path().join("no-such-bundle"), &[]);
     assert_eq!(miss.status.code(), Some(1));

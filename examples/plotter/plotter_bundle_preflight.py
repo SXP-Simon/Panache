@@ -29,6 +29,7 @@ import os
 import re
 import stat
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -65,9 +66,7 @@ VALID_FORMATS = frozenset(
     }
 )
 SINGLE_BOOK_FORMATS = frozenset({"json", "wsproj", "html"})
-PEN_LAYER_FORMATS = frozenset(
-    {"svg", "dxf", "gcode", "frame-gcode", "frame-pause-gcode", "hpgl", "frame-hpgl"}
-)
+PEN_LAYER_FORMATS = frozenset({"svg", "dxf", "gcode", "hpgl"})
 VALID_PROFILES = frozenset(
     {
         "writerstudio-z",
@@ -123,21 +122,79 @@ PEN_FILE_ENTRY_KEYS = frozenset(
     }
 )
 
-HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
-HTML_CSP_RE = re.compile(
-    r'<meta\b[^>]*http-equiv\s*=\s*["\']Content-Security-Policy["\'][^>]*>',
-    re.IGNORECASE | re.DOTALL,
-)
-HTML_CONTENT_ATTR_RE = re.compile(r'\bcontent\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', re.IGNORECASE)
-HTML_PAYLOAD_RE = re.compile(
-    r'<script\b[^>]*\bid\s*=\s*["\']panache-plotter-data["\'][^>]*\btype\s*=\s*["\']application/json["\'][^>]*>(.*?)</script>',
-    re.IGNORECASE | re.DOTALL,
-)
+HEX_COLOR_RE = re.compile(r"\A#[0-9a-fA-F]{6}\Z")
+HTML_EXT_ATTRS = frozenset({"src", "href", "action", "data", "srcset", "poster", "formaction", "ping"})
+HTML_EXT_ATTR_VAL_RE = re.compile(r"(?:^|[\s,])(?:https?:|wss?:|ftp:|file:|//)", re.IGNORECASE)
 HTML_EXT_URL_RE = re.compile(
-    r"""(?:\b(?:src|href|action|data)\s*=\s*["']?\s*(?:https?:|//)|@import\s+(?:url\s*\(\s*)?["']?\s*(?:https?:|//)|\bfetch\s*\(\s*["']\s*(?:https?:|//))""",
+    r"""(?:\burl\s*\(\s*["']?\s*(?:https?:|wss?:|ftp:|file:|//)|@import\s+(?:url\s*\(\s*)?["']?\s*(?:https?:|//)|\bfetch\s*\(\s*["'`]\s*(?:https?:|//)|\b(?:XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b|\bimport\s*\(\s*["'`]\s*(?:https?:|//)|\b(?:wss?|ftp)://|https?&#)""",
     re.IGNORECASE,
 )
-HTML_EXT_SCHEME_IN_CSP_RE = re.compile(r"(?:https?:|//|\*)", re.IGNORECASE)
+HTML_EXT_SCHEME_IN_CSP_RE = re.compile(r"(?:https?:|wss?:|ftp:|file:|blob:|//|\*)", re.IGNORECASE)
+
+
+class _PreviewHtmlScanner(HTMLParser):
+    """Linear-time, comment-safe scanner for Panache offline HTML previews."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.csp_contents: list[str] = []
+        self.payloads: list[str] = []
+        self.attr_hits: list[str] = []
+        self.shell_chunks: list[str] = []
+        self._in_payload = False
+        self._payload_buf: list[str] = []
+        self._in_code_tag = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        if t == "meta" and attr_map.get("http-equiv", "").strip().lower() == "content-security-policy":
+            self.csp_contents.append(attr_map.get("content", ""))
+        for k, v in attr_map.items():
+            if k in HTML_EXT_ATTRS and HTML_EXT_ATTR_VAL_RE.search(v.strip()):
+                self.attr_hits.append(f"{k}={_trunc(v.strip(), 50)}")
+            elif k == "style":
+                self.shell_chunks.append(v)
+        if t == "script":
+            if (
+                attr_map.get("id") == "panache-plotter-data"
+                and attr_map.get("type", "").strip().lower() == "application/json"
+            ):
+                self._in_payload = True
+                self._payload_buf = []
+                self._in_code_tag = False
+            else:
+                self._in_code_tag = True
+        elif t == "style":
+            self._in_code_tag = True
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        if t == "meta" and attr_map.get("http-equiv", "").strip().lower() == "content-security-policy":
+            self.csp_contents.append(attr_map.get("content", ""))
+        for k, v in attr_map.items():
+            if k in HTML_EXT_ATTRS and HTML_EXT_ATTR_VAL_RE.search(v.strip()):
+                self.attr_hits.append(f"{k}={_trunc(v.strip(), 50)}")
+            elif k == "style":
+                self.shell_chunks.append(v)
+
+    def handle_data(self, data: str) -> None:
+        if self._in_payload:
+            self._payload_buf.append(data)
+        elif self._in_code_tag:
+            self.shell_chunks.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t == "script":
+            if self._in_payload:
+                self.payloads.append("".join(self._payload_buf))
+                self._in_payload = False
+                self._payload_buf = []
+            self._in_code_tag = False
+        elif t == "style":
+            self._in_code_tag = False
 
 
 class CliError(ValueError):
@@ -208,6 +265,8 @@ class BundleIssues:
             self.truncated = True
 
     def merge_child(self, child: dict[str, Any], rel_name: str) -> None:
+        if child.get("issues_truncated"):
+            self.truncated = True
         for e in child.get("errors", []):
             code = str(e.get("code", "E_CHILD"))
             msg = str(e.get("message", "child validation error"))
@@ -287,7 +346,7 @@ def _read_confined_file(
         )
         return False, b""
 
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(cand, flags)
     except OSError as exc:
@@ -366,6 +425,7 @@ def _check_stats_nums(
         )
         ok = False
         native = 0
+    parsed_floats: dict[str, float] = {}
     for name, val in (("pen_down_mm", pdown), ("air_travel_mm", air), ("estimated_seconds", est)):
         if not (_is_num(val) and float(val) >= 0.0):
             issues.err(
@@ -375,7 +435,17 @@ def _check_stats_nums(
                 file="manifest.json",
             )
             ok = False
-    return ok, int(strokes), int(native), float(pdown or 0.0), float(air or 0.0), float(est or 0.0)
+            parsed_floats[name] = 0.0
+        else:
+            parsed_floats[name] = float(val)
+    return (
+        ok,
+        int(strokes),
+        int(native),
+        parsed_floats["pen_down_mm"],
+        parsed_floats["air_travel_mm"],
+        parsed_floats["estimated_seconds"],
+    )
 
 
 def _format_ext(fmt: str) -> str:
@@ -405,38 +475,47 @@ def _analyze_html_preview(
         return {"ok": False, "kind": "html", "error_count": 1, "warning_count": 0}
 
     sub = json_pf.IssueCollector()
-    csp_match = HTML_CSP_RE.search(text)
-    if csp_match is None:
+    scanner = _PreviewHtmlScanner()
+    scanner.feed(text)
+    scanner.close()
+
+    if not scanner.csp_contents:
         sub.err("E_HTML_CSP_MISSING", "missing Content-Security-Policy meta tag", "head")
     else:
-        content_m = HTML_CONTENT_ATTR_RE.search(csp_match.group(0))
-        csp_val = (content_m.group(1) or content_m.group(2) or "") if content_m else ""
-        if "default-src 'none'" not in csp_val.lower():
+        has_default_none = False
+        for csp_val in scanner.csp_contents:
+            if "default-src 'none'" in csp_val.lower():
+                has_default_none = True
+            if HTML_EXT_SCHEME_IN_CSP_RE.search(csp_val):
+                sub.err("E_HTML_EXTERNAL_ASSET", "CSP allows external or wildcard origin", "head")
+        if not has_default_none:
             sub.err("E_HTML_CSP_MISSING", "CSP must include default-src 'none'", "head")
-        if HTML_EXT_SCHEME_IN_CSP_RE.search(csp_val):
-            sub.err("E_HTML_EXTERNAL_ASSET", "CSP allows external or wildcard origin", "head")
 
-    payload_matches = list(HTML_PAYLOAD_RE.finditer(text))
-    if len(payload_matches) != 1:
-        sub.err(
-            "E_HTML_PAYLOAD",
-            f"expected exactly 1 #panache-plotter-data JSON script, found {len(payload_matches)}",
-            "body",
-        )
-        shell = text
-        payload_text = None
-    else:
-        m = payload_matches[0]
-        shell = text[: m.start()] + text[m.end() :]
-        payload_text = m.group(1)
-
-    ext_m = HTML_EXT_URL_RE.search(shell)
-    if ext_m is not None:
+    if scanner.attr_hits:
         sub.err(
             "E_HTML_EXTERNAL_ASSET",
-            f"forbidden external URL reference in HTML shell: {_trunc(ext_m.group(0), 60)!r}",
+            f"forbidden external URL attribute in HTML shell: {scanner.attr_hits[0]}",
             "html",
         )
+    else:
+        shell_code = "\n".join(scanner.shell_chunks)
+        ext_m = HTML_EXT_URL_RE.search(shell_code)
+        if ext_m is not None:
+            sub.err(
+                "E_HTML_EXTERNAL_ASSET",
+                f"forbidden external URL or network API in HTML shell: {_trunc(ext_m.group(0), 60)!r}",
+                "html",
+            )
+
+    payload_text: str | None = None
+    if len(scanner.payloads) != 1:
+        sub.err(
+            "E_HTML_PAYLOAD",
+            f"expected exactly 1 #panache-plotter-data JSON script, found {len(scanner.payloads)}",
+            "body",
+        )
+    else:
+        payload_text = scanner.payloads[0]
 
     p_metrics: dict[str, Any] = {"page_count": 0, "stroke_count": 0, "pen_down_mm": 0.0}
     if payload_text is not None:
@@ -501,6 +580,7 @@ def _run_per_file_analyzer(
         except UnicodeDecodeError as exc:
             issues.err("E_INVALID_UTF8", f"SVG is not valid UTF-8: {exc}", file=rel_name)
             return {"ok": False, "kind": "svg", "error_count": 1, "warning_count": 0}
+        before_errs = issues.error_count
         res = svg_pf.analyze_svg(
             text,
             bed_mm=eff_bed_mm,
@@ -522,7 +602,7 @@ def _run_per_file_analyzer(
             "kind": "svg",
             "strokes": sc,
             "pen_down_mm": _round4(pd),
-            "error_count": len(res.get("errors", [])),
+            "error_count": issues.error_count - before_errs,
             "warning_count": len(res.get("warnings", [])),
         }
 
@@ -532,6 +612,7 @@ def _run_per_file_analyzer(
         except UnicodeDecodeError as exc:
             issues.err("E_BINARY_DXF", f"DXF must be ASCII: {exc}", file=rel_name)
             return {"ok": False, "kind": "dxf", "error_count": 1, "warning_count": 0}
+        before_errs = issues.error_count
         res = dxf_pf.analyze_dxf(
             text,
             bed_mm=eff_bed_mm,
@@ -554,7 +635,7 @@ def _run_per_file_analyzer(
             "kind": "dxf",
             "strokes": sc,
             "pen_down_mm": _round4(pd),
-            "error_count": len(res.get("errors", [])),
+            "error_count": issues.error_count - before_errs,
             "warning_count": len(res.get("warnings", [])),
         }
 
@@ -564,6 +645,7 @@ def _run_per_file_analyzer(
         except UnicodeDecodeError as exc:
             issues.err("E_INVALID_UTF8", f"HP-GL must be ASCII: {exc}", file=rel_name)
             return {"ok": False, "kind": fmt, "error_count": 1, "warning_count": 0}
+        before_errs = issues.error_count
         res = hpgl_pf.analyze_hpgl(
             text,
             bed_mm=eff_bed_mm,
@@ -604,7 +686,7 @@ def _run_per_file_analyzer(
             "kind": fmt,
             "strokes": sc,
             "pen_down_mm": _round4(pd),
-            "error_count": int(res.get("error_count", len(res.get("errors", [])))),
+            "error_count": issues.error_count - before_errs,
             "warning_count": int(res.get("warning_count", len(res.get("warnings", [])))),
         }
 
@@ -614,6 +696,7 @@ def _run_per_file_analyzer(
     except UnicodeDecodeError as exc:
         issues.err("E_INVALID_UTF8", f"G-code must be ASCII: {exc}", file=rel_name)
         return {"ok": False, "kind": fmt, "error_count": 1, "warning_count": 0}
+    before_errs = issues.error_count
     res = gcode_pf.analyze_gcode(text, dialect=gcode_dialect, bed_mm=eff_bed_mm)
     issues.merge_child(res, rel_name)
     sc = int(res.get("strokes", 0))
@@ -645,7 +728,7 @@ def _run_per_file_analyzer(
         "kind": fmt,
         "strokes": sc,
         "pen_down_mm": _round4(pd),
-        "error_count": len(res.get("errors", [])),
+        "error_count": issues.error_count - before_errs,
         "warning_count": len(res.get("warnings", [])),
     }
 
@@ -767,15 +850,33 @@ def analyze_bundle(
             if not isinstance(files, list):
                 issues.err("E_MANIFEST_SCHEMA", "files must be an array", file="manifest.json")
             elif manifest_format is not None and manifest_pages > 0 and eff_bed_mm is not None:
+                bundle_cap_hit = False
+
                 def consume_file(rel: Any, where: str) -> tuple[bool, bytes]:
-                    nonlocal total_bytes
+                    nonlocal total_bytes, bundle_cap_hit
                     if isinstance(rel, str) and rel in listed_names:
                         issues.err("E_DUPLICATE_FILE", f"duplicate file entry: {_trunc(rel)}", where=where, file=rel)
                         return False, b""
                     if _is_safe_flat_name(rel):
                         listed_names.add(rel)
+                    remaining = MAX_BUNDLE_BYTES - total_bytes
+                    if bundle_cap_hit or remaining <= 0:
+                        if not bundle_cap_hit:
+                            issues.err(
+                                "E_BUNDLE_TOO_LARGE",
+                                f"bundle exceeds {MAX_BUNDLE_BYTES} byte total cap",
+                                where=where,
+                                file=rel if isinstance(rel, str) else "",
+                            )
+                            bundle_cap_hit = True
+                        return False, b""
                     ok_f, data = _read_confined_file(
-                        bundle_dir, root_resolved, rel, MAX_FILE_BYTES, issues, where
+                        bundle_dir,
+                        root_resolved,
+                        rel,
+                        min(MAX_FILE_BYTES, remaining),
+                        issues,
+                        where,
                     )
                     if not ok_f:
                         return False, b""
@@ -786,6 +887,7 @@ def analyze_bundle(
                             where=where,
                             file=rel,
                         )
+                        bundle_cap_hit = True
                         return False, b""
                     total_bytes += len(data)
                     return True, data
@@ -942,7 +1044,7 @@ def analyze_bundle(
                                 ok_f, raw = consume_file(rel, f"{p_where}.file")
                                 if isinstance(rel, str) and _is_safe_flat_name(rel) and pcol_hex and _is_int(pidx):
                                     expected_pf = f"page-{idx + 1:03d}-pen{pidx}-{pcol_hex}.{ext}"
-                                    if rel.lower() != expected_pf:
+                                    if rel != expected_pf:
                                         issues.err(
                                             "E_MANIFEST_SCHEMA",
                                             f"expected pen-layer filename {expected_pf!r}, got {_trunc(rel, 80)!r}",
