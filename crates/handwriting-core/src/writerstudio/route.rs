@@ -2275,6 +2275,459 @@ fn emit_cell_recursive(
                     }
                 }
             }
+
+            // 0a-11. `牛` (`左短撇 -> 上短横 -> 下长横 -> 中竖`), `牜` (`牛字旁`:
+            // `左短撇 -> 上短横 -> 竖 -> 提`, covering intact stem+ti, split ti tip, and split
+            // upper/lower stem), and `生` (`左短撇 -> 上横 -> 中横 -> 中竖 -> 底长横`).
+            // Strictly bypassed for `Kind::Native` via `all_centerline`, never mutates immutable
+            // `strokes`, and validates optional micro-stub proximity against core strokes.
+            if (4..=6).contains(&cell.len()) {
+                let mut stub_ids = Vec::new();
+                let mut core_ids = Vec::new();
+                for (i, b) in cell.iter().enumerate() {
+                    if b.w() <= 0.12 * cw && b.h() <= 0.10 * ch {
+                        stub_ids.push(i);
+                    } else {
+                        core_ids.push(i);
+                    }
+                }
+                let stub_ok = stub_ids.is_empty()
+                    || (stub_ids.len() == 1 && {
+                        let sb = &cell[stub_ids[0]];
+                        core_ids.iter().any(|&ci| {
+                            let cb = &cell[ci];
+                            sb.left <= cb.right + 0.10 * cw
+                                && sb.right >= cb.left - 0.10 * cw
+                                && sb.top <= cb.bottom + 0.10 * ch
+                                && sb.bottom >= cb.top - 0.10 * ch
+                        })
+                    });
+                if stub_ok && (4..=5).contains(&core_ids.len()) {
+                    let mut matched: Option<Vec<usize>> = None;
+
+                    // Branch A: `牛` (standalone & subcells such as `件`/`解`/`犁`/`牟`/`牢`).
+                    if core_ids.len() == 4 {
+                        let pie_cands: Vec<usize> = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|&i| {
+                                let pie = &cell[i];
+                                let p0 = p_start(pie);
+                                let p1 = p_end(pie);
+                                pie.left <= c_left + 0.20 * cw
+                                    && pie.right <= c_left + 0.42 * cw
+                                    && pie.top <= c_top + 0.30 * ch
+                                    && pie.bottom >= c_top + 0.34 * ch
+                                    && pie.bottom <= c_top + 0.72 * ch
+                                    && pie.h() >= 0.24 * ch
+                                    && pie.w() <= 0.38 * cw
+                                    && p0[0] >= p1[0] + 0.08 * cw
+                                    && p1[1] >= p0[1] + 0.22 * ch
+                            })
+                            .collect();
+                        if pie_cands.len() == 1 {
+                            let pie_id = pie_cands[0];
+                            let pie = &cell[pie_id];
+                            let ub_cands: Vec<usize> = core_ids
+                                .iter()
+                                .copied()
+                                .filter(|&i| {
+                                    if i == pie_id {
+                                        return false;
+                                    }
+                                    let ub = &cell[i];
+                                    let p0 = p_start(ub);
+                                    let p1 = p_end(ub);
+                                    ub.left >= pie.left + 0.06 * cw
+                                        && ub.left <= pie.right + 0.10 * cw
+                                        && ub.right >= c_left + 0.68 * cw
+                                        && ub.right <= c_right - 0.03 * cw
+                                        && ub.w() >= 0.42 * cw
+                                        && ub.h() <= 0.16 * ch
+                                        && ub.top >= c_top + 0.14 * ch
+                                        && ub.bottom <= c_top + 0.48 * ch
+                                        && ub.cy() >= pie.top + 0.04 * ch
+                                        && ub.cy() <= pie.bottom + 0.04 * ch
+                                        && p1[0] >= p0[0] + 0.38 * cw
+                                })
+                                .collect();
+                            if ub_cands.len() == 1 {
+                                let ub_id = ub_cands[0];
+                                let ub = &cell[ub_id];
+                                let lb_cands: Vec<usize> = core_ids
+                                    .iter()
+                                    .copied()
+                                    .filter(|&i| {
+                                        if i == pie_id || i == ub_id {
+                                            return false;
+                                        }
+                                        let lb = &cell[i];
+                                        let p0 = p_start(lb);
+                                        let p1 = p_end(lb);
+                                        lb.left <= c_left + 0.14 * cw
+                                            && lb.right >= c_right - 0.05 * cw
+                                            && lb.w() >= 0.80 * cw
+                                            && lb.w() >= ub.w() + 0.08 * cw
+                                            && lb.left <= ub.left - 0.08 * cw
+                                            && lb.h() <= 0.16 * ch
+                                            && lb.top >= ub.bottom + 0.10 * ch
+                                            && lb.bottom <= c_top + 0.74 * ch
+                                            && p1[0] >= p0[0] + 0.70 * cw
+                                    })
+                                    .collect();
+                                if lb_cands.len() == 1 {
+                                    let lb_id = lb_cands[0];
+                                    let lb = &cell[lb_id];
+                                    if let Some(&stem_id) = core_ids
+                                        .iter()
+                                        .find(|&&i| i != pie_id && i != ub_id && i != lb_id)
+                                    {
+                                        let stem = &cell[stem_id];
+                                        let p0 = p_start(stem);
+                                        let p1 = p_end(stem);
+                                        if stem.top <= c_top + 0.10 * ch
+                                            && stem.top <= ub.top - 0.10 * ch
+                                            && stem.bottom >= c_bottom - 0.05 * ch
+                                            && stem.bottom >= lb.bottom + 0.22 * ch
+                                            && stem.cx() >= c_left + 0.34 * cw
+                                            && stem.cx() <= c_left + 0.64 * cw
+                                            && stem.cx() >= pie.right - 0.04 * cw
+                                            && stem.w() <= 0.20 * cw
+                                            && stem.h() >= 0.82 * ch
+                                            && p1[1] >= p0[1] + 0.76 * ch
+                                        {
+                                            matched = Some(vec![pie_id, ub_id, lb_id, stem_id]);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Branch B: `牜` (`牛字旁`: `左短撇 -> 上短横 -> 竖 -> 提`).
+                    if matched.is_none() && ch >= 1.30 * cw {
+                        let pie_cands: Vec<usize> = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|&i| {
+                                let pie = &cell[i];
+                                let p0 = p_start(pie);
+                                let p1 = p_end(pie);
+                                pie.left <= c_left + 0.20 * cw
+                                    && pie.right <= c_left + 0.45 * cw
+                                    && pie.top <= c_top + 0.26 * ch
+                                    && pie.bottom >= c_top + 0.36 * ch
+                                    && pie.bottom <= c_top + 0.65 * ch
+                                    && pie.h() >= 0.24 * ch
+                                    && p0[0] >= p1[0] + 0.08 * cw
+                                    && p1[1] >= p0[1] + 0.22 * ch
+                            })
+                            .collect();
+                        if pie_cands.len() == 1 {
+                            let pie_id = pie_cands[0];
+                            let pie = &cell[pie_id];
+                            let ub_cands: Vec<usize> = core_ids
+                                .iter()
+                                .copied()
+                                .filter(|&i| {
+                                    if i == pie_id {
+                                        return false;
+                                    }
+                                    let ub = &cell[i];
+                                    let p0 = p_start(ub);
+                                    let p1 = p_end(ub);
+                                    ub.left >= pie.left + 0.08 * cw
+                                        && ub.left <= pie.right + 0.14 * cw
+                                        && ub.right >= c_right - 0.16 * cw
+                                        && ub.w() >= 0.50 * cw
+                                        && ub.h() <= 0.14 * ch
+                                        && ub.top >= c_top + 0.20 * ch
+                                        && ub.bottom <= c_top + 0.44 * ch
+                                        && ub.cy() >= pie.top + 0.04 * ch
+                                        && ub.cy() <= pie.bottom + 0.04 * ch
+                                        && p1[0] >= p0[0] + 0.45 * cw
+                                })
+                                .collect();
+                            if ub_cands.len() == 1 {
+                                let ub_id = ub_cands[0];
+                                let ub = &cell[ub_id];
+                                let rem: Vec<usize> = core_ids
+                                    .iter()
+                                    .copied()
+                                    .filter(|&i| i != pie_id && i != ub_id)
+                                    .collect();
+                                let is_full_stem = |i: usize| -> bool {
+                                    let stem = &cell[i];
+                                    let p0 = p_start(stem);
+                                    let p1 = p_end(stem);
+                                    stem.top <= c_top + 0.08 * ch
+                                        && stem.top <= ub.top - 0.12 * ch
+                                        && stem.bottom >= c_bottom - 0.05 * ch
+                                        && stem.h() >= 0.85 * ch
+                                        && stem.w() <= 0.28 * cw
+                                        && stem.cx() >= c_left + 0.40 * cw
+                                        && stem.cx() <= c_left + 0.78 * cw
+                                        && p1[1] >= p0[1] + 0.80 * ch
+                                };
+                                if rem.len() == 2 {
+                                    // B1: intact `stem` + `ti`.
+                                    let stem_cands: Vec<usize> =
+                                        rem.iter().copied().filter(|&i| is_full_stem(i)).collect();
+                                    if stem_cands.len() == 1 {
+                                        let stem_id = stem_cands[0];
+                                        let stem = &cell[stem_id];
+                                        let ti_id =
+                                            rem.iter().copied().find(|&i| i != stem_id).unwrap();
+                                        let ti = &cell[ti_id];
+                                        let tp0 = p_start(ti);
+                                        let tp1 = p_end(ti);
+                                        let lr = tp1[0] > tp0[0] + 0.32 * cw
+                                            && tp0[1] >= tp1[1] + 0.01 * ch;
+                                        let rl = tp0[0] > tp1[0] + 0.32 * cw
+                                            && tp1[1] >= tp0[1] + 0.01 * ch;
+                                        if ti.left <= c_left + 0.14 * cw
+                                            && ti.right >= stem.left - 0.06 * cw
+                                            && ti.w() >= 0.40 * cw
+                                            && ti.h() <= 0.30 * ch
+                                            && ti.top >= ub.bottom + 0.12 * ch
+                                            && ti.bottom <= c_top + 0.82 * ch
+                                            && (lr || rl)
+                                        {
+                                            matched = Some(vec![pie_id, ub_id, stem_id, ti_id]);
+                                        }
+                                    }
+                                } else if rem.len() == 3 {
+                                    // B2: intact `stem` + split `left_ti` + `right_ti_tip`.
+                                    let stem_cands: Vec<usize> =
+                                        rem.iter().copied().filter(|&i| is_full_stem(i)).collect();
+                                    if stem_cands.len() == 1 {
+                                        let stem_id = stem_cands[0];
+                                        let stem = &cell[stem_id];
+                                        let others: Vec<usize> =
+                                            rem.iter().copied().filter(|&i| i != stem_id).collect();
+                                        let check_b2 = |lti_id: usize, rti_id: usize| -> bool {
+                                            let lti = &cell[lti_id];
+                                            let rti = &cell[rti_id];
+                                            let ltp0 = p_start(lti);
+                                            let ltp1 = p_end(lti);
+                                            lti.left <= c_left + 0.10 * cw
+                                                && lti.right >= stem.left - 0.06 * cw
+                                                && lti.right <= stem.right + 0.08 * cw
+                                                && lti.w() >= 0.35 * cw
+                                                && lti.h() <= 0.24 * ch
+                                                && lti.top >= ub.bottom + 0.16 * ch
+                                                && lti.bottom <= c_top + 0.84 * ch
+                                                && ltp1[0] > ltp0[0] + 0.30 * cw
+                                                && ltp0[1] >= ltp1[1] + 0.01 * ch
+                                                && rti.left >= stem.left - 0.04 * cw
+                                                && rti.right >= stem.right + 0.12 * cw
+                                                && rti.w() >= 0.15 * cw
+                                                && rti.h() <= 0.16 * ch
+                                                && rti.top >= ub.bottom + 0.10 * ch
+                                                && rti.bottom <= lti.bottom + 0.04 * ch
+                                                && rti.top <= lti.top + 0.04 * ch
+                                        };
+                                        if check_b2(others[0], others[1]) {
+                                            matched = Some(vec![
+                                                pie_id, ub_id, stem_id, others[0], others[1],
+                                            ]);
+                                        } else if check_b2(others[1], others[0]) {
+                                            matched = Some(vec![
+                                                pie_id, ub_id, stem_id, others[1], others[0],
+                                            ]);
+                                        }
+                                    } else {
+                                        // B3: split `upper_stem` + `lower_stem` + intact `full_ti`.
+                                        let ti_cands: Vec<usize> = rem
+                                            .iter()
+                                            .copied()
+                                            .filter(|&i| {
+                                                let ti = &cell[i];
+                                                let tp0 = p_start(ti);
+                                                let tp1 = p_end(ti);
+                                                let lr = tp1[0] > tp0[0] + 0.72 * cw
+                                                    && tp0[1] >= tp1[1] + 0.10 * ch;
+                                                let rl = tp0[0] > tp1[0] + 0.72 * cw
+                                                    && tp1[1] >= tp0[1] + 0.10 * ch;
+                                                ti.left <= c_left + 0.12 * cw
+                                                    && ti.right >= c_right - 0.08 * cw
+                                                    && ti.w() >= 0.82 * cw
+                                                    && ti.h() >= 0.14 * ch
+                                                    && ti.h() <= 0.36 * ch
+                                                    && ti.top >= ub.bottom + 0.08 * ch
+                                                    && ti.bottom <= c_top + 0.84 * ch
+                                                    && (lr || rl)
+                                            })
+                                            .collect();
+                                        if ti_cands.len() == 1 {
+                                            let ti_id = ti_cands[0];
+                                            let ti = &cell[ti_id];
+                                            let mut stems: Vec<usize> = rem
+                                                .iter()
+                                                .copied()
+                                                .filter(|&i| i != ti_id)
+                                                .collect();
+                                            stems.sort_by(|&a, &b| {
+                                                cell[a].top.total_cmp(&cell[b].top)
+                                            });
+                                            let (us_id, ls_id) = (stems[0], stems[1]);
+                                            let us = &cell[us_id];
+                                            let ls = &cell[ls_id];
+                                            let usp0 = p_start(us);
+                                            let usp1 = p_end(us);
+                                            let lsp0 = p_start(ls);
+                                            let lsp1 = p_end(ls);
+                                            if us.top <= c_top + 0.08 * ch
+                                                && us.top <= ub.top - 0.12 * ch
+                                                && us.bottom >= ub.bottom + 0.12 * ch
+                                                && us.bottom <= ti.bottom + 0.06 * ch
+                                                && us.w() <= 0.30 * cw
+                                                && us.cx() >= c_left + 0.38 * cw
+                                                && us.cx() <= c_left + 0.78 * cw
+                                                && usp1[1] >= usp0[1] + 0.36 * ch
+                                                && ls.top >= ti.top - 0.06 * ch
+                                                && ls.top <= us.bottom + 0.16 * ch
+                                                && ls.bottom >= c_bottom - 0.05 * ch
+                                                && ls.w() <= 0.28 * cw
+                                                && (ls.cx() - us.cx()).abs() <= 0.16 * cw
+                                                && lsp1[1] >= lsp0[1] + 0.24 * ch
+                                            {
+                                                matched =
+                                                    Some(vec![pie_id, ub_id, us_id, ls_id, ti_id]);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Branch C: `生` (standalone & right-side `生` such as `牲`/`胜`/`姓`).
+                    if matched.is_none() && core_ids.len() == 5 {
+                        let pie_cands: Vec<usize> = core_ids
+                            .iter()
+                            .copied()
+                            .filter(|&i| {
+                                let pie = &cell[i];
+                                let p0 = p_start(pie);
+                                let p1 = p_end(pie);
+                                pie.left <= c_left + 0.20 * cw
+                                    && pie.right <= c_left + 0.38 * cw
+                                    && pie.top >= c_top + 0.06 * ch
+                                    && pie.top <= c_top + 0.30 * ch
+                                    && pie.bottom >= c_top + 0.42 * ch
+                                    && pie.bottom <= c_top + 0.72 * ch
+                                    && pie.h() >= 0.24 * ch
+                                    && p0[0] >= p1[0] + 0.08 * cw
+                                    && p1[1] >= p0[1] + 0.22 * ch
+                            })
+                            .collect();
+                        if pie_cands.len() == 1 {
+                            let pie_id = pie_cands[0];
+                            let pie = &cell[pie_id];
+                            let stem_cands: Vec<usize> = core_ids
+                                .iter()
+                                .copied()
+                                .filter(|&i| {
+                                    if i == pie_id {
+                                        return false;
+                                    }
+                                    let stem = &cell[i];
+                                    let p0 = p_start(stem);
+                                    let p1 = p_end(stem);
+                                    stem.top <= c_top + 0.08 * ch
+                                        && stem.top <= pie.top - 0.04 * ch
+                                        && stem.bottom >= c_bottom - 0.12 * ch
+                                        && stem.cx() >= c_left + 0.38 * cw
+                                        && stem.cx() <= c_left + 0.64 * cw
+                                        && stem.w() <= 0.18 * cw
+                                        && stem.h() >= 0.80 * ch
+                                        && p1[1] >= p0[1] + 0.76 * ch
+                                })
+                                .collect();
+                            if stem_cands.len() == 1 {
+                                let stem_id = stem_cands[0];
+                                let stem = &cell[stem_id];
+                                let mut bars: Vec<usize> = core_ids
+                                    .iter()
+                                    .copied()
+                                    .filter(|&i| i != pie_id && i != stem_id)
+                                    .collect();
+                                bars.sort_by(|&a, &b| cell[a].cy().total_cmp(&cell[b].cy()));
+                                let (ub_id, mb_id, bb_id) = (bars[0], bars[1], bars[2]);
+                                let ub = &cell[ub_id];
+                                let mb = &cell[mb_id];
+                                let bb = &cell[bb_id];
+                                let is_lr_bar = |b: &BatchBox| {
+                                    let p0 = p_start(b);
+                                    let p1 = p_end(b);
+                                    b.h() <= 0.14 * ch && p1[0] >= p0[0] + 0.42 * cw
+                                };
+                                if is_lr_bar(ub)
+                                    && is_lr_bar(mb)
+                                    && is_lr_bar(bb)
+                                    && ub.left >= pie.left + 0.06 * cw
+                                    && ub.left <= pie.right + 0.08 * cw
+                                    && ub.right >= c_left + 0.74 * cw
+                                    && ub.right <= c_right - 0.04 * cw
+                                    && ub.top >= stem.top + 0.16 * ch
+                                    && ub.bottom <= c_top + 0.46 * ch
+                                    && ub.cy() >= pie.top + 0.04 * ch
+                                    && ub.cy() <= pie.bottom + 0.04 * ch
+                                    && stem.top <= ub.top - 0.12 * ch
+                                    && mb.left >= c_left + 0.12 * cw
+                                    && mb.right >= c_left + 0.70 * cw
+                                    && mb.right <= c_right - 0.04 * cw
+                                    && mb.top >= ub.bottom + 0.14 * ch
+                                    && mb.bottom <= c_top + 0.76 * ch
+                                    && bb.left <= c_left + 0.06 * cw
+                                    && bb.right >= c_right - 0.04 * cw
+                                    && bb.w() >= 0.90 * cw
+                                    && bb.w() >= ub.w() + 0.08 * cw
+                                    && bb.w() >= mb.w() + 0.08 * cw
+                                    && bb.top >= c_bottom - 0.14 * ch
+                                    && bb.top >= mb.bottom + 0.16 * ch
+                                {
+                                    matched = Some(vec![pie_id, ub_id, mb_id, stem_id, bb_id]);
+                                }
+                            }
+                        }
+                    }
+
+                    if let Some(mut seq) = matched {
+                        if let Some(&st_id) = stub_ids.first() {
+                            let sb = &cell[st_id];
+                            let (sx, sy) = (sb.cx(), sb.cy());
+                            let best_pos = seq
+                                .iter()
+                                .enumerate()
+                                .min_by(|(_, a), (_, b)| {
+                                    let dist2 = |ci: usize| {
+                                        let cb = &cell[ci];
+                                        let px = sx.clamp(cb.left, cb.right);
+                                        let py = sy.clamp(cb.top, cb.bottom);
+                                        (sx - px).powi(2) + (sy - py).powi(2)
+                                    };
+                                    dist2(**a).total_cmp(&dist2(**b))
+                                })
+                                .map(|(pos, _)| pos)
+                                .unwrap_or(seq.len() - 1);
+                            seq.insert(best_pos + 1, st_id);
+                        }
+                        let mut slots: Vec<Option<BatchBox>> = cell.into_iter().map(Some).collect();
+                        let batches: Vec<BatchBox> =
+                            seq.into_iter().map(|i| slots[i].take().unwrap()).collect();
+                        let refs: Vec<&[BatchBox]> =
+                            batches.iter().map(std::slice::from_ref).collect();
+                        mark_canonical(&refs, strokes, cell_canonical);
+                        for batch in batches {
+                            *cursor = *strokes[*batch.indices.last().unwrap()].pts.last().unwrap();
+                            order.extend(batch.indices);
+                        }
+                        return;
+                    }
+                }
+            }
         }
     }
 
@@ -10912,6 +11365,253 @@ mod tests {
         assert!(
             max_yd(&sheng_like[1]) <= 4.0,
             "piercing vertical stem must not trigger Rule 0a-10"
+        );
+    }
+
+    #[test]
+    fn rule_0a11_niu_radical_and_sheng_order_and_guards() {
+        let cancel = Cancellation::default();
+        let mk = |pts: Vec<Point>| Stroke {
+            pts,
+            closed: false,
+            kind: Kind::Centerline,
+            pressure: Vec::new(),
+            color: [0, 0, 0],
+            is_dot_dab: false,
+        };
+        let run = |strokes: Vec<Stroke>| {
+            let mut p = Project {
+                width_mm: 60.0,
+                height_mm: 60.0,
+                strokes,
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            p.arrange(&cancel).unwrap();
+            p.strokes
+        };
+        let pt_s = |cw: f64, ch: f64, x: f64, yd: f64| [10.0 + x * cw, 50.0 - yd * ch];
+        let min_yd = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 50.0 - p[1])
+                .fold(f64::INFINITY, f64::min)
+        };
+        let max_yd = |s: &Stroke| {
+            s.pts
+                .iter()
+                .map(|p| 50.0 - p[1])
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        let min_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+        let max_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+
+        // 1. Branch A: standalone `牛` with neighbor stub -> `[pie, ub, stub, lb, stem]` (or stub next to nearest core stroke).
+        let pt = |x: f64, yd: f64| pt_s(10.0, 10.0, x, yd);
+        let niu = run(vec![
+            mk(vec![pt(0.34, 0.27), pt(0.83, 0.25)]), // ub
+            mk(vec![pt(0.27, 0.17), pt(0.08, 0.54)]), // pie
+            mk(vec![pt(0.00, 0.60), pt(1.00, 0.56)]), // lb
+            mk(vec![pt(0.48, 0.00), pt(0.51, 1.00)]), // stem
+            mk(vec![pt(0.31, 0.21), pt(0.35, 0.22)]), // stub near pie & ub
+        ]);
+        assert_eq!(niu.len(), 5);
+        assert!(
+            max_x(&niu[0]) <= 13.0 && max_yd(&niu[0]) >= 5.0,
+            "pie first in 牛"
+        );
+        // Check core strokes appear in order [pie, ub, lb, stem] ignoring stub slot.
+        let niu_core: Vec<&Stroke> = niu
+            .iter()
+            .filter(|s| max_x(s) - min_x(s) > 1.2 || max_yd(s) - min_yd(s) > 1.0)
+            .collect();
+        assert_eq!(niu_core.len(), 4);
+        assert!(max_x(niu_core[0]) <= 13.0, "core 0 is pie");
+        assert!(
+            min_x(niu_core[1]) >= 13.0 && max_yd(niu_core[1]) <= 3.0,
+            "core 1 is ub"
+        );
+        assert!(
+            min_x(niu_core[2]) <= 10.2 && max_x(niu_core[2]) >= 19.8,
+            "core 2 is lb"
+        );
+        assert!(
+            min_yd(niu_core[3]) <= 0.2 && max_yd(niu_core[3]) >= 9.8,
+            "core 3 is stem"
+        );
+
+        // 2. Branch B1: tall `牜` intact `stem` + `ti` -> `[pie, ub, stem, ti]`.
+        let ptn = |x: f64, yd: f64| pt_s(6.0, 10.0, x, yd);
+        let b1 = run(vec![
+            mk(vec![ptn(0.38, 0.30), ptn(0.96, 0.28)]), // ub
+            mk(vec![ptn(0.30, 0.16), ptn(0.06, 0.52)]), // pie
+            mk(vec![ptn(0.00, 0.70), ptn(0.92, 0.54)]), // ti
+            mk(vec![ptn(0.52, 0.00), ptn(0.58, 1.00)]), // stem
+        ]);
+        assert_eq!(b1.len(), 4);
+        assert!(max_x(&b1[0]) <= 12.0, "B1 pie first");
+        assert!(
+            min_x(&b1[1]) >= 12.0 && max_yd(&b1[1]) <= 3.2,
+            "B1 ub second"
+        );
+        assert!(
+            min_yd(&b1[2]) <= 0.2 && max_yd(&b1[2]) >= 9.8,
+            "B1 stem third"
+        );
+        assert!(
+            min_x(&b1[3]) <= 10.2 && max_yd(&b1[3]) >= 6.8,
+            "B1 ti fourth"
+        );
+
+        // 3. Branch B2: tall `牜` intact `stem` + split `lti` + `rti` -> `[pie, ub, stem, lti, rti]`.
+        let b2 = run(vec![
+            mk(vec![ptn(0.38, 0.30), ptn(0.96, 0.28)]), // ub
+            mk(vec![ptn(0.30, 0.16), ptn(0.06, 0.52)]), // pie
+            mk(vec![ptn(0.00, 0.69), ptn(0.48, 0.62)]), // lti
+            mk(vec![ptn(0.52, 0.00), ptn(0.58, 1.00)]), // stem
+            mk(vec![ptn(0.58, 0.59), ptn(0.96, 0.52)]), // rti
+        ]);
+        assert_eq!(b2.len(), 5);
+        assert!(max_x(&b2[0]) <= 12.0, "B2 pie first");
+        assert!(
+            min_x(&b2[1]) >= 12.0 && max_yd(&b2[1]) <= 3.2,
+            "B2 ub second"
+        );
+        assert!(
+            min_yd(&b2[2]) <= 0.2 && max_yd(&b2[2]) >= 9.8,
+            "B2 stem third"
+        );
+        assert!(min_x(&b2[3]) <= 10.2, "B2 lti fourth");
+        assert!(min_x(&b2[4]) >= 13.0, "B2 rti fifth");
+
+        // 4. Branch B3: tall `牜` split `us` + `ls` + intact `full_ti` -> `[pie, ub, us, ls, full_ti]`.
+        let b3 = run(vec![
+            mk(vec![ptn(0.38, 0.30), ptn(0.96, 0.28)]), // ub
+            mk(vec![ptn(0.55, 0.00), ptn(0.62, 0.54)]), // us
+            mk(vec![ptn(0.30, 0.16), ptn(0.06, 0.52)]), // pie
+            mk(vec![ptn(0.00, 0.71), ptn(1.00, 0.46)]), // full_ti
+            mk(vec![ptn(0.52, 0.65), ptn(0.58, 1.00)]), // ls
+        ]);
+        assert_eq!(b3.len(), 5);
+        assert!(max_x(&b3[0]) <= 12.0, "B3 pie first");
+        assert!(
+            min_x(&b3[1]) >= 12.0 && max_yd(&b3[1]) <= 3.2,
+            "B3 ub second"
+        );
+        assert!(
+            min_yd(&b3[2]) <= 0.2 && max_yd(&b3[2]) <= 5.6,
+            "B3 us third"
+        );
+        assert!(
+            min_yd(&b3[3]) >= 6.4 && max_yd(&b3[3]) >= 9.8,
+            "B3 ls fourth"
+        );
+        assert!(
+            min_x(&b3[4]) <= 10.2 && max_x(&b3[4]) >= 15.8,
+            "B3 full_ti fifth"
+        );
+
+        // 5. Branch C: `生` -> `[pie, ub, mb, stem, bb]`.
+        let sheng = run(vec![
+            mk(vec![pt(0.34, 0.32), pt(0.86, 0.30)]), // ub
+            mk(vec![pt(0.28, 0.14), pt(0.10, 0.57)]), // pie
+            mk(vec![pt(0.24, 0.63), pt(0.82, 0.61)]), // mb
+            mk(vec![pt(0.50, 0.00), pt(0.53, 0.96)]), // stem
+            mk(vec![pt(0.00, 1.00), pt(1.00, 0.95)]), // bb
+        ]);
+        assert_eq!(sheng.len(), 5);
+        assert!(max_x(&sheng[0]) <= 13.0, "生 pie first");
+        assert!(
+            min_x(&sheng[1]) >= 13.0 && max_yd(&sheng[1]) <= 3.4,
+            "生 ub second"
+        );
+        assert!(
+            min_yd(&sheng[2]) >= 6.0 && max_yd(&sheng[2]) <= 6.5,
+            "生 mb third"
+        );
+        assert!(
+            min_yd(&sheng[3]) <= 0.2 && max_yd(&sheng[3]) >= 9.4,
+            "生 stem fourth"
+        );
+        assert!(
+            min_x(&sheng[4]) <= 10.2 && max_x(&sheng[4]) >= 19.8,
+            "生 bb fifth"
+        );
+
+        // 6. Negative guard: `Kind::Native` bypasses Rule 0a-11 on identical `牛` geometry.
+        let base_niu = vec![
+            mk(vec![pt(0.34, 0.27), pt(0.83, 0.25)]), // ub
+            mk(vec![pt(0.27, 0.17), pt(0.08, 0.54)]), // pie
+            mk(vec![pt(0.00, 0.60), pt(1.00, 0.56)]), // lb
+            mk(vec![pt(0.48, 0.00), pt(0.51, 1.00)]), // stem
+        ];
+        let c_out = run(base_niu.clone());
+        let mut n_niu = base_niu;
+        for s in &mut n_niu {
+            s.kind = Kind::Native;
+        }
+        let n_out = run(n_niu);
+        assert!(
+            max_x(&c_out[0]) <= 13.0,
+            "Centerline must reorder 牛 pie first"
+        );
+        assert!(
+            min_x(&n_out[0]) >= 13.0,
+            "Kind::Native must bypass Rule 0a-11 (ub stays first)"
+        );
+
+        // 7. Negative guard: `午`-style non-piercing stem (`stem.top >= ub.top`) rejected.
+        let wu_like = run(vec![
+            mk(vec![pt(0.34, 0.25), pt(0.83, 0.23)]), // ub
+            mk(vec![pt(0.27, 0.05), pt(0.08, 0.45)]), // pie (starts higher)
+            mk(vec![pt(0.00, 0.56), pt(1.00, 0.54)]), // lb
+            mk(vec![pt(0.50, 0.24), pt(0.51, 1.00)]), // non-piercing stem
+        ]);
+        assert!(
+            min_x(&wu_like[0]) >= 13.0,
+            "午-like non-piercing stem must not trigger Rule 0a-11"
+        );
+
+        // 8. Negative guard: `告`-style non-protruding stem (`lb.bottom == c_bottom`) bypasses Rule 0a-11.
+        // Compare Centerline vs Kind::Native so unrelated Rule 3a bottom-bar peeling doesn't mask the check.
+        let gao_base = vec![
+            mk(vec![pt(0.34, 0.27), pt(0.83, 0.25)]), // ub
+            mk(vec![pt(0.27, 0.17), pt(0.08, 0.54)]), // pie
+            mk(vec![pt(0.00, 0.98), pt(1.00, 0.94)]), // bottom bar (no stem protrusion)
+            mk(vec![pt(0.48, 0.00), pt(0.51, 0.94)]), // stem stopping at bar
+        ];
+        let gao_c = run(gao_base.clone());
+        let mut gao_n_in = gao_base;
+        for s in &mut gao_n_in {
+            s.kind = Kind::Native;
+        }
+        let gao_n = run(gao_n_in);
+        let gao_c_pts: Vec<&[Point]> = gao_c.iter().map(|s| s.pts.as_slice()).collect();
+        let gao_n_pts: Vec<&[Point]> = gao_n.iter().map(|s| s.pts.as_slice()).collect();
+        assert_eq!(
+            gao_c_pts, gao_n_pts,
+            "告-top non-protruding stem must not trigger Rule 0a-11"
+        );
+
+        // 9. Negative guard: distant unassociated stub (> 0.10*cw/ch from core strokes) bypasses Rule 0a-11.
+        let far_base = vec![
+            mk(vec![pt(0.34, 0.27), pt(0.83, 0.25)]), // ub
+            mk(vec![pt(0.27, 0.17), pt(0.08, 0.54)]), // pie
+            mk(vec![pt(0.00, 0.60), pt(1.00, 0.56)]), // lb
+            mk(vec![pt(0.48, 0.00), pt(0.51, 1.00)]), // stem
+            mk(vec![pt(0.88, 0.90), pt(0.95, 0.94)]), // far stub in bottom-right corner
+        ];
+        let far_c = run(far_base.clone());
+        let mut far_n_in = far_base;
+        for s in &mut far_n_in {
+            s.kind = Kind::Native;
+        }
+        let far_n = run(far_n_in);
+        let far_c_pts: Vec<&[Point]> = far_c.iter().map(|s| s.pts.as_slice()).collect();
+        let far_n_pts: Vec<&[Point]> = far_n.iter().map(|s| s.pts.as_slice()).collect();
+        assert_eq!(
+            far_c_pts, far_n_pts,
+            "distant stub must fail proximity guard and bypass Rule 0a-11"
         );
     }
 }

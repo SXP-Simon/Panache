@@ -4923,3 +4923,325 @@ fn rule_0a10_jin_compounds_real_font_order() {
         assert_jin_4(&by80m(ch)[range], &format!("{ch} (80px, m14)"));
     }
 }
+
+#[test]
+fn rule_0a11_niu_and_sheng_compounds_real_font_order() {
+    use handwriting_core::writerstudio::{Compensation, Mode, Options, generate};
+    use handwriting_core::{
+        Cancellation, FontBook, LayoutStyle, Limits, Parameters, RenderRequest,
+    };
+    use serde_json::Value;
+    use std::path::Path;
+
+    let font_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets/霞鹜文楷.ttf");
+    let font_bytes = std::fs::read(&font_path).expect("bundled LXGW WenKai font");
+    let fonts = FontBook::new(&font_bytes, &[]).expect("load FontBook");
+
+    let run_pages =
+        |text: String, font_size: f32, seed: u64, margin_14mm: bool| -> Vec<Vec<Vec<[f64; 2]>>> {
+            let params = if margin_14mm {
+                let scale = 1036.0f32 / 1000.0;
+                Parameters {
+                    width: Some(1036),
+                    height: Some(420),
+                    font_size: font_size * scale,
+                    line_spacing: (font_size * 1.9).round() * scale,
+                    left_margin: 98.0,
+                    right_margin: 98.0,
+                    top_margin: 98.0,
+                    bottom_margin: 98.0,
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            } else {
+                Parameters {
+                    width: Some(1000),
+                    height: Some(405),
+                    font_size,
+                    line_spacing: (font_size * 1.9).round(),
+                    layout_style: LayoutStyle::Homework,
+                    strikethrough_probability: 0.0,
+                    seed,
+                    preview: false,
+                    ..Parameters::default()
+                }
+            };
+            let options = Options {
+                width_mm: 148.0,
+                pen_mm: 0.35,
+                compensation: Compensation::Off,
+                mode: Mode::Hybrid,
+                dot_dab: false,
+                page: None,
+            };
+            let req = RenderRequest {
+                text,
+                params,
+                fonts: fonts.clone(),
+                limits: Limits::default(),
+                background: None,
+                extra_backgrounds: Vec::new(),
+            };
+            let book = generate(&req, options, &Cancellation::default(), |_| Ok(())).unwrap();
+            let mut buf = Vec::new();
+            book.write_plotter_json(&mut buf, &Cancellation::default())
+                .unwrap();
+            let parsed: Value = serde_json::from_slice(&buf).unwrap();
+            parsed["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|page| {
+                    page["blocks"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .flat_map(|blk| blk["strokes"].as_array().unwrap().iter())
+                        .filter(|s| s["kind"] != "extra")
+                        .map(|s| {
+                            s["pts"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                                .collect::<Vec<_>>()
+                        })
+                        .filter(|pts| pts.len() >= 2)
+                        .collect()
+                })
+                .collect()
+        };
+
+    let norm_box = |sts: &[Vec<[f64; 2]>]| {
+        let (mut l, mut t, mut r, mut b) = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for p in sts.iter().flat_map(|s| s.iter()) {
+            l = l.min(p[0]);
+            t = t.min(p[1]);
+            r = r.max(p[0]);
+            b = b.max(p[1]);
+        }
+        (l, t, (r - l).max(1e-6), (b - t).max(1e-6))
+    };
+    let sbox = |s: &[[f64; 2]], (cl, ct, cw, ch): (f64, f64, f64, f64)| {
+        let l = (s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - cl) / cw;
+        let r = (s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - cl) / cw;
+        let t = (s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - ct) / ch;
+        let b = (s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - ct) / ch;
+        (l, t, r, b)
+    };
+    let is_niu_4 = |slice: &[Vec<[f64; 2]>]| -> bool {
+        if slice.len() != 4 {
+            return false;
+        }
+        let nb = norm_box(slice);
+        let pie = sbox(&slice[0], nb);
+        let ub = sbox(&slice[1], nb);
+        let lb = sbox(&slice[2], nb);
+        let stem = sbox(&slice[3], nb);
+        pie.0 <= 0.20
+            && pie.2 <= 0.42
+            && pie.1 <= 0.30
+            && pie.3 >= 0.34
+            && pie.3 <= 0.72
+            && ub.0 >= pie.0 + 0.06
+            && ub.0 <= pie.2 + 0.10
+            && ub.2 >= 0.68
+            && ub.2 <= 0.97
+            && (ub.3 - ub.1) <= 0.16
+            && lb.0 <= 0.14
+            && lb.2 >= 0.95
+            && (lb.2 - lb.0) >= 0.80
+            && lb.3 <= 0.74
+            && stem.1 <= 0.10
+            && stem.1 <= ub.1 - 0.10
+            && stem.3 >= 0.95
+            && stem.3 >= lb.3 + 0.22
+            && (stem.2 - stem.0) <= 0.20
+    };
+    let is_niu_side_b1 = |slice: &[Vec<[f64; 2]>]| -> bool {
+        if slice.len() != 4 {
+            return false;
+        }
+        let nb = norm_box(slice);
+        let pie = sbox(&slice[0], nb);
+        let ub = sbox(&slice[1], nb);
+        let stem = sbox(&slice[2], nb);
+        let ti = sbox(&slice[3], nb);
+        nb.3 >= 1.30 * nb.2
+            && pie.0 <= 0.20
+            && pie.2 <= 0.45
+            && ub.0 >= pie.0 + 0.08
+            && ub.2 >= 0.84
+            && stem.1 <= 0.08
+            && stem.3 >= 0.95
+            && (stem.2 - stem.0) <= 0.28
+            && ti.0 <= 0.14
+            && ti.2 >= stem.0 - 0.06
+            && ti.3 <= 0.82
+    };
+    let is_niu_side_b2 = |slice: &[Vec<[f64; 2]>]| -> bool {
+        if slice.len() != 5 {
+            return false;
+        }
+        let nb = norm_box(slice);
+        let pie = sbox(&slice[0], nb);
+        let ub = sbox(&slice[1], nb);
+        let stem = sbox(&slice[2], nb);
+        let lti = sbox(&slice[3], nb);
+        let rti = sbox(&slice[4], nb);
+        nb.3 >= 1.30 * nb.2
+            && pie.0 <= 0.20
+            && pie.2 <= 0.45
+            && ub.0 >= pie.0 + 0.08
+            && ub.2 >= 0.84
+            && stem.1 <= 0.08
+            && stem.3 >= 0.95
+            && lti.0 <= 0.10
+            && lti.2 >= stem.0 - 0.06
+            && rti.0 >= stem.0 - 0.04
+            && rti.2 >= stem.2 + 0.12
+    };
+    let is_niu_side_b3 = |slice: &[Vec<[f64; 2]>]| -> bool {
+        if slice.len() != 5 {
+            return false;
+        }
+        let nb = norm_box(slice);
+        let pie = sbox(&slice[0], nb);
+        let ub = sbox(&slice[1], nb);
+        let us = sbox(&slice[2], nb);
+        let ls = sbox(&slice[3], nb);
+        let ti = sbox(&slice[4], nb);
+        nb.3 >= 1.30 * nb.2
+            && pie.0 <= 0.20
+            && pie.2 <= 0.45
+            && ub.0 >= pie.0 + 0.08
+            && ub.2 >= 0.84
+            && us.1 <= 0.08
+            && ls.3 >= 0.95
+            && ti.0 <= 0.12
+            && ti.2 >= 0.92
+            && ti.3 <= 0.84
+    };
+    let is_sheng_5 = |slice: &[Vec<[f64; 2]>]| -> bool {
+        if slice.len() != 5 {
+            return false;
+        }
+        let nb = norm_box(slice);
+        let pie = sbox(&slice[0], nb);
+        let ub = sbox(&slice[1], nb);
+        let mb = sbox(&slice[2], nb);
+        let stem = sbox(&slice[3], nb);
+        let bb = sbox(&slice[4], nb);
+        pie.0 <= 0.20
+            && pie.2 <= 0.38
+            && ub.0 >= pie.0 + 0.06
+            && ub.2 >= 0.74
+            && ub.2 <= 0.96
+            && mb.0 >= 0.12
+            && mb.2 >= 0.70
+            && mb.2 <= 0.96
+            && stem.1 <= 0.08
+            && stem.3 >= 0.88
+            && bb.0 <= 0.06
+            && bb.2 >= 0.96
+            && bb.1 >= 0.86
+    };
+
+    let targets: Vec<char> =
+        "牛牟牢牵件解犁物特牧牲牺牡牯生姓胜笙午失矢朱禾木千升手毛丰王土士年开井半平干于寸才告"
+            .chars()
+            .collect();
+    let batch_text = targets
+        .iter()
+        .map(char::to_string)
+        .collect::<Vec<_>>()
+        .join("\n---\n");
+
+    let p64 = run_pages(batch_text.clone(), 64.0, 7, false);
+    let by64 = |c: char| &p64[targets.iter().position(|&x| x == c).unwrap()];
+    assert!(is_niu_4(&by64('牛')[0..4]), "牛 (64px) Branch A");
+    assert!(is_niu_side_b2(&by64('牧')[0..5]), "牧 (64px) Branch B2");
+    assert!(is_niu_side_b1(&by64('牺')[0..4]), "牺 (64px) Branch B1");
+
+    let p80 = run_pages(batch_text.clone(), 80.0, 7, false);
+    let by80 = |c: char| &p80[targets.iter().position(|&x| x == c).unwrap()];
+    assert!(is_niu_4(&by80('牛')[0..4]), "牛 (80px) Branch A");
+    assert!(is_niu_side_b2(&by80('牧')[0..5]), "牧 (80px) Branch B2");
+    assert!(is_niu_side_b3(&by80('牺')[0..5]), "牺 (80px) Branch B3");
+    assert!(is_niu_side_b3(&by80('牡')[0..5]), "牡 (80px) Branch B3");
+
+    let p64m = run_pages(batch_text.clone(), 64.0, 7, true);
+    let by64m = |c: char| &p64m[targets.iter().position(|&x| x == c).unwrap()];
+    assert!(is_niu_4(&by64m('牛')[0..4]), "牛 (64px, m14) Branch A");
+    assert!(
+        is_niu_side_b3(&by64m('特')[0..5]),
+        "特 (64px, m14) Branch B3"
+    );
+    assert!(
+        is_niu_side_b3(&by64m('牲')[0..5]),
+        "牲 (64px, m14) Branch B3"
+    );
+    assert!(
+        is_niu_side_b3(&by64m('牺')[0..5]),
+        "牺 (64px, m14) Branch B3"
+    );
+    assert!(
+        is_niu_side_b3(&by64m('牡')[0..5]),
+        "牡 (64px, m14) Branch B3"
+    );
+    assert!(is_sheng_5(&by64m('胜')[4..9]), "胜 (64px, m14) Branch C");
+
+    let p80m = run_pages(batch_text, 80.0, 7, true);
+    let by80m = |c: char| &p80m[targets.iter().position(|&x| x == c).unwrap()];
+    assert!(is_niu_4(&by80m('牛')[0..4]), "牛 (80px, m14) Branch A");
+    assert!(is_niu_4(&by80m('件')[2..6]), "件 (80px, m14) Branch A");
+    assert!(is_niu_4(&by80m('解')[9..13]), "解 (80px, m14) Branch A");
+    assert!(
+        is_niu_side_b2(&by80m('物')[0..5]),
+        "物 (80px, m14) Branch B2"
+    );
+    assert!(
+        is_niu_side_b3(&by80m('牧')[0..5]),
+        "牧 (80px, m14) Branch B3"
+    );
+    assert!(
+        is_niu_side_b3(&by80m('牲')[0..5]),
+        "牲 (80px, m14) Branch B3"
+    );
+
+    // Sliding-window negative control check across all 24 negatives and all 4 configs.
+    let negs: Vec<char> = "午失矢朱禾木千升手毛丰王土士年开井半平干于寸才告"
+        .chars()
+        .collect();
+    for (label, pages) in [
+        ("64px", &p64),
+        ("80px", &p80),
+        ("64px, m14", &p64m),
+        ("80px, m14", &p80m),
+    ] {
+        for neg in &negs {
+            let st = &pages[targets.iter().position(|x| x == neg).unwrap()];
+            for w in st.windows(4) {
+                assert!(
+                    !is_niu_4(w) && !is_niu_side_b1(w),
+                    "{neg} ({label}) negative control matched 4-stroke Rule 0a-11"
+                );
+            }
+            for w in st.windows(5) {
+                assert!(
+                    !is_niu_side_b2(w) && !is_niu_side_b3(w) && !is_sheng_5(w),
+                    "{neg} ({label}) negative control matched 5-stroke Rule 0a-11"
+                );
+            }
+        }
+    }
+}
