@@ -115,6 +115,10 @@ pub(super) struct Glyphs<'a> {
     latin_font: Option<&'static fontdue::Font>,
     latin_digits: bool,
     latin_scale: f32,
+    latin_flow_enabled: bool,
+    latin_flow_strength: u8,
+    node_letters: flow::Sequence,
+    node_position: usize,
     han_thickness: f64,
     latin_thickness: f64,
     digit_thickness: f64,
@@ -162,6 +166,10 @@ impl<'a> Glyphs<'a> {
             latin_font: None,
             latin_digits: false,
             latin_scale: 1.,
+            latin_flow_enabled: false,
+            latin_flow_strength: 0,
+            node_letters: Default::default(),
+            node_position: 0,
             han_thickness: 0.,
             latin_thickness: 0.,
             digit_thickness: 0.,
@@ -230,6 +238,8 @@ impl<'a> Glyphs<'a> {
         glyphs.latin_thickness = p.latin_thickness;
         glyphs.digit_thickness = p.digit_thickness;
         glyphs.latin_scale = f32::from(p.latin_font_scale) / 100.;
+        glyphs.latin_flow_enabled = flow::enabled(p);
+        glyphs.latin_flow_strength = p.latin_flow;
         glyphs.pen.naturalness =
             ((p.perturb_theta_sigma / 0.05 + (p.perturb_x_sigma + p.perturb_y_sigma) / 6.) / 2.)
                 .clamp(0., 1.);
@@ -449,6 +459,17 @@ impl<'a> Glyphs<'a> {
         self.symbol_index = index as u64;
         self.box_index = 0;
         self.delimiter_index = 0;
+        self.node_letters = Default::default();
+        self.node_position = 0;
+    }
+
+    pub(super) fn flow_state(&self) -> (flow::Sequence, usize) {
+        (self.node_letters.clone(), self.node_position)
+    }
+
+    pub(super) fn restore_flow_state(&mut self, (letters, position): (flow::Sequence, usize)) {
+        self.node_letters = letters;
+        self.node_position = position;
     }
 
     pub fn unit(&mut self, nodes: &[Node], size: f32, index: usize) -> Result<Glyph> {
@@ -493,8 +514,12 @@ impl<'a> Glyphs<'a> {
             return Err(Error::new("invalid_layout", "数学结构嵌套过深"));
         }
         let thickness = (size * 0.035).round().max(1.) as i32;
-        match n {
-            Node::Char(c) => self.glyph(*c, size),
+        if let Node::Char(c) = n {
+            return self.write_node_char(*c, size);
+        }
+        self.node_letters.lift();
+        let glyph = match n {
+            Node::Char(_) => unreachable!(),
             Node::Arrow(arrow) => self.annotated_arrow(arrow, size, depth),
             Node::Boxed { body, style } => self.boxed(body, *style, size, depth),
             Node::Stack { base, above, below } => self.stack(base, above, below, size, depth),
@@ -781,6 +806,7 @@ impl<'a> Glyphs<'a> {
                     } else {
                         0
                     };
+                    self.node_letters.lift();
                     return Self::compose(
                         body.advance + shift as f32,
                         vec![(body, shift, 0), (accent_glyph, shift, 0)],
@@ -956,7 +982,9 @@ impl<'a> Glyphs<'a> {
                 )
             }
             _ => Ok(Glyph::empty(0.)),
-        }
+        };
+        self.node_letters.lift();
+        glyph
     }
 }
 
