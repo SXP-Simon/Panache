@@ -115,6 +115,10 @@ pub(super) struct Glyphs<'a> {
     latin_font: Option<&'static fontdue::Font>,
     latin_digits: bool,
     latin_scale: f32,
+    latin_flow_enabled: bool,
+    latin_flow_strength: u8,
+    node_letters: flow::Sequence,
+    node_position: usize,
     han_thickness: f64,
     latin_thickness: f64,
     digit_thickness: f64,
@@ -162,6 +166,10 @@ impl<'a> Glyphs<'a> {
             latin_font: None,
             latin_digits: false,
             latin_scale: 1.,
+            latin_flow_enabled: false,
+            latin_flow_strength: 0,
+            node_letters: Default::default(),
+            node_position: 0,
             han_thickness: 0.,
             latin_thickness: 0.,
             digit_thickness: 0.,
@@ -230,6 +238,8 @@ impl<'a> Glyphs<'a> {
         glyphs.latin_thickness = p.latin_thickness;
         glyphs.digit_thickness = p.digit_thickness;
         glyphs.latin_scale = f32::from(p.latin_font_scale) / 100.;
+        glyphs.latin_flow_enabled = flow::enabled(p);
+        glyphs.latin_flow_strength = p.latin_flow;
         glyphs.pen.naturalness =
             ((p.perturb_theta_sigma / 0.05 + (p.perturb_x_sigma + p.perturb_y_sigma) / 6.) / 2.)
                 .clamp(0., 1.);
@@ -449,6 +459,8 @@ impl<'a> Glyphs<'a> {
         self.symbol_index = index as u64;
         self.box_index = 0;
         self.delimiter_index = 0;
+        self.node_letters = Default::default();
+        self.node_position = 0;
     }
 
     pub fn unit(&mut self, nodes: &[Node], size: f32, index: usize) -> Result<Glyph> {
@@ -494,7 +506,7 @@ impl<'a> Glyphs<'a> {
         }
         let thickness = (size * 0.035).round().max(1.) as i32;
         match n {
-            Node::Char(c) => self.glyph(*c, size),
+            Node::Char(c) => self.write_node_char(*c, size),
             Node::Arrow(arrow) => self.annotated_arrow(arrow, size, depth),
             Node::Boxed { body, style } => self.boxed(body, *style, size, depth),
             Node::Stack { base, above, below } => self.stack(base, above, below, size, depth),

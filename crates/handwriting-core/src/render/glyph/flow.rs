@@ -180,9 +180,9 @@ mod tests {
     use crate::{
         Limits,
         render::{
-            Cancellation, RenderRequest,
+            Cancellation, RenderRequest, count_pages,
             glyph::{Glyphs, tests::book},
-            render,
+            render, render_until_page,
             ruled_tests::sample_line,
         },
     };
@@ -242,6 +242,64 @@ mod tests {
             assert_ne!(a, write(1));
             assert_eq!(a, write(0));
             assert_eq!(original.mask, glyphs.glyph(c, 60.).unwrap().mask);
+        }
+    }
+
+    #[test]
+    fn visible_proportions_vary_without_changing_glyph_metrics() {
+        fn ink_dimensions(g: &super::super::Glyph) -> (u32, u32) {
+            let mut left = g.mask.width();
+            let mut top = g.mask.height();
+            let mut right = 0;
+            let mut bottom = 0;
+            for (x, y, p) in g.mask.enumerate_pixels() {
+                if p[0] >= 64 {
+                    left = left.min(x);
+                    top = top.min(y);
+                    right = right.max(x + 1);
+                    bottom = bottom.max(y + 1);
+                }
+            }
+            (right - left, bottom - top)
+        }
+
+        let fonts = book("霞鹜文楷");
+        let p = Parameters {
+            latin_flow: 65,
+            seed: 20261230,
+            ..Parameters::default()
+        };
+        let mut glyphs = Glyphs::with_parameters(&fonts, &p).unwrap();
+        for size in [26., 42.] {
+            for c in ['0', '1', '7', 'R', 'x'] {
+                let nodes = crate::text::parse(&c.to_string());
+                let base = glyphs.glyph(c, size).unwrap();
+                glyphs.begin_unit(0);
+                let mut dimensions = Vec::new();
+                for _ in 0..16 {
+                    let g = glyphs.node(&nodes[0], size).unwrap();
+                    assert_eq!(
+                        (g.advance, g.left, g.top, g.mask.dimensions()),
+                        (base.advance, base.left, base.top, base.mask.dimensions())
+                    );
+                    dimensions.push(ink_dimensions(&g));
+                }
+                let range = |dimension: fn((u32, u32)) -> u32| {
+                    let values = dimensions.iter().copied().map(dimension);
+                    values.clone().max().unwrap() - values.min().unwrap()
+                };
+                let visible = range(|d| d.0).max(range(|d| d.1));
+                let required = match (c.is_ascii_digit(), size < 30.) {
+                    (true, true) => 2,
+                    (true, false) => 4,
+                    (false, true) => 1,
+                    (false, false) => 2,
+                };
+                assert!(
+                    visible >= required,
+                    "insufficient visible variation for {c} at {size}: {dimensions:?}"
+                );
+            }
         }
     }
 
@@ -384,6 +442,188 @@ mod tests {
             let on = draw(fine_edit, 65);
             assert_eq!(on, draw(fine_edit, 65));
             assert_ne!(off, on);
+        }
+    }
+
+    #[test]
+    fn compound_characters_vary_by_position_and_replay_out_of_order() {
+        let fonts = book("霞鹜文楷");
+        let latin =
+            Parameters::from_form(&[("latin_font_option".to_owned(), "handlee".to_owned())].into())
+                .unwrap();
+        for latin_digits in [false, true] {
+            let p = Parameters {
+                latin_flow: 65,
+                latin_digits,
+                latin_font: latin.latin_font,
+                latin_font_scale: 100,
+                seed: 23,
+                ..Parameters::default()
+            };
+            let mut glyphs = Glyphs::with_parameters(&fonts, &p).unwrap();
+            for c in ['R', 'x', '0', '1', '2', 'i', 'j'] {
+                let nodes = crate::text::parse(&c.to_string());
+                let base = glyphs.glyph(c, 60.).unwrap();
+                let mut samples = Vec::new();
+                for unit in [0, 5, 12, 43] {
+                    glyphs.begin_unit(unit);
+                    let first = glyphs.node(&nodes[0], 60.).unwrap();
+                    let second = glyphs.node(&nodes[0], 60.).unwrap();
+                    for g in [&first, &second] {
+                        assert_eq!(
+                            (g.advance, g.left, g.top, g.mask.dimensions()),
+                            (base.advance, base.left, base.top, base.mask.dimensions()),
+                            "metrics changed for {c}/{latin_digits}/{unit}"
+                        );
+                    }
+                    assert_ne!(
+                        first.mask, second.mask,
+                        "different compound positions produced identical {c}/{latin_digits}/{unit}"
+                    );
+                    samples.push((unit, first, second));
+                }
+                assert!(
+                    samples
+                        .windows(2)
+                        .any(|pair| pair[0].1.mask != pair[1].1.mask),
+                    "unit index did not affect {c}/{latin_digits}"
+                );
+                for (unit, first, second) in samples.into_iter().rev() {
+                    glyphs.begin_unit(unit);
+                    assert_eq!(glyphs.node(&nodes[0], 60.).unwrap().mask, first.mask);
+                    assert_eq!(glyphs.node(&nodes[0], 60.).unwrap().mask, second.mask);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compound_layouts_apply_latin_flow_deterministically() {
+        let fonts = book("霞鹜文楷");
+        let draw = |text: &str, p: Parameters, strength| {
+            let req = RenderRequest {
+                text: text.to_owned(),
+                fonts: fonts.clone(),
+                background: None,
+                extra_backgrounds: Vec::new(),
+                limits: Limits::default(),
+                params: Parameters {
+                    latin_flow: strength,
+                    font_size: 36.,
+                    line_spacing: 65.,
+                    width: Some(800),
+                    height: Some(480),
+                    seed: 23,
+                    strikethrough_probability: 0.,
+                    ..p
+                },
+            };
+            let mut pages = Vec::new();
+            render(&req, &Cancellation::default(), |_, img| {
+                pages.push(img);
+                Ok(())
+            })
+            .unwrap();
+            assert!(!pages.is_empty());
+            pages
+        };
+        let samples = [
+            "⟦ bmatrix: R  x  x ; x  R  x ; x  x  R ⟧",
+            "⟦ bmatrix: 1  0  2 ; 1  0  2 ⟧",
+            "(1)/(1)+(1)/(1)",
+            "√(1+1)",
+            "x_{1}^{1}+x_{1}^{1}",
+            "(1)/(1+(1)/(1))",
+            "⟦ A | 1 | 2; B | 3 | 4 ⟧",
+            r"\begin{circuitikz}\draw (0,0) -- (2,0) node[right]{R1};\end{circuitikz}",
+        ];
+        for fine_edit in [false, true] {
+            let p = Parameters {
+                fine_edit,
+                ..Parameters::default()
+            };
+            for text in samples {
+                let off = draw(text, p.clone(), 0);
+                let on = draw(text, p.clone(), 65);
+                assert_eq!(on, draw(text, p.clone(), 65), "replay: {text}");
+                assert_ne!(off, on, "compound text did not vary: {text}");
+            }
+            for text in [samples[0], samples[1], samples[6]] {
+                for fixed in [
+                    Parameters {
+                        monospaced: true,
+                        ..p.clone()
+                    },
+                    Parameters {
+                        grid_layout: true,
+                        ..p.clone()
+                    },
+                    Parameters {
+                        paper_pattern: Some(PaperPattern::Grid),
+                        ..p.clone()
+                    },
+                ] {
+                    assert_eq!(
+                        draw(text, fixed.clone(), 0),
+                        draw(text, fixed, 100),
+                        "disabled compound layout changed: {text}"
+                    );
+                }
+            }
+            let non_ascii = "(α)/(β)+√(γ)";
+            assert_eq!(draw(non_ascii, p.clone(), 0), draw(non_ascii, p, 100));
+        }
+    }
+
+    #[test]
+    fn compound_flow_replays_after_measurement_and_inspection() {
+        let fonts = book("霞鹜文楷");
+        for fine_edit in [false, true] {
+            let request = RenderRequest {
+                text: ">>> ⟦ bmatrix: 1  0  2 ; 1  0  2 ⟧".to_owned(),
+                fonts: fonts.clone(),
+                background: None,
+                extra_backgrounds: Vec::new(),
+                limits: Limits::default(),
+                params: Parameters {
+                    fine_edit,
+                    latin_flow: 65,
+                    font_size: 36.,
+                    line_spacing: 65.,
+                    width: Some(800),
+                    height: Some(480),
+                    preview: false,
+                    full_preview: true,
+                    seed: 23,
+                    strikethrough_probability: 0.,
+                    ..Parameters::default()
+                },
+            };
+            let cancel = Cancellation::default();
+            let draw = || {
+                let mut pages = Vec::new();
+                render(&request, &cancel, |_, image| {
+                    pages.push(image);
+                    Ok(())
+                })
+                .unwrap();
+                pages
+            };
+            let expected = draw();
+            assert_eq!(count_pages(&request, &cancel).unwrap(), expected.len());
+            assert_eq!(draw(), expected, "count_pages changed the replay");
+            let mut first = Vec::new();
+            render_until_page(&request, &cancel, 1, |_, image| {
+                first.push(image);
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(first.len(), 1);
+            assert_eq!(first[0], expected[0]);
+            if fine_edit {
+                crate::fine_edit::inspect_page(&request, 1, &cancel).unwrap();
+                assert_eq!(draw(), expected, "inspect_page changed the replay");
+            }
         }
     }
 }

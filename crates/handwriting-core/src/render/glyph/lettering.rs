@@ -4,6 +4,19 @@ use crate::{Result, render::sample_coverage};
 use image::{GrayImage, Luma};
 
 impl Glyphs<'_> {
+    pub(super) fn write_node_char(&mut self, c: char, size: f32) -> Result<Glyph> {
+        // Only visible characters consume positions. Internal glyph('x') measurements
+        // keep using glyph(), so layout branches cannot perturb the writing sequence.
+        let position = self.node_position;
+        self.node_position += 1;
+        if !self.latin_flow_enabled || !c.is_ascii_alphanumeric() {
+            return self.glyph(c, size);
+        }
+        let unit_seed = self.pen.seed ^ mix(self.unit_index);
+        let run = self.node_letters.next(c, position, unit_seed);
+        self.write_letter(c, size, position, run, self.latin_flow_strength)
+    }
+
     pub(in crate::render) fn write_letter(
         &mut self,
         c: char,
@@ -22,7 +35,11 @@ impl Glyphs<'_> {
             return Self::adjust_strokes(g, offset);
         }
         let gain = f64::from(strength) / 100. * ((f64::from(h) - 10.) / 12.).min(1.);
+        let shape_gain = gain * 1.55;
         let bits = mix(slot ^ mix(self.pen.seed ^ u64::from(c)));
+        let proportions = mix(bits ^ 0x6d2b_79f5_1f83_4a9c);
+        let width_squeeze = f64::from((proportions >> 8) as u8) / 255.;
+        let height_squeeze = f64::from(proportions as u8) / 255.;
         let level = |shift: u32| {
             let independent = f64::from((bits >> shift) as u8) / 127.5 - 1.;
             run.blend(shift, independent)
@@ -80,20 +97,26 @@ impl Glyphs<'_> {
                         0.72
                     };
                     let flank = if looped { 0.12 } else { 0.072 };
-                    let mut sx = u + gain
-                        * (shift
-                            + narrow * shift.abs() * u
-                            + inside * (balance * cross_x * middle + shoulder * 0.088 * v)
-                            + flank * shoulder * v * u);
-                    let mut sy = v + gain
-                        * (middle * (cross_y * waist + tilt * u * 0.102)
-                            + (0.6 + 0.4 * v)
-                                * (if tip { 0.095 } else { 0.067 })
-                                * (foot * u + foot.abs() * v)
-                            + (if round { 0.08 } else { 0. }) * u * middle * lean);
+                    // Contract within the original mask rather than expanding past its
+                    // edges. The bottom anchor keeps every variant on the same baseline.
+                    let squeeze_x = u * (1. + gain * 0.36 * width_squeeze);
+                    let squeeze_y = v + gain * 0.24 * height_squeeze * (v - 1.);
+                    let mut sx = squeeze_x
+                        + shape_gain
+                            * (shift
+                                + narrow * shift.abs() * u
+                                + inside * (balance * cross_x * middle + shoulder * 0.088 * v)
+                                + flank * shoulder * v * u);
+                    let mut sy = squeeze_y
+                        + shape_gain
+                            * (middle * (cross_y * waist + tilt * u * 0.102)
+                                + (0.6 + 0.4 * v)
+                                    * (if tip { 0.095 } else { 0.067 })
+                                    * (foot * u + foot.abs() * v)
+                                + (if round { 0.08 } else { 0. }) * u * middle * lean);
                     if stem {
-                        sx = u + gain * (shift + 0.45 * shift.abs() * u);
-                        sy = v + gain * 0.055 * tilt * middle;
+                        sx = squeeze_x + shape_gain * (shift + 0.45 * shift.abs() * u);
+                        sy = squeeze_y + shape_gain * 0.055 * tilt * middle;
                     }
                     let a = f64::from(sample_coverage(
                         &source.mask,
