@@ -3,6 +3,7 @@ members = [
     "crates/handwriting-core",
     "crates/handwriting-bridge",
     "crates/handwriting-server",
+    "crates/panache-ai",
     "crates/panache-mcp",
 ]
 resolver = "2"
@@ -15,6 +16,7 @@ license = "AGPL-3.0-only"
 
 [workspace.dependencies]
 handwriting-core = { path = "crates/handwriting-core" }
+panache-ai = { path = "crates/panache-ai" }
 axum = "0.8"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }

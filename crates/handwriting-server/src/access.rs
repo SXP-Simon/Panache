@@ -105,6 +105,8 @@ fn rate_limited(s: &Server, request: &Request<Body>) -> bool {
     let group = if path == "/api/generate_handwriting"
         || path.ends_with("fileprocess")
         || path == "/api/pdfpageprocess"
+        || path.starts_with("/api/ai/")
+        || path == "/mcp"
     {
         "upload"
     } else {
