@@ -207,6 +207,35 @@ class OfflineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "坐标改变"):
             checker.check(self.single)
 
+    def test_pressure_mode_widths_roundtrip_and_reject_invalid(self):
+        data = sample(True)
+        data["metadata"]["panache"]["compensation"] = "pressure"
+        data["doc"]["objects"][0]["strokes"][0]["widths"] = [0.25, 0.72]
+        self.single.write_text(json.dumps(data), encoding="utf-8")
+        checker.check(self.single)
+
+        # 非 pressure 模式不得携带 widths，pressure 模式不得包含 extra_strokes。
+        bad_mode = sample(True)
+        bad_mode["doc"]["objects"][0]["strokes"][0]["widths"] = [0.25, 0.72]
+        self.single.write_text(json.dumps(bad_mode), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "widths"):
+            checker.check(self.single)
+
+        bad_extra = sample(True)
+        bad_extra["metadata"]["panache"]["compensation"] = "pressure"
+        bad_extra["metadata"]["panache"]["pages"][0]["extra_strokes"] = 1
+        self.single.write_text(json.dumps(bad_extra), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "统计"):
+            checker.check(self.single)
+
+        for bad_w in ([0.3], [0.3, 0.0], [0.3, -0.2], [0.3, 21.0], [0.3, True], "0.3"):
+            bad = sample(True)
+            bad["metadata"]["panache"]["compensation"] = "pressure"
+            bad["doc"]["objects"][0]["strokes"][0]["widths"] = bad_w
+            self.single.write_text(json.dumps(bad), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                checker.check(self.single)
+
 
 if __name__ == "__main__":
     unittest.main()

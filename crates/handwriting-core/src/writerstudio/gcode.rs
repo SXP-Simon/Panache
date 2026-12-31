@@ -1571,6 +1571,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color,
+            widths: None,
         }
     }
 
@@ -1911,6 +1912,7 @@ mod tests {
                     pressure: Vec::new(),
                     is_dot_dab: false,
                     color: [0, 0, 0],
+                    widths: None,
                 },
                 // Kind::Extra pinpoint stroke stays untouched.
                 Stroke {
@@ -1920,6 +1922,7 @@ mod tests {
                     pressure: Vec::new(),
                     is_dot_dab: false,
                     color: [0, 0, 0],
+                    widths: None,
                 },
                 // Near-corner dot exercises rotated ellipse extent clamping.
                 mk(vec![[0.005, 0.005], [0.02, 0.005]], [0, 0, 0]),
@@ -2341,6 +2344,7 @@ mod tests {
             is_dot_dab,
             pts,
             closed: false,
+            widths: None,
         };
         let black = [20, 20, 20];
         let red = [200, 35, 45];

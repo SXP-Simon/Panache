@@ -80,7 +80,8 @@ def validate(data):
         meta = data["metadata"]["panache"]
         fields(meta, "mode pen_mm compensation pages")
         require(meta["mode"] in ("hybrid", "centerline") and number(meta["pen_mm"])
-                and 0.1 <= meta["pen_mm"] <= 2 and meta["compensation"] in ("off", "light", "full")
+                and 0.1 <= meta["pen_mm"] <= 2
+                and meta["compensation"] in ("off", "light", "full", "pressure")
                 and isinstance(meta["pages"], list) and len(meta["pages"]) == len(pages),
                 "Panache 导出参数或页数有误")
 
@@ -119,13 +120,23 @@ def validate(data):
             min_y = math.inf
             max_y = -math.inf
             for stroke in part:
-                fields(stroke, "pts closed")
+                if isinstance(stroke, dict) and "widths" in stroke:
+                    fields(stroke, "pts closed widths")
+                else:
+                    fields(stroke, "pts closed")
                 pts = stroke["pts"]
                 require(stroke["closed"] is False and isinstance(pts, list) and len(pts) >= 2
                         and all(isinstance(p, list) and len(p) == 2 and all(map(number, p))
                                 and 0 <= p[0] <= w and 0 <= p[1] <= h for p in pts)
                         and all(a != b for a, b in zip(pts, pts[1:])),
                         f"第 {n} 页笔路无效或坐标越界")
+                if "widths" in stroke:
+                    require(not meta or meta["compensation"] == "pressure",
+                            f"第 {n} 页仅笔压模式允许包含 widths")
+                    ws = stroke["widths"]
+                    require(isinstance(ws, list) and len(ws) == len(pts)
+                            and all(number(v) and 0 < v <= 20 for v in ws),
+                            f"第 {n} 页 widths 无效或与 pts 长度不匹配")
                 for _, y in pts:
                     min_y = min(min_y, y)
                     max_y = max(max_y, y)
@@ -152,7 +163,7 @@ def validate(data):
                     and row["strokes"] == len(strokes) >= row["native_strokes"] + row["extra_strokes"]
                     and number(row["pen_down_mm"]) and math.isclose(row["pen_down_mm"], length)
                     and (meta["mode"] == "hybrid" or not row["native_strokes"])
-                    and (meta["compensation"] != "off" or not row["extra_strokes"]),
+                    and (meta["compensation"] not in ("off", "pressure") or not row["extra_strokes"]),
                     f"第 {n} 页导出统计与笔路不符")
             if "stroke_kinds" in row:
                 kinds = row["stroke_kinds"]
@@ -182,8 +193,14 @@ def check_geometry(project, pages):
         strokes = collect_strokes(page.objects)
         expected = [s for o in sheet["objects"] for s in o["strokes"]]
         require(len(strokes) == len(expected) and all(
-            not s.closed and s.points == list(map(tuple, raw["pts"])) for s, raw in zip(strokes, expected)
+            not s.closed and s.points == list(map(tuple, raw["pts"]))
+            for s, raw in zip(strokes, expected)
         ), f"第 {n} 页加载后笔画或坐标改变")
+        if strokes and hasattr(strokes[0], "widths"):
+            require(all(
+                list(s.widths or ()) == (raw["widths"] if "widths" in raw else [])
+                for s, raw in zip(strokes, expected)
+            ), f"第 {n} 页加载后笔宽改变")
 
 
 def roundtrip(path):
@@ -229,6 +246,15 @@ def replay(doc, index):
             and math.isclose(job.draw_length, played.draw_length, rel_tol=0.00005, abs_tol=0.05)
             and all(0 <= x <= w + 0.0005 and 0 <= y <= h + 0.0005
                     for s in played.strokes for x, y in s.points), f"第 {index + 1} 页默认回放不符")
+    # 若工程含逐点笔宽且 WriterStudio 支持动态笔压，额外验证一次步进 Z 轴笔压回放。
+    if any(getattr(s, "widths", None) for s in expected) and "pressure_enabled" in GCodeConfig.__dataclass_fields__:
+        p_cfg = GCodeConfig(pressure_enabled=True, pressure_depth_mm=0.6)
+        p_job = generate_from_document(doc, p_cfg, page_index=index)
+        p_played = parse_gcode(p_job.lines)
+        require(0 < p_job.stroke_count == p_played.stroke_count <= len(expected)
+                and math.isclose(p_job.draw_length, p_played.draw_length, rel_tol=0.00005, abs_tol=0.05)
+                and all(0 <= x <= w + 0.0005 and 0 <= y <= h + 0.0005
+                        for s in p_played.strokes for x, y in s.points), f"第 {index + 1} 页笔压回放不符")
     return job
 
 

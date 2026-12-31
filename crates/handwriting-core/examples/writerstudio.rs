@@ -11,7 +11,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let [source, width, output, options @ ..] = args.as_slice() else {
         return Err(
-            "usage: writerstudio INK.png PAPER_WIDTH_MM OUTPUT.wsproj [PEN_MM off|light|full]"
+            "usage: writerstudio INK.png PAPER_WIDTH_MM OUTPUT.wsproj [PEN_MM off|light|full|pressure]"
                 .into(),
         );
     };
@@ -21,7 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             diameter_mm: diameter.to_str().ok_or("invalid pen width")?.parse()?,
             compensation: serde_json::from_value(serde_json::Value::from(mode.to_str()))?,
         },
-        _ => return Err("expected PEN_MM off|light|full".into()),
+        _ => return Err("expected PEN_MM off|light|full|pressure".into()),
     };
     let path = PathBuf::from(output);
     if path.extension().is_none_or(|ext| ext != "wsproj") {

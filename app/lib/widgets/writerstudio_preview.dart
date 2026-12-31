@@ -561,6 +561,30 @@ class _PlotPainter extends CustomPainter {
           path.draw(canvas, pen..color = kind.color);
         }
       }
+    } else if (page.strokeWidths.any((w) => w != null)) {
+      // 笔压模式下按逐点笔宽呈现真实粗细变化；无笔宽的原生线条保持标称笔宽。
+      pen.color = const Color(0xff162f45);
+      final minW = penMm * 0.35;
+      for (var i = 0; i < page.strokes.length; i++) {
+        final line = page.strokes[i];
+        final ws = i < page.strokeWidths.length ? page.strokeWidths[i] : null;
+        if (ws == null || ws.length * 2 != line.length) {
+          final p = Path()..moveTo(line[0], line[1]);
+          for (var j = 2; j < line.length; j += 2) {
+            p.lineTo(line[j], line[j + 1]);
+          }
+          canvas.drawPath(p, pen..strokeWidth = penMm);
+        } else {
+          for (var j = 0; j + 1 < ws.length; j++) {
+            final segW = math.max(minW, 0.5 * (ws[j] + ws[j + 1]));
+            canvas.drawLine(
+              Offset(line[j * 2], line[j * 2 + 1]),
+              Offset(line[(j + 1) * 2], line[(j + 1) * 2 + 1]),
+              pen..strokeWidth = segW,
+            );
+          }
+        }
+      }
     } else {
       paths.ink.draw(canvas, pen..color = const Color(0xff162f45));
     }

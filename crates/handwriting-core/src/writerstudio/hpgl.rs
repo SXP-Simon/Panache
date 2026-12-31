@@ -349,6 +349,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color,
+            widths: None,
         };
         Project {
             width_mm: 100.0,
@@ -395,6 +396,7 @@ mod tests {
                 pressure: Vec::new(),
                 is_dot_dab: false,
                 color: [i * 20, 10, 30],
+                widths: None,
             })
             .collect();
         let proj = Project {
@@ -442,6 +444,7 @@ mod tests {
                 pressure: Vec::new(),
                 is_dot_dab: false,
                 color: [0, 0, 0],
+                widths: None,
             }],
             blocks: Vec::new(),
             page_meta: None,
@@ -509,6 +512,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color,
+            widths: None,
         };
         let proj = Project {
             width_mm: 100.0,
@@ -558,6 +562,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         let proj = Project {
             width_mm: 100.0,

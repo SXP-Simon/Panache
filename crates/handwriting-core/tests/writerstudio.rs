@@ -207,6 +207,84 @@ fn scattered_strokes_are_written_in_neighbourhoods_without_reversing_or_joining(
 }
 
 #[test]
+fn pressure_mode_exports_per_point_widths_without_extra_strokes_or_crossing_bulges() {
+    use handwriting_core::writerstudio::{Compensation::*, Pen, trace_with_pen};
+    let ink = RgbaImage::from_fn(240, 140, |x, y| {
+        // 上方一条宽横笔（宽 10 px ≈ 1.0 mm），下方一条细横笔（宽 3 px ≈ 0.3 mm）
+        let thick = (20..180).contains(&x) && (20..30).contains(&y);
+        let thin = (20..180).contains(&x) && (60..63).contains(&y);
+        // 右侧一个十字交叉（各宽 5 px ≈ 0.5 mm），校验防鼓包抑制
+        let cross_h = (195..225).contains(&x) && (95..100).contains(&y);
+        let cross_v = (208..213).contains(&x) && (80..115).contains(&y);
+        if thick || thin || cross_h || cross_v {
+            PEN
+        } else {
+            Rgba([0; 4])
+        }
+    });
+
+    // 关闭与传统补线模式绝不输出 widths 字段，保持向后兼容
+    for legacy in [Off, Light, Full] {
+        let (_, paths) = with_pen(&ink, 0.35, legacy);
+        for s in paths.as_array().unwrap() {
+            assert!(s.get("widths").is_none());
+        }
+    }
+
+    // pressure 模式不增加额外补线，且按真实粗细导出等长逐点 widths
+    let project = trace_with_pen(
+        &ink,
+        24.0,
+        Pen {
+            diameter_mm: 0.35,
+            compensation: Pressure,
+        },
+        &Cancellation::default(),
+    )
+    .unwrap();
+    assert_eq!(project.extra_strokes(), 0);
+    let mut bytes = Vec::new();
+    project.write(&mut bytes).unwrap();
+    let data: Value = serde_json::from_slice(&bytes).unwrap();
+    let strokes = data["doc"]["objects"][0]["strokes"].as_array().unwrap();
+    assert!(!strokes.is_empty());
+
+    let mut thick_ws = Vec::new();
+    let mut thin_ws = Vec::new();
+    let mut cross_ws = Vec::new();
+    for s in strokes {
+        let pts = s["pts"].as_array().unwrap();
+        let ws = s["widths"].as_array().expect("centerline must have widths");
+        assert_eq!(ws.len(), pts.len());
+        let avg_y = pts.iter().map(|p| p[1].as_f64().unwrap()).sum::<f64>() / pts.len() as f64;
+        for w in ws {
+            let v = w.as_f64().unwrap();
+            assert!(
+                v.is_finite() && (0.05..=10.0).contains(&v),
+                "width out of range: {v}"
+            );
+            assert_eq!(v, (v * 10000.).round() / 10000.);
+        }
+        // Y 轴向上：height=14.0 mm
+        if avg_y > 10.5 {
+            thick_ws.extend(ws.iter().map(|w| w.as_f64().unwrap()));
+        } else if avg_y > 7.0 {
+            thin_ws.extend(ws.iter().map(|w| w.as_f64().unwrap()));
+        } else {
+            cross_ws.extend(ws.iter().map(|w| w.as_f64().unwrap()));
+        }
+    }
+    let mean = |xs: &[f64]| xs.iter().sum::<f64>() / xs.len() as f64;
+    let m_thick = mean(&thick_ws);
+    let m_thin = mean(&thin_ws);
+    assert!(m_thick > m_thin * 2.0, "thick={m_thick} vs thin={m_thin}");
+    assert!(
+        cross_ws.iter().all(|&w| w < 1.2),
+        "crossing bulge not suppressed: {cross_ws:?}"
+    );
+}
+
+#[test]
 fn tilted_bars_and_rising_flicks_follow_human_direction_while_pie_stays_down_left() {
     use handwriting_core::writerstudio::Compensation::Full;
     // Draw a thick segment with linearly varying radius from p0 to p1.
