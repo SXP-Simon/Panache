@@ -8,7 +8,7 @@ Panache exports static pen paths. You can open a whole project in [WriterStudio]
 
 1. Check line breaks and margins in the regular preview. Select **Pen plotter** beside PDF and ZIP on desktop, or open the export menu on a phone. If the option is missing on the web, check that the server supports plotter export.
 2. Enter the full sheet width, including margins, in millimetres. Panache scales the height to match the canvas. The A4 and A5 buttons set the width only. For landscape paper, enter the width of the long edge.
-3. Draw a line on scrap paper and enter its measured width. Start with **Hybrid** and **Width compensation → Off**. Hybrid keeps original lines for tables, fraction bars and wires, and traces the centre of the ink for text. Try **Light** if heavy strokes look too thin.
+3. Draw a line on scrap paper and enter its measured width. Start with **Hybrid** and **Width compensation → Off**. Hybrid keeps original lines for tables, fraction bars and wires, and traces the centre of the ink for text. Try **Light** if heavy strokes look too thin, or **Pressure** to export per-point widths (`widths`, mm) without extra passes for WriterStudio's dynamic Z-axis pressure control.
 4. Select **One** or **All** and choose **Update preview**. Zoom in on punctuation, intersections and narrow loops. **Pen lifts** shows travel in orange. **Path types** distinguishes original strokes, estimated centrelines and extra passes. These colours and the paper guides stay out of the pen paths.
 
 ## Choose a file

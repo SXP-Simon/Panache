@@ -553,4 +553,101 @@ void main() {
     expect(() => page.toGcode(penMm: 0.35, mergeGapMm: 1.5), throwsArgumentError);
     expect(() => page.toHpgl(penMm: 0.35, mergeGapMm: -0.1), throwsArgumentError);
   });
+
+  test('decodes optional per-point widths only in pressure mode', () async {
+    const pressureReq = (
+      widthMm: 210.0,
+      penMm: 0.35,
+      mode: 'hybrid',
+      compensation: 'pressure',
+      page: 1,
+    );
+    final valid = projectBytes(
+      pressureReq,
+      change: (p) {
+        p['doc']['objects'][0]['strokes'][0]['widths'] = [0.22, 0.85];
+      },
+    );
+    final page = (await WriterStudioProject.read(
+      valid,
+      pressureReq,
+    )).pages.single;
+    expect(page.strokeWidths[0], [0.22, 0.85]);
+    expect(page.strokeWidths[1], isNull);
+
+    // 非 pressure 模式不得携带 widths，pressure 模式不得有 extra_strokes。
+    await expectLater(
+      WriterStudioProject.read(
+        projectBytes(
+          testPlot,
+          change: (p) {
+            p['doc']['objects'][0]['strokes'][0]['widths'] = [0.22, 0.85];
+          },
+        ),
+        testPlot,
+      ),
+      throwsFormatException,
+    );
+    // 无 metadata 时仍须按 request.compensation 拒绝非 pressure 模式携带 widths。
+    await expectLater(
+      WriterStudioProject.read(
+        projectBytes(
+          testPlot,
+          change: (p) {
+            p.remove('metadata');
+            p['doc']['objects'][0]['strokes'][0]['widths'] = [0.22, 0.85];
+          },
+        ),
+        testPlot,
+      ),
+      throwsFormatException,
+    );
+    // pressure 模式下非中心线笔画（'N'）不得携带 widths。
+    await expectLater(
+      WriterStudioProject.read(
+        projectBytes(
+          pressureReq,
+          change: (p) {
+            p['doc']['objects'][0]['strokes'][1]['widths'] = [0.35, 0.35];
+            p['metadata']['panache']['pages'][0]['stroke_kinds'] = 'CN';
+          },
+        ),
+        pressureReq,
+      ),
+      throwsFormatException,
+    );
+    await expectLater(
+      WriterStudioProject.read(
+        projectBytes(
+          pressureReq,
+          change: (p) {
+            p['metadata']['panache']['pages'][0]['extra_strokes'] = 1;
+          },
+        ),
+        pressureReq,
+      ),
+      throwsFormatException,
+    );
+    for (final badW in <Object?>[
+      [0.3],
+      [0.3, 0.0],
+      [0.3, -0.1],
+      [0.3, 21.0],
+      [0.3, 'wide'],
+      '0.3',
+    ]) {
+      await expectLater(
+        WriterStudioProject.read(
+          projectBytes(
+            pressureReq,
+            change: (p) {
+              p['doc']['objects'][0]['strokes'][0]['widths'] = badW;
+            },
+          ),
+          pressureReq,
+        ),
+        throwsFormatException,
+      );
+    }
+  });
 }

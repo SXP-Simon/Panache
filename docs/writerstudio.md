@@ -121,7 +121,7 @@ PYTHONPATH=/path/to/WriterStudio python3 -B scripts/check-writerstudio.py \
 {"width_mm":148,"pen_mm":0.35,"compensation":"light","mode":"hybrid","page":2}
 ```
 
-`width_mm` 必填，`pen_mm` 默认 0.35，支持 0.1–2 mm。`compensation` 可用 `off`（默认）、`light` 或 `full`。配置中不能附带串口或设备参数。
+`width_mm` 必填，`pen_mm` 默认 0.35，支持 0.1–2 mm。`compensation` 可用 `off`（默认）、`light`、`full` 或 `pressure`（笔压）。配置中不能附带串口或设备参数。
 
 生成任务失败时先读取错误码，再显示具体消息。客户端无需匹配某种语言的错误文案。
 
@@ -201,6 +201,7 @@ cargo run --locked -p handwriting-core --example writerstudio -- 0.png 148 bold.
 | `off`（默认） | 先试写、较粗的笔、容易洇墨的纸 | 只走原来的线 |
 | `light` | 长竖画和字母主干显得偏细 | 只在持续较长的宽笔画旁少量补写 |
 | `full` | 中英文、数字的粗细差别较明显 | 在原墨迹容得下的地方加宽，最多向两边各补一条线 |
+| `pressure` | 配合支持步进 Z 轴动态笔压的 WriterStudio 机器 | 不额外补线，沿法线测量中心线逐点墨迹宽度并写入可选 `widths`（毫米）；原生线条不写入 `widths` |
 
 沿每条线向左右探测墨迹边界，侧向量出的宽度扣除半个笔尖后才有补写空间。补线与原线部分重叠，偏移最多为笔宽的 72%。轻补和充分补偿分别跳过短于 3.5 和 2.35 倍笔宽的零碎片段。窄线、孤立标点可能完全没有补笔。中英文和数字沿用 Panache 的字迹设置，补偿依据最终的局部宽度。
 

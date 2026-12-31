@@ -72,6 +72,10 @@ struct Stroke {
     is_dot_dab: bool,
     pts: Vec<[f64; 2]>,
     closed: bool,
+    /// 可选的逐点笔宽（毫米），仅在 `Compensation::Pressure` 模式下输出，
+    /// 供 WriterStudio 开启步进 Z 轴「动态笔压」时按粗细联动下压。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    widths: Option<Vec<f64>>,
 }
 
 pub struct Project {
@@ -186,6 +190,27 @@ impl Project {
                     pts.dedup();
                     stroke.pts = pts;
                     stroke.pressure = vec![228; stroke.pts.len()];
+                    if let Some(ws) = &mut stroke.widths {
+                        // 使用中位数作为展开后微椭圆的统一笔宽，确保与原始笔画方向无关。
+                        let mut valid: Vec<f64> = ws
+                            .iter()
+                            .copied()
+                            .filter(|v| v.is_finite() && *v > 0.0)
+                            .collect();
+                        let w = if valid.is_empty() {
+                            round_mm(pen_mm.clamp(0.05, 10.0))
+                        } else {
+                            valid.sort_by(f64::total_cmp);
+                            let mid = valid.len() / 2;
+                            let med = if valid.len() % 2 == 1 {
+                                valid[mid]
+                            } else {
+                                0.5 * (valid[mid - 1] + valid[mid])
+                            };
+                            round_mm(med.clamp(0.05, 10.0))
+                        };
+                        *ws = vec![w; stroke.pts.len()];
+                    }
                     stroke.is_dot_dab = true;
                 }
             }
@@ -511,6 +536,7 @@ fn trace_page(
             pressure: Vec::new(),
             is_dot_dab: false,
             color,
+            widths: None,
         });
     }
     for (idx, dot) in native.dots.into_iter().enumerate() {
@@ -817,6 +843,7 @@ impl Grid {
                 pressure: Vec::new(),
                 is_dot_dab: false,
                 color,
+                widths: None,
             });
             Ok(())
         };
@@ -2361,6 +2388,7 @@ impl Project {
                     pressure: Vec::new(),
                     is_dot_dab: false,
                     color,
+                    widths: None,
                 });
                 mid.push(Stroke {
                     pts: second,
@@ -2369,6 +2397,7 @@ impl Project {
                     pressure: Vec::new(),
                     is_dot_dab: false,
                     color,
+                    widths: None,
                 });
             };
 
@@ -2530,6 +2559,7 @@ impl Project {
                         pressure: Vec::new(),
                         is_dot_dab: false,
                         color: s.color,
+                        widths: None,
                     });
                     total_points += 2;
                     continue;
@@ -2652,6 +2682,7 @@ impl Project {
                         pressure: Vec::new(),
                         is_dot_dab: false,
                         color: s.color,
+                        widths: None,
                     });
                     out.push(Stroke {
                         pts: left_stem,
@@ -2660,6 +2691,7 @@ impl Project {
                         pressure: Vec::new(),
                         is_dot_dab: false,
                         color: s.color,
+                        widths: None,
                     });
                     total_points += 1;
                     continue;
@@ -2708,6 +2740,7 @@ impl Project {
                         pressure: Vec::new(),
                         is_dot_dab: false,
                         color: s.color,
+                        widths: None,
                     });
                     out.push(Stroke {
                         pts: bottom_seal,
@@ -2716,6 +2749,7 @@ impl Project {
                         pressure: Vec::new(),
                         is_dot_dab: false,
                         color: s.color,
+                        widths: None,
                     });
                     total_points += 1;
                     continue;
@@ -3273,6 +3307,7 @@ mod contrast_tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         // Positive: collinear LTR halves (`dot_tt == 1.0 >= 0.94`) with lateral offset
         // `2.0 * scale` (`0.296 mm`, between old 1.6x and new 2.2x) across a vertical witness.
@@ -3424,6 +3459,7 @@ mod contrast_tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         let mk = |pts: Vec<[f64; 2]>| mk_kind(pts, Kind::Centerline);
         let upper = vec![[6.0, 9.0], [5.5, 8.2], [5.0, 7.4]];
@@ -3547,5 +3583,32 @@ mod contrast_tests {
             "heavy-entry rising 提 must keep bottom-left -> top-right in Y-up: {:?}",
             ti_stroke.pts
         );
+    }
+
+    #[test]
+    fn expand_dot_dabs_preserves_widths_length() {
+        for sample_widths in [vec![0.30, 0.54], vec![0.54, 0.30]] {
+            let mut project = Project {
+                width_mm: 24.0,
+                height_mm: 14.0,
+                strokes: vec![Stroke {
+                    kind: Kind::Centerline,
+                    pressure: Vec::new(),
+                    color: [0, 0, 0],
+                    is_dot_dab: false,
+                    pts: vec![[5.0, 5.0], [5.05, 5.05]],
+                    closed: false,
+                    widths: Some(sample_widths),
+                }],
+                blocks: Vec::new(),
+                page_meta: None,
+            };
+            project.expand_dot_dabs(0.35, 0.1).unwrap();
+            let s = &project.strokes[0];
+            assert!(s.is_dot_dab && s.pts.len() >= 6);
+            let ws = s.widths.as_ref().expect("widths must stay present");
+            assert_eq!(ws.len(), s.pts.len());
+            assert!(ws.iter().all(|&w| (w - 0.42).abs() < 1e-9));
+        }
     }
 }

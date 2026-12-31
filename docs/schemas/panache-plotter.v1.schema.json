@@ -61,7 +61,8 @@
       "enum": [
         "off",
         "light",
-        "full"
+        "full",
+        "pressure"
       ]
     },
     "pages": {

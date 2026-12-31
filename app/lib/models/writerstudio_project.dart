@@ -437,6 +437,7 @@ class WriterStudioProject {
           : null;
       final guide = size.containsKey('guide') ? _guide(size['guide']) : null;
       final strokes = <Float64List>[];
+      final strokeWidths = <Float64List?>[];
       final objectCounts = <int>[];
       var n = 0;
       var down = 0.0;
@@ -470,7 +471,7 @@ class WriterStudioProject {
         objectCounts.add(objectStrokes.length);
         for (final stroke in objectStrokes) {
           final line = _object(stroke);
-          _allow(line, const {'pts', 'closed'});
+          _allow(line, const {'pts', 'closed', 'widths'});
           final raw = _list(line['pts']);
           n += raw.length;
           if (line['closed'] != false ||
@@ -480,6 +481,18 @@ class WriterStudioProject {
               strokes.length >= 25000 ||
               strokes.length >= strokesLeft) {
             _invalid();
+          }
+          Float64List? widths;
+          if (line.containsKey('widths')) {
+            if (request.compensation != 'pressure') {
+              _invalid();
+            }
+            final rawW = _list(line['widths']);
+            if (rawW.length != raw.length) _invalid();
+            widths = Float64List(rawW.length);
+            for (var j = 0; j < rawW.length; j++) {
+              widths[j] = _number(rawW[j], 1e-4, 20);
+            }
           }
           final xy = Float64List(2 * raw.length);
           for (var j = 0; j < raw.length; j++) {
@@ -508,6 +521,7 @@ class WriterStudioProject {
             lastY = y;
           }
           strokes.add(xy);
+          strokeWidths.add(widths);
         }
       }
       if (strokes.isEmpty || down <= 0) _invalid();
@@ -525,7 +539,10 @@ class WriterStudioProject {
         if ((declared - down).abs() > .001 ||
             entry['page'] != number ||
             entry['strokes'] != strokes.length ||
-            native + extra > strokes.length) {
+            native + extra > strokes.length ||
+            ((request.compensation == 'off' ||
+                    request.compensation == 'pressure') &&
+                extra != 0)) {
           _invalid();
         }
         if (entry.containsKey('stroke_kinds')) {
@@ -535,6 +552,12 @@ class WriterStudioProject {
             native,
             extra,
           );
+          for (var k = 0; k < kinds.length; k++) {
+            if (kinds[k] != WriterStudioStrokeKind.centerline &&
+                strokeWidths[k] != null) {
+              _invalid();
+            }
+          }
         }
       }
       pages.add(
@@ -543,6 +566,7 @@ class WriterStudioProject {
           widthMm: width,
           heightMm: height,
           strokes: strokes,
+          strokeWidths: strokeWidths,
           objectStrokeCounts: List.unmodifiable(objectCounts),
           penDownMm: down,
           penUpMm: up,
@@ -583,6 +607,7 @@ class WriterStudioPage {
     required this.widthMm,
     required this.heightMm,
     required this.strokes,
+    this.strokeWidths = const [],
     required this.objectStrokeCounts,
     required this.penDownMm,
     required this.penUpMm,
@@ -598,6 +623,10 @@ class WriterStudioPage {
 
   /// One flat [x, y, ...] array per pen-down path in display coordinates (mm).
   final List<Float64List> strokes;
+
+  /// Optional per-point ink width (mm) aligned with [strokes], emitted only in
+  /// `pressure` mode for WriterStudio's dynamic Z-axis pressure control.
+  final List<Float64List?> strokeWidths;
   final List<int> objectStrokeCounts;
   final double penDownMm, penUpMm;
   final int? nativeStrokes, extraStrokes;

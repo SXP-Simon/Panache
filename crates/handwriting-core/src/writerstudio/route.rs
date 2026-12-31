@@ -17093,6 +17093,7 @@ mod tests {
                 pressure: Vec::new(),
                 is_dot_dab: false,
                 color: [0, 0, 0],
+                widths: None,
             })
             .into(),
             blocks: vec![],
@@ -17119,6 +17120,7 @@ mod tests {
                 pressure: Vec::new(),
                 is_dot_dab: false,
                 color: [0, 0, 0],
+                widths: None,
             });
         let sets = groups(&strokes, &Cancellation::default()).unwrap();
         assert_eq!(sets, vec![vec![0, 2, 3], vec![1], vec![4]]);
@@ -17141,6 +17143,7 @@ mod tests {
                 pressure: Vec::new(),
                 is_dot_dab: false,
                 color: [0, 0, 0],
+                widths: None,
             });
             strokes.push(Stroke {
                 pts: vec![[10., y], [15., y]],
@@ -17149,6 +17152,7 @@ mod tests {
                 pressure: Vec::new(),
                 is_dot_dab: false,
                 color: [0, 0, 0],
+                widths: None,
             });
         }
         let mut page = Project {
@@ -17208,6 +17212,7 @@ mod tests {
                     pressure: Vec::new(),
                     is_dot_dab: false,
                     color: [0, 0, 0],
+                    widths: None,
                 });
             }
         }
@@ -17254,6 +17259,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         let horizontal = Stroke {
             pts: vec![[15.0, height_mm - 14.5], [25.0, height_mm - 14.5]],
@@ -17262,6 +17268,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         let mut page = Project {
             width_mm: 50.0,
@@ -17293,6 +17300,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         let strokes = vec![
             mk(13.5, 10.2, 16.7, 10.2), // R1
@@ -17331,6 +17339,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         let strokes = vec![
             mk(10.0, 17.8, 18.0, 17.8), // base
@@ -17379,6 +17388,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         let strokes = vec![
             mk(60.0, 20.0, 62.0, 22.0), // right glyph
@@ -17407,6 +17417,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         // Variant A: separated 3-stroke `辶` (dot, zhe, flat sweep) around `元`-like core.
         let strokes_sep = vec![
@@ -17481,6 +17492,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         // Feed inner core before outer `广` frame (dot + top bar + left stem) so scan order fails.
         let strokes = vec![
@@ -17528,6 +17540,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| {
             let mut page = Project {
@@ -17708,6 +17721,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         let ju_extra = run(vec![
             mk(vec![[12.8, 14.0], [17.8, 14.0]]),       // I inner bar
@@ -17738,6 +17752,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         // `运`/`达`-like in top-to-bottom raster scan order: straight tall zhe + wide inner top bar + bottom sweep.
         let wide_yun = vec![
@@ -17802,6 +17817,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         // `小`-like: left dot first in input, center vertical+hook, right dot (<= 0.40 mm gaps).
         let xiao = vec![
@@ -17912,6 +17928,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         // Form A: 3-stroke outer box grouped into one BatchBox (consecutive touching corners)
         // on a single-character page where original travel is shorter than canonical order.
@@ -17994,6 +18011,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         // `凵` (`画`-like): wide top bar + inner `田` before `└` cradle + right stem.
         let hua = vec![
@@ -18102,6 +18120,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         // Feed a `囗`-like box in a tighter travel order (seal before inner core).
         // Because all strokes are `Kind::Native`, `canonical_cells` must stay 0 so
@@ -18139,6 +18158,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
 
         // 1. `走`-like (`先外后内`): inner strokes fed first must move after `走` + sweep.
@@ -18257,6 +18277,7 @@ mod tests {
             color: [0, 0, 0],
             pressure: vec![],
             is_dot_dab: false,
+            widths: None,
         };
         let li_grouped = vec![
             mk(vec![[14.2, 10.0], [13.5, 14.0], [10.0, 18.0]]), // pie first
@@ -18399,6 +18420,7 @@ mod tests {
             color: [0, 0, 0],
             pressure: vec![],
             is_dot_dab: false,
+            widths: None,
         };
         // Raw order [R1, R2, L1, L2] travels 0.50 + 0.40 + 0.50 = 1.40 mm;
         // Rule 1 left-first [L2, L1, R1, R2] travels 7.50 + 3.20 + 0.50 = 11.20 mm
@@ -18462,6 +18484,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         let strokes = vec![
             // Left `日` (x = 10.0..13.6, y = 11.2..16.8)
@@ -18503,6 +18526,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         // Endpoints 0.19 mm apart in the same 0.21 mm cell must merge;
         // stroke 2 sits in an adjacent cell 0.28 mm from stroke 0 (> 0.205 mm) and must stay separate;
@@ -18529,6 +18553,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         // Split single glyph (~8.0 mm tall, max stroke height ~3.6 mm -> unit_h=3.6, row_cap=6.84 < 8.0,
         // overlap_row_cap=8.82 >= 8.0) keeps top and bottom in the same row so left radical finishes first.
@@ -18637,6 +18662,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         // `喝`-like: left `口` (x=10..12.8) has left vertical sliver (10.0..10.4) separated slightly from
         // `口` top/bottom (10.9..12.8); right `曷` has an overhanging diagonal `撇` (15.0,13.0 -> 11.2,15.5)
@@ -18742,6 +18768,7 @@ mod tests {
             is_dot_dab: false,
             pts: pts.into_iter().map(|[x, y]| [x, h - y]).collect(),
             closed: false,
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| -> Vec<Stroke> {
             let mut p = Project {
@@ -18933,6 +18960,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         let mk = |pts: Vec<[f64; 2]>| mk_k(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| -> Vec<Stroke> {
@@ -19065,6 +19093,7 @@ mod tests {
             is_dot_dab: false,
             pts: pts.into_iter().map(|[x, y]| [x, height_mm - y]).collect(),
             closed: false,
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| -> Vec<Stroke> {
             let mut proj = Project {
@@ -19185,6 +19214,7 @@ mod tests {
                 is_dot_dab: false,
                 pts: vec![[11.4, height_mm - 12.8], [11.4, height_mm - 17.8]],
                 closed: false,
+                widths: None,
             },
             mk(vec![[13.4, 11.2], [18.0, 11.2], [17.8, 17.8], [15.5, 17.0]]),
             mk(vec![[14.2, 13.6], [16.8, 13.6]]),
@@ -19265,6 +19295,7 @@ mod tests {
             is_dot_dab: false,
             pts: pts.into_iter().map(|[x, y]| [x, h_mm - y]).collect(),
             closed: false,
+            widths: None,
         };
         let mk_extra = |pts: Vec<[f64; 2]>| Stroke {
             kind: Kind::Extra,
@@ -19273,6 +19304,7 @@ mod tests {
             is_dot_dab: false,
             pts: pts.into_iter().map(|[x, y]| [x, h_mm - y]).collect(),
             closed: false,
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| -> Vec<Stroke> {
             let n = strokes.len();
@@ -19513,6 +19545,7 @@ mod tests {
             is_dot_dab: false,
             pts: pts.into_iter().map(|[x, y]| [x, h_mm - y]).collect(),
             closed: false,
+            widths: None,
         };
         // Raw order [bar_hook, crown, drop, inner_bar, inner_stem] travels ~13.64 mm
         // vs canonical [crown, drop, bar_hook, inner_bar, inner_stem] ~15.36 mm.
@@ -19540,6 +19573,7 @@ mod tests {
             is_dot_dab: false,
             pts: pts.into_iter().map(|[x, y]| [x, h_mm - y]).collect(),
             closed: false,
+            widths: None,
         };
         let mk_extra = |pts: Vec<[f64; 2]>| Stroke {
             kind: Kind::Extra,
@@ -19548,6 +19582,7 @@ mod tests {
             is_dot_dab: false,
             pts: pts.into_iter().map(|[x, y]| [x, h_mm - y]).collect(),
             closed: false,
+            widths: None,
         };
         let mk_native = |pts: Vec<[f64; 2]>| Stroke {
             kind: Kind::Native,
@@ -19556,6 +19591,7 @@ mod tests {
             is_dot_dab: false,
             pts: pts.into_iter().map(|[x, y]| [x, h_mm - y]).collect(),
             closed: false,
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| -> Vec<Stroke> {
             let n = strokes.len();
@@ -19775,6 +19811,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| -> Vec<Stroke> {
             let mut page = Project {
@@ -20053,6 +20090,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| -> Vec<Stroke> {
             let mut page = Project {
@@ -20208,6 +20246,7 @@ mod tests {
             pressure: Vec::new(),
             is_dot_dab: false,
             color: [0, 0, 0],
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| -> Vec<Stroke> {
             let mut page = Project {
@@ -20471,6 +20510,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let left_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
         let right_x = |s: &Stroke| s.pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
@@ -20537,6 +20577,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| {
             let mut p = Project {
@@ -20708,6 +20749,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| {
             let mut p = Project {
@@ -20807,6 +20849,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| {
             let mut p = Project {
@@ -20935,6 +20978,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| {
             let mut p = Project {
@@ -21084,6 +21128,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| {
             let mut p = Project {
@@ -21255,6 +21300,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| {
             let mut p = Project {
@@ -21405,6 +21451,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| {
             let mut p = Project {
@@ -21652,6 +21699,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| {
             let mut p = Project {
@@ -21876,6 +21924,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| {
             let mut p = Project {
@@ -22122,6 +22171,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| {
             let mut p = Project {
@@ -22379,6 +22429,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let run = |strokes: Vec<Stroke>| {
             let mut p = Project {
@@ -22589,6 +22640,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -22890,6 +22942,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -23098,6 +23151,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -23292,6 +23346,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -23464,6 +23519,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -23659,6 +23715,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -23851,6 +23908,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -24048,6 +24106,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -24240,6 +24299,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -24423,6 +24483,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -24669,6 +24730,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -24866,6 +24928,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -25158,6 +25221,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -25384,6 +25448,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -25629,6 +25694,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -25821,6 +25887,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -26053,6 +26120,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -26256,6 +26324,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -26720,6 +26789,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -27053,6 +27123,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -27496,6 +27567,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {
@@ -28075,6 +28147,7 @@ mod tests {
             pressure: Vec::new(),
             color: [0, 0, 0],
             is_dot_dab: false,
+            widths: None,
         };
         let mk = |pts: Vec<Point>| mk_kind(pts, Kind::Centerline);
         let run = |strokes: Vec<Stroke>| {

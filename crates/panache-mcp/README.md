@@ -254,7 +254,7 @@ uv run --script crates/panache-mcp/tests/last_page_provenance.py target/release/
 - 传入 `"calibration":true`（可选 `"calibration_height_mm": 210`，范围 `80–1000`；省略时按草稿底纸宽高比换算）时，跳过正文排版直接生成四分区纯矢量硬件标定样张并支持全部五种 `format` 输出（仅限 `page=1`，不接受 `all_pages=true`）。
 - `mode` 默认 `hybrid`，沿用手绘格线、导线等已有笔路，其余墨迹估算中心线。选择 `centerline` 可全部按墨迹提取中心线。
 - `dot_dab`（默认 `false`，标定样张不可用）：开启后将长度不超过 `clamp(max(0.45 × pen_mm, 1.45 × scale_mm), 0.06, 0.32)` mm 的开放极短点画（如 `i`/`j` 顶圆点、句点、冒号/分号点）替换为 `28°` 倾角、`11 点钟` 逆时针 `405°` 的 7 顶点微椭圆滚珠润墨轨迹，跨全部五类格式生效。
-- `pen_mm` 是实测落纸线宽，默认 0.35 毫米，范围 0.1–2 毫米。`compensation` 可选 `off`（默认）、`light` 或 `full`，只在较宽的中心线笔画旁补线。
+- `pen_mm` 是实测落纸线宽，默认 0.35 毫米，范围 0.1–2 毫米。`compensation` 可选 `off`（默认）、`light`、`full` 或 `pressure`。前两者只在较宽的中心线笔画旁补线；`pressure` 不额外补线，而是沿法线测算中心线逐点墨迹宽度并写入可选的 `widths`（毫米），供 WriterStudio 的动态 Z 轴笔压使用。
 - 回执的 `pages` 是实际页数，`source_pages` 按工程页序列出原稿的 `section` 和 `page`。`requested_mode` 记录所选模式，没有原生笔路时 `mode` 沿用 `estimated_centerlines`。总笔路数 `strokes` 包含原生笔路 `native_strokes` 和补线 `extra_strokes`。`pen_down_mm` 为 WriterStudio 优化前的落笔总长，`air_travel_mm` 为抬笔空程总长。
 
 整稿最多 200 页、60,000 条笔路、800,000 个点和 24 MiB。遇到空白页、超限或取消时不会交付残稿。可改选单页或关闭补偿后重试。导出不改稿、不登记 RSI 交付，也不连接设备。请在 WriterStudio 或上位机逐页核对纸张、原点、行程、标点与抬落笔方向，先抬笔空程检查再在废纸上试写。详见[排版与实物笔宽](../../docs/writerstudio.md)。

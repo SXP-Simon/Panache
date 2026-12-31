@@ -941,6 +941,7 @@ mod tests {
             is_dot_dab: false,
             pts: vec![[x, 10.0], [x + 5.0, 10.0]],
             closed: false,
+            widths: None,
         };
         let black = [0, 0, 0];
         let red = [200, 35, 45];

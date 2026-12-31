@@ -13,6 +13,9 @@ pub enum Compensation {
     Off,
     Light,
     Full,
+    /// 不额外补线，改为沿法线测量中心线逐点墨迹宽度写入可选 `widths`（毫米），
+    /// 供 WriterStudio 的步进 Z 轴动态笔压使用。
+    Pressure,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -125,6 +128,171 @@ fn smooth_pass(span: &mut [Point], diameter: f64) -> Vec<Point> {
 }
 
 impl Project {
+    /// 沿法线测量所有中心线笔画的逐点墨迹宽度（毫米），写入 `widths`。
+    ///
+    /// 原生几何线条（`Kind::Native`：表格线、电路导线、实心接点）保留
+    /// `widths: None`，以便 WriterStudio 按基准 `pen_down_z` 均匀落笔。
+    fn measure_widths(&mut self, ink: &RgbaImage, pen: Pen, cancel: &Cancellation) -> Result<()> {
+        let mask = GrayImage::from_fn(ink.width(), ink.height(), |x, y| {
+            image::Luma([ink[(x, y)][3]])
+        });
+        let peak = mask.iter().copied().max().unwrap_or(0);
+        if peak == 0 {
+            return Ok(());
+        }
+        let threshold = peak.div_ceil(2).max(1);
+        let scale = self.width_mm / ink.width() as f64;
+        // 与 compensate 对齐：微页跳过法向长射线探测，防止异常比例耗尽 CPU。
+        if pen.diameter_mm > scale * 128. {
+            return Ok(());
+        }
+        let height = self.height_mm;
+        const MAX_PROBE_STEPS: usize = 48;
+        let max_reach = (pen.diameter_mm * 4.0).max(scale * 24.0).min(scale * 64.0);
+        let step = (scale * 0.5)
+            .min(pen.diameter_mm / 8.)
+            .max(max_reach / MAX_PROBE_STEPS as f64)
+            .max(1e-4);
+        let thr_f = f64::from(threshold);
+
+        let probe = |[x, y]: Point, [nx, ny]: Point| -> f64 {
+            let cov = |d: f64| {
+                let px = (x + nx * d) / scale - 0.5;
+                let py = (height - y - ny * d) / scale - 0.5;
+                f64::from(sample_coverage(&mask, px, py))
+            };
+            let mut prev = cov(0.0);
+            if prev < thr_f {
+                return 0.0;
+            }
+            for step_idx in 1..=MAX_PROBE_STEPS {
+                let d = step_idx as f64 * step;
+                let cur = cov(d);
+                if cur < thr_f {
+                    let t = (prev - thr_f) / (prev - cur).max(1e-6);
+                    return (d - step) + t * step;
+                }
+                prev = cur;
+            }
+            max_reach
+        };
+
+        for stroke in &mut self.strokes {
+            cancel.check()?;
+            if stroke.kind != super::Kind::Centerline {
+                continue;
+            }
+            let n = stroke.pts.len();
+            if n == 0 {
+                continue;
+            }
+            let mut dl = Vec::with_capacity(n);
+            let mut dr = Vec::with_capacity(n);
+            let mut raw = Vec::with_capacity(n);
+            for i in 0..n {
+                if i % 64 == 0 {
+                    cancel.check()?;
+                }
+                let (tx, ty) = if n == 1 {
+                    (1.0, 0.0)
+                } else if i == 0 {
+                    (
+                        stroke.pts[1][0] - stroke.pts[0][0],
+                        stroke.pts[1][1] - stroke.pts[0][1],
+                    )
+                } else if i + 1 == n {
+                    (
+                        stroke.pts[n - 1][0] - stroke.pts[n - 2][0],
+                        stroke.pts[n - 1][1] - stroke.pts[n - 2][1],
+                    )
+                } else {
+                    (
+                        stroke.pts[i + 1][0] - stroke.pts[i - 1][0],
+                        stroke.pts[i + 1][1] - stroke.pts[i - 1][1],
+                    )
+                };
+                let len = tx.hypot(ty);
+                let (nx, ny) = if len > 1e-9 {
+                    (-ty / len, tx / len)
+                } else {
+                    (0.0, 1.0)
+                };
+                let l = probe(stroke.pts[i], [nx, ny]);
+                let r = probe(stroke.pts[i], [-nx, -ny]);
+                dl.push(l);
+                dr.push(r);
+                raw.push(l + r);
+            }
+
+            // 计算本笔画中位宽度作为交叉口防鼓包基准
+            let mut valid: Vec<f64> = raw
+                .iter()
+                .copied()
+                .filter(|&w| w.is_finite() && w > 1e-3)
+                .collect();
+            let med = if valid.is_empty() {
+                pen.diameter_mm
+            } else {
+                valid.sort_by(f64::total_cmp);
+                valid[valid.len() / 2]
+            }
+            .max(pen.diameter_mm * 0.5);
+
+            // 标记明显穿越交叉笔画的鼓包点，后续用邻近正常点线性插值替换
+            let bad: Vec<bool> = (0..n)
+                .map(|i| {
+                    !raw[i].is_finite()
+                        || raw[i] < 1e-3
+                        || raw[i] > med * 1.55
+                        || dl[i].max(dr[i]) > med * 0.95
+                })
+                .collect();
+            let good_idx: Vec<usize> = (0..n).filter(|&i| !bad[i]).collect();
+            let mut widths = raw.clone();
+            if good_idx.is_empty() {
+                widths.fill(med);
+            } else {
+                for i in 0..n {
+                    if !bad[i] {
+                        continue;
+                    }
+                    let pos = good_idx.partition_point(|&g| g < i);
+                    widths[i] = if pos == 0 {
+                        raw[good_idx[0]]
+                    } else if pos == good_idx.len() {
+                        raw[*good_idx.last().unwrap()]
+                    } else {
+                        let a = good_idx[pos - 1];
+                        let b = good_idx[pos];
+                        let t = (i - a) as f64 / (b - a) as f64;
+                        raw[a] + (raw[b] - raw[a]) * t
+                    };
+                }
+            }
+
+            // 轻度三点平滑，同时保留收尖端头避免磨钝入出锋
+            if n >= 3 {
+                let mut sm = widths.clone();
+                for i in 1..n - 1 {
+                    sm[i] = 0.20 * widths[i - 1] + 0.60 * widths[i] + 0.20 * widths[i + 1];
+                }
+                if raw[0] >= 1e-3 && !bad[0] && raw[0] < sm[1] * 0.88 {
+                    sm[0] = sm[0].min(raw[0]);
+                }
+                if raw[n - 1] >= 1e-3 && !bad[n - 1] && raw[n - 1] < sm[n - 2] * 0.88 {
+                    sm[n - 1] = sm[n - 1].min(raw[n - 1]);
+                }
+                widths = sm;
+            }
+
+            for w in &mut widths {
+                *w = round_mm(w.clamp(0.05, 10.0));
+            }
+            stroke.widths = Some(widths);
+        }
+        Ok(())
+    }
+
     pub(super) fn compensate(
         &mut self,
         ink: &RgbaImage,
@@ -133,6 +301,7 @@ impl Project {
     ) -> Result<()> {
         let (gain, min_run) = match pen.compensation {
             Compensation::Off => return Ok(()),
+            Compensation::Pressure => return self.measure_widths(ink, pen, cancel),
             // A light pass only follows long, sustained downstrokes.
             Compensation::Light => (0.62, 3.5),
             Compensation::Full => (1., 2.35),
@@ -200,6 +369,7 @@ impl Project {
                                 pressure: Vec::new(),
                                 color: stroke.color,
                                 is_dot_dab: false,
+                                widths: None,
                             });
                         }
                         span.clear();

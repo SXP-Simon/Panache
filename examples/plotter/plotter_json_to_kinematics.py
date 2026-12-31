@@ -107,7 +107,7 @@ def validate_document(doc: Any) -> dict[str, Any]:
         _check_range(doc["max_segment_mm"], 0.1, 50.0, "max_segment_mm")
     if "mode" in doc and doc["mode"] not in ("hybrid", "centerline"):
         raise InputError(f"Invalid mode: {doc['mode']!r}")
-    if "compensation" in doc and doc["compensation"] not in ("off", "light", "full"):
+    if "compensation" in doc and doc["compensation"] not in ("off", "light", "full", "pressure"):
         raise InputError(f"Invalid compensation: {doc['compensation']!r}")
     pages = doc["pages"]
     if not isinstance(pages, list) or not (1 <= len(pages) <= 200):

@@ -89,6 +89,7 @@ fn push_stroke(strokes: &mut Vec<Stroke>, raw: &[[f64; 2]]) {
         is_dot_dab: false,
         pts,
         closed: false,
+        widths: None,
     });
 }
 

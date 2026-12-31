@@ -284,14 +284,14 @@ void main() {
     await _tap(t, 'plot-paper-A5');
     await _tap(t, 'plot-range-true');
     await _tap(t, 'plot-mode-centerline');
-    await _tap(t, 'plot-compensation-light');
+    await _tap(t, 'plot-compensation-pressure');
     expect(_key('plot-save'), findsNothing);
     await _tap(t, 'plot-refresh');
     expect(w.requests.last, (
       widthMm: 148.0,
       penMm: .5,
       mode: 'centerline',
-      compensation: 'light',
+      compensation: 'pressure',
       page: null,
     ));
     expect(find.text('1 / 2'), findsOneWidget);
