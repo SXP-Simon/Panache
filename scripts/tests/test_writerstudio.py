@@ -228,6 +228,16 @@ class OfflineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "统计"):
             checker.check(self.single)
 
+        # 非中心线笔画（'N'）不得携带 widths。
+        bad_native = sample(True)
+        bad_native["metadata"]["panache"]["compensation"] = "pressure"
+        bad_native["metadata"]["panache"]["pages"][0]["native_strokes"] = 1
+        bad_native["metadata"]["panache"]["pages"][0]["stroke_kinds"] = "N"
+        bad_native["doc"]["objects"][0]["strokes"][0]["widths"] = [0.25, 0.72]
+        self.single.write_text(json.dumps(bad_native), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "非中心线"):
+            checker.check(self.single)
+
         for bad_w in ([0.3], [0.3, 0.0], [0.3, -0.2], [0.3, 21.0], [0.3, True], "0.3"):
             bad = sample(True)
             bad["metadata"]["panache"]["compensation"] = "pressure"

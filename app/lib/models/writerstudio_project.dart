@@ -484,7 +484,7 @@ class WriterStudioProject {
           }
           Float64List? widths;
           if (line.containsKey('widths')) {
-            if (stats != null && request.compensation != 'pressure') {
+            if (request.compensation != 'pressure') {
               _invalid();
             }
             final rawW = _list(line['widths']);
@@ -552,6 +552,12 @@ class WriterStudioProject {
             native,
             extra,
           );
+          for (var k = 0; k < kinds.length; k++) {
+            if (kinds[k] != WriterStudioStrokeKind.centerline &&
+                strokeWidths[k] != null) {
+              _invalid();
+            }
+          }
         }
       }
       pages.add(

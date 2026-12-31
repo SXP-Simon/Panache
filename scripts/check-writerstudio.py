@@ -172,6 +172,10 @@ def validate(data):
                         and kinds.count("N") == row["native_strokes"]
                         and kinds.count("E") == row["extra_strokes"],
                         f"第 {n} 页来源标记与笔路不符")
+                require(
+                    all("widths" not in s for s, k in zip(strokes, kinds) if k != "C"),
+                    f"第 {n} 页非中心线笔画不得包含 widths",
+                )
     return pages, meta
 
 

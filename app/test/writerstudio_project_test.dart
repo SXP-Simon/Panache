@@ -588,6 +588,34 @@ void main() {
       ),
       throwsFormatException,
     );
+    // 无 metadata 时仍须按 request.compensation 拒绝非 pressure 模式携带 widths。
+    await expectLater(
+      WriterStudioProject.read(
+        projectBytes(
+          testPlot,
+          change: (p) {
+            p.remove('metadata');
+            p['doc']['objects'][0]['strokes'][0]['widths'] = [0.22, 0.85];
+          },
+        ),
+        testPlot,
+      ),
+      throwsFormatException,
+    );
+    // pressure 模式下非中心线笔画（'N'）不得携带 widths。
+    await expectLater(
+      WriterStudioProject.read(
+        projectBytes(
+          pressureReq,
+          change: (p) {
+            p['doc']['objects'][0]['strokes'][1]['widths'] = [0.35, 0.35];
+            p['metadata']['panache']['pages'][0]['stroke_kinds'] = 'CN';
+          },
+        ),
+        pressureReq,
+      ),
+      throwsFormatException,
+    );
     await expectLater(
       WriterStudioProject.read(
         projectBytes(

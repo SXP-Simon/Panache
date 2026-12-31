@@ -379,7 +379,7 @@
   "plotOffHelp": "不额外补线，粗细由实物笔宽决定。",
   "plotLightHelp": "只给较长的粗笔画补线，减少额外落笔。",
   "plotFullHelp": "在较宽处多补几笔。小字或易洇墨的纸请先试写。",
-  "plotPressureHelp": "不额外补线，导出逐点笔宽供 WriterStudio 开启动态笔压使用。",
+  "plotPressureHelp": "不额外补线，导出逐点笔宽供新版 WriterStudio 开启动态笔压（旧版将按普通定宽打开）。",
   "plotCheck": "在 WriterStudio 保留机器参数，逐页核对旧起点标记、纸张、轴向和行程后再试写。",
   "plotMeasure": "{width} × {height} mm · 笔宽 {pen} mm",
   "@plotMeasure": {"placeholders": {"width": {"type": "String"}, "height": {"type": "String"}, "pen": {"type": "String"}}},

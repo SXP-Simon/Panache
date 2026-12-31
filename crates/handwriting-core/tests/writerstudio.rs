@@ -226,7 +226,9 @@ fn pressure_mode_exports_per_point_widths_without_extra_strokes_or_crossing_bulg
     // 关闭与传统补线模式绝不输出 widths 字段，保持向后兼容
     for legacy in [Off, Light, Full] {
         let (_, paths) = with_pen(&ink, 0.35, legacy);
-        for s in paths.as_array().unwrap() {
+        let arr = paths.as_array().unwrap();
+        assert!(!arr.is_empty(), "expected non-empty paths for {legacy:?}");
+        for s in arr {
             assert!(s.get("widths").is_none());
         }
     }
@@ -274,6 +276,13 @@ fn pressure_mode_exports_per_point_widths_without_extra_strokes_or_crossing_bulg
             cross_ws.extend(ws.iter().map(|w| w.as_f64().unwrap()));
         }
     }
+    assert!(
+        !thick_ws.is_empty() && !thin_ws.is_empty() && !cross_ws.is_empty(),
+        "expected non-empty width groups: thick={}, thin={}, cross={}",
+        thick_ws.len(),
+        thin_ws.len(),
+        cross_ws.len()
+    );
     let mean = |xs: &[f64]| xs.iter().sum::<f64>() / xs.len() as f64;
     let m_thick = mean(&thick_ws);
     let m_thin = mean(&thin_ws);

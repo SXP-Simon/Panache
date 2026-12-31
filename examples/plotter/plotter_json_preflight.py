@@ -856,6 +856,7 @@ def _validate_wsproj(
     gmin_x = gmax_x = gmin_y = gmax_y = None
     hotspots: list[dict[str, Any]] = []
     page_metrics: dict[int, tuple[int, float]] = {}
+    page_width_indices: dict[int, list[int]] = {}
     budget_hit = False
 
     for page_num, sh in sheets:
@@ -1020,6 +1021,7 @@ def _validate_wsproj(
                         pan_meta = data["metadata"].get("panache")
                         if isinstance(pan_meta, dict) and pan_meta.get("compensation") != "pressure":
                             issues.err("E_WSPROJ_SCHEMA_LEAK", "stroke.widths is only allowed when compensation == 'pressure'", s_where)
+                    page_width_indices.setdefault(page_num, []).append(p_strokes)
                 p_strokes += 1
                 total_strokes += 1
                 total_verts += len(clean_pts)
@@ -1119,6 +1121,14 @@ def _validate_wsproj(
                                 else:
                                     if m_kinds.count("N") != m_nat or m_kinds.count("E") != m_ext:
                                         issues.err("E_STATS_MISMATCH", "metadata native/extra counts mismatch stroke_kinds", m_where)
+                                    for wi in page_width_indices.get(mi + 1, ()):
+                                        if wi < len(m_kinds) and m_kinds[wi] != "C":
+                                            issues.err(
+                                                "E_WSPROJ_SCHEMA_LEAK",
+                                                f"non-centerline stroke[{wi}] ({m_kinds[wi]}) must not carry widths",
+                                                m_where,
+                                            )
+                                            break
                                 if pan.get("compensation") == "pressure" and m_ext != 0:
                                     issues.err("E_STATS_MISMATCH", "pressure mode must not emit extra_strokes", m_where)
                                 if not (_is_num(m_down) and float(m_down) >= 0.0) or abs(float(m_down) - act_d) > STATS_TOL_MM:

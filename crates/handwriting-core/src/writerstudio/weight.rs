@@ -142,9 +142,17 @@ impl Project {
         }
         let threshold = peak.div_ceil(2).max(1);
         let scale = self.width_mm / ink.width() as f64;
+        // 与 compensate 对齐：微页跳过法向长射线探测，防止异常比例耗尽 CPU。
+        if pen.diameter_mm > scale * 128. {
+            return Ok(());
+        }
         let height = self.height_mm;
-        let step = (scale * 0.5).min(pen.diameter_mm / 8.).max(1e-4);
+        const MAX_PROBE_STEPS: usize = 48;
         let max_reach = (pen.diameter_mm * 4.0).max(scale * 24.0).min(scale * 64.0);
+        let step = (scale * 0.5)
+            .min(pen.diameter_mm / 8.)
+            .max(max_reach / MAX_PROBE_STEPS as f64)
+            .max(1e-4);
         let thr_f = f64::from(threshold);
 
         let probe = |[x, y]: Point, [nx, ny]: Point| -> f64 {
@@ -157,15 +165,14 @@ impl Project {
             if prev < thr_f {
                 return 0.0;
             }
-            let mut d = step;
-            while d <= max_reach {
+            for step_idx in 1..=MAX_PROBE_STEPS {
+                let d = step_idx as f64 * step;
                 let cur = cov(d);
                 if cur < thr_f {
                     let t = (prev - thr_f) / (prev - cur).max(1e-6);
                     return (d - step) + t * step;
                 }
                 prev = cur;
-                d += step;
             }
             max_reach
         };
@@ -183,7 +190,7 @@ impl Project {
             let mut dr = Vec::with_capacity(n);
             let mut raw = Vec::with_capacity(n);
             for i in 0..n {
-                if i % 1024 == 0 {
+                if i % 64 == 0 {
                     cancel.check()?;
                 }
                 let (tx, ty) = if n == 1 {

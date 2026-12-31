@@ -348,7 +348,7 @@
   "plotOffHelp": "The pen alone sets the line width.",
   "plotLightHelp": "Add passes only to long, wide strokes.",
   "plotFullHelp": "Add more passes to wide strokes. Test small text or absorbent paper first.",
-  "plotPressureHelp": "Export per-point widths without extra passes for WriterStudio dynamic Z pressure.",
+  "plotPressureHelp": "Export per-point widths without extra passes for WriterStudio dynamic Z pressure (older versions open as uniform width).",
   "plotCheck": "Keep your settings in WriterStudio. Check the start marker, paper, axes and travel on each page before a test run.",
   "plotMeasure": "{width} × {height} mm · {pen} mm pen",
   "plotSheet": "Page {page}",
