@@ -52,7 +52,11 @@ class WriterStudioProject {
       'compensation': compensation,
       'pages': [
         for (final page in pages)
-          page._toPlotterJson(maxSegmentMm: maxSegmentMm, remainingPts: budget),
+          page._toPlotterJson(
+            compensation: compensation,
+            maxSegmentMm: maxSegmentMm,
+            remainingPts: budget,
+          ),
       ],
     });
   }
@@ -437,6 +441,7 @@ class WriterStudioProject {
           : null;
       final guide = size.containsKey('guide') ? _guide(size['guide']) : null;
       final strokes = <Float64List>[];
+      final strokeWidths = <Float64List?>[];
       final objectCounts = <int>[];
       var n = 0;
       var down = 0.0;
@@ -470,7 +475,7 @@ class WriterStudioProject {
         objectCounts.add(objectStrokes.length);
         for (final stroke in objectStrokes) {
           final line = _object(stroke);
-          _allow(line, const {'pts', 'closed'});
+          _allow(line, const {'pts', 'closed', 'widths'});
           final raw = _list(line['pts']);
           n += raw.length;
           if (line['closed'] != false ||
@@ -480,6 +485,18 @@ class WriterStudioProject {
               strokes.length >= 25000 ||
               strokes.length >= strokesLeft) {
             _invalid();
+          }
+          Float64List? widths;
+          if (line.containsKey('widths')) {
+            if (request.compensation != 'pressure') {
+              _invalid();
+            }
+            final rawW = _list(line['widths']);
+            if (rawW.length != raw.length) _invalid();
+            widths = Float64List(rawW.length);
+            for (var j = 0; j < rawW.length; j++) {
+              widths[j] = _number(rawW[j], 1e-4, 20);
+            }
           }
           final xy = Float64List(2 * raw.length);
           for (var j = 0; j < raw.length; j++) {
@@ -508,6 +525,7 @@ class WriterStudioProject {
             lastY = y;
           }
           strokes.add(xy);
+          strokeWidths.add(widths);
         }
       }
       if (strokes.isEmpty || down <= 0) _invalid();
@@ -525,7 +543,10 @@ class WriterStudioProject {
         if ((declared - down).abs() > .001 ||
             entry['page'] != number ||
             entry['strokes'] != strokes.length ||
-            native + extra > strokes.length) {
+            native + extra > strokes.length ||
+            ((request.compensation == 'off' ||
+                    request.compensation == 'pressure') &&
+                extra != 0)) {
           _invalid();
         }
         if (entry.containsKey('stroke_kinds')) {
@@ -535,6 +556,12 @@ class WriterStudioProject {
             native,
             extra,
           );
+          for (var k = 0; k < kinds.length; k++) {
+            if (kinds[k] != WriterStudioStrokeKind.centerline &&
+                strokeWidths[k] != null) {
+              _invalid();
+            }
+          }
         }
       }
       pages.add(
@@ -543,6 +570,7 @@ class WriterStudioProject {
           widthMm: width,
           heightMm: height,
           strokes: strokes,
+          strokeWidths: strokeWidths,
           objectStrokeCounts: List.unmodifiable(objectCounts),
           penDownMm: down,
           penUpMm: up,
@@ -583,6 +611,7 @@ class WriterStudioPage {
     required this.widthMm,
     required this.heightMm,
     required this.strokes,
+    this.strokeWidths = const [],
     required this.objectStrokeCounts,
     required this.penDownMm,
     required this.penUpMm,
@@ -598,6 +627,10 @@ class WriterStudioPage {
 
   /// One flat [x, y, ...] array per pen-down path in display coordinates (mm).
   final List<Float64List> strokes;
+
+  /// Optional per-point ink width (mm) aligned with [strokes], emitted only in
+  /// `pressure` mode for WriterStudio's dynamic Z-axis pressure control.
+  final List<Float64List?> strokeWidths;
   final List<int> objectStrokeCounts;
   final double penDownMm, penUpMm;
   final int? nativeStrokes, extraStrokes;
@@ -1026,6 +1059,7 @@ class WriterStudioPage {
   }
 
   Map<String, dynamic> _toPlotterJson({
+    required String compensation,
     double? maxSegmentMm,
     required List<int> remainingPts,
   }) {
@@ -1035,6 +1069,30 @@ class WriterStudioPage {
     final single = groups.length == 1;
     final blocks = <Map<String, dynamic>>[];
     const defaultColor = '#162f45';
+    final useWidths = compensation == 'pressure';
+    final allWidths = <double>[];
+    if (useWidths) {
+      for (var i = 0; i < strokes.length; i++) {
+        final kind = strokeKinds?[i];
+        if (kind == WriterStudioStrokeKind.native ||
+            kind == WriterStudioStrokeKind.extra ||
+            strokes[i].length < 4) {
+          continue;
+        }
+        final ws = i < strokeWidths.length ? strokeWidths[i] : null;
+        if (ws == null || ws.length * 2 != strokes[i].length) continue;
+        for (final w in ws) {
+          if (w.isFinite && w > 0) allWidths.add(_roundMm(w.clamp(0.05, 10.0)));
+        }
+      }
+    }
+    double? wLo;
+    double? wHi;
+    if (allWidths.isNotEmpty) {
+      allWidths.sort();
+      wLo = _quantileSorted(allWidths, 0.05);
+      wHi = _quantileSorted(allWidths, 0.95);
+    }
     var totalStrokesOut = 0;
     var offset = 0;
     for (var k = 0; k < groups.length; k++) {
@@ -1059,21 +1117,53 @@ class WriterStudioPage {
         final closed = rawPts.length >= 4 &&
             rawPts.first[0] == rawPts.last[0] &&
             rawPts.first[1] == rawPts.last[1];
-        final rawPress = _arcLengthPressure(rawPts, closed: closed);
-        final (pts, pressure) = maxSegmentMm == null
-            ? (rawPts, rawPress)
-            : _subdivideStroke(rawPts, rawPress, maxSegmentMm, remainingPts);
+        final kind = switch (strokeKinds?[i]) {
+          WriterStudioStrokeKind.native => 'native',
+          WriterStudioStrokeKind.extra => 'extra',
+          _ => 'centerline',
+        };
+        final ws = (useWidths &&
+                kind == 'centerline' &&
+                rawPts.length >= 2 &&
+                i < strokeWidths.length)
+            ? strokeWidths[i]
+            : null;
+        final rawWidths = (ws != null && ws.length == rawPts.length)
+            ? [
+                for (final w in ws)
+                  w.isFinite ? _roundMm(w.clamp(0.05, 10.0)) : 0.05,
+              ]
+            : null;
+        final rawPress = (rawWidths != null && wLo != null && wHi != null)
+            ? [
+                for (final w in rawWidths)
+                  _roundPressure(
+                    0.35 +
+                        0.65 *
+                            math.pow(
+                              (wHi - wLo) < 1e-6
+                                  ? 0.5
+                                  : ((w - wLo) / (wHi - wLo)).clamp(0.0, 1.0),
+                              0.85,
+                            ),
+                  ),
+              ]
+            : _arcLengthPressure(rawPts, closed: closed);
+        final (pts, pressure, widthsMm) = maxSegmentMm == null
+            ? (rawPts, rawPress, rawWidths)
+            : _subdivideStroke(
+                rawPts,
+                rawPress,
+                rawWidths,
+                maxSegmentMm,
+                remainingPts,
+              );
         if (maxSegmentMm == null) {
           if (pts.length > remainingPts[0]) {
             throw StateError('笔路顶点数超过安全上限');
           }
           remainingPts[0] -= pts.length;
         }
-        final kind = switch (strokeKinds?[i]) {
-          WriterStudioStrokeKind.native => 'native',
-          WriterStudioStrokeKind.extra => 'extra',
-          _ => 'centerline',
-        };
         totalStrokesOut++;
         blockStrokes.add({
           'kind': kind,
@@ -1081,6 +1171,7 @@ class WriterStudioPage {
           'pen_index': 1,
           'pts': pts,
           'pressure': pressure,
+          'widths_mm': ?widthsMm,
         });
       }
       offset += count;
@@ -1137,6 +1228,15 @@ class WriterStudioPage {
   }
 }
 
+double _quantileSorted(List<double> sorted, double q) {
+  if (sorted.isEmpty) return 0.0;
+  final pos = (sorted.length - 1) * q.clamp(0.0, 1.0);
+  final lo = pos.floor();
+  final hi = math.min(sorted.length - 1, lo + 1);
+  final frac = pos - lo;
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * frac;
+}
+
 double _roundPressure(double v) => (v * 1000.0).roundToDouble() / 1000.0;
 
 List<double> _arcLengthPressure(List<List<double>> pts, {required bool closed}) {
@@ -1176,9 +1276,10 @@ List<double> _arcLengthPressure(List<List<double>> pts, {required bool closed}) 
   ];
 }
 
-(List<List<double>>, List<double>) _subdivideStroke(
+(List<List<double>>, List<double>, List<double>?) _subdivideStroke(
   List<List<double>> rawPts,
   List<double> rawPress,
+  List<double>? rawWidths,
   double step,
   List<int> remainingPts,
 ) {
@@ -1187,13 +1288,14 @@ List<double> _arcLengthPressure(List<List<double>> pts, {required bool closed}) 
       throw StateError('笔路顶点数超过安全上限');
     }
     remainingPts[0] -= rawPts.length;
-    return (rawPts, rawPress);
+    return (rawPts, rawPress, rawWidths);
   }
   if (remainingPts[0] < 1) {
     throw StateError('细分后笔路顶点数超过安全上限，请增大 maxSegmentMm');
   }
   final pts = <List<double>>[rawPts.first];
   final press = <double>[rawPress.first];
+  final widths = rawWidths != null ? <double>[rawWidths.first] : null;
   remainingPts[0] -= 1;
   for (var i = 0; i < rawPts.length - 1; i++) {
     final a = rawPts[i];
@@ -1219,6 +1321,11 @@ List<double> _arcLengthPressure(List<List<double>> pts, {required bool closed}) 
         final t = k / n;
         pts.add([_roundMm(a[0] + dx * t), _roundMm(a[1] + dy * t)]);
         press.add(_roundPressure(pa + (pb - pa) * t));
+        if (widths != null && rawWidths != null) {
+          final wa = rawWidths[i];
+          final wb = rawWidths[i + 1];
+          widths.add(_roundMm((wa + (wb - wa) * t).clamp(0.05, 10.0)));
+        }
       }
       remainingPts[0] -= n - 1;
     }
@@ -1227,9 +1334,12 @@ List<double> _arcLengthPressure(List<List<double>> pts, {required bool closed}) 
     }
     pts.add(b);
     press.add(pb);
+    if (widths != null && rawWidths != null) {
+      widths.add(rawWidths[i + 1]);
+    }
     remainingPts[0] -= 1;
   }
-  return (pts, press);
+  return (pts, press, widths);
 }
 
 double _segDuration(double distMm, double feedMmMin, double accelMmS2) {

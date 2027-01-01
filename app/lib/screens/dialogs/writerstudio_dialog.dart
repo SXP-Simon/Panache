@@ -622,25 +622,36 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
     ValueChanged<T> choose,
   ) {
     final enabled = !_working && !_saving;
-    return SegmentedButton<T>(
-      key: ValueKey('plot-$key'),
-      expandedInsets: EdgeInsets.zero,
-      showSelectedIcon: false,
-      segments: [
-        for (final item in labels.entries)
-          ButtonSegment(
-            value: item.key,
-            label: Text(
-              item.value,
-              key: ValueKey('plot-$key-${item.key}'),
-              textAlign: TextAlign.center,
-            ),
-          ),
-      ],
-      selected: {value},
-      onSelectionChanged: enabled
-          ? (values) => _changed(() => choose(values.single))
-          : null,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final vertical =
+            labels.length > 3 &&
+            constraints.maxWidth < MediaQuery.textScalerOf(context).scale(280);
+        final button = SegmentedButton<T>(
+          key: ValueKey('plot-$key'),
+          expandedInsets: vertical ? null : EdgeInsets.zero,
+          showSelectedIcon: false,
+          direction: vertical ? Axis.vertical : Axis.horizontal,
+          segments: [
+            for (final item in labels.entries)
+              ButtonSegment(
+                value: item.key,
+                label: Text(
+                  item.value,
+                  key: ValueKey('plot-$key-${item.key}'),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+          ],
+          selected: {value},
+          onSelectionChanged: enabled
+              ? (values) => _changed(() => choose(values.single))
+              : null,
+        );
+        return vertical
+            ? SizedBox(width: double.infinity, child: button)
+            : button;
+      },
     );
   }
 
@@ -776,10 +787,12 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
             'off': _l.plotOff,
             'light': _l.plotLight,
             'full': _l.plotFull,
+            'pressure': _l.plotPressure,
           }, (v) => _compensation = v),
           help(switch (_compensation) {
             'light' => _l.plotLightHelp,
             'full' => _l.plotFullHelp,
+            'pressure' => _l.plotPressureHelp,
             _ => _l.plotOffHelp,
           }),
           const SizedBox(height: 16),

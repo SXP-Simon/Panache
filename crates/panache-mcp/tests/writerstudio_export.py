@@ -290,6 +290,19 @@ async def check_draft(client, home):
         assert extra["native_strokes"] == table["native_strokes"]
         assert extra["strokes"] - table["strokes"] == extra["extra_strokes"] > 0
         assert extra["pen_down_mm"] > table["pen_down_mm"]
+    press_ws, _ = await export(client, key, [(2, 2)], **selected, compensation="pressure", pen_mm=0.27)
+    assert press_ws["extra_strokes"] == 0 and press_ws["native_strokes"] == table["native_strokes"]
+    press_ws_doc = json.loads(Path(press_ws["path"]).read_text(encoding="utf-8"))
+    press_ws_strokes = [s for o in press_ws_doc["doc"]["objects"] for s in o["strokes"]]
+    assert any("widths" in s for s in press_ws_strokes)
+    press_json = (await call(
+        client, TOOL, **key, width_mm=148, **selected, format="json", compensation="pressure", pen_mm=0.27,
+    )).structuredContent
+    press_jdoc = json.loads(Path(press_json["path"]).read_text(encoding="utf-8"))
+    assert press_jdoc["compensation"] == "pressure"
+    p_strokes = [s for b in press_jdoc["pages"][0]["blocks"] for s in b["strokes"]]
+    assert any(s["kind"] == "centerline" and len(s.get("widths_mm", [])) == len(s["pts"]) for s in p_strokes)
+    assert all("widths_mm" not in s for s in p_strokes if s["kind"] != "centerline")
     assert manuscript(home) == original
 
     # A blank final section must not publish the preceding, otherwise valid pages.

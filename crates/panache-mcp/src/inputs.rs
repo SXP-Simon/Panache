@@ -681,6 +681,7 @@ pub struct WriterStudio {
     pub pen_mm: f64,
     #[serde(default)]
     pub mode: handwriting_core::writerstudio::Mode,
+    /// Width compensation strategy: "off" (pen tip only), "light" or "full" (extra parallel overlap passes on wide strokes), or "pressure" (no extra passes; measures per-point physical ink widths into optional widths in .wsproj, widths_mm in .plotter.json, and [P5, P95] Z-axis depth when z_pressure_mm > 0).
     #[serde(default)]
     pub compensation: handwriting_core::writerstudio::Compensation,
     /// Expand pinpoint open dot strokes into a subtle tilted rolling micro-orbit so gel/rollerball pens reliably transfer ink across all five export formats. Rejected when calibration=true.
@@ -696,4 +697,28 @@ pub struct WriterStudio {
     /// Embed files up to 512 KiB.
     #[serde(default)]
     pub include_file: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WriterStudio;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn compensation_schema_is_flat_enum_with_pressure() {
+        let root: Value = serde_json::to_value(schemars::schema_for!(WriterStudio)).unwrap();
+        let comp = root
+            .pointer("/$defs/Compensation")
+            .or_else(|| root.pointer("/properties/compensation"))
+            .expect("compensation schema must exist");
+        assert!(
+            comp.get("oneOf").is_none(),
+            "Compensation schema must remain a flat enum, got: {comp}"
+        );
+        assert_eq!(
+            comp.get("enum"),
+            Some(&json!(["off", "light", "full", "pressure"])),
+            "Unexpected Compensation enum: {comp}"
+        );
+    }
 }

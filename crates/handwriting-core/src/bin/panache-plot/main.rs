@@ -267,7 +267,7 @@ panache-plot — Panache 无头写字机离线排版 CLI（纯离线生成，不
   --hand-drawn-tables                为表格边框启用手绘自然微抖动
   --seed <u64>                       确定性随机种子（默认 42）
   --mode <hybrid|centerline>         轨迹提取模式（默认 hybrid）
-  --compensation <off|light|full>    笔宽补偿等级（默认 off）
+  --compensation <off|light|full|pressure>  笔宽补偿等级（默认 off；pressure 导出逐点笔宽 widths）
   --page <N>                         导出指定页码（1-based，单页格式默认 1）
   --all-pages                        导出全部页面（仅支持 json、wsproj 与 html，或配合 --out-dir）
   --stroke-range <START..[END]>      单页 1-based 闭区间笔画切片续写（如 451..、100..300 或 ..100；不可与 --all-pages / --out-dir 联用）
@@ -561,9 +561,10 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<Cli, String> {
                     "off" => Compensation::Off,
                     "light" => Compensation::Light,
                     "full" => Compensation::Full,
+                    "pressure" => Compensation::Pressure,
                     _ => {
                         return Err(format!(
-                            "--compensation 仅支持 off、light 或 full，收到: {v}"
+                            "--compensation 仅支持 off、light、full 或 pressure，收到: {v}"
                         ));
                     }
                 };

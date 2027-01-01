@@ -776,6 +776,7 @@ mod tests {
             is_dot_dab: false,
             pts,
             closed,
+            widths: None,
         }
     }
 

@@ -129,7 +129,7 @@ PLOTTER_STATS_KEYS = frozenset(
 )
 PLOTTER_PEN_KEYS = frozenset({"index", "color", "strokes"})
 PLOTTER_BLOCK_KEYS = frozenset({"id", "name", "bbox_mm", "strokes"})
-PLOTTER_STROKE_KEYS = frozenset({"kind", "color", "pen_index", "pts", "pressure"})
+PLOTTER_STROKE_KEYS = frozenset({"kind", "color", "pen_index", "pts", "pressure", "widths_mm"})
 
 WSPROJ_ROOT_KEYS = frozenset({"format", "version", "doc", "metadata"})
 WSPROJ_SINGLE_DOC_KEYS = frozenset({"page", "objects"})
@@ -156,7 +156,7 @@ WSPROJ_GUIDE_KEYS = frozenset(
 )
 WSPROJ_GUIDE_STYLES = frozenset({"none", "lines", "double_lines"})
 WSPROJ_OBJECT_KEYS = frozenset({"name", "source", "strokes", "transform", "visible", "locked"})
-WSPROJ_STROKE_KEYS = frozenset({"pts", "closed"})
+WSPROJ_STROKE_KEYS = frozenset({"pts", "closed", "widths"})
 WSPROJ_LEAK_STROKE_KEYS = frozenset({"pressure", "color", "pen_index", "kind", "is_dot_dab"})
 WSPROJ_META_PANACHE_KEYS = frozenset({"mode", "pen_mm", "compensation", "pages"})
 WSPROJ_META_PAGE_KEYS = frozenset(
@@ -448,7 +448,7 @@ def _validate_plotter_json(
             max_seg = float(ms)
     if "mode" in data and data["mode"] not in ("hybrid", "centerline"):
         issues.err("E_SCHEMA_HEADER", f"invalid mode: {_trunc(data['mode'], 32)!r}", "root")
-    if "compensation" in data and data["compensation"] not in ("off", "light", "full"):
+    if "compensation" in data and data["compensation"] not in ("off", "light", "full", "pressure"):
         issues.err("E_SCHEMA_HEADER", f"invalid compensation: {_trunc(data['compensation'], 32)!r}", "root")
     if "$schema" in data and not isinstance(data["$schema"], str):
         issues.err("E_SCHEMA_HEADER", "$schema must be a string", "root")
@@ -656,6 +656,30 @@ def _validate_plotter_json(
                         if not (_is_num(pv) and 0.0 <= float(pv) <= 1.0):
                             issues.err("E_INVALID_PRESSURE", f"pressure[{pri}] must be finite in [0, 1], got {_trunc(pv, 24)!r}", s_where)
                             break
+                if "widths_mm" in st:
+                    root_comp = data.get("compensation")
+                    if kind != "centerline":
+                        issues.err("E_INVALID_STROKE", "widths_mm is only allowed on centerline strokes", s_where)
+                    elif root_comp is not None and root_comp != "pressure":
+                        issues.err("E_INVALID_STROKE", "widths_mm is only allowed when compensation == 'pressure'", s_where)
+                    ws = st["widths_mm"]
+                    if not isinstance(ws, list) or len(ws) != len(pts):
+                        issues.err(
+                            "E_WIDTHS_MISMATCH",
+                            f"widths_mm length ({len(ws) if isinstance(ws, list) else 'invalid'}) != pts length ({len(pts)})",
+                            s_where,
+                        )
+                    else:
+                        for wi, wv in enumerate(ws):
+                            if _is_neg_zero(wv):
+                                issues.warn("W_NEGATIVE_ZERO", f"negative zero widths_mm[{wi}]", s_where)
+                            if not (_is_num(wv) and 0.05 <= float(wv) <= 20.0):
+                                issues.err(
+                                    "E_INVALID_WIDTH",
+                                    f"widths_mm[{wi}] must be finite in [0.05, 20.0], got {_trunc(wv, 24)!r}",
+                                    s_where,
+                                )
+                                break
 
                 clean_pts: list[list[float]] = []
                 for pti, pt in enumerate(pts):
@@ -856,6 +880,7 @@ def _validate_wsproj(
     gmin_x = gmax_x = gmin_y = gmax_y = None
     hotspots: list[dict[str, Any]] = []
     page_metrics: dict[int, tuple[int, float]] = {}
+    page_width_indices: dict[int, list[int]] = {}
     budget_hit = False
 
     for page_num, sh in sheets:
@@ -991,6 +1016,16 @@ def _validate_wsproj(
                     issues.err("E_LIMIT_EXCEEDED", f"vertex count exceeds {MAX_VERTICES}", s_where)
                     budget_hit = True
                     break
+                if "widths" in st:
+                    ws = st["widths"]
+                    if not isinstance(ws, list) or len(ws) != len(pts) or any(
+                        not (_is_num(v) and 0.0 < float(v) <= 20.0) for v in ws
+                    ):
+                        issues.err("E_INVALID_STROKE", "stroke.widths must be a finite list in (0, 20] matching pts length", s_where)
+                    elif isinstance(data.get("metadata"), dict):
+                        pan_meta = data["metadata"].get("panache")
+                        if isinstance(pan_meta, dict) and pan_meta.get("compensation") != "pressure":
+                            issues.err("E_WSPROJ_SCHEMA_LEAK", "stroke.widths is only allowed when compensation == 'pressure'", s_where)
                 clean_pts: list[list[float]] = []
                 for pti, pt in enumerate(pts):
                     if not isinstance(pt, list) or len(pt) != 2 or not _is_num(pt[0]) or not _is_num(pt[1]):
@@ -1010,6 +1045,8 @@ def _validate_wsproj(
                     gmax_y = y if gmax_y is None else max(gmax_y, y)
                 if not clean_pts:
                     continue
+                if "widths" in st:
+                    page_width_indices.setdefault(page_num, []).append(p_strokes)
                 p_strokes += 1
                 total_strokes += 1
                 total_verts += len(clean_pts)
@@ -1065,7 +1102,7 @@ def _validate_wsproj(
                         issues.err("E_SCHEMA_HEADER", f"metadata.panache.mode invalid: {_trunc(pan.get('mode'), 24)!r}", "metadata.panache")
                     if not (_is_num(pan.get("pen_mm")) and 0.1 <= float(pan["pen_mm"]) <= 2.0):
                         issues.err("E_SCHEMA_HEADER", "metadata.panache.pen_mm must be finite in [0.1, 2.0]", "metadata.panache")
-                    if pan.get("compensation") not in ("off", "light", "full"):
+                    if pan.get("compensation") not in ("off", "light", "full", "pressure"):
                         issues.err("E_SCHEMA_HEADER", f"metadata.panache.compensation invalid: {_trunc(pan.get('compensation'), 24)!r}", "metadata.panache")
                     mpages = pan.get("pages")
                     if not isinstance(mpages, list) or len(mpages) != len(sheets):
@@ -1109,6 +1146,16 @@ def _validate_wsproj(
                                 else:
                                     if m_kinds.count("N") != m_nat or m_kinds.count("E") != m_ext:
                                         issues.err("E_STATS_MISMATCH", "metadata native/extra counts mismatch stroke_kinds", m_where)
+                                    for wi in page_width_indices.get(mi + 1, ()):
+                                        if wi < len(m_kinds) and m_kinds[wi] != "C":
+                                            issues.err(
+                                                "E_WSPROJ_SCHEMA_LEAK",
+                                                f"non-centerline stroke[{wi}] ({m_kinds[wi]}) must not carry widths",
+                                                m_where,
+                                            )
+                                            break
+                                if pan.get("compensation") == "pressure" and m_ext != 0:
+                                    issues.err("E_STATS_MISMATCH", "pressure mode must not emit extra_strokes", m_where)
                                 if not (_is_num(m_down) and float(m_down) >= 0.0) or abs(float(m_down) - act_d) > STATS_TOL_MM:
                                     issues.err("E_STATS_MISMATCH", f"metadata pen_down_mm={_trunc(m_down, 24)} != actual {act_d:.4f}", m_where)
 

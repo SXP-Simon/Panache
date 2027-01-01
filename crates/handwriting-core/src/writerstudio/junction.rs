@@ -53,6 +53,7 @@ pub(super) fn fill(
         pressure: Vec::new(),
         color,
         is_dot_dab: false,
+        widths: None,
     })
 }
 

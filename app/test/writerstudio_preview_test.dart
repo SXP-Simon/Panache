@@ -304,4 +304,43 @@ void main() {
       expect(at(150, 450), Colors.white);
     });
   });
+
+  testWidgets('pressure mode draws variable-width ink on centerline strokes', (
+    t,
+  ) async {
+    const req = (
+      widthMm: 210.0,
+      penMm: 0.35,
+      compensation: 'pressure',
+      mode: 'hybrid',
+      page: 1,
+    );
+    final project = await WriterStudioProject.read(
+      projectBytes(
+        req,
+        change: (p) {
+          p['doc']['objects'][0]['strokes'][0] = {
+            'closed': false,
+            'pts': [
+              [10, 277],
+              [20, 277],
+            ],
+            'widths': [0.2, 1.4],
+          };
+          p['metadata']['panache']['pages'][0]['pen_down_mm'] = 17;
+        },
+      ),
+      req,
+    );
+    await t.pumpWidget(view(project));
+    await t.pumpAndSettle();
+    await _checkPixels(t, (at) {
+      // 中点 (15, 20) 处平均宽度 0.8 mm（8 px，±4 px 都有墨），而原生线 (16.5, 27) 处仍为标称 0.35 mm（3.5 px，±3 px 为白）。
+      const ink = Color(0xff162f45);
+      expect(at(150, 200), ink);
+      expect(at(150, 203), ink);
+      expect(at(165, 270), ink);
+      expect(at(165, 274), Colors.white);
+    });
+  });
 }

@@ -436,16 +436,108 @@ class _PagePaths {
   _PagePaths(this.page) {
     for (final line in page.strokes) {
       if (line != page.strokes.first) lifts.lineTo(line[0], line[1]);
-      ink.add(line);
       lifts.moveTo(line[line.length - 2], line.last);
     }
   }
   final WriterStudioPage page;
-  late final ink = _inkLayer();
+  late final ink = _buildInk();
+  late final bool hasWidths = page.strokeWidths.any((w) => w != null);
   final lifts = Path();
+  double? _variablePenMm;
+  List<({double width, _InkLayer layer})>? _variableBuckets;
 
   // Keep small pages in one path per layer for lower whole-page overhead.
   _InkLayer _inkLayer() => _InkLayer(page.strokes.length > 1024);
+
+  _InkLayer _buildInk() {
+    final layer = _inkLayer();
+    for (final line in page.strokes) {
+      layer.add(line);
+    }
+    return layer;
+  }
+
+  /// 将变宽笔画按量化宽度分桶（最多 20 档 + 1 档原生标称宽）预合并为少量 Path，
+  /// 避免大工程预览在 UI 线程逐段发起几十万次 drawLine。
+  List<({double width, _InkLayer layer})> variableInk(double penMm) {
+    if (_variablePenMm == penMm && _variableBuckets != null) {
+      return _variableBuckets!;
+    }
+    final minAllowed = penMm * 0.35;
+    var minW = double.infinity;
+    var maxW = -double.infinity;
+    for (var i = 0; i < page.strokes.length; i++) {
+      final line = page.strokes[i];
+      final ws = i < page.strokeWidths.length ? page.strokeWidths[i] : null;
+      if (ws == null || ws.length * 2 != line.length) continue;
+      for (var j = 0; j + 1 < ws.length; j++) {
+        final segW = math.max(minAllowed, 0.5 * (ws[j] + ws[j + 1]));
+        if (segW < minW) minW = segW;
+        if (segW > maxW) maxW = segW;
+      }
+    }
+    final step = minW.isFinite
+        ? math.max(0.05, (maxW - minW) / 19.0)
+        : 0.05;
+    final batch = page.strokes.length > 1024;
+    final bucketLayers = List<_InkLayer?>.filled(20, null);
+    final bucketSum = List<double>.filled(20, 0.0);
+    final bucketCount = List<int>.filled(20, 0);
+    _InkLayer? nominalLayer;
+
+    for (var i = 0; i < page.strokes.length; i++) {
+      final line = page.strokes[i];
+      final ws = i < page.strokeWidths.length ? page.strokeWidths[i] : null;
+      if (ws == null || ws.length * 2 != line.length) {
+        (nominalLayer ??= _InkLayer(batch)).add(line);
+        continue;
+      }
+      var curBucket = -1;
+      var run = <double>[];
+      void flushRun() {
+        if (curBucket < 0 || run.length < 4) return;
+        (bucketLayers[curBucket] ??= _InkLayer(batch)).add(run);
+      }
+
+      for (var j = 0; j + 1 < ws.length; j++) {
+        final segW = math.max(minAllowed, 0.5 * (ws[j] + ws[j + 1]));
+        final b = minW.isFinite
+            ? ((segW - minW) / step).round().clamp(0, 19)
+            : 0;
+        bucketSum[b] += segW;
+        bucketCount[b]++;
+        if (b != curBucket) {
+          flushRun();
+          curBucket = b;
+          run = [
+            line[j * 2],
+            line[j * 2 + 1],
+            line[(j + 1) * 2],
+            line[(j + 1) * 2 + 1],
+          ];
+        } else {
+          run
+            ..add(line[(j + 1) * 2])
+            ..add(line[(j + 1) * 2 + 1]);
+        }
+      }
+      flushRun();
+    }
+
+    final result = <({double width, _InkLayer layer})>[];
+    if (nominalLayer != null) {
+      result.add((width: penMm, layer: nominalLayer));
+    }
+    for (var b = 0; b < 20; b++) {
+      final layer = bucketLayers[b];
+      if (layer != null && bucketCount[b] > 0) {
+        result.add((width: bucketSum[b] / bucketCount[b], layer: layer));
+      }
+    }
+    _variablePenMm = penMm;
+    _variableBuckets = result;
+    return result;
+  }
 
   double fit(Size size) => math.min(
     (size.width - 24) / page.widthMm,
@@ -560,6 +652,12 @@ class _PlotPainter extends CustomPainter {
         if (paths.byKind[kind] case final path?) {
           path.draw(canvas, pen..color = kind.color);
         }
+      }
+    } else if (paths.hasWidths) {
+      // 笔压模式下按分桶预合并路径绘制变宽笔迹；无笔宽的原生线条保持标称笔宽。
+      pen.color = const Color(0xff162f45);
+      for (final bucket in paths.variableInk(penMm)) {
+        bucket.layer.draw(canvas, pen..strokeWidth = bucket.width);
       }
     } else {
       paths.ink.draw(canvas, pen..color = const Color(0xff162f45));

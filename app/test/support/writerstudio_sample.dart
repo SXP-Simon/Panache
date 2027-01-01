@@ -60,7 +60,7 @@ Uint8List projectBytes(
         'pen_mm': request.penMm,
         'pages': [
           for (var i = 0; i < count; i++)
-            {
+            <String, dynamic>{
               'page': request.page ?? i + 1,
               'strokes': 2,
               'native_strokes': 1,
