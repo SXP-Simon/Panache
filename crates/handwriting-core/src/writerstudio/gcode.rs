@@ -1333,6 +1333,11 @@ pub(super) fn write_gcode(
     let mut pen_changes = 0usize;
     let mut prev_end: Option<[f64; 2]> = None;
     let mut last_lcd_pct: Option<u8> = None;
+    let width_range = if dynamic_z {
+        super::plotter_json::page_width_range(&project.strokes)
+    } else {
+        None
+    };
     for (k, item) in ordered.iter().enumerate() {
         let stroke = item.stroke;
         let from_prev = chained_prev[k];
@@ -1405,9 +1410,34 @@ pub(super) fn write_gcode(
                 }
             }
         }
-        let raw_press: Vec<f64> = (0..stroke.pts.len())
-            .map(|i| stroke_pressure(stroke, i))
-            .collect();
+        let raw_press: Vec<f64> = if let Some((w_lo, w_hi)) = width_range {
+            if stroke.kind == super::Kind::Centerline
+                && let Some(ws) = stroke.widths.as_deref()
+                && ws.len() == stroke.pts.len()
+            {
+                let span = w_hi - w_lo;
+                ws.iter()
+                    .map(|&w| {
+                        if !w.is_finite() {
+                            return 0.0;
+                        }
+                        let t = if span < 1e-6 {
+                            0.5
+                        } else {
+                            ((w - w_lo) / span).clamp(0.0, 1.0)
+                        };
+                        t.powf(0.85)
+                    })
+                    .collect()
+            } else {
+                // Native geometry (or strokes without widths) on a pressure page stays at nominal pen_down_mm.
+                vec![0.0; stroke.pts.len()]
+            }
+        } else {
+            (0..stroke.pts.len())
+                .map(|i| stroke_pressure(stroke, i))
+                .collect()
+        };
         let taper_entry = !from_prev;
         let taper_exit = !to_next;
         let (pts, press, cum) =

@@ -294,6 +294,205 @@ fn pressure_mode_exports_per_point_widths_without_extra_strokes_or_crossing_bulg
 }
 
 #[test]
+fn pressure_mode_supports_faint_ink_closed_loops_and_width_driven_gcode() {
+    use handwriting_core::{
+        FontBook, Limits, Parameters, RenderRequest,
+        writerstudio::{
+            Compensation::{Off, Pressure},
+            GcodeConfig, Options, Pen, PenLift, trace_with_pen,
+        },
+    };
+    // 1. 同页含深墨（alpha=255）与淡墨（alpha=90）：淡墨宽/细横笔仍须保留明显宽度差异。
+    let ink = RgbaImage::from_fn(240, 140, |x, y| {
+        let dark_anchor = (20..180).contains(&x) && (16..22).contains(&y);
+        let faint_thick = (20..180).contains(&x) && (46..56).contains(&y);
+        let faint_thin = (20..180).contains(&x) && (86..89).contains(&y);
+        if dark_anchor {
+            PEN
+        } else if faint_thick || faint_thin {
+            Rgba([0, 0, 0, 90])
+        } else {
+            Rgba([0; 4])
+        }
+    });
+    let faint_proj = trace_with_pen(
+        &ink,
+        24.0,
+        Pen {
+            diameter_mm: 0.35,
+            compensation: Pressure,
+        },
+        &Cancellation::default(),
+    )
+    .unwrap();
+    let mut faint_thick_ws = Vec::new();
+    let mut faint_thin_ws = Vec::new();
+    let mut raw_buf = Vec::new();
+    faint_proj.write(&mut raw_buf).unwrap();
+    let data: Value = serde_json::from_slice(&raw_buf).unwrap();
+    for s in data["doc"]["objects"][0]["strokes"].as_array().unwrap() {
+        let pts = s["pts"].as_array().unwrap();
+        let ws = s["widths"].as_array().unwrap();
+        let avg_y = pts.iter().map(|p| p[1].as_f64().unwrap()).sum::<f64>() / pts.len() as f64;
+        if (7.5..10.5).contains(&avg_y) {
+            faint_thick_ws.extend(ws.iter().map(|v| v.as_f64().unwrap()));
+        } else if avg_y < 7.0 {
+            faint_thin_ws.extend(ws.iter().map(|v| v.as_f64().unwrap()));
+        }
+    }
+    assert!(
+        !faint_thick_ws.is_empty() && !faint_thin_ws.is_empty(),
+        "expected faint strokes"
+    );
+    let mean = |xs: &[f64]| xs.iter().sum::<f64>() / xs.len() as f64;
+    assert!(
+        mean(&faint_thick_ws) > mean(&faint_thin_ws) * 2.0,
+        "faint ink collapsed: thick={} thin={}",
+        mean(&faint_thick_ws),
+        mean(&faint_thin_ws)
+    );
+
+    // 2. 闭环笔画（0/o）首尾接缝处宽度须严格一致，避免 Z 轴阶跃。
+    let loop_ink = RgbaImage::from_fn(140, 140, |x, y| {
+        let dx = x as f64 - 70.0;
+        let dy = y as f64 - 70.0;
+        let r = dx.hypot(dy);
+        let half_w = 2.0 + 3.0 * (0.5 + 0.5 * (dx / 40.0));
+        if (r - 40.0).abs() <= half_w {
+            PEN
+        } else {
+            Rgba([0; 4])
+        }
+    });
+    let loop_proj = trace_with_pen(
+        &loop_ink,
+        14.0,
+        Pen {
+            diameter_mm: 0.35,
+            compensation: Pressure,
+        },
+        &Cancellation::default(),
+    )
+    .unwrap();
+    let mut loop_buf = Vec::new();
+    loop_proj.write(&mut loop_buf).unwrap();
+    let loop_data: Value = serde_json::from_slice(&loop_buf).unwrap();
+    let mut saw_closed = false;
+    for s in loop_data["doc"]["objects"][0]["strokes"]
+        .as_array()
+        .unwrap()
+    {
+        let pts = s["pts"].as_array().unwrap();
+        let ws = s["widths"].as_array().unwrap();
+        let p0 = [pts[0][0].as_f64().unwrap(), pts[0][1].as_f64().unwrap()];
+        let pn = [
+            pts.last().unwrap()[0].as_f64().unwrap(),
+            pts.last().unwrap()[1].as_f64().unwrap(),
+        ];
+        if pts.len() >= 4 && (p0[0] - pn[0]).hypot(p0[1] - pn[1]) <= 1e-3 {
+            saw_closed = true;
+            assert_eq!(ws.first(), ws.last(), "closed loop seam widths must match");
+        }
+    }
+    assert!(saw_closed, "expected at least one closed loop stroke");
+
+    // 3. 离线 G-code 动态 Z 压感：pressure 模式使用实测 widths（原生线条保持基准 pen_down_mm，
+    //    十字交叉抑制额外猛压），而 off 模式保持原有 pressure 路径。
+    let cross_ink = RgbaImage::from_fn(220, 120, |x, y| {
+        let ch = (20..180).contains(&x) && (55..61).contains(&y);
+        let cv = (97..103).contains(&x) && (20..100).contains(&y);
+        if ch || cv { PEN } else { Rgba([0; 4]) }
+    });
+    let p_press = trace_with_pen(
+        &cross_ink,
+        22.0,
+        Pen {
+            diameter_mm: 0.35,
+            compensation: Pressure,
+        },
+        &Cancellation::default(),
+    )
+    .unwrap();
+    let p_off = trace_with_pen(
+        &cross_ink,
+        22.0,
+        Pen {
+            diameter_mm: 0.35,
+            compensation: Off,
+        },
+        &Cancellation::default(),
+    )
+    .unwrap();
+    let z_cfg = GcodeConfig {
+        lift: PenLift::ZAxis {
+            pen_up_mm: 3.0,
+            pen_down_mm: 0.0,
+            z_feed_mm_min: 600.0,
+            z_pressure_mm: 0.6,
+            taper_mm: 0.0,
+        },
+        ..GcodeConfig::default()
+    };
+    let mut g_press = Vec::new();
+    let mut g_off = Vec::new();
+    p_press.write_gcode(0.35, &z_cfg, &mut g_press).unwrap();
+    p_off.write_gcode(0.35, &z_cfg, &mut g_off).unwrap();
+    assert_ne!(
+        g_press, g_off,
+        "pressure mode G-code should derive Z from widths instead of legacy pressure"
+    );
+
+    // 真实混排表格（Native）与手写文字（Centerline）：确认 Native 保持基准 Z0，Centerline 随宽度下压。
+    let font_dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font_assets");
+    let primary = std::fs::read(font_dir.join("李国夫手写体.ttf")).unwrap();
+    let fallback = std::fs::read(font_dir.join("霞鹜文楷.ttf")).unwrap();
+    let req = RenderRequest {
+        text: "一\n\n⟦ a | b ; ── ; 1 | 2 ⟧".into(),
+        fonts: FontBook::new(&primary, &[fallback]).unwrap(),
+        params: Parameters {
+            width: Some(1480),
+            height: Some(1000),
+            font_size: 64.0,
+            line_spacing: 110.0,
+            seed: 42,
+            preview: false,
+            ..Parameters::default()
+        },
+        limits: Limits::default(),
+        background: None,
+        extra_backgrounds: vec![],
+    };
+    let book = handwriting_core::writerstudio::generate(
+        &req,
+        serde_json::from_value::<Options>(serde_json::json!({
+            "width_mm": 148.0,
+            "pen_mm": 0.35,
+            "mode": "hybrid",
+            "compensation": "pressure",
+            "page": 1
+        }))
+        .unwrap(),
+        &Cancellation::default(),
+        |_| Ok(()),
+    )
+    .unwrap();
+    let mut mixed_g = Vec::new();
+    book.pages()[0]
+        .write_gcode(0.35, &z_cfg, &mut mixed_g)
+        .unwrap();
+    let g_txt = String::from_utf8(mixed_g).unwrap();
+    assert!(
+        g_txt.contains("G1 Z0 F600"),
+        "expected Native strokes on pressure page to plunge only to nominal Z0"
+    );
+    assert!(
+        g_txt.contains("G1 Z-0."),
+        "expected Centerline strokes with widths to modulate Z below Z0"
+    );
+}
+
+#[test]
 fn tilted_bars_and_rising_flicks_follow_human_direction_while_pie_stays_down_left() {
     use handwriting_core::writerstudio::Compensation::Full;
     // Draw a thick segment with linearly varying radius from p0 to p1.

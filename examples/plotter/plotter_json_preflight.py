@@ -129,7 +129,7 @@ PLOTTER_STATS_KEYS = frozenset(
 )
 PLOTTER_PEN_KEYS = frozenset({"index", "color", "strokes"})
 PLOTTER_BLOCK_KEYS = frozenset({"id", "name", "bbox_mm", "strokes"})
-PLOTTER_STROKE_KEYS = frozenset({"kind", "color", "pen_index", "pts", "pressure"})
+PLOTTER_STROKE_KEYS = frozenset({"kind", "color", "pen_index", "pts", "pressure", "widths_mm"})
 
 WSPROJ_ROOT_KEYS = frozenset({"format", "version", "doc", "metadata"})
 WSPROJ_SINGLE_DOC_KEYS = frozenset({"page", "objects"})
@@ -656,6 +656,30 @@ def _validate_plotter_json(
                         if not (_is_num(pv) and 0.0 <= float(pv) <= 1.0):
                             issues.err("E_INVALID_PRESSURE", f"pressure[{pri}] must be finite in [0, 1], got {_trunc(pv, 24)!r}", s_where)
                             break
+                if "widths_mm" in st:
+                    root_comp = data.get("compensation")
+                    if kind != "centerline":
+                        issues.err("E_INVALID_STROKE", "widths_mm is only allowed on centerline strokes", s_where)
+                    elif root_comp is not None and root_comp != "pressure":
+                        issues.err("E_INVALID_STROKE", "widths_mm is only allowed when compensation == 'pressure'", s_where)
+                    ws = st["widths_mm"]
+                    if not isinstance(ws, list) or len(ws) != len(pts):
+                        issues.err(
+                            "E_WIDTHS_MISMATCH",
+                            f"widths_mm length ({len(ws) if isinstance(ws, list) else 'invalid'}) != pts length ({len(pts)})",
+                            s_where,
+                        )
+                    else:
+                        for wi, wv in enumerate(ws):
+                            if _is_neg_zero(wv):
+                                issues.warn("W_NEGATIVE_ZERO", f"negative zero widths_mm[{wi}]", s_where)
+                            if not (_is_num(wv) and 0.05 <= float(wv) <= 20.0):
+                                issues.err(
+                                    "E_INVALID_WIDTH",
+                                    f"widths_mm[{wi}] must be finite in [0.05, 20.0], got {_trunc(wv, 24)!r}",
+                                    s_where,
+                                )
+                                break
 
                 clean_pts: list[list[float]] = []
                 for pti, pt in enumerate(pts):
@@ -992,6 +1016,16 @@ def _validate_wsproj(
                     issues.err("E_LIMIT_EXCEEDED", f"vertex count exceeds {MAX_VERTICES}", s_where)
                     budget_hit = True
                     break
+                if "widths" in st:
+                    ws = st["widths"]
+                    if not isinstance(ws, list) or len(ws) != len(pts) or any(
+                        not (_is_num(v) and 0.0 < float(v) <= 20.0) for v in ws
+                    ):
+                        issues.err("E_INVALID_STROKE", "stroke.widths must be a finite list in (0, 20] matching pts length", s_where)
+                    elif isinstance(data.get("metadata"), dict):
+                        pan_meta = data["metadata"].get("panache")
+                        if isinstance(pan_meta, dict) and pan_meta.get("compensation") != "pressure":
+                            issues.err("E_WSPROJ_SCHEMA_LEAK", "stroke.widths is only allowed when compensation == 'pressure'", s_where)
                 clean_pts: list[list[float]] = []
                 for pti, pt in enumerate(pts):
                     if not isinstance(pt, list) or len(pt) != 2 or not _is_num(pt[0]) or not _is_num(pt[1]):
@@ -1012,15 +1046,6 @@ def _validate_wsproj(
                 if not clean_pts:
                     continue
                 if "widths" in st:
-                    ws = st["widths"]
-                    if not isinstance(ws, list) or len(ws) != len(pts) or any(
-                        not (_is_num(v) and 0.0 < float(v) <= 20.0) for v in ws
-                    ):
-                        issues.err("E_INVALID_STROKE", "stroke.widths must be a finite list in (0, 20] matching pts length", s_where)
-                    elif isinstance(data.get("metadata"), dict):
-                        pan_meta = data["metadata"].get("panache")
-                        if isinstance(pan_meta, dict) and pan_meta.get("compensation") != "pressure":
-                            issues.err("E_WSPROJ_SCHEMA_LEAK", "stroke.widths is only allowed when compensation == 'pressure'", s_where)
                     page_width_indices.setdefault(page_num, []).append(p_strokes)
                 p_strokes += 1
                 total_strokes += 1

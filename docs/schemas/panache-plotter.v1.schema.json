@@ -413,6 +413,16 @@
             "minimum": 0.0,
             "maximum": 1.0
           }
+        },
+        "widths_mm": {
+          "description": "可选物理墨迹宽度数组（毫米，0.05..=20.0，与 pts 一一对应，仅 compensation=\"pressure\" 的 centerline 笔画输出）。 Optional per-vertex physical ink width array in millimetres (0.05..=20.0, matching pts length, emitted only on centerline strokes when compensation=\"pressure\").",
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "number",
+            "minimum": 0.05,
+            "maximum": 20.0
+          }
         }
       }
     }

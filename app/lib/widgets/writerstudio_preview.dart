@@ -436,12 +436,11 @@ class _PagePaths {
   _PagePaths(this.page) {
     for (final line in page.strokes) {
       if (line != page.strokes.first) lifts.lineTo(line[0], line[1]);
-      ink.add(line);
       lifts.moveTo(line[line.length - 2], line.last);
     }
   }
   final WriterStudioPage page;
-  late final ink = _inkLayer();
+  late final ink = _buildInk();
   late final bool hasWidths = page.strokeWidths.any((w) => w != null);
   final lifts = Path();
   double? _variablePenMm;
@@ -449,6 +448,14 @@ class _PagePaths {
 
   // Keep small pages in one path per layer for lower whole-page overhead.
   _InkLayer _inkLayer() => _InkLayer(page.strokes.length > 1024);
+
+  _InkLayer _buildInk() {
+    final layer = _inkLayer();
+    for (final line in page.strokes) {
+      layer.add(line);
+    }
+    return layer;
+  }
 
   /// 将变宽笔画按量化宽度分桶（最多 20 档 + 1 档原生标称宽）预合并为少量 Path，
   /// 避免大工程预览在 UI 线程逐段发起几十万次 drawLine。

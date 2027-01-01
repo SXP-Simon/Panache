@@ -650,4 +650,57 @@ void main() {
       );
     }
   });
+
+  test('exports widths_mm in toPlotterJson and interpolates on maxSegmentMm', () async {
+    const pressureReq = (
+      widthMm: 210.0,
+      penMm: 0.35,
+      mode: 'hybrid',
+      compensation: 'pressure',
+      page: 1,
+    );
+    final raw = projectBytes(
+      pressureReq,
+      change: (p) {
+        p['doc']['objects'][0]['strokes'][0]['widths'] = [0.2, 0.9];
+        p['doc']['objects'][0]['strokes'][1]['pts'] = [
+          [10.0, 20.0],
+          [14.0, 20.0],
+        ];
+        p['metadata']['panache']['pages'][0]['stroke_kinds'] = 'CN';
+        p['metadata']['panache']['pages'][0]['pen_down_mm'] = 9.0;
+      },
+    );
+    final proj = await WriterStudioProject.read(raw, pressureReq);
+    final doc = jsonDecode(
+      proj.toPlotterJson(penMm: 0.35, mode: 'hybrid', compensation: 'pressure'),
+    ) as Map<String, dynamic>;
+    final strokes = (doc['pages'][0]['blocks'][0]['strokes'] as List).cast<Map<String, dynamic>>();
+    expect(strokes[0]['kind'], 'centerline');
+    expect(strokes[0]['widths_mm'], [0.2, 0.9]);
+    expect(strokes[1]['kind'], 'native');
+    expect(strokes[1].containsKey('widths_mm'), isFalse);
+
+    final subDoc = jsonDecode(
+      proj.toPlotterJson(
+        penMm: 0.35,
+        mode: 'hybrid',
+        compensation: 'pressure',
+        maxSegmentMm: 0.5,
+      ),
+    ) as Map<String, dynamic>;
+    final sub0 = subDoc['pages'][0]['blocks'][0]['strokes'][0] as Map<String, dynamic>;
+    final pts = sub0['pts'] as List;
+    final ws = sub0['widths_mm'] as List;
+    expect(ws.length, pts.length);
+    expect(ws.length, greaterThan(2));
+    expect(ws.first, 0.2);
+    expect(ws.last, 0.9);
+
+    final offDoc = jsonDecode(
+      proj.toPlotterJson(penMm: 0.35, mode: 'hybrid', compensation: 'off'),
+    ) as Map<String, dynamic>;
+    final off0 = offDoc['pages'][0]['blocks'][0]['strokes'][0] as Map<String, dynamic>;
+    expect(off0.containsKey('widths_mm'), isFalse);
+  });
 }

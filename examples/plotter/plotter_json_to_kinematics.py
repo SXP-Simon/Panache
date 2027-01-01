@@ -112,12 +112,13 @@ def validate_document(doc: Any) -> dict[str, Any]:
     pages = doc["pages"]
     if not isinstance(pages, list) or not (1 <= len(pages) <= 200):
         raise InputError("pages must be an array with 1..=200 items")
+    root_comp = doc.get("compensation")
     for pi, page in enumerate(pages):
-        _validate_page(page, pi)
+        _validate_page(page, pi, root_comp=root_comp)
     return doc
 
 
-def _validate_page(page: Any, pi: int) -> None:
+def _validate_page(page: Any, pi: int, root_comp: str | None = None) -> None:
     page = _check_exact_keys(
         page,
         {"page", "width_mm", "height_mm", "guide", "stats", "pens", "blocks"},
@@ -143,7 +144,7 @@ def _validate_page(page: Any, pi: int) -> None:
             "ruling_y_mm",
             "reference_only",
         },
-        set(),
+        {"ruling_x_mm"},
         f"pages[{pi}].guide",
     )
     if guide["reference_only"] is not True:
@@ -158,6 +159,12 @@ def _validate_page(page: Any, pi: int) -> None:
         raise InputError(f"pages[{pi}].guide.ruling_y_mm must be an array with <= 2000 items")
     for y in ruling:
         _check_range(y, 0.0, MAX_COORD_MM, f"pages[{pi}].guide.ruling_y_mm[]")
+    if "ruling_x_mm" in guide:
+        ruling_x = guide["ruling_x_mm"]
+        if not isinstance(ruling_x, list) or len(ruling_x) > 2000:
+            raise InputError(f"pages[{pi}].guide.ruling_x_mm must be an array with <= 2000 items")
+        for x in ruling_x:
+            _check_range(x, 0.0, MAX_COORD_MM, f"pages[{pi}].guide.ruling_x_mm[]")
     stats = _check_exact_keys(
         page["stats"],
         {
@@ -220,7 +227,7 @@ def _validate_page(page: Any, pi: int) -> None:
             st = _check_exact_keys(
                 st,
                 {"kind", "color", "pen_index", "pts", "pressure"},
-                set(),
+                {"widths_mm"},
                 f"pages[{pi}].blocks[{bi}].strokes[{si}]",
             )
             if st["kind"] not in ("native", "centerline", "extra"):
@@ -249,6 +256,22 @@ def _validate_page(page: Any, pi: int) -> None:
                 _check_range(pt[1], 0.0, MAX_COORD_MM, "pts[].y")
             for pr in press:
                 _check_range(pr, 0.0, 1.0, "pressure[]")
+            if "widths_mm" in st:
+                if st["kind"] != "centerline":
+                    raise InputError(
+                        f"widths_mm is only allowed on centerline strokes at {pi}/{bi}/{si}"
+                    )
+                if root_comp is not None and root_comp != "pressure":
+                    raise InputError(
+                        f"widths_mm is only allowed when compensation='pressure' at {pi}/{bi}/{si}"
+                    )
+                ws = st["widths_mm"]
+                if not isinstance(ws, list) or len(ws) != len(pts):
+                    raise InputError(
+                        f"Stroke widths_mm length must equal pts length at {pi}/{bi}/{si}"
+                    )
+                for wv in ws:
+                    _check_range(wv, 0.05, 20.0, "widths_mm[]")
 
 
 def parse_offset(raw: str) -> tuple[float, float]:
@@ -424,6 +447,7 @@ def convert_page(
     include_samples: bool,
     motor_span_mm: float = 600.0,
     base_span_mm: float = 80.0,
+    include_widths: bool = False,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     if kinematics not in ("corexy", "scara", "polargraph", "fivebar"):
         raise InputError(f"Unsupported kinematics: {kinematics!r}")
@@ -445,6 +469,7 @@ def convert_page(
     tl_min, tl_max = math.inf, -math.inf
     tr_min, tr_max = math.inf, -math.inf
     g_min, g_max = math.inf, -math.inf
+    w_min, w_max = math.inf, -math.inf
 
     for blk in page["blocks"]:
         block_id = blk["id"]
@@ -452,9 +477,14 @@ def convert_page(
             stroke_count += 1
             pts = st["pts"]
             press = st["pressure"]
+            widths = st.get("widths_mm")
             prev_xy: tuple[float, float] | None = None
             prev_q: tuple[float, float] | None = None
             for vi, ((xp, yp), pr) in enumerate(zip(pts, press)):
+                wv: float | None = float(widths[vi]) if isinstance(widths, list) else None
+                if wv is not None:
+                    w_min = min(w_min, wv)
+                    w_max = max(w_max, wv)
                 # Polargraph hangs downward from the top beam; planar machines use Y-up Cartesian.
                 if kinematics == "polargraph":
                     xm = ox + float(xp)
@@ -463,29 +493,28 @@ def convert_page(
                     xm = ox + float(xp)
                     ym = oy + (height_mm - float(yp))
                 vertex_count += 1
+                row: dict[str, Any] | None = None
                 if kinematics == "corexy":
                     a_mm = xm + ym
                     b_mm = xm - ym
                     a_min, a_max = min(a_min, a_mm), max(a_max, a_mm)
                     b_min, b_max = min(b_min, b_mm), max(b_max, b_mm)
                     if include_samples:
-                        rows.append(
-                            {
-                                "block_id": block_id,
-                                "stroke_index": si,
-                                "vertex_index": vi,
-                                "pen_index": st["pen_index"],
-                                "color": st["color"],
-                                "kind": st["kind"],
-                                "x_mm": round(xm, 4),
-                                "y_mm": round(ym, 4),
-                                "pressure": round(float(pr), 3),
-                                "a_mm": round(a_mm, 4),
-                                "b_mm": round(b_mm, 4),
-                                "a_steps": round(a_mm * steps_per_mm, 2),
-                                "b_steps": round(b_mm * steps_per_mm, 2),
-                            }
-                        )
+                        row = {
+                            "block_id": block_id,
+                            "stroke_index": si,
+                            "vertex_index": vi,
+                            "pen_index": st["pen_index"],
+                            "color": st["color"],
+                            "kind": st["kind"],
+                            "x_mm": round(xm, 4),
+                            "y_mm": round(ym, 4),
+                            "pressure": round(float(pr), 3),
+                            "a_mm": round(a_mm, 4),
+                            "b_mm": round(b_mm, 4),
+                            "a_steps": round(a_mm * steps_per_mm, 2),
+                            "b_steps": round(b_mm * steps_per_mm, 2),
+                        }
                 elif kinematics == "scara":
                     t1, t2 = scara_ik(xm, ym, l1, l2, elbow)
                     fx, fy = scara_fk(t1, t2, l1, l2)
@@ -511,23 +540,21 @@ def convert_page(
                     prev_xy = (xm, ym)
                     prev_q = (t1, t2)
                     if include_samples:
-                        rows.append(
-                            {
-                                "block_id": block_id,
-                                "stroke_index": si,
-                                "vertex_index": vi,
-                                "pen_index": st["pen_index"],
-                                "color": st["color"],
-                                "kind": st["kind"],
-                                "x_mm": round(xm, 4),
-                                "y_mm": round(ym, 4),
-                                "pressure": round(float(pr), 3),
-                                "theta1_rad": round(t1, 6),
-                                "theta2_rad": round(t2, 6),
-                                "theta1_deg": round(t1_deg, 4),
-                                "theta2_deg": round(t2_deg, 4),
-                            }
-                        )
+                        row = {
+                            "block_id": block_id,
+                            "stroke_index": si,
+                            "vertex_index": vi,
+                            "pen_index": st["pen_index"],
+                            "color": st["color"],
+                            "kind": st["kind"],
+                            "x_mm": round(xm, 4),
+                            "y_mm": round(ym, 4),
+                            "pressure": round(float(pr), 3),
+                            "theta1_rad": round(t1, 6),
+                            "theta2_rad": round(t2, 6),
+                            "theta1_deg": round(t1_deg, 4),
+                            "theta2_deg": round(t2_deg, 4),
+                        }
                 elif kinematics == "polargraph":
                     ll, lr, tl_ratio, tr_ratio = polargraph_ik(xm, ym, motor_span_mm)
                     fx, fy = polargraph_fk(ll, lr, motor_span_mm)
@@ -551,25 +578,23 @@ def convert_page(
                     prev_xy = (xm, ym)
                     prev_q = (ll, lr)
                     if include_samples:
-                        rows.append(
-                            {
-                                "block_id": block_id,
-                                "stroke_index": si,
-                                "vertex_index": vi,
-                                "pen_index": st["pen_index"],
-                                "color": st["color"],
-                                "kind": st["kind"],
-                                "x_mm": round(xm, 4),
-                                "y_mm": round(ym, 4),
-                                "pressure": round(float(pr), 3),
-                                "left_mm": round(ll, 4),
-                                "right_mm": round(lr, 4),
-                                "left_steps": round(ll * steps_per_mm, 2),
-                                "right_steps": round(lr * steps_per_mm, 2),
-                                "left_tension_ratio": round(tl_ratio, 4),
-                                "right_tension_ratio": round(tr_ratio, 4),
-                            }
-                        )
+                        row = {
+                            "block_id": block_id,
+                            "stroke_index": si,
+                            "vertex_index": vi,
+                            "pen_index": st["pen_index"],
+                            "color": st["color"],
+                            "kind": st["kind"],
+                            "x_mm": round(xm, 4),
+                            "y_mm": round(ym, 4),
+                            "pressure": round(float(pr), 3),
+                            "left_mm": round(ll, 4),
+                            "right_mm": round(lr, 4),
+                            "left_steps": round(ll * steps_per_mm, 2),
+                            "right_steps": round(lr * steps_per_mm, 2),
+                            "left_tension_ratio": round(tl_ratio, 4),
+                            "right_tension_ratio": round(tr_ratio, 4),
+                        }
                 else:
                     tl, tr, gamma_deg = fivebar_ik(xm, ym, base_span_mm, l1, l2)
                     fx, fy = fivebar_fk(tl, tr, base_span_mm, l1, l2)
@@ -594,24 +619,26 @@ def convert_page(
                     prev_xy = (xm, ym)
                     prev_q = (tl, tr)
                     if include_samples:
-                        rows.append(
-                            {
-                                "block_id": block_id,
-                                "stroke_index": si,
-                                "vertex_index": vi,
-                                "pen_index": st["pen_index"],
-                                "color": st["color"],
-                                "kind": st["kind"],
-                                "x_mm": round(xm, 4),
-                                "y_mm": round(ym, 4),
-                                "pressure": round(float(pr), 3),
-                                "theta_left_rad": round(tl, 6),
-                                "theta_right_rad": round(tr, 6),
-                                "theta_left_deg": round(tl_deg, 4),
-                                "theta_right_deg": round(tr_deg, 4),
-                                "transmission_deg": round(gamma_deg, 3),
-                            }
-                        )
+                        row = {
+                            "block_id": block_id,
+                            "stroke_index": si,
+                            "vertex_index": vi,
+                            "pen_index": st["pen_index"],
+                            "color": st["color"],
+                            "kind": st["kind"],
+                            "x_mm": round(xm, 4),
+                            "y_mm": round(ym, 4),
+                            "pressure": round(float(pr), 3),
+                            "theta_left_rad": round(tl, 6),
+                            "theta_right_rad": round(tr, 6),
+                            "theta_left_deg": round(tl_deg, 4),
+                            "theta_right_deg": round(tr_deg, 4),
+                            "transmission_deg": round(gamma_deg, 3),
+                        }
+                if row is not None:
+                    if include_widths and wv is not None:
+                        row["width_mm"] = round(wv, 4)
+                    rows.append(row)
 
     summary: dict[str, Any] = {
         "page": page["page"],
@@ -620,6 +647,8 @@ def convert_page(
         "strokes": stroke_count,
         "vertices": vertex_count,
     }
+    if w_min <= w_max:
+        summary["width_mm_range"] = [round(w_min, 4), round(w_max, 4)]
     if kinematics == "corexy":
         summary["steps_per_mm"] = steps_per_mm
         summary["a_range_mm"] = [round(a_min, 3), round(a_max, 3)] if vertex_count else [0.0, 0.0]
@@ -778,6 +807,7 @@ def main(argv: list[str] | None = None) -> int:
             include_samples=(args.output_format != "summary"),
             motor_span_mm=args.motor_span_mm,
             base_span_mm=args.base_span_mm,
+            include_widths=(args.output_format == "jsonl"),
         )
     except InputError as exc:
         print(f"error: {exc}", file=sys.stderr)

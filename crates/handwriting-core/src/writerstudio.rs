@@ -202,7 +202,7 @@ impl Project {
                         } else {
                             valid.sort_by(f64::total_cmp);
                             let mid = valid.len() / 2;
-                            let med = if valid.len() % 2 == 1 {
+                            let med = if !valid.len().is_multiple_of(2) {
                                 valid[mid]
                             } else {
                                 0.5 * (valid[mid - 1] + valid[mid])

@@ -623,31 +623,35 @@ class _WriterStudioDialogState extends State<WriterStudioDialog> {
   ) {
     final enabled = !_working && !_saving;
     return LayoutBuilder(
-      builder: (context, constraints) => SegmentedButton<T>(
-        key: ValueKey('plot-$key'),
-        expandedInsets: EdgeInsets.zero,
-        showSelectedIcon: false,
-        direction:
+      builder: (context, constraints) {
+        final vertical =
             labels.length > 3 &&
-                constraints.maxWidth < MediaQuery.textScalerOf(context).scale(280)
-            ? Axis.vertical
-            : Axis.horizontal,
-        segments: [
-          for (final item in labels.entries)
-            ButtonSegment(
-              value: item.key,
-              label: Text(
-                item.value,
-                key: ValueKey('plot-$key-${item.key}'),
-                textAlign: TextAlign.center,
+            constraints.maxWidth < MediaQuery.textScalerOf(context).scale(280);
+        final button = SegmentedButton<T>(
+          key: ValueKey('plot-$key'),
+          expandedInsets: vertical ? null : EdgeInsets.zero,
+          showSelectedIcon: false,
+          direction: vertical ? Axis.vertical : Axis.horizontal,
+          segments: [
+            for (final item in labels.entries)
+              ButtonSegment(
+                value: item.key,
+                label: Text(
+                  item.value,
+                  key: ValueKey('plot-$key-${item.key}'),
+                  textAlign: TextAlign.center,
+                ),
               ),
-            ),
-        ],
-        selected: {value},
-        onSelectionChanged: enabled
-            ? (values) => _changed(() => choose(values.single))
-            : null,
-      ),
+          ],
+          selected: {value},
+          onSelectionChanged: enabled
+              ? (values) => _changed(() => choose(values.single))
+              : null,
+        );
+        return vertical
+            ? SizedBox(width: double.infinity, child: button)
+            : button;
+      },
     );
   }
 

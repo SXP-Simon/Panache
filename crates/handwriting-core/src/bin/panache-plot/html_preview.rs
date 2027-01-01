@@ -455,6 +455,7 @@ const HTML_TAIL: &str = r##"</script>
         flat.push({
           pts: s.pts,
           pressure: Array.isArray(s.pressure) ? s.pressure : [],
+          widthsMm: Array.isArray(s.widths_mm) && s.widths_mm.length === s.pts.length ? s.widths_mm : null,
           color: s.color || "#1c1e26",
           penIndex: s.pen_index || 1,
           kind: s.kind || "centerline",
@@ -657,8 +658,21 @@ const HTML_TAIL: &str = r##"</script>
     sw.style.background = s.color;
     rm.appendChild(sw);
     const p0 = s.pts[0];
+    let widthInfo = "";
+    if (s.widthsMm && s.widthsMm.length > 0) {
+      let minW = Infinity;
+      let maxW = -Infinity;
+      for (const wv of s.widthsMm) {
+        if (!Number.isFinite(wv)) continue;
+        if (wv < minW) minW = wv;
+        if (wv > maxW) maxW = wv;
+      }
+      if (Number.isFinite(minW) && Number.isFinite(maxW)) {
+        widthInfo = " · 笔宽 " + fmt(minW, 2) + "–" + fmt(maxW, 2) + " mm";
+      }
+    }
     rm.appendChild(document.createTextNode(
-      "第 " + globalK + " / " + total + " 笔 · " + s.kind + " · (" + fmt(p0[0], 1) + ", " + fmt(p0[1], 1) + ") mm"
+      "第 " + globalK + " / " + total + " 笔 · " + s.kind + " · (" + fmt(p0[0], 1) + ", " + fmt(p0[1], 1) + ") mm" + widthInfo
     ));
   }
 
@@ -691,7 +705,7 @@ const HTML_TAIL: &str = r##"</script>
     state.panY = (rect.height - maxH * state.zoom) * 0.5;
   }
 
-  function drawStrokePath(s, limitT, widthPx, color, alpha) {
+  function drawStrokePath(s, limitT, widthPx, color, alpha, widthScale = 0) {
     const pts = s.pts;
     if (pts.length === 0) return;
     ctx.save();
@@ -708,6 +722,40 @@ const HTML_TAIL: &str = r##"</script>
       return;
     }
     const targetLen = limitT >= 1 ? s.lengthMm : Math.max(0, limitT * s.lengthMm);
+    const usePhysicalWidths =
+      state.showPressure && widthScale > 0 && s.widthsMm && s.widthsMm.length === pts.length;
+    if (usePhysicalWidths) {
+      let tip = pts[0];
+      const minPx = 0.55 / state.zoom;
+      for (let i = 1; i < pts.length; i++) {
+        const w0 = Number.isFinite(s.widthsMm[i - 1]) ? s.widthsMm[i - 1] : 0.35;
+        const w1 = Number.isFinite(s.widthsMm[i]) ? s.widthsMm[i] : 0.35;
+        if (limitT >= 1 || s.cum[i] <= targetLen) {
+          ctx.lineWidth = Math.max(minPx, 0.5 * (w0 + w1) * widthScale);
+          ctx.beginPath();
+          ctx.moveTo(pts[i - 1][0], pts[i - 1][1]);
+          ctx.lineTo(pts[i][0], pts[i][1]);
+          ctx.stroke();
+          tip = pts[i];
+        } else {
+          const segLen = Math.max(1e-6, s.cum[i] - s.cum[i - 1]);
+          const frac = Math.max(0, Math.min(1, (targetLen - s.cum[i - 1]) / segLen));
+          const wt = w0 + (w1 - w0) * frac;
+          tip = [
+            pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * frac,
+            pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * frac,
+          ];
+          ctx.lineWidth = Math.max(minPx, 0.5 * (w0 + wt) * widthScale);
+          ctx.beginPath();
+          ctx.moveTo(pts[i - 1][0], pts[i - 1][1]);
+          ctx.lineTo(tip[0], tip[1]);
+          ctx.stroke();
+          break;
+        }
+      }
+      ctx.restore();
+      return tip;
+    }
     const usePressure = state.showPressure && s.pressure.length === pts.length && limitT >= 1;
     if (usePressure && pts.length <= 256) {
       for (let i = 1; i < pts.length; i++) {
@@ -885,7 +933,8 @@ const HTML_TAIL: &str = r##"</script>
       if (state.hiddenPens.has(s.color)) continue;
       const isCurrent = i === limit - 1;
       const t = isCurrent ? state.partialT : 1;
-      const tip = drawStrokePath(s, t, isCurrent ? baseW * 1.45 : baseW, s.color, 1);
+      const widthScale = isCurrent ? 1.45 : 1.0;
+      const tip = drawStrokePath(s, t, baseW * widthScale, s.color, 1, widthScale);
       if (isCurrent) activeTip = tip || s.pts[s.pts.length - 1];
     }
 

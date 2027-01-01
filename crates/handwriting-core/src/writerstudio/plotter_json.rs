@@ -103,6 +103,8 @@ struct PlotterStroke<'a> {
     pen_index: usize,
     pts: Vec<[f64; 2]>,
     pressure: Vec<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    widths_mm: Option<Vec<f64>>,
     #[serde(skip)]
     _marker: std::marker::PhantomData<&'a ()>,
 }
@@ -166,6 +168,42 @@ fn build_guide(project: &Project) -> PlotterGuide {
 
 pub(super) const MAX_SUBDIVIDED_POINTS: usize = 2_000_000;
 
+fn quantile_sorted(sorted: &[f64], q: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let pos = (sorted.len() - 1) as f64 * q.clamp(0.0, 1.0);
+    let lo = pos.floor() as usize;
+    let hi = (lo + 1).min(sorted.len() - 1);
+    let frac = pos - lo as f64;
+    sorted[lo] + (sorted[hi] - sorted[lo]) * frac
+}
+
+pub(super) fn page_width_range(strokes: &[super::Stroke]) -> Option<(f64, f64)> {
+    let mut all_ws: Vec<f64> = Vec::new();
+    for s in strokes {
+        if s.kind == Kind::Centerline
+            && s.pts.len() >= 2
+            && let Some(ws) = s.widths.as_deref()
+            && ws.len() == s.pts.len()
+        {
+            for &w in ws {
+                if w.is_finite() && w > 0.0 {
+                    all_ws.push(round_mm(w.clamp(0.05, 10.0)));
+                }
+            }
+        }
+    }
+    if all_ws.is_empty() {
+        return None;
+    }
+    all_ws.sort_by(f64::total_cmp);
+    Some((
+        quantile_sorted(&all_ws, 0.05),
+        quantile_sorted(&all_ws, 0.95),
+    ))
+}
+
 pub(super) fn subdivide_stroke(
     raw_pts: Vec<[f64; 2]>,
     raw_press: Vec<f64>,
@@ -173,19 +211,57 @@ pub(super) fn subdivide_stroke(
     remaining_pts: &mut usize,
     cancel: &Cancellation,
 ) -> Result<(Vec<[f64; 2]>, Vec<f64>)> {
+    let (pts, press, _) = subdivide_stroke_with_widths(
+        raw_pts,
+        raw_press,
+        None,
+        max_segment_mm,
+        remaining_pts,
+        cancel,
+    )?;
+    Ok((pts, press))
+}
+
+pub(super) type SubdividedStroke = (Vec<[f64; 2]>, Vec<f64>, Option<Vec<f64>>);
+
+fn norm_width_mm(w: f64) -> f64 {
+    if w.is_finite() {
+        round_mm(w.clamp(0.05, 10.0))
+    } else {
+        0.05
+    }
+}
+
+pub(super) fn subdivide_stroke_with_widths(
+    raw_pts: Vec<[f64; 2]>,
+    raw_press: Vec<f64>,
+    raw_widths: Option<&[f64]>,
+    max_segment_mm: Option<f64>,
+    remaining_pts: &mut usize,
+    cancel: &Cancellation,
+) -> Result<SubdividedStroke> {
+    let raw_w = raw_widths.filter(|ws| ws.len() == raw_pts.len());
     let Some(step) = max_segment_mm else {
         if raw_pts.len() > *remaining_pts {
             return Err(super::over_limit("笔路顶点数超过安全上限"));
         }
         *remaining_pts -= raw_pts.len();
-        return Ok((raw_pts, raw_press));
+        return Ok((
+            raw_pts,
+            raw_press,
+            raw_w.map(|ws| ws.iter().copied().map(norm_width_mm).collect()),
+        ));
     };
     if raw_pts.len() < 2 {
         if raw_pts.len() > *remaining_pts {
             return Err(super::over_limit("笔路顶点数超过安全上限"));
         }
         *remaining_pts -= raw_pts.len();
-        return Ok((raw_pts, raw_press));
+        return Ok((
+            raw_pts,
+            raw_press,
+            raw_w.map(|ws| ws.iter().copied().map(norm_width_mm).collect()),
+        ));
     }
     if 1 > *remaining_pts {
         return Err(super::over_limit("细分后笔路顶点数超过安全上限"));
@@ -193,6 +269,11 @@ pub(super) fn subdivide_stroke(
     *remaining_pts -= 1;
     let mut pts = Vec::with_capacity(raw_pts.len());
     let mut press = Vec::with_capacity(raw_press.len());
+    let mut widths = raw_w.map(|ws| {
+        let mut out = Vec::with_capacity(ws.len());
+        out.push(norm_width_mm(ws[0]));
+        out
+    });
     pts.push(raw_pts[0]);
     press.push(raw_press[0]);
     for i in 0..raw_pts.len() - 1 {
@@ -223,6 +304,11 @@ pub(super) fn subdivide_stroke(
                     round_mm(a[1] + (b[1] - a[1]) * t),
                 ]);
                 press.push(((pa + (pb - pa) * t) * 1000.0).round() / 1000.0);
+                if let (Some(ws_out), Some(ws_in)) = (widths.as_mut(), raw_w) {
+                    let wa = ws_in[i];
+                    let wb = ws_in[i + 1];
+                    ws_out.push(round_mm((wa + (wb - wa) * t).clamp(0.05, 10.0)));
+                }
             }
         } else if 1 > *remaining_pts {
             return Err(super::over_limit(
@@ -233,8 +319,11 @@ pub(super) fn subdivide_stroke(
         }
         pts.push(b);
         press.push(pb);
+        if let (Some(ws_out), Some(ws_in)) = (widths.as_mut(), raw_w) {
+            ws_out.push(round_mm(ws_in[i + 1].clamp(0.05, 10.0)));
+        }
     }
-    Ok((pts, press))
+    Ok((pts, press, widths))
 }
 
 fn build_page<'a>(
@@ -263,6 +352,7 @@ fn build_page<'a>(
         }
         parts
     };
+    let width_range = page_width_range(&project.strokes);
     let single = slices.len() == 1;
     let mut pens: Vec<([u8; 3], usize)> = Vec::new();
     let mut blocks = Vec::with_capacity(slices.len());
@@ -291,13 +381,37 @@ fn build_page<'a>(
                     [xt, yt]
                 })
                 .collect();
-            let raw_press: Vec<f64> = if s.pressure.len() == raw_pts.len() {
-                s.pressure.iter().copied().map(round_pressure).collect()
-            } else {
-                vec![0.9; raw_pts.len()]
-            };
-            let (pts, pressure) =
-                subdivide_stroke(raw_pts, raw_press, max_segment_mm, remaining_pts, cancel)?;
+            let raw_widths = s.widths.as_deref().filter(|ws| {
+                s.kind == Kind::Centerline && raw_pts.len() >= 2 && ws.len() == raw_pts.len()
+            });
+            let raw_press: Vec<f64> =
+                if let (Some(ws), Some((w_lo, w_hi))) = (raw_widths, width_range) {
+                    let span = w_hi - w_lo;
+                    ws.iter()
+                        .map(|&w| {
+                            let wn = norm_width_mm(w);
+                            let t = if span < 1e-6 {
+                                0.5
+                            } else {
+                                ((wn - w_lo) / span).clamp(0.0, 1.0)
+                            };
+                            let p = 0.35 + 0.65 * t.powf(0.85);
+                            (p * 1000.0).round() / 1000.0
+                        })
+                        .collect()
+                } else if s.pressure.len() == raw_pts.len() {
+                    s.pressure.iter().copied().map(round_pressure).collect()
+                } else {
+                    vec![0.9; raw_pts.len()]
+                };
+            let (pts, pressure, widths_mm) = subdivide_stroke_with_widths(
+                raw_pts,
+                raw_press,
+                raw_widths,
+                max_segment_mm,
+                remaining_pts,
+                cancel,
+            )?;
             let pen_pos = pens
                 .iter()
                 .position(|(c, _)| *c == s.color)
@@ -312,6 +426,7 @@ fn build_page<'a>(
                 pen_index: pen_pos + 1,
                 pts,
                 pressure,
+                widths_mm,
                 _marker: std::marker::PhantomData,
             });
         }

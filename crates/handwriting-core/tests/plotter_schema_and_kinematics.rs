@@ -179,6 +179,17 @@ fn assert_stroke_invariants(doc: &Value) {
                 let pts = st["pts"].as_array().unwrap();
                 let press = st["pressure"].as_array().unwrap();
                 assert_eq!(pts.len(), press.len(), "pts and pressure length must match");
+                if let Some(ws) = st.get("widths_mm") {
+                    assert_eq!(
+                        st["kind"], "centerline",
+                        "widths_mm must only appear on centerline strokes"
+                    );
+                    assert_eq!(
+                        pts.len(),
+                        ws.as_array().unwrap().len(),
+                        "pts and widths_mm length must match"
+                    );
+                }
                 assert!(pen_ids.contains(&st["pen_index"].as_u64().unwrap()));
             }
         }
@@ -3044,4 +3055,209 @@ fn bundle_preflight_verifies_out_dir_exports_and_catches_security_and_manifest_t
     // Missing bundle dir exits 1 cleanly.
     let miss = run_pf(&tmp_dir.path().join("no-such-bundle"), &[]);
     assert_eq!(miss.status.code(), Some(1));
+}
+
+#[test]
+fn pressure_plotter_json_schema_preflight_and_kinematics() {
+    let schema = load_schema();
+    let cancel = Cancellation::default();
+    let font_dir = repo_root().join("assets/font_assets");
+    let primary = fs::read(font_dir.join("李国夫手写体.ttf")).unwrap();
+    let fallback = fs::read(font_dir.join("霞鹜文楷.ttf")).unwrap();
+    let req = RenderRequest {
+        text: "实验记录：伏安法\n解：R = U / I = 10.0 Ω\n\n⟦ 次数 | U(V) | I(A) ; ── ; 1 | 2.0 | 0.2 ; 2 | 4.0 | 0.4 ⟧"
+            .into(),
+        fonts: FontBook::new(&primary, &[fallback]).unwrap(),
+        params: Parameters {
+            width: Some(1480),
+            height: Some(2100),
+            font_size: 48.0,
+            line_spacing: 90.0,
+            left_margin: 80.0,
+            top_margin: 110.0,
+            right_margin: 80.0,
+            bottom_margin: 90.0,
+            seed: 42,
+            preview: false,
+            ..Parameters::default()
+        },
+        limits: Limits::default(),
+        background: None,
+        extra_backgrounds: vec![],
+    };
+    let book = writerstudio::generate(
+        &req,
+        serde_json::from_value::<Options>(json!({
+            "width_mm": 148.0,
+            "pen_mm": 0.35,
+            "mode": "hybrid",
+            "compensation": "pressure",
+            "page": 1
+        }))
+        .unwrap(),
+        &cancel,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let mut raw_buf = Vec::new();
+    let mut sub_buf = Vec::new();
+    book.write_plotter_json(&mut raw_buf, &cancel).unwrap();
+    book.write_plotter_json_with_max_segment(Some(0.8), &mut sub_buf, &cancel)
+        .unwrap();
+    let raw_doc: Value = serde_json::from_slice(&raw_buf).unwrap();
+    let sub_doc: Value = serde_json::from_slice(&sub_buf).unwrap();
+    validate(&schema, &schema, &raw_doc, "$").unwrap();
+    validate(&schema, &schema, &sub_doc, "$").unwrap();
+    assert_stroke_invariants(&raw_doc);
+    assert_stroke_invariants(&sub_doc);
+    assert_eq!(raw_doc["compensation"], "pressure");
+    assert_eq!(raw_doc["pages"][0]["stats"]["extra_strokes"], 0);
+
+    let mut saw_center_widths = false;
+    let mut saw_native = false;
+    for blk in raw_doc["pages"][0]["blocks"].as_array().unwrap() {
+        for st in blk["strokes"].as_array().unwrap() {
+            if st["kind"] == "centerline" && st.get("widths_mm").is_some() {
+                saw_center_widths = true;
+            } else if st["kind"] == "native" {
+                saw_native = true;
+                assert!(st.get("widths_mm").is_none());
+            }
+        }
+    }
+    assert!(saw_center_widths && saw_native);
+
+    let tmp = tempfile::tempdir().unwrap();
+    let raw_path = tmp.path().join("pressure.plotter.json");
+    let sub_path = tmp.path().join("pressure-sub.plotter.json");
+    let ws_path = tmp.path().join("pressure.wsproj");
+    fs::write(&raw_path, &raw_buf).unwrap();
+    fs::write(&sub_path, &sub_buf).unwrap();
+    let mut ws_buf = Vec::new();
+    book.write(&mut ws_buf, &cancel).unwrap();
+    fs::write(&ws_path, &ws_buf).unwrap();
+
+    let py = find_python();
+    let pf_script = repo_root().join("examples/plotter/plotter_json_preflight.py");
+    for path in [&raw_path, &sub_path, &ws_path] {
+        let out = Command::new(&py)
+            .env("PYTHONUTF8", "1")
+            .env("PYTHONIOENCODING", "utf-8")
+            .arg(&pf_script)
+            .args([path.to_str().unwrap(), "--strict"])
+            .output()
+            .expect("run plotter_json_preflight");
+        assert!(
+            out.status.success(),
+            "preflight failed on {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // Reject widths_mm on native stroke in preflight.
+    let mut bad_native = raw_doc.clone();
+    let mut injected = false;
+    for blk in bad_native["pages"][0]["blocks"].as_array_mut().unwrap() {
+        for st in blk["strokes"].as_array_mut().unwrap() {
+            if st["kind"] == "native" {
+                let n = st["pts"].as_array().unwrap().len();
+                st["widths_mm"] = json!(vec![0.35; n]);
+                injected = true;
+                break;
+            }
+        }
+        if injected {
+            break;
+        }
+    }
+    assert!(injected);
+    let bad_path = tmp.path().join("bad-native-widths.plotter.json");
+    fs::write(&bad_path, serde_json::to_vec(&bad_native).unwrap()).unwrap();
+    let bad_out = Command::new(&py)
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8")
+        .arg(&pf_script)
+        .args([bad_path.to_str().unwrap(), "--strict"])
+        .output()
+        .expect("run preflight on bad native widths_mm");
+    assert_eq!(bad_out.status.code(), Some(2));
+
+    let kin_script = repo_root().join("examples/plotter/plotter_json_to_kinematics.py");
+    let sum_out = Command::new(&py)
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8")
+        .arg(&kin_script)
+        .args([
+            sub_path.to_str().unwrap(),
+            "--kinematics",
+            "corexy",
+            "--output-format",
+            "summary",
+        ])
+        .output()
+        .expect("run kinematics summary");
+    assert!(
+        sum_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sum_out.stderr)
+    );
+    let summary: Value = serde_json::from_slice(&sum_out.stdout).unwrap();
+    assert!(summary["width_mm_range"].as_array().unwrap().len() == 2);
+
+    let jsonl_out = Command::new(&py)
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8")
+        .arg(&kin_script)
+        .args([
+            sub_path.to_str().unwrap(),
+            "--kinematics",
+            "corexy",
+            "--output-format",
+            "jsonl",
+        ])
+        .output()
+        .expect("run kinematics jsonl");
+    assert!(
+        jsonl_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&jsonl_out.stderr)
+    );
+    let mut saw_row_w = false;
+    let mut saw_native_no_w = false;
+    for line in String::from_utf8(jsonl_out.stdout).unwrap().lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        if row["kind"] == "centerline" && row.get("width_mm").is_some() {
+            saw_row_w = true;
+        } else if row["kind"] == "native" {
+            saw_native_no_w = true;
+            assert!(row.get("width_mm").is_none());
+        }
+    }
+    assert!(saw_row_w && saw_native_no_w);
+
+    let csv_out = Command::new(&py)
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8")
+        .arg(&kin_script)
+        .args([
+            sub_path.to_str().unwrap(),
+            "--kinematics",
+            "corexy",
+            "--output-format",
+            "csv",
+        ])
+        .output()
+        .expect("run kinematics csv");
+    assert!(
+        csv_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&csv_out.stderr)
+    );
+    let csv_text = String::from_utf8(csv_out.stdout).unwrap();
+    let header = csv_text.lines().next().unwrap();
+    assert!(
+        !header.contains("width_mm"),
+        "CSV header must remain stable"
+    );
 }

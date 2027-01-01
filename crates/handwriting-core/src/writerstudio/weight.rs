@@ -13,8 +13,8 @@ pub enum Compensation {
     Off,
     Light,
     Full,
-    /// 不额外补线，改为沿法线测量中心线逐点墨迹宽度写入可选 `widths`（毫米），
-    /// 供 WriterStudio 的步进 Z 轴动态笔压使用。
+    // 不额外补线，改为沿法线测量中心线逐点墨迹宽度写入可选 `widths`（毫米），
+    // 供 WriterStudio 的步进 Z 轴动态笔压使用。
     Pressure,
 }
 
@@ -140,7 +140,7 @@ impl Project {
         if peak == 0 {
             return Ok(());
         }
-        let threshold = peak.div_ceil(2).max(1);
+        let min_center = f64::from(peak.min(24).div_ceil(3).max(4));
         let scale = self.width_mm / ink.width() as f64;
         // 与 compensate 对齐：微页跳过法向长射线探测，防止异常比例耗尽 CPU。
         if pen.diameter_mm > scale * 128. {
@@ -153,7 +153,6 @@ impl Project {
             .min(pen.diameter_mm / 8.)
             .max(max_reach / MAX_PROBE_STEPS as f64)
             .max(1e-4);
-        let thr_f = f64::from(threshold);
 
         let probe = |[x, y]: Point, [nx, ny]: Point| -> f64 {
             let cov = |d: f64| {
@@ -162,14 +161,15 @@ impl Project {
                 f64::from(sample_coverage(&mask, px, py))
             };
             let mut prev = cov(0.0);
-            if prev < thr_f {
+            if prev < min_center {
                 return 0.0;
             }
+            let local_thr = (prev * 0.5).max(min_center * 0.5);
             for step_idx in 1..=MAX_PROBE_STEPS {
                 let d = step_idx as f64 * step;
                 let cur = cov(d);
-                if cur < thr_f {
-                    let t = (prev - thr_f) / (prev - cur).max(1e-6);
+                if cur < local_thr {
+                    let t = (prev - local_thr) / (prev - cur).max(1e-6);
                     return (d - step) + t * step;
                 }
                 prev = cur;
@@ -186,15 +186,24 @@ impl Project {
             if n == 0 {
                 continue;
             }
+            let closed_loop = n >= 4
+                && (stroke.pts[0][0] - stroke.pts[n - 1][0])
+                    .hypot(stroke.pts[0][1] - stroke.pts[n - 1][1])
+                    <= 1e-3;
             let mut dl = Vec::with_capacity(n);
             let mut dr = Vec::with_capacity(n);
             let mut raw = Vec::with_capacity(n);
             for i in 0..n {
-                if i % 64 == 0 {
+                if i.is_multiple_of(64) {
                     cancel.check()?;
                 }
                 let (tx, ty) = if n == 1 {
                     (1.0, 0.0)
+                } else if closed_loop && (i == 0 || i + 1 == n) {
+                    (
+                        stroke.pts[1][0] - stroke.pts[n - 2][0],
+                        stroke.pts[1][1] - stroke.pts[n - 2][1],
+                    )
                 } else if i == 0 {
                     (
                         stroke.pts[1][0] - stroke.pts[0][0],
@@ -257,7 +266,18 @@ impl Project {
                         continue;
                     }
                     let pos = good_idx.partition_point(|&g| g < i);
-                    widths[i] = if pos == 0 {
+                    widths[i] = if closed_loop && (pos == 0 || pos == good_idx.len()) {
+                        let a = *good_idx.last().unwrap();
+                        let b = good_idx[0];
+                        let span = (n - 1 - a) + b;
+                        if span == 0 {
+                            raw[b]
+                        } else {
+                            let step = if i >= a { i - a } else { (n - 1 - a) + i };
+                            let t = step as f64 / span as f64;
+                            raw[a] + (raw[b] - raw[a]) * t
+                        }
+                    } else if pos == 0 {
                         raw[good_idx[0]]
                     } else if pos == good_idx.len() {
                         raw[*good_idx.last().unwrap()]
@@ -270,17 +290,25 @@ impl Project {
                 }
             }
 
-            // 轻度三点平滑，同时保留收尖端头避免磨钝入出锋
+            // 轻度三点平滑，闭环首尾保持对称接缝，开放笔画保留收尖端头避免磨钝入出锋
             if n >= 3 {
                 let mut sm = widths.clone();
                 for i in 1..n - 1 {
                     sm[i] = 0.20 * widths[i - 1] + 0.60 * widths[i] + 0.20 * widths[i + 1];
                 }
-                if raw[0] >= 1e-3 && !bad[0] && raw[0] < sm[1] * 0.88 {
-                    sm[0] = sm[0].min(raw[0]);
-                }
-                if raw[n - 1] >= 1e-3 && !bad[n - 1] && raw[n - 1] < sm[n - 2] * 0.88 {
-                    sm[n - 1] = sm[n - 1].min(raw[n - 1]);
+                if closed_loop {
+                    let seam = 0.20 * widths[n - 2]
+                        + 0.60 * 0.5 * (widths[0] + widths[n - 1])
+                        + 0.20 * widths[1];
+                    sm[0] = seam;
+                    sm[n - 1] = seam;
+                } else {
+                    if raw[0] >= 1e-3 && !bad[0] && raw[0] < sm[1] * 0.88 {
+                        sm[0] = sm[0].min(raw[0]);
+                    }
+                    if raw[n - 1] >= 1e-3 && !bad[n - 1] && raw[n - 1] < sm[n - 2] * 0.88 {
+                        sm[n - 1] = sm[n - 1].min(raw[n - 1]);
+                    }
                 }
                 widths = sm;
             }
